@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn seeded_hold_copy_during_navigation_or_save_during_an_edit() {
+    let (mut app, wake) = open_with_wake("2\t=A1*3");
+    let show = |frame, _| Ok(frame);
+    let (copy, copied) = mpsc::channel();
+    app.host
+        .on_copy(move |body| copy.send(body.to_owned()).unwrap());
+    for (key, expected) in [("ArrowRight", "6"), ("F5", "=A1*3")] {
+        let [down, up] = pointer(&app, "copy");
+        app.dispatch(down, show).unwrap();
+        app.dispatch(Input::Stroke(key, Held::default(), false), show)
+            .unwrap();
+        app.dispatch(up, show).unwrap();
+        assert!(copied.try_recv().is_err(), "{key}");
+        click(&mut app, "copy");
+        assert_eq!(copied.try_recv().unwrap(), expected);
+    }
+    let (save, saved) = mpsc::channel();
+    app.host
+        .on_text_export(move |_, body| save.send(body.to_owned()).unwrap());
+    let [down, up] = pointer(&app, "export");
+    app.dispatch(down, show).unwrap();
+    app.dispatch(Input::Stroke("Delete", Held::default(), false), show)
+        .unwrap();
+    settle(&mut app, &wake);
+    app.dispatch(up, show).unwrap();
+    assert!(saved.try_recv().is_err());
+    click(&mut app, "export");
+    assert_eq!(saved.try_recv().unwrap(), "2\t");
+}
+
+#[test]
 fn seeded_fill_translates_four_digit_references_on_both_axes() {
     let mut rows = vec!["\t\t\t"; 1024];
     rows[0] = "=b1000+$B1000+C$1024+$B$1024\t\t\t";
@@ -232,6 +263,58 @@ fn seeded_a_covering_fill_in_the_other_direction_needs_the_previous_edge() {
     click(&mut app, "undo");
     settle(&mut app, &rx);
     assert_eq!(export(&mut app), "1\t2\t3\n1\t2\t3");
+}
+
+#[test]
+fn seeded_total_can_append_one_row_or_column_and_undo_the_growth() {
+    let shift = Held {
+        shift: true,
+        ..Held::default()
+    };
+    for (key, target, formula, total, after) in [
+        (
+            "ArrowDown",
+            "A3",
+            "=SUM(A1:A2)",
+            "7",
+            "2\t4\n5\t8\n=SUM(A1:A2)\t",
+        ),
+        (
+            "ArrowRight",
+            "C1",
+            "=SUM(A1:B1)",
+            "6",
+            "2\t4\t=SUM(A1:B1)\n5\t8\t",
+        ),
+    ] {
+        let source = "2\t4\n5\t8";
+        let (mut app, rx) = open_with_wake(source);
+        click(&mut app, "A1");
+        app.dispatch(Input::Stroke(key, shift, false), |f, _| Ok(f))
+            .unwrap();
+        assert!(app.host.find("sum").is_some(), "{target}");
+        click(&mut app, "sum");
+        settle(&mut app, &rx);
+        assert_eq!(app.host.text("address").as_deref(), Some(target));
+        assert_eq!(app.host.text("expression").as_deref(), Some(formula));
+        assert_eq!(app.host.text("result").as_deref(), Some(total));
+        assert_eq!(export(&mut app), after);
+        click(&mut app, "undo");
+        settle(&mut app, &rx);
+        assert_eq!(export(&mut app), source);
+        assert!(app.host.find(target).is_none());
+        assert_eq!(
+            app.host.text("address").as_deref(),
+            Some(if key == "ArrowDown" { "A2" } else { "B1" })
+        );
+        click(&mut app, "redo");
+        settle(&mut app, &rx);
+        assert_eq!(export(&mut app), after);
+        assert_eq!(
+            open(after).host.text(&format!("value-{target}")).as_deref(),
+            Some(total)
+        );
+    }
 }
 
 #[test]

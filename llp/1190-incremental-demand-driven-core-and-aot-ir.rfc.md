@@ -121,6 +121,8 @@ For wide-gamut backgrounds, pressed backgrounds and borders, the product generat
 
 On each border side, an `includes()` condition can choose between two literal colours. Whether the condition appears inline or in a `derive`, UIKit and AppKit links carry both colours without the runtime parser. Android needs no dynamic palette for that choice. If either branch uses `currentcolor`, a visible solid border needs a literal text colour or a host that supports colour roles (`includes_keeps_border_colour_choices_closed_on_every_side`).
 
+In plans without themes or state looks, Android also accepts a direct test on a root list (`includes()` with a string or loop item, or `length >` a number) if every border is uniform on all four sides, both style arms are `solid` or `none`, and the width (0–65535 px) and colour (`#RRGGBB`) are both fixed or both follow that test (LLP 1258.003 D4, `android_list_borders`).
+
 AppKit links the dynamic paint reader for open fill, stroke, caret colour, colour scheme and placeholder colour, even on a field with no other paint. An open shadow has at most eight layers. Each needs a colour and two to four consecutive lengths for offsets, blur and spread. The colour and optional `inset` may precede or follow the lengths. Commas inside a colour function stay in that layer (`appkit_open_paints_match_the_linked_values`).
 
 Signed letter spacing accepts pixels, em and rem. A binding that can return rem subscribes to changes in the body size. For line height, match linked declarations and theme tokens before reading the live value. A number or an explicit em factor follows the font size. Convert pixel lengths with the same checked rounding as measured text (`pixel_line_height_mounts_without_other_style_tables`). Unitless text cannot supply a factor (LLP 1172.004).
@@ -962,6 +964,8 @@ A `display` guard can read the first item with `first(items)` or a position with
 
 A native button that inherits a direction can have one direct text leaf with an authored, literal `text-align="center"`. This declaration fixes the caption’s alignment in either direction. A product selects the check only when its plan relies on it. The scene reports centre alignment and the inherited direction before and after a press changes the caption. The button’s frame matches one with the same alignment written on the button as well (`centered_caption_matches_a_centered_button_in_both_directions`).
 
+When Exact draws the button, its label inherits the button’s default `text-align="center"` even inside a right-aligned container. An alignment on the button replaces the default. An alignment on the label takes precedence over both. The default leaves the authored bit clear so native buttons keep the platform’s alignment (`painted_button_labels_inherit_the_button_alignment`).
+
 A noninteractive text leaf with literal `visibility="hidden"` keeps its measured frame at the root or under a view or scroll view. The scene publishes an inert box with the label’s identity. It carries no paint, text, accessibility label or glyphs. Text queries skip it. After a resize or a change of text, the box and its siblings have the same frames as they would with visible text.
 
 Native navigation treats a hidden label inside the header as a spacer. The first visible plain text after the heading supplies the subtitle, including when it shares a column with a hidden label. Text with a role or a nonempty `href` cannot supply the subtitle. A linked group takes one bar item, so its text cannot supply the subtitle either. When the group contains the heading, the bar walks its children even if the destination changes between empty and nonempty. An empty box or one containing only hidden labels leaves the buttons of an untitled bar in place, even when the box has a background. Contract checks for bar items and spacers before treating a filled box as an avatar. A visible label beside a button still prevents an untitled header from becoming a bar.
@@ -1376,6 +1380,19 @@ collecting identities and looking up their positions. Local writes,
 nested changes and window hooks keep their usual selection and release
 order. Without prior frames or input sites, the renderer also skips
 building their removal prefixes. Fields still retire by slot.
+
+When all these occurrences are stateless text leaves with the same
+declaration and fixed numeric styles, evaluate each new text once.
+Compare the mounted styles first. Charge the full path and text, even
+when the slot stays in place. Change the readers if the expression read
+different cells but returned the same string. Validate every slot, key
+and declaration before consuming a key. A missing text binding or a
+different row shape needs ordinary placement with the evaluated values.
+Three such leaves run three bindings. Check a change of reads at equal
+text and a refused byte charge with
+`fixed_label_styles_keep_their_fields_across_changed_reads_and_refusal`.
+Check late failure and rollback with
+`label_receipts_validate_the_whole_batch_before_using_keys`.
 
 With the item and key fixed, a render that keeps the same reads and
 byte charge and has no nested regions before or after can keep the
