@@ -9,8 +9,6 @@ use exact_engine_api::*;
 use exact_plan::Plan;
 use exact_scene::Snapshot;
 
-#[path = "support/border_cases.rs"]
-mod border_cases;
 #[path = "support/borders.rs"]
 mod borders;
 #[path = "support/indexed.rs"]

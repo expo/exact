@@ -1,3 +1,6 @@
+#[path = "border_cases.rs"]
+mod border_cases;
+
 use super::*;
 
 #[test]
