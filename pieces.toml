@@ -1463,6 +1463,7 @@ grow = [
   [5, "5 lines tell a build whether an app can ever set navigationBar to none, so that other apps link no code for it. host/macos: 20 lines leave the Back item out of the toolbar while the page in front hides its bar, in windows, sheets and splits inside a tab."],
   [49, "UIKit keeps VoiceOver hints current on controls in the scene and on native tabs without changing names, values or badges."],
   [60, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
+  [32, "Keep the native tab bar in its place while a docked keyboard covers it, and end the pages of every tab at the keyboard (LLP 1172.007)."],
 ]
 
 [[piece]]
@@ -3595,7 +3596,7 @@ grow = [
   [37, "Release URL commands after a successful frame acknowledgement or a command-only turn (LLP 1247.000 D2)."],
   [92, "Send the active gradient ramp to Android when the gradient or its colour scheme changes (LLP 1066)."],
   [109, "Project Table::ButtonFace wire tag 7, glass/corner fallbacks, RTL alignment/placement, and stacked/padded button captions on Android (LLP 1069.011.001)."],
-  [52, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
+  [59, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
 ]
 
 [[piece]]
