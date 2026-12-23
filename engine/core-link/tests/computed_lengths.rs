@@ -244,7 +244,7 @@ fn a_calculation_with_a_reader_stays_linked() {
 #[test]
 fn a_whole_text_kept_in_state_is_not_refused() {
     let unheld = "calc(env(viewport-segment-width 1 0, 17px) + 1px)";
-    for text in ["space.sm", unheld, "min(1rem, 17px)"] {
+    for text in ["space.sm", unheld, "min(1rem, 17px)", "(none)"] {
         for (value, mounted) in [
             (
                 &format!("(size == \"{text}\" ? \"8px\" : size)")[..],
@@ -253,6 +253,7 @@ fn a_whole_text_kept_in_state_is_not_refused() {
             ("(wide ? \"8px\" : size)", "true"),
             ("(auto ? \"8px\" : size)", "true"),
             ("(size.includes(\"(\") ? \"8px\" : size)", "true"),
+            ("(wide ? \"8px\" : `${size}px`)", "true"),
             ("size", "!wide"),
         ] {
             let plan = contract::compile(&format!(
@@ -288,6 +289,11 @@ fn a_reader_that_another_node_links_serves_the_same_property() {
             "(n == 0 ? \"calc(10vw + 8px)\" : \"calc(10vw + 16px)\")",
         ),
         ("margin-top", "size(n == 0 ? 8 : 12, 20)", "size(8, 20)"),
+        (
+            "height",
+            "`min(${n == 0 ? \"8px\" : \"16px\"}, calc(20vw + 3rem))`",
+            "`min(${n}px, calc(20vw + 3rem))`",
+        ),
     ] {
         let derive = format!("  derive late = {value}\n");
         let plan = |value: &str| {

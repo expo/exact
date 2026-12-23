@@ -482,13 +482,13 @@ pub(super) fn length_refusals(
             && super::style::fixed_length(p, b, parse).is_none()
             && texts.iter().any(|(text, whole, kept)| {
                 // The app can hold another text in state while the length reads it.
-                !(*whole && *kept)
+                !kept
                     && super::style::text_needs_link(p, b, parse, text, *whole)
                     && !readers[&(b.id, b.written)]
                         .iter()
                         .any(|(owner, prefix, suffix)| {
                             text == prefix
-                                || text == suffix
+                                || suffix.ends_with(text.as_str())
                                 || *owner != b.expr.offset && prefix.contains(text.trim())
                         })
             })

@@ -1219,7 +1219,7 @@ pub(super) fn text_needs_link(
 }
 
 /// Each text that joins the length `binding` returns, from its own code, a derive or a value
-/// kept in state, whether it is the whole length and whether it was kept in state.
+/// kept in state, whether it is the whole length and whether it is a whole value of state.
 pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String, bool, bool)> {
     use exact_plan::{bytes::Reader, Opcode, SlotsId, StrId};
     let mut out = BTreeSet::new();
@@ -1239,7 +1239,7 @@ pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String
             let Some(alone) = joins(&code, at, slot) else {
                 continue;
             };
-            let whole = whole && alone;
+            let (whole, kept) = (whole && alone, kept && alone);
             let id = args[0] as u32;
             match op {
                 Opcode::LoadDerive => {
