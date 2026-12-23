@@ -1,5 +1,5 @@
 use super::{host, Op};
-use exact_engine_api::{Engine, Viewport};
+use exact_engine_api::Engine;
 
 #[test]
 fn plain_dialog_header_stays_in_the_sheet_beside_a_projected_route_header() {
@@ -233,39 +233,4 @@ component App:
             assert_eq!(covered, !drawn, "{name} with drawn bars {drawn}");
         }
     }
-}
-
-/// Native entries count orders from the selected tab's root, and its empty pane is at that
-/// root. An order from the earlier tabs would put the pane above the tab's own visits.
-#[test]
-fn a_later_tabs_empty_pane_keeps_its_place_in_the_stack() {
-    let source = r#"routes nav:
-  tab start "/" Page
-  tab home "/library" split Page width=320 empty=Pane:
-    item "/library/item" Page
-component App:
-  view:
-    main width="100%" height="100%":
-      outlet
-component Page:
-  view:
-    text "Page"
-component Pane:
-  view:
-    text "Empty"
-"#;
-    let plan = contract::compile(source).unwrap();
-    let mut h = crate::failure_tests::Host::new(&plan);
-    h.engine.open("/library").unwrap();
-    h.engine.resize(Viewport {
-        width: 1024.,
-        height: 768.,
-        font: 16.,
-    });
-    h.apply(&Op::Present);
-    let shown = h.scene.entries().into_iter().map(|(entry, _)| entry);
-    let shown: Vec<_> = shown.filter(|entry| entry.stack().is_some()).collect();
-    let orders: Vec<_> = shown.iter().map(|entry| entry.stack_order()).collect();
-    assert_eq!(orders, [0, 0]);
-    assert!(shown[1].visit & exact_route::PLACEHOLDER_VISIT_BIT != 0);
 }

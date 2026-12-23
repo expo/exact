@@ -104,7 +104,6 @@ impl Navigation {
                 || n.y > 0.
                 || n.x + n.width < parent.node.width
                 || n.y + n.height < parent.node.height
-                || result.covered(scene, node)
             {
                 continue;
             }
@@ -117,6 +116,7 @@ impl Navigation {
                 || p.top_right_x > 0.
                 || p.bottom_left_x > 0.
                 || p.bottom_right_x > 0.
+                || result.covered(scene, node)
             {
                 continue;
             }
