@@ -80,7 +80,9 @@ extension ExactMacAppDelegate {
       _ = host.performAccessiblePress(view.nodeId)
       owner.layoutIfNeeded()
       require(owner.firstResponder === view && control(name) === view, "\(name) lost focus")
-      require(ringUpdates > 0, "\(name) changed shape without a new focus ring")
+      require(
+        (ringUpdates > 0) == (name != "quiet"),
+        "\(name) sent \(ringUpdates) ring updates")
     }
     window.layoutIfNeeded()
     for name in ["pill", "soft", "corners"] { checkPainted(name) }
@@ -89,6 +91,9 @@ extension ExactMacAppDelegate {
     checkRadius("open", 5, .circular)
     checkRadius("capsule", 16, .continuous)
     checkRadius("glass", 12, .continuous)
+    press("quiet")
+    checkRadius("pill", 0, .continuous)
+    press("quiet")
     press("pill")
     checkPainted("pill")
     checkRadius("pill", 0, .continuous)

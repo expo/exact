@@ -713,6 +713,7 @@ fn focus_rings_follow_the_shape_a_button_shows() {
     changed = !changed
   view:
     column width="100%" height="100%" padding=20 gap=12:
+      button testId="quiet" aria-label="Quiet" press=toggle outline="none" width=96 height=32 border-radius=(changed ? 0 : 16) background-color="#336699"
       button testId="pill" aria-label="Pill" press=toggle width=96 height=32 border-radius=(changed ? 0 : 16) background-color="#336699"
       button testId="soft" aria-label="Soft" press=toggle width=120 height=48 border-radius=12 background-color="#336699"
       button testId="corners" aria-label="Corners" press=toggle width=120 height=48 border-top-left-radius=24 border-bottom-right-radius=8 background-color="#336699"
