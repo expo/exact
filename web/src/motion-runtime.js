@@ -931,16 +931,17 @@ function bindReorder(w, root) {
       let dy=scrollY && allowed(style.overflowY) ? w.m_order_scroll(y,height,dt) : 0;
       if (dx*drag.directionX<0) dx=0;
       if (dy*drag.directionY<0) dy=0;
+      if (!dx && !dy) continue;
       /*tiles{*/if (drag.grid) {
         const [maxX,maxY] = drag.grid.ranges.get(el) || [0,0];
         const sign = style.direction==='rtl' ? -1 : 1;
-        const clamp = (delta,offset,max) => delta>0 ? Math.min(delta,Math.max(0,max-offset)) :
-          Math.max(delta,Math.min(0,-offset));
-        dx = sign*clamp(sign*dx,sign*el.scrollLeft,maxX);
-        dy = clamp(dy,el.scrollTop,maxY);
+        // The range is rounded to CSS pixels. Let the browser clamp the
+        // last step against the untransformed content at its own precision.
+        const room = (delta,offset,max) => delta>0 ? Math.round(offset)<max : delta<0 && offset>0;
+        if (!room(sign*dx,sign*el.scrollLeft,maxX) && !room(dy,el.scrollTop,maxY)) continue;
+        clear();
       }
-      /*}else{*//*}tiles*/if (!dx && !dy) continue;
-      const {scrollLeft,scrollTop}=el;
+      /*}else{*//*}tiles*/const {scrollLeft,scrollTop}=el;
       el.scrollBy({left:dx,top:dy,behavior:'instant'});
       movedX ||= scrollLeft!==el.scrollLeft;
       movedY ||= scrollTop!==el.scrollTop;

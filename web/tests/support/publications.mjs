@@ -907,11 +907,11 @@ component App:
         await mouse('mousePressed',-108,0);
         await mouse('mouseReleased',0,0);
         expect(await tile('drops').textContent()).toBe('b/e,b/end,b/a,b/c,');
-        // At 125% zoom the bottom edge sits at 160 viewport pixels.
-        const rail = await page.addStyleTag({content:'#tiles{height:128px;overflow:auto;zoom:1.25}'});
+        // At 125% zoom a 126px viewport rounds to 158px, leaving 102px to scroll.
+        const rail = await page.addStyleTag({content:`#tiles{height:${dev ? 126 : 128}px;overflow:auto;zoom:1.25}`});
         await mouse('mousePressed',27,0);
         await mouse('mouseMoved',27,140);
-        await at('d',162,-100);
+        await at('d',162,dev ? -102 : -100);
         await at('b',27,140);
         // Once the last scroll event has landed, holding the edge needs no new boxes.
         expect(await tile('b').evaluate(async el => {
