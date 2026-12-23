@@ -120,22 +120,32 @@ for (const mode of ['release', 'development']) {
    test(`${mode} ${writer} accepts keys`, () => page(`typing-${writer}`, mode, typing, undefined, ready));
  }
 }
-test('the paste check detects a missing file guard', async () => {
-  const unguarded = html => once(html, "if(data?.files.length&&!data.getData('text/plain'))e.preventDefault();", '');
-  await expect(page('typing-shared-alone', 'release', (e, send) => typing(e, send, {paste:true}), unguarded))
-    .rejects.toThrow('file-only paste is cancelled');
-});
 // The single field is an admitted page (LLP 1172.011.000 section 9) and carries the admitted
 // editor; two fields on one slot are outside admission and publish the ordinary editor.
 const cancellations = {
  single: ['n.oninput=e=>{if(n.composing&&!e.isComposing)return finish(e);', anchor => 'n.onbeforeinput=()=>false;' + anchor],
- shared: ['n.onbeforeinput=()=>{n._ending=false;};', () => 'n.onbeforeinput=()=>n._ending=false;'],
+ shared: ['n.onbeforeinput??=()=>{n._ending=false;};', () => 'n.onbeforeinput??=()=>n._ending=false;'],
 };
 for (const count of ['single', 'shared']) {
+ test(`release typing-${count} detects a missing paste guard`, async () => {
+   const unguarded = html => once(html, "data?.files.length&&!data.getData('text/plain')", 'false');
+   await expect(page(`typing-${count}-alone`, 'release', (e, send) => typing(e, send, {paste:true}), unguarded))
+     .rejects.toThrow('file-only paste is cancelled');
+ });
  test(`release typing-${count} refuses the cancellation seed`, async () => {
    const [anchor, seeded] = cancellations[count];
    const cancel = html => once(html, anchor, seeded(anchor));
-   await expect(page(`typing-${count}-alone`, 'release', typing, cancel))
+   async function afterComposition(e, send) {
+     await e(`{
+       const field = document.querySelector('[data-testid=typed]');
+       field.focus();
+       field.dispatchEvent(new CompositionEvent('compositionstart'));
+       field.dispatchEvent(new CompositionEvent('compositionend'));
+     }`);
+     await typing(e, send);
+   }
+   await page(`typing-${count}-alone`, 'release', afterComposition);
+   await expect(page(`typing-${count}-alone`, 'release', afterComposition, cancel))
      .rejects.toThrow('typed field and published value');
  });
 }

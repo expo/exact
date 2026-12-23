@@ -35,8 +35,24 @@ impl Reader {
 }
 
 impl Hooks {
-    pub(super) fn text_writer_script(&self) -> String {
-        crate::events::compact_script(pick(self.text_writer, include_str!("textarea.js")))
+    pub(super) fn text_writer_script(&self) -> Result<String, String> {
+        if !self.text_writer {
+            return Ok(String::new());
+        }
+        let plain_input =
+            self.text && !self.typed_input && !self.other_rows && !self.managed_textarea;
+        let unsupported = if plain_input {
+            "||n.selectionStart==null"
+        } else {
+            include_str!("unsupported.js")
+        };
+        compact_parts(
+            include_str!("textarea.js"),
+            &[
+                ("unsupported", unsupported),
+                ("single", pick(!plain_input, "&&n.localName==='input'")),
+            ],
+        )
     }
 
     pub(super) fn single_line(&self) -> bool {
@@ -93,7 +109,7 @@ impl Hooks {
         let live = pick(self.removable, "if(!n._retired)");
         let closed = self.closed();
         let open = closed.map_or_else(String::new, |closed| format!("!n.matches('{closed}')"));
-        let mut runtime = self.text_writer_script();
+        let mut runtime = self.text_writer_script()?;
         runtime.push_str(&compact_parts(
             include_str!("text.js"),
             &[
