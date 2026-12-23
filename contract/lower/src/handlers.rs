@@ -42,7 +42,7 @@ impl Lowerer<'_> {
         if event == "submit" && tag == "textarea" {
             return err(
                 "lower-handler-tag",
-                "A `textarea` has no `submit` because Return inserts a newline. \
+                "a `textarea` has no `submit` because Return inserts a newline. \
                  For multiline text, use `textarea bind=draft` followed by `button \"Send\" press=send`. \
                  To send on Return, use a single-line `input bind=draft submit=send`. \
                  Keep the field's label.",
