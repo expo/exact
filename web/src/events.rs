@@ -613,36 +613,25 @@ fn runtime_for(
             "if(row.event[1]==='Edge'){listEdge(n,row);return;}"
         });
     }
-    let (attach, call) = if multi {
-        (
-            "if((n._eventAttached??=new Set()).has(id))return;n._eventAttached.add(id);",
-            "n._events[id]",
-        )
-    } else {
-        (
-            "if(n._eventAttached)return;n._eventAttached=true;",
-            "n._eventRun",
-        )
-    };
-    let mut dispatch = if hooks.text_input && controls == Some(true) {
-        format!("controlRun(n,e,{call})")
-    } else if controls == Some(true) {
-        format!("controlRun(n,e,e=>{call}(e))")
-    } else {
-        format!("{call}(e)")
-    };
-    // A consumed key can unmount its sheet before bubbling to a shortcut
-    // on the next route. Never send that key to the new view.
-    if routed && kinds.contains(&EventKind::Key) {
-        dispatch.insert_str(
-            0,
-            "!(e.type==='keydown'&&e.defaultPrevented&&e.target?.isConnected===false)&&",
-        );
-    }
+    let attach = choose(
+        multi,
+        "if((n._eventAttached??=new Set()).has(id))return;n._eventAttached.add(id);",
+        "if(n._eventAttached)return;n._eventAttached=true;",
+    );
+    let call = choose(multi, "n._events[id]", "n._eventRun");
     // Keep the modal boundary for this event even if a handler closes the dialog.
-    if hooks.modal_keys {
-        dispatch.insert_str(0, "(e.type!=='keydown'&&e.type!=='keyup'||(e._keyModal??=e.target?.closest?.('dialog:modal'))?.contains(n)!==false)&&");
-    }
+    let mut guard = String::new();
+    guard.push_if(hooks.modal_keys, "(e.type!=='keydown'&&e.type!=='keyup'||(e._keyModal??=e.target?.closest?.('dialog:modal'))?.contains(n)!==false)&&");
+    // A consumed key can unmount its sheet before bubbling to the next route.
+    guard.push_if(
+        routed && kinds.contains(&EventKind::Key),
+        "!(e.type==='keydown'&&e.defaultPrevented&&e.target?.isConnected===false)&&",
+    );
+    let dispatch = match (controls, hooks.text_input) {
+        (Some(true), true) => format!("controlRun(n,e,{call})"),
+        (Some(true), false) => format!("controlRun(n,e,e=>{call}(e))"),
+        _ => format!("{call}(e)"),
+    };
     out.push_if(
         kinds.contains(&EventKind::Blur) && (retire || hooks.route_blur && !multi),
         "if(row.event[0]==='blur')n._retireBlur=row.press;",
@@ -661,10 +650,10 @@ fn runtime_for(
     ];
     out.push_if(hooks.native_views && kinds.iter().any(|kind| MODULE_EVENTS.contains(kind)), "const mv=row.press.moduleEvent?'exact:event:'+row.press.moduleEvent:{click:'press',change:'change',pointerenter:'hover',focus:'focus',blur:'blur',keydown:'key',submit:'submit',load:'load',message:'message'}[row.event[0]];if(mv)(n._modEvents??={})[mv]=row.press;");
     if hooks.text_input && controls == Some(true) {
-        out.push_str(&format!("{attach}const run=e=>{dispatch};"));
+        out.push_str(&format!("{attach}const run=e=>{guard}{dispatch};"));
     } else {
         out.push_str(&format!(
-            "{attach}const run=e=>{{if(r.isConnected&&r.contains(n)&&{live}{call}){dispatch}}};"
+            "{attach}const run=e=>{{if(r.isConnected&&r.contains(n)&&{live}{call}){guard}{dispatch}}};"
         ));
     }
     if controls.is_some() && !hooks.text_input {
@@ -752,12 +741,8 @@ fn runtime_for(
     if hooks.root_capture && has(Attachment::Capture) {
         // Rows can attach before insertion. Check the current children at dispatch
         // so a removed row never leaves a listener on the document.
-        let route = if hooks.client_shell {
-            // route-keys.js already delivers body keys to the active navigation host.
-            "if(e.target!==r||!n._navigateRun)"
-        } else {
-            ""
-        };
+        // route-keys.js already delivers body keys to the active navigation host.
+        let route = pick(hooks.client_shell, "if(e.target!==r||!n._navigateRun)");
         removal.push_str(&format!(
             "if(r===document.body)document.addEventListener('keydown',e=>{{\
              if((e.target===r||e.target===document.documentElement)&&r.isConnected&&!r.querySelector('dialog:modal'))\
