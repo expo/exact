@@ -8,15 +8,17 @@ internal const val TRANSFORM_RELEASE = 13
 internal const val PHOTO_HANDLE = 24
 
 internal data class CanvasMotion(
-    val kind: Int, val depth: Int, val touch: Int,
+    val kind: Int, val depth: Int, val policy: Int,
     val tx: Float, val ty: Float, val scale: Float,
     val timing: CanvasTiming?,
     val opacityTiming: CanvasTiming? = null,
     val translateTiming: CanvasTiming? = null, val txPct: Float = 0f, val tyPct: Float = 0f,
 ) {
+    // Only the low two bits restrict scrolling. Layout pan listeners occupy bits 2–4.
+    val touch get() = policy and 3
     val hasScale get() = scale != 1f || timing != null
     val hasTransform get() = hasScale || tx != 0f || ty != 0f || opacityTiming != null || translateTiming != null
-    val empty get() = kind == 0 && touch == 0 && !hasTransform
+    val empty get() = kind == 0 && policy == 0 && !hasTransform
 }
 
 internal data class CanvasTiming(val curve: Int, val duration: Float, val delay: Float,
@@ -65,10 +67,12 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val node = checkNotNull(nodeById(id)) { "Missing motion node" }
         val kind = buf.int
         val depth = buf.int
-        val touch = buf.int
+        val policy = buf.int
         check((kind == 0 && depth == 0) ||
             ((kind == HEIGHT_HANDLE || kind == PHOTO_HANDLE) && depth in 1..MAX_SCENE_DEPTH))
-        check(touch in 0..3)
+        check(policy in 0..3 || (kind == 0 && policy in 4..31 && policy and 4 != 0)) {
+            "Invalid touch policy $policy for motion kind $kind"
+        }
         val tx = buf.float
         val ty = buf.float
         val scale = buf.float
@@ -84,35 +88,38 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val txPct = if (translate != null) buf.float else 0f
         val tyPct = if (translate != null) buf.float else 0f
         check(txPct.isFinite() && tyPct.isFinite())
-        val empty = kind == 0 && touch == 0 && scale == 1f && timing == null && tx == 0f && ty == 0f &&
+        val empty = kind == 0 && policy == 0 && scale == 1f && timing == null && tx == 0f && ty == 0f &&
             opacity == null && translate == null
         val prev = node.motion
-        val moveOnly = prev != null && prev.kind == kind && prev.depth == depth && prev.touch == touch &&
-            prev.scale == scale && prev.timing == timing && prev.opacityTiming == opacity && prev.translateTiming == translate
-        val changed = if (empty) {
-            prev != null
-        } else {
-            !(moveOnly && prev.tx == tx && prev.ty == ty && prev.txPct == txPct && prev.tyPct == tyPct)
-        }
-        if (changed) {
-            val next = if (empty) null else CanvasMotion(kind, depth, touch, tx, ty, scale, timing, opacity, translate, txPct, tyPct)
-            node.motion = next
-            if (next == null) motionIds.remove(id) else motionIds.add(id)
+        val sameBinding = prev != null && prev.kind == kind && prev.depth == depth &&
+            prev.policy == policy && prev.scale == scale && prev.timing == timing &&
+            prev.opacityTiming == opacity && prev.translateTiming == translate
+        if (empty && prev == null) return@repeat
+        if (sameBinding && prev.tx == tx && prev.ty == ty && prev.txPct == txPct && prev.tyPct == tyPct) return@repeat
+
+        val next = if (empty) null else CanvasMotion(
+            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct,
+        )
+        node.motion = next
+        if (next == null) motionIds.remove(id) else motionIds.add(id)
+        val pureTranslate = sameBinding && next != null
+        // EXTF updates the displayed bounds. Adding or removing a transform still changes ownership.
+        val movingPan = LAYOUT_PANS && translate == null && pureTranslate && policy and 4 != 0 &&
+            prev.hasTransform && (tx != 0f || ty != 0f)
+        if (!movingPan) {
             gesturesChanged = true
             axTopologyChanged = true
-            // Pure translation motion update keeps the node's own RenderNode valid and
-            // marks its enclosing parent dirty once across sibling updates.
-            if (moveOnly && next != null) {
-                val pid = node.parentId
-                if (pid != 0 && pid != lastDirtyParent) {
-                    lastDirtyParent = pid
-                    val parent = nodeById(pid)
-                    if (parent != null && !parent.isScrollable) markEnclosingRowDirty(pid)
-                }
-            } else {
-                node.renderDirty = true
-                markEnclosingRowDirty(id)
+        }
+        if (pureTranslate) {
+            val pid = node.parentId
+            if (pid != 0 && pid != lastDirtyParent) {
+                lastDirtyParent = pid
+                val parent = nodeById(pid)
+                if (parent != null && !parent.isScrollable) markEnclosingRowDirty(pid)
             }
+        } else {
+            node.renderDirty = true
+            markEnclosingRowDirty(id)
         }
     }
 }
