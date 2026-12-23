@@ -20,7 +20,6 @@ const val KIND_IMAGE = 6
 const val KIND_VIDEO = 7
 const val KIND_SVG = 8
 const val KIND_NATIVE_VIEW = 9
-const val VECTOR_TAIL_MAGIC = 0x45585643
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -113,8 +112,6 @@ const val MASK_SCROLL = 1 shl 4
 const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
-
-const val ENTRIES_TAIL_MAGIC = 0x454E5452
 
 class SceneNode(var id: Int) : ControlNode() {
     var generation: Int = 0
@@ -463,6 +460,8 @@ class SceneState : ControlOwner() {
     }
 
     private fun recycleNode(node: SceneNode) {
+        if (STATUS_BAR_STYLE) removeStatus(node)
+        if (BOX_SHADOWS) removeShadow(node)
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -920,6 +919,8 @@ class SceneState : ControlOwner() {
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
                 node.placeholder = readUtf8(buf)
+                if (STATUS_BAR_STYLE) readStatus(node, buf)
+                if (BOX_SHADOWS) readShadow(node, buf)
                 if (DATE_PICKERS) removePicker(id)
                 node.fieldHints = when (val tag = buf.get().toInt() and 0xFF) {
                     0 -> null
@@ -1146,6 +1147,7 @@ class SceneState : ControlOwner() {
             }
         }
 
+        if (BOX_SHADOWS) indexShadows(parentsChanged || scrollableTopologyChanged)
         readGestureAndReorderTails(buf, nodeCount, removedCount, trackAx, parentsChanged)
         oldEntriesScratch[0] = null
         if (readEntriesTail(buf, trackAx, oldEntriesScratch)) {
