@@ -235,7 +235,8 @@ two children fit in the reader entry.
 
 When a revision releases its pending records with an empty journal,
 trim each empty scratch list to at most 2 KiB. Shrink the layout preimage
-directory when at most a quarter of its capacity is in use. Release bulk
+directory when at most a quarter of its capacity is in use. Allocate the
+directory on first use and keep one pointer to it in the session. Release bulk
 mark and staged text pages. A single edit at a high slot keeps its scratch
 pages for reuse. The first removal reserves one bit per page, 128 bytes
 per session. Mark the pages touched by removals independently of the
