@@ -420,19 +420,15 @@ pub(crate) struct OwnerPolicy {
     pub keyboard_guide: bool,
     pub keyboard_tracking: bool,
     pub chain: bool,
-    pub reserved: bool,
+    pub insets: selection::inset_readers::InsetReaders,
     pub reloadable: bool,
     pub vertical_bar: bool,
     pub sidebar: bool,
     pub bar_width: bool,
     pub view_geometry: bool,
-    pub regions: bool,
     pub document_regions: bool,
     pub inspector: bool,
     pub search_detail: bool,
-    pub inset_padding: bool,
-    pub dynamic_inset_padding: bool,
-    pub scroll_credit: bool,
     pub reorder_credit: bool,
     pub element_scroll: bool,
     pub scroll_policy: bool,
@@ -444,7 +440,6 @@ pub(crate) struct OwnerPolicy {
     pub scroll_drag_start: bool,
     pub scroll_changes: bool,
     pub scroll_completion: bool,
-    pub routed: bool,
 }
 
 impl OwnerPolicy {
@@ -473,7 +468,11 @@ impl OwnerPolicy {
     }
 
     fn owner_band(self) -> bool {
-        self.reserved || self.bar_width || self.vertical_bar || self.sidebar || self.keyboard_guide
+        self.insets.reserved
+            || self.bar_width
+            || self.vertical_bar
+            || self.sidebar
+            || self.keyboard_guide
     }
 }
 
@@ -492,13 +491,10 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         .next()
         .and_then(|code| selection::literal_string(plan, code));
     let insets = selection::inset_readers::inset_readers(plan);
-    let routed = insets.routed;
-    let regions = insets.regions;
     let scroll_content_inset = has(PropId::ScrollContentInset);
-    let scroll_credit = insets.scroll_credit;
-    let reorder_credit = scroll_credit && has(PropId::ReorderFor);
+    let reorder_credit = insets.scroll_credit && has(PropId::ReorderFor);
     let hatch = |name: &str| {
-        routed
+        insets.routed
             && selection::property_values(plan, PropId::Hatch)
                 .any(|code| selection::literal_string(plan, code) == Some(name))
     };
@@ -507,7 +503,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let inspector = !plan.route_inspectors.is_empty();
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
-        || routed
+        || insets.routed
             && (selection::header_search(plan)
                 || plan
                     .bindings
@@ -522,7 +518,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let scroll_policy = selection::native_property(plan, &safe_area::SCROLL_PROPERTIES);
     OwnerPolicy {
         chain,
-        reserved: insets.reserved,
+        insets,
         reloadable: false,
         bar_width,
         vertical_bar,
@@ -549,10 +545,8 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || keyboard_reader
             // Fitted sheets need the controller's safe area before their content resizes.
             || fitted_routes(&route_detent_specs(plan)).next().is_some(),
-        regions,
-        document_regions: regions
+        document_regions: insets.regions
             || selection::style_reads(plan, |_, _, s| selection::reads_layout_region(s)),
-        routed,
         owner_keyboard: owner_keyboard || keyboard_reader,
         keyboard_guide: exact_core_plan::geometry_keyboard_guide(plan),
         keyboard_tracking: exact_core_plan::geometry_keyboard_tracking(plan),
@@ -563,13 +557,10 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         scroll_drag_start: selection::scroll_drag_start(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
         scroll_completion: listens(exact_plan::EventKind::Scrollend),
-        inset_padding: insets.padding,
-        dynamic_inset_padding: insets.dynamic_padding,
-        scroll_credit,
         reorder_credit,
         element_scroll: exact_core_link::plan_uses_element_scroll(plan),
         keep_height: owner_keyboard
-            || (routed && keyboard_reader)
+            || (insets.routed && keyboard_reader)
             || matches!(widget, Some("overlays-content" | "resizes-visual")),
     }
 }
@@ -611,7 +602,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
             hooks.live_routes() => [r#"@MainActor func wantsReserved(_ view: SessionView) -> Bool {
   loadedRoutes(view)?.insets.reserved == true
 }
-"#] else &fixed_reader("wantsReserved", policy.reserved);
+"#] else &fixed_reader("wantsReserved", policy.insets.reserved);
             policy.reloadable => [r#"@MainActor func readsNativeHierarchy(_ view: SessionView, routed: Bool = false) -> Bool {
   guard let session = view.session else { return false }
   return exact_session_reads_native_hierarchy(session, routed)
@@ -700,11 +691,11 @@ class RouteStack: UINavigationController {
 }
 @MainActor func usesOwnerViewport(_ view: SessionView) -> Bool { usesLoadedOwners(view, routed: true) }
 "#];
-        !live && owner && hooks.window_host && policy.routed =>
+        !live && owner && hooks.window_host && policy.insets.routed =>
             ["@MainActor func usesOwnerViewport(_ view: SessionView) -> Bool { true }\n"];
         hooks.fold_env && policy.document_regions =>
             ["@MainActor func usesDocumentRegions(_ view: SessionView) -> Bool { true }\n"];
-        !live && policy.regions && mounted =>
+        !live && policy.insets.regions && mounted =>
             ["@MainActor func usesOwnerRegions(_ view: SessionView) -> Bool { true }\n"];
         owner && hooks.window_host => [
             "@MainActor func refreshMountedOwners(_ view: SessionView) {\n",
@@ -730,8 +721,8 @@ class RouteStack: UINavigationController {
     }
     let needs_credit = live
         || (hooks.gestures && policy.reorder_credit)
-        || ((hooks.snap || hooks.field) && policy.scroll_credit)
-        || (policy.element_scroll && (policy.inset_padding || policy.scroll_credit));
+        || ((hooks.snap || hooks.field) && policy.insets.scroll_credit)
+        || (policy.element_scroll && (policy.insets.padding || policy.insets.scroll_credit));
     let viewport = hooks.scroll && hooks.viewport;
     let credit = needs_credit && viewport;
     let reader =
@@ -745,11 +736,12 @@ class RouteStack: UINavigationController {
         !credit && viewport => ["struct ReorderClearance: Equatable { @inline(__always) init(edges: UIEdgeInsets) {} }\n"];
         !credit && reader => ["@inline(__always) func reorderCredit(_ view: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }\n"];
     }
-    if (policy.inset_padding || live) && viewport {
+    let padding = policy.insets.padding || live;
+    if padding && viewport {
         let apply = "(_ view: SessionView) {\n  view.applyScrollInsets(cover: view.viewportCover, barChanges: [])\n}\n";
         swift_sources! { out;
             !owner => ["@MainActor func refreshScrollTerms", apply];
-            policy.dynamic_inset_padding && !live => ["@MainActor func refreshUnpublishedPadding", apply];
+            policy.insets.dynamic_padding && !live => ["@MainActor func refreshUnpublishedPadding", apply];
             live => [r#"@MainActor func usesScrollPadding(_ view: SessionView) -> Bool {
   loadedRoutes(view)?.insets.padding == true
 }
@@ -759,23 +751,40 @@ class RouteStack: UINavigationController {
 }
 "#] else "@MainActor func usesScrollPadding(_ view: SessionView) -> Bool { true }\n";
         }
-        out.push_str(r#"@MainActor func stripBacking(_ view: UIView, _ frame: CGRect) -> CGRect {
+    }
+    let editor = hooks.textarea && !hooks.worker_engine && hooks.native_hints;
+    let universal = hooks.resident || hooks.development;
+    let scroll_policy = viewport && !hooks.canvas && (policy.scroll_policy || universal);
+    swift_sources! { out;
+        padding && viewport => [r#"@MainActor func stripBacking(_ view: UIView, _ frame: CGRect) -> CGRect {
   (view as? ViewportScroll)?.stripFrame(frame) ?? frame
 }
 @MainActor func stripClipWidth(_ view: UIView, _ width: CGFloat) -> CGFloat {
   guard let strip = view as? ViewportScroll else { return width }
   return width - strip.stripInsets.left - strip.stripInsets.right
 }
-@MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollClearance? {
+"#];
+        padding && (viewport || editor) => [r#"@MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollClearance? {
   guard let session = view.session else { return nil }
   var insets = ExactScrollClearance()
   return exact_session_scroll_clearance(session, revision, node, &insets) ? insets : nil
 }
-"#);
-    }
-    let universal = hooks.resident || hooks.development;
-    let scroll_policy = viewport && !hooks.canvas && (policy.scroll_policy || universal);
-    swift_sources! { out;
+"#];
+        padding && editor => [r#"@MainActor func creditTextPadding(_ view: SessionView, _ field: UITextView, _ edges: inout UIEdgeInsets) {
+  guard let revision = view.snapshot?.header.revision,
+    let paid = scrollPaddingHook(view, revision, UInt32(clamping: field.tag))?.credit else { return }
+  // Automatic adjustment can switch off when deducting the band makes the text fit.
+  let covered = max(paid.top, paid.left, paid.bottom, paid.right) > 0
+  let policy: UIScrollView.ContentInsetAdjustmentBehavior = covered ? .always : .automatic
+  if field.contentInsetAdjustmentBehavior != policy { field.contentInsetAdjustmentBehavior = policy }
+  let adjusted = field.adjustedContentInset
+  let own = field.contentInset
+  edges.top -= min(CGFloat(paid.top), max(0, adjusted.top - own.top))
+  edges.left -= min(CGFloat(paid.left), max(0, adjusted.left - own.left))
+  edges.bottom -= min(CGFloat(paid.bottom), max(0, adjusted.bottom - own.bottom))
+  edges.right -= min(CGFloat(paid.right), max(0, adjusted.right - own.right))
+}
+"#];
         scroll_policy => [include_str!("../../../swift/ScrollPolicy.swift")];
         scroll_policy && (policy.scroll_content_inset || universal) => [r#"@MainActor func appliedScrollMarginWidth(_ view: SessionView, _ id: UInt32) -> CGFloat {
   guard let margin = view.scrollInsets.applied[id]?.policy?.content else { return 0 }
