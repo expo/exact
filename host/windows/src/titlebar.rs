@@ -43,6 +43,9 @@ impl Cutout {
     /// Pass a live device context for the window's client area.
     pub unsafe fn clear(&self, dc: HDC) {
         let (left, height) = self.place();
+        if height == 0 {
+            return;
+        }
         let mut clip = RECT::default();
         GetClipBox(dc, &mut clip);
         PatBlt(dc, left, 0, clip.right - left, height, BLACKNESS);
@@ -56,11 +59,14 @@ impl Cutout {
     /// Pass the window that shows `frame` at `width` pixels.
     pub unsafe fn tint(&self, hwnd: HWND, frame: &display::Frame, width: u32) {
         let (left, height) = self.place();
+        if height == 0 {
+            return;
+        }
         let beside = (left - 1).max(0) as u32 * frame.width / width.max(1);
         let Some(&page) = frame.pixels.get(beside as usize) else {
             return;
         };
-        if height == 0 || self.0 .1.swap(page, Ordering::Relaxed) == page {
+        if self.0 .1.swap(page, Ordering::Relaxed) == page {
             return;
         }
         let [_, r, g, b] = page.to_be_bytes();

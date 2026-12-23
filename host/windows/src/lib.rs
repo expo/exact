@@ -273,8 +273,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     #[cfg(feature = "button-access")]
     const COMMAND_BUTTONS: bool = false;
     /// Extend the page into the title bar, where space beside its buttons moves
-    /// the window. Needs COMMAND_BUTTONS, which reports where the named buttons
-    /// are. Put no other control there, and leave room for the system buttons.
+    /// the window. Needs COMMAND_BUTTONS and at most one text field, so the host
+    /// knows where the named buttons are. Put no other control there, and leave
+    /// room for the system buttons.
     #[cfg(feature = "titlebar")]
     const TITLE_BAR: bool = false;
     /// With COMMAND_BUTTONS, include visible buttons inside scroll areas.

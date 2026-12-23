@@ -367,7 +367,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     };
     #[cfg(feature = "titlebar")]
     if const {
-        assert!(C::COMMAND_BUTTONS || !C::TITLE_BAR);
+        assert!(crate::buttons::exposed::<C>() || !C::TITLE_BAR);
         C::TITLE_BAR && !cfg!(feature = "warp")
     } {
         let shown = targets.watch_buttons();

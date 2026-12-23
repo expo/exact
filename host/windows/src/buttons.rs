@@ -95,7 +95,7 @@ impl Slot {
 }
 
 /// Whether this window lets another process or a global shortcut reach its commands.
-pub(super) fn exposed<C: Sources>() -> bool {
+pub(super) const fn exposed<C: Sources>() -> bool {
     #[cfg(feature = "fields")]
     if C::INPUTS > 1 {
         return false;
