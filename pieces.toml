@@ -383,6 +383,7 @@ grow = [
   [99, "Clip covered route panes and restore focus and pointer input on traversal (LLP 1172.007.000 D6)."],
   [-169, "Share activation flags, input checks and route emitters. Retain 150 of the 319 lines saved (LLP 1177.010 W5)."],
   [126, "The page canvas takes the opaque background of a web root, so that colour shows behind the status bar, below short pages and in overscroll, and follows state, local mode and development edits."],
+  [1, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
 ]
 
 [[piece]]
@@ -1469,6 +1470,7 @@ grow = [
   [69, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [9, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
   [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
+  [147, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
 ]
 
 [[piece]]
@@ -2304,6 +2306,7 @@ grow = [
   [273, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
   [111, "Host/macos: 167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
   [93, "Native apps can use Forma number tokens for opacity, flex growth and press feedback even when a conditional action or component argument supplies the token."],
+  [78, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
 ]
 
 [[piece]]
@@ -4822,6 +4825,7 @@ grow = [
   [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
   [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [209, "167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
+  [1, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
 ]
 
 [[piece]]
