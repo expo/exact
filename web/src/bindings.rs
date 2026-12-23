@@ -432,7 +432,13 @@ fn version_inputs(
         }
     }
     if !scope.flat && kind != Version::Resource {
-        values.extend(scope.values(plan));
+        // A row is kept until an input changes, and a shared component reads its caller
+        // only through its parameters.
+        values.extend(if scope.component_def.is_some() {
+            crate::shapes::environment(plan, scope)
+        } else {
+            scope.values(plan)
+        });
     }
     let mut values: Vec<_> = values.into_iter().collect();
     let router = router.then(|| {

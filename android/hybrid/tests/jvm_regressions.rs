@@ -220,15 +220,22 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListPlacementTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/WallClockTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/SupabaseTest.kt"));
+    collect_files(
+        &root.join("android/hybrid/tests/fixtures/supabase/modules/supabase/android"),
+        "kt",
+        None,
+        &mut full_kt,
+    );
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoControlsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DialogSheetTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GradientCanvasTest.kt"));
-    full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/LayoutPanTest.kt"));
     let full_cp = std::env::join_paths([&android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -856,12 +863,14 @@ object PlainStubParityTest {
         stdout.contains("AndroidHybridRegressionTest passed"),
         "unexpected JVM output: {stdout}"
     );
-    for suite in ["HttpTransportTest", "ListPlacementTest", "BackdropBlurTest"] {
+    for suite in [
+        "exact.android.BackdropBlurTest",
+        "exact.android.HttpTransportTest",
+        "exact.android.ListPlacementTest",
+        "exact.local.supabase.SupabaseTest",
+    ] {
         run_checked(
-            jdk.command("java")
-                .arg("-cp")
-                .arg(&run_cp)
-                .arg(format!("exact.android.{suite}")),
+            jdk.command("java").arg("-cp").arg(&run_cp).arg(suite),
             suite,
         );
     }
