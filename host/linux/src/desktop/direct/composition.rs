@@ -21,43 +21,123 @@ fn surrounding(value: &str, cursor: usize, anchor: usize) -> (&str, i32, i32) {
     (text, (cursor - start) as i32, (anchor - start) as i32)
 }
 
-// The two byte counts exclude the selection. Validate both sides before
-// changing anything, including a commit in the same batch.
-fn replace(
-    value: &mut String,
-    cursor: &mut usize,
-    anchor: &mut usize,
-    delete: (u32, u32),
-    commit: Option<&str>,
-) -> bool {
-    let (before, after) = (delete.0 as usize, delete.1 as usize);
-    let left = (*cursor).min(*anchor);
-    let right = (*cursor).max(*anchor);
-    if delete != (0, 0) {
-        let (window, a, b) = surrounding(value, left, right);
-        if before > a as usize || after > window.len() - b as usize {
+#[derive(Default)]
+pub(super) struct History {
+    entries: std::collections::VecDeque<Change>,
+    position: usize,
+    pub(super) typing: bool,
+}
+
+struct Change {
+    start: usize,
+    removed: String,
+    inserted: String,
+    before: (usize, usize),
+    after: (usize, usize),
+}
+
+impl History {
+    pub(super) fn retained(&self) -> bool {
+        !self.entries.is_empty()
+    }
+    fn record(&mut self, change: Change, typing: bool) {
+        self.entries.truncate(self.position);
+        if let Some(last) = self.entries.back_mut().filter(|last| {
+            self.typing
+                && typing
+                && change.removed.is_empty()
+                && last.after == change.before
+                && last.start + last.inserted.len() == change.start
+        }) {
+            last.inserted.push_str(&change.inserted);
+            last.after = change.after;
+        } else {
+            self.entries.push_back(change);
+        }
+        self.typing = typing;
+        let cost = |c: &Change| c.removed.len() + c.inserted.len();
+        let mut bytes = self.entries.iter().map(cost).sum::<usize>();
+        while self.entries.len() > 64 || bytes > 8 * 1024 * 1024 {
+            bytes -= cost(&self.entries.pop_front().unwrap());
+        }
+        self.position = self.entries.len();
+    }
+}
+impl Editor {
+    pub(super) fn replay(&mut self, redo: bool) -> bool {
+        let h = &mut self.history;
+        h.typing = false;
+        let index = if redo {
+            h.position
+        } else {
+            h.position.wrapping_sub(1)
+        };
+        let Some(c) = h.entries.get(index) else {
+            return false;
+        };
+        let (length, text, selection) = if redo {
+            (c.removed.len(), &c.inserted, c.after)
+        } else {
+            (c.inserted.len(), &c.removed, c.before)
+        };
+        self.value.replace_range(c.start..c.start + length, text);
+        (self.anchor, self.cursor) = selection;
+        h.position = index + usize::from(redo);
+        self.reset = true;
+        true
+    }
+
+    // For a deletion key the range can extend beyond the original caret.
+    // The two input-method byte counts exclude the selection.
+    pub(super) fn replace(
+        &mut self,
+        delete: (u32, u32),
+        commit: Option<&str>,
+        keys: Option<(usize, usize)>,
+    ) -> bool {
+        self.compose.cancel();
+        let (anchor, cursor) = keys.unwrap_or((self.anchor, self.cursor));
+        let (before, after) = (delete.0 as usize, delete.1 as usize);
+        let left = cursor.min(anchor);
+        let right = cursor.max(anchor);
+        if delete != (0, 0) {
+            let (window, a, b) = surrounding(&self.value, left, right);
+            if before > a as usize || after > window.len() - b as usize {
+                return false;
+            }
+        } else if commit.is_none() {
             return false;
         }
+        let start = left - before;
+        let end = right + after;
+        if !self.value.is_char_boundary(start) || !self.value.is_char_boundary(end) {
+            return false;
+        }
+        let previous = (self.anchor, self.cursor);
+        let text = if let Some(text) = commit {
+            let text = text.split(['\r', '\n']).next().unwrap_or_default();
+            self.cursor = start + text.len();
+            self.anchor = self.cursor;
+            text
+        } else {
+            self.cursor -= before;
+            self.anchor -= before;
+            &self.value[left..right]
+        };
+        if self.value[start..end] != *text {
+            let change = Change {
+                start,
+                removed: self.value[start..end].to_owned(),
+                inserted: text.to_owned(),
+                before: previous,
+                after: (self.anchor, self.cursor),
+            };
+            let typing = keys.is_some() && !text.is_empty();
+            self.value.replace_range(start..end, &change.inserted);
+            self.history.record(change, typing);
+        }
+        true
     }
-    let start = left - before;
-    let end = right + after;
-    if !value.is_char_boundary(start) || !value.is_char_boundary(end) {
-        return false;
-    }
-    if let Some(text) = commit {
-        let text = text.split(['\r', '\n']).next().unwrap_or_default();
-        value.replace_range(start..end, text);
-        *cursor = start + text.len();
-        *anchor = *cursor;
-    } else if delete != (0, 0) {
-        value.replace_range(right..end, "");
-        value.replace_range(start..left, "");
-        *cursor -= before;
-        *anchor -= before;
-    } else {
-        return false;
-    }
-    true
 }
 
 #[derive(Default)]
@@ -71,6 +151,12 @@ pub(super) struct Mark {
     pub(super) text: String,
     begin: i32,
     end: i32,
+}
+
+impl Mark {
+    pub(super) fn key(&self) -> (&str, i32, i32) {
+        (&self.text, self.begin, self.end)
+    }
 }
 
 pub(super) struct Method {
@@ -157,6 +243,7 @@ impl Method {
 
 impl Editor {
     pub fn cancel_mark(&mut self) -> bool {
+        self.compose.cancel();
         if self.mark.take().is_some() {
             self.reset = true;
             true
@@ -205,12 +292,25 @@ fn in_session(first: u32, last: u32, event: u32) -> bool {
     last.wrapping_sub(event) <= last.wrapping_sub(first)
 }
 
+impl Model {
+    pub(super) fn commit_text(&mut self, delete: (u32, u32), text: Option<&str>) {
+        if self
+            .editor
+            .as_mut()
+            .is_some_and(|e| e.replace(delete, text, None))
+        {
+            self.send_edit();
+        }
+    }
+}
+
 impl Method {
     pub fn receive(&mut self, host: &mut Model, event: Event) {
         if matches!(event, Event::Enter { .. } | Event::Leave { .. }) {
             self.entered = matches!(event, Event::Enter { .. });
             self.clear();
             if let Some(e) = &mut host.editor {
+                e.compose.cancel();
                 host.dirty |= e.mark.take().is_some();
             }
             return;
@@ -250,101 +350,13 @@ impl Method {
                 host.dirty |= e.mark.is_some() || batch.mark.is_some();
                 e.mark = batch.mark;
                 self.from_method = true;
-                if replace(
-                    &mut e.value,
-                    &mut e.cursor,
-                    &mut e.anchor,
-                    batch.delete,
-                    batch.commit.as_deref(),
-                ) {
-                    host.dirty = true;
-                    host.send_edit();
-                }
+                host.commit_text(batch.delete, batch.commit.as_deref());
             }
             _ => {}
         }
     }
 }
 
-#[test]
-fn seeded_delayed_commit_cannot_cross_editors_at_wrap() {
-    assert!(!in_session(7, 9, 5));
-    assert!(in_session(7, 9, 7));
-    assert!(!in_session(u32::MAX, 1, u32::MAX - 1));
-    assert!(in_session(u32::MAX, 1, 0));
-    assert!(!in_session(u32::MAX, 1, 2));
-}
-
-#[test]
-fn seeded_composition_preserves_character_boundaries_and_selection() {
-    let mut text = String::from("a界xéz");
-    let mut cursor = 5;
-    let mut anchor = 4;
-    assert!(!replace(
-        &mut text,
-        &mut cursor,
-        &mut anchor,
-        (1, 2),
-        Some("東")
-    ));
-    assert!(!replace(
-        &mut text,
-        &mut cursor,
-        &mut anchor,
-        (3, 1),
-        Some("東")
-    ));
-    assert_eq!((&*text, cursor, anchor), ("a界xéz", 5, 4));
-    assert!(replace(
-        &mut text,
-        &mut cursor,
-        &mut anchor,
-        (3, 2),
-        Some("東")
-    ));
-    assert_eq!((&*text, cursor, anchor), ("a東z", 4, 4));
-    anchor = 1;
-    assert!(replace(&mut text, &mut cursor, &mut anchor, (1, 1), None));
-    assert_eq!((&*text, cursor, anchor), ("東", 3, 0));
-    assert!(!replace(&mut text, &mut cursor, &mut anchor, (0, 0), None));
-    assert_eq!((&*text, cursor, anchor), ("東", 3, 0));
-}
-
-#[test]
-fn seeded_surrounding_window_contains_the_selection_in_utf8() {
-    let value = "字".repeat(3000);
-    for (a, b) in [(0, 0), (30, 3), (4500, 4545), (8997, 9000), (9000, 9000)] {
-        let (text, cursor, anchor) = surrounding(&value, a, b);
-        assert!((3900..=4000).contains(&text.len()));
-        assert_eq!(cursor - anchor, a as i32 - b as i32);
-        assert!(text.is_char_boundary(cursor as usize));
-        assert!(text.is_char_boundary(anchor as usize));
-    }
-    assert_eq!(surrounding(&value, 0, 9000), ("", 0, 0));
-    assert_eq!(surrounding("a\0b", 1, 1), ("", 0, 0));
-}
-
-#[test]
-fn seeded_input_stays_in_the_published_window_and_first_line() {
-    let mut text = "a".repeat(8000);
-    let mut cursor = 4000;
-    let mut anchor = cursor;
-    assert!(!replace(
-        &mut text,
-        &mut cursor,
-        &mut anchor,
-        (2001, 0),
-        Some("x")
-    ));
-    assert_eq!(text.len(), 8000);
-    anchor = 0;
-    cursor = text.len();
-    assert!(replace(
-        &mut text,
-        &mut cursor,
-        &mut anchor,
-        (0, 0),
-        Some("é\r\nx")
-    ));
-    assert_eq!((&*text, cursor, anchor), ("é", 2, 2));
-}
+#[cfg(test)]
+#[path = "composition_tests.rs"]
+mod tests;

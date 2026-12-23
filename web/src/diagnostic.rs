@@ -25,6 +25,8 @@ pub(crate) const SHARE_TARGET: Id = warning(
     "web.share-target-get",
     "The web share target accepts text fields over GET",
 );
+pub(crate) const MOTION_IGNORED: Id =
+    warning("web.motion-ignored", "Web motion playback is unavailable");
 pub(crate) const REPEATED: Id = error(
     "web.repeated-active-site",
     "An active plan site needs separate instances",
@@ -71,7 +73,7 @@ pub(crate) fn refusal(id: Id, message: impl Into<String>, fix: impl Into<String>
             Applicability::None,
             ["exact", "--static-web", "build", "APP", "--out", "DIRECTORY"],
         ));
-    d.doc = "web/README.md#refusals".into();
+    d.doc = "web/REFERENCE.md#refusals".into();
     d
 }
 
@@ -151,13 +153,39 @@ pub(crate) fn compiler_refusal(
 }
 
 pub fn usage(message: impl Into<String>) -> exact_op::Envelope {
-    exact_op::Envelope::new(
-        None,
-        exact_op::Outcome::refused(vec![refusal(
+    build_usage(message, false)
+}
+
+pub fn build_usage(message: impl Into<String>, maps: bool) -> exact_op::Envelope {
+    let diagnostic = if maps {
+        let mut diagnostic = Diagnostic::new(USAGE, message)
+            .lost("No site is published.")
+            .fix(Fix::command(
+                "Keep the JSON report with source maps outside the published directory",
+                Applicability::None,
+                [
+                    "exact",
+                    "--static-web",
+                    "build",
+                    "APP",
+                    "--out",
+                    "DIRECTORY",
+                    "--map",
+                    "--json",
+                ],
+            ));
+        diagnostic.doc = "web/REFERENCE.md#private-typescript-source-maps".into();
+        diagnostic
+    } else {
+        refusal(
             USAGE,
             message,
-            "Use build APP --out NEW_DIRECTORY [--dev] [--fragment ID] [--previous DIRECTORY] [--agent-manifest] [--json]",
-        )]),
+            "Use build APP --out NEW_DIRECTORY [--dev] [--fragment ID] [--previous DIRECTORY] [--agent-manifest] [--json [--map]]",
+        )
+    };
+    exact_op::Envelope::new(
+        None,
+        exact_op::Outcome::refused(vec![diagnostic]),
         exact_op::Receipt {
             tool: "exact-static-web".into(),
             version: env!("CARGO_PKG_VERSION").into(),
