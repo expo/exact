@@ -420,7 +420,9 @@ extension SessionView {
     #endif
     // A lower paint rank can flatten a wrapper. Detaching it before its children
     // move within the window makes UIKit resign the first responder.
-    var wrappers: [(UInt32, UIView)] = []
+    #if APPEARANCE
+      var wrappers: [(UInt32, UIView)] = []
+    #endif
     for id in touched {
       let gated = gates.contains(id)
       #if SCROLL || NOTES
@@ -618,7 +620,11 @@ extension SessionView {
       orderIndex = nil
       orderKeeps.removeAll(keepingCapacity: true)
     }
-    for (id, wrapper) in wrappers { detachView(id, wrapper) }
+    #if APPEARANCE
+      for (id, view) in wrappers {
+        if view.subviews.isEmpty { detachView(id, view) } else { view.removeFromSuperview() }
+      }
+    #endif
     #if SCROLL || NOTES
       syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
         scroll, id, size in
@@ -866,7 +872,11 @@ extension SessionView {
     #else
       let departing = false
     #endif
+    var detach = false
     if let view = views[id] {
+      let removable = !departing && !nativeSearchField(view)
+      let held = removable && hold(view)
+      detach = removable && !held
       containerAccess.remove(ObjectIdentifier(view))
       bindSpringLink(self, view, nil)
       bindDragLink(self, view, nil)
@@ -876,7 +886,7 @@ extension SessionView {
       retireTextSelection(self, view)
       retireVideo(self, view, keepingDisplay: departing)
       retireNativeView(self, view)
-      retireMaterial(self, id, view, keepingDisplay: departing)
+      retireMaterial(self, id, view, keepingDisplay: departing || held)
       retireBoxShadowHook(self, id)
       retireTransformHook(self, id)
       retireTabBarAccessoryHook(self, id)
@@ -892,9 +902,7 @@ extension SessionView {
       retireScrollInset(id, view, keepingDisplay: departing)
     #endif
     retireScrollEdgeHook(self, id, view, departing)
-    if let view, !nativeSearchField(view) && !departing && !hold(view) {
-      detachView(id, view)
-    }
+    if let view, detach { detachView(id, view) }
     if let view { retireHatch(self, view) }
     #if APPEARANCE
       groupedLines.retire(id, departing)

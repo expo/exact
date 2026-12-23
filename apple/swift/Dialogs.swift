@@ -227,11 +227,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           code == 1 || code == 4
           || (code == 6 && pendingShows[node] == nil
             && (presented[node] == nil || controllers[node].map(isRetiring) == true))
-        if code == 1 && dialog.kind == 1 && !beforeModal(node) { return true }
         if opens {
           guard presented[node] == nil || controllers[node].map(isRetiring) == true else {
             continue
           }
+          if code == 1 && !beforeModal(node) { return true }
           if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }
         } else {
           removePendingShow(node)

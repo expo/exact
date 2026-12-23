@@ -126,7 +126,7 @@ struct State {
     settled_guard_resources: BTreeSet<usize>,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
-    validate_dialog_commands: bool,
+    dialog_host: Option<crate::AdmissionHost>,
     #[cfg(not(exact_core_product))]
     sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
@@ -398,9 +398,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .collect()
     }
     /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
-    pub fn set_validate_dialog_commands(&mut self, enabled: bool) {
+    pub fn select_dialog_commands(&mut self, links: &crate::Links) {
         if let Some(state) = self.state.as_mut() {
-            state.validate_dialog_commands = enabled;
+            state.dialog_host = Some(links.admission_host());
         }
     }
     /// Whether the most recently committed turn executed a `reset` on `plan.router`

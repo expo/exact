@@ -13,11 +13,11 @@ extension SessionView {
   func applyFieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: ExactSceneAcknowledgement?)
     -> Bool
   {
-    var pending: ArraySlice<(UInt32, UInt32)>?
-    return applyFieldCommands(owner, ack, &pending)
+    guard session == owner else { return false }
+    return applyFieldCommands(owner, fieldCommands(owner, ack))
   }
 
-  private func fieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: ExactSceneAcknowledgement?)
+  func fieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: ExactSceneAcknowledgement?)
     -> ArraySlice<(UInt32, UInt32)>
   {
     // Responder changes may reenter the host. Finish borrowing Core first.
@@ -33,21 +33,10 @@ extension SessionView {
   }
 
   func applyFieldCommands(
-    _ owner: UnsafeMutableRawPointer, _ ack: ExactSceneAcknowledgement?,
-    _ pending: inout ArraySlice<(UInt32, UInt32)>?, before modal: UInt32? = nil
-  ) -> Bool {
-    guard session == owner else { return false }
-    let remaining = pending ?? fieldCommands(owner, ack)
-    let commands: ArraySlice<(UInt32, UInt32)>
-    if let modal {
-      // UIKit saves the presenter’s responder when presentation begins.
-      pending = remaining
-      guard let end = remaining.firstIndex(where: { $0 == (3, modal) }) else { return false }
-      commands = remaining[...end]
-      pending = remaining[(end + 1)...]
-    } else {
-      commands = remaining
-    }
+    _ owner: UnsafeMutableRawPointer, _ commands: ArraySlice<(UInt32, UInt32)>
+  )
+    -> Bool
+  {
     var sharing = shareCommands(self)
     var explicit = false
     var start = commands.startIndex

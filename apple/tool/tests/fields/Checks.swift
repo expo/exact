@@ -274,7 +274,7 @@ final class FieldChecks {
     defer { finish() }
     func settled(_ ready: () -> Bool = { true }) async -> Bool {
       let deadline = Date().addingTimeInterval(10)
-      while !host.presentationIsSettled || host.postedRuns != 0 || !ready() {
+      while host.acknowledgement != nil || host.postedRuns != 0 || !ready() {
         guard Date() < deadline else {
           failures.append("field did not settle at check \(comparisons)")
           return false
@@ -305,12 +305,29 @@ final class FieldChecks {
     }
     if sheet {
       guard let root = host.window?.rootViewController else { return failures.append("no window") }
-      for label in ["Preview", "Pick"] {
-        press(label)
+      for label in ["Preview", "Pick", "Confirm"] {
+        if !editor.isFirstResponder {
+          guard editor.becomeFirstResponder(), await settled() else {
+            return failures.append("could not refocus Query")
+          }
+        }
+        let token = NotificationCenter.default.addObserver(
+          forName: UITextField.textDidEndEditingNotification, object: editor, queue: .main
+        ) { [weak self] _ in
+          if label != "Preview" && root.presentedViewController != nil {
+            self?.failures.append("blur after presenting \(label)")
+          }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        press(label == "Pick" && CommandLine.arguments.contains("--late") ? "Late" : label)
         guard await settled({ root.presentedViewController?.isBeingPresented == false }),
           let controller = root.presentedViewController
         else { return }
-        press("Done")
+        if label == "Confirm" {
+          controller.dismiss(animated: false)
+        } else {
+          press("Done")
+        }
         guard
           await settled({
             controller.presentingViewController == nil && root.presentedViewController == nil
@@ -364,6 +381,10 @@ final class FieldChecks {
     }
     editor.insertText("a")
     guard await check("a", rank: 10) else { return }
+    if CommandLine.arguments.contains("--detach"), let box = editor.superview {
+      box.removeFromSuperview()
+      stack.addSubview(box)
+    }
     editor.deleteBackward()
     guard await check("", rank: 0) else { return }
     editor.insertText("b")

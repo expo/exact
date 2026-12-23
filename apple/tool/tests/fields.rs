@@ -102,29 +102,49 @@ fn standalone_search_input_selects_native_hints_without_other_hints() {
 }
 
 #[test]
-#[ignore = "reorders a composing editor and presents a sheet on UIKit"]
+#[ignore = "reorders a composing editor and presents UIKit sheets and alerts"]
 fn field_focus_during_stacking_and_sheet_presentation() -> Result<()> {
-    let product = build::build_app_core_from(
-        Options {
-            simulator: true,
-            development: true,
-            reference: false,
-        },
-        "apple-fields",
-        &root().join("apps/apple-fields/focus.contract"),
-    )?;
     let mut device = Simulator::named("field-focus")?;
-    device.install(&product)?;
-    for (mode, comparisons) in [("--stack", 7), ("--sheet", 2)] {
-        let report = device.documents(&product)?.join("fields.json");
-        let _ = fs::remove_file(report);
-        let pid = device.start(&product, &["--fields-suite", mode])?;
-        let row = device.tree(&product, "fields.json", pid)?;
-        device.stop(pid)?;
-        assert_eq!(row["failures"], serde_json::json!([]), "{mode}: {row}");
-        assert_eq!(row["comparisons"], comparisons, "{mode}: {row}");
+    for development in [true, false] {
+        let product = build::build_app_core_from(
+            Options {
+                simulator: true,
+                development,
+                reference: false,
+            },
+            "apple-fields",
+            &root().join("apps/apple-fields/focus.contract"),
+        )?;
+        device.install(&product)?;
+        for (mode, comparisons, mutation, failure) in [
+            ("--stack", 7, "--detach", "lost edit"),
+            ("--sheet", 3, "--late", "blur after presenting Pick"),
+        ] {
+            for seed in ["", mutation] {
+                let report = device.documents(&product)?.join("fields.json");
+                if report.exists() {
+                    fs::remove_file(report)?;
+                }
+                let pid = device.start(&product, &["--fields-suite", mode, seed])?;
+                let row = device.tree(&product, "fields.json", pid);
+                device.stop(pid)?;
+                let row = row?;
+                let failures = row["failures"].as_array().ok_or("missing failures")?;
+                if seed.is_empty() {
+                    assert!(failures.is_empty(), "{mode}: {row}");
+                    assert_eq!(row["comparisons"], comparisons, "{mode}: {row}");
+                } else {
+                    assert!(
+                        failures
+                            .iter()
+                            .any(|f| f.as_str().is_some_and(|s| s.starts_with(failure))),
+                        "{seed}: {row}"
+                    );
+                }
+            }
+        }
     }
-    Ok(())
+    device.delete()
 }
 
 #[test]

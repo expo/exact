@@ -301,3 +301,34 @@ fn a_reveal_without_fields_or_sharing_selects_the_session_drain() {
     assert!(header.contains("exact_session_take_host_commands"));
     assert!(registry.contains("exact_session_acknowledge_host_commands"));
 }
+
+#[test]
+fn modal_blur_only_links_for_a_blur_before_presentation_in_one_action() {
+    for (body, selected) in [
+        ("blur()", false),
+        ("focus(\"query\")\n    showModal(\"pick\")", false),
+        ("showModal(\"pick\")\n    blur()", false),
+        ("blur()\n  action other:\n    showModal(\"pick\")", false),
+        ("blur()\n    showModal(\"pick\")", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action open:
+    {body}
+  view:
+    column:
+      input id="query" aria-label="Query"
+      button "Open" press=open
+      dialog id="pick":
+        text "Pick"
+"#
+        ))
+        .unwrap();
+        let sources = command_sources(&plan);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("swift/ModalBlur.swift")),
+            selected,
+            "{body}"
+        );
+    }
+}

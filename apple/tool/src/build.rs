@@ -672,6 +672,7 @@ fn build_at(
         hooks.accessibility |= hooks.alerts;
         let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
+        own.config.modal_blur = flags.dialog_commands && commands.modal_blur;
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
@@ -1169,8 +1170,9 @@ fn build_at(
                 hooks.gesture_commits && !account,
             ],
         );
-        hooks.fields_acceptance =
-            development && matches!(app, "apple-fields" | "phase-field-composition");
+        hooks.fields_acceptance = development
+            && matches!(app, "apple-fields" | "phase-field-composition")
+            || simulator && app == "apple-fields" && source.ends_with("focus.contract");
         sources.swift(hooks.field_keys, "swift/FieldKeys");
         sources.swift(hooks.hover, "swift/Hover");
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");

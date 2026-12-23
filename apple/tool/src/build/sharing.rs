@@ -80,10 +80,30 @@ pub(super) fn select(
     Ok(Commands {
         field,
         field_drain,
+        modal_blur: !canvas && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
         open_url,
         ..Default::default()
+    })
+}
+
+// Contract inlines action calls. Branches can skip an intervening editor command,
+// so only the executed turn can decide which blur belongs to the modal.
+fn modal_blur(plan: &Plan) -> bool {
+    use exact_plan::{bytecode::instructions_of, Opcode, StrId};
+    plan.actions.iter().any(|action| {
+        let mut blur = false;
+        instructions_of(plan.code_at(action.body))
+            .flatten()
+            .any(|step| {
+                if step.op != Opcode::Command {
+                    return false;
+                }
+                let name = plan.str(StrId(step.args[0] as u32));
+                blur |= name == "blur" && step.args[1] == 0;
+                blur && name == "showModal"
+            })
     })
 }
 
@@ -123,6 +143,7 @@ pub(super) struct Commands {
     pub origin: Option<&'static str>,
     pub companion: bool,
     pub field_drain: bool,
+    pub modal_blur: bool,
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
     pub share: bool,
@@ -138,6 +159,7 @@ pub(super) fn emit(
     header: &mut String,
     swift: &mut String,
 ) {
+    sources.swift(commands.modal_blur, "swift/ModalBlur");
     for path in commands.editor_sources {
         sources.push(crate::root().join(path));
     }
