@@ -188,11 +188,18 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
   });
 
   test(`${mode} a page ships the caret watcher only for a textarea that takes input`, async () => {
-    const ships = ({evaluate}) => evaluate('document.documentElement.innerHTML.includes("watchCaret")');
+    const ships = async source => {
+      let found;
+      await page(mode, source, () => {}, {seed: html => {
+        found = html.includes('watchCaret');
+        return html;
+      }});
+      return found;
+    };
     const source = editorSource('textarea', true);
-    expect(await page(mode, source, ships)).toBe(true);
-    expect(await page(mode, source.replace(' input=write', ' readonly=true'), ships)).toBe(false);
-    expect(await page(mode, editorSource('input', true), ships)).toBe(false);
+    expect(await ships(source)).toBe(true);
+    expect(await ships(source.replace(' input=write', ' readonly=true'))).toBe(false);
+    expect(await ships(editorSource('input', true))).toBe(false);
   });
 
   test(`${mode} selection geometry leaves the field alone until its range command commits`, async () => {
