@@ -2296,6 +2296,7 @@ grow = [
   [88, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
   [45, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
   [11, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [17, "Resolve computed px terms added to a fixed length or percentage in offsets and sizes on native products."],
 ]
 
 [[piece]]
