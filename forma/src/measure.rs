@@ -2,7 +2,8 @@
 //! `rem` or `em`, or one named length (a text style, `-exact-hairline`);
 //! `calc()`, `min()`, `max()` and `clamp()` over px and numbers fold to px,
 //! and over base names the design leaves unset to a [`Residual`] (D11,
-//! stage 12 B2). A number is a number, or such a function over numbers.
+//! stage 12 B2). A number is a number, such a function over numbers, or the
+//! ratio of two px lengths.
 
 use crate::css::Item;
 use crate::fold::{fail, FoldError, Folded, Named, Names};

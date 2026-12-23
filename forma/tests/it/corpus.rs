@@ -154,6 +154,7 @@ fn a_fixed_length_ratio_folds_to_a_number() {
         Some(&exact_forma::Value::Number(4.5))
     );
     for divisor in ["0px", "2rem", "2"] {
-        assert!(check(&source.replace("4px", divisor), &vocab()).is_err());
+        let errors = check(&source.replace("4px", divisor), &vocab()).unwrap_err();
+        assert_eq!(errors[0].id, "forma-kind", "{divisor}");
     }
 }
