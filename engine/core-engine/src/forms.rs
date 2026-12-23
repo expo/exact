@@ -158,13 +158,6 @@ mod desktop {
     where
         Self: DataPath,
     {
-        pub fn choose(&mut self, node: u32, choice: &Choice) -> Result<bool, String> {
-            let Some(target) = self.choice_target(node, choice)? else {
-                return Ok(false);
-            };
-            self.change_control(target, &choice.value, true)
-        }
-
         pub(crate) fn choice_target(
             &self,
             node: u32,
