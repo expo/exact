@@ -328,9 +328,8 @@ digest from a reviewed static inventory and prepares a preview. Inspect
 JSON and text files for content appropriate to publish.
 
 `launch` prints the onboarding URL. `build APP` and `exact-build APP`
-report the selected Contract and manifest files and how many files were
-excluded. They remain blocked on worker compatibility. No source leaves
-the computer.
+list the selected files and count exclusions. Both report `blocked` until
+worker compatibility is verified. No source leaves the computer.
 
 ## Build a test APK on EAS
 
@@ -354,16 +353,25 @@ test key. Use the same local rehearsal key for upgrade tests.
 
 ## Rehearse an optional source build
 
-Review `python3 -B toolchain/expo_handoff.py build apps/shop`. Approve
-the `source` digest only after checking the selected files and exclusions.
-The initial archive includes app.json and visible Contract files. Review
-assets and imports separately. Use the full worker for apps with additional
-inputs. A project login grants no authority to send source.
+Run the command for the service you plan to use. Review the selected files
+and exclusions before approving that command's `source` digest. Both
+archives include `app.json` and visible Contract files. Exact Build also
+selects [GPU sources](#gpu-dependencies-for-exact-build). Check assets
+and imports separately. Use the full worker for apps with additional inputs.
+A project login grants no authority to send source.
+
+```sh
+python3 -B toolchain/expo_handoff.py exact-build apps/shop
+python3 -B toolchain/expo_handoff.py build apps/shop
+```
+
+Set `exact_source` to the reviewed digest from `exact-build` or
+`build_source` to the one from `build`. Use the matching command below.
 
 ```sh
 python3 -B toolchain/expo_handoff.py exact-build apps/shop \
-  --expect "$source" --out "${out:?}/exact-build"
-python3 -B toolchain/expo_handoff.py build apps/shop --expect "$source" \
+  --expect "$exact_source" --out "${out:?}/exact-build"
+python3 -B toolchain/expo_handoff.py build apps/shop --expect "$build_source" \
   --platform android --version 1.0.1 --build-number 1 \
   --project-id "$project" --slug "$slug" --out "${out:?}/build-job" \
   --sdk-url "$public_sdk_url" --sdk-sha256 "$sdk_sha"
@@ -379,6 +387,42 @@ and run the generated YAML command locally. Compare the output with a direct
 build. Both helpers deliberately keep the hosted operation blocked until the
 SDK, worker identity and project are qualified. Treat the compressed output
 and approval in the same transfer as untrusted.
+
+### GPU dependencies for Exact Build
+
+An offline worker needs the source of every crate it lacks. A lockfile
+pins versions but carries no source. For example, unpack `jpeg-decoder`
+0.3.2 into `gpu/vendor/jpeg-decoder/` and add this entry under
+`[dependencies]` in `gpu/Cargo.toml`.
+
+```toml
+jpeg-decoder = { path = "vendor/jpeg-decoder", default-features = false }
+```
+
+For standalone crates, put `[workspace]` in a new `gpu/vendor/Cargo.toml`.
+Otherwise Cargo can make the decoder a member of the app's GPU workspace
+and require `rayon` even with default features disabled.
+
+For Exact 2 apps with a generated `.exact/gpu/` workspace, run
+`bun exact.mjs lock` in the app and commit `Cargo.gpu.lock` if written.
+Check that the decoder's entry has no `source` field. From `.exact/gpu/`, run
+`cargo metadata --locked --offline --format-version 1` and check that
+`workspace_members` lists only the app's crates.
+
+Exact 2 looks up the GPU library by name. Use
+`<prefix>-gpu` as the package name in `gpu/Cargo.toml`. An authored host
+crate supplies the prefix. Otherwise it comes from the lowercase,
+hyphenated `package.json` name or the app directory name. For example,
+the prefix `exact-build-seed` gives `exact-build-seed-gpu`.
+
+Use Python 3.11 or newer for `exact-build` with `gpu/Cargo.toml`. The
+local archive follows Cargo path dependencies in `gpu/vendor/<crate>/`
+or `vendor/<crate>/` inside the app. It includes the GPU lock and nested
+workspace manifest when present. For each crate, review `Cargo.toml`,
+`build.rs`, `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE` and the Rust and
+WGSL files under `src/`. Keep credentials out of these files. The helper
+reads the manifests without fetching crates or running Cargo.
+An archive alone cannot confirm that a hosted worker will build the app.
 
 ## Prepare static update files
 

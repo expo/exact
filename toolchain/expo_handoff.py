@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import posixpath
 import re
 import shutil
 import subprocess
@@ -226,12 +227,70 @@ def hosting(args, dest):
     return ["eas", "deploy", "--export-dir", "dist"]
 
 
-def source_inventory(root):
+def source_bytes(root, name, files):
+    data = (root / name).read_bytes()
+    check(release.digest(data) == files[name]["sha256"], f"{name} changed. Review the sources again")
+    return data
+
+
+VENDOR_CRATE = r"(?:gpu/)?vendor/[A-Za-z0-9_][A-Za-z0-9_.-]*"
+
+
+def gpu_dependencies(root, crate, files):
+    check(sys.version_info >= (3, 11), "use Python 3.11 or newer to read GPU Cargo manifests")
+    import tomllib
+
+    name = f"{crate}/Cargo.toml"
+    check(name in files, f"restore {name} or correct the GPU dependency path")
+    data = source_bytes(root, name, files)
+    try:
+        manifest = tomllib.loads(data.decode())
+        for table in [manifest, *manifest.get("target", {}).values()]:
+            for kind in ("dependencies", "build-dependencies", "dev-dependencies"):
+                for key, dep in table.get(kind, {}).items():
+                    if isinstance(dep, dict) and "path" in dep:
+                        path = posixpath.normpath(posixpath.join(crate, dep["path"]))
+                        check(re.fullmatch(VENDOR_CRATE, path),
+                              f"point {key} in {name} to a crate in gpu/vendor/ or vendor/ inside the app")
+                        yield path
+    except (AttributeError, TypeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise ValueError(f"fix the Cargo manifest in {name} ({error})") from error
+
+
+def gpu_sources(root, files):
+    # Read only inventoried manifests. Running Cargo here would consult local configuration.
+    crates = set()
+    pending = ["gpu"]
+    while pending:
+        crate = pending.pop()
+        if crate not in crates:
+            crates.add(crate)
+            pending.extend(gpu_dependencies(root, crate, files))
+
+    selected = {"Cargo.gpu.lock"}
+    if any(crate.startswith("gpu/vendor/") for crate in crates):
+        selected.add("gpu/vendor/Cargo.toml")
+    crate_file = re.compile(rf"({VENDOR_CRATE}|gpu)/(.+)")
+    for name in files:
+        match = crate_file.fullmatch(name)
+        if not match or match[1] not in crates:
+            continue
+        path = match[2]
+        if path in {"Cargo.toml", "build.rs", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE"} or (
+                path.startswith("src/") and path.endswith((".rs", ".wgsl")) and
+                not any(p.startswith(".") or p == "target" for p in path.split("/"))):
+            selected.add(name)
+    return selected & files.keys()
+
+
+def source_inventory(root, *, exact_build=False):
     files = inventory(root)
     check({"app.contract", "app.json"} <= files.keys(), "missing app inputs")
     selected = {name: info for name, info in files.items()
                 if (name == "app.json" or name.endswith(".contract")) and
                 all(not p.startswith(".") for p in Path(name).parts)}
+    if exact_build and "gpu/Cargo.toml" in files:
+        selected.update((name, files[name]) for name in gpu_sources(root, files))
     return {"files": selected, "excluded": len(files) - len(selected),
             "source": release.digest(encode(selected))}
 
@@ -241,9 +300,8 @@ def archive_sources(root, dest, selected):
     path = dest / "app.tar.gz"
     with path.open("xb") as stream, gzip.GzipFile(fileobj=stream, mode="wb", mtime=0) as gz:
         with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
-            for name, blob in sorted(selected.items()):
-                data = (root / name).read_bytes()
-                check(release.digest(data) == blob["sha256"], "source changed during archiving")
+            for name in sorted(selected):
+                data = source_bytes(root, name, selected)
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
@@ -353,7 +411,7 @@ def build_apk(args, dest):
 
 
 def worker_input(args):
-    source = source_inventory(args.input)
+    source = source_inventory(args.input, exact_build=args.service == "exact-build")
     result = {"status": "blocked", "needs": "qualified provider SDK and worker provenance", **source}
     if args.out is None:
         return result
