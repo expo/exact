@@ -275,6 +275,38 @@ pub(crate) fn qualified_path<'a>(
     format!("[{}]", crate::resource::comma(steps))
 }
 
+/// The patcher looks up keys among siblings. A loop can start a new key only
+/// when its rows have a different parent from the enclosing loop's rows.
+pub(crate) fn row_suffix<'a>(
+    plan: &Plan,
+    mut suffix: String,
+    steps: impl IntoIterator<Item = SsrOccurrence<'a>>,
+) -> String {
+    use std::fmt::Write;
+    for step in steps {
+        match step {
+            SsrOccurrence::Component(id) => write!(suffix, ":u{}", id.0),
+            SsrOccurrence::Row(region, key, ordinal) => {
+                if !crate::viewport_list::nested_each(plan, region.0 as usize) {
+                    suffix.clear();
+                    write!(suffix, "r{}", region.0).unwrap();
+                } else if plan.numbers_nested_rows() {
+                    write!(suffix, ":r{}", region.0).unwrap();
+                }
+                write!(suffix, ":{}:{ordinal}", crate::resource::row_key(key))
+            }
+            SsrOccurrence::Fill(shown) => {
+                if row_fill(plan, &shown) {
+                    suffix = row_suffix(plan, suffix, shown);
+                }
+                Ok(())
+            }
+        }
+        .unwrap();
+    }
+    suffix
+}
+
 /// Emit one `component_uses` call site (`<= 96 B` for typical pure-display uses) with
 /// JSON-structured occurrence keys when `scope.qualified_keys` is active.
 pub(crate) fn emit_use_call(
@@ -393,7 +425,16 @@ pub(crate) fn emit_use_call(
         };
         call_args.push(slot_expr);
     }
-    Ok(format!("...{factory}({})", call_args.join(",")))
+    let call = format!("{factory}({})", call_args.join(","));
+    if let Some(depth) = crate::routes::split::visit_depth(plan, u).filter(|_| split) {
+        let visit = scope.row_item(plan, depth).ok_or("missing split visit")?;
+        let pane = census.view_functions.declare(
+            "id,rows",
+            "const top=id===routeTop()[0];return rows.map(row=>({...row,inert:!top,attrs:{...row.attrs,'data-route-top':top,'data-exact-visit':id}}))",
+        );
+        return Ok(format!("...{pane}({visit}[0],{call})"));
+    }
+    Ok(format!("...{call}"))
 }
 
 #[cfg(test)]
