@@ -86,6 +86,14 @@ internal class CanvasPrimitives(
      * text or symbol, the scheme's ink.
      */
     fun contentColour(scene: SceneState, node: SceneNode, fallbackInk: Int, depth: Int = 0): Int {
+        if (depth == 0 && node.kind == KIND_BUTTON && node.width > 0f && node.height > 0f) {
+            val caption = scene.buttonCaption(node)
+            val part = caption.face ?: caption.symbol
+            if (part != null) {
+                if (!part.hasTextColor) return fallbackInk
+                if ((part.textColor ushr 24) != 0) return part.textColor
+            }
+        }
         if (node.kind == KIND_TEXT && node.text.isNotEmpty() && node.width > 0f && node.height > 0f) {
             if (!node.hasTextColor) return fallbackInk
             if ((node.textColor ushr 24) != 0) return node.textColor

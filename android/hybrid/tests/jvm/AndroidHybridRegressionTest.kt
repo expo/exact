@@ -55,6 +55,7 @@ object AndroidHybridRegressionTest {
         testUnboxedFieldDispatch()
         testFieldResults()
         testOwnerGateCommands()
+        PressAndPriorityTest.run()
         testOwnerResultsBeforeDraw()
         testSplashExit()
         testOwnerSettleWaiters()

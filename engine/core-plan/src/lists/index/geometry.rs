@@ -162,6 +162,18 @@ pub struct SizeIndex {
 /// every host, whatever the extent; a reader a whole pixel up is not.
 pub(crate) const END_SLACK: f64 = 1.0;
 
+/// Result of replacing keys in a `SizeIndex`.
+pub(crate) struct ReplaceSummary {
+    /// Count of old keys that survived into the new list.
+    pub(crate) survived: usize,
+    /// Surviving rows that held a measured height: `(old_idx, new_idx)`.
+    pub(crate) survived_measured: Vec<(usize, usize)>,
+    /// True when the leading rows are a newly prepended page: either all rows before the
+    /// surviving old row 0 are new (`first_new > 0`), or old row 0 stayed at 0 and all rows
+    /// strictly between 0 and surviving old row 1 (`second_new > 1`) are new.
+    pub(crate) start_paged: bool,
+}
+
 impl SizeIndex {
     /// Zero estimates are legal, but cannot bootstrap a visible row by geometry.
     /// Choose a positive estimate for unmeasured content; measured zeroes are fine.
@@ -179,20 +191,32 @@ impl SizeIndex {
     }
 
     /// Rebuild membership from key slices, reusing surviving `Rc<str>` allocations
-    /// and returning the surviving key count.
+    /// and returning survival summary for `List::replace`.
     pub(crate) fn replace_key_strs<'a>(
         &mut self,
         keys: impl ExactSizeIterator<Item = &'a str> + Clone,
         anchor: Option<&mut Anchor>,
-    ) -> Result<usize, IndexError> {
+    ) -> Result<ReplaceSummary, IndexError> {
+        let old_len = self.len();
         let new_len = keys.len();
-        if self.len() == new_len
+        if old_len == new_len
             && keys
                 .clone()
                 .enumerate()
                 .all(|(i, k)| self.key(i) == Some(k))
         {
-            return Ok(new_len);
+            return Ok(ReplaceSummary {
+                survived: new_len,
+                survived_measured: (0..new_len)
+                    .filter(|&i| {
+                        self.members
+                            .get(i)
+                            .is_some_and(|r| r.size.measured_epoch != 0)
+                    })
+                    .map(|i| (i, i))
+                    .collect(),
+                start_paged: false,
+            });
         }
         #[cfg(not(exact_core_no_std))]
         let mut positions = HashMap::with_capacity(new_len);
@@ -201,14 +225,31 @@ impl SizeIndex {
         let mut rows = Vec::with_capacity(new_len);
         let mut generation = self.next_generation;
         let mut survived = 0;
+        let mut survived_measured = Vec::new();
+        // Track the first two surviving positions in the new list so `List::replace`
+        // can detect a prepended page in O(1) instead of scanning all old rows.
+        let (mut first_survivor, mut second_survivor) = (None, None);
+        let (mut old0_pos, mut old1_pos) = (None, None);
         #[cfg(test)]
         work::count(new_len);
         for (i, key) in keys.enumerate() {
-            let old = (self.len() > 0).then(|| self.position(key)).flatten();
+            let old = (old_len > 0).then(|| self.position(key)).flatten();
             let (rc, size) = match old {
                 Some(at) => {
                     let row = self.members.get(at).unwrap();
                     survived += 1;
+                    let _ = first_survivor.get_or_insert(i);
+                    if survived == 2 {
+                        second_survivor = Some(i);
+                    }
+                    match at {
+                        0 => old0_pos = Some(i),
+                        1 => old1_pos = Some(i),
+                        _ => {}
+                    }
+                    if row.size.measured_epoch != 0 {
+                        survived_measured.push((at, i));
+                    }
                     (row.key.clone(), row.size)
                 }
                 None => (
@@ -221,9 +262,15 @@ impl SizeIndex {
             }
             rows.push(Row { key: rc, size });
         }
+        let start_paged = survived > 0
+            && old0_pos.is_some_and(|first| match first {
+                0 if old_len == 1 => new_len > 1,
+                0 => old1_pos.is_some_and(|s| s > 1 && second_survivor == Some(s)),
+                _ => first_survivor == Some(first),
+            });
         if let Some(anchor) = anchor.filter(|_| survived > 0) {
             self.retarget_anchor(anchor, |old| {
-                (old..self.len())
+                (old..old_len)
                     .chain((0..old).rev())
                     .find(|&i| self.key(i).is_some_and(|key| positions.contains_key(key)))
             });
@@ -237,7 +284,11 @@ impl SizeIndex {
                 .push(Undo::Membership(Box::new((old, old_tree))));
         }
         self.next_generation = generation;
-        Ok(survived)
+        Ok(ReplaceSummary {
+            survived,
+            survived_measured,
+            start_paged,
+        })
     }
 
     pub(crate) fn compact_after_trim(&mut self) -> Result<(), IndexError> {

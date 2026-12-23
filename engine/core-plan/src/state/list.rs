@@ -920,24 +920,13 @@ impl List {
             visits += kept.len() as u64;
             items.extend(kept.map(|i| self.row(i).clone()));
         }
-        let survived = index
+        let summary = index
             .replace_key_strs(items.iter().map(|r| r.identity.as_str()), anchor.as_mut())
             .map_err(corrupt)?;
+        let survived = summary.survived;
         let position = |i| index.position(&self.row(i).identity);
-        let new_between = |range: Range<usize>| {
-            !(0..old_len)
-                .filter_map(position)
-                .any(|i| range.contains(&i))
-        };
-        // A new page precedes the first row or follows a header that stays first.
-        let start_paged = survived > 0
-            && position(0).is_some_and(|first| match first {
-                0 if old_len == 1 => items.len() > 1,
-                0 => position(1).is_some_and(|s| s > 1 && new_between(1..s)),
-                _ => new_between(0..first),
-            });
         let old_last = old_len.checked_sub(1).and_then(position);
-        self.start_armed |= items.is_empty() || start_paged;
+        self.start_armed |= items.is_empty() || summary.start_paged;
         self.edge_armed |= items.is_empty()
             || old_last.is_some_and(|i| i + 1 < items.len() || items.len() > old_len);
         let prefix_same =
@@ -946,21 +935,14 @@ impl List {
             self.invalidate(&mut index).map_err(corrupt)?;
         } else if survived == 0 {
             self.zeroes.borrow_mut().take();
-        } else {
-            for i in 0..old_len {
-                let old = self.row(i);
-                let new_idx = if prefix_same {
-                    Some(i)
-                } else {
-                    index.position(&old.identity)
-                };
-                if let Some(new_idx) = new_idx {
-                    if !exact_core_eval::equivalent(&old.item, &items[new_idx].item) {
-                        self.invalidate_row(&mut index, &old.identity)
-                            .map_err(corrupt)?;
-                        if prefix_same {
-                            self.measured_reads.forget(i);
-                        }
+        } else if !summary.survived_measured.is_empty() {
+            for (old_idx, new_idx) in summary.survived_measured {
+                let old = self.row(old_idx);
+                if !exact_core_eval::equivalent(&old.item, &items[new_idx].item) {
+                    self.invalidate_row(&mut index, &old.identity)
+                        .map_err(corrupt)?;
+                    if prefix_same {
+                        self.measured_reads.forget(old_idx);
                     }
                 }
             }
