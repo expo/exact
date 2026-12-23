@@ -3607,6 +3607,7 @@ grow = [
   [6, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [5, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
   [123, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
+  [50, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
 ]
 
 [[piece]]
