@@ -194,7 +194,12 @@ pub(crate) fn shell_codec(plan: &Plan, launch: bool, activation: &mut String) ->
         return "document.currentScript.parentElement.exactLaunchScript.exactLaunch".into();
     }
     let encoder = pick(crate::routes::prelude_encodes(plan), ",urlEncode");
-    let names = format!("routeRows,paramNames,routePathname,routeURL{encoder}");
+    let decoder = pick(
+        crate::route_window::enabled(plan)
+            && plan.route_params.iter().any(|p| p.is_query && p.identity),
+        ",urlDecode",
+    );
+    let names = format!("routeRows,paramNames,routePathname,routeURL{encoder}{decoder}");
     activation.push_str(&format!("const {{{names}}}=regionScript.codec;"));
     let prelude = crate::routes::url_prelude(plan);
     format!("document.currentScript.codec=(()=>{{{prelude}return{{{names}}}}})()")
@@ -209,10 +214,15 @@ fn shell_boot(plan: &Plan, runtime: &str, manifest: &str, codec: &str, mouse: bo
         String::new()
     } else {
         let root = crate::routes::first_root(plan).unwrap();
-        format!("const rows=codec.routeRows;for(let p=row.notfound?rows[{root}]:rows[row.parent];p;p=rows[p.parent])names.push(p.name);")
+        // A literal can own a captured parent's URL. The formatter checks ownership.
+        let check = pick(
+            plan.facts.route_options.reserve_literals && crate::routes::has_pattern_shell(plan),
+            "if(p.parts.some(k=>k.startsWith(':')))try{codec.routePathname(p,d.params)}catch{continue}",
+        );
+        format!("const rows=codec.routeRows;for(let p=d.row.notfound?rows[{root}]:rows[d.row.parent];p;p=rows[p.parent]){{{check}names.push(p.name)}}")
     };
     setup.push_str(&format!(
-        "const opening=()=>{{const row=codec.routeURL(location.pathname+location.search,true).row,names=[row.name];{parents}return names}};"
+        "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[d.row.name];{parents}return names}};"
     ));
     let open = concat!(
         "Promise.resolve().then(()=>{let names;try{names=opening()}",
@@ -248,11 +258,13 @@ pub(crate) fn admitted(
     map: &contract::SourceMap,
 ) -> bool {
     if plan.facts.route_options.client_shell {
-        return plan.route_guards.is_empty()
+        return documents.len() == 1
+            && plan.route_guards.is_empty()
             && !plan.routes.iter().any(|r| r.tab)
             && plan.routes.iter().filter(|r| !r.notfound).nth(1).is_some()
             && crate::routes::activated(plan, false)
-            && super::data_eligible(plan);
+            && super::data_eligible(plan)
+            && !crate::routes::standalone(plan);
     }
     let written = map.wrote_notfound();
     #[cfg(test)]

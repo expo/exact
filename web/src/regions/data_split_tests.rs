@@ -653,7 +653,7 @@ fn cold_home(app: &str, work: PublicationWork) -> (String, BTreeMap<String, Stri
     (cold.concat(), modules.collect())
 }
 
-fn local_routes(shell: bool, rows: usize) -> tempfile::TempDir {
+fn local_app(shell: bool, body: &str) -> tempfile::TempDir {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.json"),
@@ -666,7 +666,13 @@ fn local_routes(shell: bool, rows: usize) -> tempfile::TempDir {
     for i in 1..8 {
         source.push_str(&format!("  page{i} \"/page{i}\" render=client\n"));
     }
-    source.push_str(
+    source.push_str(body);
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    app
+}
+
+fn local_routes(shell: bool, rows: usize) -> tempfile::TempDir {
+    let mut source = String::from(
         r#"component App:
   state count = 0
   action increment:
@@ -687,8 +693,7 @@ fn local_routes(shell: bool, rows: usize) -> tempfile::TempDir {
             source.push_str(&format!("        text \"Screen {i} row {row}\"\n"));
         }
     }
-    std::fs::write(app.path().join("app.contract"), source).unwrap();
-    app
+    local_app(shell, &source)
 }
 
 #[test]
@@ -728,19 +733,53 @@ fn seeded_client_shell_shares_one_session_and_splits_large_views() {
         assert!(view.contains(&format!("Screen {i} row 0")));
         assert_eq!(view.matches("Screen ").count(), 48);
     }
-    let small = local_routes(true, 1);
-    let whole = published(small.path(), Default::default());
-    assert!(whole.0.is_null());
-    assert!(whole.1.keys().any(|path| path.starts_with("assets")));
-    let (_, reference) = publish_at(small.path(), ColdEntries::Full, Default::default());
-    for (path, body) in whole.1 {
-        assert_eq!(body, std::fs::read(site(&reference).join(path)).unwrap());
-    }
+    assert_cached_session(local_routes(true, 1).path());
     let seeded = PublicationWork {
         keep_data_views: true,
         ..Default::default()
     };
     assert!(published(app.path(), seeded).0.is_null());
+}
+
+fn assert_cached_session(app: &Path) {
+    let (regions, files) = published(app, Default::default());
+    assert!(regions.is_null());
+    assert!(files.keys().any(|path| path.starts_with("assets")));
+    let (_, reference) = publish_at(app, ColdEntries::Full, Default::default());
+    for (path, body) in files {
+        let expected = std::fs::read(site(&reference).join(&path));
+        assert!(
+            expected.is_ok_and(|bytes| bytes == body),
+            "changed {}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn client_shell_with_an_extra_document_keeps_each_activation() {
+    let app = local_routes(true, 48);
+    let path = app.path().join("app.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["web_entries"] = serde_json::json!(["/page1"]);
+    std::fs::write(path, manifest.to_string()).unwrap();
+    assert_cached_session(app.path());
+}
+
+#[test]
+fn standalone_client_shell_keeps_a_classic_script() {
+    let app = local_app(
+        true,
+        r#"  redirect "/old" -> home
+component App:
+  state count = 0
+  action increment:
+    count = count + 1
+  view:
+    button count.toString() press=increment
+"#,
+    );
+    assert_cached_session(app.path());
 }
 
 #[test]

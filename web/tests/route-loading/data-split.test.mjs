@@ -105,12 +105,28 @@ ${Array.from({length: 330}, (_, i) => '        text "Valuation workspace entry n
   }
   const read = readFileSync(join(root, 'web/tests/route-loading/read-routes/app.contract'), 'utf8');
   const rows = Array.from({length: 32}, (_, i) => '        text "Home row ' + i + '"').join('\n');
-  writeFileSync(join(app, 'app.contract'), read.replace('      if entry.name == "about":', rows + '\n      if entry.name == "about":'));
-  writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'test.route.shell', name: 'Shell'}, web_routes: {client_shell: true}}));
-  sites.shell = publish('shell', relative(root, app));
-  sites.shellRecord = publish('shell-record', relative(root, app));
-  writeFileSync(join(app, 'app.contract'), readFileSync(join(root, 'web/tests/route-loading/stack-routes/app.contract')));
-  sites.stackShell = publish('stack-shell', relative(root, app));
+  const shell = read.replace('      if entry.name == "about":', rows + '\n      if entry.name == "about":');
+  const client = (name, source, options = {}) => {
+    writeFileSync(join(app, 'app.contract'), source);
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: {id: 'test.route.shell', name: 'Shell'}, web_routes: {client_shell: true, ...options},
+    }));
+    return publish(name, relative(root, app));
+  };
+  sites.shell = client('shell', shell);
+  sites.shellRecord = client('shell-record', shell);
+  sites.launch = client('launch', shell.replace('entry.params.id : ""', 'entry.params.id : "root"')
+    .replace('text "Home" testId="heading"', 'text item.title testId="heading"'));
+  sites.windows = client('windows', shell.replace('item "/items/:id"', 'item "/items/:id" ?rev: string = "" identity')
+    .replace('      text entry.url', `      link "First" href="/items/a?rev=one" window="reuse"
+      link "Second" href="/items/a?rev=two" window="reuse"
+      text entry.url`));
+  const stack = readFileSync(join(root, 'web/tests/route-loading/stack-routes/app.contract'), 'utf8');
+  sites.stackShell = client('stack-shell', stack.replace('    item "/items/:id"', `    create "/items/new"
+    item "/items/:id":
+      edit "/items/:id/edit"`).replace('        if e.name == "item":', `        if e.name == "edit":
+          text "Edit" testId="edit"
+        if e.name == "item":`), {reserved_literals: true});
 }, 300000);
 afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
 
@@ -134,8 +150,9 @@ async function serveNotes(page, saves = [], reads = []) {
 }
 
 // Serves the routed fixtures' origin: each item is titled by its id.
-const serveItems = page => page.route('https://routes.example/**', route => {
+const serveItems = (page, reads) => page.route('https://routes.example/**', route => {
   const id = new URL(route.request().url()).pathname.split('/')[2];
+  reads?.push(id);
   return route.fulfill(json({id, title: 'Item ' + id}));
 });
 
@@ -447,6 +464,49 @@ test('a shared client shell must name every served route and its opening module'
 });
 
 for (const engine of Object.keys(engines)) {
+  test(`${engine} a client shell shares its launch request URL reader on both entry paths`, async () => {
+    const {out, regions: {continuation, templates}} = sites.launch;
+    const html = readFileSync(join(out, 'index.html'), 'utf8');
+    assert.match(html, /<script data-exact-route-requests>/);
+    assert.equal(html.match(/function routeURL\(/g)?.length, 1);
+    const browser = await suiteBrowser(engine, engines[engine]);
+    await withPublicationHost(out, async origin => {
+      for (const [path, id, view] of [['', 'root', templates.home], ['items/a?q=first', 'a', templates.item]]) {
+        const {page, errors, modules} = await openPage(browser);
+        const reads = [];
+        await serveItems(page, reads);
+        await page.goto(origin + path);
+        await texted(page, 'heading', 'Item ' + id);
+        if (path) await texted(page, 'query', 'first');
+        assert.deepEqual(reads, [id]);
+        assert.deepEqual(sorted(modules), sorted([continuation, view]));
+        assert.deepEqual(errors, []);
+        await page.close();
+      }
+    });
+  }, 30000);
+
+  test(`${engine} a client shell distinguishes window identities by query`, async () => {
+    const {out, regions} = sites.windows;
+    assert.ok(regions.client_shell);
+    await withPublicationHost(out, async origin => {
+      const {page, errors} = await openPage(await suiteBrowser(engine, engines[engine]));
+      await page.addInitScript(() => {
+        window.names = [];
+        window.open = (_, name) => { window.names.push(name); return null; };
+      });
+      await page.goto(origin);
+      await page.waitForFunction(() => !!document.querySelector('[data-testid=push]').onclick);
+      for (const name of ['First', 'Second', 'First']) await page.getByRole('link', {name}).click();
+      const names = await page.evaluate(() => window.names);
+      assert.equal(names.length, 3);
+      assert.notEqual(names[0], names[1]);
+      assert.equal(names[0], names[2]);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  }, 30000);
+
   test(`${engine} a client shell loads the linked view alongside the runtime and restores visits`, async () => {
     const {out, regions} = sites.shell;
     assert.ok(regions?.data);
@@ -498,6 +558,14 @@ for (const engine of Object.keys(engines)) {
       await page.waitForURL(origin);
       await texted(page, 'heading', 'Home');
       assert.equal(modules.length, 3);
+      for (const id of ['new', 'a']) {
+        modules.length = 0;
+        await page.goto(origin + 'items/' + id + '/edit');
+        await texted(page, 'edit', 'Edit');
+        const expected = new Set([continuation, templates.home, templates.edit]);
+        if (id === 'a') expected.add(templates.item);
+        assert.deepEqual(sorted(modules), sorted(expected));
+      }
       assert.deepEqual(errors, []);
       await page.close();
     });
