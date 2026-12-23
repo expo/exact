@@ -1151,7 +1151,7 @@ fn solve_simple_flex_items(
                 fragment: child_id,
             });
             if let Some(port) = scroll_port {
-                bounds.include_in_flow(child_overflow, offset, port, [false, false]);
+                bounds.include_reachable(child_overflow, offset, port, [false, false]);
                 bounds.include_flow(
                     flow_offset,
                     LayoutSize {

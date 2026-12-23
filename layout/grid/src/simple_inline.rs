@@ -531,7 +531,7 @@ pub(crate) fn try_answer_cold_grid(
                 contrib_h
             } else {
                 let edges_y = box_edges(cs, Some(col_w), calc).ok()?[1];
-                let min_b = resolve_length(cs.min_size[1], None, calc)
+                let min_b = resolve_minimum(cs.min_size[1], None, calc)
                     .ok()?
                     .map_or(edges_y, |v| cs.specified_border_size(v, 1, edges_y));
                 min_b + mb
@@ -671,7 +671,7 @@ pub(crate) fn try_answer_cold_grid(
         proved &= child.proof != HeightProof::Unproved;
 
         if let Some(scroll) = &mut scroll_content {
-            scroll.include_in_flow(
+            scroll.include_reachable(
                 child.overflow,
                 offset,
                 s.scrollport(total_size),

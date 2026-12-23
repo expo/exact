@@ -741,7 +741,7 @@ pub(super) fn intrinsic_inline_bounds(
 ) -> Option<(LayoutUnit, LayoutUnit, LayoutUnit)> {
     let edges = box_edges(style, None, calc).ok()?[0];
     let border = |v| style.specified_border_size(v, 0, edges);
-    let min = resolve_length(style.min_size[0], None, calc)
+    let min = resolve_minimum(style.min_size[0], None, calc)
         .ok()?
         .map_or(edges, border);
     let max = resolve_length(style.max_size[0], None, calc)
@@ -761,7 +761,7 @@ fn specified_minimum(
     let preferred = resolve_length(style.size[0], None, calc).ok()?;
     let border = preferred.map(|v| style.specified_border_size(v, 0, edges));
     if border.is_none()
-        && resolve_length(style.min_size[0], None, calc)
+        && resolve_minimum(style.min_size[0], None, calc)
             .ok()?
             .is_none()
     {
