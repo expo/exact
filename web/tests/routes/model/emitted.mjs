@@ -341,6 +341,7 @@ export class Pane extends RouteNode {
   }
   closest() { for (let n = this; n; n = n.parentElement) if (n.inert || n.getAttribute('inert') !== null || n.getAttribute('hidden') !== null) return n; return null; }
   getClientRects() { return this.closest() ? [] : [{}]; }
+  checkVisibility() { return !this.closest(); }
 }
 
 // ---- The emitted session over an in-memory session history.

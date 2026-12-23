@@ -60,6 +60,7 @@ export class RouteNode extends Node {
     for(let n=this;n;n=n.parentElement)if(n.inert||n.getAttribute('inert')!==null||n.getAttribute('hidden')!==null||n.getAttribute('aria-hidden')==='true')return n;return null;
   }
   getClientRects(){return this.closest()?[]:[{}];}
+  checkVisibility(){return !this.closest();}
   querySelectorAll(selector){
     if (selector.startsWith(':is([data-k')) {
       const sections = /^:is\(([^)]*)\):not\((.*),:scope :is\(\2\) \*\)$/.exec(selector);
