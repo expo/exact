@@ -829,7 +829,14 @@ component App:
         await drag(grip('Gamma'));
         await check('Gamma','BetaAlphaGamma');
         await alpha.focus();
-        for (const key of ['Space','ArrowUp','Enter']) await page.keyboard.press(key);
+        const center = () => alpha.evaluate(grip => {
+          const row = grip.parentElement.getBoundingClientRect();
+          return row.x + row.width / 2;
+        });
+        const resting = await center();
+        await page.keyboard.press('Space');
+        expect(await center()).toBeCloseTo(resting, 1);
+        for (const key of ['ArrowUp','Enter']) await page.keyboard.press(key);
         await check('Beta','AlphaBetaGamma');
         await alpha.focus();
         for (const key of ['Space','ArrowDown']) await page.keyboard.press(key);

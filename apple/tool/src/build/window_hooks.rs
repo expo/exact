@@ -991,7 +991,7 @@ public func exactUIKitGroupedInsets(
 }
 "#);
         }
-        if self.gestures && self.owner.section_reorder {
+        if self.gestures && (self.owner.section_reorder || self.owner.reloadable) {
             out.push_str(
                 r#"@MainActor func hasReorderGrips(_ scroll: SceneScroll) -> Bool {
   let list: ExactSceneReorder? = scroll.host?.snapshot?.row(UInt32(scroll.tag), .reorder)

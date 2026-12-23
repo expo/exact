@@ -678,7 +678,7 @@ pub unsafe extern "C" fn exact_snapshot_visit_reorders(
                 continue;
             };
             let (mut y, mut node) = (item.node.y, row.row_node);
-            if exact_core_plan::lists::SECTION_REORDER && row.flags != 0 {
+            if SECTION_REORDER && row.flags != 0 {
                 while let Some(parent) = scene.parent(node).filter(|p| *p != row.parent_list) {
                     y += scene.item(parent).expect("mounted ancestor").node.y;
                     node = parent;

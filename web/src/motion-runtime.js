@@ -781,7 +781,7 @@ function bindReorder(w, root) {
       const box = n.getBoundingClientRect(), rows = [...(rail || /*sections{*/drag.card || /*}else{*//*}sections*/n).children];
       const top = box.y + n.clientTop;
       w.m_order_list(intern(n), group ? 1 : 0, rail ? rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
-        box.x+n.clientLeft, top, n.clientWidth, n.clientHeight, n.scrollTop, n.scrollHeight);
+        /*sections{*/drag.card ? origin.getBoundingClientRect().left : /*}else{*//*}sections*/box.x+n.clientLeft, top, n.clientWidth, n.clientHeight, n.scrollTop, n.scrollHeight);
       for (const [index, row] of rows.entries()) {
         const item = key(row);
         if (item === undefined) return false;

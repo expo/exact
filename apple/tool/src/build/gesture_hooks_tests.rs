@@ -21,11 +21,16 @@ fn stamp_templates_link_gesture_readers_even_for_a_text_placeholder() {
         ),
         (BuildAction::LinkOwn(Own::Core), None, false),
     ] {
+        let own = Selected::of(&action);
+        let mut owner = crate::build::swift_hooks::owner_policy(&plan);
+        owner.select_geometry(&plan, resident.is_some(), own.is_dynamic_core(), false);
         let mut hooks = SwiftHooks {
             transform: true,
+            appearance: true,
+            owner,
             ..Default::default()
         };
-        hooks.select_gestures(&plan, &Selected::of(&action), resident);
+        hooks.select_gestures(&plan, &own, resident);
         let mut sources = Vec::new();
         hooks.attach_optional_bridges(
             &crate::root(),
@@ -50,6 +55,7 @@ fn stamp_templates_link_gesture_readers_even_for_a_text_placeholder() {
         hooks.emit(&mut links);
         for reader in [
             "ExactGestureBridge.sync(",
+            "func hasReorderGrips(",
             "func dispatchGestureCommit(",
             "return LayoutPan",
         ] {

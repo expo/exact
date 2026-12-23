@@ -186,6 +186,14 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
     out
 }
 
+pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
+        id: "lower-reorder-collection",
+        message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
+        span,
+    }.into())
+}
+
 impl SourceMap {
     pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
         let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
@@ -204,12 +212,11 @@ impl SourceMap {
                 .map(|&span| refusal("share-file-target", span, message.clone()))
                 .collect());
         }
-        if let Some(span) = sites
+        if let Some(error) = sites
             .section_reorder
-            .filter(|_| !matches!(target, "ios" | "web"))
+            .and_then(|span| section_reorder_error(target, span))
         {
-            return Err(vec![refusal("lower-reorder-collection", span,
-                format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."))]);
+            return Err(vec![self.sources.resolve(error)]);
         }
         let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
             (Some(span), _) if target != "web" => (

@@ -1483,6 +1483,11 @@ pub fn check_plan_target(
     }
     if let Some(map) = map {
         map.check_host_support(target)?;
+    } else if exact_core_plan::lists::uses_section_reorder(plan) {
+        if let Some(mut error) = map::section_reorder_error(target, Span::default()) {
+            error.file = Some(input.into());
+            return Err(vec![error]);
+        }
     }
     module_targets::check_plan_target(plan, target, map, input)?;
     match map.and_then(SourceMap::unpruned) {

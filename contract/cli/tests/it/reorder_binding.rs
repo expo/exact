@@ -124,19 +124,26 @@ fn grouped_reorder_requires_a_host_that_measures_the_section() {
     let source = include_str!("../../../tests/fixtures/section-reorder.contract");
     let app = crate::diagnostics::App::new("grouped-reorder");
     let path = app.write("app.contract", source);
+    let saved = exact_plan::Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
     let mut session = contract::CompileSession::default();
     for host in ["ios", "android", "macos", "web", "linux", "windows"] {
-        let result = session.check_target(&path, Some(host), &mut Default::default());
-        if matches!(host, "ios" | "web") {
-            assert!(result.is_ok(), "{host} {:?}", result.err());
-        } else {
-            let errors = result.err().expect("grouped reorder needs host support");
-            assert!(
-                errors.iter().any(|e| e.id == "lower-reorder-collection"
-                    && e.message.contains(host)
-                    && e.message.contains("Remove `reorderdrop`")),
-                "{host} {errors:?}"
-            );
+        for result in [
+            session
+                .check_target(&path, Some(host), &mut Default::default())
+                .map(|_| ()),
+            contract::check_plan_target(&saved, host, None, &path.with_extension("plan")),
+        ] {
+            if matches!(host, "ios" | "web") {
+                assert!(result.is_ok(), "{host} {:?}", result.err());
+            } else {
+                let errors = result.err().expect("grouped reorder needs host support");
+                assert!(
+                    errors.iter().any(|e| e.id == "lower-reorder-collection"
+                        && e.message.contains(host)
+                        && e.message.contains("Remove `reorderdrop`")),
+                    "{host} {errors:?}"
+                );
+            }
         }
     }
 }
