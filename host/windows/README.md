@@ -851,9 +851,11 @@ and the thread view always show the original text.
 Markdown. Switching messages or searching returns to source, so a
 search can find a link destination even when Format hides it.
 
-Choose **View image** or press Right
-outside the search field. Use Left and Right to move between images.
-Escape returns to the text. Open still PNG, JPEG or WebP images up to
+Choose **View image** or press Right outside the search field.
+Choose **Expand** or press Ctrl+E to give the picture more room.
+Left and Right move between images. Press Escape to bring back
+the message list and again to read the text. **Back to text**
+returns in one step. Open still PNG, JPEG or WebP images up to
 4 megapixels. The reader never follows a path or URL from the file.
 Copy and Save note take only the message text.
 
