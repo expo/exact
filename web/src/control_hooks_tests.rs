@@ -114,16 +114,15 @@ fn seeded_writer_is_linked_only_by_a_control_that_writes() {
     assert!(needs.iter().any(|p| p == "readonly"), "{needs:?}");
 }
 
-/// A constant value is a text field's first text and no record of the writer's, whatever
-/// links the writer (LLP 1172.011.000 §1). Each seed adds the one fact that gives the
-/// field a record.
+/// A bound sibling links the writer. Only a reader or a binding on the first
+/// field gives that field a record (LLP 1172.011.000 §1).
 #[test]
 fn seeded_constant_text_nothing_reads_is_not_managed() {
     let states = "  state draft = \"kept\"\n  state last = \"\"\n";
     let actions = "  action note(text: string)\n    last = text\n";
     for tag in ["input", "textarea"] {
         let managed = |field: &str| {
-            let (html, _) = published(
+            let (html, needs) = published(
                 states,
                 actions,
                 &format!(
@@ -132,11 +131,14 @@ fn seeded_constant_text_nothing_reads_is_not_managed() {
             );
             assert!(html.contains("function controlRepair("), "{html}");
             // The row writer marks a managed field in its row, the direct writer on its node.
-            html.contains(&format!("{{tag:'{tag}',control:2,key:'n1'"))
-                || html.contains("n1._control=2")
+            let marked = html.contains(&format!("{{tag:'{tag}',control:2,key:'n1'"))
+                || html.contains("n1._control=2");
+            assert_eq!(needs.iter().any(|p| p == "settle"), marked, "{tag} {field}");
+            marked
         };
         assert!(!managed("value=\"set\" keydown=note"));
         assert!(managed("value=\"set\" input=note"));
+        assert!(managed("value=\"set\" change=note"));
         assert!(managed("value=draft keydown=note"));
     }
 }

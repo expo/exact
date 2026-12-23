@@ -289,9 +289,8 @@ pub(crate) fn bound_value(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
     })
 }
 
-/// A text field the control writer owns: one with a bound value, a reader, or a
-/// handler and no value, on a page that links the writer. A constant value sets
-/// only the first text (LLP 1172.011.000 §1).
+/// Without an input or change reader, a constant value sets only the initial
+/// text, even when another field links the writer (LLP 1172.011.000 §1).
 pub(crate) fn managed_text(plan: &crate::plan::Plan, node: &exact_plan::NodesRow) -> bool {
     node.node_type == NodeType::TextInput as u8
         && (bound_value(plan, node)

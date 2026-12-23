@@ -174,6 +174,7 @@ function settle(w, c) {
 
 // An edit nothing can receive has nothing to deliver: moment 3 at once (D5).
 function unread(w, c) {
+  if (plain(c)) return;
   const word = c.kind === 'text' ? w.rules.unreadText : w.rules.unread;
   if (word === 'keep' || c.editable === true) return; // A field its author made editable keeps its native draft.
   if (word === 'nextTurn') { c.stale = true; w.marked.add(c); return; }
