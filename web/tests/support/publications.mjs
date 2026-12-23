@@ -924,7 +924,7 @@ component App:
         expect(await slash()).toBe(true);
       });
     });
-    test(`an unfocused client shell sends keys to its route host (dev=${dev})`, async () => {
+    test(`a client shell sends keys to its route host outside modal dialogs (dev=${dev})`, async () => {
       const source = `routes nav:
   home "/"
     item "/items/:id"
@@ -940,6 +940,9 @@ component App:
     last = last + k
     if k == "q":
       close("options")
+  action mark(k: string, event: KeyboardEvent):
+    if k == "b":
+      last = last + "."
   action choose:
     last = "selected"
   view:
@@ -947,8 +950,8 @@ component App:
       text last testId="keys"
       button "Focus"
       column keyup=write:
-        dialog id="options" aria-label="Options" keydown=write:
-          button "Apply"
+        dialog id="options" aria-label="Options" keycapture=mark keydown=write:
+          button "Apply" keyup=mark
       link href="/items/1" press=choose:
         text "Select"
 `;
@@ -965,12 +968,15 @@ component App:
         const dialog = page.getByRole('dialog', {includeHidden:true});
         await dialog.evaluate(node => node.showModal());
         await page.keyboard.press('b');
-        expect(await read(page,'keys')).toBe('!w!!zb');
+        expect(await read(page,'keys')).toBe('!w!!z.b.');
         await page.keyboard.press('q');
-        expect(await read(page,'keys')).toBe('!w!!zbq');
+        expect(await read(page,'keys')).toBe('!w!!z.b.q');
+        // WebKit can send the release to the button after the dialog closes.
+        await dialog.locator('button').dispatchEvent('keyup', {key:'q'});
+        expect(await read(page,'keys')).toBe('!w!!z.b.q');
         await dialog.evaluate(node => node.show());
         await dialog.getByRole('button').press('c');
-        expect(await read(page,'keys')).toBe('!w!!zbq!ccc');
+        expect(await read(page,'keys')).toBe('!w!!z.b.q!ccc');
         await dialog.evaluate(node => node.close());
         await page.getByRole('link', {name:'Select'}).click();
         expect(await read(page,'keys')).toBe('selected');
@@ -1223,8 +1229,13 @@ component App:
     if k == "Enter":
       preventDefault()
       nav = open(nav, "/?saved=yes")
+  action dismiss(k: string, event: KeyboardEvent):
+    if k == "Escape":
+      close("notice")
   view:
     main navigationKey=top(nav).id.toString() navigationBack="back" navigate=follow keydown=enter:
+      dialog id="notice" aria-label="Notice" keydown=dismiss:
+        button "OK"
       for entry in stack(nav) key=entry.id:
         if entry.name == "home":
           column testId="list" navigationKey=entry.id.toString() navigationSplit=(viewport.width >= 800 ? "330" : "none"):
@@ -1284,6 +1295,11 @@ component App:
         await page.setViewportSize({width:480,height:640});
         await page.waitForSelector('[navigationdetent=large]');
         expect(await edges()).toEqual([0,13,34,19]);
+        const notice = page.locator('#notice');
+        await notice.evaluate(node => node.showModal());
+        await page.keyboard.press('Escape');
+        expect(await notice.isVisible()).toBe(false);
+        expect(new URL(page.url()).pathname).toBe('/add');
         await page.keyboard.press('Escape');
         await dialog.waitFor({state:'hidden'});
         expect(new URL(page.url()).pathname).toBe('/');

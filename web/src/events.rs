@@ -621,7 +621,17 @@ fn runtime_for(
     let call = choose(multi, "n._events[id]", "n._eventRun");
     // Keep the modal boundary for this event even if a handler closes the dialog.
     let mut guard = String::new();
-    guard.push_if(hooks.modal_keys, "(e.type!=='keydown'&&e.type!=='keyup'||(e._keyModal??=e.target?.closest?.('dialog:modal'))?.contains(n)!==false)&&");
+    if hooks.modal_keys {
+        // WebKit can release a key on the button that closed the dialog.
+        let selector = choose(
+            kinds.contains(&EventKind::Keyup),
+            "e.type==='keyup'?'dialog:is(:modal,:not([open],:popover-open))':'dialog:modal'",
+            "'dialog:modal'",
+        );
+        guard.push_str(&format!(
+            "(e.type!=='keydown'&&e.type!=='keyup'||(e._keyModal??=e.target?.closest?.({selector}))?.contains(n)!==false)&&"
+        ));
+    }
     // A consumed key can unmount its sheet before bubbling to the next route.
     guard.push_if(
         routed && kinds.contains(&EventKind::Key),
