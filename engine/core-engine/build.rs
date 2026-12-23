@@ -65,7 +65,12 @@ fn main() {
             println!("cargo:rustc-cfg=exact_dynamic_slider_text");
         }
     }
-    if enabled("HOST_APPKIT") && (!product || enabled("CORE_DYNAMIC")) {
+    // Origin cannot receive copies of a Mac's pasted files.
+    println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
+    if enabled("HOST_APPKIT")
+        && (!product || enabled("CORE_DYNAMIC"))
+        && env::var_os("EXACT_ORIGIN_CODE").is_none()
+    {
         println!("cargo:rustc-cfg=exact_mac_paste");
     }
     if general {
