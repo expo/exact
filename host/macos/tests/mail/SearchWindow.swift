@@ -135,6 +135,7 @@ extension ExactMacAppDelegate {
     check(!editor.hasMarkedText() && editor.string == "fuji")
     editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     until("submit") { text("events") == "FBFS" }
+    check(text("completions") == "fuji|uj")
     check(window.makeFirstResponder(host))
     until("blur") { text("events") == "FBFSB" }
     check(host.focusMacNodeById(id, notifyEngine: true))

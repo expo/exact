@@ -7,6 +7,7 @@ pub(crate) enum Carried {
     Fixed(&'static [&'static str]),
     None,
     Text,
+    Composition,
     Control,
     Selection,
     Checked,
@@ -161,7 +162,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pictureinpictureerror => Disposition::Refused("pictureinpictureerror needs its own web delivery mechanism"),
         E::Historyswipe => Disposition::Refused("historyswipe needs its own web delivery mechanism"),
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
-        E::Compositionend => Disposition::Refused("compositionend requires UIKit. Use submit on a single-line input."),
+        E::Compositionend => Disposition::Lowered(Lowered { dom: "compositionend", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
         E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
@@ -287,6 +288,7 @@ pub(crate) fn arguments(
     const INPUT_DETAIL: &str = "e.selection??((v,t)=>[e.target.value??t.value,!!(e.target.checked??t.checked),t.selectionStart??0,t.selectionEnd??0,t.selectionDirection??'none',v.inputType??'',v.data??null,!!v.cancelable,!!(v.isComposing||t.composing||t._eventComposing)])(e.raw??e,e.field??e.target)";
     let values: &[&str] = match row.carried {
         Carried::Fixed(values) => values,
+        Carried::Composition => &[crate::control_emission::PAYLOAD, "[e.data]"],
         Carried::Selection => &[INPUT_DETAIL],
         Carried::None => &[],
         Carried::Location => &["e.location"],
@@ -345,6 +347,7 @@ pub(crate) fn extended_events(
         EventKind::Submit,
         EventKind::Select,
         EventKind::Selectionchange,
+        EventKind::Compositionend,
         EventKind::Wheel,
         EventKind::Resize,
         EventKind::Pointerdown,
@@ -678,6 +681,15 @@ fn runtime_for(
         out.push_str(INPUT_END);
     }
     out.push_if(hooks.route_blur && kinds.contains(&EventKind::Blur), "if(row.event[0]==='blur'){n.addEventListener('blur',e=>e.isTrusted?routeFieldEvent(e,run):run(e),row.event[1]==='Capture');return;}");
+    if kinds.contains(&EventKind::Compositionend) {
+        // An earlier final input can release an owed write before the DOM supplies the segment.
+        out.push_str(&crate::control_emission::owned(
+            "if(row.event[0]==='compositionend'){\
+             n.addEventListener('compositionstart',()=>{n._composition={}});\
+             n.addEventListener('compositionend',e=>{const c=n._composition;if(!c)return;\
+             n._composition=null;run({target:{value:c.value??n.value},data:e.data,stopPropagation:()=>e.stopPropagation()});});return;}",
+        ));
+    }
     if kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select) {
         removal.push_str(include_str!("selection.js"));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");

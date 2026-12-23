@@ -158,6 +158,8 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
     }
     if selected.field {
+        swift_sources!(swift; selected.archive_plan.composition => [include_str!("../swift/Composition.swift")]
+            else include_str!("../swift/CompositionStub.swift"));
         let area = if selected.markdown_editor {
             "MacMarkdownArea"
         } else {

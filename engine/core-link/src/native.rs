@@ -807,10 +807,10 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     let host = target.map(|t| t.host.presenter());
     // The Apple metric column alone does not select a scene presenter.
     let apple_scene = scene && matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));
-    let reason = if host != Some(AdmissionHost::UIKit)
+    let reason = if !matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit))
         && p.handlers.iter().any(|h| h.event == Compositionend)
     {
-        "compositionend requires UIKit. Use submit on a single-line input."
+        "This host cannot report compositionend. Use submit on a single-line input."
     } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         "scrolldragstart requires the native UIKit scroll delegate"
     } else if !scene && exact_core_plan::uses_text_selection(p) {

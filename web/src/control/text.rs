@@ -140,6 +140,7 @@ impl Hooks {
                         "if(n.composing)n._heard=p.value;"
                     },
                 ),
+                ("settled", self.settled_value()),
                 ("start", clear),
                 (
                     "observed",

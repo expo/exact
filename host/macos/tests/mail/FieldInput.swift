@@ -11,6 +11,13 @@ func macMenuTitle(_ name: String) -> String { name }
 
 final class SessionView {
   var changes: [String] = []
+  var ends: [String] = []
+  func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { 1 }
+  func deliverComposition(
+    _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String
+  ) {
+    ends.append(text + "|" + data)
+  }
   var submissions: [UInt32] = []
   @discardableResult
   func deliverFieldText(nodeId: UInt32, value: String) -> Bool {
@@ -152,3 +159,34 @@ for field in [plain, secure, token] as [NSTextField] {
   }
   field.removeFromSuperview()
 }
+
+window.contentView!.addSubview(plain)
+host.changes.removeAll()
+plain.changeOnly = false
+plain.applyControlledValue("前後")
+precondition(window.makeFirstResponder(plain))
+let editor = plain.currentEditor() as! NSTextView
+let current = NSRange(location: NSNotFound, length: 0)
+@MainActor func mark(_ start: Int) {
+  editor.setSelectedRange(NSRange(location: start, length: 0))
+  for candidate in ["か", "かな"] {
+    editor.setMarkedText(
+      candidate, selectedRange: NSRange(location: candidate.utf16.count, length: 0),
+      replacementRange: current)
+  }
+}
+mark(1)
+precondition(host.changes.isEmpty && host.ends.isEmpty)
+editor.unmarkText()
+precondition(host.changes == ["前かな後"] && host.ends == ["前かな後|かな"])
+mark(3)
+editor.insertText("仮名", replacementRange: current)
+precondition(host.changes == ["前かな後", "前かな仮名後"])
+mark(5)
+editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
+let deadline = Date().addingTimeInterval(3)
+while host.ends.count < 3 && Date() < deadline {
+  RunLoop.main.run(mode: .default, before: deadline)
+}
+precondition(host.ends == ["前かな後|かな", "前かな仮名後|仮名", "前かな仮名後|"])
+precondition(host.changes.count == 2 && window.firstResponder === editor)

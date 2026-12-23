@@ -438,6 +438,61 @@ ${rows}`;
         'composition reader count');
     }
   });
+  test(`4 ${mode} compositionend delivers the settled word once in either input order`, async () => {
+    for (const tag of ['input', 'textarea']) {
+      const source = fixture('controlled', tag === 'input' ? 'none' : 'select')
+        .replace('  action edit', `  action finish(v: string, e: CompositionEvent):
+    seen = seen + "[" + v + "|" + e.data + "]"
+  action edit`)
+        .replace('input value=draft input=edit', `${tag} value=draft input=edit compositionend=finish`);
+      const publication = publish('finish-' + tag, mode, source);
+      for (const engine of browserEngines) await drive(engineBrowser(engine), publication, async page => {
+        const result = await field(page).evaluate(n => {
+          n.focus();
+          const event = (type, data) => n.dispatchEvent(new CompositionEvent(type, {bubbles:true, data}));
+          const edit = (data, isComposing) => {
+            n.value = 'A' + data;
+            n.dispatchEvent(new InputEvent('input', {bubbles:true, data, isComposing}));
+          };
+          const snapshots = [];
+          for (const [word, trailing] of [['かな', true], ['仮名', false], ['', true]]) {
+            event('compositionstart', '');
+            edit('か', true);
+            edit('かな', true);
+            n.value = 'A' + word;
+            if (!trailing) edit(word, false);
+            event('compositionend', word);
+            if (trailing) edit(word, false);
+            event('compositionend', word);
+            const read = id => document.querySelector('[data-testid=' + id + ']').textContent;
+            snapshots.push([read('draft'), read('reads'), read('seen')]);
+          }
+          return snapshots;
+        });
+        expect(result, engine).toEqual([
+          ['Aかな', '2', 'none[Aかな|かな]'],
+          ['A仮名', '5', 'none[Aかな|かな][A仮名|仮名]'],
+          ['A', '8', 'none[Aかな|かな][A仮名|仮名][A|]'],
+        ]);
+      });
+    }
+  }, 30000);
+  test(`4 ${mode} compositionend alone sees the commit before a held write`, async () => {
+    const only = fixture('controlled', 'none')
+      .replace('input=edit', 'compositionend=edit')
+      .replace('    draft = v', '    seen = v');
+    await drive(chromium, publish('finish-only', mode, only), async page => {
+      expect(await field(page).isEditable()).toBe(true);
+      await field(page).selectText();
+      const cdp = await page.context().newCDPSession(page);
+      await compose(cdp, 'かな');
+      await page.getByTestId('write').evaluate(b => b.click());
+      expect(await field(page).inputValue()).toBe('かな');
+      await cdp.send('Input.insertText', {text:'かな'});
+      expect([await text(page, 'seen'), await text(page, 'reads'), await field(page).inputValue()])
+        .toEqual(['かな', '1', 'D']);
+    });
+  });
   test(`4 ${mode} distinct input after compositionend without beforeinput is never dropped`, async () => {
     for (const sibling of ['select', 'reader', 'none']) {
       await drive(chromium, publish(`compose-next-${sibling}`, mode, fixture('controlled', sibling)), async page => {

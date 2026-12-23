@@ -10,7 +10,7 @@ function controlEditor(n){
   function finish(e){
     if(!n.composing)return;
     /*control.end-live*/
-    /*control.hold-end*//*control.commit*/
+    /*control.settled*//*control.hold-end*//*control.commit*/
     n.composing=false;
     /*control.debt*//*control.settle*//*control.end-mark*/
   }

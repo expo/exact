@@ -1,5 +1,6 @@
 import AppKit
 
+typealias SceneTextAreaScroll = NSScrollView
 func macViewIsDark(_ view: NSView) -> Bool { false }
 final class SessionView {
   var changes: [String] = []
