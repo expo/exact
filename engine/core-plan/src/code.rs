@@ -377,12 +377,18 @@ mod domain {
 
     mod keywords;
 
-    pub(crate) fn scheme_match(p: &Plan, b: &BindingsRow) -> Option<[Value; 2]> {
+    pub(crate) fn scheme_match(p: &Plan, b: &BindingsRow) -> Option<Value> {
         if !b.is_style(StyleId::ColorScheme) {
             return None;
         }
-        let (steps, ret) = decode(&p.code_at(b.expr))?;
-        Some(keywords::matched(p, &steps, ret, Opcode::None)?.1)
+        let (steps, ret) = decode(&p.code_at(value_expr(p, b)?))?;
+        let (_, yes, no) = keywords::arms(&steps, ret)?;
+        let word = match (yes, no) {
+            ((_, Opcode::Str, id), (_, Opcode::None, _))
+            | ((_, Opcode::None, _), (_, Opcode::Str, id)) => id,
+            _ => return None,
+        };
+        literal(p, Opcode::Str, word)
     }
 
     fn display(b: &BindingsRow) -> bool {
@@ -399,8 +405,7 @@ mod domain {
     }
 
     fn optional_display(p: &Plan, b: &BindingsRow, steps: &[Step], ret: u64) -> Option<[Value; 2]> {
-        let ([(_, Opcode::LoadSlot, slot)], pair) = keywords::matched(p, steps, ret, Opcode::Str)?
-        else {
+        let ([(_, Opcode::LoadSlot, slot)], pair) = keywords::matched(p, steps, ret)? else {
             return None;
         };
         let row = p.slot(SlotsId(*slot as u32));
@@ -547,7 +552,7 @@ mod domain {
                     Some(())
                 });
             }
-            if let Some((_, pair)) = keywords::matched(p, steps, join, Opcode::Str) {
+            if let Some((_, pair)) = keywords::matched(p, steps, join) {
                 values.extend(pair);
                 return Some(());
             }

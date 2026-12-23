@@ -7,8 +7,7 @@ pub fn optional_scheme(
     b: &BindingsRow,
     parse: StyleLink,
 ) -> Option<Vec<(Value, Declaration)>> {
-    let [clear, scheme] = crate::code::scheme_match(p, b)?;
-    [scheme, clear]
+    [crate::code::scheme_match(p, b)?, Value::Option(None)]
         .into_iter()
         .map(|value| {
             let declaration = parse(p, b, &value)?;
