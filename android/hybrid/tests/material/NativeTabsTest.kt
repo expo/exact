@@ -643,6 +643,20 @@ class NativeTabsTest {
         }
     }
 
+    @Test fun aRowTallerThanTheBarLeavesItAtTheEdge() {
+        scene.tabBar = row.id
+        row.flags = FLAG_TAB_BAR or FLAG_TAB_SLOT
+        for (height in listOf(300f, 56f, 300f)) {
+            rest()
+            row.height = height
+            root.sync()
+            layout(0)
+            val bar = root.getChildAt(1)
+            check(bar.bottom == root.height) { "With a row of $height, the bar ends at ${bar.bottom}" }
+            check(page.height == minOf(root.height, bar.top + height.toInt())) { "The page is ${page.height} high" }
+        }
+    }
+
     @Test fun theKeyboardAndPageResizeInOneSample() {
         scene.tabBar = row.id
         root.sync()

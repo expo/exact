@@ -190,7 +190,7 @@ where
         let page = entries
             .map(|(entry, _)| entry)
             .filter(|entry| entry.modal_group == 0 && entry.outlet == bar.outlet)
-            .max_by_key(|entry| (entry.presented_stack != 0, entry.order))?;
+            .max_by_key(|entry| (entry.presented_stack != 0, entry.stack_order()))?;
         // Below their common parent, any box around the page can end above the list.
         let mut boxes = path(page.node).take_while(|&node| path(bar.node).all(|n| n != node));
         if boxes.any(|node| edges(node).is_some_and(|(_, end)| end <= top + 1.)) {

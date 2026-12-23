@@ -332,37 +332,80 @@ component App:
     #[cfg(feature = "material-tabs")]
     #[test]
     fn the_page_on_top_decides_the_room_under_the_tabs() {
-        let entry = r#"navigationBar="none" position="absolute" inset=0:"#;
+        let entry =
+            r#"column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:"#;
         let over = "height=56 position=\"absolute\" left=0 right=0 bottom=0:";
         let app = NATIVE_TABS_APP
             .replace("state miniVisible = true", "state miniVisible = false")
             .replace(
                 r#"display=(current.name == "detail" ? "none" : "flex") height=56:"#,
                 over,
-            )
+            );
+        let ends = |name: &str| {
+            let bottom = format!("top=0 left=0 right=0 bottom=(e.name == \"{name}\" ? 56 : 0)");
+            app.replace(entry, &entry.replace("inset=0", &bottom))
+        };
+        let guard = r#"
+                if e.name == "workout":
+                  button id="back" press=bumpBadge:
+                    text "Discard""#;
+        let guarded = ends("detail").replace(
+            "bottom=(e.name == \"detail\" ? 56 : 0):",
+            &format!("bottom=(e.name == \"detail\" ? 56 : 0):{guard}"),
+        );
+        assert!(guarded.contains(guard));
+        let padded = app
             .replace(
                 entry,
-                &entry.replace(
+                &entry.replace("column", "scroll").replace(
                     "inset=0",
-                    r#"top=0 left=0 right=0 bottom=(e.name == "detail" ? 56 : 0)"#,
+                    "inset=0 padding-bottom=(badge % 2 == 0 ? 0 : 56)",
                 ),
+            )
+            .replace(
+                "text e.name testId",
+                "text e.name height=900 flex-shrink=0 testId",
             );
-        assert!(app.contains(over) && !app.contains(entry));
-        let plan = contract::compile(&app).unwrap();
-        let safe = SafeAreaInsets::default();
-        let mut session = Session::boot(&plan.encode(), 1, viewport(), safe, FixedMeasure).unwrap();
-        let mut scene = crate::wire::Mirror::default();
-        scene.apply(&session.take_and_acknowledge_delta().unwrap());
-        let slot = |scene: &crate::wire::Mirror| {
-            let flags = scene.nodes[&scene.by_test_id("tabs").unwrap()].flags;
-            assert_ne!(flags & exact_android::FLAG_TAB_BAR, 0);
-            flags & exact_android::FLAG_TAB_SLOT != 0
-        };
-        assert!(!slot(&scene), "the first page lies under the tabs");
-        let (open, generation) = find_by_text(&session, "OpenDetail");
-        assert!(session.press(session.snapshot().header.revision, open, generation, 10));
-        scene.apply(&session.take_and_acknowledge_delta().unwrap());
-        assert!(slot(&scene), "the detail page ends above the tabs");
+        for (name, app, steps) in [
+            ("pushed", ends("detail"), &[("OpenDetail", true)][..]),
+            ("pushed over a guard", guarded, &[("OpenDetail", true)]),
+            (
+                "of a tab",
+                ends("teams"),
+                &[("Teams", true), ("Workout", false), ("Teams", true)],
+            ),
+            (
+                "with padding",
+                padded,
+                &[
+                    ("BumpBadge", true),
+                    ("BumpBadge", false),
+                    ("BumpBadge", true),
+                ],
+            ),
+        ] {
+            assert!(app.contains(over) && !app.contains(entry), "{name}");
+            let plan = contract::compile(&app).expect(name);
+            let safe = SafeAreaInsets::default();
+            let mut session =
+                Session::boot(&plan.encode(), 1, viewport(), safe, FixedMeasure).unwrap();
+            let mut scene = crate::wire::Mirror::default();
+            scene.apply(&session.take_and_acknowledge_delta().unwrap());
+            for (press, room) in [("", false)].iter().chain(steps) {
+                if !press.is_empty() {
+                    let (id, generation) = find_by_text(&session, press);
+                    assert!(
+                        session.press(scene.revision, id, generation, scene.revision + 1),
+                        "page {name}: {press}"
+                    );
+                    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+                }
+                let flags = scene.nodes[&scene.by_test_id("tabs").unwrap()].flags;
+                assert_ne!(flags & exact_android::FLAG_TAB_BAR, 0, "page {name}");
+                let slot = flags & exact_android::FLAG_TAB_SLOT != 0;
+                assert_eq!(slot, *room, "page {name} after {press:?}");
+            }
+        }
     }
 
     fn find_by_text(session: &Session, label: &str) -> (u32, u32) {

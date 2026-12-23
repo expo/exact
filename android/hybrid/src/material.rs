@@ -7,14 +7,16 @@ use exact_scene::{ColourScope, Revision, ScopeAccent, ScopeScheme, Table};
 #[cfg(all(exact_native, exact_scene_admission))]
 use std::collections::{BTreeSet, HashMap};
 
-/// Mark the projected bars again. A node that moves can change the room a page leaves for one.
+/// Mark the projected bars again when the room that a page leaves for one can differ.
 #[cfg(feature = "material-tabs")]
 pub(crate) fn tab_changes(
     rev: &exact_scene::Revision,
     snapshot: &Snapshot,
     mut mark: impl FnMut(u32, u8),
 ) {
-    if rev.nodes.is_empty() && rev.tab_bars.is_empty() {
+    // A removed page uncovers another one, and padding can change only the scroll extent.
+    let same = rev.nodes.is_empty() && rev.tab_bars.is_empty() && rev.entries.is_empty();
+    if same && rev.scroll_extents.is_empty() && rev.removals.is_empty() {
         return;
     }
     for (bar, _) in snapshot.rows::<exact_scene::TabBar>().values() {

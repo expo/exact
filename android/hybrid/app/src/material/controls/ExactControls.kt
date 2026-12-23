@@ -106,6 +106,16 @@ internal class ExactControls(
         return insets
     }
 
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        tabs.view?.let { bar ->
+            // A row can be taller than the bar, which still ends at the window's edge. While the
+            // keyboard is open, the bar's own padding covers it.
+            measureChild(bar, widthMeasureSpec, heightMeasureSpec)
+            (bar.layoutParams as LayoutParams).topMargin = -minOf(tabs.shared, bar.measuredHeight)
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
     private fun deliverInsets() {
         // The IME overlaps the full native bar, including any shared row space.
         val local = window?.inset(0, 0, 0, tabs.view?.measuredHeight ?: 0) ?: return
