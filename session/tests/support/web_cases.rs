@@ -119,11 +119,26 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
               const h=document.body.sessionHost,slot=document.createElement('span');
               slot.style.cssText='position:absolute;inset:0';
               h.node('top').append(slot);
-              const field=h.node('pin');
+              const field=document.createElement('input');
+              field.type='password';
               field.style.cssText='position:absolute;inset:0;width:100%;height:100%';
               slot.attachShadow({mode:'closed'}).append(field);
             })()`);
             const before=await observe(op,value);"#,
+        ),
+        "failed-search" => (
+            "const before=await observe(op,value);",
+            r#"const send=cdp.send.bind(cdp);
+            let disabled=false;
+            cdp.send=async(method,...args)=>{
+              if(method==='DOM.performSearch')throw Error('search failed');
+              const result=await send(method,...args);
+              if(method==='DOM.disable')disabled=true;
+              return result;
+            };
+            const before=await observe(op,value).finally(()=>{
+              if(!disabled)throw Error('DOM still enabled');
+            });"#,
         ),
         // The browser publication has no Rust surface. Paint on a real canvas
         // after the input's submit handler has removed it.
@@ -551,6 +566,7 @@ fn seeded_web_incomplete_observations() {
         ("move-crop", crop, "changed during capture"),
         ("change-frame", crop, "changed during capture"),
         ("shadow-password", crop, "password"),
+        ("failed-search", crop, "search failed"),
         (
             "",
             r#"  type "pin" "Ω"
@@ -670,7 +686,7 @@ fn seeded_web_screenshot_checks_each_channel_only_inside_the_crop() {
       box testId="stage" position="relative" width=30 height=30 margin=10 background-color=(up ? "#000000" : "#ffffff"):
         box position="absolute" left=20 top=10 width=10 height=10 background-color=(up ? "#050302" : "#050300")
       button "Press" testId="go" press=change
-      input testId="pin" aria-label="PIN" type="password"
+      input testId="pin" aria-label="PIN" type="PASSWORD"
       box testId="edge" position="absolute" left=10.6 top=100 width=10 height=10
       input aria-label="Hidden" type="password" opacity=0 position="absolute" left=10 top=10 width=30 height=30
 test "channel boundary":

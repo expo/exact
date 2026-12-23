@@ -151,27 +151,34 @@ async function requireFocus(verb,id){
   })()`))throw new InputRefusal(verb,id,'the target did not receive focus');
 }
 
-// DevTools can find password fields in both open and closed shadow roots.
+// DevTools searches open and closed shadow roots. It can also return text matches.
 async function checkPasswords(clip){
   function overlaps({x,y,width,height}){
-    if(this.type!=='password'||!this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
+    if(!(this instanceof HTMLInputElement)||this.type.toLowerCase()!=='password')return false;
+    if(!this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
     const r=this.getBoundingClientRect();
     return x<scrollX+r.right&&y<scrollY+r.bottom&&x+width>scrollX+r.left&&y+height>scrollY+r.top;
   }
-  await call('DOM.getDocument',{depth:0});
-  const {searchId,resultCount}=await call('DOM.performSearch',{query:'input[type=password]'});
+  await call('DOM.enable');
   try{
-    if(!resultCount)return;
-    const {nodeIds}=await call('DOM.getSearchResults',{searchId,fromIndex:0,toIndex:resultCount});
-    for(const nodeId of nodeIds){
-      const {object}=await call('DOM.resolveNode',{nodeId,objectGroup:searchId});
-      const {result}=await call('Runtime.callFunctionOn',{objectId:object.objectId,
-        functionDeclaration:overlaps.toString(),arguments:[{value:clip}],returnByValue:true});
-      if(result.value!==false)throw Error('Keep password fields outside the screenshot region');
+    await call('DOM.getDocument',{depth:0});
+    const {searchId,resultCount}=await call('DOM.performSearch',{query:'input'});
+    try{
+      if(!resultCount)return;
+      const {nodeIds}=await call('DOM.getSearchResults',{searchId,fromIndex:0,toIndex:resultCount});
+      for(const nodeId of nodeIds){
+        const {object}=await call('DOM.resolveNode',{nodeId,objectGroup:searchId});
+        const {result}=await call('Runtime.callFunctionOn',{objectId:object.objectId,
+          functionDeclaration:overlaps.toString(),arguments:[{value:clip}],returnByValue:true});
+        if(result.value!==false)throw Error('Keep password fields outside the screenshot region');
+      }
+    }finally{
+      await Promise.all([
+        call('DOM.discardSearchResults',{searchId}),
+        call('Runtime.releaseObjectGroup',{objectGroup:searchId}),
+      ]);
     }
   }finally{
-    await call('DOM.discardSearchResults',{searchId});
-    if(resultCount)await call('Runtime.releaseObjectGroup',{objectGroup:searchId});
     await call('DOM.disable');
   }
 }
