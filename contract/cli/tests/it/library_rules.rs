@@ -853,3 +853,39 @@ fn a_button_that_shows_a_derived_state_also_announces_it() {
     );
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn a_library_slot_cannot_hide_a_host_read_in_a_callers_fill() {
+    let source = r#"type Size = { displayMode: string }
+
+component Panel:
+  resource viewport = exactViewport() as shape Size
+  slot:
+    info = viewport
+  view:
+    column:
+      children
+
+component Line:
+  inject:
+    info: Size
+  view:
+    text info.displayMode
+"#;
+    let app = r#"use Panel, Line from "@acme/lib"
+component App:
+  view:
+    Panel():
+      row:
+        Line()
+"#;
+    let errors = build("slot-display", source, app, PLAIN);
+    assert_eq!(
+        ids(&errors, "lower-library-platform").len(),
+        1,
+        "{errors:?}"
+    );
+    let safe = source.replace("info = viewport", "info = Size(displayMode=\"preview\")");
+    let errors = build("slot-safe", &safe, app, PLAIN);
+    assert!(errors.is_empty(), "{errors:?}");
+}

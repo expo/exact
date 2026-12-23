@@ -203,6 +203,20 @@ If you change the dark value of `text.muted` to `#333333`, the checker prints a 
 
 A refusal has the same form and exits with status 1. Run `exact check <host>` as well to catch styles the host refuses.
 
+## Bring in a CSS theme
+
+For a stylesheet with `:root` and `.dark`, run `contract forma import shadcn theme.css --app .`. The JSON proposes `light-dark()` pairs in `ops` and lists optional role overrides in `offers`. Review the pairs before adding them to the `theme` block in `app.forma`. The command leaves the file alone. Use `contract forma import css` for `:root` with an optional `@media (prefers-color-scheme: dark)` instead.
+
+| CSS variables | What to keep in the app |
+| --- | --- |
+| `--primary`, `--primary-foreground` | Keep a brand fill and its label together. Set `pair=shadcn.primary` on `shadcn.primary-foreground` to check contrast in both schemes. A tint override can leave a platform button with a white label on a light fill. |
+| `--radius`, chart colours | Use tokens where the brand specifies a corner or a chart palette. |
+| `--background`, `--foreground`, `--card`, `--popover`, `--input`, `--ring` | Leave system surfaces, labels, fields and focus rings to the host. |
+| `--muted-foreground`, `--border` | For secondary text and separators use `-exact-secondary-label` and `-exact-separator`. |
+| `--accent` | Use it for a hover background. Keep the platform tint separate. |
+
+Run `contract forma check .` after merging. The host chooses the light or dark value. Reserve axes for extra modes the web app selects itself.
+
 ## Commands
 
 For `<app>`, give an app directory, an `app.contract` or a `.forma` file.

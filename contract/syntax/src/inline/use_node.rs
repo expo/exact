@@ -33,6 +33,24 @@ fn constant(cond: &Expr) -> Option<bool> {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct Provided {
+    name: String,
+    value: Expr,
+    /// Nested instances may reuse names from the same slot declaration.
+    slot_owner: Option<usize>,
+}
+
+impl Provided {
+    pub(super) fn new(b: &Binding, subst: &mut Subst<'_, Expr>, slot_owner: Option<usize>) -> Self {
+        Self {
+            name: b.name.clone(),
+            value: subst_expr(&b.expr, subst),
+            slot_owner,
+        }
+    }
+}
+
 /// Inline uses substitute these values. Shared uses pass them as arguments.
 pub(super) fn bind_injects<'a>(
     c: &'a Component,
@@ -43,11 +61,12 @@ pub(super) fn bind_injects<'a>(
 ) {
     let mut missing = Vec::new();
     for (index, p) in c.injects.iter().enumerate() {
-        let Some((_, e)) = ctx.provides.iter().rev().find(|(n, _)| n == &p.name) else {
+        let Some(provider) = ctx.provides.iter().rev().find(|b| b.name == p.name) else {
             missing.push(index);
             bind(p.name.clone(), absent(span));
             continue;
         };
+        let e = &provider.value;
         let e = match &p.ty {
             Some(ty) if typed && !is_action(ty) => {
                 Expr::Typed(Box::new(e.clone()), ty.clone(), e.span())
@@ -163,7 +182,7 @@ struct Prepared<'a> {
     fill: Option<Rc<Fill>>,
     instance: u32,
     /// The callee's `provide` bindings, in this use's scope.
-    provides: Vec<(String, Expr)>,
+    provides: Vec<Provided>,
 }
 
 /// Inline a component use. The stack holds this frame once for each use
@@ -324,15 +343,33 @@ fn prepare_use<'a>(
         );
         return None;
     }
-    let Some(c) = ctx
-        .component_index
-        .get(name.as_str())
-        .map(|&idx| &ctx.file.components[idx])
-    else {
+    let Some(&index) = ctx.component_index.get(name.as_str()) else {
         let message = ctx.file.unknown_component_message(name);
         ctx.refuse("syntax-unknown-component", message, *span);
         return None;
     };
+    let c = &ctx.file.components[index];
+    if !c.exposes.is_empty() {
+        let taken: Vec<_> = c
+            .exposes
+            .iter()
+            .filter(|b| {
+                ctx.provides
+                    .iter()
+                    .rev()
+                    .find(|p| p.name == b.name)
+                    .is_some_and(|p| p.slot_owner != Some(index))
+            })
+            .map(|b| format!("`{}`", b.name))
+            .collect();
+        if !taken.is_empty() {
+            ctx.refuse(
+                "syntax-slot-name-taken",
+                format!("`{}` exposes {} already supplied here. Rename the slot bindings and their matching injects.", c.declared_name(), taken.join(", ")),
+                *span,
+            );
+        }
+    }
     // A use of a component already being inlined above it never ends; with
     // two such uses, expansion doubled for 32 levels before the depth bound.
     if let Some(at) = ctx.path.iter().position(|c| c == name) {
@@ -902,6 +939,11 @@ fn prepare_use<'a>(
             subst: subst.map().clone(),
             value_only: subst.value_only.clone(),
             provider_depth: ctx.provides.len(),
+            exposes: c
+                .exposes
+                .iter()
+                .map(|b| Provided::new(b, &mut child, Some(index)))
+                .collect(),
             outer: ctx.fill.clone(),
             instance: ctx.instance,
             path: ctx.path.clone(),
@@ -926,7 +968,7 @@ fn prepare_use<'a>(
     let provides = c
         .provides
         .iter()
-        .map(|b| (b.name.clone(), subst_expr(&b.expr, &mut child)))
+        .map(|b| Provided::new(b, &mut child, None))
         .collect();
     Some(Prepared {
         view,

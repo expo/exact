@@ -182,7 +182,7 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
         span: Span,
         context: HintContext<'_>,
     ) -> Option<(String, Option<String>)> {
-        let b = c.provides.iter().find(|b| b.expr.span() == span)?;
+        let b = c.provider_bindings().find(|b| b.expr.span() == span)?;
         (context.provider && expression_name(&b.expr) == Some(context.refused)).then(|| {
             (
                 context.refused.to_owned(),
@@ -197,7 +197,7 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
         }
     }
     fn authored_expr(c: &Component, span: Span) -> Option<&Expr> {
-        if let Some(b) = c.provides.iter().find(|b| b.expr.span() == span) {
+        if let Some(b) = c.provider_bindings().find(|b| b.expr.span() == span) {
             return Some(&b.expr);
         }
         let mut found = None;

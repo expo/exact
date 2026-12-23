@@ -10,24 +10,70 @@
 
 use crate::LowerError;
 use contract_syntax::{Component, Expr, File, Node, Span, Stmt};
+use std::collections::HashMap;
 
 /// The host sources a library may not read (D6).
 const HOST: [&str; 3] = ["exactDelivery", "exactSurface", "exactCanvasPerformance"];
+
+enum Source {
+    View(usize),
+    Slot(usize),
+}
+
+/// A package can supply an inject through a slot even when the app writes
+/// both uses. A named fill keeps the caller's providers.
+fn callers<'a>(
+    file: &'a File,
+    components: &[(&'a Component, bool)],
+) -> HashMap<&'a str, Vec<Source>> {
+    let mut callers = HashMap::<&str, Vec<Source>>::new();
+    let mut slots = HashMap::new();
+    for (i, (c, _)) in components.iter().enumerate() {
+        if !c.exposes.is_empty() {
+            slots.insert(c.name.as_str(), i);
+        }
+        for node in Node::walk(&c.view) {
+            if let Node::Use { name, .. } = node {
+                callers.entry(name).or_default().push(Source::View(i));
+            }
+        }
+    }
+    if slots.is_empty() {
+        return callers;
+    }
+    let rendered = file.child_renderers();
+    for c in &file.components {
+        let mut pending: Vec<_> = c.view.iter().map(|n| (n, Vec::new())).collect();
+        while let Some((node, active)) = pending.pop() {
+            if let Node::Use { name, children, .. } = node {
+                callers
+                    .entry(name)
+                    .or_default()
+                    .extend(active.iter().copied().map(Source::Slot));
+                for child in children {
+                    let mut fill = active.clone();
+                    if !matches!(child, Node::Section { .. }) {
+                        if !rendered.contains(name.as_str()) {
+                            continue;
+                        }
+                        fill.extend(slots.get(name.as_str()));
+                    }
+                    pending.push((child, fill));
+                }
+            } else {
+                pending.extend(node.children().map(|child| (child, active.clone())));
+            }
+        }
+    }
+    callers
+}
 
 /// Trace providers across packages. Only library components (marked true)
 /// can emit a `lower-library-platform` diagnostic.
 pub(crate) fn check(file: &File, components: &[(&Component, bool)]) -> Vec<LowerError> {
     let fns = summaries(file);
     let scan = Scan { fns: &fns };
-    // Index the callers once, since each inject can cross several package boundaries.
-    let mut callers = std::collections::HashMap::<&str, Vec<usize>>::new();
-    for (i, (c, _)) in components.iter().enumerate() {
-        for node in Node::walk(&c.view) {
-            if let Node::Use { name, .. } = node {
-                callers.entry(name).or_default().push(i);
-            }
-        }
-    }
+    let callers = callers(file, components);
     // Which injects hold the viewport, to a fixed point: a provide may
     // pass on an injected one.
     let mut injected: Vec<(usize, String)> = Vec::new();
@@ -107,10 +153,7 @@ fn visit(scan: &Scan, c: &Component, held: &[String], params: &[(String, usize)]
     };
     cx.nodes(&c.view, held);
     for e in c
-        .states
-        .iter()
-        .chain(&c.derives)
-        .chain(&c.provides)
+        .bindings()
         .map(|b| &b.expr)
         .chain(c.resources.iter().flat_map(|r| &r.args))
     {
@@ -202,13 +245,12 @@ type Held = (Vec<String>, Vec<(String, usize)>);
 
 /// Whether inject `name` of component `i` holds the viewport: its nearest
 /// provider in a package, on any path a use of it takes, provides one.
-/// A slot's fill keeps its writer's providers, so the path is the
-/// components whose views write the use (`seen` ends a cycle).
+/// Only the writer's view can relay an ambient binding through a fill.
 fn provided(
     scan: &Scan,
     components: &[(&Component, bool)],
     helds: &[Held],
-    callers: &std::collections::HashMap<&str, Vec<usize>>,
+    callers: &HashMap<&str, Vec<Source>>,
     i: usize,
     name: &str,
 ) -> bool {
@@ -222,11 +264,17 @@ fn provided(
         let Some(parents) = callers.get(components[index].0.name.as_str()) else {
             continue;
         };
-        for &j in parents {
-            match components[j].0.provides.iter().find(|b| b.name == name) {
-                Some(b) if scan.viewport(&b.expr, &helds[j].0) => return true,
-                Some(_) => {}
-                None => pending.push(j),
+        for parent in parents {
+            let (j, bindings) = match *parent {
+                Source::View(j) => (j, &components[j].0.provides),
+                Source::Slot(j) => (j, &components[j].0.exposes),
+            };
+            if let Some(b) = bindings.iter().find(|b| b.name == name) {
+                if scan.viewport(&b.expr, &helds[j].0) {
+                    return true;
+                }
+            } else if matches!(parent, Source::View(_)) {
+                pending.push(j);
             }
         }
     }
