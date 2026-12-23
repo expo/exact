@@ -73,7 +73,7 @@ impl Features {
         }
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
-            keyboard: crate::uses_keyboard(plan),
+            keyboard: crate::uses_ime(plan),
             images,
             image_sizes,
             tier2,

@@ -56,7 +56,7 @@ pub fn needs_gestures(plan: &Plan) -> bool {
 }
 
 /// Whether the app can raise the software keyboard, from its own field or a native view.
-pub fn uses_keyboard(plan: &Plan) -> bool {
+pub fn uses_ime(plan: &Plan) -> bool {
     use exact_core_plan::vocab::NodeType::{NativeView, TextInput};
     let kinds = [NativeView as u8, TextInput as u8];
     plan.nodes.iter().any(|n| kinds.contains(&n.node_type))
