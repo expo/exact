@@ -477,8 +477,26 @@ extension FrameObserver {
         guard let id = h.testIdentifier(key),
           id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-") || id.hasPrefix("sa-padding-")
             || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
+            || id.hasPrefix("popover-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
+        if id == "popover-content",
+          let controller = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first,
+          let root = controller.viewIfLoaded,
+          let panel = controller.popoverPresentationController
+        {
+          layout["owner"] = rect(root.convert(root.bounds, to: window))
+          layout["safe"] = rect(root.convert(root.safeAreaLayoutGuide.layoutFrame, to: window))
+          layout["arrow"] = panel.arrowDirection.rawValue
+          if let source = panel.sourceItem as? UIView {
+            layout["anchor"] = rect(source.convert(source.bounds, to: window))
+          }
+          if let presenter = controller.presentingViewController?.viewIfLoaded {
+            let edges = presenter.safeAreaInsets
+            layout["presenter"] = [edges.top, edges.right, edges.bottom, edges.left]
+          }
+        }
         if let picture = view as? UIImageView, id == "sa-art-hero" {
           layout["loaded"] = picture.image != nil
           layout["cover"] = picture.contentMode == .scaleAspectFill

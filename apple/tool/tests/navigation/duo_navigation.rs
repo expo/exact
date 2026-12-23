@@ -1292,3 +1292,73 @@ fn duo_geometry_uses_the_mounted_page_and_settles() -> Result<()> {
     assert_eq!(states[5]["clockWakes"], 0);
     Ok(())
 }
+
+#[test]
+#[ignore = "compares a mounted popover with UIKit and its presenting controller"]
+fn duo_popover_moves_between_anchors_without_inheriting_the_presenter() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Open below","wait-for-clock":"settle"}),
+        json!({"press":"Close panel","wait-for-clock":"settle"}),
+        json!({"press":"Open above","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+    ];
+    let states = duo_presentations("Popover", "/safe-areas/popover", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for i in [1, 3] {
+        assert!(states[i]["artLayout"]["popover-content"].is_null());
+        assert_eq!(
+            label(&states[i], "popover-content-presenter")["text"],
+            "Panel presenter Unavailable"
+        );
+    }
+    for (index, anchor, direction) in [(2, "popover-open-stays", 1), (4, "popover-open-above", 2)] {
+        let state = &states[index];
+        let layout = &state["artLayout"];
+        let content = frame(&layout["popover-content"]);
+        let safe = frame(&layout["safe"]);
+        assert!(
+            content.into_iter().zip(safe).all(|(a, b)| close(a, b)),
+            "{content:?} vs {safe:?}"
+        );
+        assert!(close(content[2], 320.) && close(content[3], 288.));
+        assert_eq!(layout["arrow"], direction);
+        assert_eq!(frame(&layout["anchor"]), frame(&layout[anchor]));
+        let [_, top, _, height] = frame(&layout[anchor]);
+        assert!(if index == 2 {
+            content[1] >= top + height
+        } else {
+            content[1] + content[3] <= top
+        });
+        for edge in ["top", "right", "bottom", "left"] {
+            for root in ["popover", "popover-content"] {
+                let id = format!("{root}-root-{edge}-verdict");
+                assert_eq!(label(state, &id)["text"], "holds", "{id}");
+            }
+        }
+        let text = label(state, "popover-content-presenter")["text"]
+            .as_str()
+            .unwrap();
+        let readings: Vec<_> = text
+            .split_whitespace()
+            .filter_map(|w| w.parse::<f64>().ok())
+            .collect();
+        assert_eq!(readings.len(), 4, "{text}");
+        let presenter = frame(&layout["presenter"]);
+        assert!(presenter.iter().any(|&v| v > 0.));
+        assert!(
+            readings
+                .into_iter()
+                .zip(presenter)
+                .all(|(a, b)| close(a, b)),
+            "{text} vs {presenter:?}"
+        );
+        for edge in ["top", "bottom"] {
+            let id = format!("popover-content-presenter-{edge}-read-verdict");
+            assert_eq!(label(state, &id)["text"], "holds", "{id}");
+        }
+    }
+    assert_eq!(states[4]["clockRevision"], states[5]["clockRevision"]);
+    assert_eq!(states[5]["clockWakes"], 0);
+    Ok(())
+}

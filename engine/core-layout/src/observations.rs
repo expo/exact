@@ -262,7 +262,7 @@ impl CoreLayoutDriver {
         if let Some(meta) = self
             .nodes
             .find(&slot_key(id))
-            .filter(|m| m.kind == LayoutKind::Dialog)
+            .filter(|m| m.kind.is_top_layer())
         {
             if let Some(viewport) = meta.viewport() {
                 let style = self.dialog_viewport(id, meta.root_space().unwrap_or_default());

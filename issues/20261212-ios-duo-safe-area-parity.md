@@ -31,11 +31,26 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 31 of the 40 screen URLs. Nine still
+On 2026-12-22, Duo Lab declares 32 of the 40 screen URLs. Eight still
 need routes in the shipping app. They are `bars`, `captures`, `dialog`,
-`extend`, `extended-layout`, `feedback`, `native-views`, `popover` and
+`extend`, `extended-layout`, `feedback`, `native-views` and
 `reach`. A route counts here even when some of its cases still need
 comparison.
+
+## Native popover on 2026-12-22 (C24b)
+
+Open Popover in Combos. Open below, close the panel and open above.
+The popover must follow the current button and keep its content clear
+of the arrow. Compare the panel with the popover controller and compare
+the presenter reading with the controller UIKit chose to present it.
+The panel releases both readings when dismissed.
+
+On the iOS 27.2 Duo simulator the panel measures 320 × 288 both folded
+and flat. Its four insets are zero. The presenter has 84 points at the
+right and 34 at the bottom. On the SE the presenter has 20 points at
+the top. The panel stays a popover on both devices. The variant that
+adapts to a sheet in compact width remains open. A document banner and
+a centered top-layer dialog need their own checks as well.
 
 ## Geometry on 2026-12-22 (C35)
 
