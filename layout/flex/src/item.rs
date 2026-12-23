@@ -923,7 +923,9 @@ impl Item {
         let offer = if c.main == 1
             && c.inner[0].is_none()
             && parent.available[0] == Available::MaxContent
-            && (self.fits_column_width(style, c) || self.width_reads_height(tree))
+            && (self.fits_column_width(style, c)
+                || style.size[0].is_intrinsic_keyword()
+                || self.width_reads_height(tree))
         {
             self.use_preferred_height(style, space);
             Available::MaxContent
