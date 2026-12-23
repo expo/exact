@@ -1101,9 +1101,10 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         card?.cancelDetentAnimation()
         height
     }
+    val slop = ViewConfiguration.get(context).scaledTouchSlop
+    fun scrollDistance(dp: Int) = (px(dp) - slop) / density
     if (sheet) {
         // The sheet owns the top band even when a move lands exactly on the threshold.
-        val slop = ViewConfiguration.get(context).scaledTouchSlop
         for (first in listOf(slop, slop + px(8))) {
             dragged = 0
             val height = drag(-64, firstPx = -first)
@@ -1126,7 +1127,7 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     drag(-64, across = 96)
     check(port.scrollY == 0f)
     drag(-64)
-    check(abs(port.scrollY - 64f) < 1f) { "A drag from the field moved the form by ${port.scrollY}" }
+    check(abs(port.scrollY - scrollDistance(64)) < 1f) { "A drag from the field moved the form by ${port.scrollY}" }
     drag(64)
     check(abs(port.scrollY) < 1f)
     port.height = 200f
@@ -1140,8 +1141,9 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
             "Expected 20 dp below the ${height} dp editor at offset ${port.scrollY}"
         }
     }
+    val beforeDrag = port.scrollY
     drag(32)
-    check(abs(port.scrollY - 76f) < 1f) { "Focus overrode a later drag" }
+    check(abs(beforeDrag - port.scrollY - scrollDistance(32)) < 1f) { "Focus overrode a later drag" }
     fun tap(travel: Int, hold: SceneNode? = null) = with(Stroke(px(248).toFloat())) {
         send(MotionEvent.ACTION_DOWN, 0, 0)
         send(MotionEvent.ACTION_MOVE, 10, px(travel), returnToStart = true)
