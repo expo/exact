@@ -421,7 +421,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .push(self.row_with_site(core, host, site_pair, &mut tables.sides)?);
             core.table_work().count(|c| c.sites_projected += 1);
         }
-        structure::unstack_absent_panes(&mut tables.sides.entries);
+        if !self.plan.route_splits.is_empty() {
+            structure::unstack_absent_panes(&mut tables.sides.entries);
+        }
         if self.back_guards && !tables.sides.entries.is_empty() {
             structure::apply_back_guards(
                 &reader,

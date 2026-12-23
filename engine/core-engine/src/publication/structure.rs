@@ -1262,7 +1262,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             (row.node, row.outlet) = first.map_or((0, 0), |(_, n, o)| (n, o));
         }
-        unstack_absent_panes(&mut entries);
+        if !self.plan.route_splits.is_empty() {
+            unstack_absent_panes(&mut entries);
+        }
         built.entries = entries;
         if self.back_guards && !built.entries.is_empty() {
             apply_back_guards(
