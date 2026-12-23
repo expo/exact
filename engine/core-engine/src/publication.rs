@@ -437,7 +437,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(tree) = &mut navigation {
             let sides = &mut tables.sides;
             tree.publish(&reader, numbers, sides, &entries.pushed, &self.plan)?;
-            self.publish_tab_bars(&reader, numbers, &mut tables);
+            self.publish_tab_bars(&reader, numbers, &mut tables, tree.tabbed);
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
@@ -596,7 +596,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(nav) = &mut next.nav {
             let sides = &mut tables.sides;
             nav.publish(&reader, numbers, sides, &entries.pushed, &self.plan)?;
-            self.publish_tab_bars(&reader, numbers, tables);
+            self.publish_tab_bars(&reader, numbers, tables, nav.tabbed);
         }
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
             next.dialogs
@@ -619,12 +619,16 @@ impl<const SELECT: u32> Sites<SELECT> {
         last: &Projection,
         updates: &mut Vec<TextNode>,
         navigation: bool,
-        #[cfg(exact_native)] scene: &exact_scene::Snapshot,
+        #[cfg(exact_native)] (scene, pushed): (&exact_scene::Snapshot, &BTreeSet<u64>),
     ) -> Result<Option<Staged>, String> {
         #[cfg(all(exact_native, exact_tier2_text))]
         self.add_text_ancestors(core, updates);
         #[cfg(exact_native)]
         self.add_button_parents(core, numbers, last, updates);
+        #[cfg(exact_native)]
+        if !self.keeps_bars(core, numbers, last, updates, pushed, scene) {
+            return Ok(None);
+        }
         let Some(stacking_updates) =
             self.check_stacking_updates(core, Some(numbers), last, updates)
         else {
@@ -640,6 +644,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         if self.scene_wide() && !self.same_dependent_rows(core, numbers, last, &mut fresh) {
             return Ok(None);
         }
+        // `keeps_bars` has refused every visit and every node around one.
+        #[cfg(exact_native)]
+        let visits_refused = last.nav.is_some();
+        #[cfg(not(exact_native))]
+        let visits_refused = false;
         let mut stand_in = Vec::new();
         // Keep the scratch tables within one block even for a whole page of edits.
         let mut keys = [0; 64];
@@ -659,9 +668,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 // A keyed row, a back action or an entry's node is the structural builder's.
                 let entries = &last.tables.sides.entries;
                 if navigation && (navigates(row) || last.keyed.holds(node))
-                    || entries
-                        .values()
-                        .any(|(e, _)| e.node == node || e.outlet == node)
+                    || !visits_refused
+                        && entries
+                            .values()
+                            .any(|(e, _)| e.node == node || e.outlet == node)
                 {
                     return Ok(None);
                 }

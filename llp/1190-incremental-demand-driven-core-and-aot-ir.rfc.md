@@ -1692,7 +1692,14 @@ A native refill can reuse navigation rows when the edits leave the
 routes, visited entries, back actions, headers and named targets unchanged.
 If the engine cannot establish that, rebuild the projection. The
 `refill_equivalence` tests compare both paths through scrolling, height
-changes, a route push and a tab badge update.
+changes, a route push, and a tab's badge and title.
+
+An edit that can be published in place without bars asks the same of its
+rows beside them. If none lies where a bar reads and none changed its name,
+role, symbol, disabled state or another property that a bar could read,
+publish the rows alone. The cost of that must not depend on the length of
+the page
+(`an_edit_beside_native_bars_costs_the_same_in_a_page_of_any_length`).
 
 The `hidden_bar_list` tests require the same counts of comparisons,
 bytes copied and sites projected when unrelated labels grow from two
