@@ -94,6 +94,7 @@ extension ExactMacAppDelegate {
       let backdrop = view.subviews.first!
       let effect = backdrop.subviews.first!
       require(view.layer?.mask == nil, "the material clipped the button")
+      require(effect.layer?.cornerCurve == .continuous, "the blur lost its continuous curve")
       if uniform {
         require(backdrop.layer?.mask == nil && effect.layer?.cornerRadius == 24, "stale mask")
       } else {
