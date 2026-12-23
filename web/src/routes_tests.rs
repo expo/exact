@@ -273,6 +273,75 @@ fn fragment_link_tracks_page_failure_messages() {
 }
 
 #[test]
+fn only_a_link_that_can_miss_every_route_ships_the_mark_for_the_browser() {
+    let ships = |(routes, link): (&str, &str)| {
+        let app = format!(
+            r#"routes nav:
+  home "/"
+  item "/items/:id: uint"
+{routes}component App:
+  state to = "/"
+  state id = 3
+  state shown = "/items/3"
+  action choose(address: string):
+    to = address
+  action next:
+    id = id + 1
+  action show:
+    shown = "/items/4#top"
+  view:
+    column:
+      button "Choose" press=choose("/items/4")
+      button "Next" press=next
+      button "Show" press=show
+      Go(address="/items/3")
+      link "Open" href={link}
+      text to
+component Go(address: string):
+  view:
+    link "Go" href=address
+"#
+        );
+        let page = crate::expr_tests::build(&app).unwrap_or_else(|e| panic!("{link}: {e}"));
+        page.contains("exactAway") || page.contains("data-exact-away")
+    };
+    let missing = [
+        ("", "to"),
+        ("", r#"(id == 3 ? path("item", id) : to)"#),
+        ("", r#"(id == 3 ? "/" : "/files/report.pdf?page=2")"#),
+        (
+            "",
+            r#"(id == 3 ? "/" : `/files/${encodeURIComponent(to)}`)"#,
+        ),
+        (
+            "",
+            r#"(id == 3 ? "/" : `/files/${encodeRouteSegment(to)}`)"#,
+        ),
+        ("", r#"(id == 3 ? "/" : `${shown}/report.pdf`)"#),
+        (
+            "",
+            r#"(id == 3 ? "/" : shown.replaceAll("items", "files"))"#,
+        ),
+    ];
+    assert_eq!(missing.map(ships), [true; 7]);
+    let known = [
+        ("  notfound render=build\n", "to"),
+        ("  redirect \"/old\" -> home\n", r#""/old""#),
+        ("", r##""#top""##),
+        ("", r#"(to == "/" ? "/" : "/items/3#top")"#),
+        ("", r#"path("item", id)"#),
+        ("  page \"/a/b/:id: uint/c\"\n", r#"path("page", id)"#),
+        ("", "shown"),
+        (
+            "",
+            r#"(id == 3 ? "/" : `/?from=${encodeURIComponent(to)}`)"#,
+        ),
+        ("", r#"(id == 3 ? "/" : `/#${to}`)"#),
+    ];
+    assert_eq!(known.map(ships), [false; 9]);
+}
+
+#[test]
 fn seeded_fragment_href_hook_refuses_missing_and_duplicate_names() {
     let source = include_str!("route-href.js");
     let anchor = "function routeHref(";

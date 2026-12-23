@@ -27,7 +27,7 @@ mod fragments;
 #[path = "route_moves.rs"]
 mod moves;
 use crate::sanitize::wrap_fragment_href as fragment_href;
-pub(crate) use fragments::fragment_link;
+pub(crate) use fragments::{fragment_link, unmatched_link};
 pub(crate) use moves::{back_or_select, moves_router, operations, Operations};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
@@ -109,8 +109,39 @@ fn forward<T: Clone + Default>(
     Some(joins.is_empty())
 }
 
+/// The attributes of a link that can take an address no route matches.
+pub(crate) fn away_link(plan: &Plan, code: exact_plan::Code, value: &str) -> Option<String> {
+    (opens_unmatched(plan) && unmatched_link(plan, code)).then(|| {
+        if plan.facts.route_options.external_paths.is_empty() {
+            format!("routeLink({value})")
+        } else {
+            format!("((s,l=routeLink(s))=>({{...l,'data-exact-local':+(s!==l.href)}}))({value})")
+        }
+    })
+}
+
 fn external_anchor(plan: &Plan, anchor: &str) -> Option<String> {
-    external_test(&plan.facts.route_options.external_paths).map(|test| format!("(a=>a?.origin===location.origin&&a.dataset.exactLocal!=='1'&&{test}(a.getAttribute('href')||''))({anchor})"))
+    let external = external_test(&plan.facts.route_options.external_paths).map(|test| format!("(a=>a?.origin===location.origin&&a.dataset.exactLocal!=='1'&&{test}(a.getAttribute('href')||''))({anchor})"));
+    if !opens_unmatched(plan) {
+        return external;
+    }
+    let away = format!("{anchor}?.dataset.exactAway==='1'");
+    Some(external.map_or_else(|| format!("({away})"), |test| format!("({away}||{test})")))
+}
+
+/// Whether a link can take an address that no route matches. The app has no `notfound` route to
+/// show for it, so `routeLink` marks the link and every listener leaves it to the browser.
+pub(crate) fn opens_unmatched(plan: &Plan) -> bool {
+    *plan.facts.view.opens_unmatched.get_or_init(|| {
+        let href = exact_kernel_style::PropId::Href as u16;
+        plan.router.is_some()
+            && !plan.routes.iter().any(|route| route.notfound)
+            && plan.bindings.iter().any(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == href
+                    && unmatched_link(plan, b.expr)
+            })
+    })
 }
 
 pub(crate) fn external_guard(plan: &Plan, anchor: &str) -> String {
@@ -237,6 +268,7 @@ pub(crate) fn href_helper(plan: &Plan) -> Result<String, String> {
         let start = "function routeHref(r){";
         source.patch(start, &format!("{start}{guard}"))?;
     }
+    source.push_if(opens_unmatched(plan), include_str!("route-link.js"));
     Ok(source)
 }
 

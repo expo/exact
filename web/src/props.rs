@@ -811,6 +811,9 @@ fn expression(
         if !plan.facts.fragment_href.get() && routes::fragment_link(plan, code) {
             plan.facts.fragment_href.set(true);
         }
+        if let Some(link) = routes::away_link(plan, code, value) {
+            return Ok(format!("...{link}"));
+        }
         return Ok(if plan.facts.route_options.external_paths.is_empty() {
             format!("href:routeHref({value})")
         } else {

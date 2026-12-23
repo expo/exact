@@ -1,7 +1,34 @@
 use crate::plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 
+// Stand in an address for an encoded segment and for text that publication cannot know.
+const SEGMENT: &str = "\0";
+const UNKNOWN: &str = "\u{1}";
+
 pub(crate) fn fragment_link(plan: &Plan, code: exact_plan::Code) -> bool {
+    can_hold(plan, code, false)
+}
+
+/// Whether an address can be one that no route matches.
+pub(crate) fn unmatched_link(plan: &Plan, code: exact_plan::Code) -> bool {
+    can_hold(plan, code, true)
+}
+
+fn matched(plan: &Plan, address: &str) -> bool {
+    let path = address.split(['?', '#']).next().unwrap_or_default();
+    if !path.contains(SEGMENT) {
+        return !path.contains(UNKNOWN) && super::href(plan, path).is_ok();
+    }
+    plan.routes.iter().any(|route| {
+        let pattern = plan.str(route.pattern);
+        pattern.split('/').count() == path.split('/').count()
+            && (pattern.split('/').zip(path.split('/')))
+                .all(|(part, text)| part.starts_with(':') || part == text)
+    })
+}
+
+/// Follow an address through state and derived values, to a fragment or to a missing route.
+fn can_hold(plan: &Plan, code: exact_plan::Code, missing: bool) -> bool {
     use exact_plan::{Opcode, SlotsId};
     let mut pending = vec![(None, code)];
     let mut seen = BTreeSet::new();
@@ -10,10 +37,12 @@ pub(crate) fn fragment_link(plan: &Plan, code: exact_plan::Code) -> bool {
         if !seen.insert((destination, code.offset, code.len)) {
             continue;
         }
-        let Some(sources) = fragment_sources(plan, code, destination) else {
+        let Some(sources) = fragment_sources(plan, code, destination, missing) else {
             return true;
         };
-        if sources.raw {
+        if !missing && sources.raw
+            || missing && sources.texts.iter().any(|text| !matched(plan, text))
+        {
             return true;
         }
         for id in sources.derives {
@@ -51,20 +80,44 @@ pub(crate) fn fragment_link(plan: &Plan, code: exact_plan::Code) -> bool {
 #[derive(Clone, Default)]
 struct FragmentSources {
     raw: bool,
+    texts: BTreeSet<String>,
     slots: BTreeSet<u32>,
     derives: BTreeSet<u32>,
 }
 
 impl FragmentSources {
-    fn raw(raw: bool) -> Self {
+    fn text(text: &str, raw: bool) -> Self {
         Self {
             raw,
+            texts: BTreeSet::from([text.into()]),
+            ..Self::default()
+        }
+    }
+
+    fn join(&self, end: &Self) -> Self {
+        let texts = |part: &Self| {
+            let mut texts = part.texts.clone();
+            if texts.is_empty() || !part.slots.is_empty() || !part.derives.is_empty() {
+                texts.insert(UNKNOWN.into());
+            }
+            texts
+        };
+        let (starts, ends) = (texts(self), texts(end));
+        if starts.len() * ends.len() > 64 {
+            return Self::text(UNKNOWN, true);
+        }
+        let joined = starts
+            .iter()
+            .flat_map(|a| ends.iter().map(move |b| format!("{a}{b}")));
+        Self {
+            texts: joined.collect(),
             ..Self::default()
         }
     }
 
     fn extend(&mut self, other: Self) {
         self.raw |= other.raw;
+        self.texts.extend(other.texts);
         self.slots.extend(other.slots);
         self.derives.extend(other.derives);
     }
@@ -100,6 +153,7 @@ fn fragment_sources(
     plan: &Plan,
     code: exact_plan::Code,
     destination: Option<u32>,
+    missing: bool,
 ) -> Option<FragmentSources> {
     use exact_plan::{Opcode as O, Stdlib as F, StrId};
     let mut output = FragmentSources::default();
@@ -109,7 +163,10 @@ fn fragment_sources(
         let values = &mut current.values;
         let (arity, produces) = plan.stack_effect(op)?;
         let result = match op.op {
-            O::Str => Some(FragmentSources::raw(plan.str(StrId(id)).contains('#'))),
+            O::Str => {
+                let text = plan.str(StrId(id));
+                Some(FragmentSources::text(text, text.contains('#')))
+            }
             O::LoadSlot => Some(FragmentSources {
                 slots: BTreeSet::from([id]),
                 ..Default::default()
@@ -125,7 +182,7 @@ fn fragment_sources(
             | O::FailureResource
             | O::FailureMoreResource
             | O::FailureMutation
-            | O::Map => Some(FragmentSources::raw(true)),
+            | O::Map => Some(FragmentSources::text(UNKNOWN, true)),
             O::BindLocal => {
                 current.locals.push(values.pop()?);
                 return Some(());
@@ -149,10 +206,15 @@ fn fragment_sources(
                 return Some(());
             }
             O::Call => match F::from_wire(id as u8)? {
-                F::EncodeURIComponent | F::EncodeRouteSegment => Some(FragmentSources::default()),
-                F::SearchParam | F::Fragment | F::T => Some(FragmentSources::raw(true)),
-                _ => None,
+                F::EncodeURIComponent => Some(FragmentSources::text(UNKNOWN, false)),
+                F::EncodeRouteSegment => Some(FragmentSources::text(SEGMENT, false)),
+                F::SearchParam | F::Fragment | F::T => Some(FragmentSources::text(UNKNOWN, true)),
+                _ => missing.then(|| FragmentSources::text(UNKNOWN, true)),
             },
+            O::Concat if missing => {
+                let [start, end] = values.last_chunk::<2>()?;
+                Some(start.join(end))
+            }
             // The result can carry characters from any of its operands.
             O::Field
             | O::Some
