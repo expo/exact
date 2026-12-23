@@ -72,6 +72,26 @@ fn sizes_chosen_by_a_call_mount_and_change_with_the_press() {
     check(product!(plan, LINKS), Some(44.), sizes);
 }
 
+/// The condition keeps the theme name in state, which the product cannot read, out of the height.
+#[test]
+fn a_size_replaces_the_text_that_its_condition_tests() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/tested-size.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/tested-size.plan"
+    )))
+    .unwrap();
+    check(product!(plan, LINKS), Some(20.), [(44., 15.)]);
+}
+
+/// The calculation that this app keeps for the web is outside the math table of a product.
+#[test]
+fn a_calculation_for_another_platform_leaves_the_other_styles_linked() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/web-size.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/web-size.plan"))).unwrap();
+    check(product!(plan, LINKS), Some(20.), [(44., 15.)]);
+}
+
 #[test]
 fn pixel_line_height_mounts_without_other_style_tables() {
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/mounted-leading.with.rs"));

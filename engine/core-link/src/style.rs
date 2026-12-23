@@ -1106,7 +1106,17 @@ pub(super) fn open_lengths<'a>(
             out.push(term);
         }
     }
+    out.retain(|term| term.source.lower(&mut Vec::new()).is_some());
     Some(out)
+}
+
+/// Whether the math table of a product can hold the value.
+pub(super) fn lowers(value: &Declaration) -> bool {
+    let Declaration::Set(StyleValue::Math(id)) = value else {
+        return true;
+    };
+    let source = math::Source::Dimension(*id, None);
+    source.lower(&mut Vec::new()).is_some()
 }
 
 fn length_template<'a>(
@@ -1167,7 +1177,7 @@ pub(super) fn fixed_length(
     parse: exact_core_plan::StyleLink,
 ) -> Option<(Value, Declaration)> {
     let value = exact_core_plan::fixed_template(plan, binding)?;
-    let decl = parse(plan, binding, &value)?;
+    let decl = parse(plan, binding, &value).filter(lowers)?;
     let whole = matches!(
         decl,
         Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))
@@ -1209,10 +1219,14 @@ pub(super) fn text_needs_link(
 }
 
 /// Each text that joins the length `binding` returns, from its own code, a derive or a value
-/// kept in state, and whether it is the whole length.
-pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String, bool)> {
+/// kept in state, and whether it is the whole length. Then each text that the code only tests:
+/// a condition can keep that text out of the length.
+pub(super) fn open_texts(
+    plan: &Plan,
+    binding: &BindingsRow,
+) -> (BTreeSet<(String, bool)>, BTreeSet<String>) {
     use exact_plan::{bytes::Reader, Opcode, SlotsId, StrId};
-    let mut out = BTreeSet::new();
+    let (mut out, mut tested) = (BTreeSet::new(), BTreeSet::new());
     let mut seen = BTreeSet::new();
     let mut next = vec![(binding.expr, None, true)];
     while let Some((expr, slot, whole)) = next.pop() {
@@ -1226,11 +1240,14 @@ pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String
             if !matches!(op, Opcode::Str | Opcode::LoadDerive | Opcode::LoadSlot) {
                 continue;
             }
+            let id = args[0] as u32;
             let Some(alone) = joins(&code, at, slot) else {
+                if op == Opcode::Str && slot.is_none() {
+                    tested.insert(plan.str(StrId(id)).into());
+                }
                 continue;
             };
             let whole = whole && alone;
-            let id = args[0] as u32;
             match op {
                 Opcode::LoadDerive => next.push((plan.derives[id as usize].body, None, whole)),
                 Opcode::LoadSlot => {
@@ -1241,7 +1258,7 @@ pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String
             }
         }
     }
-    out
+    (out, tested)
 }
 
 /// Whether the value loaded before `at` alone makes the result, or what the code stores in
@@ -1433,12 +1450,12 @@ pub(super) fn open_literals(
     parse: exact_core_plan::StyleLink,
     arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
 ) -> Option<()> {
-    for (text, whole) in open_texts(plan, binding) {
+    for (text, whole) in open_texts(plan, binding).0 {
         let value = Value::str(&text);
         if !whole || !needs_link(plan, binding, &value) {
             continue;
         }
-        if let Some(decl @ Declaration::Set(_)) = parse(plan, binding, &value) {
+        if let Some(decl @ Declaration::Set(_)) = parse(plan, binding, &value).filter(lowers) {
             arm(&value, decl)?;
         }
     }

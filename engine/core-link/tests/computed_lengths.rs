@@ -314,14 +314,56 @@ fn a_label_for_an_unmounted_length_is_not_refused() {
     }
 }
 
+/// The math table of a product holds no fallback for a segment.
+const UNHELD: &str = "calc(env(viewport-segment-width 1 0, 17px) + 1px)";
+
+#[test]
+fn a_calculation_that_the_math_table_cannot_hold_is_refused_at_its_property() {
+    for field in ["padding-top", "height", "margin-left"] {
+        for value in [
+            format!("\"{UNHELD}\""),
+            format!("(n == 0 ? \"8px\" : \"{UNHELD}\")"),
+            format!("(tag.length > 8 ? \"{UNHELD}\" : \"8px\")"),
+        ] {
+            let [message] = &refusals(&compile(&value, field, "", ""))[..] else {
+                panic!("{field}={value}")
+            };
+            assert!(message.ends_with(&format!("for {field}.")), "{message}");
+        }
+    }
+    // The helper returns one text for its constant argument.
+    let source = UNHELD.replace("1px", "${n}px");
+    let plan = contract::compile(&format!(
+        r#"fn pad(n: number) -> string = `{source}`
+component App:
+  state n = 0
+  action more:
+    n = n + 1
+  view:
+    column padding-top=pad(1):
+      button "More" press=more
+"#
+    ));
+    assert_eq!(refusals(&plan.unwrap()).len(), 1);
+}
+
 #[test]
 fn an_app_that_reads_its_platform_can_keep_a_calculation_for_the_web() {
+    let unheld = format!("\"{UNHELD}\"");
+    let live = "`calc(env(viewport-segment-width 1 0, 17px) + ${n}px)`";
     for (field, ty, test, refused) in [
         ("platform", "string", "page.platform == \"web\"", 0),
         ("frozen", "bool", "page.frozen", 1),
     ] {
-        let source = format!(
-            r#"type Page = {{
+        for (property, web, own, refused) in [
+            ("padding-top", "`calc(10vw + ${n}px)`", "`${n}px`", refused),
+            ("height", &unheld, "`${n}px`", refused),
+            ("height", live, "`${n}px`", refused),
+            // A product links every value of a closed choice before it can start.
+            ("height", &unheld, "\"8px\"", 1),
+        ] {
+            let source = format!(
+                r#"type Page = {{
   {field}: {ty},
 }}
 component App:
@@ -330,12 +372,40 @@ component App:
   action more:
     n = n + 1
   view:
-    column padding-top=({test} ? `calc(10vw + ${{n}}px)` : `${{n}}px`):
+    column {property}=({test} ? {web} : {own}):
       button "More" press=more
 "#
-        );
-        let plan = contract::compile(&source).unwrap();
-        assert_eq!(refusals(&plan).len(), refused, "{field}");
+            );
+            let plan = contract::compile(&source).unwrap();
+            assert_eq!(refusals(&plan).len(), refused, "{field} {web} {own}");
+            if refused == 0 {
+                let links = exact_core_link::emit(&plan).unwrap();
+                assert!(!links.contains("styles: None"), "{web}");
+            }
+        }
+    }
+}
+
+/// An Apple product has no reader for a theme length that state holds.
+#[test]
+fn a_condition_can_keep_a_text_that_it_tests_out_of_a_length() {
+    let state = "  state pad = \"space.sm\"\n";
+    let derive = format!("{state}  derive size = pad == \"space.sm\" ? \"8px\" : pad\n");
+    let store = "    pad = \"12px\"\n";
+    let tests = "    pad = pad == \"space.sm\" ? \"space.md\" : \"space.sm\"\n";
+    for (value, state, store, refused) in [
+        ("(pad == \"space.sm\" ? \"8px\" : pad)", state, store, 0),
+        ("(pad != \"space.sm\" ? pad : \"8px\")", state, store, 0),
+        ("size", &derive, store, 0),
+        ("(pad == \"8px\" ? \"9px\" : pad)", state, store, 1),
+        // Only a condition of the length itself can keep a text out of it.
+        ("(pad == \"space.md\" ? \"9px\" : pad)", state, tests, 1),
+    ] {
+        let plan = compile(value, "padding-top", state, store);
+        let (mac, _) = exact_core_link::appkit_presenter_refusals(&plan, false);
+        assert_eq!(mac.len(), refused, "{value}");
+        let ios = exact_core_link::emit_uikit(&plan, false, false, true, false);
+        assert_eq!(ios.is_err(), refused == 1, "{value}");
     }
 }
 

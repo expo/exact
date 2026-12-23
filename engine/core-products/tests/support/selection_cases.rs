@@ -5,6 +5,20 @@ use std::{fs, path::Path};
 // The first source includes the fragment, the second omits or replaces it.
 pub const UIKIT: &[(&str, &str, &str, &str)] = &[
     (
+        "tested-size",
+        r#"component App:
+  state size = "space.sm"
+  action grow:
+    size = "44px"
+  view:
+    column:
+      button "Grow" press=grow testId="go"
+      text "A" testId="letter" font-size=15 height=(size == "space.sm" ? "20px" : size)
+"#,
+        r#"(size == "space.sm" ? "20px" : size)"#,
+        "20",
+    ),
+    (
         "selection-group",
         r#"component App:
   state active = true
@@ -88,6 +102,24 @@ component Panel(label: string, query: string):
 ];
 
 pub const CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "web-size",
+        r#"type Page = {
+  platform: string,
+}
+component App:
+  state n = 20
+  resource page = exactPage() as shape Page
+  action grow:
+    n = 44
+  view:
+    column:
+      button "Grow" press=grow testId="go"
+      text "A" testId="letter" font-size=15 height=(page.platform == "web" ? "calc(env(viewport-segment-width 1 0, 17px) + 1px)" : `${n}px`)
+"#,
+        r#""calc(env(viewport-segment-width 1 0, 17px) + 1px)""#,
+        r#""24px""#,
+    ),
     (
         "called-size",
         r#"component App:

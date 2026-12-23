@@ -443,8 +443,7 @@ fn linked_lengths(
     word.iter().for_each(&mut whole);
     open_literals(p, b, parse, &mut |v, _| Some(whole(v)));
     let terms = open_lengths(p, b, parse).unwrap_or_default();
-    let terms = (terms.iter()).filter(|term| term.source.lower(&mut Vec::new()).is_some());
-    out.extend(terms.map(|term| (term.prefix.into(), term.suffix.into())));
+    out.extend((terms.iter()).map(|term| (term.prefix.into(), term.suffix.into())));
     out
 }
 
@@ -460,8 +459,7 @@ pub(super) fn length_refusals(
     let by_platform = p.resources.iter().any(|row| {
         p.str(row.source) == exact_plan::page::SOURCE && p.field_index(row.ty, "platform").is_some()
     });
-    let length =
-        |b: &BindingsRow| !by_platform && b.style_id().is_some_and(super::style::is_length);
+    let length = |b: &BindingsRow| b.style_id().is_some_and(super::style::is_length);
     // A reader compares the property and whether the author wrote it, so it serves every node.
     // Whole texts from other declarations can cover each result of a template.
     let mut readers = BTreeMap::<_, Vec<_>>::new();
@@ -471,11 +469,20 @@ pub(super) fn length_refusals(
         readers.extend(linked.map(|(prefix, suffix)| (b.expr.offset, prefix, suffix)));
     }
     let unread = |b: &BindingsRow| {
-        exact_core_plan::literal_value(p, b).is_none()
-            && exact_core_plan::guarded_forms::<{ super::STYLE_CHOICES }>(p, b, parse).is_none()
+        // A product starts only if it links each value of a closed choice.
+        if let Some(value) = exact_core_plan::literal_value(p, b) {
+            return parse(p, b, &value).is_some_and(|value| !super::style::lowers(&value));
+        }
+        let forms = exact_core_plan::guarded_forms::<{ super::STYLE_CHOICES }>;
+        if let Some(forms) = forms(p, b, parse) {
+            return !forms.iter().all(|(_, value)| super::style::lowers(value));
+        }
+        let (texts, tested) = super::style::open_texts(p, b);
+        !by_platform
             && super::style::fixed_length(p, b, parse).is_none()
-            && super::style::open_texts(p, b).iter().any(|(text, whole)| {
+            && texts.iter().any(|(text, whole)| {
                 super::style::text_needs_link(p, b, parse, text, *whole)
+                    && !tested.contains(text)
                     && !readers[&(b.id, b.written)]
                         .iter()
                         .any(|(owner, prefix, suffix)| {
