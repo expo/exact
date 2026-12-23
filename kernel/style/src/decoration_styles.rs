@@ -23,6 +23,9 @@ impl StyleTable {
                     ),
                     _ => return Err("decoration styles: expected literal".into()),
                 };
+                if value.unsets(id) {
+                    continue;
+                }
                 patch
                     .set_dynamic(id, &value)
                     .map_err(|error| format!("decoration styles: {error:?}"))?;

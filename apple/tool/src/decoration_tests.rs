@@ -52,21 +52,55 @@ fn decoration_refusal_names_the_declared_colour_profile() {
 #[test]
 fn decorations_resolve_the_plans_colours() {
     let source = include_str!("../tests/fields/decorations.contract");
-    for (name, pair) in [
-        ("color(display-p3 1 0 0)", [0xff0000ff, 0xff0000ff]),
+    let [light, dark] = [0xd52052ffu32, 0xff85adff];
+    for (paint, expected) in [
         (
-            "-exact-platform-color(ios labelColor, #112233)",
-            [0x112233ff, 0x112233ff],
+            r#"color="color(display-p3 1 0 0)""#,
+            [1, 0xff0000ff, 0xff0000ff, 0, 0],
         ),
-        ("mention-ink", [0xd52052ff, 0xff85adff]),
+        (
+            r#"color="-exact-platform-color(ios labelColor, #112233)""#,
+            [1, 0x112233ff, 0x112233ff, 0, 0],
+        ),
+        (r#"color="mention-ink""#, [1, light, dark, 0, 0]),
+        (
+            r#"color="mention-ink" background-color="currentcolor""#,
+            [3, light, dark, light, dark],
+        ),
+        (r#"background-color="transparent""#, [2, 0, 0, 0, 0]),
+        (
+            r#"background-color="unset" color="mention-ink""#,
+            [1, light, dark, 0, 0],
+        ),
+        (r#"color="unset""#, [0; 5]),
+        (r#"color="inherit""#, [0; 5]),
+        (r#"color="currentcolor""#, [0; 5]),
+        (r#"text-shadow="none""#, [0; 5]),
     ] {
-        let src = source.replace("\"mention-ink\"", &format!("{name:?}"));
+        let src = source.replace(r#"color="mention-ink""#, paint);
         let (_, plan) = compile_ios_plan(&src);
         let links = link::emit_uikit(&plan, false, false, true, false).unwrap();
-        let [light, dark]: [u32; 2] = pair;
         assert!(
-            links.contains(&format!("\"mention\") => Some([1, {light}, {dark}, 0, 0])")),
-            "{name}"
+            links.contains(&format!("\"mention\") => Some({expected:?})")),
+            "{paint}"
         );
     }
+}
+
+#[test]
+fn decoration_background_currentcolor_needs_a_foreground() {
+    let source = include_str!("../tests/fields/decorations.contract").replace(
+        r#"color="mention-ink""#,
+        r#"background-color="currentcolor""#,
+    );
+    let (app, plan) = compile_ios_plan(&source);
+    let errors = admit_ios_plan(&plan, app.path(), false).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("decoration mention")
+                && e.message.contains("currentcolor")
+                && e.message.contains("literal")),
+        "{errors:?}"
+    );
 }

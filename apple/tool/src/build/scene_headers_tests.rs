@@ -226,3 +226,71 @@ fn only_decorated_fields_link_the_span_reader_and_scene_rows() {
         }
     }
 }
+
+#[test]
+fn decorations_require_a_per_app_reader() {
+    use exact_apple_stamp::{
+        classify::{classify, ClassifyRequest, DevelopmentHost, Target},
+        host_manifest::HostPackManifest,
+        SdkTarget,
+    };
+    let source = include_str!("../../tests/fields/decorations.contract");
+    let plan = contract::compile(source).unwrap();
+    let canvas =
+        contract::compile(&format!("{source}      canvas surface=rectangle(2)\n")).unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    std::fs::write(dir.join("app.contract"), source).unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.exact.test","name":"Test"}}"#,
+    )
+    .unwrap();
+    let sdk = SdkTarget::Simulator;
+    let stamp = classify(&ClassifyRequest {
+        app_dir: dir,
+        sdk,
+        overrides: Default::default(),
+        host_target: Target::MacArm64,
+        host_env: Default::default(),
+        development_host: Some(DevelopmentHost {
+            manifest: &HostPackManifest::default_for(sdk),
+            part_pin: None,
+        }),
+    })
+    .unwrap();
+    let refused = |p, path: &std::path::Path, origin| {
+        crate::admit_ios_plan(p, path, origin).is_err_and(|errors| {
+            errors
+                .iter()
+                .any(|e| e.key.as_deref() == Some("prop.decorations"))
+        })
+    };
+    let select = |mode| {
+        let mut own = Selected::of(&BuildAction::LinkOwn(mode));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .map(|()| own.config)
+    };
+    let shared = |mode| select(mode).is_err_and(|message| message.contains("decorations"));
+    let mut archive = select(Own::Core).unwrap();
+    archive.catalogue = "rust-native".into();
+    archive.piece = "session".into();
+    let no_links = core_archive_recipe("out", &archive, None)
+        .is_err_and(|e| e.to_string().contains("field decorations"));
+    let drawers = crate::root().join("apple/tool/tests/canvas/resident");
+    let world = crate::root().join("apps/vector-swarm");
+    let unlinked = stamp
+        .native_reasons
+        .iter()
+        .any(|r| r.kind == "decorations_unlinked");
+    let refusals = [
+        ("origin", refused(&plan, dir, true)),
+        ("Canvas", refused(&canvas, &drawers, false)),
+        ("world", refused(&plan, &world, false)),
+        ("stamp", !stamp.stampable && unlinked),
+        ("seed", shared(Own::Seed)),
+        ("dynamic core", shared(Own::DynamicCore)),
+        ("no links", no_links),
+    ];
+    assert!(refusals.iter().all(|(_, refused)| *refused), "{refusals:?}");
+}

@@ -31,6 +31,7 @@ pub(super) fn columns(plan: &Plan, panels: bool) -> Result<String, String> {
                 .ok_or("Recompile the field to include its decorations table.")?,
         );
     }
+    const COLOUR_REPAIR: &str = "Use a literal colour or light-dark pair for decorations.";
     let pair = |name: &str, colour: ColorValue| {
         match colour {
             ColorValue::Profiled(id) => {
@@ -45,7 +46,7 @@ pub(super) fn columns(plan: &Plan, panels: bool) -> Result<String, String> {
             ColorValue::Wide(_) | ColorValue::Platform(_) => style::literal_pair(colour.fallback()),
             other => style::literal_pair(other),
         }
-        .ok_or_else(|| "Use a literal colour or light-dark pair for decorations.".into())
+        .ok_or_else(|| COLOUR_REPAIR.into())
     };
     let _profiles = style::bind_profiles(plan);
     let _theme = style::theme_batch::bind(plan);
@@ -54,18 +55,24 @@ pub(super) fn columns(plan: &Plan, panels: bool) -> Result<String, String> {
         let styles = StyleTable::decode(table).map_err(|e| format!("decorations: {e}"))?;
         for name in styles.names() {
             let style = styles.get(name).unwrap();
-            if style.mask.has(StyleId::TextShadow) {
+            if style.text_shadow.shadow().is_some() {
                 return Err(format!("iOS decorations cannot draw `text-shadow`. Remove it from `decoration {name}`."));
             }
             let mut paint = [0u32; 5];
-            if style.mask.has(StyleId::TextColor) {
+            let foreground = style.mask.has(StyleId::TextColor);
+            if foreground {
                 paint[0] |= 1;
                 paint[1..3].copy_from_slice(&pair(name, style.text_color)?);
             }
             if style.mask.has(StyleId::BackgroundColor) {
                 paint[0] |= 2;
-                paint[3..]
-                    .copy_from_slice(&pair(name, style.background_color.unwrap_or_default())?);
+                match style.background_color {
+                    Some(bg) => paint[3..].copy_from_slice(&pair(name, bg)?),
+                    None if foreground => paint.copy_within(1..3, 3),
+                    None => return Err(format!(
+                        "`background-color=\"currentcolor\"` needs an explicit `color` on `decoration {name}`. {COLOUR_REPAIR}"
+                    )),
+                }
             }
             if style.mask.has(StyleId::TextDecorationLine) {
                 paint[0] |= 4 | (style.text_decoration_line as u32) << 3;
