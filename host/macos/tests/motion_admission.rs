@@ -172,3 +172,31 @@ component App:
         );
     }
 }
+
+/// AppKit's materials are uniform, so a fading blur must not turn into one of them.
+#[test]
+fn macos_refuses_a_progressive_blur_and_keeps_the_other_materials() {
+    let admit = |material: &str| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column:\n      button \"Flip\" press=flip\n      row backgroundMaterial={material}:\n        text \"Bar\"\n"
+        ))
+        .unwrap();
+        exact_macos::admit::admit_plan(&plan, std::path::Path::new("."), false)
+    };
+    for material in ["\"thin\"", "\"none\"", "(on ? \"glass\" : \"sidebar\")"] {
+        admit(material).unwrap();
+    }
+    for material in [
+        "\"progressive-blur\"",
+        "(on ? \"progressive-blur\" : \"thin\")",
+    ] {
+        let refusals = admit(material).unwrap_err();
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert_eq!(
+            refusals[0].key.as_deref(),
+            Some("host.macos.progressive-blur")
+        );
+        assert_eq!(refusals[0].sites.len(), 1);
+        assert!(refusals[0].guidance.as_deref().unwrap().contains("`thin`"));
+    }
+}

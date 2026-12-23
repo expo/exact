@@ -127,13 +127,18 @@ pub fn plan_uses_material(p: &Plan) -> bool {
     })
 }
 
-/// Whether `p` can set `backgroundMaterial="progressive-blur"`, which Android draws from the
-/// canvas behind the box, so only an app that names it carries the backdrop pass (P9).
-pub fn plan_uses_progressive_blur(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| {
-        b.is_prop(PropId::BackgroundMaterial)
-            && word_binding_active(p, &b, |w| w == "progressive-blur")
+/// The bindings that can set `backgroundMaterial="progressive-blur"`.
+pub fn progressive_blur_bindings(p: &Plan) -> impl Iterator<Item = exact_plan::BindingsId> + '_ {
+    (0..).zip(p.bindings.iter()).filter_map(|(id, b)| {
+        let blurs = b.is_prop(PropId::BackgroundMaterial)
+            && word_binding_active(p, &b, |w| w == "progressive-blur");
+        blurs.then_some(exact_plan::BindingsId(id))
     })
+}
+
+/// Only an app that names the material links the code that draws it (P9).
+pub fn plan_uses_progressive_blur(p: &Plan) -> bool {
+    progressive_blur_bindings(p).next().is_some()
 }
 
 /// Whether `p` declares any glass `buttonStyle` (`glass`, `prominent-glass`, `clear-glass`,
