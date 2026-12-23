@@ -1,3 +1,6 @@
+keyframes dim:
+  from opacity=0.2
+  to opacity=0.8
 keyframes appear:
   from opacity=0 scale=0.5
 keyframes vanish:
@@ -89,6 +92,7 @@ component Cards:
         view width=(wide ? 100 : 50) height=15 background-color="red" testId="immediate"
           translate=(wide ? "50% 0px" : "0% 0px") transition="translate 300ms linear"
           -exact-layout-transition=(wide ? "none" : "300ms linear")
+        view testId="dim" position="absolute" width=30 height=20 background-color="red" scale=(swapped ? 0.5 : 1) animation="dim 500ms linear infinite"
         if visible:
           view position="absolute" left=5 top=3 width=90 height=40 background-color="green" opacity=0.8 testId="badge":
             animation=(still ? "none" : "appear 200ms ease both")

@@ -333,6 +333,7 @@ selection_flags! {
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         transitions: true,
         layout_transitions: true,
         hover: true [input] from handles(plan, &[Hover]),

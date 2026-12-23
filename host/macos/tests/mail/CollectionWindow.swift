@@ -385,6 +385,8 @@ extension ExactMacAppDelegate {
       }
       let layoutKey = "exact.layout.position.x"
       precondition(start.minX < target.minX && card.animation(forKey: layoutKey) == nil)
+      let dim = view("dim")!.layer!
+      let fadeClock = dim.animation(forKey: opacityKey)
       let turning = spinner.animation(forKey: overrideTurn)?.beginTime
       precondition(host.performAccessiblePress(reorder.key))
       wait("first reorder \(park.frame) \(lake.frame)") {
@@ -400,6 +402,9 @@ extension ExactMacAppDelegate {
           abs(spring.stiffness - 438.6) < 0.01, abs(spring.damping - 41.9) < 0.01,
           spring.mass == 1
         else { fatalError("missing favorite spring \(String(describing: card.animationKeys()))") }
+        guard let fadeClock, dim.animation(forKey: opacityKey) === fadeClock,
+          abs(dim.affineTransform().a - 0.5) < 0.01
+        else { fatalError("a static scale reinstalled an opacity animation") }
         // The reorder halved the spinner. Its pivot follows and its turn stays in phase.
         let pin = spinner.animation(forKey: "\(overrideTurn).1.0") as? CAKeyframeAnimation
         guard let pin, let turning,
