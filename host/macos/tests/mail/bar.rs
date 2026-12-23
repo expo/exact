@@ -34,6 +34,7 @@ fn every_page_hides_back_in_a_tabbed_split() {
           ("back", ["Back", "Search"]),
           ("quiet", nil),
           ("bare", nil),
+          ("info", nil),
           ("back", nil),
           ("auto", ["Back"]),
           ("back", nil),
