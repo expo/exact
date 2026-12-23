@@ -19,6 +19,44 @@ fn repo_root() -> PathBuf {
         .unwrap()
 }
 
+#[test]
+fn a_bound_back_can_select_its_own_replacement() {
+    let selects = |id: &str, attrs: &str| {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+  book "/book"
+component App:
+  state named = false
+  action previous:
+    nav = back(nav)
+  view:
+    main navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            button id="{id}" press=previous {attrs}:
+              text "Library"
+            h1 "Book"
+"#
+        ))
+        .unwrap();
+        exact_apple_tool::selection::navigation_chrome(&plan)
+    };
+    assert!(!selects("back", ""));
+    assert!(!selects("back", "disabled=false"));
+    assert!(!selects("back", r#"aria-label=" ""#));
+    for attrs in [
+        r#"aria-label="Return to Library""#,
+        r#"aria-label=(named ? "Return" : "")"#,
+        r#"testId="return""#,
+        "disabled=true",
+    ] {
+        assert!(selects("back", attrs), "{attrs}");
+        assert!(!selects("other", attrs), "{attrs}");
+    }
+}
+
 struct Mutation {
     file: &'static str,
     anchor: &'static str,
@@ -371,6 +409,12 @@ fn bar_identifiers() -> (Probe, Probe) {
                 anchor: "backButton.accessibilityIdentifier = back.testId",
                 replacement: "if !$active { backButton.accessibilityIdentifier = back.testId }",
                 failure: "native Back item must bind authored-back; got nil",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "localizedString(forKey: \"Back\"",
+                replacement: "localizedString(forKey: $active ? \"Wrong key\" : \"Back\"",
+                failure: "native Back lost its localized name",
             },
             Mutation {
                 file: "Chrome.swift",

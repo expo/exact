@@ -511,12 +511,12 @@ extension SessionView {
   var projectedBarItems: [UInt32: UIBarButtonItem] {
     ChromeBarCache.attached(to: self)?.itemsByNode ?? [:]
   }
-  private func nonemptyBarText(_ value: String?) -> String? {
+  private func barIdentifier(_ value: String?) -> String? {
     value?.isEmpty == false ? value : nil
   }
   func updateChromeBarItemTestIdentifier(_ id: UInt32, _ identifier: String?) {
     guard let cache = ChromeBarCache.attached(to: self) else { return }
-    let next = nonemptyBarText(identifier)
+    let next = barIdentifier(identifier)
     if let item = cache.itemsByNode[id], item.accessibilityIdentifier != next {
       item.accessibilityIdentifier = next
     }
@@ -537,10 +537,11 @@ extension SessionView {
       if let backNode = chrome?.back, cache.backByNode[backNode]?.controller === controller,
         let node = s.node(backNode)
       {
-        let identifier = nonemptyBarText(testIdentifier(backNode))
+        let identifier = barIdentifier(testIdentifier(backNode))
         let disabled = node.flags & SceneFlag.disabled != 0
         let explicit: ExactSceneLabel? = s.row(backNode, .label)
-        let label = explicit == nil ? nil : nonemptyBarText(s.name(backNode))
+        let name = explicit == nil ? "" : s.name(backNode)
+        let label = name.allSatisfy(\.isWhitespace) ? nil : name
         if disabled || identifier != nil || label != nil {
           backKey = ChromeBackKey(
             id: backNode, testId: identifier, label: label, disabled: disabled)
@@ -636,7 +637,7 @@ extension SessionView {
         projectChromeBadge(self, id, barButton)
       }
       // Identifiers can arrive after projection. Only Back changes its button when one arrives.
-      barButton.accessibilityIdentifier = nonemptyBarText(testIdentifier(id))
+      barButton.accessibilityIdentifier = barIdentifier(testIdentifier(id))
       barButton.owner = controller
       cache.itemsByNode[id] = barButton
       return barButton

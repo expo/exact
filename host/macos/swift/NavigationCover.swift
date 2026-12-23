@@ -44,7 +44,7 @@ extension MacToolbarHost {
         let parent = UInt32(exactly: snapshot.parent(key))
         let explicit: ExactSceneLabel? = snapshot.row(id, .label)
         let label = explicit == nil ? "" : snapshot.name(id)
-        backLabel = label.isEmpty ? nil : label
+        backLabel = label.allSatisfy(\.isWhitespace) ? nil : label
         back = (id, enabled && parent.map { !snapshot.inert($0) } == true)
         return
       }

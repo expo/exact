@@ -559,9 +559,13 @@ enum Main {
           if session.testIdentifiers.names[30] == nil {
             session.testIdentifiers.names[30] = (1, "authored-back")
             session.updateTestIdentifier(30)
-          } else {
+          } else if snap.labels[30] == nil {
             snap.labels[30] = "Return to Library"
             session.applyNavigationChrome(changed: false, coverage: [], touched: [30])
+          } else {
+            snap.labels[30] = " "
+            session.testIdentifiers.names[30] = nil
+            session.updateTestIdentifier(30)
           }
         }, for: .touchUpInside)
       detailVC.view.addSubview(change)
@@ -593,7 +597,7 @@ enum Main {
       initialBackItem?.accessibilityLabel
         == Bundle(for: UINavigationBar.self)
         .localizedString(forKey: "Back", value: nil, table: nil),
-      "native Back item must preserve Back label; got \(String(describing: initialBackItem?.accessibilityLabel))"
+      "native Back lost its localized name"
     )
     check(initialBackItem?.image != nil, "guarded Back must show its chevron")
     check(
@@ -702,13 +706,14 @@ enum Main {
     )
     check(
       detailVC.navigationItem.backAction != nil, "clearing the identifier must restore the guard")
-    for name in ["Return to Library", "Return home", ""] {
+    for name in ["Return to Library", "Return home", " \t\n", "Return home", ""] {
       snap.labels[30] = name
       session.applyNavigationChrome(changed: false, coverage: [], touched: [30])
       let item = detailVC.navigationItem
-      if name.isEmpty {
+      if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         check(
-          item.leftBarButtonItem == nil && item.backAction != nil, "empty label kept custom Back")
+          !item.hidesBackButton && item.leftBarButtonItem == nil && item.backAction != nil,
+          "blank label kept custom Back")
       } else {
         check(
           item.leftBarButtonItems?.count == 1 && item.leftBarButtonItem?.accessibilityLabel == name

@@ -13,6 +13,7 @@ final class Observe: XCTestCase {
       defer { app.terminate() }
       let buttons = app.navigationBars.buttons
       let system = buttons.element.label
+      let identifier = buttons.element.identifier
       XCTAssertEqual(system, expected)
       app.buttons["Change"].tap()
       let back = buttons["authored-back"]
@@ -23,6 +24,11 @@ final class Observe: XCTestCase {
       app.buttons["Change"].tap()
       XCTAssertEqual(buttons.count, 1)
       XCTAssertEqual(back.label, "Return to Library")
+      try checkDirection(back, right: language == "ar")
+      app.buttons["Change"].tap()
+      XCTAssertEqual(buttons.count, 1)
+      XCTAssertEqual(buttons.element.identifier, identifier)
+      XCTAssertEqual(buttons.element.label, system)
     }
   }
 
