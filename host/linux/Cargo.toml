@@ -13,6 +13,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact
 [lib]
 bench = false
 
+[[test]]
+name = "headless"
+required-features = ["headless"]
+
 [dependencies]
 contract = { path = "../../contract/cli", optional = true, default-features = false }
 exact-painted = { path = "../../painted", optional = true }
@@ -89,7 +93,7 @@ exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
 [dev-dependencies]
-bitmap-tests = { package = "exact-linux", path = ".", features = ["headless"] }
+bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
 exact-module-door = { path = "../../modules/door" }

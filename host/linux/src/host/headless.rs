@@ -27,7 +27,9 @@
 //! Use boxes, ASCII text in the built-in bitmap font and images with explicit
 //! sizes. Supply decoded images with [Session::set_image]. The CPU painter
 //! rounds edges to whole pixels, scales the font in whole steps and applies
-//! opacity to each paint. The session runs without a clock or external services.
+//! opacity to each paint. Use `if` to omit a node. Dialogs, `display="none"`,
+//! scrolling, justified text and borders other than solid or none are unsupported.
+//! Keep state local to the session. It has no router, storage or running clock.
 //! Each side of a frame or image takes 1 to 16,384 pixels, up to 16,777,216
 //! pixels in total.
 
@@ -75,6 +77,12 @@ fn area((width, height): (u32, u32)) -> Result<usize, String> {
 }
 
 fn admit(plan: &Plan) -> Result<(), String> {
+    if plan.router.is_some() || !plan.routes.is_empty() || plan.root_settings_required() {
+        return Err("remove routes and persist from the headless template. Use local state".into());
+    }
+    if exact_core_plan::needs_dialogs(plan) {
+        return Err("replace the dialog with a conditional box in the headless template".into());
+    }
     for node in plan.nodes.iter() {
         let kind = NodeType::from_wire(node.node_type).ok_or("unknown headless node")?;
         if !matches!(kind, NodeType::View | NodeType::Text | NodeType::Image) {
@@ -104,16 +112,34 @@ fn admit(plan: &Plan) -> Result<(), String> {
             }
             continue;
         };
+        let allow = |choices: &[&str], property: &str| {
+            exact_core_plan::binding_closed_values(plan, &binding, |value| {
+                choices.contains(&value.as_str()?).then_some(())
+            })
+            .ok_or_else(|| format!("headless {property} accepts only {}", choices.join(", ")))
+        };
         match style {
             BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft => {
-                if !matches!(binding.direct_text(plan), Some("solid" | "none")) {
-                    return Err("use a literal solid border or none in a headless template".into());
-                }
+                allow(&["solid", "none"], "border-style")?
             }
-            BackgroundColor
-            | Opacity
-            | ZIndex
-            | ObjectFit
+            Display => allow(&["block", "flex", "grid"], "display")?,
+            TextAlign => allow(&["start", "end", "left", "center", "right"], "text-align")?,
+            OverflowX | OverflowY => {
+                allow(&["visible", "hidden", "clip"], "overflow-x or overflow-y")?
+            }
+            PositionType => allow(&["static", "relative", "absolute"], "position")?,
+            Width | Height | MinWidth | MinHeight | MaxWidth | MaxHeight | AspectRatio
+            | BoxSizing | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft | MarginTop
+            | MarginRight | MarginBottom | MarginLeft | Top | Right | Bottom | Left => continue,
+            FlexDirection | FlexWrap | FlexGrow | FlexShrink | FlexBasis | JustifyContent
+            | JustifyItems | AlignItems | AlignSelf | AlignContent | Order | RowGap | ColumnGap
+            | GridAutoFlow | GridTemplateColumns | GridTemplateRows | GridColumn | GridRow => {
+                continue
+            }
+            BorderWidthTop
+            | BorderWidthRight
+            | BorderWidthBottom
+            | BorderWidthLeft
             | BorderColorTop
             | BorderColorRight
             | BorderColorBottom
@@ -121,13 +147,9 @@ fn admit(plan: &Plan) -> Result<(), String> {
             | BorderRadiusTopLeft
             | BorderRadiusTopRight
             | BorderRadiusBottomLeft
-            | BorderRadiusBottomRight
-            | FontSize
-            | TextColor
-            | TextAlign
-            | WhiteSpace
-            | OverflowWrap => {}
-            _ if style.affects_layout() && !style.affects_text() => {}
+            | BorderRadiusBottomRight => continue,
+            BackgroundColor | Opacity | ZIndex | ObjectFit | FontSize | TextColor | WhiteSpace
+            | OverflowWrap => continue,
             _ => {
                 return Err(format!(
                     "remove {} from the headless template",
@@ -141,7 +163,7 @@ fn admit(plan: &Plan) -> Result<(), String> {
         || !exact_core_plan::never_wakes(plan)
         || exact_core_plan::any_command(plan, |_, _| true)
     {
-        return Err("use local state and a numeric frame action in place of timers, animations, commands and external data".into());
+        return Err("replace timers, animations, commands and data sources with local state and a headless frame action".into());
     }
     Ok(())
 }
@@ -164,8 +186,11 @@ impl Session {
         if picture.pixels.len() != area((picture.width, picture.height))? {
             return Err(format!("supply width × height pixels for {source:?}"));
         }
-        self.host.given.insert(source.to_owned(), picture);
-        self.host.stale = true;
+        if self.host.given.get(source) != Some(&picture) {
+            let repaint = self.host.stale() || self.sources().any(|key| key == source);
+            self.host.given.insert(source.to_owned(), picture);
+            self.host.stale = repaint;
+        }
         Ok(())
     }
 
@@ -181,26 +206,34 @@ impl Session {
         self.render()
     }
 
-    fn validate_frame(&self) -> Result<(), String> {
-        let sources = self
-            .host
+    fn sources(&self) -> impl Iterator<Item = &str> {
+        self.host
             .companion
             .nodes
             .values()
-            .filter_map(|m| m.image_source.as_deref());
-        if let Some(source) = sources.filter(|s| !self.host.given.contains_key(*s)).min() {
+            .filter_map(|m| m.image_source.as_deref())
+    }
+
+    fn validate_frame(&self) -> Result<(), String> {
+        if let Some(source) = self
+            .sources()
+            .filter(|s| !self.host.given.contains_key(*s))
+            .min()
+        {
             return Err(format!(
                 "supply {source:?} with set_image and retry render()"
             ));
         }
         let text = self.host.snapshot().rows::<exact_scene::Text>();
-        for (_, line) in text.values() {
-            if let Some(c) = line.chars().find(|&c| {
-                !matches!(c, '\n' | '\r' | '\t')
-                    && font::FIRST + font::glyph_index(c) as u32 != c as u32
+        for (row, label) in text.values() {
+            let meta = self.host.companion.node(row.node);
+            let (space, _) = font::ParagraphFacts::wrapping(meta);
+            if let Some(c) = font::ParagraphFacts::lines(label, space).find_map(|line| {
+                line.chars()
+                    .find(|&c| font::FIRST + font::glyph_index(c) as u32 != c as u32)
             }) {
                 return Err(format!(
-                    "no bitmap glyph for {c:?}. Use ASCII text or supply an image"
+                    "no bitmap glyph for {c:?}. Use printable ASCII or supply an image"
                 ));
             }
         }
