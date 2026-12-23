@@ -66,11 +66,7 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
     }
 }
 
-<<<<<<< origin/main
-internal class InlineStyle(private val style: TextPaint, private val background: Int = 0) : MetricAffectingSpan() {
-=======
-internal class InlineStyle(val style: LabelPaint) : MetricAffectingSpan() {
->>>>>>> b1218/i8534-r8
+internal class InlineStyle(val style: LabelPaint, private val background: Int = 0) : MetricAffectingSpan() {
     override fun updateMeasureState(paint: TextPaint) {
         paint.textSize = style.textSize
         paint.letterSpacing = style.letterSpacing
