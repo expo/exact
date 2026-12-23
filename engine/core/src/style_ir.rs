@@ -2,6 +2,9 @@
 //! be shared by all instances of a row template.
 const INHERITS_COLOR: u16 = 1;
 const INHERITS_INSET_VISIBILITY: u16 = 1 << 12;
+// Only an in-flow percentage subscribes. The adjacent bit records the result.
+const INHERITS_IMAGE_HEIGHT: u16 = 1 << 13;
+const DEFINITE_IMAGE_HEIGHT: u16 = 1 << 14;
 
 mod compute;
 pub use compute::BorderGrid;
@@ -1112,7 +1115,7 @@ impl ComputedStyle {
             && self.limits == other.limits
             && self.width == other.width
             && self.height == other.height
-            && (!ANDROID_IMAGE_SIZES || self.image_height_basis() == other.image_height_basis())
+            && (!ANDROID_IMAGE_SIZES || self.has_image_height() == other.has_image_height())
             && self.padding == other.padding
             && self.margin == other.margin
             && self.justify == other.justify
@@ -1192,9 +1195,9 @@ impl ComputedStyle {
     pub fn needs_image_size(&self) -> bool {
         let ratio = self.extension(StylePropId::ASPECT_RATIO);
         image_needs_measurement([
-            specifies_image_size(self.width, true),
-            specifies_image_size(self.height, self.image_height_basis()),
-            ratio.is_some_and(|r| specifies_image_size(r, true)),
+            specifies_image_size(self.width),
+            self.has_image_height(),
+            ratio.is_some_and(specifies_image_size),
         ])
     }
 
@@ -1273,7 +1276,11 @@ impl ComputedStyle {
             | u16::from(self.typography_changes(other)) << 10
             | u16::from((self.interactive() == Some(false)) != (other.interactive() == Some(false)))
                 << 11
-            | self.image_basis_changes(other)
+            | (if ANDROID_IMAGE_SIZES && self.has_image_height() != other.has_image_height() {
+                INHERITS_IMAGE_HEIGHT
+            } else {
+                0
+            })
             | (if self.inset_hidden != other.inset_hidden {
                 INHERITS_INSET_VISIBILITY
             } else {
@@ -1462,18 +1469,18 @@ impl ComputedStyle {
     }
 }
 
-/// Android counts percentage widths as specified and checks the basis of percentage heights.
+/// Two specified values among width, height and ratio determine an image's box.
 #[inline]
 pub fn image_needs_measurement([width, height, ratio]: [bool; 3]) -> bool {
     !(width && height || ratio && (width || height))
 }
 
 #[inline]
-pub fn specifies_image_size(value: StyleValue, has_basis: bool) -> bool {
+pub fn specifies_image_size(value: StyleValue) -> bool {
     match value {
         StyleValue::Ratio(pair) => valid_aspect_ratio(pair.map(f32::from_bits)),
         StyleValue::Auto | StyleValue::AutoRatio(_) | StyleValue::Keyword(_) => false,
-        _ => has_basis || !value.image_size_needs_basis(),
+        _ => true,
     }
 }
 

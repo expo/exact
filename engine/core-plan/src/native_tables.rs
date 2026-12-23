@@ -1114,7 +1114,7 @@ pub fn workspace_columns(
     Ok(ids.into_iter().map(alloc::string::String::from).collect())
 }
 
-/// Select Android natural sizing for images that can need it.
+/// Two specified values among width, height and ratio determine the image box.
 #[inline]
 pub fn uses_image_sizes(plan: &Plan) -> bool {
     use crate::Declaration::Set;
@@ -1122,17 +1122,16 @@ pub fn uses_image_sizes(plan: &Plan) -> bool {
     use exact_schema::StyleId::{AspectRatio, Height, Width};
     plan.nodes.iter().any(|node| {
         let specified = |key| {
+            if key == Height {
+                return crate::style_selection::definite_image_height(plan, node);
+            }
             let bindings = node_bindings(plan, &node).filter(|b| b.is_style(key));
             bindings.last().is_some_and(|b| {
-                // A numeric ratio can be zero. Only widths and heights are fixed by type.
-                key != AspectRatio && !crate::may_return_unit(plan, &b, "")
+                // A numeric ratio can be zero.
+                key == Width && !crate::may_return_unit(plan, &b, "")
                     || crate::lists::every_value(plan, &b, |v| {
-                        let Some(Set(value)) = crate::parse_scalar_open(plan, &b, v) else {
-                            return false;
-                        };
-                        let basis = key != Height
-                            || crate::style_selection::image_height_basis(plan, &node);
-                        specifies_image_size(value, basis)
+                        let parsed = crate::parse_scalar_open(plan, &b, v);
+                        matches!(parsed, Some(Set(v)) if specifies_image_size(v))
                     })
             })
         };

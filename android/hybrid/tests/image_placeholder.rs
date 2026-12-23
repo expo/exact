@@ -76,10 +76,10 @@ component App
 #[cfg(all(exact_android_canvas, exact_canvas_images, exact_typography))]
 #[test]
 fn only_unsized_images_contribute_a_natural_flex_minimum() {
-    use exact_android::{FixedMeasure, Session, FLAG_IMAGE_SIZE};
-    use exact_engine_api::{SafeAreaInsets, Verdict, Viewport};
+    use exact_android::FLAG_IMAGE_SIZE;
+    use exact_engine_api::Verdict;
 
-    let plan = contract::compile(
+    let (mut session, mut scene) = image_scene(
         r#"component App:
   state fixed = false
   action toggle:
@@ -101,38 +101,16 @@ fn only_unsized_images_contribute_a_natural_flex_minimum() {
       button "toggle" press=toggle testId="toggle"
       image "assets/logo.webp" height=36 aspect-ratio="2 / 1" align-self="flex-start" testId="ratio"
       image "assets/logo.webp" height=36 aspect-ratio=(fixed ? "0 / 1" : "auto") align-self="flex-start" testId="changing"
-      column width=375 gap=14 align-items="center":
-        image "assets/logo.webp" width="100%" height=(fixed ? 60 : "52%") testId="percent"
-        text "Caption" testId="caption"
+      main width=375 height="100%":
+        column flex=1 gap=14 align-items="center":
+          image "assets/logo.webp" width="100%" height=(fixed ? 60 : "52%") testId="percent"
+          text "Caption" testId="caption"
       column width=375 height=(fixed ? 100 : "auto"):
         column height="100%":
           image "assets/logo.webp" width="100%" height="52%" flex-shrink=1 testId="nested"
           view height=(fixed ? 52 : 0) flex-shrink=1
-      column width=375 height=(fixed ? 100 : "auto"):
-        column flex=1 min-height=0:
-          image "assets/logo.webp" width="100%" height="52%" flex-shrink=1 testId="grow"
-          view height=52 flex-shrink=1
-      view width=375 height=100 position="relative":
-        column position="absolute" top=0 bottom=(fixed ? 0 : "auto") width=375:
-          image "assets/logo.webp" width="100%" height="52%" flex-shrink=1 testId="fill"
-          view height=52 flex-shrink=1
 "#,
-    )
-    .unwrap();
-    let mut session = Session::boot(
-        &plan.encode(),
-        1,
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 16.,
-        },
-        SafeAreaInsets::default(),
-        FixedMeasure,
-    )
-    .unwrap();
-    let mut scene = wire::Mirror::default();
-    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    );
     let [fixed, first, natural, second, zero, third, ratio] = [
         "fixed", "first", "natural", "second", "zero", "third", "ratio",
     ]
@@ -142,26 +120,18 @@ fn only_unsized_images_contribute_a_natural_flex_minimum() {
     let [logo, wide] = ["logo", "wide"].map(|id| scene.by_test_id(id).unwrap());
     let same = scene.by_test_id("same").unwrap();
     let changing = scene.by_test_id("changing").unwrap();
-    let [percent, caption, nested, grow, fill] =
-        ["percent", "caption", "nested", "grow", "fill"].map(|id| scene.by_test_id(id).unwrap());
+    let [percent, caption, nested] =
+        ["percent", "caption", "nested"].map(|id| scene.by_test_id(id).unwrap());
     let revision = scene.revision;
-    let record = |id, generation, source: &str| {
-        let mut bytes = Vec::new();
-        for word in [id, generation, 600, 144, source.len() as u32] {
-            bytes.extend(word.to_le_bytes());
-        }
-        bytes.extend(source.as_bytes());
-        bytes
-    };
     let measured = [
-        logo, wide, fixed, natural, zero, ratio, same, changing, percent, nested, grow, fill,
+        logo, wide, fixed, natural, zero, ratio, same, changing, percent, nested,
     ]
     .into_iter()
     .filter(|id| scene.nodes[id].flags & FLAG_IMAGE_SIZE != 0)
     .collect::<Vec<_>>();
     assert_eq!(
         measured,
-        [logo, wide, natural, zero, same, changing, percent, nested, grow, fill]
+        [logo, wide, natural, zero, same, changing, percent, nested]
     );
     let source = "assets/logo.webp";
     let generation = scene.nodes[&logo].generation;
@@ -194,9 +164,7 @@ fn only_unsized_images_contribute_a_natural_flex_minimum() {
         let frame = scene.nodes[&percent].frame;
         assert_eq!(frame[2..], [375., height]);
         assert_eq!(scene.nodes[&caption].frame[1], frame[1] + height + 14.);
-        for id in [nested, grow, fill] {
-            assert_eq!(scene.nodes[&id].frame[2..], [375., resolved], "{id}");
-        }
+        assert_eq!(scene.nodes[&nested].frame[2..], [375., resolved]);
     };
     check_height(&scene, 90., 90.);
 
@@ -213,47 +181,18 @@ fn only_unsized_images_contribute_a_natural_flex_minimum() {
         assert_ne!(scene.nodes[&changing].flags & FLAG_IMAGE_SIZE, 0);
         let (height, resolved) = if measure { (90., 90.) } else { (60., 50.) };
         check_height(&scene, height, resolved);
-        for id in [natural, same, percent, nested, grow, fill] {
+        for id in [natural, same, percent, nested] {
             assert_eq!(scene.nodes[&id].flags & FLAG_IMAGE_SIZE != 0, measure);
         }
     }
 }
 
 #[cfg(all(exact_android_canvas, exact_canvas_images, exact_typography))]
-#[test]
-fn resolved_percentage_heights_stay_shrinkable_without_a_decode() {
-    use exact_android::{FixedMeasure, Session, FLAG_IMAGE_SIZE};
+fn image_scene(source: &str) -> (exact_android::Session, wire::Mirror) {
+    use exact_android::{FixedMeasure, Session};
     use exact_engine_api::{SafeAreaInsets, Viewport};
 
-    let plan = contract::compile(
-        r#"component App:
-  view:
-    main width=375:
-      column height=100:
-        column flex=1:
-          image "a.jpg" width="100%" height="52%" flex-shrink=1 testId="flex"
-          view height=52 flex-shrink=1
-      column width="100%" aspect-ratio="15 / 4" min-height=0 overflow="hidden":
-        image "a.jpg" width="100%" height="52%" flex-shrink=1 testId="ratio"
-        view height=52 flex-shrink=1
-      view display="grid" height=100:
-        column height="100%":
-          image "a.jpg" width="100%" height="52%" flex-shrink=1 testId="grid"
-          view height=52 flex-shrink=1
-      view display="grid" height=100:
-        column:
-          image "a.jpg" width="100%" height="52%" flex-shrink=1 testId="stretch"
-          view height=52 flex-shrink=1
-      view position="relative" height=102:
-        column position="absolute" top=1.1 bottom=0.9 width=375:
-          image "a.jpg" width="100%" height="52%" testId="points"
-      view position="relative" height=100:
-        column position="absolute" top="0%" bottom="0%" width=375:
-          image "a.jpg" width="100%" height="52%" flex-shrink=1 testId="insets"
-          view height=52 flex-shrink=1
-"#,
-    )
-    .unwrap();
+    let plan = contract::compile(source).unwrap();
     let mut session = Session::boot(
         &plan.encode(),
         1,
@@ -268,12 +207,81 @@ fn resolved_percentage_heights_stay_shrinkable_without_a_decode() {
     .unwrap();
     let mut scene = wire::Mirror::default();
     scene.apply(&session.take_and_acknowledge_delta().unwrap());
-    for name in ["flex", "ratio", "grid", "stretch", "insets"] {
-        let image = &scene.nodes[&scene.by_test_id(name).unwrap()];
-        assert_eq!(image.frame[2..], [375., 50.], "{name}");
-        assert_eq!(image.flags & FLAG_IMAGE_SIZE, 0, "{name}");
+    (session, scene)
+}
+
+#[cfg(all(exact_android_canvas, exact_canvas_images, exact_typography))]
+fn record(id: u32, generation: u32, source: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for word in [id, generation, 600, 144, source.len() as u32] {
+        bytes.extend(word.to_le_bytes());
     }
-    let points = scene.by_test_id("points").unwrap();
-    assert_eq!(scene.nodes[&points].flags & FLAG_IMAGE_SIZE, 0);
-    assert!(!exact_core_plan::native_tables::uses_image_sizes(&plan));
+    bytes.extend(source.as_bytes());
+    bytes
+}
+
+#[cfg(all(
+    exact_android_canvas,
+    exact_canvas_images,
+    exact_typography,
+    exact_dialogs
+))]
+#[test]
+fn percentage_images_keep_measurement_outside_normal_flow_and_in_auto_items() {
+    use exact_android::FLAG_IMAGE_SIZE;
+    use exact_engine_api::Verdict;
+
+    let (mut session, mut scene) = image_scene(
+        r#"component App:
+  state stretch = false
+  action resize:
+    stretch = true
+  view:
+    main width=375 height="100%":
+      button "Open" press=resize commandfor="sheet" command="show-modal" testId="open"
+      view height=100 position="relative":
+        column position="absolute" top=0 bottom=0 width=375:
+          image "assets/logo.webp" width="100%" height="52%" testId="absolute"
+      row height=100 flex-wrap="wrap" align-items=(stretch ? "stretch" : "center"):
+        column width=375:
+          image "assets/logo.webp" width="100%" height="52%" testId="wrap"
+      view display="grid" height=100:
+        column:
+          image "assets/logo.webp" width="100%" height="52%" testId="grid"
+      column width=375 aspect-ratio="15 / 4":
+        image "assets/logo.webp" width="100%" height="52%" testId="ratio"
+      dialog id="sheet" width=375:
+        image "assets/logo.webp" width="100%" height="52%" testId="dialog"
+"#,
+    );
+    let wrapped = scene.by_test_id("wrap").unwrap();
+    assert_ne!(scene.nodes[&wrapped].flags & FLAG_IMAGE_SIZE, 0);
+    let open = scene.by_test_id("open").unwrap();
+    assert!(session.press(
+        scene.revision,
+        open,
+        scene.nodes[&open].generation,
+        scene.revision
+    ));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.dialogs.as_ref().unwrap().open_stack.len(), 1);
+    let images = ["absolute", "wrap", "grid", "ratio", "dialog"].map(|name| {
+        let id = scene.any_by_test_id(name)[0];
+        assert_ne!(scene.nodes[&id].flags & FLAG_IMAGE_SIZE, 0, "{name}");
+        id
+    });
+    let batch: Vec<_> = images
+        .into_iter()
+        .flat_map(|id| record(id, scene.nodes[&id].generation, "assets/logo.webp"))
+        .collect();
+    assert_eq!(
+        session.image_sizes(scene.revision, &batch),
+        Verdict::Accepted
+    );
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    for id in images {
+        let image = &scene.nodes[&id];
+        let height = if image.test_id == "dialog" { 90. } else { 52. };
+        assert_eq!(image.frame[2..], [375., height], "{}", image.test_id);
+    }
 }

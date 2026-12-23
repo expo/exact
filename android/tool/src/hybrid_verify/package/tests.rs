@@ -1147,28 +1147,42 @@ fn only_images_missing_an_axis_select_natural_size_reporting() {
 }
 
 #[test]
-fn percentage_images_with_a_definite_height_basis_skip_reporting() {
-    let plan = contract::compile(
-        r#"component App:
-  state moved = false
+fn percentage_images_only_follow_explicit_heights_in_normal_flow() {
+    let root = r#"main height="100%""#;
+    for (outer, container, measure) in [
+        (root, "column flex=1", true),
+        (root, r#"column position="absolute" top=0 bottom=0"#, true),
+        (root, r#"column position="absolute" height="100%""#, true),
+        (root, r#"dialog id="sheet" height="100%""#, true),
+        (root, r#"column popover="auto" height="100%""#, true),
+        (r#"row height=100 flex-wrap="wrap""#, "column", true),
+        (r#"view height=100 display="grid""#, "column", true),
+        (root, r#"column width="100%" aspect-ratio="4 / 3""#, true),
+        (root, r#"column height=(fixed ? 100 : "auto")"#, true),
+        (root, "column height=(fixed ? 100 : 150)", true),
+        (root, r#"column height="calc(50% + 10px)""#, true),
+        (root, r#"column height="100%""#, false),
+        (root, "column height=100", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state fixed = false
   view:
-    main height="100%":
-      column height="100%":
+    {outer}:
+      {container}:
         image "assets/card.jpg" width="100%" height="52%"
-      view height=240:
-        image "assets/card.jpg" width="100%" height="100%"
-      view position="absolute" top=(moved ? 20 : 0) bottom=0:
-        image "assets/card.jpg" width="100%" height="52%"
-      scroll position="absolute" inset=0:
-        row height="100%":
-          for i in range(2) key=i:
-            image "assets/card.jpg" width="100%" height="100%"
+        text "Caption"
 "#,
-    )
-    .unwrap();
-    assert!(!Features::for_plan(&plan)
-        .link_flags
-        .contains(&"--cfg=exact_android_image_sizes"));
+        ))
+        .unwrap();
+        assert_eq!(
+            Features::for_plan(&plan)
+                .link_flags
+                .contains(&"--cfg=exact_android_image_sizes"),
+            measure,
+            "{outer} / {container}"
+        );
+    }
 }
 
 #[test]

@@ -279,94 +279,36 @@ impl StyleSite {
             style.color = p.color;
             style.dark = p.dark;
         }
-        if super::ANDROID_IMAGE_SIZES
-            && (style.height.image_size_needs_basis()
-                || !kind.is_leaf()
-                    && !kind.is_top_layer()
-                    && style.height == StyleValue::Auto
-                    && style.position != 2)
-        {
-            let definite = parent.map_or(style.height != StyleValue::Auto, |p| {
-                p.sizes_child(&style) && p.supplies_image_height()
-            });
-            style.inherits |= if definite {
-                DEFINITE_HEIGHT
-            } else {
-                INDEFINITE_HEIGHT
-            };
+        if super::ANDROID_IMAGE_SIZES && !kind.is_top_layer() {
+            let definite = style
+                .height
+                .definite_image_height(style.position != 2)
+                .unwrap_or_else(|| {
+                    style.inherits |= super::INHERITS_IMAGE_HEIGHT;
+                    parent.is_none_or(ComputedStyle::has_image_height)
+                });
+            if definite {
+                style.inherits |= super::DEFINITE_IMAGE_HEIGHT;
+            }
         }
         Ok(style)
     }
 }
 
-// The subscription also records whether the parent supplied a height.
-const DEFINITE_HEIGHT: u16 = 1 << 13;
-const INDEFINITE_HEIGHT: u16 = 1 << 14;
-
 impl StyleValue {
-    pub(super) fn image_size_needs_basis(self) -> bool {
-        use StyleValue::*;
+    /// `None` means an in-flow percentage depends on its parent's height.
+    pub fn definite_image_height(self, in_flow: bool) -> Option<bool> {
         match self {
-            Percent(_) | Math(_) | MathPx(..) => true,
-            Calc(c) => c.basis_points != 0,
-            _ => false,
+            Self::Length(_) | Self::Points(_) => Some(true),
+            Self::Percent(_) if in_flow => None,
+            _ => Some(false),
         }
     }
 }
 
 impl ComputedStyle {
-    pub(super) fn image_height_basis(&self) -> bool {
-        self.inherits & DEFINITE_HEIGHT != 0
-    }
-
-    // A growing column item takes its share of the main axis. A row or
-    // grid item needs stretch to take its parent's available height.
-    pub(crate) fn sizes_child(&self, child: &Self) -> bool {
-        use super::{Align, FlexDirection::*};
-        if child.height != StyleValue::Auto {
-            return true;
-        }
-        match (self.display, self.flex_direction) {
-            (Display::Flex, Column | ColumnReverse) => child.grow() > 0.,
-            (Display::Flex | Display::Grid, _) => match child.align_self {
-                0 => self.align == Align::Stretch,
-                1 | 7 => true,
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-
-    /// None means the box needs its parent's allocation.
-    pub(crate) fn child_image_basis(&self, ratio: Option<StyleValue>) -> Option<bool> {
-        use super::specifies_image_size;
-        use StyleValue::Auto;
-        let fixed_ratio = ratio.is_some_and(|r| specifies_image_size(r, true));
-        match self.height {
-            Auto if fixed_ratio && specifies_image_size(self.width, true) => Some(true),
-            Auto if self.position == 2 => Some(self.insets[0] != Auto && self.insets[2] != Auto),
-            Auto => None,
-            h if h.image_size_needs_basis() => None,
-            h => Some(specifies_image_size(h, false)),
-        }
-    }
-
-    fn supplies_image_height(&self) -> bool {
-        self.child_image_basis(self.extension(StylePropId::ASPECT_RATIO))
-            .unwrap_or(self.image_height_basis())
-    }
-
-    pub(super) fn image_basis_changes(&self, other: &Self) -> u16 {
-        if super::ANDROID_IMAGE_SIZES
-            && (self.supplies_image_height() != other.supplies_image_height()
-                || self.display != other.display
-                || self.flex_direction != other.flex_direction
-                || self.align != other.align)
-        {
-            DEFINITE_HEIGHT | INDEFINITE_HEIGHT
-        } else {
-            0
-        }
+    pub(super) fn has_image_height(&self) -> bool {
+        self.inherits & super::DEFINITE_IMAGE_HEIGHT != 0
     }
 }
 

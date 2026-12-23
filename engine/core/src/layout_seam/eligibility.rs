@@ -164,17 +164,6 @@ impl BoxStyle {
         self.style.apply_box(property, value);
     }
 
-    pub fn child_image_basis(&self, child: Option<&Self>, ratio: Option<V>) -> Option<bool> {
-        if child.is_some_and(|c| !self.style.sizes_child(&c.style)) {
-            return Some(false);
-        }
-        self.style.child_image_basis(ratio)
-    }
-
-    pub fn auto_height(&self) -> bool {
-        self.style.height == V::Auto
-    }
-
     // Inlining keeps products without the zero-minimum rule at their existing size.
     #[inline(always)]
     fn fills_viewport(&self) -> bool {

@@ -675,49 +675,44 @@ fn root_view(root: &NodesRow) -> bool {
         && root.node_type == NodeType::View as u8
 }
 
-/// A percentage can depend on a flex or grid allocation several boxes up.
-/// A component body can have callers with different heights.
-pub(super) fn image_height_basis(p: &Plan, image: &NodesRow) -> bool {
-    use exact_core::layout_seam::eligibility::BoxStyle;
-    use exact_core::style_ir::StyleValue;
-    use StyleId::*;
-    let mut node = *image;
-    let mut auto_child = None;
-    while let Some(parent) = crate::sites::enclosing_row(p, &node) {
-        node = p.node(parent);
-        let mut style = BoxStyle::default();
-        let mut ratio = None;
-        for (key, b) in crate::sites::styles(p, &node) {
-            match key {
-                Height | Width | AspectRatio | PositionType | Top | Bottom => {}
-                FlexGrow | AlignSelf => {}
-                Display | FlexDirection | AlignItems if auto_child.is_some() => {}
-                _ => continue,
-            }
-            let Some(property) = style_operand(key) else {
-                return false;
-            };
-            let value =
-                unthemed_literal(p, &b).and_then(|v| crate::baked::scalar(property, &v, None));
-            if key == AspectRatio {
-                ratio = value;
-            } else if let Some(v) = value {
-                style.apply(property, v);
-            } else if matches!(key, Top | Bottom | Width | Height)
-                && !crate::may_return_unit(p, &b, "")
+/// A component body can have callers with different heights. Only a document
+/// root can resolve a percentage against the viewport at build time.
+pub(super) fn definite_image_height(p: &Plan, mut node: NodesRow) -> bool {
+    use exact_core::style_ir::StylePropId;
+    loop {
+        let mut height = None;
+        let mut in_flow = true;
+        for b in node_bindings(p, &node) {
+            if b.is_prop(PropId::Popover)
+                || b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("dialog")
             {
-                // Only the presence of a length matters for these numeric expressions.
-                style.apply(property, StyleValue::Length(0));
-            } else {
                 return false;
+            }
+            match b.style_id() {
+                Some(StyleId::Height) if height.is_none() => height = Some(b),
+                Some(StyleId::Height) => return false,
+                Some(StyleId::PositionType) => {
+                    in_flow &= unthemed_literal(p, &b).is_some_and(|v| {
+                        matches!(v.as_str(), Some("static" | "relative" | "sticky"))
+                    });
+                }
+                _ => {}
             }
         }
-        if let Some(definite) = style.child_image_basis(auto_child.as_ref(), ratio) {
+        let Some(height) = height
+            .and_then(|b| unthemed_literal(p, &b))
+            .and_then(|v| crate::baked::scalar(StylePropId::HEIGHT, &v, None))
+        else {
+            return false;
+        };
+        if let Some(definite) = height.definite_image_height(in_flow) {
             return definite;
         }
-        auto_child = style.auto_height().then_some(style);
+        let Some(parent) = crate::sites::enclosing_row(p, &node) else {
+            return node.arm.is_none() && node.surface.is_none();
+        };
+        node = p.node(parent);
     }
-    node.arm.is_none() && node.surface.is_none() && auto_child.is_none()
 }
 
 /// Only block flow is proven here. A grid item resolves against its grid area.
