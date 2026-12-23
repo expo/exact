@@ -1245,6 +1245,11 @@ Use the arrows, Home and End to move. In the grid, Ctrl+Arrow moves
 to the end of a block of values. Across a gap it finds the next
 filled cell, or the table edge if the rest is empty. A formula
 counts as filled even when it reports an error.
+Press Page Down or Page Up to move through long columns. Sheet
+leaves one row in common between full pages. In a table with at least
+13 rows, start at B3 in the original window size. Page Down takes
+you to B8. Shift+Page Down selects B8 through B13.
+
 Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
 **All** to select the table. Escape returns to the active cell.
 Click a column letter or press Ctrl+Space in the grid to select the

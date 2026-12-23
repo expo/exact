@@ -1080,6 +1080,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     the original labels. [Check the headings](../host/windows/tests/sheet/find.rs)
     after scrolling past row 1, changing width, editing and undoing.
     Both views keep row 1 in the grid and in range operations.
+  - Page Down and Page Up move in the active column by one fewer
+    than the number of complete rows, with a minimum of one.
+    Reserve 270 logical units above and below the grid in total.
+    The expansion prompt takes ten more. Count each row and its
+    separator as 35 units. Align the top of the page to a row
+    boundary and keep the destination near the middle where possible.
+    Shift keeps the original anchor. [Check](../host/windows/tests/sheet/find.rs)
+    a resize in mid-selection, both ends and four scales.
   - In the grid, Ctrl+Arrow follows the current row or column.
     When both the active and adjacent cells have a source, stop
     at the last contiguous source. Otherwise find the next source
