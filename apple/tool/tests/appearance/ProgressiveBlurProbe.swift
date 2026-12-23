@@ -24,6 +24,8 @@ func refreshGradient(_ view: UIView) {}
 @main @MainActor
 struct ProgressiveBlurProbe {
   static let (width, height, box) = (120, 100, 80)
+  /// Stands in for the system's Reduce Transparency setting.
+  static var reduced = false
 
   static func main() {
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: width, height: height))
@@ -95,6 +97,19 @@ struct ProgressiveBlurProbe {
     ProgressiveBlur.scrolled(host)
     pixel = draw()
     check(abs(before - pixel(4, box - 6).y) > 150, "the blur kept the frame before the scroll")
+
+    // With Reduce Transparency the box is opaque, as the system's own materials are.
+    reduced = true
+    header.subviews[0].setNeedsLayout()
+    pixel = draw()
+    let solid = [2, box / 2, box - 1].map { contrast(pixel, $0) }
+    check(solid == [0, 0, 0], "Reduce Transparency left the backdrop visible: \(solid)")
+    check(pixel(48, 16) == SIMD3(255, 0, 0), "the opaque box covered its foreground")
+    reduced = false
+    header.subviews[0].setNeedsLayout()
+    pixel = draw()
+    check(contrast(pixel, 2) < 24, "the blur did not return after Reduce Transparency")
+    check(contrast(pixel, box - 1) > 240, "the opaque ground stayed after Reduce Transparency")
 
     // Glass on a card under the box must not take the card out of the picture.
     guard #available(iOS 26, *) else { return print("PROGRESSIVE_BLUR_PASSED") }

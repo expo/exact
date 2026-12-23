@@ -53,6 +53,7 @@ final class ProgressiveBlur {
   private var kernel = RowBlur()
   private var laidOut: CFTimeInterval = 0
   private var rechecking = false
+  private var opaque = false
 
   private init(_ view: UIVisualEffectView) { self.view = view }
 
@@ -88,12 +89,19 @@ final class ProgressiveBlur {
     // `render(in:)` outside a transaction opens one, which wakes the run loop again forever.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if opaque != UIAccessibility.isReduceTransparencyEnabled {
+      opaque.toggle()
+      view.contentView.backgroundColor = opaque ? .systemBackground : nil
+      view.contentView.layer.contents = nil
+      kernel.fresh = true
+    }
+    guard !opaque else { return }
     kernel.capture { context in
       context.scaleBy(x: width / size.width, y: height / size.height)
       Backdrop(of: view.layer, in: context).draw()
     }
     if let image = kernel.blurIfChanged() { view.contentView.layer.contents = image }
-    CATransaction.commit()
   }
 }
 
@@ -233,7 +241,7 @@ private struct RowBlur {
   private typealias Pixel = SIMD4<Float>
   private(set) var width = 0, height = 0
   private var sigma: Float = 0
-  private var fresh = true
+  var fresh = true
   private var source: [UInt8] = [], blurred: [UInt8] = []
   private var pixels: [Pixel] = [], sums: [Pixel] = []
   private var reach: [Float] = [], alpha: [Float] = []

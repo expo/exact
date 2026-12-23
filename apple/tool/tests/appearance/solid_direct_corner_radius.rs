@@ -331,7 +331,12 @@ fn progressive_blur_probe(blur: &str) -> std::process::Output {
         [BOX_HOST, include_str!("ProgressiveBlurProbe.swift")].concat(),
     )
     .unwrap();
-    fs::write(&source, blur).unwrap();
+    let setting = "UIAccessibility.isReduceTransparencyEnabled";
+    fs::write(
+        &source,
+        blur.replace(setting, "ProgressiveBlurProbe.reduced"),
+    )
+    .unwrap();
     let bin = temp.path().join("progressive_blur");
     compile_scene(
         &[
