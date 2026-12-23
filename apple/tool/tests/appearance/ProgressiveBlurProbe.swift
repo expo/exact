@@ -1,0 +1,123 @@
+extension Snapshot {
+  func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
+}
+
+extension SessionView {
+  func mount(
+    _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
+    lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
+  ) {}
+}
+
+func refreshGradient(_ view: UIView) {}
+
+@MainActor func progressiveBlurHook(
+  _ session: SessionView, _ view: UIVisualEffectView, _ radius: Float?
+) {
+  ProgressiveBlur.set(session, view, radius)
+}
+@MainActor func layoutProgressiveBlurHook(_ view: UIVisualEffectView) {
+  ProgressiveBlur.layout(view)
+}
+
+/// Black and white columns under a box that fades its blur out downward, with a red square in it.
+@main @MainActor
+struct ProgressiveBlurProbe {
+  static let (width, height, box) = (120, 100, 80)
+
+  static func main() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: width, height: height))
+    let scroll = SceneScroll(frame: host.bounds)
+    host.addSubview(scroll)
+    for x in stride(from: 0, to: width * 2, by: 8) {
+      let column = UIView(frame: CGRect(x: x, y: 0, width: 8, height: height))
+      column.backgroundColor = x % 16 == 0 ? .black : .white
+      scroll.addSubview(column)
+    }
+
+    let header = SceneBox(frame: CGRect(x: 0, y: 0, width: width, height: box))
+    header.tag = 2
+    host.addSubview(header)
+    host.views[2] = header
+    var node = ExactSceneNode()
+    node.node = 2
+    host.snapshot!.nodes[2] = node
+    var material = ExactSceneMaterial()
+    material.node = 2
+    material.material = 37
+    material.blur_radius = 8
+    host.snapshot!.materials[2] = material
+    host.syncMaterialFace(2)
+    let label = UIView(frame: CGRect(x: 48, y: 4, width: 24, height: 24))
+    label.backgroundColor = .red
+    host.materialMountTarget(for: header).addSubview(label)
+
+    func draw() -> (Int, Int) -> SIMD3<Int> {
+      let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      context.translateBy(x: 0, y: CGFloat(height))
+      context.scaleBy(x: 1, y: -1)
+      host.layoutIfNeeded()
+      host.layer.render(in: context)
+      return { x, y in
+        let at = context.data!.assumingMemoryBound(to: UInt8.self) + (y * width + x) * 4
+        return SIMD3(Int(at[0]), Int(at[1]), Int(at[2]))
+      }
+    }
+    func contrast(_ pixel: (Int, Int) -> SIMD3<Int>, _ y: Int) -> Int {
+      let row = (16..<40).map { pixel($0, y).y }
+      return row.max()! - row.min()!
+    }
+    func check(_ condition: Bool, _ message: String) {
+      if !condition { fatalError(message) }
+    }
+
+    var pixel = draw()
+    let rows = stride(from: 2, to: box, by: 6).map { contrast(pixel, $0) }
+    check(rows[0] < 24, "the top is not blurred: \(rows)")
+    check(zip(rows, rows.dropFirst()).allSatisfy { $0 <= $1 + 2 }, "the fade has a step: \(rows)")
+    check(contrast(pixel, box - 1) > 240, "the bottom row is not clear")
+    check(contrast(pixel, box) == 255, "the blur drew past its box")
+    check((100...155).contains(pixel(24, 2).y), "the blur is tinted: \(pixel(24, 2))")
+
+    check(pixel(48, 16) == SIMD3(255, 0, 0), "the foreground lost its left edge")
+    check(pixel(71, 16) == SIMD3(255, 0, 0), "the foreground lost its right edge")
+    for x in [47, 72] {
+      let beside = pixel(x, 16)
+      check(beside.x == beside.y, "the foreground leaked into its backdrop: \(beside)")
+    }
+
+    // The columns move by one: near the bottom, black and white trade places in the same frame.
+    let before = pixel(4, box - 6).y
+    scroll.contentOffset.x = 8
+    ProgressiveBlur.scrolled(host)
+    pixel = draw()
+    check(abs(before - pixel(4, box - 6).y) > 150, "the blur kept the frame before the scroll")
+
+    // Glass on a card under the box must not take the card out of the picture.
+    guard #available(iOS 26, *) else { return print("PROGRESSIVE_BLUR_PASSED") }
+    let card = UIView(frame: CGRect(x: 8, y: 0, width: width, height: height))
+    card.backgroundColor = .blue
+    let glass = UIGlassEffect(style: .regular)
+    glass.tintColor = .green
+    let badge = UIVisualEffectView(effect: glass)
+    badge.frame = CGRect(x: 72, y: 24, width: 40, height: 40)
+    card.addSubview(badge)
+    scroll.addSubview(card)
+    header.subviews[0].setNeedsLayout()
+    pixel = draw()
+    let blue = pixel(20, 30)
+    check(blue.z > 200 && blue.x < 60, "glass hid the content around it: \(blue)")
+    let green = pixel(92, 44)
+    check(green.y > 150 && green.z < 120, "the blur lost the glass under it: \(green)")
+    card.removeFromSuperview()
+
+    host.snapshot!.materials[2]?.blur_radius = 0
+    host.syncMaterialFace(2)
+    pixel = draw()
+    check(contrast(pixel, 2) == 255, "a zero radius is not clear")
+    print("PROGRESSIVE_BLUR_PASSED")
+  }
+}

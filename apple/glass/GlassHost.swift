@@ -1,5 +1,3 @@
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import ObjectiveC
 import UIKit
 
@@ -10,7 +8,9 @@ private func isGlassMaterial(_ material: UInt32) -> Bool {
 
 // `progressive-blur` is the last material in kernel MATERIALS: a backdrop blur at the top of the view
 // that fades to clear at its bottom, sized by the view's own bounds.
+// `ProgressiveBlur.swift` draws it, and only a plan that names it links that file.
 private let progressiveMaterial: UInt32 = 37
+private func progressiveBlurHook(_: some UIView, _: some UIView, _: Float?) {}
 
 @MainActor
 func barHasGlass(_ host: SessionView, _ id: UInt32) -> Bool {
@@ -111,9 +111,6 @@ private final class GlassEffectView: UIVisualEffectView {
   var isGroup = false
   var applied: ExactSceneMaterial?
   var press: GlassPress?
-  private var progressive = false
-  private var progressiveRadius: CGFloat = 16
-  private var variableBlurFilter: NSObject?
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
@@ -122,86 +119,10 @@ private final class GlassEffectView: UIVisualEffectView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    if progressive { applyProgressiveBlur() }
-  }
-
-  override func didMoveToWindow() {
-    super.didMoveToWindow()
-    if progressive { applyProgressiveBlur() }
-  }
-
-  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-    // Calling super here can crash UIVisualEffectView; reapply the custom filter instead.
-    if progressive {
-      applyProgressiveBlur()
-    } else {
-      super.traitCollectionDidChange(previousTraitCollection)
-    }
-  }
-
-  func startProgressiveBlur(radius: CGFloat) {
-    progressive = true
-    progressiveRadius = radius > 0 ? radius : 16
-    applyProgressiveBlur()
-  }
-
-  func stopProgressiveBlur() {
-    guard progressive else { return }
-    progressive = false
-    for subview in subviews where subview !== contentView && subview.alpha == 0 {
-      subview.alpha = 1
-    }
-  }
-
-  private var backdropView: UIView? {
-    subviews.first { String(describing: type(of: $0)).contains("Backdrop") } ?? subviews.first
-  }
-
-  private func applyProgressiveBlur() {
-    guard progressive, let backdrop = backdropView else { return }
-    let filter = variableBlurFilter ?? makeVariableBlurFilter()
-    variableBlurFilter = filter
-    if let filter {
-      filter.setValue(progressiveRadius, forKey: "inputRadius")
-      let applied = backdrop.layer.filters as? [AnyObject]
-      if applied?.count != 1 || applied?.first !== filter {
-        backdrop.layer.filters = [filter]
-      }
-      if let window {
-        backdrop.layer.setValue(window.traitCollection.displayScale, forKey: "scale")
-      }
-    }
-    for subview in subviews
-    where subview !== backdrop && subview !== contentView && subview.alpha != 0 {
-      subview.alpha = 0
-    }
-  }
-
-  private func makeVariableBlurFilter() -> NSObject? {
-    let filterClass = NSClassFromString(String("retliFAC".reversed())) as? NSObject.Type
-    let filter =
-      filterClass?
-      .perform(NSSelectorFromString(String(":epyThtiWretlif".reversed())), with: "variableBlur")
-      .takeUnretainedValue() as? NSObject
-    guard let filter, let mask = makeGradientMask() else { return nil }
-    filter.setValue(progressiveRadius, forKey: "inputRadius")
-    filter.setValue(mask, forKey: "inputMaskImage")
-    filter.setValue(true, forKey: "inputNormalizeEdges")
-    return filter
-  }
-
-  private func makeGradientMask() -> CGImage? {
-    let size = 100
-    let gradient = CIFilter.linearGradient()
-    gradient.color0 = CIColor.black
-    gradient.color1 = CIColor.clear
-    gradient.point0 = CGPoint(x: 0, y: size)
-    gradient.point1 = CGPoint(x: 0, y: 0)
-    guard let output = gradient.outputImage else { return nil }
-    return CIContext().createCGImage(
-      output, from: CGRect(x: 0, y: 0, width: size, height: size))
+    layoutProgressiveBlurHook(self)
   }
 }
+private func layoutProgressiveBlurHook(_: some UIView) {}
 
 // A text view scrolls and can move its subviews by the text inset during rotation.
 // Only the backdrop follows the visible bounds.
@@ -269,6 +190,8 @@ private final class GlassHost {
     {
       effect.applied = row
       applyEffect(to: effect, row)
+      progressiveBlurHook(
+        session, effect, row.material == progressiveMaterial ? row.blur_radius : nil)
       if #available(iOS 26, *), !isGroup, isGlassMaterial(row.material), row.interactive == 2 {
         if effect.press == nil {
           let press = GlassPress(target: nil, action: nil)
@@ -322,7 +245,6 @@ private final class GlassHost {
   private func applyEffect(to ev: GlassEffectView, _ row: ExactSceneMaterial) {
     ev.contentView.backgroundColor = nil
     if row.group != 0 {
-      ev.stopProgressiveBlur()
       if #available(iOS 26.0, *) {
         let container = UIGlassContainerEffect()
         container.spacing = CGFloat(row.group_spacing)
@@ -331,7 +253,6 @@ private final class GlassHost {
         ev.effect = nil
       }
     } else if isGlassMaterial(row.material) {
-      ev.stopProgressiveBlur()
       let material = row.material
       let tint = glassTint(row)
       if #available(iOS 26.0, *) {
@@ -353,10 +274,8 @@ private final class GlassHost {
           }
       }
     } else if row.material == progressiveMaterial {
-      ev.effect = UIBlurEffect(style: .regular)
-      ev.startProgressiveBlur(radius: CGFloat(row.blur_radius > 0 ? row.blur_radius : 16))
+      ev.effect = nil
     } else {
-      ev.stopProgressiveBlur()
       ev.effect = UIBlurEffect(style: blurStyle(for: row.material))
     }
   }

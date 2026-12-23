@@ -6446,7 +6446,7 @@
     ],
     [
       "progressive-blur",
-      "variableBlur",
+      "regular",
       "~popover",
       "16",
       "100",

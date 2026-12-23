@@ -236,6 +236,11 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
+    hooks.progressive_blur = host(
+        exact_core_link::plan_uses_progressive_blur(plan),
+        "progressive-blur",
+    )?;
+    sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     (hooks.box_shadow, hooks.transform, hooks.scroll_edge) =
         swift_hooks::window_hooks::attach_effect_hosts(
             plan,
@@ -1065,6 +1070,7 @@ fn link_and_finalize(
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
+        hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
         hooks.box_shadow, "box-shadow", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
@@ -1184,6 +1190,10 @@ pub(super) fn entitle_simulator(
     }
     Ok(SimulatorEntitlements { dir: None })
 }
+
+#[cfg(test)]
+#[path = "progressive_blur_tests.rs"]
+mod progressive_blur_tests;
 
 #[cfg(test)]
 #[path = "swift_link_tests.rs"]
