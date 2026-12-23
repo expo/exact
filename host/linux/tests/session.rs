@@ -155,7 +155,7 @@ const DIALOG: &str = r##"component App
     said = "yes"
     close("sure")
   view
-    column width="100%" height="100%" padding=8 gap=4
+    column width="100%" height="100%" background-color="#808080" padding=8 gap=4
       text said testId="said"
       button press=ask appearance="none" border="1px solid #000000" padding="0 6px" testId="ask"
         text "Ask"
@@ -169,33 +169,25 @@ const DIALOG: &str = r##"component App
 #[test]
 fn an_open_dialog_takes_the_keys_and_back_and_escape_dismiss_it() {
     let mut host = boot(DIALOG);
-    let page: Vec<u32> = host
-        .presented()
-        .unwrap()
-        .controls
-        .iter()
-        .map(|c| c.node)
-        .collect();
-    assert_eq!(
-        page,
-        [host.find("ask").unwrap()],
-        "a closed dialog shows nothing"
-    );
+    let only_control = |host: &Host, name: &str| {
+        let [control] = host.presented().unwrap().controls.as_slice() else {
+            panic!("expected only {name}");
+        };
+        assert_eq!(control.node, host.find(name).unwrap());
+        control.rect
+    };
+    only_control(&host, "ask");
     key(&mut host, Key::Arrow(Direction::Down));
     key(&mut host, Key::Ok);
-    let open: Vec<u32> = host
-        .presented()
-        .unwrap()
-        .controls
-        .iter()
-        .map(|c| c.node)
-        .collect();
+    let yes = only_control(&host, "yes");
+    // The same grey page under the open dialog as the window changes scheme.
     assert_eq!(
-        open,
-        [host.find("yes").unwrap()],
-        "the page behind takes no key"
+        host.presented().unwrap().frame.pixel(0, 0),
+        Some(0xffdf_dfdf)
     );
-    let yes = host.presented().unwrap().controls[0].rect;
+    host.set_dark(true);
+    assert_eq!(host.frame().unwrap().pixel(0, 0), Some(0xff2e_2e2e));
+    assert_eq!(only_control(&host, "yes"), yes);
     assert_eq!(
         yes.x,
         256 - (yes.x + yes.w),
@@ -206,16 +198,16 @@ fn an_open_dialog_takes_the_keys_and_back_and_escape_dismiss_it() {
         After::Stay,
         "Back dismisses the dialog"
     );
-    assert_eq!(host.presented().unwrap().controls.len(), 1);
+    only_control(&host, "ask");
+    assert_eq!(
+        host.presented().unwrap().frame.pixel(0, 0),
+        Some(0xff80_8080)
+    );
     assert_eq!(text(&host, "said"), "");
     host.set_focus(host.find("ask"));
     key(&mut host, Key::Ok);
     assert_eq!(key(&mut host, Key::Named("Escape")), After::Stay);
-    assert_eq!(
-        host.presented().unwrap().controls.len(),
-        1,
-        "Escape dismisses it too"
-    );
+    only_control(&host, "ask");
     assert_eq!(
         key(&mut host, Key::Named("Escape")),
         After::Stay,
@@ -227,11 +219,7 @@ fn an_open_dialog_takes_the_keys_and_back_and_escape_dismiss_it() {
     assert_eq!(host.focus(), host.find("yes"));
     key(&mut host, Key::Ok);
     assert_eq!(text(&host, "said"), "yes");
-    assert_eq!(
-        host.presented().unwrap().controls.len(),
-        1,
-        "the action closed it"
-    );
+    only_control(&host, "ask");
 }
 
 /// Back with no step left in the app asks the system what to do: where the system takes

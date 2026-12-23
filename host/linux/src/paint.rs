@@ -24,7 +24,7 @@ pub const GROUND: u32 = 0xffff_ffff;
 pub const INK: u32 = 0x0000_00ff;
 pub const DISABLED_GROUND: u32 = 0xcccc_ccff;
 pub const DISABLED_INK: u32 = 0x9999_99ff;
-/// The wash an open dialog puts over what is behind it.
+/// The light dialog wash. Every scheme uses its opacity.
 pub const SCRIM: u32 = 0xffff_ffbf;
 /// The corner a control's own frame is drawn with, and the gap inside a field's frame.
 const CONTROL_RADII: Radii = [(3, 3); 4];
@@ -512,7 +512,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             out.controls.clear();
             out.scrollers.clear();
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
-            out.frame.fill(surface, SQUARE, Clip::to(surface), SCRIM);
+            let wash = faded(palette.canvas(), SCRIM & 0xff);
+            out.frame.fill(surface, SQUARE, Clip::to(surface), wash);
             let centre = |side: u32, length: f32| ((side as f32 - length) / 2.0).max(0.0).round();
             (
                 centre(view.size.0, record.width),
