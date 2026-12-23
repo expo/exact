@@ -45,7 +45,11 @@ struct Scratch(std::path::PathBuf);
 
 impl Scratch {
     fn create() -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("exact-forms-{}", std::process::id()));
+        Self::named("exact-forms")
+    }
+
+    fn named(name: &str) -> Result<Self> {
+        let path = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         std::fs::create_dir(&path).map_err(|error| format!("create test directory: {error}"))?;
         Ok(Self(path))
     }
@@ -268,6 +272,33 @@ fn report<const N: usize>(checks: [(&str, Result<()>); N]) -> Result<()> {
     } else {
         Err(failures.join("\n").into())
     }
+}
+
+#[test]
+fn app_and_dialog_seeds_match_and_compile() -> Result<()> {
+    let scratch = Scratch::named("exact-forms-seeds")?;
+    let [counted, seeded, without_submit] =
+        ["counted", "seeded", "without-submit"].map(|name| scratch.0.join(name));
+    products::counted_source(&root().join("apps/navigation-forms"), &counted)?;
+    products::seeded_source(&counted, &seeded)?;
+    products::without_submit_source(&counted, &without_submit)?;
+    let guarded = products::guarded_source(&scratch.0, 8)?;
+    let mut sources = vec![guarded];
+    sources.extend([counted, seeded, without_submit].map(|app| app.join("app.contract")));
+    for (companion, clock) in [(false, false), (true, false), (true, true)] {
+        for retained in [8, 64] {
+            let source = scratch
+                .0
+                .join(format!("dialogs-{companion}-{clock}-{retained}.contract"));
+            let dialogs = commands::dialog_source(companion, clock, retained)?;
+            std::fs::write(&source, dialogs).map_err(|error| error.to_string())?;
+            sources.push(source);
+        }
+    }
+    for source in &sources {
+        contract::compile_path(source).map_err(|error| format!("{}: {error}", source.display()))?;
+    }
+    Ok(())
 }
 
 #[test]

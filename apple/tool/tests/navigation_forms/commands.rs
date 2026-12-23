@@ -396,31 +396,47 @@ fn guarded_pop_retirement_checks_use_removed_attachments() -> Result<()> {
     }
 }
 
-fn check_dialog_commands(companion: bool, clock: bool) -> Result<()> {
-    let scratch = super::Scratch::create()?;
-    build::prebuild(true)?;
-    let mut profiles = Vec::new();
-    let mut witnesses = Vec::new();
-    let mut fixture = include_str!("dialog_commands.contract").to_owned();
+pub fn dialog_source(companion: bool, clock: bool, retained: usize) -> Result<String> {
+    use super::products::replace_once;
+    let mut source = replace_once(
+        include_str!("dialog_commands.contract"),
+        "range(8)",
+        &format!("range({retained})"),
+    )?;
     if companion {
-        fixture = super::products::replace_once(
-            &fixture,
+        source = replace_once(
+            &source,
             "      text `Quiet ${quiet}`",
             "      image \"symbol:sf/star.fill\" width=8 height=8\n      text `Quiet ${quiet}`",
         )?;
     }
     if clock {
-        fixture = super::products::replace_once(
-            &fixture,
-            "  view\n",
-            "  task later when quiet == 999\n    after(1000, idleClose)\n  view\n",
+        source = replace_once(
+            &source,
+            "  view:\n",
+            "  task later when quiet == 999:\n    after(1000, idleClose)\n  view:\n",
         )?;
-        fixture = super::products::replace_once(
-            &fixture,
+        source = replace_once(
+            &source,
             "      column height=20 overflow=\"hidden\"",
             "      scroll height=20 width=\"100%\" overflow=\"hidden\"",
         )?;
     }
+    if retained == 64 {
+        source = replace_once(
+            &source,
+            "closedby=\"any\" role=\"alertdialog\" aria-label=\"Discard changes?\":\n",
+            "closedby=\"closerequest\" role=\"alertdialog\" aria-label=\"Discard changes?\":\n        text \"Your draft will be cleared.\"\n",
+        )?;
+    }
+    Ok(source)
+}
+
+fn check_dialog_commands(companion: bool, clock: bool) -> Result<()> {
+    let scratch = super::Scratch::create()?;
+    build::prebuild(true)?;
+    let mut profiles = Vec::new();
+    let mut witnesses = Vec::new();
     let device = exact_session_ios::IsolatedSimulator::create(
         &scratch.0,
         "dialog-commands",
@@ -439,18 +455,8 @@ fn check_dialog_commands(companion: bool, clock: bool) -> Result<()> {
     };
     for retained in [8, 64] {
         let source = scratch.0.join(format!("retained-{retained}.contract"));
-        let variant =
-            super::products::replace_once(&fixture, "range(8)", &format!("range({retained})"))?;
-        let variant = if retained == 64 {
-            super::products::replace_once(
-                &variant,
-                "closedby=\"any\" role=\"alertdialog\" aria-label=\"Discard changes?\"",
-                "closedby=\"closerequest\" role=\"alertdialog\" aria-label=\"Discard changes?\"\n        text \"Your draft will be cleared.\"",
-            )?
-        } else {
-            variant
-        };
-        fs::write(&source, variant).map_err(|error| error.to_string())?;
+        fs::write(&source, dialog_source(companion, clock, retained)?)
+            .map_err(|error| error.to_string())?;
         for development in [false, true] {
             let product = build::build_app_from(
                 Options {
