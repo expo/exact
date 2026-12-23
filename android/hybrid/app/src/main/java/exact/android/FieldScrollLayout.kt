@@ -72,7 +72,7 @@ internal class FieldPlacement {
 internal class FieldFocus(private val id: Int, private val generation: Int) {
     private var revision = -1L
     private var marginTop = 0f
-    private var marginBottom = 0f
+    private var targetHeight = 0f
     private val heights = HashMap<Int, Pair<Int, Float>>(2)
 
     inline fun reveal(scene: SceneState, root: Int, scroll: (SceneNode, Float) -> Unit): Boolean {
@@ -83,11 +83,11 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
             !isCanvasTargetLive(scene, id, generation, root)
         ) return false
         val above = (field.fieldHints?.scrollMarginTop ?: 0f).coerceAtLeast(0f)
-        val below = (field.fieldHints?.scrollMarginBottom ?: 0f).coerceAtLeast(0f)
-        if (above != marginTop || below != marginBottom) {
+        val height = field.height + (field.fieldHints?.scrollMarginBottom ?: 0f).coerceAtLeast(0f)
+        if (above != marginTop || height != targetHeight) {
             heights.clear()
             marginTop = above
-            marginBottom = below
+            targetHeight = height
         }
         var node = field
         var top = 0f
@@ -101,7 +101,7 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
                 heights[node.id] = node.generation to node.height
                 if (node.canScrollY && node.height > 0f && !node.inert) {
                     // Fit the editor first, then the message below it, then the top margin.
-                    val space = (node.height - field.height - below).coerceAtLeast(0f)
+                    val space = (node.height - height).coerceAtLeast(0f)
                     val y = node.scrollY.coerceIn(top - space, top - minOf(above, space))
                         .coerceIn(0f, node.maxScrollY)
                     if (y != node.scrollY) {
