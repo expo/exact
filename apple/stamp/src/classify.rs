@@ -327,7 +327,12 @@ pub(crate) fn classify_and_compile(
     let stampable = development && reasons.is_empty();
     let build_mode =
         plan_ios_build_mode(req.host_target, !development, stampable, req.host_env).ok();
-    let needs_link = writer == Ok(true) || domains;
+    let custom_scheme = development
+        && manifest.json.get("protocol_handlers").is_some()
+        && !local::protocol_routes(req.app_dir)
+            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
+            .is_empty();
+    let needs_link = writer == Ok(true) || domains || custom_scheme;
     Ok(ClassifiedCompiled {
         classification: PlanClassification {
             flavor,
