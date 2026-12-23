@@ -44,13 +44,16 @@ anonymous account.**
 - `openSession(createAfterSignOut=false)` restores a random login identifier.
   A missing file starts the first login. A signed-out record returns an empty
   string until the user chooses to start again. An unreadable record fails.
+  **Reopen** retries the read. If a new signup fails after sign-out,
+  **Start a new guest session** retries that signup.
 - `pushNotes` checks the login under a lock shared across launches. A token
   with at most 60 seconds left triggers one [refresh](https://supabase.com/docs/guides/auth/sessions).
   The module checks the user and saves both tokens before sending. If the
   reply is lost, check the table before retrying. Inserts can duplicate rows.
-- `signOut` saves the signed-out record first. It returns false if Supabase
-  could not confirm revocation of this session. Old calls cannot write or
-  sign out a later login.
+- `signOut` saves the signed-out record first. It refreshes once if the token
+  has at most 60 seconds left, then asks Supabase to [revoke this session](https://supabase.com/docs/guides/auth/signout).
+  If either request fails, the app shows **Signed out locally**. The server
+  session may still be active. Old calls cannot write or sign out a later login.
 
 Android keeps the encryption key in the [Keystore](https://developer.android.com/privacy-and-security/keystore)
 and the encrypted record in [noBackupFilesDir](https://developer.android.com/identity/data/autobackup).

@@ -4,7 +4,6 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
-import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -15,13 +14,13 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal class Tokens(val user: String, val access: String, val refresh: String, val expires: Long) {
     init {
-        require(user.isNotBlank() && refresh.isNotBlank())
+        require(user.isNotBlank() && refresh.isNotBlank() && expires > 0)
         require(access.matches(Regex("[A-Za-z0-9._~-]+")))
     }
 }
 
 internal interface Service {
-    fun authenticate(refresh: String?): Tokens
+    fun authenticate(refresh: String?, started: Long): Tokens
     fun insert(access: String, bodies: List<String>)
     fun revoke(access: String)
 }
@@ -41,7 +40,7 @@ internal class BatchSession(
             read()?.let { return it.id }
             if (!createAfterSignOut) return ""
         }
-        val login = Login(UUID.randomUUID().toString(), api.authenticate(null))
+        val login = Login(UUID.randomUUID().toString(), api.authenticate(null, now()))
         save(login)
         return login.id
     }
@@ -52,15 +51,19 @@ internal class BatchSession(
         return login.tokens
     }
 
+    private fun refreshIfNeeded(previous: Tokens): Tokens {
+        val started = now()
+        if (previous.expires > Math.addExact(started, 60)) return previous
+        val fresh = api.authenticate(previous.refresh, started)
+        check(fresh.user == previous.user && fresh.expires > Math.addExact(now(), 60))
+        return fresh
+    }
+
     fun push(id: String, bodies: List<String>) {
         require(bodies.size in 1..100 && bodies.all { it.length in 1..2048 })
         val previous = current(id)
-        val tokens = if (previous.expires > now() + 60) previous else {
-            val fresh = api.authenticate(previous.refresh)
-            check(fresh.user == previous.user && fresh.expires > now() + 60)
-            save(Login(id, fresh))
-            fresh
-        }
+        val tokens = refreshIfNeeded(previous)
+        if (tokens !== previous) save(Login(id, tokens))
         api.insert(tokens.access, bodies)
     }
 
@@ -69,9 +72,9 @@ internal class BatchSession(
         // Keep a signed-out record even if revocation fails or the app is killed.
         save(null)
         return try {
-            api.revoke(tokens.access)
+            api.revoke(refreshIfNeeded(tokens).access)
             true
-        } catch (_: IOException) {
+        } catch (_: Exception) {
             false
         }
     }

@@ -21,13 +21,14 @@ object SupabaseTest {
         val calls = mutableListOf<String>()
         val batch = listOf("first", "second")
         var now = 100L
-        var next = Tokens("guest", "access-1", "refresh-1", 160)
+        var next: Tokens? = Tokens("guest", "access-1", "refresh-1", 160)
         var refuseSave = false
         var loseReply = false
         val api = object : Service {
-            override fun authenticate(refresh: String?): Tokens {
+            override fun authenticate(refresh: String?, started: Long): Tokens {
+                check(started == now)
                 calls.add(refresh ?: "signup")
-                return next
+                return next ?: throw IOException()
             }
 
             override fun insert(access: String, bodies: List<String>) {
@@ -85,8 +86,22 @@ object SupabaseTest {
         check(runCatching { launch().push(login, batch) }.isFailure)
         check(runCatching { launch().signOut(login) }.isFailure)
         check(calls == listOf("signup"))
+        now = 601
+        next = Tokens("guest", "access-4", "refresh-4", 900)
+        check(launch().signOut(replacement))
+        check(calls.takeLast(2) == listOf("refresh-3", "logout access-4"))
+
         loseReply = true
-        check(!launch().signOut(replacement))
+        val unconfirmed = launch().open(true)
+        check(!launch().signOut(unconfirmed))
+        check(calls.last() == "logout access-4")
+        check(launch().open(false).isEmpty())
+        loseReply = false
+        val offline = launch().open(true)
+        now = 901
+        next = null
+        check(!launch().signOut(offline))
+        check(calls.last() == "refresh-4")
         check(launch().open(false).isEmpty())
 
         file.writeBytes(file.readBytes().apply { this[0] = (this[0] + 1).toByte() })

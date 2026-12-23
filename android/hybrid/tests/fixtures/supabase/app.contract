@@ -1,7 +1,7 @@
 use openSession, signOut from "local/supabase"
 
 component App:
-  state login = ""
+  state login: string? = none
   state status = "Opening"
   mutation opened as shape string then ready
     on failed(e):
@@ -19,27 +19,26 @@ component App:
   action startAgain:
     send opened = openSession(createAfterSignOut=true)
   action ready:
-    let next = opened ?? ""
-    login = next
-    status = next == "" ? "Signed out" : "Ready"
+    login = opened
+    status = opened == some("") ? "Signed out" : "Ready"
   action push:
     status = "Sending"
-    send sent = sendBatch(login)
+    send sent = sendBatch(login ?? "")
   action saved:
     status = "Sent two notes"
   action leave:
-    send ended = signOut(login=login)
+    send ended = signOut(login=login ?? "")
   action cleared:
-    login = ""
+    login = some("")
     status = (ended ?? false) ? "Signed out" : "Signed out locally"
   view:
     column padding=24 gap=12:
       text status testId="status"
       if !pending(opened) && !pending(sent) && !pending(ended):
-        if failed(opened):
-          button "Reopen" press=restore
-        elif login != "":
+        if login == some(""):
+          button "Start a new guest session" press=startAgain testId="start"
+        elif login != none:
           button "Send two notes" press=push testId="send"
           button "Sign out" press=leave testId="leave"
-        elif opened != none:
-          button "Start a new guest session" press=startAgain testId="start"
+        elif failed(opened):
+          button "Reopen" press=restore testId="reopen"

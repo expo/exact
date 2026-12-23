@@ -13,8 +13,7 @@ internal class Supabase(project: String, private val key: String) : Service {
         require(project.matches(Regex("[a-z0-9]+")) && key.startsWith("sb_publishable_"))
     }
 
-    override fun authenticate(refresh: String?): Tokens {
-        val started = System.currentTimeMillis() / 1000
+    override fun authenticate(refresh: String?, started: Long): Tokens {
         val response = if (refresh == null) {
             post("/auth/v1/signup", """{"data":{}}""")
         } else {
@@ -23,10 +22,12 @@ internal class Supabase(project: String, private val key: String) : Service {
         val reply = JSONObject(response)
         val user = reply.getJSONObject("user")
         check(user.get("is_anonymous") == true)
-        val expires = if (reply.has("expires_at")) {
-            reply.getLong("expires_at")
+        val expires = if (reply.isNull("expires_at")) {
+            val lifetime = reply.getLong("expires_in")
+            require(lifetime > 0)
+            Math.addExact(started, lifetime)
         } else {
-            Math.addExact(started, reply.getLong("expires_in"))
+            reply.getLong("expires_at")
         }
         return Tokens(
             user.get("id") as String,
@@ -63,7 +64,6 @@ internal class Supabase(project: String, private val key: String) : Service {
             connection.outputStream.use { it.write(bytes) }
             val status = connection.responseCode
             if (status !in 200..299) throw IOException("Supabase returned HTTP $status")
-            if (access != null) return ""
             return connection.inputStream.use { input ->
                 val bytes = ByteArray(64 * 1024)
                 var size = 0
@@ -72,6 +72,7 @@ internal class Supabase(project: String, private val key: String) : Service {
                     if (count < 0) break
                     size += count
                 }
+                if (access != null) return ""
                 check(size < bytes.size)
                 bytes.decodeToString(0, size, throwOnInvalidSequence = true)
             }
