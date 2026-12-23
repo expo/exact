@@ -1,29 +1,21 @@
 let routeSplitPane, routeSplitShown=false, routeSplitProject/*split-inert{*/, routeSplitAuthored=false/*}else{*//*}split-inert*/;
 /*split-decl{*/const routeSplitNodes=new Map(),routeSplitPanes=[];let routeSplitHostEl=null,routeSplitMeasuredW=null,routeSplitRo=null;
-function routeSplitHost(){
-  for(const [n]of routeSplitNodes)if(n.isConnected&&n.parentElement/*split-tabs{*/&&!n.matches('[role=tabpanel][inert] *')/*}else{*//*}split-tabs*/)return n.parentElement;
-  return r;
-}
 function routeSplitObserve(host){
   if(!host||host===routeSplitHostEl)return;
   if(routeSplitRo)routeSplitRo.disconnect();
   routeSplitHostEl=host;
   routeSplitMeasuredW=null;
   if(typeof ResizeObserver==='function'){
-    routeSplitRo/*split-tabs{*/??/*}else{*//*}split-tabs*/=new ResizeObserver(entries=>{
+    routeSplitRo=new ResizeObserver(entries=>{
       const e=entries[entries.length-1];
-      const w=e?.contentBoxSize?.[0]?.inlineSize??/*split-tabs{*/routeSplitHostEl/*}else{*/host/*}split-tabs*/.clientWidth;
+      const w=e?.contentBoxSize?.[0]?.inlineSize??host.clientWidth;
       if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;routeSplitDeclCommit();}
     });
     routeSplitRo.observe(host);
   }
 }
 function routeSplitWidth(){
-  const host=routeSplitHost();
-  routeSplitObserve(host);
-  if(routeSplitMeasuredW!==null)return routeSplitMeasuredW;
-  const cw=host?.clientWidth||0;
-  return cw>0?cw:0;
+  return routeSplitMeasuredW??(routeSplitHostEl?.clientWidth||0);
 }
 function routeSplitCleanup(){if(routeSplitRo){routeSplitRo.disconnect();routeSplitRo=null;}routeSplitHostEl=null;routeSplitMeasuredW=null;}
 /*split-resize{*/const routeSplitUserW=new Map();let routeSplitRail=null;
@@ -45,16 +37,15 @@ function routeSplitClamp(pref,spec,w,otherSum){
 }
 function routeSplitSyncRail(host,activeCols,w,fold,modal){
   if(fold||modal||!activeCols.some(c=>c.spec[3]>c.spec[2])){
-    if(routeSplitRail&&routeSplitRail.parentElement)routeSplitRail.style.display='none';
+    routeSplitRail?.remove();
     return;
   }
-  if(!routeSplitRail||routeSplitRail.parentElement!==host){
-    /*split-tabs{*/routeSplitRail?.remove();/*}else{*//*}split-tabs*/
+  if(routeSplitRail?.parentElement!==host){
+    routeSplitRail?.remove();
     routeSplitRail=document.createElement('div');
     routeSplitRail.dataset.routeSplitRail='';
     host.appendChild(routeSplitRail);
   }
-  routeSplitRail.style.display='';
   const keep=new Set();
   for(const col of activeCols){
     if(!(col.spec[3]>col.spec[2]))continue;
@@ -226,9 +217,18 @@ routeSplitMedia.addEventListener('change',({matches})=>{
 });
 /*split-decl{*/function routeSplitDeclCommit(){
   routeSplitPanes.length=0;
-  for(const [n]of routeSplitNodes)if(!n.isConnected)routeSplitNodes.delete(n);
-  const host=routeSplitHost();
-  const stack=nav.stack,w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
+  const stack=nav.stack,byVisit=new Map();
+  let host;
+  for(const node of routeSplitNodes.keys()){
+    if(!node.isConnected){routeSplitNodes.delete(node);continue;}
+    host??=node.parentElement;
+    const m=/,"(\d+):0"\]\]$/.exec(node.dataset.k||'');
+    if(m)byVisit.set(Number(m[1]),node);
+  }
+  const [root]=stack.find(([id])=>byVisit.has(id))??[];
+  host=byVisit.get(root)?.parentElement??host??r;
+  routeSplitObserve(host);
+  const w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
   const modal=typeof routeSplitModal==='function'&&routeSplitModal();
   const cols=new Array(stack.length).fill(0);
   if(!modal){
@@ -247,12 +247,7 @@ routeSplitMedia.addEventListener('change',({matches})=>{
     }
   }
   const maxCol=cols.length?Math.max(...cols):0;
-  const byVisit=new Map();
-  for(const [node]of routeSplitNodes){
-    const m=/,"(\d+):0"\]\]$/.exec(node.dataset.k||'');
-    if(m)byVisit.set(Number(m[1]),node);
-  }
-  const hasEmpty=!!(host&&host.querySelector(':scope>[data-route-split-empty]'));
+  const hasEmpty=!!host.querySelector(':scope>[data-route-split-empty]');
   const activeSpecIndices=[];
   for(let i=0;i<stack.length;i++){
     const isTop=i===stack.length-1,c=cols[i],spec=routeSplits[stack[i][1]];
@@ -310,8 +305,8 @@ routeSplitMedia.addEventListener('change',({matches})=>{
       else routeSplitInert(node,true);
     }
   }
-  if(host&&host.style)host.style.setProperty('--exact-detail-offset',offset+'px');
+  host.style?.setProperty?.('--exact-detail-offset',offset+'px');
   routeSplitShown=routeSplitPanes.length>0;
-  /*split-resize{*/if(host)routeSplitSyncRail(host,activeCols,w,fold,modal);/*}else{*//*}split-resize*/
+  /*split-resize{*/routeSplitSyncRail(host,activeCols,w,fold,modal);/*}else{*//*}split-resize*/
 }
 /*split-fold{*/routeFoldMedia.addEventListener('change',routeSplitDeclCommit);/*}else{*//*}split-fold*//*}else{*//*}split-decl*/

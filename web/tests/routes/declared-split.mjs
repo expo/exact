@@ -179,25 +179,44 @@ export function declaredSplitTests({ test, afterAll }) {
     });
   }
 
-  regressionTest('empty-tabs', 900, `keeps the separator in the active tab through a new root and a detail`, async (page, url) => {
-    await page.addInitScript(() => {
-      window.observers = 0;
-      window.ResizeObserver = class extends ResizeObserver { constructor(run) { super(run); observers++; } };
+  for (const variant of ['empty-tabs', 'authored-tabs']) {
+    regressionTest(variant, 900, `resizes the active tab's split (${variant})`, async (page, url, errors) => {
+      await page.goto(url.href);
+      const width = name => page.locator(`#panel-${name}>[data-route-top=false]`)
+        .evaluate(node => node.getBoundingClientRect().width);
+      for (const name of ['one', 'two', 'one']) {
+        await press(page, name === 'one' ? 'One' : 'Two');
+        await press(page, 'Open');
+        assert.deepEqual(await activePanels(page), ['panel-' + name, 'panel-' + name]);
+        const before = await width(name);
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await width(name), before + 16, 'the keyboard resizes the active list');
+        const { x, y, height } = await page.getByRole('separator').boundingBox();
+        await page.mouse.move(x + 1, y + height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x + 31, y + height / 2);
+        await page.mouse.up();
+        assert.equal(await width(name), before + 46, 'a drag resizes the active list');
+        // Only the active panel narrows, so its own width has to close the split.
+        const panel = page.locator('#panel-' + name);
+        await panel.evaluate(node => { node.style.right = '200px'; });
+        await frames(page);
+        assert.equal(await page.getByRole('separator').count(), 0, 'a narrow panel has no separator');
+        await panel.evaluate(node => { node.style.right = '0px'; });
+        await frames(page);
+        assert.equal(await page.getByRole('separator').count(), 1);
+        await press(page, 'Back');
+      }
+      assert.deepEqual(errors, []);
     });
+  }
+
+  regressionTest('empty-tabs', 900, `keeps the separator in the active tab through a new root`, async (page, url) => {
     await page.goto(url.href);
     await page.locator('#panel-one').getByTestId('press').click();
     await press(page, 'Renew');
     assert.equal(await page.locator('#panel-one').getByTestId('press').textContent(), '0', 'the root is a new visit');
     assert.deepEqual(await activePanels(page), ['panel-one', 'panel-one']);
-    await press(page, 'Two');
-    await press(page, 'Open');
-    assert.equal(new URL(page.url()).pathname, '/thing');
-    assert.deepEqual(await activePanels(page), ['panel-two', 'panel-two']);
-    const width = () => page.locator('#panel-two>[data-route-top=false]').evaluate(node => node.getBoundingClientRect().width);
-    const before = await width();
-    await page.keyboard.press('ArrowRight');
-    assert.ok(await width() > before, 'the separator resizes the active list');
-    assert.equal(await page.evaluate('observers'), 1, 'one observer follows the active panel');
   });
 
   regressionTest('list-wait', 900, `settles a pending restore when its list is covered`, async (page, url) => {
