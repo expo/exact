@@ -491,7 +491,7 @@ class SceneControlView: MacChoiceBox {
     let shape = CAShapeLayer()
     shape.frame = bounds
     if glass == nil, let border, !border.uniform {
-      shape.path = border.path(in: bounds)
+      shape.path = border.path(in: CGRect(origin: .zero, size: bounds.size))
     } else {
       let styled = glass ?? border?.maxRadius
       let radius = min(styled ?? 5, min(bounds.width, bounds.height) * 0.5)
