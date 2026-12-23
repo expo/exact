@@ -654,7 +654,7 @@ fn seeded_gesture_controller_must_match_the_packaged_plan() {
                 let mut tools = MockTools::plain(&expected.package, false);
                 tools.android_symbols.push_str(&format!(
                     "00002000 {kind} Java_exact_android_Native_gestureCreate\n\
-                     00002010 {style} Java_exact_android_Native_gestureSetStyle\n"
+                     00002010 {style} Java_exact_android_Native_gestureSetBoxStyle\n"
                 ));
                 for host_dev in [false, true] {
                     opts.host_dev = host_dev;

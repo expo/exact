@@ -85,6 +85,7 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         layoutMotion.read(node, buf, timed and 2 != 0)
         val opacity = if (timed and 4 != 0) buf.readTiming() else null
         val translate = if (timed and 8 != 0) buf.readTiming() else null
+        check(translate == null || buf.remaining() >= 8) { "Missing translation percentages" }
         val txPct = if (translate != null) buf.float else 0f
         val tyPct = if (translate != null) buf.float else 0f
         check(txPct.isFinite() && tyPct.isFinite())

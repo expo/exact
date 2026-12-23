@@ -801,6 +801,60 @@ final class CanvasHandoffTest {
         expectClaimedScroll(windowed, sent);
     }
 
+    // The video host subscribes even when no native view is linked.
+    static final class StylePlayback {
+        public static void main(String[] args) {
+            new CanvasHandoffTest(false).stylePlayback();
+        }
+    }
+
+    private void stylePlayback() {
+        var box = scene.getNodes().get(1);
+        var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
+        box.setWidth(200);
+        box.setHeight(80);
+        box.setOpacity(0);
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25));
+        scene.getMotionIds$main().add(1);
+        list.setKind(KIND_BOX);
+        list.setFlags(0);
+        list.setBgColor(0x40ff0000);
+        list.setBackdrop$main(new MaterialBackdrop(10, 0xffff0000));
+        var tail = ByteBuffer.allocate(41).putInt(0x45585446).put((byte) 2).putInt(0).putInt(1).putInt(1);
+        tail.putFloat(20).putFloat(10).putFloat(50).putFloat(25).putFloat(0).putFloat(15);
+        scene.getTransforms$main().applyTail(tail.flip(), scene);
+        var video = new ArrayList<Float>();
+        canvas.setVideoTransformListener$main(() -> {
+            video.add(scene.getTransforms$main().dx(box) + canvas.gestureTransform$main(1).getTx());
+            return Unit.INSTANCE;
+        });
+        Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0};
+        scene.setGesturesVersion(1);
+        canvas.syncGesturesFromScene$main();
+        expect(Native.received.equals(List.of("3:0:0.0", "0:0:20.0")), "missing timed targets");
+        Native.received.clear();
+        var draw = new android.graphics.Canvas();
+        canvas.draw(draw);
+        expect(!list.getInAlphaLayer$main(), "glass lost blur during the delay");
+
+        Native.style = new double[]{10, 5, 1, 0, 0.5, Double.NaN, 25, 12.5};
+        android.view.Choreographer.tick();
+        var sample = canvas.gestureTransform$main(1);
+        expect(sample.getTx() == -60 && sample.getTy() == -15, "translation applied twice");
+        expect(sample.getRotateDeg() == 15 && sample.getOpacityOverride() == 0.5f, "lost fade on rotation");
+        draw.ops.clear();
+        canvas.draw(draw);
+        expect(box.getRenderNode() == null && list.getInAlphaLayer$main(), "cached fade or missing glass fallback");
+        expect(draw.ops.stream().anyMatch(op -> op.op.equals("saveLayerAlpha") && op.alpha == 128), "missing fade");
+        expect(video.equals(List.of(60f)), "video missed the frame " + video);
+
+        android.animation.ValueAnimator.enabled = false;
+        Native.style = new double[]{20, 10, 1, 0, 0, Double.NaN, 50, 25};
+        android.view.Choreographer.tick();
+        expect(Native.received.equals(List.of("3:-1:0.0", "0:-1:20.0")), "disabled tracks still running");
+        expect(video.equals(List.of(60f, 120f)), "video missed the endpoint");
+    }
+
     // Run this subset against the canvas built without list placement.
     static final class PlainFling {
         public static void main(String[] args) {

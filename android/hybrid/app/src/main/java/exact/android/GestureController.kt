@@ -167,9 +167,7 @@ class GestureController(
             if (sampleReorderNow(nowS)) anyActive = true
             if (sampleVisuals(nowS)) anyActive = true
             hostView.invalidate()
-            if (EXACT_NATIVE_VIEWS_ENABLED) {
-                onTransformUpdated?.let { if (registrations.isNotEmpty() || styles.isNotEmpty() || reorderActive || hasReorderLists()) it() }
-            }
+            notifyTransformUpdated()
             if (anyActive) {
                 Choreographer.getInstance().postFrameCallback(this)
             } else {
@@ -403,9 +401,10 @@ class GestureController(
 
     private fun setStyle(
         key: Long, prop: Int, timing: CanvasTiming?, now: Double,
-        x: Float, y: Float = 0f, z: Float = 0f, w: Float = 0f,
+        x: Float, y: Float = 0f, z: Float = 0f, w: Float = 0f, box: SceneNode? = null,
     ) {
-        check(Native.gestureSetStyle(handle, key, prop, x.toDouble(), y.toDouble(), z.toDouble(), w.toDouble(), timing?.curve ?: -1,
+        check(Native.gestureSetBoxStyle(handle, key, prop, x.toDouble(), y.toDouble(), z.toDouble(), w.toDouble(),
+            box?.shownWidth?.toDouble() ?: 0.0, box?.shownHeight?.toDouble() ?: 0.0, timing?.curve ?: -1,
             timing?.duration?.toDouble() ?: 0.0, timing?.delay?.toDouble() ?: 0.0, timing?.p1?.toDouble() ?: 0.0,
             timing?.p2?.toDouble() ?: 0.0, timing?.p3?.toDouble() ?: 0.0, timing?.p4?.toDouble() ?: 0.0, now))
     }
@@ -456,7 +455,7 @@ class GestureController(
             if (slot.pending || !animate) {
                 setStyle(key, 1, m.timing.takeIf { animate }, now, m.scale)
                 m.opacityTiming?.let { setStyle(key, 3, it.takeIf { animate }, now, slot.opacity) }
-                m.translateTiming?.let { setStyle(key, 0, it.takeIf { animate }, now, m.tx, m.ty, m.txPct, m.tyPct) }
+                m.translateTiming?.let { setStyle(key, 0, it.takeIf { animate }, now, m.tx, m.ty, m.txPct, m.tyPct, node) }
                 slot.pending = false
             }
             slot.active = Native.gestureSampleTransform(handle, key, now, tmp8)
@@ -1189,7 +1188,12 @@ class GestureController(
         sampleVisuals(nowS)
         hostView.invalidate()
         onTransformsChanged()
-        onTransformUpdated?.let { if (registrations.isNotEmpty() || styles.isNotEmpty() || reorderActive || hasReorderLists()) it() }
+        notifyTransformUpdated()
+    }
+
+    private fun notifyTransformUpdated() {
+        val update = onTransformUpdated ?: return
+        if (registrations.isNotEmpty() || styles.isNotEmpty() || reorderActive || hasReorderLists()) update()
     }
 
     private fun drainCommits() {

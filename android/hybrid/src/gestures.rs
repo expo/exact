@@ -102,13 +102,7 @@ impl HybridGestureSession {
         ] {
             if self.engine.value(node, prop).is_none() {
                 let _ = self.engine.advance(now);
-                let _ = self.engine.observe(Change {
-                    node,
-                    property: prop,
-                    value: val,
-                    velocity: None,
-                });
-                let _ = self.engine.frame();
+                self.observe_value(node, prop, val);
             }
         }
         let spring = Transition::new(
@@ -167,6 +161,7 @@ impl HybridGestureSession {
         node: u64,
         prop_code: u32,
         [x, y, z, w]: [f64; 4],
+        size: (f64, f64),
         curve: i32,
         duration: f64,
         delay: f64,
@@ -180,7 +175,7 @@ impl HybridGestureSession {
         let transitions = if curve == -1 {
             Transitions::NONE
         } else {
-            let Some(timing) = android_transition(
+            let Some(row) = android_transition(
                 TransitionProperty::Property(property),
                 curve,
                 duration,
@@ -189,7 +184,10 @@ impl HybridGestureSession {
             ) else {
                 return false;
             };
-            Transitions(vec![timing])
+            if property == Property::Translate && matches!(row.timing, TimingFunction::Spring(_)) {
+                self.engine.set_translate_box(node, Some(size));
+            }
+            Transitions(vec![row])
         };
         (now <= self.engine.now() || self.engine.advance(now).is_ok())
             && self.engine.set_transitions(node, transitions).is_ok()

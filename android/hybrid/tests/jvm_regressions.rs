@@ -766,7 +766,12 @@ object PlainStubParityTest {
     // deleted to prove plain video apps keep full parity and zero native-view runtime dependencies.
     let mut stub_video_kt: Vec<PathBuf> = stub_kt
         .iter()
-        .filter(|p| p.file_name().and_then(|s| s.to_str()) != Some("ExactVideoHostStub.kt"))
+        .filter(|p| {
+            !p.ends_with("ExactVideoHostStub.kt")
+                && !p.ends_with("GestureControllerStub.kt")
+                && !p.ends_with("ExactTransformsStub.kt")
+                && !p.ends_with("MaterialBackdropStub.kt")
+        })
         .cloned()
         .collect();
     stub_video_kt.push(
@@ -777,6 +782,9 @@ object PlainStubParityTest {
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
     stub_video_kt.push(java.join("images/AppFiles.kt"));
+    stub_video_kt.push(java.join("GestureController.kt"));
+    stub_video_kt.push(java.join("transforms/ExactTransforms.kt"));
+    stub_video_kt.push(java.join("glass/MaterialBackdrop.kt"));
     stub_video_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     stub_video_kt.sort();
     run_checked(
@@ -795,7 +803,6 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/MaterialBackdropStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/LayoutPanStubKt.class")).unwrap();
@@ -811,6 +818,16 @@ object PlainStubParityTest {
     if stub_video_growing_facade.exists() {
         fs::remove_file(&stub_video_growing_facade).unwrap();
     }
+    let playback_cp =
+        std::env::join_paths([&gesture_classes, &stub_video_classes, &android_jar, &stdlib])
+            .unwrap();
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(playback_cp)
+            .arg("exact.android.CanvasHandoffTest$StylePlayback"),
+        "java StylePlayback with video and no native views",
+    );
     let stub_video_run_cp = std::env::join_paths([
         &stub_android_classes,
         &stub_video_classes,

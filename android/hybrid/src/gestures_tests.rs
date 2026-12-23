@@ -1,5 +1,7 @@
 use super::*;
 
+const BOX: (f64, f64) = (220., 96.);
+
 #[test]
 fn named_height_uses_the_last_position_and_returns_on_no_write() {
     let mut s = HybridGestureSession::new(8.0);
@@ -37,7 +39,17 @@ fn named_height_uses_the_last_position_and_returns_on_no_write() {
 fn ordinary_scale_interrupts_without_a_recognizer() {
     let mut s = HybridGestureSession::new(8.0);
     let set = |s: &mut HybridGestureSession, value, curve, now| {
-        assert!(s.set_style(4, 1, [value, 0., 0., 0.], curve, 0.15, 0., [0.; 4], now))
+        assert!(s.set_style(
+            4,
+            1,
+            [value, 0., 0., 0.],
+            BOX,
+            curve,
+            0.15,
+            0.,
+            [0.; 4],
+            now
+        ))
     };
     set(&mut s, 1., 1, 0.);
     set(&mut s, 1.25, 1, 0.01);
@@ -47,7 +59,17 @@ fn ordinary_scale_interrupts_without_a_recognizer() {
     assert!((s.sample_transform(4, 0.08).0[2] - mid[2]).abs() < 1e-5);
     let (end, active) = s.sample_transform(4, 1.);
     assert!(!active && end[2] == 1.);
-    assert!(s.set_style(4, 1, [2., 0., 0., 0.], 6, 1., 0., [0.25, 0., 0.75, 0.], 1.));
+    assert!(s.set_style(
+        4,
+        1,
+        [2., 0., 0., 0.],
+        BOX,
+        6,
+        1.,
+        0.,
+        [0.25, 0., 0.75, 0.],
+        1.
+    ));
     let (cubic, active) = s.sample_transform(4, 1.5);
     assert!(active && (cubic[2] - 1.125).abs() < 1e-5);
     set(&mut s, 1.25, -1, 1.5);
@@ -60,7 +82,7 @@ fn ordinary_scale_interrupts_without_a_recognizer() {
 fn opacity_and_translate_run_and_interrupt_independently() {
     let mut s = HybridGestureSession::new(8.0);
     let set = |s: &mut HybridGestureSession, prop, value, duration, now| {
-        assert!(s.set_style(4, prop, value, 0, duration, 0., [0.; 4], now))
+        assert!(s.set_style(4, prop, value, BOX, 0, duration, 0., [0.; 4], now))
     };
     set(&mut s, 3, [1., 0., 0., 0.], 0.6, 0.);
     set(&mut s, 0, [0.; 4], 1.2, 0.);
@@ -81,8 +103,25 @@ fn opacity_and_translate_run_and_interrupt_independently() {
     assert!(!active);
     assert_eq!((end[4], end[0], end[1], end[6]), (1., 120., -60., 50.));
     // The host sends a negative curve when system animations are off.
-    assert!(s.set_style(4, 3, [0.; 4], -1, 0.6, 0., [0.; 4], 1.3));
+    assert!(s.set_style(4, 3, [0.; 4], BOX, -1, 0.6, 0., [0.; 4], 1.3));
     assert_eq!(s.sample_transform(4, 1.3).0[4], 0.);
+}
+
+#[test]
+fn translation_springs_settle_at_the_resolved_distance() {
+    let frames = |target| {
+        let mut s = HybridGestureSession::new(8.);
+        for value in [[0.; 4], target] {
+            assert!(s.set_style(4, 0, value, BOX, 5, 0., 0., [100., 12., 1., 0.], 0.));
+        }
+        (1..600)
+            .find(|frame| !s.sample_transform(4, *frame as f64 / 60.).1)
+            .expect("spring must settle")
+    };
+    let points = frames([110., 0., 0., 0.]);
+    assert!(points > 1);
+    assert_eq!(frames([0., 0., 50., 0.]), points);
+    assert_eq!(frames([0., 14., 0., 100.]), points);
 }
 
 #[test]
@@ -91,7 +130,7 @@ fn disabling_animation_ends_an_unchanged_target_on_the_next_frame() {
     for node in [7, 8] {
         for (prop, target) in [(3, 0.5), (0, 80.)] {
             for x in [0., target] {
-                assert!(s.set_style(node, prop, [x, 0., 0., 0.], 0, 1., 0.1, [0.; 4], 0.));
+                assert!(s.set_style(node, prop, [x, 0., 0., 0.], BOX, 0, 1., 0.1, [0.; 4], 0.));
             }
         }
     }
@@ -102,7 +141,17 @@ fn disabling_animation_ends_an_unchanged_target_on_the_next_frame() {
         assert!(active);
         assert_eq!((sample[0], sample[4]), (40., 0.25));
         for (prop, target) in [(3, 0.5), (0, 80.)] {
-            assert!(s.set_style(node, prop, [target, 0., 0., 0.], -1, 0., 0., [0.; 4], 0.6));
+            assert!(s.set_style(
+                node,
+                prop,
+                [target, 0., 0., 0.],
+                BOX,
+                -1,
+                0.,
+                0.,
+                [0.; 4],
+                0.6
+            ));
         }
         let (sample, active) = s.sample_transform(node, 0.6);
         assert!(!active);

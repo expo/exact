@@ -55,7 +55,7 @@ internal fun testCanvasMotion() {
     clip.children = intArrayOf(2)
     photo.children = intArrayOf(3)
     fun apply(id: Int, kind: Int = 0, depth: Int = 0, touch: Int = 0, scale: Float = 1f,
-              bezier: List<Float>? = null, tx: Float = 0f, timed: Int = 1) {
+              bezier: List<Float>? = null, tx: Float = 0f, timed: Int = 1, truncate: Boolean = false) {
         val buf = ByteBuffer.allocate(200).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(1).putInt(1).put(0.toByte()).put(ByteArray(16))
         buf.putInt(0x4e544f4d).putInt(1)
@@ -66,8 +66,10 @@ internal fun testCanvasMotion() {
             buf.putInt(6).putFloat(1f).putFloat(0f)
             for (value in bezier) buf.putFloat(value)
         }
-        if (timed and 8 != 0) buf.putFloat(25f).putFloat(-10f)
-        repeat(4) { buf.putInt(0) }
+        if (!truncate) {
+            if (timed and 8 != 0) buf.putFloat(25f).putFloat(-10f)
+            repeat(4) { buf.putInt(0) }
+        }
         scene.applyDelta(buf.array().copyOf(buf.position()))
     }
     requireThrows("negative depth") { apply(3, 12, -1) }
@@ -93,6 +95,9 @@ internal fun testCanvasMotion() {
     requireThrows("layout pan on a named handle") { apply(3, 12, 1, 7) }
     requireThrows("bad scale") { apply(3, scale = Float.NaN) }
     val cubic = listOf(0.25f, -1f, 0.75f, 2f)
+    requireThrows("missing translate percentages") {
+        apply(3, bezier = cubic, timed = 1 or 8, truncate = true)
+    }
     apply(3, touch = 4, bezier = cubic, tx = 1f, timed = 1 or 4 or 8)
     check(handle.motion!!.run { listOf(timing, opacityTiming, translateTiming) }.all { it?.curve == 6 })
     check(handle.motion!!.run { txPct == 25f && tyPct == -10f })

@@ -22,7 +22,7 @@ pub(super) fn product(
     }
     for name in [
         "Java_exact_android_Native_gestureCreate",
-        "Java_exact_android_Native_gestureSetStyle",
+        "Java_exact_android_Native_gestureSetBoxStyle",
     ] {
         if exports.clone().any(super::exports(name)) != required {
             return Err(format!("{fix} JNI export {name}"));

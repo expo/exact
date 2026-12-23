@@ -360,7 +360,7 @@ session_jni!(Java_exact_android_Native_gestureReorderStepAction(
     ))
 });
 
-session_jni!(Java_exact_android_Native_gestureSetStyle(
+session_jni!(Java_exact_android_Native_gestureSetBoxStyle(
     _env, session: &mut HybridGestureSession,
     node: JLong,
     prop_code: JInt,
@@ -368,6 +368,8 @@ session_jni!(Java_exact_android_Native_gestureSetStyle(
     y: JDouble,
     z: JDouble,
     w: JDouble,
+    width: JDouble,
+    height: JDouble,
     curve: JInt,
     duration: JDouble,
     delay: JDouble,
@@ -381,6 +383,7 @@ session_jni!(Java_exact_android_Native_gestureSetStyle(
         node as u64,
         prop_code as u32,
         [x, y, z, w],
+        (width, height),
         curve,
         duration,
         delay,
