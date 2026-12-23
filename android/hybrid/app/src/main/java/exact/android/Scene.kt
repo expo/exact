@@ -116,10 +116,9 @@ const val MASK_META_STR = 1 shl 7
 
 const val ENTRIES_TAIL_MAGIC = 0x454E5452
 
-class SceneNode(var id: Int) : ChildOrder() {
+class SceneNode(var id: Int) : ControlNode() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
-    internal var nativeControl = false
     var role: Int = 0
     var flags: Int = 0
     var parentId: Int = 0
@@ -291,7 +290,7 @@ class SceneNode(var id: Int) : ChildOrder() {
     }
 }
 
-class SceneState : PlacementOwner() {
+class SceneState : ControlOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
@@ -353,7 +352,7 @@ class SceneState : PlacementOwner() {
     }
 
     internal fun removeNodeEntry(id: Int): SceneNode? {
-        if (NATIVE_CONTROLS && tabBar == id) tabBar = 0
+        if (NATIVE_CONTROLS) forgetControl(id)
         val chunks = nodeChunks
         val ci = id ushr NODE_CHUNK_SHIFT
         if (id >= 0 && ci < chunks.size) {
@@ -382,9 +381,6 @@ class SceneState : PlacementOwner() {
         return total
     }
     val imageNodesByUrl = HashMap<String, MutableSet<Int>>(128)
-    internal var tabBar = 0
-    internal var focusEvents: android.os.Handler? = null
-    internal var focusWindows = 0
     val editableIds = HashSet<Int>(8)
     internal var autofocusRequests: ArrayList<Int>? = null
     private var _liveRegionIds: HashSet<Int>? = null
@@ -505,7 +501,7 @@ class SceneState : PlacementOwner() {
             clearPickers()
         }
         imageNodesByUrl.clear()
-        if (NATIVE_CONTROLS) tabBar = 0
+        if (NATIVE_CONTROLS) forgetControls()
         editableIds.clear()
         _liveRegionIds?.clear()
         if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) {
@@ -778,8 +774,7 @@ class SceneState : PlacementOwner() {
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
                 node.flags = buf.int
-                if (NATIVE_CONTROLS && node.role == ROLE_TABLIST && node.flags and FLAG_TAB_BAR != 0) tabBar = id
-                else if (NATIVE_CONTROLS && tabBar == id) tabBar = 0
+                if (NATIVE_CONTROLS) indexControl(node)
                 check((node.flags and (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) != (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) {
                     "contradictory FLAG_AX_EXPANDED and FLAG_AX_COLLAPSED for node $id"
                 }

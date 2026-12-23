@@ -10,11 +10,6 @@ const val FIT_COVER = 2
 const val FIT_NONE = 3
 const val FIT_SCALE_DOWN = 4
 
-// Marks on a tab list: platform tabs can replace it, and the page already leaves room for it.
-// Elsewhere only fields use these bits.
-const val FLAG_TAB_BAR = 1 shl 9
-const val FLAG_TAB_SLOT = 1 shl 8
-
 class ReorderSlotMeta(
     val rowNode: Int,
     val logicalIndex: Int,

@@ -114,6 +114,8 @@ class NativeTabsTest {
         val described = next.createAccessibilityNodeInfo()
         check(described.contentDescription == "Week")
         check(described.viewIdResourceName == "${activity.packageName}:id/tab-week")
+        row.testId = "tabs"
+        check(bar.createAccessibilityNodeInfo().viewIdResourceName == "${activity.packageName}:id/tabs")
         check(next.requestFocusFromTouch())
         next.performClick()
         posted.removeFirst()()
@@ -330,6 +332,14 @@ class NativeTabsTest {
             check(!native(node) { motion = CanvasMotion(0, 0, 0, 0f, 0f, 0.8f, null) }) { "The bar ignored the scale of ${node.id}" }
             check(native(node) { motion = null })
         }
+        val icon = scene.nodes.getValue(21)
+        check(!native(icon) { flags = FLAG_PRESSABLE }) { "The bar dropped the action of a tab's part" }
+        check(native(icon) { flags = 0 })
+        val caption = SceneNode(22).apply { parentId = 20; kind = KIND_TEXT; text = "Week"; width = 40f; height = 12f }
+        scene.nodes[22] = caption
+        check(native(tab) { label = ""; children = intArrayOf(21, 22) })
+        check(!native(caption) { flags = FLAG_AX_HIDDEN }) { "The bar spoke a hidden caption" }
+        check(native(tab) { label = "Week" })
         check(!native(row) { height = 0f }) { "The bar opened a collapsed row" }
         check(native(row) { height = 56f })
 
@@ -349,9 +359,10 @@ class NativeTabsTest {
         for (id in listOf(1, 10, 20, 30)) scene.nodes.getValue(id).inert = false
         root.sync()
         check(week.requestFocusFromTouch() && bar.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_AUTO)
-        for (id in listOf(1, 10, 20, 30)) scene.nodes.getValue(id).mountedAt++
+        row.nativeControl = false // A theme refresh sends the whole scene again.
         root.sync()
         check(root.getChildAt(1) === bar && week.isFocused) { "A theme refresh dropped the focus" }
+        check(row.nativeControl) { "The canvas drew the tabs under the bar" }
     }
 
     private fun SceneNode.move(dy: Float, angle: Float = 0f) {
@@ -386,6 +397,9 @@ class NativeTabsTest {
             "The bar covered an enlarged panel"
         }
         check(native { bgColor = -1; opacity = 0f }) { "An invisible panel hid the tabs" }
+        check(!native { bgColor = -1; layoutSample = doubleArrayOf(0.0, 0.0, 393.0, 700.0) }) {
+            "The bar covered a panel that grows over it"
+        }
         check(native {})
         row.opacity = 0.5f
         root.sync()
@@ -521,6 +535,23 @@ class NativeTabsTest {
         check(sent == listOf(20, 20)) { "A double tap pressed two tabs: $sent" }
         SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout() + 50L)
         tap(top + 20f)
+        check(sent == listOf(20, 20, 30))
+        SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout() + 50L)
+
+        // A drag off a tab is no first tap.
+        SystemClock.sleep(2)
+        val down = SystemClock.uptimeMillis()
+        touch(MotionEvent.ACTION_DOWN, down, top + 20f)
+        left = 320f
+        touch(MotionEvent.ACTION_MOVE, down, top + 20f)
+        touch(MotionEvent.ACTION_UP, down, top + 20f)
+        scene.tabBar = 0
+        root.sync()
+        layout(0)
+        seen.clear()
+        left = 196f
+        tap(top + 20f)
+        check(seen == listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) { "The page lost a tap after a drag" }
         check(sent == listOf(20, 20, 30))
     }
 

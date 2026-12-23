@@ -409,14 +409,13 @@ object PlainStubParityTest {
                 "SceneOverflowIndex",
                 "windowedScroll",
                 "ExactControlsStubKt",
+                "nativeControl",
+                "NativeControl",
+                "tabBar",
+                "indexControl",
             ] {
                 assert!(!contains(name), "plain host retained {name} in {file:?}");
             }
-            // The node declares this property. A plain host must not read it for each node.
-            assert!(
-                file.ends_with("SceneNode.class") || !contains("getNativeControl"),
-                "plain host reads nativeControl in {file:?}"
-            );
         }
     }
     assert_eq!(

@@ -193,7 +193,21 @@ where
             .max_by_key(|entry| (entry.presented_stack != 0, entry.order))?;
         // Below their common parent, any box around the page can end above the list.
         let mut boxes = path(page.node).take_while(|&node| path(bar.node).all(|n| n != node));
-        Some(boxes.any(|node| edges(node).is_some_and(|(_, end)| end <= top + 1.)))
+        if boxes.any(|node| edges(node).is_some_and(|(_, end)| end <= top + 1.)) {
+            return Some(true);
+        }
+        // Padding in the page can keep its content above the list as well.
+        let mut nodes = vec![page.node];
+        let mut end = 0f32;
+        while let Some(node) = nodes.pop() {
+            let item = snapshot.item(node)?;
+            if item.children.is_empty() || item.node.flags & exact_scene::flag::SCROLLS != 0 {
+                end = end.max(edges(node)?.1);
+            } else {
+                nodes.extend(&item.children);
+            }
+        }
+        Some(end <= top + 1. && end > top - (bottom - top))
     }
 
     fn published_scroll(&self, revision: u64, node: u32) -> Option<exact_core::SlotId> {

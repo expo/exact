@@ -2,14 +2,49 @@ package exact.android
 
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Handler
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 
 internal const val NATIVE_CONTROLS = true
+
+// Marks on a tab list: platform tabs can replace it, and the page already leaves room for it.
+// Elsewhere only fields use these bits.
+internal const val FLAG_TAB_BAR = 1 shl 9
+internal const val FLAG_TAB_SLOT = 1 shl 8
+
+open class ControlNode : ChildOrder() {
+    /** Whether a platform view stands in for this node on the canvas. */
+    internal var nativeControl = false
+}
+
+open class ControlOwner : PlacementOwner() {
+    internal var controls: ExactControls? = null
+    internal var tabBar = 0
+
+    // The thread that hears of window focus, and the windows that need it.
+    internal var focusEvents: Handler? = null
+    internal var focusWindows = 0
+}
+
+/** Find the nodes that a platform view can replace without a scan of the scene. */
+internal fun SceneState.indexControl(node: SceneNode) {
+    if (node.role == ROLE_TABLIST && node.flags and FLAG_TAB_BAR != 0) tabBar = node.id
+    else forgetControl(node.id)
+}
+
+internal fun SceneState.forgetControl(id: Int) {
+    if (tabBar == id) tabBar = 0
+}
+
+internal fun SceneState.forgetControls() {
+    tabBar = 0
+}
 
 internal interface NativeControl {
     fun sync()
@@ -28,6 +63,15 @@ internal fun SceneState.showNatively(node: SceneNode, native: Boolean) {
 /** A test finds the platform view by the same id as the drawn node. */
 internal fun AccessibilityNodeInfo.identify(context: Context, node: SceneNode) {
     if (node.testId.isNotEmpty()) viewIdResourceName = "${context.packageName}:id/${node.testId}"
+}
+
+internal fun View.identify(node: () -> SceneNode?) {
+    accessibilityDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            node()?.let { info.identify(context, it) }
+        }
+    }
 }
 
 internal fun mountControls(

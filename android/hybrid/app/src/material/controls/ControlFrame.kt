@@ -45,6 +45,7 @@ internal class ControlFrame(private val scene: SceneState, private val density: 
     private val SceneNode.cutsCorners get() =
         clipEnabled && (radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f)
 
+    /** An animated node counts where it comes to rest, since only a new scene places the views again. */
     private fun reaches(id: Int, x: Float, y: Float, depth: Int): Boolean {
         val node = scene.nodes[id] ?: return false
         if (depth > MAX_SCENE_DEPTH || node.isCovered || node.isDialogRoot || node.opacity <= 0f) return false
@@ -52,17 +53,17 @@ internal class ControlFrame(private val scene: SceneState, private val density: 
         val place = places[depth]
         if (depth == 0) place.setTranslate(x, y) else place.set(places[depth - 1])
         place.preTranslate(
-            node.shownX + scene.transforms.dx(node) + (scene.columnOf(id)?.colX ?: 0f),
-            node.shownY + scene.transforms.dy(node),
+            node.x + scene.transforms.dx(node) + (scene.columnOf(id)?.colX ?: 0f),
+            node.y + scene.transforms.dy(node),
         )
         scene.transforms.visual(id, null)?.let {
-            place.preRotate(it.rotateDeg, node.shownWidth * 0.5f, node.shownHeight * 0.5f)
+            place.preRotate(it.rotateDeg, node.width * 0.5f, node.height * 0.5f)
         }
         node.motion?.let {
             if (!scene.transforms.hasTransform(id)) place.preTranslate(it.tx, it.ty)
-            place.preScale(it.scale, it.scale, node.shownWidth * 0.5f, node.shownHeight * 0.5f)
+            place.preScale(it.scale, it.scale, node.width * 0.5f, node.height * 0.5f)
         }
-        val inside = place.meets(0f, 0f, node.shownWidth, node.shownHeight)
+        val inside = place.meets(0f, 0f, node.width, node.height)
         if (inside && node.shows()) return true
         if (!inside && node.isScrollable) return false
         if (node.clipEnabled && !place.meets(node.clipX, node.clipY, node.clipW, node.clipH)) return false

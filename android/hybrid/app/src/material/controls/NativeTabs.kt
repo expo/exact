@@ -58,12 +58,13 @@ internal class NativeTabs(
         val image = children.firstOrNull()
             ?.takeIf { it.kind == KIND_IMAGE && it.imageUrl.startsWith("exact-vec:") } ?: return null
         val caption = children.getOrNull(1)?.takeIf { it.kind == KIND_TEXT }
-        val name = node.label.ifBlank { caption?.text.orEmpty() }
+        val name = node.label.ifBlank { caption?.takeUnless { it.isAxHidden }?.text.orEmpty() }
         if (name.isBlank()) return null
         val extra = if (caption == null) 1 else 2
-        if (children.size > extra + 1) return null
+        // A press reaches only the tab, so a part with its own action keeps the row drawn.
+        if (children.size > extra + 1 || children.any { it.isPressable }) return null
         val badge = children.getOrNull(extra)?.let { box ->
-            val value = visible(box)?.singleOrNull()?.takeIf { it.kind == KIND_TEXT } ?: return null
+            val value = visible(box)?.singleOrNull()?.takeIf { it.kind == KIND_TEXT && !it.isPressable } ?: return null
             val spoken = if (box.isAxHidden || value.isAxHidden) "" else box.label.ifBlank { value.text }
             Badge(value.text, spoken, box.bgColor, value.ink)
         }
@@ -130,7 +131,6 @@ internal class NativeTabs(
             fontScale = config.fontScale
             night = config.uiMode
             items = next
-            scene.showNatively(row, true)
             val bar = createBar()
             view = bar
             parent.addView(bar)
@@ -143,6 +143,8 @@ internal class NativeTabs(
         } else {
             update(checkNotNull(view), data, row)
         }
+        // A new scene can reuse the row's object, which is then drawn again.
+        scene.showNatively(row, true)
     }
 
     private fun begin(node: SceneNode): () -> Unit {
@@ -156,16 +158,12 @@ internal class NativeTabs(
         val themed = ContextThemeWrapper(parent.context, Material.style.Theme_Material3Expressive_DayNight_NoActionBar)
         val bar = BottomNavigationView(themed)
         bar.isSaveEnabled = false
+        bar.identify { owner }
         items.forEachIndexed { i, item -> bar.menu.add(0, item.id, i, "") }
         for (item in items) {
             bar.setItemOnTouchListener(item.id) { v, event -> track(v, item, event) }
             bar.findViewById<View>(item.id).apply {
-                accessibilityDelegate = object : View.AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        scene.nodes[item.id]?.let { info.identify(context, it) }
-                    }
-                }
+                identify { scene.nodes[item.id] }
                 setOnLongClickListener {
                     interrupt()
                     true

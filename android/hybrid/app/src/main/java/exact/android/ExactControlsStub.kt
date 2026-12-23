@@ -6,6 +6,19 @@ import android.widget.FrameLayout
 
 internal const val NATIVE_CONTROLS = false
 internal typealias ExactControls = FrameLayout
+typealias ControlNode = ChildOrder
+typealias ControlOwner = PlacementOwner
+
+internal inline var SceneNode.nativeControl: Boolean
+    get() = false
+    set(value) {}
+internal inline var SceneState.controls: ExactControls?
+    get() = null
+    set(value) {}
+
+internal inline fun SceneState.indexControl(node: SceneNode) {}
+internal inline fun SceneState.forgetControl(id: Int) {}
+internal inline fun SceneState.forgetControls() {}
 
 internal inline fun mountControls(
     page: FrameLayout,

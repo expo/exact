@@ -242,6 +242,11 @@ component App:
             &inset.replace("inset=0", "top=0 left=0 right=0 bottom=56"),
         );
         let apart = panels.replace("bottom=56", "bottom=64");
+        // The first line takes the free space, so the last button ends where the page does.
+        let title = "text e.name testId";
+        let long = page.replace(title, "text e.name flex=1 testId");
+        let entry = r#"navigationBar="none" position="absolute" inset=0"#;
+        let padded = long.replace(entry, &format!("{entry} padding-bottom=56"));
         let gap = body.replace("flex=1 min-height=0", "flex=1 min-height=0 margin-bottom=8");
         // Some(true) means that the page already ends where the tabs begin.
         for (name, body, slot) in [
@@ -267,10 +272,16 @@ component App:
                 Some(true),
             ),
             ("below a gap", gap, Some(true)),
-            ("over the page", format!("{page}{}", over("0")), Some(false)),
+            ("over padding in the page", padded + &over("0"), Some(true)),
+            ("over the page", format!("{long}{}", over("0")), Some(false)),
+            (
+                "over a short page",
+                format!("{page}{}", over("0")),
+                Some(false),
+            ),
             (
                 "above the system bar",
-                format!("{page}{}", over("24")),
+                format!("{long}{}", over("24")),
                 Some(false),
             ),
             (

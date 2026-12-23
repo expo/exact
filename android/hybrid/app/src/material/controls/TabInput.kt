@@ -22,6 +22,7 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
     private var replaced = false
     private val location = IntArray(2)
     private val slop = ViewConfiguration.get(root.context).scaledDoubleTapSlop
+    private val drag = ViewConfiguration.get(root.context).scaledTouchSlop
     private var tapped: Cell? = null
     private var tapX = 0
     private var tapY = 0
@@ -100,23 +101,24 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
 
     fun consume(event: MotionEvent): Boolean {
         val first = event.actionMasked == MotionEvent.ACTION_DOWN
+        root.getLocationOnScreen(location)
+        val x = location[0] + event.getX(event.actionIndex).toInt()
+        val y = location[1] + event.getY(event.actionIndex).toInt()
+        val moved = hypot((x - tapX).toFloat(), (y - tapY).toFloat())
         if (!first && event.actionMasked != MotionEvent.ACTION_POINTER_DOWN) {
-            if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            // A drag is no tap.
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL || moved > drag) {
                 touching = false
                 until = -1L
             }
             if (touching) until = SystemClock.uptimeMillis() + ViewConfiguration.getDoubleTapTimeout()
             return false
         }
-        root.getLocationOnScreen(location)
-        val x = location[0] + event.getX(event.actionIndex).toInt()
-        val y = location[1] + event.getY(event.actionIndex).toInt()
         if (first) touching = false
         val current = if (bar == null) null else frames.lastOrNull()?.cells?.find { it.place.contains(x, y) }
         // The second tap of a double tap belongs to the first one's tab, which may have moved or gone.
         val repeated = first && event.eventTime <= until && tapped?.tab != current?.tab &&
-            tapped?.place?.contains(x, y) == true &&
-            hypot((x - tapX).toFloat(), (y - tapY).toFloat()) < slop
+            tapped?.place?.contains(x, y) == true && moved < slop
         val at = if (first) event.downTime else event.eventTime
         for (frame in frames.asReversed()) {
             if (frame.start > at) continue
