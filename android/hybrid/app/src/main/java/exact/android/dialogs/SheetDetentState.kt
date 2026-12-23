@@ -25,6 +25,12 @@ import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal fun SceneNode.sheetCardColor(surface: Int) = when (bgColor ushr 24) {
+    0 -> surface
+    255 -> bgColor
+    else -> Color.TRANSPARENT
+}
+
 internal const val GRABBER_AUTO: Int = 0
 internal const val GRABBER_VISIBLE: Int = 1
 internal const val GRABBER_HIDDEN: Int = 2
