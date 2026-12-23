@@ -335,6 +335,8 @@ pub struct WebAuth {
     pub sign_out: String,
 }
 
+/// What to do when a Contract source asks the web host to fill a secret header.
+pub const WEB_SECRET_FIX: &str = "Remove the secret header from the source. If the API accepts the reader's OAuth token, choose `oauth2-pkce` in `auth.web`. If it needs an app key, choose `cookie-session` and have your server add the header.";
 /// The fix for a web build of an account app without `auth.web`.
 pub const WEB_FIX: &str = "Add `auth.web` with kind `cookie-session` and same-origin `session`, `signIn` and `signOut` paths, remove the account declaration, or build for a native host";
 /// The fix for an `auth.web` path the web target refuses.
@@ -641,19 +643,21 @@ pub(crate) fn check_unsealed_headers(
     file: &File,
     sources: &crate::sources::Sources,
 ) -> Result<(), Vec<CompileError>> {
+    let fix = if host == "web" {
+        WEB_SECRET_FIX
+    } else {
+        "Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json."
+    };
     check_headers(
         file,
         |_| false,
         |name, span| {
-            let message = if host == "web" {
-                format!("The web host cannot fill this app's source secret header with the kept secret `{name}`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.")
-            } else {
-                format!("The `{host}` host cannot fill the kept secret `{name}` for this app. Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json.")
-            };
             sources.resolve(CompileError {
                 pass: "target",
                 id: "target-secret-header".into(),
-                message,
+                message: format!(
+                    "The `{host}` host cannot fill the kept secret `{name}` for this app. {fix}"
+                ),
                 span,
                 file: None,
                 related: Box::new([]),

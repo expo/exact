@@ -4,26 +4,15 @@ const WEB_MANIFEST: &str = r#"{"name":"Test","app":{"id":"exact.test","name":"Te
 const AUTH_MANIFEST: &str = include_str!("../../contract/tests/fixtures/account/app.json");
 const ACCOUNT: &str = "type Account = {\n  state: string,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  view:\n    text account.state\n";
 
+fn refusals(source: &str, manifest: &str) -> impl Iterator<Item = exact_diag::Diagnostic> {
+    publish(source, manifest).into_iter().map(|page| {
+        let [finding] = page.unwrap_err().try_into().unwrap();
+        finding
+    })
+}
+
 fn refuses_account(source: &str, manifest: &str, construct: &str) {
-    for development in [true, false] {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path();
-        let out = app.join("site");
-        std::fs::write(app.join("app.contract"), source).unwrap();
-        std::fs::write(app.join("app.json"), manifest).unwrap();
-        let result = build(&Build {
-            app: app.into(),
-            out: out.clone(),
-            development,
-            fragment: None,
-        });
-        assert_eq!(
-            result.findings.len(),
-            1,
-            "{construct}: {:?}",
-            result.findings
-        );
-        let diagnostic = &result.findings[0];
+    for diagnostic in refusals(source, manifest) {
         assert!(
             diagnostic.message.contains(construct)
                 && diagnostic.message.contains("account sign-in"),
@@ -38,7 +27,6 @@ fn refuses_account(source: &str, manifest: &str, construct: &str) {
             !diagnostic.message.contains("Add an `auth` block"),
             "{diagnostic:?}"
         );
-        assert!(!out.exists());
     }
 }
 
@@ -72,22 +60,8 @@ fn web_admits_the_page_without_the_account_resource_and_with_legacy_scope() {
     let mut scoped: serde_json::Value = serde_json::from_str(WEB_MANIFEST).unwrap();
     scoped["auth"] = serde_json::json!({"scope": "atproto"});
     for manifest in [WEB_MANIFEST.to_string(), scoped.to_string()] {
-        for development in [true, false] {
-            let temp = tempfile::tempdir().unwrap();
-            let app = temp.path();
-            let out = app.join("site");
-            std::fs::write(app.join("app.contract"), &source).unwrap();
-            std::fs::write(app.join("app.json"), &manifest).unwrap();
-            let result = build(&Build {
-                app: app.into(),
-                out: out.clone(),
-                development,
-                fragment: None,
-            });
-            assert!(result.findings.is_empty(), "{:?}", result.findings);
-            assert!(std::fs::read_to_string(out.join("index.html"))
-                .unwrap()
-                .contains(">Hello<"));
+        for page in publish(&source, &manifest) {
+            assert!(page.unwrap().contains(">Hello<"));
         }
     }
 }
@@ -271,29 +245,38 @@ fn web_refuses_an_auth_endpoint_off_the_page_origin() {
     }
 }
 
-/// A cookie-session page reads no secret: a `{secret:…}` header is refused, since the
-/// browser sends the session cookie itself.
 #[test]
-fn web_refuses_a_secret_header_in_a_cookie_session_app() {
+fn neither_web_sign_in_flow_can_fill_a_secret_header() {
     let source = COOKIE_SOURCE.replace(
-        "  url \"http://127.0.0.1:8787/api/me\"\n",
-        "  url \"http://127.0.0.1:8787/api/me\"\n  header \"Authorization\" \"Bearer {secret:auth.access_token}\"\n",
+        "/api/me\"",
+        "/api/me\"\n  header \"Authorization\" \"Bearer {secret:auth.access_token}\"",
     );
     assert_ne!(source, COOKIE_SOURCE);
-    for page in publish(&source, COOKIE_MANIFEST) {
-        let findings = page.unwrap_err();
-        let [finding] = findings.as_slice() else {
-            panic!("{findings:?}")
-        };
-        assert_eq!(finding.id, "web.static-required");
-        assert!(
-            finding.message.contains("source secret header")
-                && finding.message.contains("auth.web")
-                && finding.message.contains("same-origin"),
-            "{finding:?}"
-        );
-        let range = finding.range.as_ref().unwrap();
-        assert_eq!(&source[range.start..range.end], "header");
+    let mut browser: serde_json::Value = serde_json::from_str(COOKIE_MANIFEST).unwrap();
+    browser["auth"]["web"] = serde_json::json!({
+        "kind": "oauth2-pkce", "clientId": "reader", "origin": "http://127.0.0.1:8787",
+    });
+    browser["auth"]["userInfoEndpoint"] = "https://issuer.example/profile".into();
+    for manifest in [COOKIE_MANIFEST, &browser.to_string()] {
+        for finding in refusals(&source, manifest) {
+            assert_eq!(finding.id, "web.static-required");
+            for part in [
+                "auth.access_token",
+                "auth.web",
+                "oauth2-pkce",
+                "cookie-session",
+            ] {
+                assert!(
+                    finding.message.contains(part),
+                    "{part} missing from {finding:?}"
+                );
+            }
+            assert!(finding.fixes[0]
+                .title
+                .ends_with("/sign-in#sign-in-on-the-web"));
+            let range = finding.range.as_ref().unwrap();
+            assert_eq!(&source[range.start..range.end], "header");
+        }
     }
 }
 

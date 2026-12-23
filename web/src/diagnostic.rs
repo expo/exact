@@ -124,7 +124,7 @@ pub(crate) fn compiler_refusal(
         "target-secret-header" => refusal(
             STATIC,
             error.message,
-            "Let the same-origin backend add the header",
+            "Choose a sign-in flow at https://exact.expo.dev/docs/learn/sign-in#sign-in-on-the-web",
         ),
         "app-auth-required" => crate::admission::account_refusal(
             error.auth_required_construct().unwrap_or(&error.message),
