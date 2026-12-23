@@ -26,28 +26,13 @@ export function encode(value, shape, bytes) {
     if (strict && !reading && ((s.record && (!v || typeof v !== 'object' || Object.keys(v).length !== s.record.length || s.record.some(([name]) => !Object.hasOwn(v, name)))) || ((s.array || s.seq) && !Array.isArray(v)))) throw Error('invalid record or array; fix: supply exactly its declared fields');
     if (strict && s.str !== undefined) { const text = reading ? new TextDecoder('utf-8', { fatal: true }).decode(take(number(0, 'U32'))) : v; if (typeof text !== 'string' || text.length > s.str || length(text) > s.str) throw Error('text capacity; fix: shorten the text'); if (reading) return text; s = 'Str'; }
     if (strict && s.seq && !reading && v.length > s.max) throw Error('sequence capacity; fix: shorten the sequence');
-    if (byteRuns && s.seq === 'U8') {
-      const n = reading ? number(0, 'U32') : v.length;
-      if (reading && n > s.max) throw Error('sequence capacity; fix: rebuild the page');
-      if (reading) return [...take(n)];
-      number(n, 'U32');
-      if (sizing) grow(n);
-      const part = sizing ? null : new Uint8Array(n);
-      for (let i = 0; i < n; i++) {
-        const x = v[i];
-        if (!Number.isInteger(x) || x < 0 || x > 255) throw Error('invalid U8; fix: supply a finite value within the declared range');
-        if (part) part[i] = x;
-      }
-      if (part) chunks.push(part);
-      return;
-    }
     if (reading) {
       if (s === 'Bool' || s.option) { const tag = number(0, 'U8'); if (tag > 1) throw Error('invalid tag; fix: rebuild the page'); return s === 'Bool' ? !!tag : tag ? write(undefined, s.option) : null; }
       if (s === 'Str') return new TextDecoder('utf-8', { fatal: true }).decode(take(number(0, 'U32')));
       if (typeof s === 'string') return number(0, s);
       if (s.record) return fields(undefined, s.record);
       if (s.variants) { const tag = number(0, 'U32'), row = s.variants.find(r => r[0] === tag); if (!row) throw Error('unknown variant; fix: rebuild the page'); return { name: row[1], ...fields(undefined, row[2]) }; }
-      if (s.array || s.seq) { const length = s.seq ? number(0, 'U32') : s.array[0]; if (length > s.max) throw Error('sequence capacity; fix: rebuild the page'); return Array.from({ length }, () => write(undefined, s.seq ?? s.array[1])); }
+      if (s.array || s.seq) { const length = s.seq ? number(0, 'U32') : s.array[0]; if (length > s.max) throw Error('sequence capacity; fix: rebuild the page'); return s.seq === 'U8' ? [...take(length)] : Array.from({ length }, () => write(undefined, s.seq ?? s.array[1])); }
     }
     if (s === 'Bool') { if (typeof v !== 'boolean') throw Error('invalid Bool; fix: supply true or false'); number(v ? 1 : 0, 'U8'); }
     else if (s === 'Str') { if (typeof v !== 'string') throw Error('invalid Str; fix: supply text'); if (sizing) { number(length(v), 'U32'); return grow(length(v)); } const b = new TextEncoder().encode(v); number(b.length, 'U32'); chunks.push(b); }
@@ -61,7 +46,15 @@ export function encode(value, shape, bytes) {
     else if (s.array || s.seq) {
       if (s.seq) number(v.length, 'U32');
       else if (v.length !== s.array[0]) throw Error('array length; fix: provide every field');
-      for (const item of v) write(item, s.seq ?? s.array[1]);
+      if (byteRuns && s.seq === 'U8') {
+        const n = v.length, part = sizing ? grow(n) : new Uint8Array(n);
+        for (let i = 0; i < n; i++) {
+          const x = v[i];
+          if (!Number.isInteger(x) || x < 0 || x > 255) throw Error('invalid U8; fix: supply a finite value within the declared range');
+          if (part) part[i] = x;
+        }
+        if (part) chunks.push(part);
+      } else for (const item of v) write(item, s.seq ?? s.array[1]);
     } else throw Error('unknown shape; fix: regenerate the input schema');
   };
   const valueRead = write(value, shape);
@@ -76,9 +69,7 @@ export const decode = (bytes, shape) => encode(undefined, shape, bytes);
 
 export const encodedSize = (value, shape, limit) => encode(value, shape, limit);
 
-// Reports state their encoding in byte zero: JSON in development, compact binary
-// in delivery. Binary f32 values become the shortest decimal that round-trips to
-// the same f32, which is the numeric contract of the development JSON encoder.
+// Match development JSON by reading each binary f32 as its shortest round-tripping decimal.
 export function decodeReport(bytes) {
   if (bytes[0] === 0) return JSON.parse(new TextDecoder().decode(bytes.subarray(1)));
   if (bytes[0] !== 1) throw Error('unknown report encoding; fix: rebuild the worker and wasm together');
