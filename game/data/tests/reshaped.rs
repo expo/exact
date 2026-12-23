@@ -41,6 +41,13 @@ mod now {
     }
     #[derive(Clone, Copy, Data)]
     #[data(name = "Log")]
+    pub struct Resized {
+        pub leaves: [Option<Leaf>; 3],
+        pub event: saved::Event,
+        pub marks: [u8; 3],
+    }
+    #[derive(Clone, Copy, Data)]
+    #[data(name = "Log")]
     pub struct Marks {
         pub leaves: [Option<saved::Leaf>; 2],
         pub event: saved::Event,
@@ -104,6 +111,10 @@ fn the_innermost_field_of_a_record_is_named() {
     assert_eq!(
         at(log(), now::Leaves::shape()),
         found("Leaf", "1", 1, false)
+    );
+    assert_eq!(
+        at(log(), now::Resized::shape()),
+        found("Log", "leaves", 0, false)
     );
     assert_eq!(
         at(log(), now::Marks::shape()),

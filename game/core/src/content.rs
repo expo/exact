@@ -621,7 +621,6 @@ refusals! {
     not_content(resource_id: u64, resource: &'static str) = "E0496": "resource `{resource}` is not content; write it in a tick";
     wrong_args(resource_id: u64, resource: &'static str) = "E0497": "content resource `{resource}` has a maker for another argument type; use the game's `Args` in `computed`";
     layout_conflict(name: &'static str, first: String, second: String) = "E0146": "two types named `{name}` have different layouts, at `{first}` and `{second}`; give one a `#[data(name = \"…\")]` of its own";
-    reshaped(ty: &'static str, field: String, tag: u32, fix: &'static str) = "E0147": "`{ty}` was saved in a shape it no longer has: field `{field}` (tag {tag}) is the first the save does not fit; {fix}";
 }
 
 pub(crate) fn display(error: &Fragment, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

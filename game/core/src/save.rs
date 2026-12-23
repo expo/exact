@@ -91,14 +91,34 @@ pub enum LoadError {
     Links { entity: Entity, rule: LinkRule },
 }
 
-/// Checks a saved shape against the build's, as [`Shape::evolved`] does. A build
-/// that has names refuses a changed shape by its type and field; a delivery, which
-/// has none, by the type's id.
+macro_rules! refusals {
+    ($( $name:ident ($($arg:ident : $ty:ty),*) = $code:literal : $message:literal; )*) => {
+        $(pub(crate) fn $name($($arg: $ty),*) -> crate::data::refusal::Fragment {
+            #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+            { crate::data::refusal::Fragment::new(format!($message), $code, vec![$($arg.into()),*]) }
+            #[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+            { crate::data::refusal::Fragment::delivery($code, vec![$($arg.into()),*]) }
+        })*
+    };
+}
+
+#[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+refusals! {
+    reshaped(ty: &'static str, field: String, tag: u32, fix: &'static str) = "E0147": "`{ty}` was saved in a shape it no longer has: field `{field}` (tag {tag}) is the first the save does not fit; {fix}";
+}
+
+// A published page has no names. Leave the conversion to LoadError at the
+// caller so a page needs no extra copy of the error on each shape check.
+#[cfg(all(target_arch = "wasm32", not(debug_assertions)))]
+#[inline(always)]
+fn evolved(saved: &Shape, now: &Shape, id: u64, wire: &mut Wire) -> Result<(), DecodeError> {
+    saved.evolved(now, id, wire)
+}
+
+#[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
 fn evolved(saved: &Shape, now: &Shape, id: u64, wire: &mut Wire) -> Result<(), LoadError> {
     saved.evolved(now, id, wire).map_err(|error| {
-        if cfg!(all(target_arch = "wasm32", not(debug_assertions)))
-            || !matches!(error, DecodeError::Reshaped { .. })
-        {
+        if !matches!(error, DecodeError::Reshaped { .. }) {
             return error.into();
         }
         let Some(at) = saved.reshaped(now) else {
@@ -109,7 +129,7 @@ fn evolved(saved: &Shape, now: &Shape, id: u64, wire: &mut Wire) -> Result<(), L
         } else {
             "register a migration"
         };
-        LoadError::Content(crate::content::reshaped(at.ty, at.field, at.tag, fix))
+        LoadError::Content(reshaped(at.ty, at.field, at.tag, fix))
     })
 }
 

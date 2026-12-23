@@ -472,9 +472,10 @@ impl Shape {
             moved.filter(|_| by_tag).map(name)
         }
         match (self, current) {
-            (Shape::Seq(a, _), Shape::Seq(b, _))
-            | (Shape::Option(a), Shape::Option(b))
-            | (Shape::Array(a, _), Shape::Array(b, _)) => a.reshaped(b),
+            (Shape::Seq(a, _), Shape::Seq(b, _)) | (Shape::Option(a), Shape::Option(b)) => {
+                a.reshaped(b)
+            }
+            (Shape::Array(a, n), Shape::Array(b, m)) if n == m => a.reshaped(b),
             (Shape::Record(a), Shape::Record(b)) if a.id == b.id => {
                 within(&a.fields, &b.fields, false, |n| Reshaped {
                     ty: b.name,
