@@ -411,6 +411,10 @@ fn delivery_records_the_host_features_a_plan_selects() {
         assert!(!has(&text, build) && !has(&tooltip, build), "{build}");
     }
 
+    // An installed app without the code would drop the text, so the plan must ask for it.
+    let subtitle = features(include_str!("../tests/subtitle/app.contract"), &config);
+    assert!(has(&subtitle, "header_subtitle") && !has(&text, "header_subtitle"));
+
     // A pan handler needs the engine's presentation table, which pointer input alone lacks.
     let pointer = |event: &str, arguments: &str| {
         let source = format!(
