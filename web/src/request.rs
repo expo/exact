@@ -85,7 +85,6 @@ pub struct Server {
     mode_css: BTreeMap<(String, usize), String>,
     pointer: crate::viewport_pointer::Sheet,
     paired: bool,
-    ink_order: &'static str,
 }
 
 /// Compile, admit and project the ordinary release once. Serve its files alongside this renderer.
@@ -178,7 +177,6 @@ impl Server {
             mode_css: shared.control_mode_css.clone(),
             pointer: census.pointer.clone(),
             paired: shared.control_paired_paint,
-            ink_order: census.ink_order,
         })
     }
 
@@ -281,7 +279,7 @@ impl Server {
             &self.title,
             &self.lang,
             &page,
-            (self.ink_order, &sheets.root_css, self.pointer.sheets().1),
+            (census.ink_order, &sheets.root_css, self.pointer.sheets().1),
             &self.viewport,
             false,
         );
@@ -308,25 +306,25 @@ enum Policy {
 // Resolve the guard's dependencies and the route-name branches once, at publication.
 // The request engine alone decides the guard and data-dependent branches.
 fn policy(plan: &Plan, routes: &RouteTables, route: usize, sample: &str) -> Policy {
+    // At launch the engine checks the requested stack and every other tab root.
+    let stack = std::iter::successors(Some(route), |&i| routes.table.routes[i].parent);
+    let predicates = plan.route_guards.iter().filter_map(|guard| {
+        let i = guard.route.0 as usize;
+        (routes.table.routes[i].tab || stack.clone().any(|r| r == i)).then_some(guard.predicate)
+    });
     let mut inputs = BTreeSet::new();
-    let mut visit = Some(route);
-    while let Some(i) = visit {
-        for guard in plan.route_guards.iter().filter(|g| g.route.0 as usize == i) {
-            if crate::active::access(plan, guard.predicate, exact_plan::Opcode::LoadSlot)
-                .iter()
-                .any(|&id| plan.slots[id as usize].persist)
-            {
+    for read in crate::active::walk(plan, predicates.collect()) {
+        let id = read.args[0] as usize;
+        if read.op == exact_plan::Opcode::LoadSlot && plan.slots[id].persist {
+            return Policy::Shell;
+        }
+        if crate::active::reads_resource(read.op) {
+            let resource = &plan.resources[id];
+            if browser_source(plan, resource) {
                 return Policy::Shell;
             }
-            for id in plan.route_guard_resource_ids(guard) {
-                let resource = &plan.resources[id as usize];
-                if browser_source(plan, resource) {
-                    return Policy::Shell;
-                }
-                inputs.insert(plan.str(resource.name).to_owned());
-            }
+            inputs.insert(plan.str(resource.name).to_owned());
         }
-        visit = routes.table.routes[i].parent;
     }
     for resource in &plan.resources {
         if browser_source(plan, resource) {
@@ -391,6 +389,9 @@ fn settle<R: Read>(
         }
         let replies = budget.wave(engine.plan(), &work, fetch)?;
         for (request, reply) in work.iter().zip(replies) {
+            if !engine.accepts_reply(&request.capability) {
+                continue;
+            }
             deliver(engine, request, reply)?;
             let destination = engine.url();
             if destination != canonical {

@@ -138,6 +138,22 @@ fn settlement_drains_work_released_by_the_first_reply() {
 }
 
 #[test]
+fn cancelled_reply_in_the_same_wave_does_not_abort_the_page() {
+    let source = edit(
+        "extra(id, query) when detail",
+        "extra(id, query) when detail && first.value != \"first-answer\"",
+    );
+    let (answer, asked) = serve(
+        &server(&source),
+        DETAIL,
+        Limits { waves: 1, ..LIMITS },
+        answers,
+    );
+    assert_eq!(asked, [EXTRA, ITEM]);
+    assert_eq!(document(answer), (200, "7 first-answer List".into()));
+}
+
+#[test]
 fn web_entry_filters_unrelated_parameters_and_refuses_duplicate_values() {
     let server = server(FIXTURE);
     let (answer, asked) = serve(&server, "/items/%37?other=ignore&q=bl%75e", LIMITS, answers);
@@ -279,6 +295,8 @@ fn static_redirects_and_client_routes_bypass_the_engine() {
         "/old/7?x=é",
         "/old/7?%zz=bad",
         "/old/7?x=%zz",
+        "/old/7?fbclid",
+        "/old/7?utm=a&utm=b",
         "/old/7?edit=wrong",
         "/old/7?q=one&q=two",
         "//old/7",
@@ -290,6 +308,26 @@ fn static_redirects_and_client_routes_bypass_the_engine() {
     assert!(render_compiled(&server, "/login", LIMITS, never).is_none());
     let (answer, _) = serve(&server, DETAIL, LIMITS, answers);
     assert_eq!(document(answer).1, "7 first-answer second-answer List");
+}
+
+#[test]
+fn a_redirect_cannot_leave_a_closed_set_of_pages() {
+    let source = edit(
+        "type Reply",
+        r#"  article "/articles/:slug" render=build pages=["intro", "guide"]
+  redirect "/old/:slug" -> article status = 301
+  notfound render=build
+
+type Reply"#,
+    );
+    let server = server(&source);
+    let hit = render_compiled(&server, "/old/intro", LIMITS, never).unwrap();
+    assert_eq!(
+        (hit.status, hit.location.as_deref()),
+        (301, Some("/articles/intro"))
+    );
+    let miss = render_compiled(&server, "/old/unknown", LIMITS, never).unwrap();
+    assert_eq!((miss.status, miss.location), (404, None));
 }
 
 fn guarded() -> String {
@@ -353,6 +391,72 @@ fn held_guard_must_decide_before_the_item_is_fetched() {
             .unwrap()
             .contains("guard")
     );
+}
+
+#[test]
+fn a_background_tab_guard_holds_the_requested_page() {
+    let source = edit("  list \"/\"", "  tab list \"/\"")
+        .replace(
+            "type Reply",
+            r#"  tab account "/account" render=request:
+    when session.value == "open" else redirect list
+
+type Reply"#,
+        )
+        .replace(
+            "  state count",
+            "  resource session = secret() as shape Reply else empty()\n  state count",
+        );
+    let (answer, asked) = serve(&server(&source), DETAIL, LIMITS, |_| ok("denied"));
+    assert_eq!(asked, ["https://requests.example/api/secret"], "{answer:?}");
+    assert_eq!(
+        (answer.status, answer.location.as_deref()),
+        (302, Some("/"))
+    );
+
+    let browser = source
+        .replace(
+            "session = secret() as shape Reply else empty()",
+            "session = exactTime()",
+        )
+        .replace("session.value", "session.locale");
+    assert!(render_compiled(&server(&browser), DETAIL, LIMITS, never).is_none());
+}
+
+#[test]
+fn guard_inputs_include_prerequisites_in_the_plan() {
+    let http = "secret() as shape Reply else empty()";
+    for source in [http, "exactTime()"] {
+        let program = guarded()
+            .replace(
+                "  resource session",
+                &format!("  resource key = {source}\n  resource session"),
+            )
+            .replace("closed(id) when false", "closed(id) when current(key)");
+        let mut raw = contract::compile(&program).unwrap();
+        let id = |name| {
+            raw.resources
+                .iter()
+                .position(|r| raw.str(r.name) == name)
+                .unwrap()
+        };
+        let (session, excluded) = (id("session"), id("excluded"));
+        // Contract admits only ungated guard roots. Seed the prerequisite in the plan.
+        raw.resources[session].gate = raw.resources[excluded].gate;
+        let routes = Routes::new(&raw).unwrap();
+        let route = routes.table.matches_pattern_index(DETAIL).unwrap();
+        match policy(&Plan::new(&raw), routes.tables(), route, DETAIL) {
+            Policy::Render(inputs) => {
+                assert_eq!(source, http);
+                assert_eq!(
+                    inputs,
+                    BTreeSet::from(["key".to_owned(), "session".to_owned()])
+                );
+            }
+            Policy::Shell => assert_eq!(source, "exactTime()"),
+            Policy::Refuse(why) => panic!("{why}"),
+        }
+    }
 }
 
 #[test]
@@ -544,6 +648,31 @@ fn browser_inputs_refuse_before_work() {
         };
         assert!(refusal.contains(name), "{name}: {refusal}");
     }
+}
+
+#[test]
+fn a_request_uses_its_own_layer_order() {
+    let source = edit(
+        "          text privateAnswer.value",
+        r#"          column color="ink":
+            column -exact-mode="density=roomy":
+              text privateAnswer.value"#,
+    );
+    let dir = app(&source);
+    let design = "forma pins
+
+axes
+  density = compact | roomy
+
+theme
+  ink = #112233 scheme=fixed
+    when density=roomy: #aabbcc
+";
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let server = prepare(dir.path()).unwrap();
+    let (answer, _) = serve(&server, DETAIL, LIMITS, answers);
+    assert_eq!(answer.status, 200);
+    assert!(!answer.html.contains("data-exact-layers"), "{answer:?}");
 }
 
 #[test]
@@ -862,9 +991,18 @@ fn only_a_selected_failure_read_handles_the_failure() {
         "  derive unavailable = failed(first)\n  state count",
     )
     .replace(
+        "        button press=increment",
+        "        Badge(flag=unavailable)\n        button press=increment",
+    )
+    .replace(
         "          text first.value testId=\"first\"",
         "          text (query == \"blue\" && unavailable) ? \"Unavailable\" : first.value",
-    );
+    ) + r#"
+component Badge(flag: bool):
+  state prior = flag
+  view:
+    text prior ? "Error" : "OK"
+"#;
     let server = server(&source);
     for (url, status) in [(DETAIL, 200), ("/items/7?q=red", 502)] {
         let (answer, _) = serve(&server, url, LIMITS, |url| match url {

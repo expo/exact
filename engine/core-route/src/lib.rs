@@ -545,7 +545,8 @@ impl Routes {
             let canonical = loc::canonical_resolved(r, p, q, t, rd, false, Some(&url))?;
             if !rd.is_empty() {
                 let redirect = self.rewrite_redirect(raw)?;
-                if redirect.1.is_some() {
+                // A target outside its pages= set falls back to the original URL with notfound.
+                if redirect.1.is_some() && self.table.matches_pattern_index(&redirect.0).is_some() {
                     // Location also forwards the external parameters filtered out above.
                     loc::split_query(raw)?;
                     return Ok(redirect);

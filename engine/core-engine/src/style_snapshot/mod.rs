@@ -1111,6 +1111,7 @@ where
                 return Err("The request still has pending work".into());
             }
             // Only reads made by the selected view handle an upstream failure.
+            eval.cached_derives.get_mut().fill(None);
             let failures = eval
                 .failed_resources
                 .iter()
