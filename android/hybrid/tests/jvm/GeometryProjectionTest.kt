@@ -664,9 +664,16 @@ internal fun testFieldReveal() = with(NestedField()) {
     scene.applyTextMetadata(1, id = field.id)
     inner.scrollY = 0f
     check(reveal() && inner.scrollY == 300f)
-    field.fieldHints = FieldHints(0, 0, scrollMarginBottom = -10f)
+
+    field.height = 20f
+    field.fieldHints = FieldHints(0, 0, scrollMarginBottom = 20f)
     inner.height = 260f
     check(reveal() && inner.scrollY == 320f)
+    inner.scrollY = 300f
+    field.height = 40f
+    field.fieldHints = FieldHints(0, 0, scrollMarginBottom = -10f)
+    reveal()
+    requireHybridEquals(320f, inner.scrollY, "a new line replaces the validation message")
     field.generation++
     inner.height = 240f
     check(!reveal() && inner.scrollY == 320f)
