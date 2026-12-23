@@ -31,12 +31,41 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 22 of the 40 screen URLs. They are
-`status-bar`, `nav-inline`, `nav-large`, `nav-search`, `nav-toolbar`, `more`,
-`vertical-bar`, `strip`, `carousel`, `camera`, `segments`, `panes`, `margins`, `ancestors`,
-`moving-edge`, `scroll-policies`, `fullscreen`,
-`sheet-nested`, `sheet-page`, `sheet-form`, `sheet-detents` and `sheet-fitted`.
-A route counts here even when some of its cases still need comparison.
+On 2026-12-22, Duo Lab declares 31 of the 40 screen URLs. Nine still
+need routes in the shipping app. They are `bars`, `captures`, `dialog`,
+`extend`, `extended-layout`, `feedback`, `native-views`, `popover` and
+`reach`. A route counts here even when some of its cases still need
+comparison.
+
+## Geometry on 2026-12-22 (C35)
+
+Open Geometry in Combinations. The teal box takes half the page width
+and a tenth of its height. At a fixed window size, set the page width
+to 584 and change the right inset from 84 to 85. The box shrinks from
+250 to 249.5. The labels switch from a row to a column without a remount.
+Check `duo_geometry_reads_the_content_root_and_stops_self_measurement`.
+
+On the iOS 27.2 Duo simulator, open the same page from folded to flat
+and return. The content width goes from 382 to 867 points and back.
+At 130 degrees the division is active. Flat, its record remains with
+`active` false. Compare the rendered box with the controller's safe
+rectangle within half a point. On the SE, collapse the title and tap
+Measure positions again. The box can be above the visible area while
+the controller reading stays positive. The tap samples the viewport
+and the label inside the box. It does not subscribe to every scroll.
+
+On the 17 Pro simulator the page initially fits. Selecting the scroll
+view can collapse the large title and put the box under the bar before
+the first scroll. Check the initial 16-point gap against UIKit and the
+separate controller-selected position in
+`chrome_nominates_lone_native_root_scroll_and_refuses_drop_seed`.
+
+“Start growing” adds one point to the last reading. The first batch
+stops at a reading of 8 and a width of 9. Continue reaches 16 and 17.
+Check the stable revision and zero clock wakes in
+`duo_geometry_uses_the_mounted_page_and_settles`. This exercises the
+committed geometry feedback limit. The separate dependency diagnostic
+for an unstable local safe-area reader remains open under C44.
 
 ## Ancestors on 2026-12-22 (C41)
 

@@ -476,7 +476,7 @@ extension FrameObserver {
       for (key, view) in h.views where view.window === window {
         guard let id = h.testIdentifier(key),
           id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-") || id.hasPrefix("sa-padding-")
-            || id.hasPrefix("sa-additional-")
+            || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
         if let picture = view as? UIImageView, id == "sa-art-hero" {
@@ -484,7 +484,7 @@ extension FrameObserver {
           layout["cover"] = picture.contentMode == .scaleAspectFill
         }
         if id == "sa-art-hero" || id == "sa-ignore-top-text" || id == "sa-padding-row-text"
-          || id == "sa-additional-title",
+          || id == "sa-additional-title" || id == "sa-geometry-units",
           let page = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
         {

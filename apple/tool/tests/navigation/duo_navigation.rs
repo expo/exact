@@ -1231,3 +1231,64 @@ fn duo_additional_insets_leave_the_box_on_the_controller_edge() -> Result<()> {
     assert_eq!(states[8]["clockWakes"], 0);
     Ok(())
 }
+
+#[test]
+#[ignore = "compares page-relative units and viewport readings with mounted UIKit views"]
+fn duo_geometry_uses_the_mounted_page_and_settles() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Measure positions","wait-for-clock":"settle"}),
+        json!({"press":"Start growing","wait-for-clock":"settle"}),
+        json!({"press":"Continue","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+        json!({"press":"Reset","wait-for-clock":"settle"}),
+        json!({"scroll":"0","wait-for-clock":"settle"}),
+        json!({"press":"Measure positions","wait-for-clock":"settle"}),
+    ];
+    let states = duo_presentations("Geometry", "/safe-areas/geometry", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for (i, state) in states.iter().enumerate().skip(1) {
+        let layout = &state["artLayout"];
+        let [left, top, w, h] = frame(&layout["safe"]);
+        let [x, y, width, height] = frame(&layout["sa-geometry-units"]);
+        assert!(close(x, left + 16.));
+        if i < 7 {
+            assert!(close(y, top + 16.));
+        } else {
+            assert!(y < top, "tile y {y} did not scroll under the bar at {top}");
+        }
+        assert!(close(width, w / 2.) && close(height, h / 10.));
+        let [a, b, ..] = frame(&layout["sa-geometry-chip-Folds"]);
+        let [c, d, ..] = frame(&layout["sa-geometry-chip-Bands"]);
+        assert_eq!((c > a, d > b), (w >= 500., w < 500.));
+        for id in ["sa-geometry-units-verdict", "sa-geometry-spaces-verdict"] {
+            assert_eq!(label(state, id)["text"], "as expected", "{id}");
+        }
+        for edge in ["top", "right", "bottom", "left"] {
+            let id = format!("sa-geometry-root-{edge}-verdict");
+            assert_eq!(label(state, &id)["text"], "holds", "{id} step {i}");
+        }
+        if i == 2 || i == 8 {
+            let [cx, cy, ..] = frame(&layout["sa-geometry-caption"]);
+            let text = label(state, "sa-geometry-window")["text"].as_str().unwrap();
+            let values: Vec<_> = text
+                .split_whitespace()
+                .filter_map(|v| v.trim_end_matches(',').parse::<f64>().ok())
+                .collect();
+            assert_eq!(values.len(), 4, "{text}");
+            for (observed, actual) in values.into_iter().zip([x, y, cx - x, cy - y]) {
+                assert!(close(observed, actual), "{text} vs {actual}");
+            }
+        }
+        if (3..=5).contains(&i) {
+            assert_eq!(
+                frame(&layout["sa-geometry-grower"])[2],
+                if i == 3 { 9. } else { 17. }
+            );
+        }
+    }
+    assert!(states[6]["artLayout"]["sa-geometry-grower"].is_null());
+    assert_eq!(states[4]["clockRevision"], states[5]["clockRevision"]);
+    assert_eq!(states[5]["clockWakes"], 0);
+    Ok(())
+}
