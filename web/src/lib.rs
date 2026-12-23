@@ -399,10 +399,6 @@ fn lower_plan(
     manifest: &contract::Manifest,
     production: bool,
 ) -> Result<(), Box<Diagnostic>> {
-    if !plan.theme.is_empty() {
-        // A new plan can reuse the buffer addresses that key the bridge's theme tables.
-        exact_plan_kernel_helpers::bridge::role_overrides(plan);
-    }
     admission::auth::lower(plan, &manifest.json);
     app_data::delivery(plan, manifest, production)?;
     admission::authored_data(&manifest.json)?;

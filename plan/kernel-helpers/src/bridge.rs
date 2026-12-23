@@ -438,8 +438,7 @@ fn apply_pins<'a>(
     Some(digits.iter().fold(0, |tuple, d| tuple * d.radix + d.value))
 }
 
-/// A plan's theme tables, one an app tuple as it is first bound, and how many
-/// [`ThemeTables`] hold them.
+/// Each mode tuple gets a table on its first read.
 struct HeldTables {
     plan: *const exact_plan::Plan,
     holders: usize,
@@ -447,8 +446,7 @@ struct HeldTables {
 }
 
 thread_local! {
-    /// The tables of the plans held now, so a themed list's thousand rows bind
-    /// one by pointer instead of building it each.
+    /// Nested builds can read different plans on the same thread.
     static THEME_TABLES: std::cell::RefCell<Vec<HeldTables>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// The app tuple of the rows being set (LLP 1121 D5): the window's,
@@ -457,18 +455,20 @@ thread_local! {
     static TUPLE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// Keeps the theme tables built for a plan on this thread while it lives. It
-/// borrows the plan, whose address names it only until it is changed or
-/// dropped: the next plan may be built in the same place. Never forget one
-/// (`std::mem::forget`): its tables would outlive the plan.
-#[must_use]
+/// The borrow keeps the plan at a stable address with unchanged tokens.
+/// Drop the guard on this thread. Leaking it with `std::mem::forget` would
+/// let a later plan at the same address read these tables.
 pub struct ThemeTables<'p> {
     plan: &'p exact_plan::Plan,
     thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
-/// Keep `plan`'s theme tables for a caller that sets many of its rows.
-pub fn hold_theme_tables(plan: &exact_plan::Plan) -> ThemeTables<'_> {
+/// Share tables across rows until the last guard for this plan drops.
+#[must_use]
+pub fn hold_theme_tables(plan: &exact_plan::Plan) -> Option<ThemeTables<'_>> {
+    if plan.theme.is_empty() {
+        return None;
+    }
     THEME_TABLES.with_borrow_mut(|held| {
         match held.iter_mut().find(|h| std::ptr::eq(h.plan, plan)) {
             Some(held) => held.holders += 1,
@@ -479,15 +479,15 @@ pub fn hold_theme_tables(plan: &exact_plan::Plan) -> ThemeTables<'_> {
             }),
         }
     });
-    ThemeTables {
+    Some(ThemeTables {
         plan,
         thread: std::marker::PhantomData,
-    }
+    })
 }
 
 impl Drop for ThemeTables<'_> {
     fn drop(&mut self) {
-        // The thread's tables may be gone before a holder is, as it ends.
+        // Thread shutdown can destroy the cache before the last guard.
         let _ = THEME_TABLES.try_with(|held| {
             held.borrow_mut().retain_mut(|h| {
                 h.holders -= usize::from(std::ptr::eq(h.plan, self.plan));
@@ -523,8 +523,8 @@ pub fn theme_table(plan: &exact_plan::Plan) -> Table {
 
 /// `plan`'s theme as a parse binds it in app tuple `tuple`: each entry under
 /// its name, its value that tuple's slice when it varies (LLP 1121 D5), and
-/// an override under its role's spelling too. Built once a tuple while the
-/// plan is held ([`hold_theme_tables`]), else on each call.
+/// an override under its role's spelling too. [`hold_theme_tables`] builds
+/// one table per tuple on demand. An unguarded call builds a fresh table.
 pub fn theme_table_at(plan: &exact_plan::Plan, tuple: u32) -> Table {
     THEME_TABLES.with_borrow_mut(|held| {
         let Some(held) = held.iter_mut().find(|h| std::ptr::eq(h.plan, plan)) else {
