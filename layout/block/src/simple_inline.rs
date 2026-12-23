@@ -299,7 +299,8 @@ fn try_answer_cold_block_inner(
     let separate = tree.parent(node).is_none() || sp.new_formatting_context || super::separate(s);
     let rec_obs = cold.recording_obs();
     let (my_serial, keeps_run) = cold.start_run(ctx, (node, &info), sp, total_kids);
-    let mut can_bookmark = abs_kids == 0
+    // A bookmark names children by their index in the box, hidden ones included.
+    let mut can_bookmark = visible_kids == kids.len()
         && rec_obs
         && !shrink_to_fit
         && super::resume::container(&metrics, s, sp, separate);

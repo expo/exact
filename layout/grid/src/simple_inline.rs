@@ -512,6 +512,7 @@ pub(crate) fn try_answer_cold_grid(
                 probe_fixed_x,
             };
         } else {
+            let fitted = mgeo.fit_inline;
             let (w, h, pad, bl, pr) =
                 solve_childless_item(tree, it.node, cs, &mut mgeo, it.is_leaf, cold.leaf_memos)?;
             it.nat_size = [w, h];
@@ -520,6 +521,7 @@ pub(crate) fn try_answer_cold_grid(
                 padding: pad,
                 baseline: bl,
                 fixed_x: mgeo.space.fixed[0],
+                fitted,
             };
         }
         let mb = mgeo.margin[1][0].unwrap_or_default() + mgeo.margin[1][1].unwrap_or_default();
@@ -586,6 +588,8 @@ pub(crate) fn try_answer_cold_grid(
             calc,
         )?;
         let slot = prev.map(|pf| (pf, idx));
+        // A width the measuring pass fitted is fixed here.
+        let fitted = fgeo.fit_inline || matches!(it.nat, ItemNat::Childless { fitted: true, .. });
         let (cid, child_run, in_slot, child) = if it.has_kids {
             if fgeo.fit_inline {
                 return None;
@@ -629,6 +633,7 @@ pub(crate) fn try_answer_cold_grid(
                     padding,
                     baseline,
                     fixed_x,
+                    ..
                 } if fgeo.space.fixed[1].is_none()
                     && cs.size[1] == LengthValue::Auto
                     && cs.aspect_ratio.is_none()
@@ -675,7 +680,7 @@ pub(crate) fn try_answer_cold_grid(
         } else {
             overflow = union(overflow, child.overflow, offset);
         }
-        if rec_obs && !(keeps_run && in_slot) {
+        if rec_obs {
             let row_auto = rows[row_i].min == Breadth::Auto || rows[row_i].max == Breadth::Auto;
             record_grid_child_obs(
                 ctx.arena,
@@ -685,6 +690,7 @@ pub(crate) fn try_answer_cold_grid(
                 cols,
                 (c0, c1, row_auto),
                 (cid, child_run),
+                (fitted, keeps_run && in_slot),
             );
         }
         placed.push_retained(
