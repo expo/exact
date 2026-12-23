@@ -1,6 +1,7 @@
 check = "cargo test -p exact-android --test build_script packaged"
 gate = false
 paths = [
+    "android/hybrid/Cargo.toml",
     "android/hybrid/build.sh",
     "android/hybrid/tests/build_script.rs",
 ]

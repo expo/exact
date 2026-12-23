@@ -3511,8 +3511,8 @@ grow = [
 
 [[piece]]
 path = "android/hybrid"
-check = "cargo test -p exact-android"
-seeded = "cargo test -p exact-android"
+check = "cargo test -p exact-android && cargo test -p exact-android --test build_script"
+seeded = "cargo test -p exact-android && cargo test -p exact-android --test build_script"
 interface = "engine/api/src/lib.rs"
 ceiling = 1400
 grow = [
