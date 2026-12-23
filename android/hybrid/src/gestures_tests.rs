@@ -191,6 +191,70 @@ fn opacity_and_translate_timings_reach_the_canvas() {
     assert_eq!((float(24), float(112), float(116)), (4., 0., 25.));
 }
 
+#[cfg(all(exact_native, exact_android_canvas))]
+#[test]
+fn none_disables_all_three_canvas_timings_until_the_next_choice() {
+    use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
+    let plan = contract::compile(
+        r#"component App:
+  state still = false
+  action toggle:
+    still = !still
+  view:
+    column:
+      button "Toggle" press=toggle
+      Badge(label="First")
+      Badge(label="Second")
+      column opacity=(still ? 0 : 1) translate=(still ? "40px 0px" : "0px 0px") scale=(still ? 0.5 : 1) transition=(still ? "none" : "opacity 200ms ease, scale 300ms, translate 400ms")
+component Badge(label: string):
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        viewport,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let check = |session: &mut Session, flags| {
+        let bytes = session.take_and_acknowledge_delta().unwrap();
+        let start = bytes.windows(4).position(|w| w == b"MOTN").unwrap();
+        let word = |i| u32::from_le_bytes(bytes[start + i..start + i + 4].try_into().unwrap());
+        assert_eq!((word(4), word(36)), (1, flags), "scale curve {}", word(40));
+        if flags == 0 {
+            assert_eq!(
+                (f32::from_bits(word(24)), f32::from_bits(word(32))),
+                (40., 0.5)
+            );
+            assert_eq!(word(40), 0, "the unused scale slot must still decode");
+        }
+    };
+    let timed = 1 | 4 | 8;
+    check(&mut session, timed);
+    let snap = session.snapshot();
+    let button = snap
+        .all_reading_order()
+        .into_iter()
+        .map(|key| snap.item(key).unwrap().node)
+        .find(|node| node.flags & exact_scene::flag::PRESSABLE != 0)
+        .unwrap();
+    for (time, flags) in [(100, 0), (200, timed)] {
+        let revision = session.snapshot().header.revision;
+        assert!(session.press(revision, button.node, button.generation, time));
+        check(&mut session, flags);
+    }
+}
+
 #[test]
 fn hybrid_gesture_session_drives_swipe_transform_and_handoff_sheet() {
     let mut s = HybridGestureSession::new(8.0);

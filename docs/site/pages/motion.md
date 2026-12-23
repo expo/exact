@@ -25,7 +25,7 @@ component Card:
 - **Properties:** `translate`, `scale`, `rotate`, `opacity`, `color`, `background-color`, `border-color` and each side, `-exact-tint-color`, `box-shadow`, a numeric `height`, and the SVG properties `fill`, `stroke`, `stroke-dashoffset`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry` and `d`. Layout properties such as `width`, `margin` and `gap` are refused with `lower-attr-value`: use `-exact-layout-transition` for them.
 - **Easings:** `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `cubic-bezier()`, `steps()`, `linear()` and `-exact-spring()`.
 - A node takes at most 8 transitions, each with its own duration, easing and delay. Interrupting and reversing one follow the CSS Transitions rules.
-- A bound value, such as `transition=(still ? "none" : "opacity 200ms ease")`, turns a transition on and off. Android refuses it (`style-binding.computed`).
+- A bound value, such as `transition=(still ? "none" : "opacity 200ms ease")`, turns a transition on and off. If `exact check android` reports `style-binding.computed`, use a literal transition list.
 - Duration and easing tokens from `app.forma` can stand in for durations and easings here and in `animation` (see [Design tokens with Forma](forma.md)).
 
 | Transition | Web | iOS | macOS | Android | Linux |
@@ -40,7 +40,8 @@ component Card:
 | `steps()` or `linear()` easing | Yes | Refused | Refused | Not yet | Refused |
 
 - macOS animates `scale` only when the box keeps its size.
-- Android plays `opacity`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing. A box with a `gesture`, or a photo moved by `transformDragFor`, moves on the gesture's spring instead. A `video` or native view, or one inside a fading box, takes its final opacity immediately. A box fading to zero stops accepting new touches at once.
+- Android plays `opacity`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing. A box with a `gesture`, or a photo moved by `transformDragFor`, moves on the gesture's spring instead.
+- On Android, a box fading to zero stops accepting new touches at once. Video and native views take their final opacity immediately, even inside a fading box. They appear or disappear as soon as the value changes, including during a delay.
 - `exact check android` refuses a transition that would animate `rotate`, and one that names `opacity` or `translate` but cannot play (`host.android.transition.<property>`). The last entry that matches each property wins, including `all`. For example, `transition="rotate 1s, rotate 0s"` passes because the change is immediate.
 - Linux plays only a literal `height` transition on a [sheet](#resize-a-sheet).
 

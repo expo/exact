@@ -457,8 +457,8 @@ class ExactActivity : MotionActivity() {
         if (videoHost.enabled) {
             canvasView.videoAncestorCheck = { id -> videoHost.isVideoAncestor(id) }
             canvasView.videoPreLayerPunch = videoHost::punchVideoDescendants
+            canvasView.videoVisibleCheck = videoHost::isVideoVisible
             if (EXACT_NATIVE_VIEWS_ENABLED) {
-                canvasView.videoVisibleCheck = videoHost::isVideoVisible
                 canvasView.videoLiveSpecCheck = videoHost::hasLiveVideoSpec
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }

@@ -804,7 +804,50 @@ final class CanvasHandoffTest {
     // The video host subscribes even when no native view is linked.
     static final class StylePlayback {
         public static void main(String[] args) {
+            new CanvasHandoffTest(false).fadeOverlay(KIND_VIDEO, true);
+            new CanvasHandoffTest(false).fadeOverlay(KIND_VIDEO, false);
             new CanvasHandoffTest(false).stylePlayback();
+        }
+    }
+
+    private void fadeOverlay(int kind, boolean ancestor) {
+        var box = scene.getNodes().get(1);
+        list.setKind(kind);
+        list.setFlags(0);
+        var fading = ancestor ? box : list;
+        var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
+        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0));
+        scene.getMotionIds$main().add(fading.getId());
+        SceneMetadataKt.rebuildGestureAncestors(scene);
+        if (kind == KIND_VIDEO) {
+            canvas.setVideoAncestorCheck(id -> id == 1);
+            canvas.setVideoVisibleCheck$main(id -> ExactVideoHost.Companion.projectVideoGeometry(
+                    scene, list, 0, canvas::gestureTransform$main) != null);
+            canvas.setVideoPreLayerPunch((c, node, w, h, d, vh, hidden, transform, punch) -> {
+                ExactVideoHost.Companion.punchVideoDescendants(c, scene, node, w, h, d, vh, hidden,
+                        transform, canvas.getVideoAncestorCheck(), punch, 0);
+                return Unit.INSTANCE;
+            });
+        } else {
+            canvas.setNativeViewAncestorCheck$main(id -> id == 1 && fading.getOpacity() > 0);
+            canvas.setNativeViewPunchClipOut$main((c, id, d, w, h) ->
+                    fading.getOpacity() > 0 ? -1 : ExactCanvasView.PUNCH_SKIP_HIDDEN);
+            canvas.setNativeViewPreLayerPunch$main((c, node, w, h, d, vh, hidden, transform, punch) ->
+                    punch.invoke(c, list, list.getWidth(), list.getHeight()));
+        }
+        scene.setGesturesVersion(1);
+        canvas.syncGesturesFromScene$main();
+        var sample = canvas.gestureTransform$main(fading.getId());
+        // Fade out, reverse midway, then fade in from zero with a delay.
+        for (float[] frame : new float[][]{{0, 1}, {0, .5f}, {1, .5f}, {0, 0}, {1, 0}, {1, .5f}, {1, 1}}) {
+            fading.setOpacity(frame[0]);
+            sample.setOpacityOverride(frame[1]);
+            var draw = new android.graphics.Canvas();
+            canvas.draw(draw);
+            boolean open = draw.ops.stream().takeWhile(op -> !op.op.equals("saveLayerAlpha")).anyMatch(op -> op.isClear);
+            boolean closed = draw.ops.stream().noneMatch(op -> op.isClear);
+            expect(frame[0] == 0 ? closed : open,
+                    "overlay " + kind + " ancestor=" + ancestor + " target=" + frame[0] + " sample=" + frame[1] + draw.ops);
         }
     }
 
@@ -864,6 +907,8 @@ final class CanvasHandoffTest {
     }
 
     static void run() {
+        new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, true);
+        new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, false);
         for (var change : DragChange.values()) new CanvasHandoffTest().changedDuringDrag(change);
         for (boolean cancel : new boolean[]{false, true}) {
             new CanvasHandoffTest().fadeDuringDrag(false, cancel);

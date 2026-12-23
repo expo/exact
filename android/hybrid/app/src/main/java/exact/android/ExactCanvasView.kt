@@ -754,7 +754,9 @@ class ExactCanvasView(
         val isOutgoingPreview = ExactPredictiveBack.ENABLED && pb != null && node.id == pb.outgoingNodeId
         val gt = gestures.transformFor(node.id)
         val opacity = gt.opacityOr(node.opacity)
-        if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot) || opacity <= 0f ||
+        // A mounted overlay needs its hole even during a fade-in delay.
+        if (opacity <= 0f && (node.opacity <= 0f || !nodeHasRenderOverlay(node.id))) return
+        if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot) ||
             node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
@@ -892,8 +894,7 @@ class ExactCanvasView(
             if (s >= 0) canvas.restoreToCount(s)
             return
         }
-        if (EXACT_NATIVE_VIEWS_ENABLED && node.kind == KIND_VIDEO && videoVisibleCheck?.invoke(node.id) == false) return
-        primitives.punchClearShape(canvas, node, wPx, hPx)
+        if (videoVisibleCheck?.invoke(node.id) == true) primitives.punchClearShape(canvas, node, wPx, hPx)
     }
 
     private fun drawNodeBody(
@@ -910,10 +911,8 @@ class ExactCanvasView(
         hasVideoDescendant: Boolean = videoAncestorCheck?.invoke(node.id) == true,
         suppressVideoPunch: Boolean = false,
     ) {
-        // Avoid isolating KIND_VIDEO inside saveLayerAlpha; TextureView applies effective opacity
-        // directly. When an ancestor opens saveLayerAlpha around a video descendant, punch the
-        // video hole on the enclosing canvas first so restoring the alpha layer does not leave
-        // opaque root pixels hiding the TextureView underneath.
+        // Overlays apply their own opacity. Clear the enclosing canvas before the alpha
+        // layer so opaque pixels behind the layer cannot hide a mounted overlay.
         val isOverlayLeaf = node.kind == KIND_VIDEO || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
         val opacity = gestures.transformFor(node.id).opacityOr(node.opacity)
@@ -922,6 +921,7 @@ class ExactCanvasView(
                 if (hasVideoDescendant) invokePreLayerPunch(videoPreLayerPunch, canvas, node, wPx, hPx)
                 if (hasNativeViewDescendant) invokePreLayerPunch(nativeViewPreLayerPunch, canvas, node, wPx, hPx)
             }
+            if (opacity <= 0f) return
             primitives.saveLayer(canvas, scene, node, wPx, hPx, opacity)
         } else {
             -1
