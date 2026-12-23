@@ -64,7 +64,7 @@ Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raisi
   - `--pick`: open an interactive iOS Simulator picker on a TTY before launching iOS (refused with `dev.refused` when non-interactive, `--once`, `--json`, or `host = web`).
   - `--no-interactive`: disable TTY single-key controls and interactive pickers.
   - `--lan` shares the web preview with devices on a trusted private IPv4 network. The local browser still opens the loopback URL. On another device, replace `127.0.0.1` with the development computer's private IPv4 address. The native Linux host has no web server and refuses this flag.
-  - `--once` builds once for the selected host, defaulting to web. For iOS, run interactive preflight, resolve the simulator and stamp the app into a temporary directory. Report success only after stamping succeeds. Discard the bundle on exit. Skip the web build, simulator boot, installation and launch.
+  - `--once` builds once for the selected host, defaulting to web. For iOS, run interactive preflight, resolve the simulator and stamp the app into a temporary directory. Save an explicit simulator choice and report success only after stamping succeeds. Discard the bundle on exit. Skip the web build, simulator boot, installation and launch.
 - **Named arguments:**
   - `--port` accepts an HTTP port from 0 to 65535. Omit it to scan `8765..=8864` for the first free port or pass 0 for an OS-assigned port.
   - `--sim` (`string`): iOS Simulator selector (UDID, exact name, or unambiguous case-insensitive iOS substring; overrides `EXACT_SIM` and `.exact/simulator`).
@@ -117,7 +117,7 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
        - Else if `.exact/simulator` names one of the booted candidates, select it.
        - Else return `Selection::Ambiguous(booted)`: on a TTY, `exact dev` opens the interactive picker; non-interactive callers receive `dev.refused` listing each booted simulator and `--sim <udid|name>`.
      - If 0 iPhones are booted: prefer the UDID remembered in `.exact/simulator` if still eligible, else the newest iOS runtime's `iPhone-*-Pro` model, else the newest available iPhone.
-- **Persistence:** Whenever the user explicitly names `--sim` or chooses a device in the interactive picker, atomically write `<udid>\n` to `<app>/.exact/simulator` (temp file + rename).
+- Interactive launches save the device selected by `--sim`, `EXACT_SIM` or the picker. Write `<udid>\n` to `<app>/.exact/simulator` atomically by renaming a temporary file.
 - **Lifecycle, window raising, and launch:**
   - Boot shut-down simulator via `simctl boot <udid>` + `simctl bootstatus <udid> -b`.
   - Raise the simulator window (`open -a Simulator --args -CurrentDeviceUDID <udid>`, falling back to `open devices://device/open?id=<udid>` when Simulator.app is absent; skipped when `EXACT_SHOW_SIMULATOR=0`).
@@ -145,7 +145,7 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
     - For an app-source carrier, point to `exact open ios` for a deterministic carrier session.
     - The interactive host has no network transport or socket client to answer HTTP requests. If the compiled plan needs an HTTP source, name the first such source, omit its URL and point to a standalone simulator build. A deterministic session can still answer the request over its socket.
     - Warm Core cache hits stamp without recompiling Exact's Rust or Swift. The first run after editing `App.swift` or Swift host sources rebuilds the resident cache once (or surfaces the publisher error when `cache:apple-resident` is declared absent); `ResidentKind::Canvas` compiles a per-app binary per `prebuilt.rs:851-879`.
-    - In a source checkout, the resident host and the Simulator catalogue resolve the locked workspace graph. Cargo may fetch packages missing from the local cache unless configured for offline use. If resolution fails, preserve Cargo's error and give the command to populate the cache.
+    - In a source checkout, Cargo resolves the locked workspace graph for the Simulator catalogue and the Core and Calls development hosts. During metadata resolution, Cargo may fetch missing packages unless configured for offline use. Preserve Cargo’s error and suggest `cargo fetch --locked` for missing dependencies.
 - **Development cache locations.** For apps under the checkout’s `apps/`, use `target/dev-<platform>/<checkout-relative app path>/host` for web, iOS and macOS. This keeps generated files outside the source paths the gate fingerprints. Other apps use `<app>/.exact/dev-<platform>`.
 - **Rotating generation directories for re-stamping (no `Publication` lock deadlock):**
   - Each `Publication` holds an exclusive lock on its output directory (`apple/tool/src/build/publication.rs:25-55`). `exact dev` therefore stamps into invocation-unique rotating generation directories `<iOS cache>/run-<pid>-<ms>/gen-<n>/`, retaining the previous `Publication` until the new generation stamps and installs cleanly, then dropping and pruning older generations.

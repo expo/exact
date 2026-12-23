@@ -316,10 +316,8 @@ pub(super) fn input_key(
     read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
 ) -> Result<Identity> {
     let manifest = workspace.join("Cargo.toml");
-    let manifest = manifest
-        .to_str()
-        .ok_or("Cargo manifest path is not UTF-8")?;
-    let args = catalogue::metadata_args(Some(manifest));
+    let path = manifest.to_str().ok_or("Cargo.toml path is not UTF-8")?;
+    let args = catalogue::metadata_args(Some(path));
     let output = run("cargo", &args).map_err(catalogue::metadata_failure)?;
     let metadata: serde_json::Value = serde_json::from_str(&output)?;
     let packages = metadata["packages"]
@@ -357,12 +355,10 @@ pub(super) fn input_key(
             .find(|p| p["id"] == id)
             .ok_or("resolved package is missing")?;
         let identity = if package["source"].is_null() {
-            let manifest = Path::new(
-                package["manifest_path"]
-                    .as_str()
-                    .ok_or("package lacks manifest")?,
-            );
-            let relative = manifest
+            let manifest = package["manifest_path"]
+                .as_str()
+                .ok_or("package lacks manifest")?;
+            let relative = Path::new(manifest)
                 .strip_prefix(workspace)
                 .map_err(|e| e.to_string())?;
             roots.insert(relative.parent().ok_or("manifest lacks directory")?);

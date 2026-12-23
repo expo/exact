@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
     fs,
-    io::{self, BufRead, Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -278,13 +278,18 @@ fn run_id() -> String {
 
 fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     if host == Some("ios") {
-        let sim = match build_ios_once(app, sim_arg) {
-            Ok(sim) => sim,
-            Err(err) => return Outcome::refused(vec![launch_refusal(app, err)]),
+        if let Err(error) = Resident::preflight_interactive(DEV_SESSION, app) {
+            return Outcome::refused(vec![launch_refusal(app, error)]);
+        }
+        let choice = resolve_simulator(app, sim_arg, false, &mut None)
+            .and_then(|sim| sim.ok_or_else(|| "no iOS Simulator selected".into()));
+        let (sim, remember) = match choice {
+            Ok(choice) => choice,
+            Err(err) => return Outcome::refused(vec![refused(err, Some("--sim <udid|name>"))]),
         };
-        let target = simulator_label(&sim);
-        let text = format!("exact dev --once: iOS build passed for {target}\n");
-        return dev_result(host, None, 1, Some(&sim), false, text);
+        return stamp_ios_once(app, &sim, remember, |out| {
+            Resident::launch(DEV_SESSION, out, app).map(drop)
+        });
     }
     if host == Some("macos") {
         let cache = dev_cache(app, "dev-macos");
@@ -317,22 +322,33 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     dev_result(host, None, 1, None, false, text.into())
 }
 
-fn build_ios_once(app: &Path, sim_arg: Option<&str>) -> exact_apple_tool::Result<HumanSimulator> {
-    Resident::preflight_interactive(DEV_SESSION, app)?;
-    let sim =
-        resolve_simulator(app, sim_arg, false, &mut None)?.ok_or("no iOS Simulator selected")?;
-    let out = tempfile::tempdir()?;
-    Resident::launch(DEV_SESSION, out.path(), app)?;
-    Ok(sim)
+fn stamp_ios_once(
+    app: &Path,
+    sim: &HumanSimulator,
+    remember: bool,
+    stamp: impl FnOnce(&Path) -> exact_apple_tool::Result<()>,
+) -> Outcome {
+    let build = tempfile::tempdir()
+        .map_err(Into::into)
+        .and_then(|out| stamp(out.path()));
+    if let Err(error) = build {
+        return Outcome::refused(vec![launch_refusal(app, error)]);
+    }
+    if remember {
+        let _ = interactive::write_remembered(app, &sim.udid);
+    }
+    let target = simulator_label(sim);
+    let text = format!("exact dev --once: iOS build passed for {target}\n");
+    dev_result(Some("ios"), None, 1, Some(sim), false, text)
 }
 
-// Only a cancelled picker returns no simulator.
+// A cancelled picker returns None. Only an explicit choice should be remembered.
 fn resolve_simulator(
     app: &Path,
     sim_arg: Option<&str>,
     force_pick: bool,
     term: &mut Option<TerminalGuard>,
-) -> Result<Option<HumanSimulator>, String> {
+) -> Result<Option<(HumanSimulator, bool)>, String> {
     let candidates = interactive::list_available().map_err(|e| e.to_string())?;
     let installed = installed_for_app(app, &candidates);
     let remembered = interactive::read_remembered(app);
@@ -344,10 +360,7 @@ fn resolve_simulator(
         let query = sim_arg.or_else(|| env.as_deref().filter(|s| !s.trim().is_empty()));
         match interactive::select_simulator(&candidates, query, &installed, remembered) {
             Selection::Chosen { device, .. } => {
-                if query.is_some() {
-                    let _ = interactive::write_remembered(app, &device.udid);
-                }
-                return Ok(Some(device));
+                return Ok(Some((device, query.is_some())));
             }
             Selection::Ambiguous(list) if term.is_some() => list,
             Selection::Ambiguous(list) => return Err(format_ambiguous(&list)),
@@ -355,10 +368,7 @@ fn resolve_simulator(
         }
     };
     let chosen = pick_simulator_interactive(&choices, remembered, term)?;
-    if let Some(sim) = &chosen {
-        let _ = interactive::write_remembered(app, &sim.udid);
-    }
-    Ok(chosen)
+    Ok(chosen.map(|sim| (sim, true)))
 }
 
 struct IosRunner {
@@ -396,10 +406,14 @@ impl IosRunner {
         term: &mut Option<TerminalGuard>,
     ) -> exact_apple_tool::Result<()> {
         Resident::preflight_interactive(DEV_SESSION, &self.app)?;
-        let Some(chosen) = resolve_simulator(&self.app, sim_arg, force_pick, term)? else {
+        let Some((chosen, remember)) = resolve_simulator(&self.app, sim_arg, force_pick, term)?
+        else {
             eprintln!("exact dev: simulator selection cancelled");
             return Ok(());
         };
+        if remember {
+            let _ = interactive::write_remembered(&self.app, &chosen.udid);
+        }
         self.active_sim = Some(chosen);
         self.stamp_and_launch()
     }
@@ -734,36 +748,20 @@ fn pick_simulator_interactive(
         let mut err = io::stderr();
         let _ = writeln!(err, "\nSelect an iOS Simulator:");
         for (i, sim) in candidates.iter().enumerate() {
-            let mut tags = Vec::new();
-            if sim.is_booted() {
-                tags.push("booted");
-            }
-            if remembered == Some(sim.udid.as_str()) {
-                tags.push("last");
-            }
-            let suffix = if tags.is_empty() {
-                String::new()
-            } else {
-                format!(" [{}]", tags.join(", "))
+            let suffix = match (sim.is_booted(), remembered == Some(sim.udid.as_str())) {
+                (true, true) => " [booted, last]",
+                (true, false) => " [booted]",
+                (false, true) => " [last]",
+                (false, false) => "",
             };
-            let _ = writeln!(
-                err,
-                "  {}) {} ({}){suffix}",
-                i + 1,
-                sim.name,
-                sim.os_label()
-            );
+            let number = i + 1;
+            let _ = writeln!(err, "  {number}) {} ({}){suffix}", sim.name, sim.os_label());
         }
-        let _ = write!(
-            err,
-            "Enter 1-{} (default 1, q to cancel): ",
-            candidates.len()
-        );
+        let count = candidates.len();
+        let _ = write!(err, "Enter 1-{count} (default 1, q to cancel): ");
         let _ = err.flush();
         let mut line = String::new();
-        let stdin = io::stdin();
-        let mut lock = stdin.lock();
-        if lock.read_line(&mut line).is_err() {
+        if io::stdin().read_line(&mut line).is_err() {
             return Ok(None);
         }
         let trimmed = line.trim();

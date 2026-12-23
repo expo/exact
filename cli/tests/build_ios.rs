@@ -17,8 +17,7 @@ fn exact_bin() -> &'static str {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn dev_ios_once_reaches_the_resident_build_for_a_native_drop_target() {
+fn dev_ios_fixture() -> TempDir {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = TempDir::new().unwrap();
@@ -47,29 +46,84 @@ echo '{"devices":{"SimRuntime.iOS-18-0":[{"udid":"probe","name":"iPhone"}]}}'
     .unwrap();
     fs::set_permissions(xcrun, fs::Permissions::from_mode(0o755)).unwrap();
 
-    // Stop at the resident host build without requiring Xcode or the network.
-    let cache = TempDir::new().unwrap();
-    let output = Command::new(exact_bin())
-        .current_dir(app)
+    dir
+}
+
+#[cfg(target_os = "macos")]
+fn dev_ios(app: &Path, sim: &str) -> Command {
+    let mut dev = Command::new(exact_bin());
+    dev.current_dir(app)
         .env_remove("EXACT_TOOLCHAIN_ROOT")
         .env("EXACT_APPLE_TOOLS", app)
-        .env("CARGO_HOME", cache.path())
         .env("CARGO_NET_OFFLINE", "true")
-        .args(["dev", "ios", "--once", "--sim", "probe", "--json"])
+        .args(["dev", "ios", "--sim", sim, "--json"]);
+    dev
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_ios_once_reaches_the_resident_build_for_a_native_drop_target() {
+    let dir = dev_ios_fixture();
+    let app = dir.path();
+    fs::create_dir(app.join(".exact")).unwrap();
+    let saved = app.join(".exact/simulator");
+    fs::write(&saved, "previous\n").unwrap();
+
+    // Stop at the resident host build without requiring Xcode or the network.
+    let cache = TempDir::new().unwrap();
+    let output = dev_ios(app, "probe")
+        .env("CARGO_HOME", cache.path())
+        .arg("--once")
         .output()
         .unwrap();
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(3), "{result}");
-    assert_eq!(result["findings"][0]["id"], "dev.refused");
-    let message = result["findings"][0]["message"].as_str().unwrap();
+    let finding = &result["findings"][0];
+    assert_eq!(finding["id"], "dev.refused");
+    assert!(finding["expected"].is_null());
+    let message = finding["message"].as_str().unwrap();
     assert!(message.contains("cargo fetch --locked"), "{message}");
-    assert_eq!(
-        fs::read_to_string(app.join(".exact/simulator"))
-            .unwrap()
-            .trim(),
-        "probe"
-    );
+    assert_eq!(fs::read_to_string(saved).unwrap(), "previous\n");
     assert!(!app.join(".exact/dev-web").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_ios_once_preserves_the_simulator_selection_hint() {
+    let dir = dev_ios_fixture();
+    let output = dev_ios(dir.path(), "missing")
+        .arg("--once")
+        .output()
+        .unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{result}");
+    let finding = &result["findings"][0];
+    assert_eq!(finding["id"], "dev.refused");
+    assert_eq!(finding["expected"], "--sim <udid|name>");
+    assert!(!dir.path().join(".exact/simulator").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_ios_identifies_both_web_build_results() {
+    let dir = dev_ios_fixture();
+    let app = dir.path();
+    // A missing simulator ends the foreground command after the first web report.
+    let check = |report: &str| {
+        let output = dev_ios(app, "missing")
+            .args(["--port", "0"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(3), "{stderr}");
+        assert!(
+            stderr.contains(&format!("exact dev (web): {report} (")),
+            "{stderr}"
+        );
+    };
+    check("build failed");
+    make_app_with_domains(app, &[]);
+    check("built");
 }
 
 fn make_app(dir: &Path) {

@@ -78,9 +78,14 @@ pub(super) fn metadata_args(manifest: Option<&str>) -> Vec<String> {
 }
 
 pub(super) fn metadata_failure(error: Failure) -> Failure {
-    let Failure::Internal(message) = error else {
-        return error;
-    };
+    let_or_return!(Failure::Internal(message) = error => error);
+    // Cargo reports dependency failures on stderr, even with JSON metadata.
+    let fetch_failed = message.contains("offline mode")
+        || message.contains("failed to download")
+        || message.contains("download of ")
+        || message.contains("failed to fetch")
+        || message.contains("network failure");
+    return_if!(!fetch_failed => Failure::Internal(message));
     Failure::environment(format!(
         "{message}\nIf packages are missing, run `cargo fetch --locked` online from the Exact checkout."
     ))
