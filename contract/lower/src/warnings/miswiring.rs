@@ -384,7 +384,7 @@ pub(super) fn navigation_keys(
                     }
                     out.push(LowerError {
                         id: "lower-navigation-key",
-                        message: format!("this route's `navigationKey` is the literal \"{l}\", but the navigation root's is `${{top(nav).id}}`, the id of the visit on top (\"0\" at the stack's root): the root never names this route, so it is never the selected one (on iOS the screen has no native bar, and `logs` says `navigationKey \"0\" matches no route`). Key every route `navigationKey=`${{e.id}}``, or give the root an expression that names this key while the route is on top (the `rest` pattern's) (docs/agent-pitfalls.md)"),
+                        message: format!("this route's `navigationKey` is the literal \"{l}\", but the navigation root's is `${{top(nav).id}}`, the id of the visit on top (\"0\" at the stack's root): the root never names this route, so it is never the selected one (on iOS the screen has no native bar, and `logs` says `navigationKey \"0\" matches no route`). Key every route `navigationKey=`${{e.id}}``, or give the root an expression that names this key while the route is on top (the `rest` pattern's) (docs/site/pages/pitfalls.md)"),
                         span: route.span,
                     });
                 }
