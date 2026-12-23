@@ -255,7 +255,10 @@ fn an_adaptive_list_keeps_focus_when_a_detail_opens() {
     let (_, site) = build_site("adaptive-list", &source);
     assert!(site.contains("[data-route-top=false]:not([data-route-list]) *"));
     let release = "current=new Set(stack.map";
-    assert!(!site.contains(release), "one stack has no other list to release");
+    assert!(
+        !site.contains(release),
+        "one stack has no other list to release"
+    );
 
     let tabs = r#"
 routes nav
@@ -285,7 +288,10 @@ component NotFound
 "#;
     let (_, site) = build_site("empty-tabs", tabs);
     assert!(site.contains(release));
-    assert!(!site.contains("routeSplitAuthored"), "a panel's own inertness covers no visit");
+    assert!(
+        !site.contains("routeSplitAuthored"),
+        "a panel's own inertness covers no visit"
+    );
     assert!(!site.contains("row.attrs.inert"));
 }
 
