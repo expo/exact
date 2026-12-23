@@ -10,7 +10,7 @@ import android.widget.FrameLayout
 internal const val NATIVE_CONTROLS = false
 internal typealias ExactControls = FrameLayout
 typealias ControlNode = BackdropNode
-typealias ControlOwner = PlacementOwner
+internal typealias ControlOwner = CanvasPanState
 typealias ControlCanvas = ViewGroup
 internal typealias ControlLayout = FrameLayout
 internal typealias NativeButtons = FrameLayout

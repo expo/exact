@@ -26,6 +26,7 @@ class ControlWindowTest {
         val scene = SceneState()
         val item = SceneNode(21).apply { flags = FLAG_PRESSABLE }
         scene.nodes[item.id] = item
+        scene.roots = intArrayOf(item.id)
         var calls = 0
         val press = NativePress(scene, { page.hasWindowFocus() }, { error("unguarded release") }) { _, _, _ -> calls++ }
         press.attach(page, scene.focus)
