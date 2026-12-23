@@ -23,6 +23,7 @@ pub(crate) struct Features {
     gradients: bool,
     material_backdrop: bool,
     child_order: bool,
+    select: bool,
     tier2: bool,
     colours: bool,
     material: Option<String>,
@@ -79,6 +80,7 @@ impl Features {
             material_backdrop: crate::needs_material_backdrop(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
+            select: link::plan_uses_select(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             decoration,
@@ -116,6 +118,7 @@ impl Features {
         for (selected, directory, name) in [
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
+            (self.select, "pickers", "SelectMenu"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.colours, "colours", "ExactDynamicPalette"),
@@ -334,6 +337,7 @@ pub(crate) fn compile_rust(
         (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
         (features.colours, "--cfg=exact_dynamic_colours"),
         (features.child_order, "--cfg=exact_android_child_order"),
+        (features.select, "--cfg=exact_select_control"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.material.is_some(), "--cfg=exact_material_type"),
@@ -357,6 +361,7 @@ pub(crate) fn compile_rust(
         command("build", "exact-android")
             .args(features.paragraphs.then_some("--features=inline-text"))
             .args(features.tier2.then_some("--features=tier2-text"))
+            .args(features.select.then_some("--features=select"))
             .args(["--target", RUST_TARGET])
             .args(["--config", "profile.host-dev.strip=false"])
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)
