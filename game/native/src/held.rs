@@ -54,6 +54,7 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
     let down = |w: &str| ["up", "down"].iter().position(|d| *d == w).map(|i| i == 1);
     let names = ["down", "move", "up", "cancel"];
     let phase = |w| names.iter().position(|n| *n == w);
+    let pad = |i: &str, event| Some(Event::Pad(i.parse().ok()?, event));
     let event = match *words {
         ["key", code, d] => Event::Key(key(code)?, down(d)?),
         ["lock", "granted"] => Event::PointerLock(true),
@@ -65,7 +66,10 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
             let phase = [Phase::Down, Phase::Move, Phase::Up, Phase::Cancel][phase(p)?];
             Event::Pointer([signed(x)?, signed(y)?], phase)
         }
-        ["pad", index, ref pad @ ..] => Event::Pad(index.parse().ok()?, pad_event(pad)?),
+        ["pad", i, "joined", p] => pad(i, Pad::Joined(Player(p.parse().ok()?)))?,
+        ["pad", i, "left"] => pad(i, Pad::Left)?,
+        ["pad", i, "button", b, d] => pad(i, Pad::Button(PadButton::parse(b)?, down(d)?))?,
+        ["pad", i, "axis", a, v] => pad(i, Pad::Axis(Axis::parse(a)?, axis(v)?))?,
         ["focus", "lost"] => Event::Focus(false),
         ["focus", "gained"] => Event::Focus(true),
         ["size", size, scale] => {
@@ -83,17 +87,6 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
         _ => return None,
     };
     Some(Line::Event(event))
-}
-
-fn pad_event(words: &[&str]) -> Option<Pad> {
-    let down = |w: &str| ["up", "down"].iter().position(|d| *d == w).map(|i| i == 1);
-    Some(match *words {
-        ["joined", player] => Pad::Joined(Player(player.parse().ok()?)),
-        ["left"] => Pad::Left,
-        ["button", name, d] => Pad::Button(PadButton::parse(name)?, down(d)?),
-        ["axis", name, value] => Pad::Axis(Axis::parse(name)?, axis(value)?),
-        _ => return None,
-    })
 }
 
 fn axis(value: &str) -> Option<f32> {
