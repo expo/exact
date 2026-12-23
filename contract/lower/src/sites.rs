@@ -110,6 +110,8 @@ pub struct Sites {
     pub mouse_detail: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
+    /// First field with inline atoms, for host admission.
+    pub atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
@@ -413,6 +415,7 @@ impl Sites {
             },
             mouse_detail: None,
             share_paths: Default::default(),
+            atoms: None,
             backdrop: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(

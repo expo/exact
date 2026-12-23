@@ -6,7 +6,8 @@ thread_local! {
 }
 #[no_mangle]
 pub extern "C" fn prepare(size: usize) -> *mut u8 {
-    if size > if cfg!(editor) { 131072 } else { 16384 } {
+    let limit = if cfg!(reader) { 16384 } else { 131072 };
+    if size > limit {
         return std::ptr::null_mut();
     }
     INPUT.with_borrow_mut(|input| {
@@ -14,6 +15,7 @@ pub extern "C" fn prepare(size: usize) -> *mut u8 {
         input.as_mut_ptr()
     })
 }
+#[cfg(not(plain))]
 #[no_mangle]
 pub extern "C" fn parse(#[cfg(editor)] links: u32) -> *const u8 {
     #[cfg(not(editor))]
@@ -156,6 +158,47 @@ pub extern "C" fn tables() -> *const u8 {
         OUTPUT.with_borrow_mut(|out| {
             out.clear();
             out.extend(ranges.iter().flat_map(|n| n.to_le_bytes()));
+            out.as_ptr()
+        })
+    })
+}
+
+// Three UTF-8 slices share the input buffer. Return only source offsets,
+// kind indices and defaults. The DOM owns the current faces.
+#[cfg(atoms)]
+#[no_mangle]
+pub extern "C" fn tokens(split: usize, keys: usize, markdown: bool) -> *const u8 {
+    INPUT.with_borrow(|input| {
+        let Ok(data) = std::str::from_utf8(input) else {
+            return std::ptr::null();
+        };
+        let (Some(source), Some(kinds), Some(faces)) =
+            (data.get(..split), data.get(split..keys), data.get(keys..))
+        else {
+            return std::ptr::null();
+        };
+        let atoms = exact_markdown::Atoms::parse(kinds, faces);
+        let tokens = if cfg!(editor) && markdown {
+            exact_markdown::style_with(source, None, &atoms).atoms
+        } else {
+            atoms.plain_tokens(source)
+        };
+        let mut json = String::from("[");
+        for (i, token) in tokens.into_iter().enumerate() {
+            use std::fmt::Write;
+            if i > 0 {
+                json.push(',');
+            }
+            let r = token.range;
+            write!(json, "[{},{},{},", r.start, r.end, token.kind).unwrap();
+            exact_markdown::wire::json_string(&mut json, &token.label);
+            json.push(',');
+            exact_markdown::wire::json_string(&mut json, &token.href);
+            json.push(']');
+        }
+        json.push(']');
+        OUTPUT.with_borrow_mut(|out| {
+            *out = json.into_bytes();
             out.as_ptr()
         })
     })

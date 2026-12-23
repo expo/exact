@@ -35,6 +35,8 @@ pub enum AtomRole {
     Button,
     /// A link.
     Link,
+    /// Read the label as part of the surrounding text.
+    None,
 }
 
 /// One declared `atom` kind.
@@ -100,6 +102,38 @@ pub struct Atom {
 }
 
 impl Atoms {
+    /// Recognize prefix tokens without interpreting Markdown syntax.
+    pub fn plain_tokens(&self, source: &str) -> Vec<Atom> {
+        let all = 0..source.len();
+        let found = recognize(source, std::slice::from_ref(&all), &Out::default(), self);
+        self.resolve(source, &crate::offsets::Offsets::new(source), found)
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        source: &str,
+        offsets: &crate::offsets::Offsets,
+        found: Vec<Found>,
+    ) -> Vec<Atom> {
+        found
+            .into_iter()
+            .map(|a| {
+                let text = &source[a.range.clone()];
+                let label = self
+                    .face(text)
+                    .filter(|f| !f.label.is_empty())
+                    .map_or(a.default, |f| f.label.clone());
+                Atom {
+                    range: offsets.range16(&a.range),
+                    kind: a.kind,
+                    source: text.to_string(),
+                    href: a.href,
+                    label,
+                }
+            })
+            .collect()
+    }
+
     /// The kinds the compiler wrote (`atoms`, `[{"name", "link" | "prefix",
     /// "role"}, …]`) and the faces the app bound (`atomFaces`, `[{"source",
     /// "label", "icon", "title", "color", "backgroundColor", "direction",
@@ -123,6 +157,7 @@ impl Atoms {
             };
             let role = match role.as_deref() {
                 Some("link") => AtomRole::Link,
+                Some("none") => AtomRole::None,
                 _ => AtomRole::Button,
             };
             out.kinds.push(AtomKind {
@@ -686,3 +721,18 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 #[path = "atoms_tests.rs"]
 mod tests;
+
+#[test]
+fn plain_tokens_keep_utf16_offsets_inside_literal_markdown() {
+    let atoms = Atoms::parse(
+        r#"[{"name":"mention","prefix":"@","role":"none"}]"#,
+        r#"[{"source":"@雪","label":"Snow"}]"#,
+    );
+    let source = "🐈 ` @雪 ` @unknown @雪";
+    assert_eq!(atoms.kinds[0].role, AtomRole::None);
+    let tokens = atoms.plain_tokens(source);
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].range, crate::Range { start: 5, end: 7 });
+    assert_eq!(tokens[0].label, "Snow");
+    assert!(crate::style_with(source, None, &atoms).atoms.is_empty());
+}

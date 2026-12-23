@@ -1170,3 +1170,95 @@ component App:
     rmSync(app,{recursive:true,force:true});
   }
 },30000);
+
+for(const markdown of [false,true])test('atom faces preserve the source selection, markdown='+markdown,async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-atoms-')),out=join(app,'site');
+  const source=markdown?'**hi @ada there** tail':'🐈 *word* for @ada there\n# not a heading';
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Tokens',app:{name:'Tokens',id:'dev.exact.tokens'}}));
+    writeFileSync(join(app,'app.contract'),`atom mention prefix="@"${markdown?'':' role="none"'}
+
+component Tokens:
+  state draft = ${JSON.stringify(source)}
+  state faces: AtomFace[] = []
+  action edit(v: string):
+    draft = v
+    faces = [AtomFace(source="@ada", label="Ada", icon="", title="Ada", color="", backgroundColor="", direction="", ariaLabel="")]
+  state selected = ""
+  action pick(s: MarkdownSelection):
+    selected = s.atom
+  action clear:
+    faces = []
+  view:
+    column:
+      textarea aria-label="Message" value=draft input=edit${markdown?' markup="markdown"':''} atoms="mention" atomFaces=faces select=pick
+      text draft testId="out"
+      text selected testId="selected"
+      button "Clear" press=clear
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    if(!markdown){
+      const path=join(app,'app.contract'),code=readFileSync(path,'utf8');
+      writeFileSync(path,code.replace(' atoms=', ' markup="none" atoms='));
+      expect(Bun.spawnSync([cli,'check','web','--json'],{cwd:app}).exitCode).toBe(0);
+      writeFileSync(path,code);
+    }
+    for(const host of ['ios','android','macos','linux']){
+      const checked=Bun.spawnSync([cli,'check',host,'--json'],{cwd:app});
+      expect(checked.exitCode).toBe(1);
+      expect(checked.stdout.toString()).toContain('Remove `atoms`');
+    }
+    browser=await suiteBrowser();
+    const page=await browser.newPage();
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto('file://'+join(out,'index.html'));
+    const field=page.getByRole('textbox',{name:'Message'}),pill=field.locator('[data-exact-atom]');
+    await field.focus();
+    await field.evaluate(n=>{
+      const r=document.createRange();
+      r.selectNodeContents(n);
+      r.collapse(false);
+      getSelection().removeAllRanges();
+      getSelection().addRange(r);
+    });
+    await page.keyboard.insertText('x');
+    await pill.waitFor({timeout:4000});
+    expect(await pill.textContent()).toBe('Ada');
+    expect(await field.evaluate(n=>n.selectionStart)).toBe(source.length+1);
+    await page.keyboard.insertText('y');
+    const text=source+'xy';
+    expect(await page.getByTestId('out').textContent()).toBe(text);
+    expect(await field.textContent()).toBe(text.replace('@ada','Ada').replaceAll('**',''));
+    const at=text.indexOf('@ada');
+    if(!markdown){
+      expect(await field.getByRole('button').count()).toBe(0);
+      await pill.click();
+      expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd])).toEqual([at,at+4]);
+      await until(async()=>await page.getByTestId('selected').textContent()==='@ada','selected source');
+      expect(await field.evaluate(n=>{
+        const clipboardData=new DataTransfer();
+        n.dispatchEvent(new ClipboardEvent('copy',{cancelable:true,clipboardData}));
+        return clipboardData.getData('text/plain');
+      })).toBe('@ada');
+      await field.press('Backspace');
+      expect(await field.evaluate(n=>n.value)).toBe(text.replace('@ada',''));
+      await field.press('ControlOrMeta+z');
+      expect(await field.evaluate(n=>n.value)).toBe(text);
+      await field.evaluate(n=>n.setSelectionRange(n.value.length,n.value.length));
+      await field.press('Enter');
+      expect(await field.evaluate(n=>n.value)).toBe(text+'\n');
+    }
+    await field.evaluate((n,at)=>n.setSelectionRange(at+5,at+10,'backward'),at);
+    await page.getByText('Clear').evaluate(n=>n.click());
+    expect(await pill.count()).toBe(0);
+    expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd,n.selectionDirection,getSelection().toString()]))
+      .toEqual([at+5,at+10,'backward','there']);
+    expect(errors).toEqual([]);
+  }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);

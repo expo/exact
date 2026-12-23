@@ -31,8 +31,14 @@ fn main() {
             .success(),
         "Install the workspace wasm32-unknown-unknown target"
     );
-    for mode in ["reader", "editor"] {
-        assert!(compile()
+    for mode in ["reader", "editor", "atoms", "plain"] {
+        let mut compiler = compile();
+        if mode == "atoms" {
+            compiler.args(["--cfg", "editor"]);
+        } else if mode == "plain" {
+            compiler.args(["--cfg", "atoms"]);
+        }
+        assert!(compiler
             .args([
                 "--crate-type=cdylib",
                 "--cfg",

@@ -201,6 +201,12 @@ impl SourceMap {
                 .map(|&span| refusal("share-file-target", span, message.clone()))
                 .collect());
         }
+        if let Some(span) = sites.atoms.filter(|_| target != "web") {
+            return Err(vec![refusal(
+                "lower-atom-field", span,
+                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
+            )]);
+        }
         let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
             (Some(span), _) if target != "web" => (
                 "lower-attr-tag", span,

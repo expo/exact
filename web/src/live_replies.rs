@@ -1,7 +1,9 @@
 //! Declared, opt-in web replies (LLP 1016.000 and 1264.002 D4).
 use crate::events::Template;
+use crate::projection::{nodes, props};
 use crate::{census::Census, plan::Plan};
 use base64::Engine;
+use exact_kernel_style::PropId;
 use exact_plan::{ActionsId, Code, Opcode, ResourcesId, StrId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -19,6 +21,8 @@ pub(crate) struct Replies {
     pub live: bool,
     pub editor: bool,
     styled: bool,
+    atoms: bool,
+    markdown_editor: bool,
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
     // Baking an earlier app resource can change the request index of a stream.
@@ -34,8 +38,15 @@ impl Replies {
     // Parse only after reconciliation has identified the current keyed element.
     pub fn patch(&self, mut dom: String) -> Result<String, String> {
         let anchor = "if(row.text!==undefined){";
+        let create = "document.createElement(row.tag)";
+        if self.atoms {
+            dom.before(create, "row.atoms?styledEditor():")?;
+            dom.before(
+                anchor,
+                "if(node._styled&&row.atoms)syncAtoms(node,row);else ",
+            )?;
+        }
         if self.styled {
-            let create = "document.createElement(row.tag)";
             dom.before(
                 create,
                 "row.tag==='textarea'&&'data-exact-editor' in row.attrs?styledEditor():",
@@ -49,7 +60,8 @@ impl Replies {
     }
 
     pub fn style(&self, css: &mut String) {
-        css.push_if(self.styled, "[data-exact-editor][contenteditable]{white-space:pre-wrap;overflow-wrap:anywhere}[data-exact-editor][contenteditable]:empty::before{content:attr(placeholder);color:GrayText;pointer-events:none}");
+        css.push_if(self.atoms, "[data-exact-editor] [data-exact-atom]{display:inline-block;white-space:pre;border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent)}");
+        css.push_if(self.styled || self.atoms, "[data-exact-editor][contenteditable]{white-space:pre-wrap;overflow-wrap:anywhere}[data-exact-editor][contenteditable]:empty::before{content:attr(placeholder);color:GrayText;pointer-events:none}");
     }
 
     pub fn select_reader(&mut self, site: usize, text: Code) {
@@ -85,10 +97,49 @@ impl Replies {
                 .as_bool()
                 .ok_or("web_live_markdown must be a boolean")?;
         }
-        result.editor = plan.nodes.iter().enumerate().any(|(i, node)| {
-            crate::projection::props::has_prop(plan, i, exact_kernel_style::PropId::Markup)
-                && crate::projection::nodes::textarea(plan, &node)
-        });
+        for (i, node) in plan.nodes.iter().enumerate() {
+            let area = nodes::textarea(plan, &node);
+            let markdown = props::has_prop(plan, i, PropId::Markup);
+            result.markdown_editor |= area && markdown;
+            let Some(kinds) = props::direct(plan, i, PropId::Atoms) else {
+                continue;
+            };
+            if !area {
+                return Err(
+                    "The web draws `atoms` only in a textarea. Remove `atoms` from display text."
+                        .into(),
+                );
+            }
+            let kinds: Vec<serde_json::Value> =
+                serde_json::from_str(kinds).map_err(|e| e.to_string())?;
+            if !markdown && kinds.iter().any(|k| k.get("link").is_some()) {
+                return Err(
+                    "Link atoms need Markdown. Use a prefix atom in a plain textarea.".into(),
+                );
+            }
+            let paint: BTreeMap<String, Vec<serde_json::Value>> =
+                serde_json::from_str(props::direct(plan, i, PropId::AtomStyles).unwrap_or("{}"))
+                    .map_err(|e| e.to_string())?;
+            if paint.values().any(|rows| !rows.is_empty())
+                || kinds.iter().any(|k| {
+                    ["padding", "gap", "border", "iconSize"]
+                        .iter()
+                        .any(|key| k.get(key).is_some())
+                })
+            {
+                return Err("Remove styles from the atom declaration. Set color and backgroundColor on each AtomFace.".into());
+            }
+            result.atoms = true;
+        }
+        if result.atoms
+            && plan
+                .handlers
+                .iter()
+                .any(|h| h.event == exact_plan::EventKind::Atompress)
+        {
+            return Err("Web editors select a token on press. Replace `atompress` with `select` and read `MarkdownSelection.atom`.".into());
+        }
+        result.editor = result.markdown_editor || result.atoms;
         if let Some(value) = manifest.get("web_styled_markdown") {
             result.styled = value
                 .as_bool()
@@ -170,6 +221,20 @@ impl Replies {
             "if(eventStreams[entry.resource]){startEvents(entry,eventStreams[entry.resource]);continue;}/*request.send*/")
     }
 }
+pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> String {
+    if tag == "textarea" {
+        let atoms = props::has_prop(plan, site, PropId::Atoms);
+        let markup = props::has_prop(plan, site, PropId::Markup);
+        if atoms || markup {
+            attrs.push("'data-exact-editor':''".into());
+        }
+        if atoms && !markup {
+            return ",plain:true".into();
+        }
+    }
+    String::new()
+}
+
 pub fn content(plan: &Plan, site: usize, text: String) -> String {
     if plan.facts.replies.sites.contains(&site) {
         format!("reader:true,text:{text}")
@@ -208,9 +273,18 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
     }
     if replies.editor || !replies.sites.is_empty() {
         let module: &[u8] = if replies.editor {
-            js.push_if(replies.styled, include_str!("styled_editor.js"));
-            js.push_str(include_str!("editor.js"));
-            include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm"))
+            let select = |source| crate::routes::select_template(source, "atoms", replies.atoms);
+            if replies.styled || replies.atoms {
+                js.push_str(&select(include_str!("styled_editor.js")));
+            }
+            js.push_str(&select(include_str!("editor.js")));
+            if !replies.markdown_editor && replies.sites.is_empty() {
+                include_bytes!(concat!(env!("OUT_DIR"), "/plain.wasm"))
+            } else if replies.atoms {
+                include_bytes!(concat!(env!("OUT_DIR"), "/atoms.wasm"))
+            } else {
+                include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm"))
+            }
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
         };
@@ -223,5 +297,6 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
             "/*reader*/",
             &base64::engine::general_purpose::STANDARD.encode(module),
         ));
+        js.push_if(replies.atoms, include_str!("atoms.js"));
     }
 }

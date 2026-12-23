@@ -187,6 +187,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::PathLength => Attribute("pathLength", Printer::Number, Target::Svg("path circle ellipse rect line polyline polygon")),
         P::Text => Text,
         P::Markup => Elsewhere("constant reader pieces lower into ordinary child elements"),
+        P::Atoms | P::AtomStyles | P::AtomFaces => Elsewhere("the editor projects atoms over source ranges"),
         P::SemanticTag => Element,
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
@@ -289,8 +290,8 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::ListRows | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End | P::TextReservation |
-        P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy | P::Atoms |
-        P::AtomStyles | P::AtomFaces | P::Orientationlock |
+        P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
+        P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
@@ -544,13 +545,9 @@ function scrollOffsets(node,attrs){
 "#;
 
 pub(crate) fn offsets(plan: &Plan) -> bool {
-    plan.view_bindings().any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && matches!(
-                PropId::from_wire(b.id),
-                Some(PropId::ScrollTop | PropId::ScrollLeft)
-            )
-    })
+    use crate::grouped::is_prop;
+    plan.view_bindings()
+        .any(|b| is_prop(&b, PropId::ScrollTop) || is_prop(&b, PropId::ScrollLeft))
 }
 
 /// The document's markup already holds everything this binding can show.
@@ -1328,6 +1325,9 @@ pub(crate) fn attribute_at(
         && !plan.facts.modules.file_picker
     {
         return Err(super::nodes::FILE_INPUT.into());
+    }
+    if id == PropId::Atoms {
+        return Ok(" data-exact-atoms".into());
     }
     if id == PropId::Value && matches!(tag, "select" | "textarea") {
         return Ok(String::new());
