@@ -1344,3 +1344,42 @@ component PaddingScreen:
           EdgeReading(label="Outer box", value=clearOfBars(box), name="sa-padding-own")
           EdgeReading(label="Label box", value=clearOfBars(inner), name="sa-padding-child")
           EdgeReading(label="Teal strip", value=clearOfBars(taker), name="sa-padding-band")
+
+style AddBottom:
+  -exact-additional-safe-area="0 0 20px 0"
+
+style TakeBottom:
+  -exact-additional-safe-area="0 0 -20px 0"
+
+component AdditionalScreen:
+  props:
+    routeKey: string
+  state change = 0
+  action add:
+    change = 20
+  action subtract:
+    change = -20
+  action clear:
+    change = 0
+  resource chain = exactNativeChain("sa-additional-box") as shape Hierarchy
+  resource box = exactGeometry("sa-additional-box") as shape FirstRow
+  resource child = exactGeometry("sa-additional-child") as shape FirstRow
+  view:
+    column navigationKey=routeKey position="absolute" inset=0 testId="screen-sa-additional":
+      header:
+        text "Additional Insets" role="heading" aria-level=1
+      scroll flex=1 min-height=0:
+        column padding=16 gap=12:
+          text "Change the bottom inset passed to the child. The box stays at the bottom of the screen."
+          button "Add 20 points" press=add buttonStyle="bordered" testId="sa-additional-add"
+          button "Subtract 20 points" press=subtract buttonStyle="bordered" testId="sa-additional-subtract"
+          button "Remove adjustment" press=clear buttonStyle="bordered" testId="sa-additional-reset"
+          text "Insets (top, right, bottom, left)" font-weight=600
+          EdgeReading(label="Controller", value=reading(insets(entries(chain).at(0))), name="sa-additional-raw")
+          EdgeReading(label="Box", value=clearOfBars(box), name="sa-additional-own")
+          EdgeReading(label="Child", value=clearOfBars(child), name="sa-additional-reading")
+      column id="sa-additional-box" height=112 -exact-safe-area-ignore="container bottom" class=(change == 20 ? AddBottom : change == -20 ? TakeBottom : none) background-color="-exact-secondary-background" testId="sa-additional-box":
+        column id="sa-additional-child" flex=1 -exact-safe-area-ignore="container bottom" padding-left=16 padding-right=16 padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 8px)" background-color="-exact-tertiary-background" testId="sa-additional-child":
+          column flex=1
+          text `Bottom adjustment  ${change} pt` testId="sa-additional-title"
+          column height=4 background-color="-exact-system-teal" testId="sa-additional-mark"

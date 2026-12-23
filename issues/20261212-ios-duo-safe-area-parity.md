@@ -511,8 +511,7 @@ reserve their own edges. The second box uses `auto 0`. Its label
 moves down 16 points with both horizontal edges unchanged. The iOS
 test compares all four gaps with a view using `safeAreaPadding(.vertical)`.
 The same modifier on macOS 27 gave 16 points above and below at
-both Large and Accessibility 3. C36 still needs signed `-exact-additional-safe-area`
-and a controller test that removes its own prior contribution.
+both Large and Accessibility 3.
 
 ## Signed native insets on 2026-12-22 (part of C36)
 
@@ -525,8 +524,21 @@ read 39, 59, 59, 19, −161 and 39. The scroll view reached zero at −200.
 
 Keep signed AppKit measurements available to hierarchy readers. Check
 that the window, sheet and zoomed split column release the previous
-gap and recover on removal. The authored reservation and withdrawal
-of its contribution remain open.
+gap and recover on removal.
+
+## Additional Insets on 2026-12-22 (C36)
+
+Open Additional Insets under Safe Areas. Add 20 points, subtract 20
+and remove the adjustment. Compare the bottom values for the controller,
+the box and the child. Only the child changes. Its teal line ends
+8 points above its local bottom band. The box extends to the controller
+edge even when the child reads zero.
+
+The route still needs to write its contribution through the native
+controller. Start with an independent 9 points, add 20, then let another
+writer add 4. Replace the 20 with −20, then −200, then zero. The native
+additional inset must end at 13. Repeat the addition and removal and
+check that the same 13 points remain.
 
 ## Keyboard List and Resizes Content on 2026-12-22 (C25, C27–C29)
 

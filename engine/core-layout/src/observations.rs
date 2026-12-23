@@ -458,7 +458,7 @@ impl CoreLayoutDriver {
                 break None;
             }
             if id != slot {
-                if let Some(edges) = meta.style.safe_area_policy().1 {
+                if let Some(edges) = meta.style.safe_area_reservation() {
                     path.push([x, y], meta.size.width.raw(), meta.size.height.raw(), edges);
                 }
             }

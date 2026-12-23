@@ -45,6 +45,7 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
         match Policy::from_plan(value.as_str()?, auto)? {
             Policy::Ignore(p) => StyleValue::Keyword(p.bits()),
             Policy::Padding(edges) => StyleValue::SafePadding(edges),
+            Policy::Additional(waiver, edges) => StyleValue::SafeAdjustment(waiver.bits(), edges),
         },
     ))
 }

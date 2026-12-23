@@ -1160,3 +1160,49 @@ fn duo_padding_is_local_and_reversible() -> Result<()> {
     assert_eq!(states[4]["clockWakes"], 0);
     Ok(())
 }
+
+#[test]
+#[ignore = "compares signed local adjustments with the mounted controller and child"]
+fn duo_additional_insets_leave_the_box_on_the_controller_edge() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Add 20 points","wait-for-clock":"settle"}),
+        json!({"press":"Subtract 20 points","wait-for-clock":"settle"}),
+        json!({"press":"Remove adjustment","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+    ];
+    let states = duo_presentations("Additional", "/safe-areas/additional", &steps)?;
+    assert_eq!(states.len(), 6);
+    for (state, delta) in states.iter().skip(1).zip([0., 20., -20., 0., 0.]) {
+        let layout = &state["artLayout"];
+        let get = |id: &str| frame(&layout[id]);
+        let [x, y, w, h] = get("owner");
+        let [left, top, width, height] = get("safe");
+        let bottom = y + h - top - height;
+        let expected = (bottom + delta).max(0.);
+        let [_, by, _, bh] = get("sa-additional-box");
+        let [_, my, _, mh] = get("sa-additional-mark");
+        assert!(close(by + bh, y + h));
+        assert!(close(y + h - my - mh, expected + 8.));
+        assert_eq!(layout["safe"], states[1]["artLayout"]["safe"]);
+        assert_eq!(
+            layout["sa-additional-box"],
+            states[1]["artLayout"]["sa-additional-box"]
+        );
+        assert_eq!(get("sa-additional-child"), get("sa-additional-box"));
+        for (name, edges) in [
+            (
+                "sa-additional-raw",
+                [top - y, x + w - left - width, bottom, left - x],
+            ),
+            ("sa-additional-own", [0., 0., bottom, 0.]),
+            ("sa-additional-reading", [0., 0., expected, 0.]),
+        ] {
+            let actual = label(state, name)["text"].as_str().unwrap();
+            assert!(matches_edges(actual, edges), "{name} {actual} vs {edges:?}");
+        }
+    }
+    assert_eq!(states[4]["clockRevision"], states[5]["clockRevision"]);
+    assert_eq!(states[5]["clockWakes"], 0);
+    Ok(())
+}

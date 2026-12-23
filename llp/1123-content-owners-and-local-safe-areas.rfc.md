@@ -192,10 +192,27 @@ requires no measurement of default padding. Compare against the
 native modifier in the iOS acceptance test. Do not derive this length
 from a controller margin or the depth of an unsafe region.
 
-The box policy is a reservation or an edge waiver. Put the waiver on
-the child that needs to reach the edge. Controller roots and simultaneous
-waivers on the reserving box need separate support. Check `layout_env_1245::reserved::box_padding` for nested
-boxes, changing side bands, ordinary padding and withdrawal.
+Keep safe-area padding separate from an edge waiver on the same box.
+Check `layout_env_1245::reserved::box_padding` for nested boxes,
+changing side bands, ordinary padding and withdrawal.
+
+On a descendant, `-exact-additional-safe-area="0 0 -20px"` subtracts
+20 points from the bottom band passed to children. Project the incoming
+band into the box first, apply each signed change and stop at zero.
+The box keeps its frame and its own reading. A positive value increases
+the band without adding padding. A child that reads the band can use
+it in its own padding. Replacing a value starts from the incoming band
+again. A missing class arm or zero removes the adjustment.
+
+Accept one to four signed px lengths or zero in physical CSS order.
+Round each to the nearest 1/64 point, with ties away from zero, and
+require the result to fit a signed 16-bit integer. The policy carries
+the incoming `-exact-safe-area-ignore` choice separately, so a box
+can reach a controller edge and still pass a modified band to its child.
+Reject combinations with safe-area padding and reject additional insets
+on controller roots until the controller can own the contribution.
+Check `signed_box_adjustment_changes_only_the_band_passed_to_children`
+and `duo_additional_insets_leave_the_box_on_the_controller_edge`.
 
 ### D12 — Bars
 

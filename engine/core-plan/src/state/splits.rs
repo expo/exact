@@ -437,7 +437,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
                 if let Some(edges) = self
                     .core
                     .computed_style(id)
-                    .and_then(|s| s.safe_area_policy().1)
+                    .and_then(|s| s.safe_area_reservation())
                 {
                     path.push([x, y], layout.rect.width, layout.rect.height, edges);
                 }
