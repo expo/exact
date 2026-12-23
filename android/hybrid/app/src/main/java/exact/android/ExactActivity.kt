@@ -529,6 +529,7 @@ class ExactActivity : PageActivity() {
                 }
             },
             onDispatchSubmit = { nodeId, rev, gen, flushText, secure, onSettled ->
+                checkInputFrame()
                 owner.post {
                     val h = sessionHandle
                     val ready = h != 0L &&
@@ -609,6 +610,7 @@ class ExactActivity : PageActivity() {
         payload: String,
     ) {
         val settled = targetCanvas.releaseSettlement(node, wireKind)
+        checkInputFrame()
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
@@ -810,6 +812,7 @@ class ExactActivity : PageActivity() {
         val token = canvasView.onPredictiveBackInvoked()
         if (token == 0L) return
         val expectedVisit = canvasView.lastPredictiveBackExpectedVisit()
+        checkInputFrame()
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
