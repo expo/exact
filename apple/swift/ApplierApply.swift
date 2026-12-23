@@ -339,7 +339,6 @@ extension SessionView {
     if whole { for id in objectIDs where snapshot.node(id) == nil { remove(id) } }
     removed.forEach { remove($0) }
     adoptRecycledViews(recycled)
-    let pairedChildSet = recycledPairedChildren(recycle, snapshot)
     #if NAVIGATION
       if navChanged {
         try presentEntries(animatePush: prevAnim && !whole)
@@ -429,14 +428,22 @@ extension SessionView {
         if stableTree && !gated && translated.contains(id) { continue }
       #endif
       let prev = trackViews ? views[id] : nil
-      update(id, skipAccess: gated) { view in
-        #if APPEARANCE
-          guard !view.subviews.isEmpty else { return false }
-          wrappers.append((id, view))
-          return true
-        #else
-          return false
-        #endif
+      update(
+        id, skipAccess: gated,
+        hold: { view in
+          #if APPEARANCE
+            guard !view.subviews.isEmpty else { return false }
+            wrappers.append((id, view))
+            return true
+          #else
+            return false
+          #endif
+        }
+      ) {
+        guard !whole else { return }
+        gates.insert(id)
+        geometry.append(id)
+        replaced.append(id)
       }
       guard trackViews, views[id] !== prev else { continue }
       finishFieldSwap(self, prev, id, &gates, &geometry, &replaced)
@@ -470,6 +477,8 @@ extension SessionView {
           pending.append(contentsOf: snapshot.children(id).reversed())
         }
       }
+      // Updating a recycled label can replace its view and break the pair.
+      let pairedChildSet = recycledPairedChildren(recycle, snapshot)
       let unpaired =
         pairedChildSet.isEmpty ? replaced : replaced.filter { !pairedChildSet.contains($0) }
       containers.formUnion((unpaired + reordered + entryScope).compactMap(containerID))
@@ -963,7 +972,10 @@ extension SessionView {
       return n.tier
     #endif
   }
-  func update(_ id: UInt32, skipAccess: Bool = false, hold: (UIView) -> Bool = { _ in false }) {
+  func update(
+    _ id: UInt32, skipAccess: Bool = false, hold: (UIView) -> Bool = { _ in false },
+    onBlurSwap: () -> Void = {}
+  ) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
     if let editor = views[id], nativeSearchField(editor) {
       editor.accessibilityLabel = snapshot.name(id)
@@ -1015,6 +1027,8 @@ extension SessionView {
       if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
       type = foregroundTextType(self, id, type)
       if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
+        // Blur can switch label classes. Empty text can do so even at a fixed blur radius.
+        if replacesBlurLabel(self, held, type) { onBlurSwap() }
         remove(id)
       }
       #if APPEARANCE
@@ -1141,7 +1155,7 @@ extension SessionView {
     for (i, child) in children.enumerated() { index[ObjectIdentifier(child)] = i }
     return index
   }
-  private func behind(
+  func behind(
     _ item: AnyObject, _ previous: AnyObject?, in container: AnyObject,
     _ children: @autoclosure () -> [AnyObject]
   ) -> Bool {
@@ -1156,11 +1170,11 @@ extension SessionView {
     guard let previous else { return i != 0 }
     return position(previous).map { i <= $0 } ?? true
   }
-  private func reordered(_ view: UIView) {
+  func reordered(_ view: UIView) {
     orderIndex?[ObjectIdentifier(view)] = nil
     orderIndex?[ObjectIdentifier(view.layer)] = nil
   }
-  private func keeping(_ target: UIView) -> Set<ObjectIdentifier> {
+  func keeping(_ target: UIView) -> Set<ObjectIdentifier> {
     let key = ObjectIdentifier(target)
     if let held = orderKeeps[key] { return held }
     let roots = target === self ? mountedRoots : (snapshot?.children(UInt32(target.tag)) ?? [])
@@ -1317,32 +1331,9 @@ extension SessionView {
     }
     #if APPEARANCE
       if let layer = layers[id], !groupedPaint(self, id) {
-        if let view {
-          if moved || layer.superlayer !== target.layer {
-            placeLayer(layer, below: view.layer, in: target.layer)
-            reordered(target)
-          }
-        } else if ordering && !tail {
-          let prevL = lastLayer[key]
-          let keeps = layer.superlayer === target.layer && orderIndex != nil ? keeping(target) : []
-          if !keeps.contains(ObjectIdentifier(layer))
-            && (!keeps.isEmpty || layer.superlayer !== target.layer
-              || behind(layer, prevL, in: target.layer, target.layer.sublayers ?? []))
-          {
-            if let prevL, prevL.superlayer === target.layer {
-              target.layer.insertSublayer(layer, above: prevL)
-            } else {
-              target.layer.insertSublayer(layer, at: 0)
-              refreshGradient(target)
-            }
-            reordered(target)
-          }
-          lastLayer[key] = layer
-        } else if tail || layer.superlayer !== target.layer {
-          target.layer.addSublayer(layer)
-          reordered(target)
-          moved = true
-        }
+        stackLayer(
+          layer, for: view, in: target, ordering: ordering, tail: tail,
+          previous: &lastLayer[key], moved: &moved)
         frameLayer(layer, frame)
       }
       // Updates may precede their parent. At mount all view boundaries
@@ -1466,6 +1457,7 @@ private func retireTextSelection(_: some UIView, _: UIView) {}
 private func refreshTextSelection(_: some UIView) {}
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
+private func replacesBlurLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }
 private func finishFieldSwap(
   _: some UIView, _: UIView?, _: UInt32, _: inout Set<UInt32>, _: inout [UInt32], _: inout [UInt32]
 ) {}
