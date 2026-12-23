@@ -997,6 +997,14 @@ impl SwiftHooks {
             );
         }
         super::motion::emit_effect_hooks(out, self);
+        out.when(
+            self.native_tab_bar && self.button_hints,
+            r"@MainActor @inline(__always)
+func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) -> String?) -> Void) {
+  update { host.controlHint($0, scene) }
+}
+",
+        );
         swift_sources! { out;
             self.native_tab_bar => ["@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) { view.syncTabBarHost() }\n\
                  @MainActor @inline(__always) func layoutTabBarHostHook(_ view: SessionView) { view.layoutTabBarHost() }\n\

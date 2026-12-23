@@ -71,6 +71,7 @@ final class AccessibilityChecks {
     else { return poll() }
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
+    if CommandLine.arguments.contains("--tab-hints") { return checkTabHints(host, snapshot) }
     if reference == nil, let parent = host.superview {
       let screen = ReferenceScreen(frame: host.frame)
       parent.insertSubview(screen, belowSubview: host)
@@ -128,6 +129,57 @@ final class AccessibilityChecks {
       return finish()
     }
     reference.press(press)
+    poll()
+  }
+  private func checkTabHints(_ host: SessionView, _ snapshot: Snapshot) {
+    guard
+      let controller = host.window?.rootViewController?.children.compactMap({
+        $0 as? UITabBarController
+      }).first,
+      let items = controller.tabBar.items, items.count == 3
+    else {
+      failures.append("missing native tab bar")
+      return finish()
+    }
+    let item = items[0]
+    let hint: String? = ["Resumes your last session", "Starts a new session", nil][step]
+    var matches = item.accessibilityHint == hint
+    if #available(iOS 18.0, *) {
+      let tab = controller.tabs[0]
+      matches = matches && tab.accessibilityHint == hint
+      if tab.title != "Review" || tab.accessibilityLabel != "Review" || tab.badgeValue != "12"
+        || controller.selectedTab !== tab || controller.tabs[1].accessibilityHint != nil
+      {
+        failures.append("wrong selected tab, name, badge or sibling hint")
+      }
+    }
+    if !matches { failures.append("wrong tab hint at step \(step)") }
+    if item.title != "Review" || item.accessibilityLabel != "Review" || item.badgeValue != "12"
+      || controller.tabBar.selectedItem !== item || items[1].accessibilityHint != nil
+    {
+      failures.append("wrong selected item, name, badge or sibling hint")
+    }
+    let identity = ObjectIdentifier(item)
+    if let first = records.first?["identities"] as? ObjectIdentifier, first != identity {
+      failures.append("hint change replaced the selected item")
+    }
+    records.append([
+      "step": step, "hint": item.accessibilityHint ?? "", "badge": item.badgeValue ?? "",
+      "title": item.title ?? "", "identities": identity,
+    ])
+    guard failures.isEmpty, step < 2 else { return finish() }
+    let replace = step == 0 && host.seed != "omit-replacement"
+    let id = replace ? "filter-2" : "filter-3"
+    guard
+      let button = host.views.values.first(where: { $0.accessibilityIdentifier == id })
+        as? UIControl
+    else {
+      failures.append("missing \(id)")
+      return finish()
+    }
+    waitingFor = snapshot.header.revision
+    step += 1
+    button.sendActions(for: .touchUpInside)
     poll()
   }
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {

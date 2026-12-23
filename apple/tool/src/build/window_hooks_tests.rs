@@ -30,6 +30,25 @@ fn a_control_description_links_just_the_hint_reader() {
 }
 
 #[test]
+fn only_native_tabs_with_hints_link_the_tab_hint_reader() {
+    for native_tab_bar in [false, true] {
+        for button_hints in [false, true] {
+            let hooks = super::super::SwiftHooks {
+                native_tab_bar,
+                button_hints,
+                ..Default::default()
+            };
+            let mut source = String::new();
+            hooks.emit(&mut source);
+            assert_eq!(
+                source.contains("func withTabHints("),
+                native_tab_bar && button_hints
+            );
+        }
+    }
+}
+
+#[test]
 fn only_shortcuts_and_reloadable_windows_link_key_commands() {
     let app = |attr| {
         contract::compile(&format!(
