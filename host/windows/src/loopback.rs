@@ -1,5 +1,6 @@
-//! Loopback sources a packaged app can read and post to.
-use super::*;
+//! The packaged loopback GET and JSON POST, and the check of the plan that declares them.
+use crate::{require_grant, Answer, Calls, Sources};
+use exact_plan::Plan;
 
 pub struct LocalGet {
     pub url: String,
@@ -52,7 +53,7 @@ impl Sources for LocalForm {
 }
 
 impl LocalGet {
-    pub(super) fn admit(&self, plan: &Plan, mut post: Option<&str>) -> Result<(), String> {
+    pub(crate) fn admit(&self, plan: &Plan, mut post: Option<&str>) -> Result<(), String> {
         let origin = display::Loopback::origin(&self.url)?;
         let mut get = Some(self.url.as_str());
         for row in plan.fetches.iter() {

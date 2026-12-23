@@ -8,6 +8,8 @@ pub use display::{AudioEvent, AudioTrack};
 #[cfg(feature = "script")]
 pub type Script = display::worker::Worker<false>;
 use exact_core_plan::{app_source_names, vocab::NodeType, Links, StyleColumn};
+#[cfg(all(windows, feature = "screen-capture"))]
+pub use exact_pkg_screen_capture as screen_capture;
 use exact_plan::Plan;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -22,12 +24,6 @@ mod choose;
 pub mod clipboard;
 #[cfg(feature = "fields")]
 pub mod field;
-#[cfg(feature = "loopback")]
-mod loopback;
-#[cfg(feature = "local-form")]
-pub use loopback::LocalForm;
-#[cfg(feature = "loopback")]
-pub use loopback::LocalGet;
 #[cfg(feature = "picture-preview")]
 mod picture;
 #[cfg(feature = "picture-preview")]
@@ -79,6 +75,12 @@ pub use labels::hardware::DeviceText;
 pub use labels::{Labels, Measurer as LabelMeasurer, Style as LabelStyle};
 #[cfg(feature = "button-access")]
 pub mod buttons;
+#[cfg(feature = "loopback")]
+mod loopback;
+#[cfg(feature = "local-form")]
+pub use loopback::LocalForm;
+#[cfg(feature = "loopback")]
+pub use loopback::LocalGet;
 mod preview;
 #[cfg(feature = "fields")]
 pub use preview::Preview;
