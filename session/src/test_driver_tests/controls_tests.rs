@@ -200,6 +200,7 @@ fn seeded_expect_name_reads_only_the_target_controls_current_name() {
     opened = !opened
   view:
     column:
+      text "Close photo" height=24 visibility="hidden" testId=(opened ? "spacer" : "photo")
       button "View" press=toggle aria-label=(opened ? "Close photo" : "Open photo") testId="photo"
       button press=toggle disabled=true testId="save":
         text "Save"
@@ -227,6 +228,7 @@ fn seeded_expect_name_reads_only_the_target_controls_current_name() {
   expect name "blank" == "Title"
   tap "photo"
   expect name "photo" == "Close photo"
+  expect layout "spacer" height == 24
 "#;
     let mode = CompileMode::Authored;
     let tests = parse(&dir.0, script, mode).unwrap();

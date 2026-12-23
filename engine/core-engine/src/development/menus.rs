@@ -163,6 +163,13 @@ where
     /// A visible control can still be disabled. Dispatch checks that separately.
     pub(crate) fn visible_mount(&self, id: SlotId) -> Option<u32> {
         let session = self.session.as_ref()?;
+        let sites = &self.view.sites;
+        if sites.hidden_text {
+            let (kind, site) = sites.site(session.core(), id)?;
+            if crate::publication::hidden_label(kind, site) {
+                return None;
+            }
+        }
         let reader = session.reader();
         let shown = crate::wake::Shown::new(session.open_modals().unwrap_or(&[]));
         let mount = self.shown_mount(&reader, &shown, id)?;
