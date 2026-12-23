@@ -215,6 +215,27 @@ fn android_links_the_reader_for_open_vector_paint_and_colour_scheme() {
 }
 
 #[test]
+fn android_links_refuse_navigation_on_a_passive_frame() {
+    let plan = contract::compile(
+        r#"component App
+  state last = ""
+  action went(e: FrameNavigation)
+    last = e.destination
+  view
+    iframe "data:text/html,Hello" sandbox="" navigate=went
+"#,
+    )
+    .unwrap();
+    for target in android_targets() {
+        let error = require_presenters(&plan, Some(target)).unwrap_err();
+        assert!(
+            error.contains("`navigate=`") && error.contains("iframe"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
     let plan = contract::compile(
         r#"component App:

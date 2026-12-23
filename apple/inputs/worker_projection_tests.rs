@@ -9,6 +9,66 @@ unsafe fn settle_ack(s: *mut c_void) {
     session.worker.as_ref().unwrap().turns(0).unwrap();
 }
 
+#[cfg(all(exact_mac_reader, exact_reader_links))]
+#[test]
+fn reader_link_from_a_previous_document_cannot_reach_its_replacement() {
+    let plan = contract::compile(
+        r#"component App
+  state message = "data:text/html,First"
+  state last = ""
+  action replace
+    message = "data:text/html,Next"
+  action went(e: FrameNavigation)
+    last = e.destination
+  view
+    column
+      button "Next" press=replace
+      iframe src=message sandbox="" navigate=went width=240
+      text last
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let first = wait_revision(s, &wake);
+        let button = node(&first, exact_scene::flag::PRESSABLE);
+        let target = Target::new(first.header.revision, button.node, button.generation);
+        let page = first
+            .nodes
+            .iter()
+            .find(|n| n.kind == exact_scene::Kind::WebView as u32)
+            .unwrap();
+        let shown = visible(s).shown.unwrap();
+        assert!(exact_worker_press(s, &target, &shown, ptr::null_mut()));
+        let next = wait_revision(s, &wake);
+        let link = |revision, url: &str| {
+            let target = Target::new(revision, page.node, page.generation);
+            let mut queued = false;
+            assert!(
+                exact_worker_native(
+                    s,
+                    &target,
+                    &shown,
+                    exact_scene::NativeEvent::Navigate as u32,
+                    1,
+                    url.as_ptr(),
+                    url.len(),
+                    &mut queued,
+                ) && queued
+            );
+        };
+        link(first.header.revision, "https://example.com/old");
+        settle_ack(s);
+        assert!(exact_worker_take(s).is_null());
+        let url = "https://example.com/new";
+        link(next.header.revision, url);
+        assert!(revision_texts(&wait_revision(s, &wake)).contains(&url.to_owned()));
+    }
+}
+
 #[cfg(all(exact_host_appkit, exact_native))]
 #[test]
 fn a_dropped_click_after_a_probe_group_is_not_a_missed_repeat() {

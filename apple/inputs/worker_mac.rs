@@ -688,14 +688,15 @@ mod reader {
     impl WorkerCore {
         pub(crate) fn reader_event_current(&self, input: &Event) -> bool {
             use exact_scene::NativeEvent;
-            let Event::Native {
-                target,
-                kind: NativeEvent::Message | NativeEvent::Load | NativeEvent::Close,
-                ..
-            } = input
-            else {
+            let Event::Native { target, kind, .. } = input else {
                 return true;
             };
+            match kind {
+                NativeEvent::Message | NativeEvent::Load | NativeEvent::Close => {}
+                #[cfg(exact_reader_links)]
+                NativeEvent::Navigate => {}
+                _ => return true,
+            }
             let (session, source) = {
                 let meta = self.meta.0.lock().unwrap();
                 let_or_return!(Some(frame) = meta.appkit.visible.as_ref() => false);

@@ -114,9 +114,11 @@ fn frame<'a>(
     };
     let mut messages = false;
     let mut closes = false;
+    let mut navigate = false;
     for id in node.handlers.iter() {
         match plan.handler(id).event {
             EventKind::Load => {}
+            EventKind::Navigate if interactive => navigate = true,
             EventKind::Message if interactive => messages = true,
             EventKind::Close if interactive => closes = true,
             event => {
@@ -152,6 +154,11 @@ fn frame<'a>(
             }
             _ => {}
         }
+    }
+    if navigate && sandbox != Some("") {
+        return Err(refuse(
+            r#"supports `navigate=` only on passive documents. Remove `navigate=` or use sandbox="" without message or close handlers"#,
+        ));
     }
     Ok(Frame {
         messages,

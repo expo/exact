@@ -121,13 +121,51 @@ fn seeded_reader_reports_load_without_granting_guest_messages() {
         let plan = contract::compile(&app).unwrap();
         assert!(admit_plan(&plan, dir.path(), false).is_err());
     }
-    for handler in ["navigate", "navigatesuccess"] {
+    for handler in ["navigateerror", "navigatesuccess"] {
         let app = source.replace("load=reveal", &format!("load=reveal {handler}=reveal"));
         let plan = contract::compile(&app).unwrap();
         let errors = admit_plan(&plan, dir.path(), false).unwrap_err();
         let message = &errors[0].message;
         assert!(message.contains(&format!("`{handler}=`")), "{message}");
         assert!(!message.contains("data:text/html"), "{message}");
+    }
+}
+
+#[test]
+fn seeded_reader_links_only_report_passive_frame_activations() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"component App
+  state last = ""
+  action went(e: FrameNavigation)
+    last = e.destination
+    preventDefault()
+  view
+    column
+      iframe src="data:text/html,Hello" sandbox="" navigate=went width="100%"
+      iframe src="data:text/html,Other" sandbox=""
+      text last
+"#;
+    let cfg = MacosAppConfig::defaults_for("reader");
+    for enabled in [true, false] {
+        let binding = if enabled { "navigate=went" } else { "" };
+        let plan = contract::compile(&source.replace("navigate=went", binding)).unwrap();
+        admit_plan(&plan, dir.path(), false).unwrap();
+        for release in [true, false] {
+            let (selected, args) =
+                exact_macos::build::preview_recipe_args(&plan, &cfg, release).unwrap();
+            let (_, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("SceneNativeEvent.navigate"), enabled);
+            assert_eq!(swift.contains("ReaderLinkGate"), enabled);
+            assert!(!swift.contains("SceneNativeEvent.message"));
+            assert!(!selected.open_url);
+            if enabled {
+                assert!(selected.captured.is_some_and(|c| c.shown));
+            }
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_reader_links")),
+                enabled
+            );
+        }
     }
 }
 
@@ -162,6 +200,9 @@ fn scripted_reader_needs_an_explicit_message_channel_and_a_local_source() {
         true,
     ));
     assert!(!passive.contains("SceneNativeEvent.message"));
+    let linked = source.replace("close=closed", "navigate=closed");
+    let errors = admit_plan(&contract::compile(&linked).unwrap(), dir.path(), false).unwrap_err();
+    assert!(errors[0].message.contains("`navigate=`"));
     for other in [
         source.replace("allow-scripts", ""),
         source.replace("allow-scripts", "allow-scripts allow-same-origin"),

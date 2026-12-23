@@ -26,6 +26,11 @@ extension ExactMacAppDelegate {
       }
     }
     precondition(macCoreOffMain == expectWorker)
+    var opened: [String] = []
+    host.externalLinks.open = { url in
+      opened.append(url.absoluteString)
+      return true
+    }
     waitFor("mounted message") { host.testIds.values.contains("message") }
     if macCoreOffMain {
       waitFor("mounted list") { host.testIds.values.contains("row-0") }
@@ -36,6 +41,7 @@ extension ExactMacAppDelegate {
     else { preconditionFailure("no reader " + host.sessionError()) }
     waitFor("no WKWebView") { reader.subviews.first is WKWebView }
     let web = reader.subviews[0] as! WKWebView
+    precondition(!(web.navigationDelegate is ReaderLinkGate))
     precondition(!web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
     precondition(!web.configuration.websiteDataStore.isPersistent)
     waitFor("initial measurement") { host.snapshot?.node(id)?.height == 312 }
@@ -90,6 +96,22 @@ extension ExactMacAppDelegate {
     let loads = host.testIds.first(where: { $0.value == "loads" })!.key
     waitFor("first document delivered one load") { host.snapshot?.text(loads) == "1" }
     let first = inline.subviews.first as! WKWebView
+    let firstGate = first.navigationDelegate as! ReaderLinkGate
+    let last = host.testIds.first(where: { $0.value == "last" })!.key
+    precondition(!first.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+    precondition(opened.isEmpty)
+    first.evaluateJavaScript(
+      "document.querySelector('a').click()", in: nil, in: .defaultClient
+    ) { _ in }
+    waitFor("activated message link") { !opened.isEmpty }
+    precondition(opened == ["https://example.com/"])
+    precondition(host.snapshot?.text(last) == "about:blank|https://example.com/|1")
+    text = nil
+    first.evaluateJavaScript("document.body.innerText", in: nil, in: .defaultClient) { reply in
+      text = try? reply.get() as? String
+    }
+    waitFor("original message after link") { text == "Hello a link" }
+    precondition(first.url?.absoluteString == "about:blank" && host.snapshot?.text(loads) == "1")
     let before = host.snapshot!.header
     var oldBody = ExactSceneTarget(
       revision: before.revision, node: inlineID,
@@ -111,6 +133,7 @@ extension ExactMacAppDelegate {
       host.snapshot?.node(inlineID)?.height == 218 && inline.subviews.first !== first
     }
     waitFor("replacement delivered one load") { host.snapshot?.text(loads) == "2" }
+    precondition(firstGate.detached && opened == ["https://example.com/"])
     precondition(host.views[inlineID] === inline && first.superview == nil)
     if macCoreOffMain {
       precondition(

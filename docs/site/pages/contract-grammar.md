@@ -1061,7 +1061,7 @@ The compiler has 102 tags, including the headings `h1` to `h6`. Other tags with 
 | `video` | A video. | Web, iOS, macOS, Android |
 | `audio` | A sound with playback events. | Web, iOS |
 | `canvas` | A surface that a module or a game draws. | macOS, Android. The web needs a module or a game that draws it. |
-| `iframe` | Another page. Set `sandbox`. | Web, Android. macOS takes only a local HTML file. |
+| `iframe` | Another page. Set `sandbox`. | Web, Android. macOS takes a local HTML file or a `data:text/html` URL. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
 ### SVG
@@ -1320,12 +1320,22 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `message` | `canvas`, `iframe` | `data: string` | | macOS and Android. On the web, an `iframe` needs a separately hosted page. |
-| `navigate` | `iframe` | | `FrameNavigation` | Android |
+| `navigate` | `iframe` | | `FrameNavigation` | macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | None yet |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
 | `download` | `iframe` | | `FrameDownload` | None yet |
 | `capture` | `iframe` | | `FrameCapture` | None yet |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
+
+On macOS, a click on an HTTP or HTTPS link that targets the same frame leaves the message in place. The action receives the link in `e.destination`. The committed URL in `e.url` stays `about:blank`. The frame blocks the navigation even without `preventDefault()`. To open the link in the default browser, call `openURL` in the action.
+
+```contract
+component App
+  action follow(e: FrameNavigation)
+    openURL(e.destination)
+  view
+    iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" navigate=follow
+```
 
 ### Event records
 
