@@ -1,11 +1,8 @@
-//! Inline atoms: spans of the source a field draws and edits as one pill.
+//! A field draws and edits each recognized span as one pill (LLP 1045.000 D1, D2).
 //!
-//! @ref LLP 1045.000 D1, D2 — an app declares which spans are atoms by their
-//! source form (a link with a scheme it names, a relative link, a word after
-//! a prefix character) and supplies a face for each, keyed by the atom's whole
-//! source text. The styler recognizes the spans from the source on every call,
-//! so nothing is kept in step with the text: two spans with equal source are
-//! the same atom, and new text is a new key.
+//! An app declares a link scheme, relative links or a word prefix. Each face
+//! is keyed by the complete source of its span. Recognizing spans on each
+//! call lets equal spans share a face without tracking edits to the source.
 
 use crate::block::B;
 use crate::inline::Out;
@@ -102,38 +99,6 @@ pub struct Atom {
 }
 
 impl Atoms {
-    /// Recognize prefix tokens without interpreting Markdown syntax.
-    pub fn plain_tokens(&self, source: &str) -> Vec<Atom> {
-        let all = 0..source.len();
-        let found = recognize(source, std::slice::from_ref(&all), &Out::default(), self);
-        self.resolve(source, &crate::offsets::Offsets::new(source), found)
-    }
-
-    pub(crate) fn resolve(
-        &self,
-        source: &str,
-        offsets: &crate::offsets::Offsets,
-        found: Vec<Found>,
-    ) -> Vec<Atom> {
-        found
-            .into_iter()
-            .map(|a| {
-                let text = &source[a.range.clone()];
-                let label = self
-                    .face(text)
-                    .filter(|f| !f.label.is_empty())
-                    .map_or(a.default, |f| f.label.clone());
-                Atom {
-                    range: offsets.range16(&a.range),
-                    kind: a.kind,
-                    source: text.to_string(),
-                    href: a.href,
-                    label,
-                }
-            })
-            .collect()
-    }
-
     /// The kinds the compiler wrote (`atoms`, `[{"name", "link" | "prefix",
     /// "role"}, …]`) and the faces the app bound (`atomFaces`, `[{"source",
     /// "label", "icon", "title", "color", "backgroundColor", "direction",
@@ -718,6 +683,22 @@ impl<'a> Reader<'a> {
     }
 }
 
+impl Atoms {
+    /// Source ranges, kind indices and default labels for a plain field.
+    /// The caller looks up each display label by the complete source span.
+    #[inline]
+    pub fn plain_tokens(
+        &self,
+        source: &str,
+    ) -> impl Iterator<Item = (crate::Range, usize, String)> {
+        let all = 0..source.len();
+        let offsets = crate::offsets::Offsets::new(source);
+        recognize(source, std::slice::from_ref(&all), &Out::default(), self)
+            .into_iter()
+            .map(move |a| (offsets.range16(&a.range), a.kind, a.default))
+    }
+}
+
 #[cfg(test)]
 #[path = "atoms_tests.rs"]
 mod tests;
@@ -730,9 +711,11 @@ fn plain_tokens_keep_utf16_offsets_inside_literal_markdown() {
     );
     let source = "🐈 ` @雪 ` @unknown @雪";
     assert_eq!(atoms.kinds[0].role, AtomRole::None);
-    let tokens = atoms.plain_tokens(source);
+    let tokens: Vec<_> = atoms.plain_tokens(source).collect();
     assert_eq!(tokens.len(), 1);
-    assert_eq!(tokens[0].range, crate::Range { start: 5, end: 7 });
-    assert_eq!(tokens[0].label, "Snow");
+    assert_eq!(
+        tokens[0],
+        (crate::Range { start: 5, end: 7 }, 0, "雪".into())
+    );
     assert!(crate::style_with(source, None, &atoms).atoms.is_empty());
 }

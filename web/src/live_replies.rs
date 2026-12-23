@@ -21,7 +21,7 @@ pub(crate) struct Replies {
     pub live: bool,
     pub editor: bool,
     styled: bool,
-    atoms: bool,
+    pub atoms: bool,
     markdown_editor: bool,
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
@@ -300,5 +300,43 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
             &base64::engine::general_purpose::STANDARD.encode(module),
         ));
         js.push_if(replies.atoms, include_str!("atoms.js"));
+    }
+}
+
+#[test]
+fn web_atom_refusals_name_the_supported_form() {
+    let source = r#"atom mention prefix="@"
+component Tokens:
+  state draft = ""
+  action pick(event: AtomEvent):
+    draft = event.source
+  view:
+    textarea value=draft atoms="mention" aria-label="Draft"
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let entry = request.app.join("app.contract");
+    for (from, to, remedy) in [
+        (
+            "textarea value=draft",
+            "text draft markup=\"markdown\"",
+            "Remove `atoms` from display text",
+        ),
+        ("prefix=\"@\"", "link=\"relative\"", "Use a prefix atom"),
+        (
+            "prefix=\"@\"",
+            "prefix=\"@\" color=\"red\"",
+            "Set color and backgroundColor",
+        ),
+        (
+            "textarea",
+            "textarea atompress=pick",
+            "Replace `atompress` with `select`",
+        ),
+    ] {
+        let findings = crate::check_source(&entry, &source.replace(from, to));
+        assert!(
+            findings.iter().any(|d| d.message.contains(remedy)),
+            "{findings:?}"
+        );
     }
 }

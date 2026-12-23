@@ -795,14 +795,14 @@ pub(crate) fn script(
         census.split_regions && !cold,
         transport.after_history,
     )?;
-    if f.binding_graph.get() {
-        if !delivery || plan.resource_pages.is_empty() {
-            if flat {
-                js.push_str("const cacheEqual=(a,b)=>Object.is(a,b)||(Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b));");
-            } else {
-                js.push_str(crate::bindings::EQUALITY);
-            }
+    if (f.binding_graph.get() || f.replies.atoms) && (!delivery || plan.resource_pages.is_empty()) {
+        if flat && f.binding_graph.get() {
+            js.push_str("const cacheEqual=(a,b)=>Object.is(a,b)||(Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b));");
+        } else {
+            js.push_str(crate::bindings::EQUALITY);
         }
+    }
+    if f.binding_graph.get() {
         let bindings =
             crate::shapes::kept(plan, crate::bindings::runtime(scoped)?, scoped, root_only)?;
         let bindings = crate::bindings::cache_runtime(

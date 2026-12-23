@@ -6,8 +6,7 @@ thread_local! {
 }
 #[no_mangle]
 pub extern "C" fn prepare(size: usize) -> *mut u8 {
-    let limit = if cfg!(reader) { 16384 } else { 131072 };
-    if size > limit {
+    if size > if cfg!(reader) { 16384 } else { 131072 } {
         return std::ptr::null_mut();
     }
     INPUT.with_borrow_mut(|input| {
@@ -15,8 +14,7 @@ pub extern "C" fn prepare(size: usize) -> *mut u8 {
         input.as_mut_ptr()
     })
 }
-#[cfg(not(plain))]
-#[no_mangle]
+#[cfg_attr(not(plain), no_mangle)]
 pub extern "C" fn parse(#[cfg(editor)] links: u32) -> *const u8 {
     #[cfg(not(editor))]
     let links = 0;
@@ -178,23 +176,26 @@ pub extern "C" fn tokens(split: usize, keys: usize, markdown: bool) -> *const u8
             return std::ptr::null();
         };
         let atoms = exact_markdown::Atoms::parse(kinds, faces);
-        let tokens = if cfg!(editor) && markdown {
-            exact_markdown::style_with(source, None, &atoms).atoms
-        } else {
-            atoms.plain_tokens(source)
-        };
         let mut json = String::from("[");
-        for (i, token) in tokens.into_iter().enumerate() {
+        let mut push = |r: exact_markdown::Range, kind: usize, label: &str, href: &str| {
             use std::fmt::Write;
-            if i > 0 {
+            if json.len() > 1 {
                 json.push(',');
             }
-            let r = token.range;
-            write!(json, "[{},{},{},", r.start, r.end, token.kind).unwrap();
-            exact_markdown::wire::json_string(&mut json, &token.label);
+            write!(json, "[{},{},{kind},", r.start, r.end).unwrap();
+            exact_markdown::wire::json_string(&mut json, label);
             json.push(',');
-            exact_markdown::wire::json_string(&mut json, &token.href);
+            exact_markdown::wire::json_string(&mut json, href);
             json.push(']');
+        };
+        if cfg!(editor) && markdown {
+            for a in exact_markdown::style_with(source, None, &atoms).atoms {
+                push(a.range, a.kind, &a.label, &a.href);
+            }
+        } else {
+            for (range, kind, label) in atoms.plain_tokens(source) {
+                push(range, kind, &label, "");
+            }
         }
         json.push(']');
         OUTPUT.with_borrow_mut(|out| {

@@ -23,7 +23,7 @@ function syncAtoms(n,{atoms,atomFaces,plain}){
   }
   n._styled.sync();
   const prior=n._atoms;
-  if(prior&&prior.kinds===atoms&&prior.plain===plain&&prior.rows===atomFaces)return;
+  if(prior&&prior.kinds===atoms&&prior.plain===plain&&cacheEqual(prior.rows,atomFaces))return;
   const faces=new Map((atomFaces??[]).map(([source,...face])=>[source,face]));
   n._atoms={rows:atomFaces,plain,kinds:atoms,roles:JSON.parse(atoms),faces,
     keys:JSON.stringify([...faces.keys()].map(source=>({source})))};
@@ -63,12 +63,20 @@ function tokenRuns(n){
     const face=faces.get(source.slice(a,b))??[];
     // A link label can span several runs. Only their shared styles apply
     // to the whole pill.
-    let style=runs[i]?.[0]<b?runs[i][3]:'';
-    for(let j=i+1;style&&j<runs.length&&runs[j][0]<b;j++){
-      const next=runs[j][3].split(';');
-      style=style.split(';').filter(rule=>next.includes(rule)).join(';');
+    let style;
+    while(i<runs.length&&runs[i][0]<b){
+      const [,end,,css]=runs[i];
+      if(end>a){
+        if(style===undefined)style=css;
+        else if(style&&css!==style){
+          const rules=css.split(';');
+          style=style.split(';').filter(rule=>rules.includes(rule)).join(';');
+        }
+      }
+      if(end>b)break;
+      i++;
     }
-    result.push([a,b,face[0]||label,style,null,roles[index],face]);
+    result.push([a,b,face[0]||label,style??'',null,roles[index],face]);
     from=b;
   }
   through(source.length);

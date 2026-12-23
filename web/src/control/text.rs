@@ -36,10 +36,14 @@ impl Reader {
 
 impl Hooks {
     pub(super) fn text_writer_script(&self) -> String {
-        pick(self.text_writer, include_str!("textarea.js"))
-            .lines()
-            .map(str::trim_start)
-            .collect()
+        crate::routes::select_template(
+            pick(self.text_writer, include_str!("textarea.js")),
+            "atoms",
+            self.atoms,
+        )
+        .lines()
+        .map(str::trim_start)
+        .collect()
     }
 
     pub(super) fn single_line(&self) -> bool {
