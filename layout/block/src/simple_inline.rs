@@ -149,6 +149,8 @@ fn try_answer_cold_block_inner(
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
         || !zero_gutter_overflow(s)
+        // A patched port can resume its own rows even when the parent kept an older placement.
+        || (s.is_scroll_container() && cold.has_patched(node))
         || !plain_align(s.grid_container.justify_items)
         || content_alignment::Alignment::new(s).is_active()
         || info.has_text
