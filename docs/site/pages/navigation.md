@@ -21,8 +21,8 @@ type Mail = {
 }
 
 fn mails() -> Mail[] = [
-  Mail(id="1", from="Ada", subject="Lunch on Friday"),
-  Mail(id="2", from="Grace", subject="Compiler notes"),
+  Mail(id="1", from="Garden club", subject="Lunch on Friday"),
+  Mail(id="2", from="Study group", subject="Compiler notes"),
 ]
 
 component App:
@@ -72,7 +72,7 @@ component Compose:
   action cancel:
     nav = back(nav)
   view:
-    column testId="compose":
+    column testId="compose" navigationPresentation="modal":
       header display="flex" align-items="center" padding="8px 16px":
         button "Cancel" id="back" press=cancel testId="cancel"
         text "New message" role="heading" aria-level=2 flex=1
@@ -85,20 +85,21 @@ component Search:
         text "Search" role="heading" aria-level=1
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Android. Linux refuses the `modal` route and the split's `empty` component. Without `split width=320 minWidth=700 empty=NoMessage` and `modal`, it passes there too.
+This app passes `exact check` on the web, iOS, macOS and Android. For Linux, remove `split width=320 minWidth=700 empty=NoMessage`, the route's `modal` and the column's `navigationPresentation="modal"`.
 
-`follow` replaces an open message instead of adding a second one on top of it, so Back always returns to the list.
+`follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
 
 ## What a header becomes
 
-Put a `header` first in the route's component, after an optional `head`, with exactly one heading in it. iOS and macOS read its parts:
+Put a `header` first in the route's component, after an optional `head`. Give it one heading for the title. A header with only bar controls can omit the heading.
 
 | In the header | On iOS and macOS |
 | --- | --- |
 | The heading | The title. On iOS, `aria-level=1` is a large title and any other level a small one. macOS has one size. |
-| Buttons, links and `role="status"` text before the heading | Items on the leading side |
+| Buttons and links before the heading | Items on the leading side |
 | The same after the heading | Items on the trailing side |
-| The first other text after the heading | The subtitle |
+| `role="status"` text | An item on the corresponding side on iOS. The Mac toolbar skips it. |
+| The first other text after the heading | The subtitle on iOS 26 and later |
 | The first `input type="search"` | The search field |
 | The first `role="tablist"` | A segmented control in place of the title |
 
@@ -185,8 +186,8 @@ A tab bar is native on iOS and on macOS, but each asks for different content:
 
 | Host | When it draws its own control |
 | --- | --- |
-| iOS | Every tab has a symbol or a bundled image, and a title. It becomes a `UITabBarController`. |
-| macOS | Every tab holds one `text` and nothing else, and neither the row nor its buttons have a background or border. It becomes an `NSSegmentedControl`. |
+| iOS | A horizontal bar with at least two visible tabs becomes a `UITabBarController` when each tab has a symbol or bundled image and a name. For an icon alone, supply the name with `aria-label`. |
+| macOS | A row of at least two text-only tabs becomes an `NSSegmentedControl` when the row and its buttons have no background, border, key action or hover action. |
 | Web, Android, Linux | Never. The row is drawn as you wrote it. |
 
 So the example has a native tab bar on iOS and a drawn row on the Mac. Without the images it is the other way around. On an iPad the tabs stay in a bar: there is no sidebar.
@@ -226,7 +227,9 @@ Below `minWidth`, the app shows one screen at a time, and the message opens on t
 
 ## Sheets
 
-`compose "/compose" modal Compose` opens the route over the current screen: a sheet on iOS, macOS and Android, and an overlay on the web that Escape closes. Two other words change that:
+`compose "/compose" modal Compose` opens a sheet on iOS, macOS and Android. On the web, put `navigationPresentation="modal"` on the outer column of `Compose` as well. This gives the sheet a dialog role and lets Escape close it. With only `modal` on the route, use Cancel to go back.
+
+Two other route options change the presentation.
 
 - `fullscreen` covers the whole window.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
@@ -237,7 +240,7 @@ Below `minWidth`, the app shows one screen at a time, and the message opens on t
 
 ## Test it
 
-`size` in a test sets the window, so one file can check both layouts:
+Save this test in `app.test.contract` beside the mail app and run `exact test`. The `size` step sets the window width and height.
 
 ```contract
 test "a wide window shows the list, then the message beside it":

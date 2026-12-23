@@ -138,7 +138,7 @@ It returns the `id`s of the elements on screen, in page order, and skips an elem
 
 ## Test it
 
-`exact test` lays the app out, so `frame` gives real numbers:
+Save this test in `app.test.contract` beside the scrolling example. Run `exact test` to lay out the rows and check when the action scrolls.
 
 ```contract
 test "a row below the fold scrolls into view, and a visible one stays put":

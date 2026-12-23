@@ -4,7 +4,7 @@ With server-driven UI, your server sends a screen as data and the app draws it. 
 
 **It works on the web only, and it is a preview.** iOS, macOS and Android accept the element below in `exact check`, but an app built with `exact build` shows only its placeholder there. Linux refuses it. The [server-driven UI demo](sdui.md) also has iOS and Android apps, which are written by hand around the same library.
 
-This guide builds a news page with four parts: a place for the screen in Contract, a script that draws it, a server that sends it, and a component of the page's own inside it.
+This guide builds a news page with a Save button and a note field. Start with three directories side by side. Use `exact/` for a clone of Exact, `newsroom/` for the page and `newsroom-server/` for the Rust server.
 
 ## Reserve a place for the screen
 
@@ -49,29 +49,46 @@ import("exact-sdui/surface-host").then(({ mountRemoteSurface, observeSduiSurface
 
   observeSduiSurfaces(document, [["today-screen", mountToday]]);
 
-  async function mountToday(host, entry) {
-    const show = (screen) => {
-      host.hidden = !screen;
-      entry.surface.hidden = screen;
+  function mountToday(host, entry) {
+    let screen, shown;
+    let loading = false;
+    function showScreen(visible) {
+      host.hidden = !visible;
+      entry.surface.hidden = visible;
+    }
+
+    const options = {
+      envelopeDigest: 1n,
+      allowedActions: ["save_story"],
+      islands: { ReadingNote: mountReadingNote },
+      async onAction(name, digest, { headers, signal }) {
+        const reply = await fetch(`/actions/${name}`, { method: "POST", headers, signal })
+          .catch(() => null);
+        if (reply?.ok) return reply;
+        if (!signal.aborted) showScreen(false);
+      },
     };
-    try {
-      const screen = await mountRemoteSurface(host, screenUrl(), {
-        envelopeDigest: 1n,
-        allowedActions: ["save_story"],
-        islands: { ReadingNote: mountReadingNote },
-        onAction: (name, digest, { headers, signal }) =>
-          fetch(`/actions/${name}`, { method: "POST", headers, signal }),
-      });
-      let shown = screenUrl();
-      entry.onRoute = () => {
-        if (!host.isConnected) entry.surface.after(host);
-        if (shown === screenUrl()) return;
+
+    entry.onRoute = refresh;
+    entry.cleanup = () => screen?.cancel();
+    return refresh();
+
+    async function refresh() {
+      if (!host.isConnected) entry.surface.after(host);
+      if (loading) return;
+      while (!entry.cancelled && shown !== screenUrl()) {
         shown = screenUrl();
-        screen.reload(shown).then(() => show(true), () => show(false));
-      };
-      entry.cleanup = () => screen.cancel();
-    } catch {
-      show(false);
+        loading = true;
+        try {
+          if (screen) await screen.reload(shown);
+          else screen = await mountRemoteSurface(host, shown, options);
+          showScreen(true);
+        } catch {
+          showScreen(false);
+        } finally {
+          loading = false;
+        }
+      }
     }
   }
 
@@ -95,13 +112,13 @@ Name the script in `app.json`. It must be a local `.js` file with `defer`:
 ```
 
 - `observeSduiSurfaces` finds the surface by its `testId`, hides it and gives your function an empty element beside it.
-- If the first load fails, the surface stays hidden and the page has a gap. `show(false)` in the `catch` brings the placeholder back.
-- Moving to another route can remove the drawn screen from the page. `entry.surface.after(host)` puts it back.
+- If a load fails or the server cannot answer a press, `showScreen(false)` brings the placeholder back. Following a link to another section tries again.
+- Moving to another route can remove the drawn screen from the page. `entry.surface.after(host)` puts it back. The loop checks the address again after each reply in case the reader changed sections while waiting.
 - The screen appears only when the whole reply has arrived, so a reader never sees half of one.
 
 ## Send the screen
 
-The server library is a Rust crate, `exact-sdui-server`. It is not published, so point Cargo at a checkout of the Exact repository:
+In `newsroom-server/`, run `cp ../exact/rust-toolchain.toml .` so rustup selects the compiler that Exact uses. Save this as `Cargo.toml`. Both crates come from the clone.
 
 ```toml
 [package]
@@ -114,7 +131,7 @@ exact-sdui-server = { path = "../exact/sdui/server" }
 exact-sdui-wire = { path = "../exact/sdui/wire" }
 ```
 
-This is a complete server for the page above, with only the standard library for HTTP:
+Save this as `src/main.rs`. This small local server answers both sections with the same story and counts saves across all readers.
 
 ```rust
 use exact_sdui_server::{PushHub, ScreenSession, ScreenTemplate, StyleSpec, TemplateError};
@@ -194,17 +211,45 @@ fn answer(hub: &PushHub, saved: &mut u32, mut stream: TcpStream) -> std::io::Res
 }
 ```
 
-The script asks its own address for `/screens/today` and `/actions/save_story`, so put this server behind the same address as the site.
-
 - A `ScreenTemplate` describes the screen. The names in `slot_kpi` and the other `slot_` methods mark values that can change later. To change anything else, compile the screen again.
 - `attach_session` keeps the screen's current values in a channel. Everyone who loads the channel gets the same values, so give each person a channel of their own for a personal screen.
 - `snapshot_stream_for_channel` sends only the change to a page that is one step behind, and the whole screen to any other. Pass it the three request headers and let it choose.
 
-Styles are names, not CSS. A `StyleSpec` can set a `surface` such as `card`, a `tone` such as `muted`, an `emphasis` such as `title`, and a `padding`, `gap` and `align`. An unknown name is a `TemplateError` with a suggested fix.
+Choose styles by name. A `StyleSpec` can set a `surface` such as `card`, a `tone` such as `muted`, an `emphasis` such as `title`, and a `padding`, `gap` and `align`. An unknown name is a `TemplateError` with a suggested fix.
+
+## Run the page locally
+
+The script asks the page's own server for `/screens/today` and `/actions/save_story`. To try it locally, save this as `newsroom/serve.mjs`. It serves the built page and forwards those requests to Rust.
+
+```js
+import { createServer, request } from "node:http";
+import { serveStatic } from "../exact/web/serve/serve.mjs";
+
+createServer((req, res) => {
+  if (!/^\/(screens|actions)\//.test(req.url)) return serveStatic("dist", req, res);
+  const api = request({
+    host: "127.0.0.1", port: 8790, path: req.url, method: req.method, headers: req.headers
+  }, reply => {
+    res.writeHead(reply.statusCode, reply.headers);
+    reply.pipe(res);
+  });
+  api.on("error", () => res.writeHead(503).end());
+  req.pipe(api);
+}).listen(8791, "127.0.0.1");
+```
+
+Run `cargo run` in `newsroom-server/`. In another terminal, run these commands in `newsroom/` with Node.js 24.
+
+```sh
+exact --static-web build . --out dist
+node serve.mjs
+```
+
+Open `http://127.0.0.1:8791/`, type a note and press **Save story**. The count goes up by one. Follow **Sport** and check that the note stays in the field. Stop the Rust server and reload the page to see the placeholder.
 
 ## Handle a button
 
-A button in the screen carries the name of an action and nothing else. To send more, put it in the address, as the script does with the section.
+A button names an action. To send the current section along with it, add `?section=${section()}` to the action URL in the script.
 
 The page sends an action only when both of these hold:
 
@@ -213,13 +258,13 @@ The page sends an action only when both of these hold:
 
 While an action runs, its button is disabled and other presses in the screen are dropped.
 
-Each request has an `Idempotency-Key`, but the keys start again at `x3-act-1` whenever the page loads. Combine the key with the person's session before you use it to ignore a repeat.
+Each action request has an `Idempotency-Key`. Every new mount starts again at `x3-act-1`, including a reload or a second tab. If you use the key to ignore a repeat, pair it with an identifier unique to that mount.
 
 ## Put your own component in the screen
 
-An island is a component that the page ships and the server places by name. On the web it is a JavaScript function, such as `mountReadingNote` in the script. It gets an element to fill, and no props. Text that the server puts inside the island goes into the element marked `data-exact-island-slot`.
+An island is a component that the page ships and the server places by name. On the web it is a JavaScript function, such as `mountReadingNote` in the script. It receives an element to fill and the slot name (`"note"` here). Text that the server puts inside the island goes into the element marked `data-exact-island-slot`.
 
-What a reader types in an island survives an action and a new version of the screen, as long as the new version still has the island.
+What a reader types survives an action and a new version of the screen while the surface stays mounted and both the component name and slot name stay the same. Reloading the page clears the note.
 
 A page can be older than the server. Pass a node as the third argument of `island` to show it to a page that does not have the component. Without one, the space is empty.
 
@@ -234,7 +279,7 @@ A page can be older than the server. Pass a node as the third argument of `islan
 | Values changed at once | 64 | |
 | An event sent to the page | | 4,096 bytes |
 
-The page refuses a reply that is cut short, too large or made for another version of the format, and draws nothing from it. It does not check the HTTP status of a screen, so an error page is reported as `ProfileMismatch`.
+The page refuses a reply that is cut short, too large or made for another version of the format, and draws nothing from it. The screen loader tries to decode the body even on an HTTP error, so an HTML error page can produce a format error.
 
 The format has one version and no promise that the next release can read it. Build the server and the site from the same checkout, and deploy them together.
 

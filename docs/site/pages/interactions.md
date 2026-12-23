@@ -69,7 +69,7 @@ component Search:
 ```
 
 - Every host sends `focus` and `blur`, and carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
-- `selectText("id")` selects a field's text on the web and macOS. `setSelectionRange` and `setRangeText`, and the `select` and `selectionchange` events, are web only.
+- The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
 
 ## Keyboard
 
@@ -167,7 +167,10 @@ A popover is a small panel that opens over the page and closes when the person p
 type Mail = { id: string, from: string, subject: string, sent: string }
 
 component App:
-  state inbox: Mail[50] = [Mail(id="1", from="Ada", subject="Lunch", sent="09:12"), Mail(id="2", from="Lin", subject="Tickets", sent="08:40")]
+  state inbox: Mail[50] = [
+    Mail(id="1", from="Garden club", subject="Lunch", sent="09:12"),
+    Mail(id="2", from="Travel desk", subject="Tickets", sent="08:40"),
+  ]
   state openId = ""
   derive openMail = inbox.filter(m => m.id == openId)
   action inspect(id: string):

@@ -69,13 +69,13 @@ To play your own haptic patterns, bind cues to AHAP files under `apple.haptics`,
 
 ## Privacy manifest and permission text
 
-Apple asks each app for a privacy manifest, `PrivacyInfo.xcprivacy`, that lists the data it collects and why it calls certain system APIs. Where the file comes from depends on the build:
+The privacy manifest, `PrivacyInfo.xcprivacy`, lists the data an app collects and why it calls certain system APIs. The build determines where the file comes from.
 
 | Build | Privacy manifest |
 | --- | --- |
 | `exact build ios` | Written for you. It declares no tracking and no collected data. An app with `persist` state also declares the file timestamp API, with reason `C617.1`. |
 | `exact-apple-tool` from a clone | None |
-| [An App Store package](../../../@main/toolchain/guides/store.md#prepare-on-a-mac) | The file that you pass with `--privacy`, copied as it is |
+| [An App Store package](../../../@main/toolchain/guides/store.md#prepare-on-a-mac) | With `mobile_worker.py ios`, supply the file with `--privacy`. With `ios-archive`, include it in the signed archive. |
 
 The build ignores a `PrivacyInfo.xcprivacy` beside `app.json`, and `app.json` has no key for it. For the App Store, write the file yourself: list what your app and its Swift packages collect, because the build does not read their manifests.
 

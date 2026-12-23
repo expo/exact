@@ -1,6 +1,6 @@
 # Open more than one window
 
-An app with routes can open any route in a second window. On a Mac, each message or document can have its own window, and `Command`+`,` can open Settings. On a phone, the same code opens the route in place.
+An app with routes can open a route in a second window. On a Mac, each message or document can have its own window, and `Command`+`,` can open Settings. On an iPhone, the same code opens the route in place.
 
 ```contract
 routes nav:
@@ -60,7 +60,7 @@ Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in
 | Value | A second `openWindow` |
 | --- | --- |
 | `current` or `new` | Opens another window. `current` is the default. |
-| `reuse` | Brings back the window with the same path parameters. Message 1 and message 2 get one window each. |
+| `reuse` | Matches the route, path parameters and any query parameters marked `identity`. Message 1 and message 2 get one window each. |
 | `single` | Brings back the route's one window, whatever its parameters. |
 
 `openWindow(location, reuse=true)` and `reuse=false` override the route's line for one call.
@@ -82,7 +82,9 @@ Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in
 
 ## Share state between windows
 
-Each window has its own `nav`, its own state and its own tasks. State marked `persist` on the root component, and saved collections, are shared: a change in one window appears in the others.
+Each window has its own `nav`, state and tasks. A saved collection can have readers in several windows.
+
+On macOS, changing a root `persist` setting updates the other windows. Web tabs share settings unless you scope them to a window. On iPad and Android, a scene or activity reads saved settings when it opens. An already open one can still show the old value.
 
 On the Mac, `exactPage().name` is the window's name: `main` for the first window, the link's `target` for a named one, and empty for the rest. It is empty on iOS, and the web refuses it.
 

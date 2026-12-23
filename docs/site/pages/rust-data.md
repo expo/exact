@@ -16,7 +16,7 @@ There are two forms, and an app uses one of them:
 
 Android and iOS can pass `exact check` for data that nothing answers there, so build and run the app before you rely on it.
 
-Both forms use the `exact-data-seam` and `exact-logic-abi` crates. They are not on crates.io, so point Cargo at a clone of the Exact repository. In these examples, the clone is `exact/`, beside the app's directory.
+Both forms use the `exact-data-seam` and `exact-logic-abi` crates from a clone of the Exact repository. Put the app beside the clone, called `exact/` here. In the app directory, run `cp ../exact/rust-toolchain.toml .` so rustup selects the same compiler for both. Use a separate app directory for each example.
 
 ## Fixed answers
 
@@ -110,7 +110,15 @@ cargo build --locked -p exact-web-bake
 export EXACT_WEB_BAKE="$PWD/target/debug/exact-web-bake"
 ```
 
-Then run it in the app's directory:
+Save this test as `app.test.contract` beside `app.contract` to check the first saved title.
+
+```contract-test
+test "a saved article":
+  clock settle
+  expect text "article-1" == "Field notes"
+```
+
+In the app directory, save the answers, run the test and build the site.
 
 ```sh
 "$EXACT_WEB_BAKE" snapshot . > answers.json
@@ -151,13 +159,13 @@ component App:
         button "Next page" press=next testId="next"
 ```
 
-This form has two crates. `data/` holds the code, and `logic/` exports it. Set `rust.module.package` in `app.json` to the name of the second one, `reader-logic`.
+This form has two crates. `data/` holds the code, and `logic/` exports it. Use the same `app.json` as above with `rust.module.package` set to `reader-logic`. Leave out the `rust/` directory.
 
 | File | Contents |
 | --- | --- |
-| `data/Cargo.toml` | A library named `reader-data` that depends on `exact-data-seam` and nothing else |
+| `data/Cargo.toml` | A library named `reader-data` with `exact-data-seam = { path = "../../exact/data/seam" }` as its only dependency |
 | `data/src/lib.rs` | The `DataSource` |
-| `logic/Cargo.toml` | A `cdylib` named `reader-logic` that depends on `reader-data = { path = "../data" }` and `exact-logic-abi` |
+| `logic/Cargo.toml` | A `cdylib` named `reader-logic` that depends on `reader-data = { path = "../data" }` and `exact-logic-abi = { path = "../../exact/logic/abi" }` |
 | `logic/src/lib.rs` | `exact_logic_abi::export!(reader_data::Reader, reader_data::Reader);` |
 
 `data/src/lib.rs` answers with the plain value, without the field names:
@@ -195,15 +203,22 @@ fn articles(args: &[Value]) -> Result<Value, DataError> {
     let rows = TITLES
         .iter()
         .enumerate()
-        .skip((page as usize - 1) * PAGE)
+        .skip((page as usize - 1).saturating_mul(PAGE))
         .take(PAGE)
         .map(|(i, title)| Value::record(vec![Value::Number((i + 1) as f64), Value::str(title)]))
         .collect();
     Ok(Value::list(rows))
 }
+
+#[test]
+fn past_the_last_page() {
+    for page in [4.0, 1e30] {
+        assert_eq!(articles(&[Value::Number(page)]).unwrap(), Value::list(vec![]));
+    }
+}
 ```
 
-Test the app with Contract, and the crate with `cargo test`:
+Run `cargo test --manifest-path data/Cargo.toml` from the app directory. Even a very large page number should give an empty list. To check the button and the titles together, save this as `app.test.contract` and run `exact test`.
 
 ```contract
 test "the next page brings new titles":
@@ -220,7 +235,7 @@ test "the next page brings new titles":
 
 - **Exact calls only `query`.** The `DataSource` trait has other methods, and an app's crate gets none of them: no requests, storage or secrets from Exact.
 - **A query returns when it is done.** There is no `async` form. A slow one delays the queries after it, and the screen stays responsive.
-- **An error becomes the resource's `Failed` case.** Return `DataError::BadArguments` for a wrong argument. If the code panics, the resource fails and the app goes on.
+- **An error becomes the resource's `Failed` case.** Return `DataError::BadArguments` for a wrong argument. Avoid panics in a query.
 
 [Match the cases of a resource](contract.md#resources-and-mutations) shows how a view handles a failure.
 

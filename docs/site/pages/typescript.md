@@ -330,7 +330,8 @@ For HTTP reads, use a Contract source with a `url`. In a standalone iOS or macOS
 | Read a setting | [`import.meta.env`](#read-a-public-setting) |
 | Keep data on the device | [`persist` or a `collection`](data.md) in Contract |
 | Read a file, or use a device feature such as haptics | [A standard package](../../@main/modules/PACKAGES.md) called from Contract, or [a module of your own](../../@main/modules/AUTHORING.md) |
-| Use `exact:motion` or `exact:content` | `use Activity from "exact:motion"` in a Contract file |
+| Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
+| Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
 On a native host that installs a transport, `fetch(url, method?, body?)` returns response text. The URL must match a `net.fetch` grant in `app.ts`. Only a non-durable mutation issued by a Contract action with `send` can make a request. Module initialization and resource reads cannot send requests, even when the resource calls the same function as the mutation.
 

@@ -11,8 +11,8 @@ type Message = { id: string, from: string, subject: string, unread: bool }
 
 component App:
   state messages: Message[64] = [
-    Message(id="m1", from="Lena", subject="Picnic on Sunday", unread=true),
-    Message(id="m2", from="Omar", subject="Train times", unread=false),
+    Message(id="m1", from="Garden club", subject="Picnic on Sunday", unread=true),
+    Message(id="m2", from="Travel desk", subject="Train times", unread=false),
   ]
   state note = ""
   action archive(id: string, from: string):
@@ -27,8 +27,8 @@ component App:
           text "No messages"
         list listStyle="none" gap=8:
           for m in messages key=m.id:
-            row gap=8 align-items="center":
-              column flex=1 a11y-merge=true testId=`about-${m.id}`:
+            row role="listitem" gap=8 align-items="center":
+              column role="group" flex=1 a11y-merge=true testId=`about-${m.id}`:
                 text m.from
                 text m.subject
                 if m.unread:
@@ -39,7 +39,8 @@ component App:
 
 This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
-- `a11y-merge=true` joins the text and `alt` inside an element into one label, so a screen reader stops once on the row and reads "Lena, Picnic on Sunday, Unread". A button inside the element is still a separate stop. It takes a literal `true` or `false`, and cannot go around a `for` or on an element with an `aria-label`.
+- `a11y-merge=true` joins the text and `alt` into one label. With `role="group"` the first message appears in the browser's accessibility tree as a group named "Garden club, Picnic on Sunday, Unread". The button stays a separate stop.
+- Use a literal `true` or `false` for `a11y-merge`. Keep it inside the `for` and omit `aria-label` on the same element.
 - Each Archive button names its message. Six buttons called "Archive" are hard to tell apart.
 - The symbol inside the button is hidden, because the button already has a name.
 - The status text is always on the page and starts empty. [Announce a result](#announce-a-result) explains why.
@@ -120,7 +121,7 @@ The hosts move the screen reader themselves when a screen changes:
 - **Linux:** closing a dialog returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. `inert` hides a part of the page from input and from the screen reader on every host but Linux, which refuses both.
+`tabindex` works on the web and macOS. On iOS it can also make a separator with a `keydown` handler adjustable. `inert` hides a part of the page from input and from the screen reader on every host but Linux, which refuses both attributes.
 
 ## Actions beyond a press
 
@@ -153,7 +154,7 @@ component App:
         else:
           text "On time" color="GrayText"
         if reader.screenReader == "on":
-          text "Double tap a train to hear its stops."
+          text "The next stop is Central Station."
 ```
 
 - `accessibilityTextSize` is `true` on iOS once the reader picks one of the large accessibility sizes. Use it to stack a row that no longer fits.
@@ -172,13 +173,13 @@ A terminal app is characters on a grid. A screen reader reads what the terminal 
 
 ## Test it
 
-A test can check a control's name and the text of a live region:
+Save this test in `app.test.contract` beside the inbox example. Run `exact test` to check the button's name and the text of the live region.
 
 ```contract
 test "archiving a message says so":
   expect name "archive-m1" == "Archive Picnic on Sunday"
   tap "archive-m1"
-  expect text "note" == "Archived the message from Lena."
+  expect text "note" == "Archived the message from Garden club."
 ```
 
 - `exact verify` opens every screen it can reach and reports a control with no role or no name.

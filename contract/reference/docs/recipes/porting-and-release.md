@@ -25,8 +25,7 @@ or `exact build ios --sdk device --unsigned` stamps a prebuilt host.
 AppKit `.app` bundle (and optional `.dmg`). On the web, `exact build web --release`
 or `exact --static-web build . --out dist` publishes the static bundle.
 
-For the App Store, write `PrivacyInfo.xcprivacy` yourself and pass it with `--privacy`
-([privacy manifest](../../../../docs/site/pages/platforms/ios.md#privacy-manifest-and-permission-text)).
+For the App Store, write `PrivacyInfo.xcprivacy` and [supply it when you package the app](../../../../docs/site/pages/platforms/ios.md#privacy-manifest-and-permission-text).
 If a simulator launch is unexpectedly slow because UIKit's
 accessibility runtime was left enabled, clear those defaults:
 
