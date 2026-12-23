@@ -609,8 +609,12 @@ a review leaves history and shows just the draft.
 Before clearing a conversation, **Models** offers **Keep chat** or
 **Clear and switch**. Switching keeps the draft. Closing the window
 clears both the chat and the draft. Press Escape at either prompt
-to go back. Typing in the editor also cancels the choice. To keep
-the complete exchanges on disk, export them first.
+to go back. Typing in the editor also cancels the choice.
+
+To keep an unsent draft, close the window and choose **Save draft…**.
+Pick a new Markdown file. This works before you connect. Saving or
+canceling leaves the window open. **Discard and close** clears the
+window. Export complete exchanges separately.
 
 Choose **Format** to read a complete reply of up to 4,096 UTF-16
 units without the Markdown marks. The [styled build](#format-read-only-markdown)
@@ -1115,6 +1119,11 @@ A text price gives `#VALUE!`. A missing product gives `#N/A` unless
 you supply a fourth argument, such as `=XLOOKUP(C2,A2:A5,B2:B5,0)`.
 Only use zero if a missing product should be free.
 
+For a long price list, use the same key range for each order.
+Keep both ends fixed with dollar signs when filling down.
+Sheet remembers the first match for each product it sees during
+one calculation. An edit or undo starts with fresh prices.
+
 For a total below the prices, select C2 and press Shift+Down five
 times. Choose **Sum in C8** beside the range address. This enters
 `=SUM(C2:C7)` in C8 and selects the result. Ctrl+Z removes it.
@@ -1475,6 +1484,12 @@ view**, then again for **Source**. The [styled build](#format-read-only-markdown
 also shows headings, emphasis and code. Links stay inactive.
 **Copy source** and **Drag source** include the Markdown punctuation.
 Text search keeps the source lines so F3 can find each match.
+
+In an expanded Markdown or text file, press Left or Right to open
+the previous or next .md or .txt file on this page. The reader
+uses the current sort and filter. Each file opens in source view.
+If the file is gone or too large, keep moving with the arrows.
+Escape returns to the list with that file selected.
 
 In a text preview, choose **Copy text** or press Ctrl+Shift+C to
 copy the whole open text. This includes lines outside the window
@@ -2045,8 +2060,9 @@ Ctrl+Page Up. Both commands are on the Search menu. They skip the
 current line and wrap around. The caret lands after the heading marker.
 Headings inside quotes, code and table rows are skipped.
 
-Press Enter at the end of a bullet, task or numbered item to continue
-the list. The new task starts unchecked. Later numbers stay as written.
+Press Enter in a bullet, task or numbered item to split it at the
+caret. At the end, Enter adds another item. A new task starts
+unchecked. Later numbers stay as written. Ctrl+Z undoes the split.
 Press Enter on an empty item to finish the list. Use Shift+Enter for
 a plain line break. Lines over 4,096 UTF-8 bytes, selections, table
 rows and fenced code keep the usual line break.

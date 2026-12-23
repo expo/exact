@@ -75,6 +75,9 @@ fn entryLabel(item: Entry) -> string:
 fn isPicture(name: string) -> bool =
   name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp")
 
+fn isDocument(name: string) -> bool =
+  name.endsWith(".md") || name.endsWith(".txt")
+
 fn sourceAt(sources: string[], index: number) -> string:
   match sources.at(index) { case some(source) => source, case none => "" }
 
@@ -151,6 +154,8 @@ component Files:
   derive showing = photoPage > 0
   derive viewing = expanded && reading != "" && picture
   derive readingText = expanded && reading != "" && !picture
+  derive documents = readingText ? entries.filter(item => item.file && isDocument(item.name.toLowerCase())) : entries.slice(0, 0)
+  derive documentIndex = documents.map(item => item.id).indexOf(reading)
   derive markdown = readingText && !inText && selected.name.toLowerCase().endsWith(".md")
   derive styled = markdown && formatted
   derive canSearch = !showing && query != "" && (inText || query != listing.term)
@@ -168,7 +173,7 @@ component Files:
   derive matches = lines.map((line, n) => line.toLowerCase().includes(phrase) ? n : -1).filter(n => n >= 0)
   derive target = matches.at(matchIndex) ?? 0
   derive positionText = matches.length == 0 ? "No match in this copy" : `${matchIndex + 1} of ${matches.length} · Line ${target + 1}`
-  task previewMatch when searchCopy && !expanded && matches.length > 0 key=reading:
+  task previewMatch when searchCopy && matches.length > 0 key=`${reading}-${expanded}`:
     change(revealMatch)
   action revealMatch:
     scrollIntoView("reader", target, block="start", offset=-26)
@@ -361,6 +366,16 @@ component Files:
     reading = previewing ? id : ""
     returning = false
     choice = id
+  action pickDocument(index: number):
+    let id = entryAt(documents, index).id
+    if readingText && id != "":
+      clearRange()
+      returning = false
+      choice = id
+      reading = id
+      formatted = false
+      matchIndex = 0
+      focus("expand")
   action showPhotos(index: number):
     pickPhoto(index, false)
   action revealSelection:
@@ -553,7 +568,7 @@ component Files:
           text "Cannot open this folder" color="light-dark(#88391c, #ffb7a0)" font-size=18 font-weight=600 style=[FolderColumn]
           text "The folder may have moved or access may have changed. Use Home to return to the chosen folder." color="light-dark(#34515d, #c1d2dd)" style=[FolderColumn]
         else:
-          if !readingText || !inText:
+          if !readingText:
             row height=24 align-items="center" gap=8 flex-shrink=0 style=[FolderColumn]:
               text (showing && listing.term != "" ? `${listing.location}   ·   ${listing.term}` : listing.location) font-size=16 font-weight=600 color="light-dark(#147563, #79d7c0)" flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="location"
               if !showing:
@@ -656,6 +671,7 @@ component Files:
                       if markdown:
                         for next in [formatted ? "Source" : "Reading view"] key=`${reading}-${next}`:
                           button next press=toggleFormat aria-keyshortcuts="Control+R" testId="format" width=110 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
+                  if readingText || (!pending(content) && !failed(content)):
                     button (readingText ? "Back to list" : "Expand") press=toggleReader aria-keyshortcuts="Control+Enter" testId="expand" width=108 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
                 if pending(content):
                   text "Reading…" color="light-dark(#49616b, #adc7d3)"
@@ -686,12 +702,17 @@ component Files:
               text (selected.folder ? `${selected.name}    /    ${returning && !crossed ? "Folder" : "Enter to open"}` : selected.file ? `${selected.name}    /    ${byteCount(selected.size)}` : "This item is unavailable.") color="light-dark(#1a594f, #97e4d9)" flex=1 min-width=0 font-size=14 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="detail"
               if showing:
                 button "List" press=showList width=72 height=32 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-size=14 font-weight=600 background-color="light-dark(#e0eeec, #194b45)" color="light-dark(#1a594f, #97e4d9)" testId="selection"
+              elif readingText:
+                if documentIndex >= 0 && documents.length > 1:
+                  for current in [reading] key=current:
+                    button "Previous" press=pickDocument(documentIndex - 1) disabled=(documentIndex == 0) aria-label="Previous text file" aria-keyshortcuts="ArrowLeft" testId="previous-text" width=88 height=32 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-size=14 font-weight=600 background-color="light-dark(#e0eeec, #194b45)" color=(documentIndex == 0 ? "light-dark(#627775, #86aaa7)" : "light-dark(#1a594f, #97e4d9)")
+                    button "Next" press=pickDocument(documentIndex + 1) disabled=(documentIndex + 1 == documents.length) aria-label="Next text file" aria-keyshortcuts="ArrowRight" testId="next-text" width=72 height=32 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-size=14 font-weight=600 background-color="light-dark(#e0eeec, #194b45)" color=(documentIndex + 1 == documents.length ? "light-dark(#627775, #86aaa7)" : "light-dark(#1a594f, #97e4d9)")
               else:
                 button (selected.folder ? "Open" : "Clear") id=`select-${picked}` press=openOrClear aria-label=(selected.folder ? `Open folder ${selected.name}` : `Clear selection of ${selected.name}`) aria-keyshortcuts=(crossed && selected.folder ? "Enter" : "") contextPopover="file-actions" width=72 height=32 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-size=14 font-weight=600 background-color="light-dark(#e0eeec, #194b45)" color="light-dark(#1a594f, #97e4d9)" testId="selection"
               if selected.file:
                 button (reading == "" ? "Preview" : "Hide") id=`preview-${picked}-${reading}` press=preview aria-label=(reading == "" ? `Preview ${entryLabel(selected)}` : `Hide preview of ${selected.name}`) aria-keyshortcuts=(crossed && !readingText ? "Enter" : "") contextPopover="file-actions" width=84 height=32 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-size=14 font-weight=600 background-color="light-dark(#e0eeec, #194b45)" color="light-dark(#1a594f, #97e4d9)" testId="preview"
               button "Copy name" id=`copy-${picked}` press=copyName aria-label=`Copy name of ${selected.name}` aria-keyshortcuts="Control+C" width=100 height=32 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 background-color="light-dark(#146657, #8cdeca)" color="light-dark(#ffffff, #173643)" font-size=14 font-weight=600 testId="copy"
-          if !readingText || !inText:
+          if !readingText:
             row height=34 align-items="center" gap=8 flex-shrink=0 style=[FolderColumn]:
               if !filtering && query != "":
                 text (listing.total > 128 ? "Filter off  ·" : listing.term == "" ? "Showing all  ·  Edit to filter  ·" : "Showing matches  ·") font-size=14 color="light-dark(#425765, #c0cdd4)" testId="unfiltered"

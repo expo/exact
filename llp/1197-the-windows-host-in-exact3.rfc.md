@@ -274,6 +274,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Copy and drag](../host/windows/tests/files/selection.rs) always
   offer the opened source, including markup. Switching views cannot
   read the file again.
+  Hide list sorting, search actions and paging while reading.
+  Keep the name filter mounted. In an expanded .md or .txt file,
+  use Left and Right to open adjacent text files in filtered page
+  order. Skip folders and other suffixes. Stop at the page edges.
+  Reset formatting and match position on each move. Bind each press
+  to the current file. [Keep navigation available after a failed
+  read](../host/windows/tests/files/selection.rs). Escape returns
+  to the selected row.
   Centre the file list and controls in at most 1,120 layout pixels.
   Keep the filter in place while an expanded text preview narrows to
   816 pixels including padding. Give the expanded picture the full
@@ -671,6 +679,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   closing a window with a draft. Keep the draft on a model switch.
   Keep the two decisions distinct even on a repeated close request.
   An edit withdraws either choice. Neither action sends a message.
+  At the close prompt, offer **Save draft…** for nonempty unsent
+  text without a null character. Exclude the untouched sent question.
+  Write only the draft to a new Markdown file the user chooses.
+  Keep the choice open after saving or canceling. [Check](../host/windows/tests/loopback.rs)
+  that a queued save cannot write a later edit.
   Keep the waiting message in view above a long question. Open
   each answer at its start below a single line of the question.
   Let the reader return to the full question. Give the reading
@@ -1144,6 +1157,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     limit and track later rows for incremental updates.
     [Change a rate, undo and reopen](../host/windows/tests/sheet/conditions.rs)
     in the [print order](../apps/sheet/Printshop.tsv).
+    For repeated lookups over the same keys, keep the first position
+    of each visited key and the length scanned. Advance only after
+    a successful read. Stop at the match and read the requested
+    result each time. Keep one such index per calculation. Replace
+    it when the key range changes. [Check 512 orders in reverse
+    catalog order, an edit and undo](../host/windows/tests/sheet/conditions.rs)
+    within the 65,536-read limit.
   - In a single cell with an empty draft, offer **Add row** and
     **Add column** at the end of the table. Hide these commands during
     a search visit and when the corresponding growth exceeds a grid
@@ -4878,10 +4898,14 @@ dismissal against the picker window itself.
     lines. Close on focus loss. Accept Enter or a double-click only
     for the original field, selection and revision outside composition.
     [Check cancellation, a stale selection, navigation and undo](../host/windows/form/tests/desktop/actions.rs).
-  - On the first plain Enter at the end of a Markdown list item,
-    apply the shared newline command to the current line alone.
-    Continue bullets, unchecked tasks and numbering. Leave subsequent
-    source untouched. An empty item loses its prefix. Keep the change
+  - On the first plain Enter in a Markdown list item, apply the
+    shared newline command to the current line alone. Split a
+    nonempty item or continue the list at the end. Keep the first
+    task's state and start the second unchecked. Join changes to
+    inline markers and the list prefix in one replacement. Use a
+    literal break inside a list marker or if the requested caret
+    would fall away from the end of the replacement. Leave later
+    lines untouched. An empty item loses its prefix at the end. Keep the change
     and caret movement in one undo step. Skip fenced code and tables.
     [Bound the input](../host/windows/editor/tests/markdown.rs) to
     4,096 UTF-8 bytes before copying, excluding the line ending.

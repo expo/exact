@@ -32,7 +32,8 @@ type Group = {
 type Summaries = {
   ranges: Map<number, Summary>,
   counts?: Group,
-  amounts?: Group,
+  amounts?: Group
+  lookup?: { keys: Rectangle, scanned: number, first: Map<number | string, number> },
 }
 
 // Shift the decimal point in the shortest spelling. Multiplying by a
@@ -140,13 +141,25 @@ function formula(
       if (keys.height < 1 || keys.width < 1 || (keys.height > 1 && keys.width > 1) ||
           keys.height !== values.height || keys.width !== values.width) throw "#REF!"
       const target = typeof key === "string" ? key.trim().toUpperCase() : key
-      for (let i = 0; i < keys.height * keys.width; i++) {
-        const r = keys.width === 1 ? i : 0
-        const c = keys.width === 1 ? 0 : i
-        const value = read(keys.row + r, keys.col + c)
-        if ((typeof value === "string" ? value.toUpperCase() : value) !== target) continue
-        found = numeric(read(values.row + r, values.col + c))
-        break
+      let index = summaries?.lookup
+      if (!index || index.keys.row !== keys.row || index.keys.col !== keys.col ||
+          index.keys.width !== keys.width || index.keys.height !== keys.height) {
+        index = { keys, scanned: 0, first: new Map<number | string, number>() }
+        if (summaries) summaries.lookup = index
+      }
+      // Stop at the first match. A later key can contain a failing formula.
+      const vertical = keys.width === 1
+      let offset = index.first.get(target)
+      while (offset === undefined && index.scanned < keys.height * keys.width) {
+        const i = index.scanned
+        const value = read(keys.row + (vertical ? i : 0), keys.col + (vertical ? 0 : i))
+        const label = typeof value === "string" ? value.toUpperCase() : value
+        if (!index.first.has(label)) index.first.set(label, i)
+        index.scanned++
+        if (label === target) offset = i
+      }
+      if (offset !== undefined) {
+        found = numeric(read(values.row + (vertical ? offset : 0), values.col + (vertical ? 0 : offset)))
       }
     }
     const fallback = take(",") ? expression(depth, evaluate && found === undefined) : undefined

@@ -96,7 +96,7 @@ fn seeded_outline_tracks_sections_across_pages_and_edits() {
 }
 
 #[test]
-fn seeded_enter_continues_only_the_current_complete_item() {
+fn seeded_enter_splits_or_continues_only_the_current_item() {
     let at_end = |text: &str| {
         let mut doc = Document::new(FIELD, 1, text).unwrap().with_markdown();
         doc.select(doc.units()..doc.units()).unwrap();
@@ -117,7 +117,29 @@ fn seeded_enter_continues_only_the_current_complete_item() {
     ordered.select(6..6).unwrap();
     assert_eq!(ordered.list_break(), Some((6..6, "\n10. ".into())));
     ordered.select(5..5).unwrap();
-    assert_eq!(ordered.list_break(), None);
+    assert_eq!(ordered.list_break(), Some((5..5, "\n10. ".into())));
+    for (line, at, insert) in [
+        ("- [X] 茶🦊cake\r\n- next", 9, "\n- [ ] "),
+        ("  * **bold**", 8, "**\n  * **"),
+        ("- [fox](kit)", 4, "](kit)\n- ["),
+    ] {
+        let mut item = at_end(line);
+        item.select(at..at).unwrap();
+        assert_eq!(item.list_break(), Some((at..at, insert.into())), "{line}");
+    }
+    let mut spaced = at_end("- **one two**");
+    spaced.select(8..8).unwrap();
+    assert_eq!(spaced.list_break(), Some((7..8, "** \n- **".into())));
+    for (line, at) in [
+        ("- [x] todo", 4),
+        ("-    ", 3),
+        ("1. item", 1),
+        ("- a\r\n", 4),
+    ] {
+        let mut item = at_end(line);
+        item.select(at..at).unwrap();
+        assert_eq!(item.list_break(), None, "{line}");
+    }
     let mut task = at_end("- [ ] tea");
     task.set_limit(task.units() + 6);
     assert_eq!(task.list_break(), None);
