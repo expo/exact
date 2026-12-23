@@ -320,7 +320,9 @@ On the web, Exact sends `pointerdown`, `pointermove` and `pointerup` only for th
 
 Bind all three handlers on the same control for pointer capture on the web. The control keeps receiving moves and the release even if the pointer leaves its bounds. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 
-Use `pointerup` to clear the hold and `press` to activate the button. A tap sends `pointerup` followed by `press`. If the browser interrupts a captured touch, the button gets `pointerup` without `press`. In both cases, `e.buttons` is zero on `pointerup`.
+Use `pointerup` to clear the hold and `press` to activate the button. A tap sends `pointerup` followed by `press`. If the browser cancels a touch, the button gets `pointerup` without `press`.
+
+For a web control that sends on release, check `e.button == 0` and that `e.offsetX` and `e.offsetY` are inside the control. If the browser cancels the pointer or the control loses capture during the hold, Exact reports `e.button == -1`. `e.buttons` is zero for both release and cancellation.
 
 On macOS, the same pattern works with the mouse. If the window loses focus during a hold, the button gets one `pointerup` and no `press`.
 

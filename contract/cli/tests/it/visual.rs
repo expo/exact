@@ -153,8 +153,7 @@ fn native_buttons_accept_touch_feedback_and_distinguish_action_outcomes() {
     }
 }
 
-/// A cancelled pointer is a `pointerup` on every host, and the refusal of
-/// `pointercancel` says so.
+/// Point web apps to the field that tells a cancelled hold from a release.
 #[test]
 fn pointercancel_names_the_pointerup_that_ends_a_hold() {
     let e = contract::compile(
@@ -162,11 +161,9 @@ fn pointercancel_names_the_pointerup_that_ends_a_hold() {
     )
     .unwrap_err();
     assert_eq!(e.id, "lower-unknown-attr");
-    assert!(
-        e.message
-            .contains("a cancelled pointer ends with `pointerup` (its `buttons` 0)"),
-        "{e}"
-    );
+    assert!(e.message.contains("Clear the hold in `pointerup`"), "{e}");
+    let hint = "On the web, check `button == -1` for cancellation";
+    assert!(e.message.contains(hint), "{e}");
 }
 
 /// An agent who knows CSS writes `animationend=`: the refusal names the timer.
