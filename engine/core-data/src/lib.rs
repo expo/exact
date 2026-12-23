@@ -1202,7 +1202,7 @@ fn lower<
             source: source.into(),
             ty,
             context: row.context as usize,
-            placeholder,
+            placeholder: plan.page_default(row, placeholder, false),
             baked,
             args: row
                 .args

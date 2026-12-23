@@ -1206,13 +1206,18 @@ where
         };
         let entry = dev.directory.join("app.contract");
         let development = dev.locations.uses.is_some();
+        let target = self.plan.page_platform().map(str::to_owned);
         let publish = |plan, map| self.publish_design(plan, map);
-        let edit = if development {
-            contract::forma_params::edit_design_token(&entry, &name, &value, publish)
-        } else {
-            contract::edit_design_token_for_verification(&entry, &name, &value, publish)
-        }
-        .map_err(|_| Verdict::AppRefused)?;
+        let edit = contract::CompileSession::new()
+            .edit_design_token_for_target(
+                &entry,
+                &name,
+                &value,
+                target.as_deref(),
+                !development,
+                publish,
+            )
+            .map_err(|_| Verdict::AppRefused)?;
         Ok(Answered::Texts(edit.changed_lines()))
     }
 
@@ -1228,9 +1233,18 @@ where
             return Err(Verdict::AppRefused);
         };
         let entry = dev.directory.join("app.contract");
+        let verification = dev.locations.uses.is_none();
+        let target = self.plan.page_platform().map(str::to_owned);
         let publish = |plan, map| self.publish_design(plan, map);
         let edit = session
-            .edit_design_token(&entry, name, value, publish)
+            .edit_design_token_for_target(
+                &entry,
+                name,
+                value,
+                target.as_deref(),
+                verification,
+                publish,
+            )
             .map_err(|_| Verdict::AppRefused)?;
         Ok(edit.changed_lines())
     }

@@ -28,8 +28,10 @@ impl StyledPlatform for MonospacePlatform {
 }
 
 pub(crate) fn open_engine(plan: &exact_plan::Plan, url: &str) -> Result<CoreEngine, String> {
+    let mut plan = plan.clone();
+    plan.bind_page_target("web")?;
     let mut engine = CoreEngine::new_origin(
-        plan.clone(),
+        plan,
         1,
         HostInputs {
             viewport: DEFAULT_VIEWPORT,

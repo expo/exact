@@ -338,8 +338,8 @@ fn validate(schema: &Schema) {
                 + usize::from(t.failure_extension)
                 + usize::from(t.refusal_extension)
                 + usize::from(t.timer_extension),
-            usize::from(i > base_len),
-            "list_maxima is the only extension in the base decoder"
+            usize::from(i > base_len && t.name != "page_targets"),
+            "only list_maxima and page_targets extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -495,7 +495,7 @@ fn validate(schema: &Schema) {
 #[allow(dead_code)] // The engine reads the rest.
 mod code_links;
 
-fn code_selection() -> (bool, bool) {
+fn code_selection() -> (bool, bool, bool) {
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed=src/code_links.rs");
@@ -507,10 +507,11 @@ fn code_selection() -> (bool, bool) {
                 _ => panic!("regenerate the origin archive with flat or paged code"),
             },
             true,
+            true,
         );
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        return (false, true);
+        return (false, true, true);
     };
     let path = Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
@@ -518,6 +519,7 @@ fn code_selection() -> (bool, bool) {
     (
         links.starts_with(code_links::header(false)),
         !links.ends_with(code_links::NO_URL),
+        links.contains(".with_page()"),
     )
 }
 
@@ -525,7 +527,8 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    let (flat, url) = code_selection();
+    println!("cargo:rustc-check-cfg=cfg(exact_no_page)");
+    let (flat, url, page) = code_selection();
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -543,6 +546,10 @@ fn main() {
     }
     if std::env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         schema.tables.retain(|t| !t.timer_extension);
+    }
+    if !page {
+        println!("cargo:rustc-cfg=exact_no_page");
+        schema.tables.retain(|t| t.name != "page_targets");
     }
     validate(&schema);
     collection::generate(&schema);

@@ -13,7 +13,99 @@
 //! device's GPU tier, which an app reads as `exactViewport().gpuTier`.
 //! @ref LLP 1069.000 D2; LLP 1069.003 D5; LLP 1069.010 D2, D8; LLP 1125 D12
 
-use crate::Value;
+use crate::{Plan, PlanError, ResourcesRow, Value};
+
+/// The platform names in hatch mask order.
+pub const PLATFORMS: [&str; 7] = ["ios", "tvos", "macos", "web", "linux", "windows", "android"];
+
+impl Plan {
+    /// The publication target shared by all page projections.
+    pub fn page_platform(&self) -> Option<&str> {
+        #[cfg(exact_no_page)]
+        return None;
+        #[cfg(not(exact_no_page))]
+        self.page_targets.first().map(|row| self.str(row.platform))
+    }
+
+    /// Whether a portable plan needs a platform before its first render.
+    pub fn needs_page_target(&self) -> bool {
+        self.page_platform().is_none()
+            && self.resources.iter().any(|r| {
+                self.str(r.source) == SOURCE && self.field_index(r.ty, "platform").is_some()
+            })
+    }
+
+    /// Bind a portable page or refuse a publication for another host.
+    pub fn bind_page_target(&mut self, target: &str) -> Result<(), &'static str> {
+        if let Some(known) = self.page_platform() {
+            if known != target {
+                return Err("Rebuild the plan for this target to read exactPage().platform");
+            }
+        } else if self.needs_page_target() {
+            #[cfg(exact_no_page)]
+            return Err("This host does not link exactPage()");
+            #[cfg(not(exact_no_page))]
+            {
+                if !PLATFORMS.contains(&target) {
+                    return Err("Choose a supported target to read exactPage().platform");
+                }
+                let platform = self.intern(target);
+                self.page_targets.push(crate::PageTargetsRow { platform });
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_page_target(&self) -> Result<(), PlanError> {
+        #[cfg(not(exact_no_page))]
+        if let Some(target) = self.page_platform() {
+            if self.page_targets.len() != 1
+                || !PLATFORMS.contains(&target)
+                || self
+                    .resources
+                    .iter()
+                    .filter(|r| self.str(r.source) == SOURCE)
+                    .any(|r| {
+                        self.type_(r.ty)
+                            .fields
+                            .iter()
+                            .map(|id| self.field(id))
+                            .any(|field| {
+                                self.str(field.name) == "platform"
+                                    && !Value::str(target).conforms(self, field.ty)
+                            })
+                    })
+            {
+                return Err(PlanError::BadReference {
+                    table: "page_targets",
+                    row: 0,
+                    field: "platform",
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep a stale bake's other fields and an authored stand-in's entire value.
+    pub fn page_default(&self, row: &ResourcesRow, value: Value, baked: bool) -> Value {
+        let Some(target) = self.page_platform() else {
+            return value;
+        };
+        if self.str(row.source) == SOURCE
+            && (baked || row.placeholder.is_none() && row.placeholder_value.len == 0)
+        {
+            if let (Some(i), Value::Record(fields)) = (self.field_index(row.ty, "platform"), &value)
+            {
+                if fields.get(i).is_some_and(|v| v.as_str() != Some(target)) {
+                    let mut values = fields.to_vec();
+                    values[i] = Value::str(target);
+                    return Value::record(values);
+                }
+            }
+        }
+        value
+    }
+}
 
 /// Reserved resource source, answered before the app data seam.
 pub const SOURCE: &str = "exactPage";

@@ -330,13 +330,15 @@ pub(crate) fn script(
             census.settings.as_ref(),
         )?);
     }
+    let adoption_inputs = crate::active::adoption(plan);
+    let mut published = String::new();
     for (i, id) in reached.iter().enumerate() {
         census.record(format!("slot {id}"), "script");
-        let init = crate::web_persist::wrap_init(
-            &persisted_slots,
-            i,
-            crate::resource::sources::initial(plan, *id, census),
-        );
+        let init = crate::resource::sources::initial(plan, *id, census);
+        if adoption_inputs.persisted && !persisted_slots.is_empty() {
+            write!(published, "s{i}={init};").unwrap();
+        }
+        let init = crate::web_persist::wrap_init(&persisted_slots, i, init);
         let declaration = format!("let s{i}={init};");
         if census.split_regions {
             page.region_edits.push(Edit::at(
@@ -537,6 +539,10 @@ pub(crate) fn script(
         .view_nodes()
         .any(|(site, _)| shapes.site(site).is_some());
     let mut adopt_site = page.cold.bind_action(plan, shaped);
+    adopt_site.push_if(
+        page.window_baked && adoption_inputs.page,
+        "if(row.windowPitch!==undefined)windowRows(node,row);",
+    );
     if !controls.ordinary && controls.activates_early() {
         crate::control::admission::writer();
         adopt_site.push_str("if(row.control)controlRow(node,row,false,true);");
@@ -1278,10 +1284,32 @@ pub(crate) fn script(
         js.push_str(crate::region_tx::TX_BOOT_MARK);
     }
     let adopt = js.len();
+    let projection = adoption_inputs.projection(plan, published);
+    let isolated = !cold_patch && (!projection.is_empty() || adoption_inputs.initialize);
+    let defer = isolated
+        && !adoption_inputs.page
+        && projection.is_empty()
+        && !startup
+        && !cooperative
+        && !routed
+        && !page.cold.actions()
+        && !controls.activates_early();
+    let locals = isolated
+        && instances
+        && page.cold.actions()
+        && plan
+            .slots
+            .iter()
+            .any(|s| s.owner.is_some() && sources::delayed(plan, s));
+    let mut adoption = crate::routes::requests::adopt(plan).to_owned();
+    if isolated {
+        adoption_inputs.wire(plan, &mut js, &mut head, &projection, defer, locals)?;
+        adoption = adoption.replace("view()", "publishedView()");
+    }
     if startup {
         page.boot.startup = Some(crate::routes::requests::startup_activation(
             &mut js,
-            crate::routes::requests::adopt(plan),
+            &adoption,
             launch,
             development,
             !crate::route_scroll::scroll_kinds(plan).is_empty(),
@@ -1299,6 +1327,7 @@ pub(crate) fn script(
         // Calls share definition keys in the markup until adoption stamps instance keys.
         if !cold_patch
             && !component_keys
+            && !isolated
             && page.cold.actions()
             && !page.deferred_href
             && !crate::projection::nodes::controlled(plan)
@@ -1325,8 +1354,8 @@ pub(crate) fn script(
             }
             if cooperative {
                 js.push_str("function activate(rows){const queued=turn.boot;turn.boot=null;if(hidden||!r.isConnected)return false;adopt(r,rows);");
-            } else {
-                js.push_str(crate::routes::requests::adopt(plan));
+            } else if !defer {
+                js.push_str(&adoption);
             }
             js.push_if(
                 fast_adopt && plan.facts.mounted_refs && focus,
@@ -1334,12 +1363,17 @@ pub(crate) fn script(
             );
             js.push_if(plan.facts.worlds.enabled(), "worldStart();");
             controls.boot_turn(&mut js, development, platform, page.cold.actions());
+            js.push_if(locals, "publishedLocals=null;");
             if cooperative {
                 // The route loader owns both pauses and keeps capturing presses
                 // until it calls the continuation with the prepared descriptors.
+                js.push_str("for(const body of queued)turn(body);}turn.boot=[];");
+                js.push_str(if isolated {
+                    "const resume=activate.bind(null,publishedView());"
+                } else {
+                    "const resume=activate.bind(null,view());"
+                });
                 js.push_str(concat!(
-                    "for(const body of queued)turn(body);}turn.boot=[];",
-                    "const resume=activate.bind(null,view());",
                     "if(document.currentScript)resume();else return [coldMatch,resume];"
                 ));
             }

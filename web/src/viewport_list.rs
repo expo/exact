@@ -4,6 +4,61 @@ use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::RegionKind;
 type Checked<T> = Result<T, String>;
+impl crate::active::Adoption {
+    pub(crate) fn projection(&self, plan: &Plan, mut init: String) -> String {
+        use std::fmt::Write;
+        for (i, row) in plan.resources.iter().enumerate() {
+            let Some((_, current)) = plan.facts.viewport_bake.get(&row.name.0) else {
+                continue;
+            };
+            if *current && self.current.contains(&(i as u32)) {
+                write!(init, "resources[{i}].platform.sequence=1;").unwrap();
+            }
+            if !*current && self.pending.contains(&(i as u32)) {
+                write!(init, "resources[{i}].pending=true;").unwrap();
+            }
+        }
+        init
+    }
+
+    /// Build the descriptors for the published tree in a separate transaction.
+    /// Only the first live turn may retain component state and cached rows.
+    pub(crate) fn wire(
+        &self,
+        plan: &Plan,
+        js: &mut String,
+        head: &mut String,
+        init: &str,
+        defer: bool,
+        locals: bool,
+    ) -> Checked<()> {
+        if defer {
+            js.after(
+                "function commitView(){",
+                "if(awaitingSample)adopt(r,prepared);",
+            )?;
+            js.push_if(
+                plan.facts.development,
+                "if(globalThis.exactSessionCold)adopt(r,view());",
+            );
+            return Ok(());
+        }
+        if locals {
+            js.push_str("let publishedLocals;");
+            head.before("if(!routeLocals.has(identity))routeLocals.set(identity,", "if(publishedLocals?.has(identity)&&!routeLocals.has(identity)&&!init)return publishedLocals.get(identity);")?;
+        }
+        js.push_str("function publishedView(){const saved=snapshot();");
+        js.push_str(init);
+        js.push_str("const rows=view();");
+        js.push_if(locals, "publishedLocals=routeLocals;");
+        js.push_str("putBack(saved);");
+        js.push_if(enabled(plan), "viewportRegions.clear();");
+        js.push_if(plan.facts.cache_journal.get(),"bindingCache.clear();regionCache.clear();if(typeof deriveCache!=='undefined')deriveCache.clear();");
+        js.push_str("return rows;}");
+        Ok(())
+    }
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     crate::resource::sources::platforms(plan)
         && plan
@@ -130,6 +185,11 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     } else {
         RUNTIME.to_owned()
     };
+    if crate::active::adoption(plan).page {
+        // The transfer follows live key order. Anchor the range around its
+        // survivors in document order before patching the children.
+        runtime.patch("const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);","const first=slots.size?cursor:null;let last=first;while(last&&slots.has(last.nextElementSibling?.dataset.k))last=last.nextElementSibling;")?;
+    }
     runtime.push_if(moved, "function viewportHolds(unit,node){return node&&unit.start.compareDocumentPosition(node)&4&&unit.end.compareDocumentPosition(node)&2;}\n");
     if !plan.facts.compared_rows.borrow().is_empty() {
         use crate::resource::range_rows::{ATTRIBUTE_KEYS, PRESS, WRITE_KEY};
@@ -364,7 +424,7 @@ function adopt(parent,rows){
 "#;
 
 pub(crate) fn adopt_rows(plan: &Plan, development: bool, startup: bool) -> &'static str {
-    if startup {
+    if startup || !enabled(plan) && crate::active::adoption(plan).persisted {
         if development {
             "const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;if(children.length!==rows.length){hostAdoptionAgrees=false;return;}rows.forEach((row,i)=>{const node=children[i];"
         } else {

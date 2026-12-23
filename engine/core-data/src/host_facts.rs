@@ -249,6 +249,7 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
         Some(match name {
             "name" => Value::str(window_name),
             "canShare" if NATIVE_SHARE => Value::Bool(true),
+            "platform" if plan.page_platform().is_some() => Value::str(plan.page_platform()?),
             "platform" if cfg!(target_os = "ios") => Value::str("ios"),
             "platform" if cfg!(target_os = "macos") => Value::str("macos"),
             "platform" if cfg!(target_os = "android") => Value::str("android"),

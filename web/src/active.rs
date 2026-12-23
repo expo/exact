@@ -1386,6 +1386,15 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
     if plan.regions.is_empty() || !can_hold_focus(plan) {
         return false;
     }
+    let mut changes = false;
+    placement_inputs(plan, false, |op, id| match op {
+        Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
+        op => changes |= reads_request_state(op),
+    });
+    changes
+}
+
+fn placement_inputs(plan: &Plan, initializers: bool, mut read: impl FnMut(Opcode, u32)) {
     let inputs = plan
         .regions
         .iter()
@@ -1402,18 +1411,58 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
             }
         }
     }
-    let mut changes = false;
     visit(plan, inputs, |ops, pending| {
         for op in ops {
             let id = op.args[0] as u32;
             match op.op {
                 Opcode::LoadDerive => pending.extend(args.remove(&id).unwrap_or_default()),
-                Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
-                op => changes |= reads_request_state(op),
+                Opcode::LoadSlot if initializers => {
+                    read(op.op, id);
+                    pending.push(plan.slots[id as usize].init);
+                }
+                op => read(op, id),
             }
         }
     });
-    changes
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Adoption {
+    pub page: bool,
+    pub persisted: bool,
+    pub current: BTreeSet<u32>,
+    pub pending: BTreeSet<u32>,
+    pub initialize: bool,
+}
+
+/// Only inputs to site selection, key order or local state need a cold projection.
+pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
+    plan.facts.adoption.get_or_init(|| {
+        let mut a = Adoption::default();
+        let page =
+            |r: &exact_plan::ResourcesRow| plan.str(r.source) == exact_plan_analysis::page::SOURCE;
+        let pages = plan.resources.iter().any(page);
+        if !pages && !crate::web_persist::has_persisted_slots(plan) {
+            return a;
+        }
+        placement_inputs(plan, true, |op, id| match op {
+            Opcode::LoadSlot => a.persisted |= plan.slots[id as usize].persist,
+            Opcode::CurrentResource if pages => {
+                a.current.insert(id);
+            }
+            Opcode::PendingResource if pages => {
+                a.pending.insert(id);
+            }
+            op if reads_resource(op) => a.page |= page(&plan.resources[id as usize]),
+            _ => {}
+        });
+        a.initialize = pages
+            && plan
+                .slots
+                .iter()
+                .any(|slot| crate::resource::sources::delayed(plan, slot));
+        a
+    })
 }
 
 // A static document settles its own route. Live navigation has a separate runtime.

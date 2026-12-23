@@ -206,7 +206,14 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
             valid.push_str(&format!("&&typeof v[{i}]===typeof {default}"));
         }
     }
-    Ok(format!("{{platform:{{read:()=>[{}],key:JSON.stringify,valid:v=>{valid}}},value:[{}],enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}",read.join(","),defaults.join(",")))
+    let mut initial = format!("[{}]", defaults.join(","));
+    if let Some((baked, _)) = plan.facts.viewport_bake.get(&row.name.0) {
+        let inputs = crate::active::adoption(plan);
+        if inputs.page || inputs.initialize {
+            initial = value(baked)?;
+        }
+    }
+    Ok(format!("{{platform:{{read:()=>[{}],key:JSON.stringify,valid:v=>{valid}}},value:{initial},enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}",read.join(",")))
 }
 
 // A document has no native view hierarchy. Preserve absent readings and
@@ -392,6 +399,11 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.after("do{changed=false;", "for(const i of platformRows){const row=resources[i],before=row.enabled;platformGate(row,forced.has(i));if(row.enabled!==before)changed=true;}",
         )?;
     }
+    let initialize = crate::active::adoption(plan).initialize;
+    if initialize {
+        runtime.push_str("let awaitingSample=true;");
+        runtime.after("commitView();", "awaitingSample=false;")?;
+    }
     let lists = crate::viewport_list::enabled(plan);
     if lists || transactional_sample {
         let mut save = String::from("const saved=snapshot();");
@@ -563,10 +575,13 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     } else {
         "commitView();"
     };
+    // A refused first turn may repaint the published rows, but must leave
+    // their local state uninitialized for the next accepted sample.
+    let retry = pick(initialize, "if(awaitingSample)putBack(saved);");
     replace(
         &runtime,
         "putBack(saved);forced.clear();",
-        &format!("putBack(saved);prepared=view();{repaint}forced.clear();"),
+        &format!("putBack(saved);prepared=view();{repaint}{retry}forced.clear();"),
     )
 }
 const PLATFORM_SAMPLE_COUNT: &str = "$work.viewportSamples=($work.viewportSamples||0)+1;";

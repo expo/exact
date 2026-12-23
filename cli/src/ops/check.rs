@@ -256,23 +256,24 @@ pub(super) fn check_source(
     let mut session = overlays;
     let path = request.cwd.join(target);
 
-    let mut report = if let Some(session) = session.as_mut() {
-        let source = session
+    let source = if let Some(session) = session.as_ref() {
+        session
             .contract_overlay(&path)
             .map(str::to_owned)
-            .or_else(|| std::fs::read_to_string(&path).ok());
-        match source {
-            Some(text) => session.check_path_source(&path, &text),
-            None => contract::check_path(&path),
-        }
+            .or_else(|| std::fs::read_to_string(&path).ok())
     } else if stdin {
-        let buf = match check_stdin() {
-            Ok(s) => s,
+        match check_stdin() {
+            Ok(s) => Some(s),
             Err(out) => return out,
-        };
-        contract::check_path_source(&path, &buf)
+        }
     } else {
-        contract::check_path(&path)
+        std::fs::read_to_string(&path).ok()
+    };
+    let mut report = match source {
+        Some(text) => session
+            .get_or_insert_with(contract::CompileSession::new)
+            .check_path_source_for_target(&path, &text, request.host),
+        None => contract::check_path(&path),
     };
 
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
