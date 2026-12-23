@@ -54,8 +54,7 @@ fn push_js_value<const PLACEHOLDER: bool>(v: &Value, out: &mut String) -> Checke
         Value::Number(n) if PLACEHOLDER => {
             out.push_str(&serde_json::to_string(n).map_err(|e| e.to_string())?)
         }
-        Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
-        Value::Number(n) => out.push_str(&exact_core_eval::format_number(*n)),
+        Value::Number(n) => out.push_str(&exact_plan::bytecode::js_number(*n)),
         exact_plan::str_value!()
             if PLACEHOLDER || v.text().contains(['<', '>', '\u{2028}', '\u{2029}']) =>
         {
@@ -162,7 +161,11 @@ fn transactional_fact(plan: &Plan) -> bool {
         || plan.facts.local_style_turn()
         || crate::window_mode::enabled(plan)
         || extended_events(plan)
-        || (crate::projection::nodes::controlled(plan) && !crate::control::admission::outside(plan))
+        // A live page without turns gets the resource script, which has no writer for a control.
+        // A list with `virtualized` makes a page live on its own.
+        || (crate::projection::nodes::controlled(plan)
+            && (!crate::control::admission::outside(plan)
+                || crate::active::events::reach::enabled(plan)))
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)

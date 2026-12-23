@@ -5,14 +5,14 @@ use super::*;
 #[test]
 fn a_reversed_container_takes_the_fast_path() {
     // Three boxes from the far edge, wrapped or not, one with an automatic margin or
-    // not, and a positioned box at its static position. A scroll container's origin
-    // follows its direction.
+    // not, and a positioned box at its static position. The container and that box scroll
+    // or not: a scroll container's origin follows its direction.
     use JustifyContent as J;
     for direction in [FlexDirection::RowReverse, FlexDirection::ColumnReverse] {
         for justify in [J::FlexStart, J::Center, J::FlexEnd, J::SpaceBetween] {
             for wrap in [FlexWrap::Nowrap, FlexWrap::Wrap] {
                 for auto_margin in [None, Some(0), Some(1), Some(2), Some(3)] {
-                    for overflow in [Overflow::Visible, Overflow::Hidden] {
+                    for overflow in [Overflow::Visible, Overflow::Hidden, Overflow::Auto] {
                         let style = BoxStyle {
                             flex_direction: direction,
                             flex_wrap: wrap,
@@ -42,6 +42,7 @@ fn a_reversed_container_takes_the_fast_path() {
                             let placed = BoxStyle {
                                 display: Display::Flex,
                                 position: Position::Absolute,
+                                overflow: [overflow; 2],
                                 ..Default::default()
                             };
                             let placed = tree.insert(Some(root), placed);
