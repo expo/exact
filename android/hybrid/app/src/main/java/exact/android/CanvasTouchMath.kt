@@ -529,6 +529,16 @@ internal fun shouldFirePressOnUp(
     return live.isPressable
 }
 
+internal fun OverScroller.beginSnap(scene: SceneState, id: Int, across: Boolean, density: Float) {
+    val node = scene.nodes[id] ?: return
+    val offset = if (across) node.scrollX else node.scrollY
+    val at = if (across) currX else currY
+    val end = if (across) finalX else finalY
+    // A scroller stopped short of its end was interrupted, unless the app has moved the node since.
+    val interrupted = at != end && at == (offset * density).roundToInt()
+    scene.beginSnap(node, across, offset, if (interrupted) end / density else offset)
+}
+
 internal fun OverScroller.releaseScroll(
     scene: SceneState, node: SceneNode, across: Boolean, velocity: Float, minVelocity: Int, density: Float,
 ): Boolean {

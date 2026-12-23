@@ -9,4 +9,5 @@ typealias ScrollSnapHost = ExactPickerHost
 internal fun SceneState.clearSnap() {}
 internal fun SceneState.removeSnap(id: Int) {}
 internal fun SceneState.readSnap(id: Int, geometry: Int, buf: ByteBuffer) {}
+internal fun SceneState.beginSnap(node: SceneNode, across: Boolean, offset: Float, settling: Float) {}
 internal fun SceneState.snapTarget(node: SceneNode, across: Boolean, projected: Float) = projected

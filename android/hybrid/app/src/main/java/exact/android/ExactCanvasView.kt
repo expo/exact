@@ -510,7 +510,7 @@ class ExactCanvasView(
             if (report && owner != null) reports.offer(owner, true)
             else if (downHit?.owns(scene.nodes[activeScrollId]) == true) reports.discardDeferred(activeScrollId)
         }
-        scroller.abortAnimation()
+        scroller.forceFinished(true)
         removeCallbacks(flingRunnable)
         reportVelocity(0f)
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
@@ -1244,6 +1244,7 @@ class ExactCanvasView(
                     if (lock.nodeId != 0) {
                         activeScrollId = lock.nodeId
                         activeScrollAxis = lock.axis
+                        if (SCROLL_SNAP) scroller.beginSnap(scene, lock.nodeId, lock.axis == SCROLL_AXIS_X, density)
                         if (LIST_PLACEMENT && lock.axis == SCROLL_AXIS_Y) {
                             downHit?.let { scene.placements.begin(scene, activeScrollId, it) }
                         }

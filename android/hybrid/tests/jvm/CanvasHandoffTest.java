@@ -366,8 +366,8 @@ final class CanvasHandoffTest {
         boolean across = list.getReportsScrollX();
         scene.readSnap$main(3, 32, ByteBuffer.allocate(18).put((byte) (across ? 1 : 2)).put((byte) 1)
                 .putFloat(0).putFloat(0).putFloat(0).putFloat(0).flip());
-        scene.readSnap$main(4, 64, ByteBuffer.allocate(22).putInt(3)
-                .put((byte) (across ? 1 : 0)).put((byte) (across ? 0 : 1))
+        scene.readSnap$main(4, 64, ByteBuffer.allocate(23).putInt(3)
+                .put((byte) (across ? 1 : 0)).put((byte) (across ? 0 : 1)).put((byte) 0)
                 .putFloat(100).putFloat(100).putFloat(40).putFloat(40).flip());
     }
 

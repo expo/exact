@@ -4,24 +4,32 @@ import android.content.Context;
 
 // Give the canvas a deterministic projected endpoint, independent of the device's friction.
 public class OverScroller {
-    private int x, y;
+    private int x, y, atX, atY;
 
     public OverScroller(Context context) {}
 
     public void fling(int startX, int startY, int vx, int vy, int minX, int maxX, int minY, int maxY) {
+        atX = startX;
+        atY = startY;
         x = Math.max(minX, Math.min(maxX, startX + vx / 4));
         y = Math.max(minY, Math.min(maxY, startY + vy / 4));
     }
 
     public void startScroll(int startX, int startY, int dx, int dy) {
+        atX = startX;
+        atY = startY;
         x = startX + dx;
         y = startY + dy;
     }
 
     // One posted frame advances to the deterministic endpoint.
-    public boolean computeScrollOffset() { return true; }
-    public int getCurrX() { return x; }
-    public int getCurrY() { return y; }
+    public boolean computeScrollOffset() {
+        atX = x;
+        atY = y;
+        return true;
+    }
+    public int getCurrX() { return atX; }
+    public int getCurrY() { return atY; }
     public float getCurrVelocity() { return 0; }
     public boolean isFinished() { return true; }
     public void abortAnimation() {}

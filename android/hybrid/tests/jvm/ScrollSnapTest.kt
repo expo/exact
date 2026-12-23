@@ -31,7 +31,7 @@ internal fun testScrollSnap() {
     metadata()
     repeat(3) { i ->
         geometry(i + 2, 1, i * 240f, 64)
-        buf.putInt(1).put(1).put(0).putFloat(i * 240f).putFloat(0f).putFloat(240f).putFloat(120f)
+        buf.putInt(1).put(1).put(0).put(0).putFloat(i * 240f).putFloat(0f).putFloat(240f).putFloat(120f)
         metadata()
     }
     applyDelta()
@@ -51,6 +51,33 @@ internal fun testScrollSnap() {
     release(940, 1200f, 1350)
     release(675, 0f, 675)
     check(scene.snapTarget(rail, false, 70f) == 70f)
+
+    fun stop(id: Int, always: Int) {
+        val x = (id - 2) * 240f
+        val row = ByteBuffer.allocate(23).order(ByteOrder.LITTLE_ENDIAN)
+        row.putInt(1).put(1).put(0).put(always.toByte()).putFloat(x).putFloat(0f).putFloat(240f).putFloat(120f)
+        row.flip()
+        scene.readSnap(id, 64, row)
+    }
+    fun drag(from: Int, px: Int, velocity: Float, expected: Int) {
+        rail.moveScroll(from / density, 32f)
+        scroller.beginSnap(scene, 1, true, density)
+        release(px, velocity, expected)
+    }
+    drag(0, 100, 8000f, 1350) // `normal` lets a fast fling pass a card.
+    stop(3, 1)
+    drag(0, 100, 8000f, 675)
+    drag(1350, 1250, -8000f, 675)
+    drag(675, 775, 8000f, 1350) // The card the drag leaves does not stop it.
+    drag(674, 775, 8000f, 1350) // Nor when a pixel's rounding left it just short.
+    // A drag that interrupts a settle to 675 at 400 counts from 675. After the app moves the strip, it does not.
+    for ((offset, expected) in listOf(400 to 1350, 0 to 675)) {
+        rail.moveScroll(offset / density, 32f)
+        scroller.startScroll(400, 90, 275, 0)
+        scroller.beginSnap(scene, 1, true, density)
+        release(450, 8000f, expected)
+    }
+    stop(3, 0)
     rail.moveScroll(120f, 32f)
     check(scroller.releaseScroll(scene, rail, true, 0f, 140, density))
     check(scroller.finalX == 0) // Exact tie at half a pixel.
@@ -72,7 +99,7 @@ internal fun testScrollSnap() {
     scene.readSnap(1, 32, buf)
     fun area(owner: Int, align: Int, height: Float) {
         buf.clear()
-        buf.putInt(owner).put(0).put(align.toByte()).putFloat(0f).putFloat(200f).putFloat(20f).putFloat(height)
+        buf.putInt(owner).put(0).put(align.toByte()).put(0).putFloat(0f).putFloat(200f).putFloat(20f).putFloat(height)
         buf.flip()
         scene.readSnap(2, 64, buf)
     }

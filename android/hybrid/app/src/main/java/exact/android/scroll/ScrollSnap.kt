@@ -11,13 +11,16 @@ open class ScrollSnapHost : ExactPickerHost() {
     )
 
     private class Area(
-        val xAlign: Int, val yAlign: Int, val x: Float, val y: Float, val width: Float, val height: Float,
+        val xAlign: Int, val yAlign: Int, val stop: Boolean, val x: Float, val y: Float, val width: Float, val height: Float,
     )
 
     private val ports = HashMap<Int, Port>()
     // A node can change its nearest scroller without changing its id.
     private val owners = HashMap<Int, Int>()
     private val groups = HashMap<Int, MutableMap<Int, Area>>()
+    private var dragId = 0
+    private var dragAcross = false
+    private var dragFrom = Float.NaN
 
     internal fun clearSnap() {
         ports.clear()
@@ -47,8 +50,9 @@ open class ScrollSnapHost : ExactPickerHost() {
             val owner = buf.int
             val x = buf.get().toInt()
             val y = buf.get().toInt()
-            check(owner != 0 && x in 0..3 && y in 0..3 && x + y > 0)
-            val area = Area(x, y, buf.float, buf.float, buf.float, buf.float)
+            val stop = buf.get().toInt()
+            check(owner != 0 && x in 0..3 && y in 0..3 && x + y > 0 && stop in 0..1)
+            val area = Area(x, y, stop != 0, buf.float, buf.float, buf.float, buf.float)
             check(area.x.isFinite() && area.y.isFinite() && area.width.isFinite() && area.height.isFinite())
             check(area.width >= 0f && area.height >= 0f)
             owners[id] = owner
@@ -56,15 +60,23 @@ open class ScrollSnapHost : ExactPickerHost() {
         }
     }
 
-    internal fun snapTarget(node: SceneNode, across: Boolean, projected: Float): Float {
-        val port = ports[node.id] ?: return projected
-        val group = groups[node.id] ?: return projected
+    /** A drag counts its stops from [offset], or from [settling], where the drag it interrupts was heading. */
+    internal fun beginSnap(node: SceneNode, across: Boolean, offset: Float, settling: Float) {
+        dragFrom = if (node.id == dragId && across == dragAcross) settling else offset
+        dragId = node.id
+        dragAcross = across
+    }
+
+    internal fun snapTarget(node: SceneNode, across: Boolean, released: Float): Float {
+        val port = ports[node.id] ?: return released
+        val group = groups[node.id] ?: return released
         val axis = if (across) 1 else 2
-        if (port.axes and axis == 0) return projected
+        if (port.axes and axis == 0) return released
         val leading = if (across) port.left else port.top
         val length = if (across) node.shownWidth - leading - port.right else node.shownHeight - leading - port.bottom
-        if (length <= 0f) return projected
+        if (length <= 0f) return released
         val maximum = if (across) node.maxScrollX else node.maxScrollY
+        val projected = firstStop(node.id, group.values, across, leading, length, maximum, released)
         var nearest = projected
         var distance = Float.POSITIVE_INFINITY
         for (area in group.values) {
@@ -87,5 +99,33 @@ open class ScrollSnapHost : ExactPickerHost() {
             }
         }
         return if (port.mandatory || distance <= length / 3) nearest else projected
+    }
+
+    /** The first `scroll-snap-stop: always` position between where the drag began and [released], or [released]. */
+    private fun firstStop(
+        id: Int, areas: Collection<Area>, across: Boolean, leading: Float, length: Float, maximum: Float, released: Float,
+    ): Float {
+        if (id != dragId || across != dragAcross) return released
+        val forward = released > dragFrom
+        var first = released
+        for (area in areas) {
+            val align = if (across) area.xAlign else area.yAlign
+            if (!area.stop || align == 0) continue
+            val start = (if (across) area.x else area.y) - leading
+            val excess = (if (across) area.width else area.height) - length
+            val stop = when {
+                excess > 0f -> if (forward) start else start + excess
+                align == 1 -> start
+                align == 2 -> start + excess
+                else -> start + excess / 2
+            }.coerceIn(0f, maximum)
+            // A settled offset is rounded to a pixel, so it can rest just short of its own stop.
+            if (forward) {
+                if (stop > dragFrom + 1f && stop < first) first = stop
+            } else if (stop < dragFrom - 1f && stop > first) {
+                first = stop
+            }
+        }
+        return first
     }
 }

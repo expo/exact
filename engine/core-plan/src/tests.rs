@@ -703,10 +703,12 @@ component App:
                 lookup("style.press_haptic"),
                 Some(Lower::Metadata)
             ));
-            for key in ["style.filter", "style.scroll_snap_stop"] {
-                assert!(expected.remove(key), "{key}");
-                assert!(lookup(key).is_none(), "{key}");
-            }
+            assert!(expected.remove("style.filter"));
+            assert!(lookup("style.filter").is_none());
+        }
+        if !matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
+            assert!(expected.remove("style.scroll_snap_stop"));
+            assert!(lookup("style.scroll_snap_stop").is_none());
         } else {
             assert!(matches!(
                 lookup("style.scroll_snap_stop"),
