@@ -294,6 +294,12 @@ class BidiProbeInstrumentation : Instrumentation() {
                 check(edit.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
             }
             expectEdit("pa", 13, "lost the limit on text set through accessibility")
+            onUi {
+                val conn = keyboard()
+                check(conn.setSelection(1, 2) && conn.setComposingText("bcd", 1))
+                check(conn.setComposingRegion(0, 1) && conn.finishComposingText())
+            }
+            expectEdit("pb", 14, "deleted text from before the composition")
             if (errors.isNotEmpty()) return reportErrors()
             results.putString("final_state", finalState)
             results.putString("status", "ok")

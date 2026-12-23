@@ -62,18 +62,24 @@ private class FieldLimit(
             to = dstart + end - start
             return null
         }
-        return super.filter(source, start, end, dest, dstart, dend)
+        val kept = super.filter(source, start, end, dest, dstart, dend)
+        val added = (kept?.length ?: end - start) - (dend - dstart)
+        if (dend <= from) {
+            from += added
+            to += added
+        } else if (from >= 0 && dstart < to) {
+            from = minOf(from, dstart)
+            to = maxOf(to, dend) + added
+        }
+        return kept
     }
 
-    // finishComposingText removes the span without replacing any text.
+    // finishComposingText removes the span without replacing any text. The span
+    // can also have moved to older text, so it does not say what was typed.
     fun finish(value: Editable) {
         val start = from
-        if (start < 0) return
-        from = BaseInputConnection.getComposingSpanStart(value)
-        if (from >= 0) {
-            to = BaseInputConnection.getComposingSpanEnd(value)
-            return
-        }
+        if (start < 0 || BaseInputConnection.getComposingSpanStart(value) >= 0) return
+        from = -1
         if (to !in start..value.length) return
         val kept = super.filter(value, start, to, value, start, to) ?: return
         value.delete(start + kept.length, to)
