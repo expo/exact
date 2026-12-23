@@ -875,7 +875,7 @@ source fetchItem(id: string) -> Item:
 }
 
 #[test]
-fn split_lists_share_the_renderer_and_cache_keys() {
+fn split_routes_keep_the_renderer_and_keys_their_lists_need() {
     let manifest =
         r#"{"app":{"id":"test.shop","name":"Shop"},"grants":["net.fetch https://shop.example"]}"#;
     let fixed = r#"        button "Next" press=next
@@ -934,27 +934,33 @@ component Batch:
       for i in range(3) key=i:
         text `item ${i}`
 "#;
-    for (source, keyed) in [
-        (shop, true),
-        (repeated, true),
-        (indexed, true),
-        (component, true),
-        (ranges, false),
-        (plain, false),
+    for (source, needs_each, cache_keys) in [
+        (plain, false, [true, false]),
+        (ranges, false, [false, false]),
+        (shop, true, [true, true]),
+        (repeated, true, [true, true]),
+        (indexed, true, [true, true]),
+        (component, true, [true, true]),
     ] {
         let (dir, built) = crate::tests::build_app(manifest, &source, false);
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let regions = &built.result["regions"];
         assert_eq!(regions["single_session"], true);
-        for file in ["index.html", "second/index.html"] {
+        for (file, keyed) in ["index.html", "second/index.html"]
+            .into_iter()
+            .zip(cache_keys)
+        {
             let boot = regions["entries"][file]["boot"].as_str().unwrap_or(file);
             let js =
                 std::fs::read_to_string(dir.path().join("out").join(boot.trim_start_matches('/')))
                     .unwrap();
-            assert_eq!(js.contains("function each("), keyed, "{file}");
-            if file == "second/index.html" {
-                assert_eq!(js.contains("function scopeRetire("), keyed, "{file}");
-            }
+            let kept = js
+                .lines()
+                .find(|s| s.starts_with("function kept("))
+                .unwrap();
+            assert_eq!(js.contains("function each("), needs_each, "{file}");
+            assert_eq!(kept.contains("id+'|'+key"), keyed, "{file}");
+            assert_eq!(js.contains("function scopeRetire("), keyed, "{file}");
         }
     }
 }
