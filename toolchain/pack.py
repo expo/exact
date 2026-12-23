@@ -358,6 +358,7 @@ def stage_module_guide(core, tracked):
         "modules/AUTHORING.md", "apps/shop/app.contract",
         "toolchain/README.md", "toolchain/guides/store.md",
         "android/hybrid/tests/assistive/README.md", "android/hybrid/tests/apps.rs",
+        "android/hybrid/tests/jvm/SupabaseTest.kt",
         "llp/1172.008.002-reusing-the-native-host.rfc.md",
     }
     examples = (
@@ -365,6 +366,7 @@ def stage_module_guide(core, tracked):
         "android/hybrid/tests/fixtures/scanner/",
         "android/hybrid/tests/fixtures/camera-scanner/",
         "android/hybrid/tests/fixtures/native-calls-demo/",
+        "android/hybrid/tests/fixtures/supabase/",
         "apple/tool/tests/fixtures/track-probe/",
     )
     for name in sorted(tracked):
