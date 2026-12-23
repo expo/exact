@@ -409,6 +409,10 @@ component Row({footer}: view):
     assert!(hidden[0].starts_with("9:7 [type-misplaced-slot]"));
     let (_, r) = boot(&wrapped("      @footer:\n        children"), EmptySource);
     assert_eq!(text_of(&r, "foot"), "foot");
+    let errors = refusals(&app("footer", "@footer:", "@footer?", both));
+    let missing =
+        "9:7 [type-misplaced-slot] Indent content under `@footer` to fill the slot of `Row`";
+    assert!(errors.iter().any(|e| e == missing), "{errors:?}");
     let (_plan, r) = boot(&app("footer", "@footer", "@footer?", both), EmptySource);
     assert_eq!(text_of(&r, "foot"), "foot");
 }
