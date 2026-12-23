@@ -13,7 +13,6 @@ fn snapshot_root() -> tempfile::TempDir {
 fn seeded_snapshot_ignores_unrelated_plan_properties() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/web-fixture/data");
     let source = include_str!("../../apps/web-fixture/data/app.contract");
-    // Replay the committed bytes even across changes to the plan format.
     let changed = source.replace("main:", "main id=\"letters\":");
     assert_ne!(source, changed);
     let plan = contract::compile(&changed).unwrap();
@@ -24,8 +23,8 @@ fn seeded_snapshot_ignores_unrelated_plan_properties() {
 fn seeded_snapshot_binds_query_parameters_and_nested_result_fields() {
     let dir = snapshot_root();
     let source = r#"type Key = { first: string, last: string }
-type Row = { title: string, note: string }
-type Page = { rows: Row[] }
+type Row = { title: string, note: string, status: enum<"draft", "published"> }
+type Page = { rows: Row[2] }
 component App:
   resource page = lookup(Key(first="a", last="a")) as shape Page
   view:
@@ -40,6 +39,8 @@ component App:
         ("first: string, last: string", "last: string, first: string"),
         ("title: string, note: string", "note: string, title: string"),
         ("note: string", "note: number"),
+        ("published", "archived"),
+        ("Row[2]", "Row[3]"),
     ] {
         assert_ne!(
             original,
