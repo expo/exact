@@ -899,14 +899,18 @@ A view placed at zero scale stays hidden. Move the origin on the scale
 clock so that a separate translation keeps its own timing. When an exit
 interrupts an entry, resolve its stops against the displayed scale and
 shrink about the displayed centre. If that scale is zero, the exit stays
-hidden. An entry that is still rotating is an exception. The in-process
-presentation layer composes its additive matrices in a different order from
-the window server, so the exit can start away from the displayed centre.
+hidden. The exit takes the sign of the static scale. An entry that shows the
+opposite sign therefore exits through zero.
 
-A layout transition that reverses during a scale track leaves the track's
-share out of its starting offset. A transition and a keyframe on the same
-channel both play: translations add and scales multiply. While both scales
-run, the centre can drift.
+The exit can start away from the displayed centre when a rotation track is
+running, paused or held on the entry. The in-process presentation layer
+composes the additive matrices in a different order from the window server.
+
+A change of the static scale resolves the running tracks again at their
+current time. A transition and a keyframe on the same channel both play:
+translations add and scales multiply. While both scales run, the centre can
+drift. A layout transition that reverses or resizes the view during a scale
+track can also jump.
 
 The collection window renders an 80 by 30 toast at 50, 100 and 200 ms. It
 grows from quarter to half scale over 100 ms while it rises for 200 ms.

@@ -97,7 +97,7 @@ component Cards:
             button "Remove" press=fade testId="removeBadge" width=40 height=35
       view width=76 height=76 backgroundMaterial=(visible ? "glass" : "none") border-radius=24 testId="medal"
       button "Fade" testId="fade" press=fade
-      view width=20 height=20 background-color="red" testId="spinner"
+      view width=20 height=20 background-color="red" testId="spinner" scale=(swapped ? 0.5 : 1)
         animation=(visible ? "spin 800ms linear infinite" : "spin 800ms linear infinite, spin 400ms linear infinite")
       view width=80 height=30 background-color="blue" testId="toast" scale=0.5 translate="10px 0px" animation="rise 200ms ease-out both, grow 100ms linear both"
       row width=160 height=55:

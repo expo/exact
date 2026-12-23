@@ -234,7 +234,7 @@ extension ExactMacAppDelegate {
       let basis = MacFades.Basis(
         reduced: true, opacity: sample.opacity, w: 0.9, h: 0.4, angle: 0, x: 0, y: 0, scale: 1)
       host.fades.play([appear], sample, basis, 1, clocks: [(1, nil)])
-      precondition(sample.animation(forKey: opacityKey) == nil, "redundant final fill")
+      precondition(sample.animationKeys() == nil, "redundant final fill")
       host.fades.play([vanish], sample, basis, 1, clocks: [(1, nil)])
       let shift =
         sample.animation(forKey: "exact.keyframe.0.transform.translation.y") as? CAKeyframeAnimation
@@ -385,6 +385,7 @@ extension ExactMacAppDelegate {
       }
       let layoutKey = "exact.layout.position.x"
       precondition(start.minX < target.minX && card.animation(forKey: layoutKey) == nil)
+      let turning = spinner.animation(forKey: overrideTurn)?.beginTime
       precondition(host.performAccessiblePress(reorder.key))
       wait("first reorder \(park.frame) \(lake.frame)") {
         view("park") === park && view("lake") === lake && park.frame == target
@@ -399,6 +400,13 @@ extension ExactMacAppDelegate {
           abs(spring.stiffness - 438.6) < 0.01, abs(spring.damping - 41.9) < 0.01,
           spring.mass == 1
         else { fatalError("missing favorite spring \(String(describing: card.animationKeys()))") }
+        // The reorder halved the spinner. Its pivot follows and its turn stays in phase.
+        let pin = spinner.animation(forKey: "\(overrideTurn).1.0") as? CAKeyframeAnimation
+        guard let pin, let turning,
+          abs((pin.beginTime - turning).remainder(dividingBy: 0.4)) < 0.001,
+          let pivot = (pin.values?.first as? NSValue)?.caTransform3DValue,
+          pivot.m41 == 5, pivot.m42 == 5
+        else { fatalError("the turn lost its centre or phase when the scale changed") }
         root.timeOffset += 0.07
         present()
         guard let live = card.presentation()?.position.x, live > start.minX + 1,
@@ -410,12 +418,6 @@ extension ExactMacAppDelegate {
         guard scale > 0.5 && scale < 1,
           abs(edge + 30 * scale - (start.midX + target.minX - live)) < 0.5
         else { fatalError("scale moved the spring centre") }
-        // A held scale keyframe moves the origin. The reversal must not add
-        // that share to the spring as well.
-        host.fades.play([vanish], card, basis, 0, clocks: [(0, nil)])
-        present()
-        guard let shifted = card.presentation()?.position.x, abs(shifted - live - 22.5) < 0.5
-        else { fatalError("missing keyframe origin") }
         precondition(host.performAccessiblePress(reorder.key))
         wait("reversed favorites") { park.frame == start && lake.frame == target }
         // An older worker frame can be snapped to a new display scale
@@ -426,13 +428,10 @@ extension ExactMacAppDelegate {
         guard host.layoutViewport.changed(host) else { fatalError("animated backing scale") }
         host.placementScale = previousScale
         present()
-        guard let reversed = card.presentation(), abs(reversed.position.x - shifted) < 0.5,
+        guard let reversed = card.presentation(), abs(reversed.position.x - live) < 0.5,
           let peer = other.presentation(), abs(peer.position.x - edge) < 0.5,
           abs(peer.affineTransform().a - scale) < 0.01
         else { fatalError("jump on reversing the favorite spring") }
-        for key in card.animationKeys() ?? [] where key.hasPrefix("exact.keyframe.") {
-          card.removeAnimation(forKey: key)
-        }
       }
       let key = "exact.transform.scale.x"
       let keys = [
