@@ -84,6 +84,13 @@ When building a companion, resolve each host number and read its metadata from t
 
 Both the complete and sparse companions resolve each repeated declaration and its fallback test name with one keyed row read. The virtualized list test counts reads per collection, compares identity with separate lookups and checks all five labels. A fixed site keeps its direct lookup.
 
+The companion maps each node number to an `Arc<TerminalNodeMeta>`.
+Repeated occurrences of a declaration share their metadata only when all
+its fields agree. A height owner takes a private copy before its flag changes.
+Check sharing, unequal opacity and height ownership with
+`repeated_display_labels_share_equal_metadata_only` and
+`only_the_height_owner_detaches_from_shared_metadata`.
+
 After resolving a live companion handler, refresh the frames its action can read from the current scene. Use the same geometry read as native action dispatch. Skip frame collection for plans without geometry reads. A drag that spans a viewport change must compare the release point to the newly displayed frame (LLP 1263.003 D1).
 
 ### D4. Rich text without an inline-layout engine rewrite
@@ -105,7 +112,7 @@ In the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protoc
 
 Without the kitty protocol, ESC prefixes one key with Alt. This includes DEL (`Alt+Backspace`), C0 keys such as `Control+Alt+a`, space, punctuation and UTF-8 characters split across reads. The next key keeps its own modifiers. ESC before `P`, `X`, `^` or `_` also means Alt because the host requests no DCS, SOS, PM or APC replies. CSI, OSC and SS3 keep their protocol meanings. A late OSC 11 reply ends at BEL or ESC followed by a backslash, without sending a key. Check with `cargo test -p exact-terminal --lib keys::tests`.
 
-For [SGR mouse reports](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Mouse-Tracking), the decoder removes the Shift, Meta and Control bits before reading the button code. Codes 64 and 65 scroll up and down. The terminal ignores horizontal wheel codes 66 and 67 so a sideways swipe cannot press the control under the pointer. Check with `cargo test -p exact-terminal --lib a_sideways_wheel`.
+For [SGR mouse reports](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Mouse-Tracking), the decoder removes the Shift, Meta and Control bits before reading the button code. Codes 64 and 65 scroll up and down. The terminal ignores horizontal wheel codes 66 and 67 so a sideways swipe cannot press the control under the pointer. Only button 1 presses: the middle and right buttons, and buttons 8 to 11 (code plus 128), are ignored too. Check with `cargo test -p exact-terminal --lib -- a_sideways_wheel only_the_first_mouse_button`.
 
 - **Slice 1+2 (immediate boot of `apps/notes`):** `host/terminal` owns the active focus responder and sequential `Tab`/`Shift-Tab` traversal over the acknowledged `Snapshot` + active ordered modal scope (matching `LLP 1172.023.000` §4–5 and `LLP 1177.024`), mapping Enter/Space → `Event::Press`, typing → `Event::Text`, Esc → `Event::Back`, arrows/PgUp/PgDn → `Event::Scroll`. Traversal skips a negative `tabindex`. Explicit focus and shortcuts can still reach that control. An index change that adds or removes a stop reaches the host even if all scene rows look the same.
 - **Slice 3+ (`apps/llp`, `apps/vim`, `apps/harness`):**

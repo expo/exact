@@ -9,8 +9,8 @@
 //! compact synchronous capture-phase Wake-Up Door preserves 0-RTT inline delivery (zero extra
 //! HTTP requests on Safari/4G) while eliminating cold load JS execution and waking
 //! synchronously on the first user gesture (or settled pre-launched route request).
-use crate::control_emission::pick;
 use crate::{census::Census, plan::Plan, resource::range_rows::plain_label};
+use crate::{control_emission::pick, projection::nodes::managed_text};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -30,6 +30,7 @@ const SHARED_EXTERNAL_MIN_DOCS: usize = 4;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Boot {
     pub cold: bool,
+    pub early_actions: bool,
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
     pub launch: bool,
@@ -384,6 +385,9 @@ fn build_wrap_payload(
         plan.router.is_some(),
         "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();",
     );
+    // The first gesture can reach the recorder before the wake listeners exist.
+    let queued = pick(boot.early_actions, "if(r._log?.length)wake();");
+    let resume = format!("{queued}{resume}");
     if external {
         let kept_wake = match kept_prefix {
             Some(prefix) if is_startup => format!(
@@ -423,7 +427,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
     let door_body = build_lazy_door_body(
         "const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();",
         &boot_body,
-        resume,
+        &resume,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))
@@ -533,6 +537,9 @@ fn build_lazy_door_body(
     let controls = crate::projection::nodes::controlled(plan);
     let toggle = pick(controls, "if(t.localName==='input')return mk(e);");
     let button = pick(controls, "t.localName!=='input'&&");
+    // While starting a session, distinguish live text from a completed edit.
+    let text = plan.view_nodes().any(|(_, n)| managed_text(plan, &n));
+    let (begin, end) = pick(text, ("r._ed=e;try{", "}finally{delete r._ed}"));
     use crate::tx_wake::{HELD_EDITS, NOTE_EDIT, REPLAY_EDITS};
     let tail = format!(
         "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),sig={{capture:1,signal:ac.signal}},\
@@ -549,7 +556,7 @@ return api;}}\
 on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
 {keydown}\
-const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}wake();}}}};\
+const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
 on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);wake();}});\
