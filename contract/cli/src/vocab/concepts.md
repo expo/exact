@@ -690,8 +690,11 @@ component App
   `code` and `reason`. Add `refusal "error"` to try `error` second. An `api` sets a default
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
-- `failure(now)` can also report `offline`, `timeout`, `refused`, a GraphQL error
-  (`extensions.code` supplies `reason`) or `shape` for an answer outside the shape.
+- For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
+  then `extensions.errorCode`. The first nonempty string supplies both `code` and
+  `reason`. The same defaults apply if neither qualifies.
+- `failure(now)` can also report `offline`, `timeout`, `refused` or `shape` for an
+  answer outside the shape.
   Custom transforms, token refresh, pagination, and offline queues use named
   exports in `app.ts`, or Rust when TypeScript cannot express the work well.
 - A `send` may use one with `method "POST"` and `body json`; rename a field in a `derive`.
@@ -1801,8 +1804,10 @@ component NotFoundPage:
       h1("Missing")
 ```
 
-- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates,
-  collisions with literal routes or redirects, and values exceeding 4,096 per route / 16,384 per app.
+- The app can list up to 32,768 pages across all static `pages=` expressions.
+  One route can use the entire limit. Literal routes do not count.
+- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates
+  and collisions with literal routes or redirects.
 - Recorded builds with `--previous` enforce URL continuity (`web.url-continuity`): add a `redirect`
   before removing a previously published slug.
 

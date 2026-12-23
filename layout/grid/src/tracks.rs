@@ -101,7 +101,7 @@ fn breadth(
     })
 }
 
-fn track_reads_basis(track: &GridTrackSize, calc: &CalcTable) -> bool {
+pub(crate) fn track_reads_basis(track: &GridTrackSize, calc: &CalcTable) -> bool {
     #[inline(never)]
     fn reads(track: &GridTrackSize, calc: &CalcTable) -> bool {
         match track {
@@ -233,10 +233,10 @@ impl Track {
         }
     }
 
-    /// Fix the used size of a table's column.
-    pub fn set_width(&mut self, width: LayoutUnit) {
-        self.base = width;
-        self.limit = Some(width);
+    /// Fix the used size of a table's column or row.
+    pub fn set_size(&mut self, size: LayoutUnit) {
+        self.base = size;
+        self.limit = Some(size);
     }
 
     pub fn weight(&self) -> i128 {
