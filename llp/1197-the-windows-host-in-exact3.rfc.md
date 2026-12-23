@@ -579,6 +579,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   disappears, choose its successor, then its predecessor. If neither
   remains, focus the filter. [Check](../host/windows/tests/chat/app.rs)
   passage selection, removal and keyboard focus.
+  From **Starred**, offer to save the filtered list as one Markdown
+  note. Keep original bodies in conversation order. Identify the
+  author and message number in each heading. Report omitted images
+  before saving and in the heading. Exclude image data and hidden
+  messages. Count UTF-8 body bytes in TypeScript and include the
+  ASCII headings and line breaks in the 64 KiB limit. Hide the
+  command in context or on overflow. [Check a queued command across
+  filtering and the last byte](../host/windows/tests/chat/app.rs).
   Intersect these filters with **With images** by counting attachments.
   Include messages with no caption. Decode only on request. Keep the
   search field in place when showing the surrounding messages.
@@ -610,8 +618,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   restores the full text. Focus the top of the reading pane after
   switching. Show the source again on navigation, search and filtering.
   Always show source in the thread and in search results.
-  Allow clipboard writing and text export. Save only the selected
-  body to a new Markdown file. Use the original message number in
+  Allow clipboard writing and text export. **Save note** writes only
+  the selected body to a new Markdown file. Use the original message number in
   the suggested name. Cancel a held Copy text or Save note when
   selection or formatting changes. Label the copy action **Copy
   source** when formatted. [Check](../host/windows/tests/chat/app.rs)

@@ -845,6 +845,14 @@ Search within that list or combine it with the reply and image
 filters. **Unstar** removes the mark. Stars belong to the open
 window and disappear when it closes.
 
+To keep the text together, choose **Starred** and check the count.
+For two results, choose **Save 2 as one note** below the list.
+Only the current results go into the new Markdown file. Each heading
+gives the author, original message number and number of images
+omitted. The body keeps its original Markdown. If the file would
+exceed 64 KiB, narrow the results before saving. Open the saved
+file in Notes.
+
 A message can include an [images array](https://docs.ollama.com/capabilities/vision)
 of up to eight base64 strings. If the file contains attachments,
 choose **With images** to see just those messages. Leave search
