@@ -541,7 +541,8 @@ fn finite(q: Quantity, text: &str) -> Result<Quantity, FoldError> {
     }
 }
 
-/// Dividing two pixel lengths cancels the units.
+/// `a * b / c …`: at most one side of each a length, except that a px length
+/// over another is their ratio, a number.
 fn product(items: &[Item], text: &str, names: &mut dyn Names) -> Result<Quantity, FoldError> {
     let mut out: Option<Quantity> = None;
     // The operator before the next operand; none before the first, and one
@@ -588,8 +589,8 @@ fn product(items: &[Item], text: &str, names: &mut dyn Names) -> Result<Quantity
                         format!("`{text}`: a number over a length is no length"),
                     )
                 }
-                // A base name is a length: one times or over a length, a
-                // base name's or px, is no length.
+                // A length times a length is an area. A base name is a length the
+                // host resolves, so its ratio to another is not known here.
                 _ => {
                     return fail(
                         "forma-kind",
