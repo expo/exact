@@ -222,35 +222,65 @@ component App:
 
     #[cfg(feature = "material-tabs")]
     #[test]
-    fn a_tab_list_away_from_the_bottom_edge_stays_drawn() {
-        let row = NATIVE_TABS_APP.find("      row role=\"tablist\"").unwrap();
-        let (page, tabs) = NATIVE_TABS_APP.split_at(row);
-        let (head, page) = page.split_at(page.find("      column flex=1").unwrap());
-        let footer = "      text \"Offline\" height=24\n";
-        for (app, native) in [
-            (NATIVE_TABS_APP.to_owned(), true),
-            (format!("{head}{tabs}{page}"), false),
-            (format!("{NATIVE_TABS_APP}{footer}"), false),
+    fn only_tabs_along_the_bottom_edge_become_platform_tabs() {
+        let app = NATIVE_TABS_APP.replace("state miniVisible = true", "state miniVisible = false");
+        let (head, body) = app.split_at(app.find("      column flex=1").unwrap());
+        let (page, tabs) = body.split_at(body.find("      row role=\"tablist\"").unwrap());
+        let over = |bottom: &str| {
+            let edges = format!("height=56 position=\"absolute\" left=0 right=0 bottom={bottom}:");
+            tabs.replace("height=56:", &edges)
+        };
+        let column = "      column position=\"absolute\" inset=0:\n";
+        let wrapped = body.lines().map(|line| format!("  {line}\n"));
+        let short = page.replace(
+            "flex=1 min-height=0",
+            "flex=1 min-height=0 margin-bottom=56",
+        );
+        // Some(true) means that the page already ends where the tabs begin.
+        for (name, body, slot) in [
+            ("below the page", body.to_owned(), Some(true)),
+            (
+                "with the page in one overlay",
+                column.to_owned() + &wrapped.collect::<String>(),
+                Some(true),
+            ),
+            (
+                "over a page that leaves room",
+                short + &over("0"),
+                Some(true),
+            ),
+            ("over the page", format!("{page}{}", over("0")), Some(false)),
+            (
+                "above the system bar",
+                format!("{page}{}", over("24")),
+                Some(false),
+            ),
+            (
+                "over the page, raised",
+                format!("{page}{}", over("12")),
+                None,
+            ),
+            ("below the window", format!("{page}{}", over("-56")), None),
+            ("above the page", format!("{tabs}{page}"), None),
+            (
+                "above a footer",
+                format!("{body}      text \"Offline\" height=40\n"),
+                None,
+            ),
         ] {
-            let app = app.replace("state miniVisible = true", "state miniVisible = false");
-            let plan = contract::compile(&app).unwrap();
-            let mut session = Session::boot(
-                &plan.encode(),
-                1,
-                viewport(),
-                SafeAreaInsets::default(),
-                FixedMeasure,
-            )
-            .unwrap();
+            let plan = contract::compile(&format!("{head}{body}")).expect(name);
+            let safe = SafeAreaInsets {
+                bottom: 24.,
+                ..Default::default()
+            };
+            let mut session =
+                Session::boot(&plan.encode(), 1, viewport(), safe, FixedMeasure).unwrap();
             let mut scene = crate::wire::Mirror::default();
             scene.apply(&session.take_and_acknowledge_delta().unwrap());
             let bar = &scene.nodes[&scene.by_test_id("tabs").unwrap()];
-            assert_eq!(
-                bar.flags & exact_android::FLAG_TAB_BAR != 0,
-                native,
-                "{:?}",
-                bar.frame
-            );
+            let marked = (bar.flags & exact_android::FLAG_TAB_BAR != 0)
+                .then_some(bar.flags & exact_android::FLAG_TAB_SLOT != 0);
+            assert_eq!(marked, slot, "tabs {name}: {:?}", bar.frame);
         }
     }
 

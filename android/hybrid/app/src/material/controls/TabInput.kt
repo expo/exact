@@ -11,7 +11,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 /**
  * A queued DOWN belongs to the item displayed at downTime. A second tap on that
  * item must not reach a newly uncovered page action. Keep geometry in screen
- * coordinates so a moving window and a sheet use the same hit test.
+ * coordinates because the window can move.
  */
 internal class TabInput(private val root: View, private val stop: () -> Unit) {
     private data class Frame(val start: Long, val cells: List<Rect>)
@@ -19,7 +19,6 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
     private var bar: BottomNavigationView? = null
     private var replaced = false
     private val location = IntArray(2)
-    private val radius = ViewConfiguration.get(root.context).scaledDoubleTapSlop
     private val recent = mutableListOf<Rect>()
     private var until = -1L
     private var invalid = -1L
@@ -79,17 +78,6 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
     fun stale(event: KeyEvent): Boolean = event.activates && bar?.hasFocus() == true &&
         event.downTime <= maxOf(invalid, focusChanged)
 
-    fun observeSheet(source: View, event: MotionEvent) {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            source.getLocationOnScreen(location)
-            val x = location[0] + event.x.toInt()
-            val y = location[1] + event.y.toInt()
-            recent.clear()
-            recent.add(Rect(x - radius, y - radius, x + radius, y + radius))
-        }
-        until = event.eventTime + ViewConfiguration.getDoubleTapTimeout()
-    }
-
     fun consume(event: MotionEvent): Boolean {
         val first = event.actionMasked == MotionEvent.ACTION_DOWN
         if (!first && event.actionMasked != MotionEvent.ACTION_POINTER_DOWN) {
@@ -99,10 +87,8 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
         root.getLocationOnScreen(location)
         val x = location[0] + event.getX(event.actionIndex).toInt()
         val y = location[1] + event.getY(event.actionIndex).toInt()
-        if (first) {
-            touching = false
-            if (event.eventTime > until) recent.clear()
-        }
+        if (first) touching = false
+        if (event.eventTime > until) recent.clear()
         val current = bar != null && frames.lastOrNull()?.cells?.any { it.contains(x, y) } == true
         val repeated = !current && recent.any { it.contains(x, y) }
         val at = if (first) event.downTime else event.eventTime

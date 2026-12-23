@@ -381,6 +381,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     // D8 keeps unused methods and the callbacks Kotlin generates for them.
     let mut keyboard_callers = Vec::new();
@@ -407,9 +408,15 @@ object PlainStubParityTest {
                 "SceneOverflowStubKt",
                 "SceneOverflowIndex",
                 "windowedScroll",
+                "ExactControlsStubKt",
             ] {
                 assert!(!contains(name), "plain host retained {name} in {file:?}");
             }
+            // The node declares this property. A plain host must not read it for each node.
+            assert!(
+                file.ends_with("SceneNode.class") || !contains("getNativeControl"),
+                "plain host reads nativeControl in {file:?}"
+            );
         }
     }
     assert_eq!(

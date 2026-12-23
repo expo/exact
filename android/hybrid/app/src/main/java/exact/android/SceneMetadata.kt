@@ -312,3 +312,20 @@ internal fun SceneState.takePendingScroll(pending: MutableMap<Int, Pair<Int, Boo
     }
     return null
 }
+
+/** True when any active route entry is a modal or sheet that may escape an inert ancestor. */
+internal fun SceneState.hasActiveModalEntry(): Boolean {
+    for (i in 0 until entries.size) {
+        val e = entries[i]
+        if (e.modalGroup != 0 || e.presentation == PRESENTATION_SHEET) return true
+    }
+    return false
+}
+
+internal fun SceneState.hasEntryVisit(visit: Long): Boolean {
+    if (visit == 0L) return false
+    for (i in 0 until entries.size) {
+        if (entries[i].visit == visit) return true
+    }
+    return false
+}

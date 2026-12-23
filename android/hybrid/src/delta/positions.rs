@@ -11,7 +11,7 @@ use crate::{
     Session, FLAG_AX_CHECKED, FLAG_AX_COLLAPSED, FLAG_AX_EXPANDED, FLAG_AX_HIDDEN, FLAG_AX_INVALID,
     FLAG_AX_LIVE_ASSERTIVE, FLAG_AX_LIVE_OFF, FLAG_AX_LIVE_POLITE, FLAG_AX_PRESSED,
     FLAG_AX_SELECTED, FLAG_AX_VALUED, FLAG_COVERED, FLAG_DIALOG_ROOT, FLAG_FIELD_BARE,
-    NODE_WIRE_FLAGS_MASK,
+    FLAG_TAB_BAR, NODE_WIRE_FLAGS_MASK,
 };
 use exact_scene::{flag, state, Authored, Kind, Revision, Role};
 
@@ -68,7 +68,7 @@ impl Session {
         let covered = self.cover_roots.contains(&id) || ax & state::DISPLAYNONE != 0;
         let valued = ax & state::VALUED != 0;
         let bare = n.flags & flag::FIELDBARE != 0;
-        let mut wire_flags = (n.flags & (NODE_WIRE_FLAGS_MASK & !FLAG_FIELD_BARE))
+        let mut wire_flags = (n.flags & (NODE_WIRE_FLAGS_MASK & !(FLAG_FIELD_BARE | FLAG_TAB_BAR)))
             | if bare { FLAG_FIELD_BARE } else { 0 }
             | if covered { FLAG_COVERED } else { 0 }
             | if is_dialog_root { FLAG_DIALOG_ROOT } else { 0 };

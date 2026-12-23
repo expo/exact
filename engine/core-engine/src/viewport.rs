@@ -162,27 +162,33 @@ where
         })
     }
 
-    /// Whether a tab list along the window's bottom edge takes height from the outlet.
-    /// `None` leaves a list anywhere else to the authored layout.
+    /// For a tab list along the window's bottom edge, whether the page ends where the list
+    /// begins. `None` leaves a list anywhere else to the authored layout.
     #[cfg(exact_native)]
     pub fn tab_bar_slot(&self, bar: &exact_scene::TabBar) -> Option<bool> {
         let snapshot = self.view.scene.snapshot();
-        let mut node = bar.node;
-        let mut frame = &snapshot.item(node)?.node;
-        let mut bottom = frame.height;
-        let (mut below_outlet, mut in_flow) = (true, true);
-        while let Some(parent) = snapshot.parent(node) {
-            below_outlet &= node != bar.outlet;
-            if below_outlet {
-                let (session, slot) = self.mounted_node(node)?;
-                in_flow &= session.core().computed_style(slot)?.position != 2;
-            }
-            bottom += frame.y;
-            node = parent;
-            frame = &snapshot.item(node)?.node;
+        let path = |node| core::iter::successors(Some(node), |&n| snapshot.parent(n));
+        let edges = |node| {
+            let items = path(node).filter_map(|n| snapshot.item(n));
+            let top: f32 = items.map(|item| item.node.y).sum();
+            Some((top, top + snapshot.item(node)?.node.height))
+        };
+        let (top, bottom) = edges(bar.node)?;
+        let env = self.window.layout_env();
+        let below = env.viewport[1] - bottom;
+        if below.abs() > 1. && (below - env.safe_area[2]).abs() > 1. {
+            return None;
         }
-        let clear = self.window.layout_env().safe_area[2] + 1.;
-        (bottom + clear >= frame.height).then_some(in_flow)
+        let entries = snapshot.rows::<exact_scene::Entry>().values();
+        let page = entries
+            .map(|(entry, _)| entry)
+            .filter(|entry| entry.modal_group == 0 && entry.outlet == bar.outlet)
+            .min_by_key(|entry| entry.presented_stack == 0)?;
+        // Compare the boxes that hold the page and the list inside their common parent.
+        let beside = path(page.node)
+            .take_while(|&node| path(bar.node).all(|n| n != node))
+            .last()?;
+        Some(edges(beside)?.1 <= top + 1.)
     }
 
     fn published_scroll(&self, revision: u64, node: u32) -> Option<exact_core::SlotId> {

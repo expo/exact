@@ -420,7 +420,6 @@ class ExactActivity : PageActivity() {
             onPress = ::dispatchPressOnOwner,
             onScrollReport = ::dispatchScrollReportOnOwner,
             onGestureCommit = ::dispatchGestureCommitOnOwner,
-            onCreateSheetFrame = { controls?.sheet() ?: FrameLayout(this) },
             onCreateSheetFieldHost = ::createFieldHost,
             onCreateSheetNativeViewHost = if (EXACT_NATIVE_VIEWS_ENABLED) {
                 nativeViewHost?.let { host ->
@@ -524,7 +523,7 @@ class ExactActivity : PageActivity() {
             isSurfaceActive = isSurfaceActive,
             fonts = fonts,
             onDispatchText = { nodeId, rev, gen, value, secure, onSettled ->
-                controls?.interrupt()
+                if (NATIVE_CONTROLS) controls?.interrupt()
                 checkInputFrame()
                 owner.post {
                     val h = sessionHandle
@@ -651,7 +650,7 @@ class ExactActivity : PageActivity() {
     }
 
     override fun onPause() {
-        controls?.interrupt()
+        if (NATIVE_CONTROLS) controls?.interrupt()
         activityPaused = true
         activityResumed = false
         if (ExactClipboardWriter.selected) clipboard?.setResumed(false)
@@ -783,7 +782,7 @@ class ExactActivity : PageActivity() {
             return Api34PredictiveBack.create(
                 onStarted = { edge, touchY ->
                     if (gen != backCallbackGen || !backCallbackRegistered) return@create
-                    controls?.interrupt()
+                    if (NATIVE_CONTROLS) controls?.interrupt()
                     canvasView.onPredictiveBackStarted(
                         edge,
                         touchY,
@@ -811,7 +810,7 @@ class ExactActivity : PageActivity() {
     }
 
     private fun dispatchInvokedBack() {
-        controls?.interrupt()
+        if (NATIVE_CONTROLS) controls?.interrupt()
         if (::dialogHost.isInitialized && dialogHost.hasOpenDialog()) {
             canvasView.cancelPredictiveBackImmediate(clearGestureFence = true)
             return
@@ -1176,7 +1175,7 @@ class ExactActivity : PageActivity() {
                             }
                         },
                         updateCanvas = {
-                            controls?.sync()
+                            if (NATIVE_CONTROLS) controls?.sync()
                             canvasView.onSceneUpdated()
                             if (::dialogHost.isInitialized) dialogHost.onSceneUpdated()
                         },
@@ -1318,14 +1317,14 @@ class ExactActivity : PageActivity() {
     private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     private fun clearSceneControls() {
-        controls?.clear()
+        if (NATIVE_CONTROLS) controls?.clear()
         if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate()
         if (::dialogHost.isInitialized) dialogHost.cancelPredictiveBackImmediate()
     }
 
     override fun onDestroy() {
         splashExit.finish()
-        controls?.clear()
+        if (NATIVE_CONTROLS) controls?.clear()
         controls = null
         if (DATE_PICKERS) scene.dismissPicker()
         scene.layoutMotion.clear()

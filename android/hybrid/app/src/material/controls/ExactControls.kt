@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.res.Configuration
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowInsets
@@ -70,6 +71,12 @@ internal class ExactControls(
         if (before !== tabs.view) window?.let { tabs.view?.dispatchApplyWindowInsets(it) }
     }
 
+    /** The scene need not change with the font scale or the night mode, but the bar's theme does. */
+    override fun onConfigurationChanged(config: Configuration) {
+        super.onConfigurationChanged(config)
+        sync()
+    }
+
     override fun interrupt() {
         press.interrupt()
         tabs.interrupt()
@@ -98,13 +105,6 @@ internal class ExactControls(
     }
 
     private var blocked = false
-
-    fun sheet() = object : FrameLayout(context) {
-        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-            tabs.observeSheet(this, event)
-            return super.dispatchTouchEvent(event)
-        }
-    }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) blocked = false

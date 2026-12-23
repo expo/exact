@@ -22,7 +22,6 @@ internal class ExactDialogHost(
     @Suppress("UNUSED_PARAMETER") onPress: (Long, Int, Int) -> Unit,
     @Suppress("UNUSED_PARAMETER") onScrollReport: (ExactCanvasView, Int, Float) -> Unit,
     @Suppress("UNUSED_PARAMETER") onGestureCommit: (ExactCanvasView, Long, Int, Int, Int, String) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onCreateSheetFrame: () -> FrameLayout,
     @Suppress("UNUSED_PARAMETER") onCreateSheetFieldHost: (FrameLayout, ExactCanvasView?, () -> Boolean) -> ExactFieldHost,
     @Suppress("UNUSED_PARAMETER") onCreateSheetNativeViewHost: ((FrameLayout, ExactCanvasView) -> NativeViewHostSlot?)? = null,
     @Suppress("UNUSED_PARAMETER") onSheetLocalScroll: () -> Unit,

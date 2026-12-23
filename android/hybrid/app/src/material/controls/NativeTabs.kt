@@ -37,6 +37,7 @@ internal class NativeTabs(
     private var rowKey: Item? = null
     private var fontScale = 0f
     private var night = 0
+    private var rtl = false
     private var items = emptyList<Item>()
     private var faces = emptyList<Face>()
     private var pending: Pair<Int, () -> Unit>? = null
@@ -48,16 +49,18 @@ internal class NativeTabs(
         private set
 
     private fun unpack(node: SceneNode): Face? {
-        if (node.role != ROLE_TAB || node.children.size !in 1..3) return null
-        val children = node.readingChildren.map { scene.nodes[it] ?: return null }
-        val image = children.first().takeIf { it.kind == KIND_IMAGE } ?: return null
+        if (node.role != ROLE_TAB) return null
+        val children = visible(node) ?: return null
+        // The menu icon draws symbols. A bundled picture needs the canvas and its image store.
+        val image = children.firstOrNull()
+            ?.takeIf { it.kind == KIND_IMAGE && it.imageUrl.startsWith("exact-vec:") } ?: return null
         val caption = children.getOrNull(1)?.takeIf { it.kind == KIND_TEXT }
         val name = node.label.ifBlank { caption?.text.orEmpty() }
         if (name.isBlank()) return null
         val extra = if (caption == null) 1 else 2
         if (children.size > extra + 1) return null
         val badge = children.getOrNull(extra)?.let { box ->
-            val value = scene.nodes[box.children.singleOrNull()]?.takeIf { it.kind == KIND_TEXT } ?: return null
+            val value = visible(box)?.singleOrNull()?.takeIf { it.kind == KIND_TEXT } ?: return null
             Badge(value.text, box.label.ifBlank { value.text }, box.bgColor, value.ink)
         }
         val enabled = node.isPressable && !node.isDisabled && !node.isAxHidden &&
@@ -68,19 +71,32 @@ internal class NativeTabs(
 
     private val SceneNode.ink get() = if (hasTextColor) textColor else null
 
+    /** Children in authored order, without those a style hides. Null while one is missing. */
+    private fun visible(node: SceneNode): List<SceneNode>? =
+        node.readingChildren.map { scene.nodes[it] ?: return null }
+            .filter { !it.isCovered && it.width > 0f && it.height > 0f }
+
+    /**
+     * The page and window heights when a mounted bar's row left. Removing the bar resizes the page.
+     * If the row comes back with that resize, its display depends on the bar, so it stays drawn.
+     */
+    private data class Exit(val page: Float, val window: Int)
+    private var exit: Exit? = null
+
     override fun sync() {
-        val row = scene.nodes[scene.tabBar] ?: return clear()
-        if (row.role != ROLE_TABLIST || row.isCovered || row.isAxHidden) return clear()
-        // Android ignores a view's direction unless the app supports RTL. Keep the authored order drawn.
-        val rtl = row.flags and FLAG_LAYOUT_RTL != 0
-        if (rtl && parent.context.applicationInfo.flags and ApplicationInfo.FLAG_SUPPORTS_RTL == 0) return clear()
-        // A tab with display:none keeps its node and has an empty frame.
-        val nodes = row.readingChildren.map { scene.nodes[it] ?: return clear() }
-            .filter { it.width > 0f && it.height > 0f }
-        if (nodes.size !in 2..5) return clear()
+        val row = scene.nodes[scene.tabBar]?.takeIf { it.role == ROLE_TABLIST && !it.isCovered && !it.isAxHidden }
+        val nodes = row?.let(::visible)?.takeIf { it.size in 2..5 }.orEmpty()
+        val data = nodes.mapNotNull(::unpack)
+        rtl = nodes.isNotEmpty() && nodes.first().x > nodes.last().x
+        val here = Exit(scene.roots.firstOrNull()?.let(scene.nodes::get)?.height ?: 0f, parent.height)
+        // Android ignores a view's direction unless the app supports RTL.
+        if (row == null || data.size != nodes.size || data.count { it.selected } != 1 ||
+            rtl && parent.context.applicationInfo.flags and ApplicationInfo.FLAG_SUPPORTS_RTL == 0) {
+            if (view != null) exit = here else if (exit != here) exit = null
+            return clear()
+        }
+        if (view == null && exit?.let { it != here && it.window == here.window } == true) return
         val next = nodes.map { Item(it.id, it.generation, it.mountedAt) }
-        val data = nodes.map { unpack(it) ?: return clear() }
-        if (data.count { it.selected } != 1) return clear()
         val key = Item(row.id, row.generation, row.mountedAt)
         val config = parent.resources.configuration
         if (owner !== row || key != rowKey || next != items || config.fontScale != fontScale ||
@@ -95,7 +111,7 @@ internal class NativeTabs(
             fontScale = config.fontScale
             night = config.uiMode
             items = next
-            row.nativeControl = true
+            replace(row, true)
             val bar = createBar()
             view = bar
             parent.addView(bar)
@@ -108,6 +124,13 @@ internal class NativeTabs(
         } else {
             update(checkNotNull(view), data, row)
         }
+    }
+
+    /** The canvas may hold a recording and an accessibility tree that contain the row. */
+    private fun replace(row: SceneNode, native: Boolean) {
+        row.nativeControl = native
+        scene.markEnclosingRowDirty(row.id)
+        scene.axTopologyChanged = true
     }
 
     private fun begin(node: SceneNode): () -> Unit {
@@ -174,7 +197,7 @@ internal class NativeTabs(
             layout.topMargin = margin
             bar.requestLayout()
         }
-        bar.layoutDirection = if (row.flags and FLAG_LAYOUT_RTL != 0) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        bar.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         if (bar.contentDescription != row.label) bar.contentDescription = row.label
         if (next == faces && surface == row.bgColor) return
         val selected = next.indexOfFirst { it.selected }
@@ -184,7 +207,8 @@ internal class NativeTabs(
             })) interrupt()
         val current = next[selected]
         val active = current.ink
-        val idle = next.first { !it.selected }.ink
+        val others = next.filter { !it.selected }
+        val idle = (others.find { it.enabled } ?: others.first()).ink
         val colors = if (active != null && idle != null) {
             val disabled = defaults.icon?.getColorForState(intArrayOf(), idle) ?: idle
             ColorStateList(
@@ -224,12 +248,13 @@ internal class NativeTabs(
                 if (before != null && before.badge?.label != badge?.label)
                     button.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
             }
-            if (before?.selected == true && reopen != View.NO_ID) ViewCompat.removeAccessibilityAction(button, reopen)
-            if (face.selected && face.enabled) {
-                reopen = ViewCompat.addAccessibilityAction(button, "Return to ${face.name}") { v, _ ->
-                    v.isEnabled && v.isSelected && v.performClick()
-                }
-            }
+        }
+        if (old >= 0 && reopen != View.NO_ID) {
+            ViewCompat.removeAccessibilityAction(bar.findViewById(items[old].id), reopen)
+        }
+        reopen = if (!current.enabled) View.NO_ID else ViewCompat.addAccessibilityAction(
+            bar.findViewById(items[selected].id), "Return to ${current.name}") { v, _ ->
+            v.isEnabled && v.isSelected && v.performClick()
         }
         val caption = next.indices.any { !bar.menu.getItem(it).title.isNullOrEmpty() }
         bar.labelVisibilityMode = if (caption) NavigationBarView.LABEL_VISIBILITY_LABELED
@@ -271,7 +296,6 @@ internal class NativeTabs(
 
     fun consume(event: KeyEvent) = input.stale(event)
     fun consume(event: MotionEvent) = input.consume(event)
-    fun observeSheet(source: View, event: MotionEvent) = input.observeSheet(source, event)
 
     override fun interrupt() {
         pending?.let { view?.findViewById<View>(it.first)?.isPressed = false }
@@ -287,7 +311,7 @@ internal class NativeTabs(
         rowKey = null
         view = null
         parent.removeView(bar)
-        owner?.nativeControl = false
+        owner?.let { replace(it, false) }
         owner = null
         items = emptyList()
         faces = emptyList()

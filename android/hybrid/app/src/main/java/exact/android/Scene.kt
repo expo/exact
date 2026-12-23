@@ -266,7 +266,7 @@ class SceneNode(var id: Int) : ChildOrder() {
     val canScrollY: Boolean get() = isScrollable && maxScrollY > 0.5f
 
     fun reset(newId: Int) {
-        nativeControl = false
+        if (NATIVE_CONTROLS) nativeControl = false
         layoutSample = null
         id = newId
         generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0
@@ -1254,10 +1254,6 @@ class SceneState : PlacementOwner() {
         return false
     }
 
-    /** True when any active route entry is a modal or sheet that may escape an inert ancestor. */
-    fun hasActiveModalEntry(): Boolean =
-        entries.any { it.modalGroup != 0 || it.presentation == PRESENTATION_SHEET }
-
     /**
      * Resolve the unique engine-authoritative poppable stack-top visit (`isBackTop`, from
      * `CoreEngine::back_top_visit`, `P12`), excluding depth-1 roots/rooted modals, inactive tabs,
@@ -1373,9 +1369,6 @@ class SceneState : PlacementOwner() {
         }
         return 0L
     }
-
-    fun hasEntryVisit(visit: Long): Boolean =
-        visit != 0L && entries.any { it.visit == visit }
 
     fun isHiddenByCoverOrInert(nodeId: Int, rootOverride: Int = 0): Boolean {
         var cur = nodeId

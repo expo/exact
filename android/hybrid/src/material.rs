@@ -39,9 +39,9 @@ pub(crate) fn tab_flags(
         return flags;
     }
     let Some((bar, _)) = snapshot.row::<exact_scene::TabBar>(id) else {
-        return flags & !crate::FLAG_TAB_BAR;
+        return flags;
     };
-    let flags = flags & !(crate::FLAG_TAB_BAR | crate::FLAG_TAB_SLOT);
+    let flags = flags & !crate::FLAG_TAB_SLOT;
     if bar.hidden != 0 || bar.accessory != 0 {
         return flags;
     }
