@@ -153,6 +153,13 @@ fn lower_both(
 
 /// `Err` when the front end refuses: before the paths part, so both refuse alike.
 fn compile_both_path(path: &Path) -> Result<(Outcome, Outcome), String> {
+    // Local modules enter the name table through the app manifest. Raw
+    // lowering would reject their calls on both paths before comparing plans.
+    if path.ends_with("app.contract") && path.with_file_name("modules").is_dir() {
+        let compiled = contract::compile_path(path).unwrap();
+        let (inline, _) = contract::compile_path_all_inline(path, false).unwrap();
+        return Ok((Outcome::Accepted(compiled), Outcome::Accepted(inline)));
+    }
     let (file, _) = contract::load_program(path).map_err(|e| format!("{e:?}"))?;
     let checked = contract_types::check(&file, contract_lower::is_module_tag)
         .map_err(|e| format!("{e:?}"))?;
@@ -623,7 +630,6 @@ fn component_def_matches_inline_expansion() {
     for path in files.iter().filter(|p| has_components(p)) {
         let rel = path.strip_prefix(&root).unwrap().display().to_string();
         let started = std::time::Instant::now();
-        // The front end runs once for both paths: its refusal is both paths'.
         let Ok(outcomes) = compile_both_path(path) else {
             front += 1;
             continue;
@@ -669,6 +675,12 @@ fn component_def_matches_inline_expansion() {
     assert!(
         compiled_once.len() >= 3 && replayed >= 6,
         "expected at least 3 inputs using component_defs and 6 replayed steps, got {compiled_once:?} and {replayed}"
+    );
+    assert!(
+        compiled_once
+            .iter()
+            .any(|f| Path::new(f) == Path::new("apps/duo-lab/app.contract")),
+        "Duo Lab must exercise shared components with its local module loaded"
     );
     // Typing in the root still reaches two compiled uses.
     assert!(
