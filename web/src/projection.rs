@@ -269,6 +269,7 @@ pub(crate) fn project_plan<'p>(
     census: &mut crate::census::Census,
     (live, style_candidate): (bool, bool),
 ) -> Result<Page, Box<Diagnostic>> {
+    let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
     plan.idref_sources = sources.map(|(map, _)| map);
     // The handler census compares this document's records with what it emits.
     census.document_handlers.clear();

@@ -63,7 +63,7 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
     })
 }
 
-pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>(
+pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
     input: exact_plan::input::PlanView<'_>,
     lookup: impl Fn(&str) -> Option<Lower>,
     host: AdmissionHost,
@@ -77,7 +77,7 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32, const DOCUME
         return Err("kernel schema digest differs; recompile the plan".into());
     }
     theme::in_batch(&links, p, || {
-        inspection::inspect_rows::<DATA, SELECT, DOCUMENT>(p, lookup, host, scan, links, site)
+        inspection::inspect_rows::<DATA, SELECT>(p, lookup, host, scan, links, site)
     })
 }
 
@@ -87,7 +87,7 @@ pub(super) fn inspect(
     scan: &mut code::Scan,
     links: Links,
 ) -> Result<Admission, String> {
-    inspect_selected::<true, { u32::MAX }, false>(
+    inspect_selected::<true, { u32::MAX }>(
         p.into(),
         lookup,
         links.admission_host(),
@@ -107,6 +107,16 @@ pub enum AdmissionSite {
     Binding(exact_plan::BindingsId),
     NodeBinding(exact_plan::NodesId, exact_plan::BindingsId),
     Resource(exact_plan::ResourcesId),
+}
+
+#[cfg(not(exact_core_no_std))]
+impl AdmissionSite {
+    pub fn binding(self, plan: &Plan) -> Option<exact_plan::BindingsRow> {
+        match self {
+            Self::Binding(id) | Self::NodeBinding(_, id) => Some(plan.binding(id)),
+            _ => None,
+        }
+    }
 }
 
 pub(super) fn check_derives<'a>(
