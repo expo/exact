@@ -331,6 +331,45 @@ test "unknown name":
     assert_eq!(out.findings[3].lost.as_deref(), Some("The test failed."));
 }
 
+fn notes_app() -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.json"),
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  view:
+    column:
+      text "Notes" user-select="text" testId="heading"
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in notes:
+          text n.title
+"#,
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn collection_tests_mount_selectable_text() {
+    let dir = notes_app();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "read the heading":
+  expect text "heading" == "Notes"
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+}
+
 #[test]
 fn collection_cases_and_reloads_share_the_compilation() {
     let dir = notes_app();
