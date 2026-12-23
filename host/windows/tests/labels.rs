@@ -176,18 +176,20 @@ mod native {
 
     #[test]
     fn seeded_directwrite_takes_the_direction_from_the_paragraph() {
-        let page = |first: &str| {
+        let page = |own: &str, first: &str| {
             render(&format!(
                 r##"component App:
   view:
     column width=372 background-color="#ffffff":
-      text width=372 font-size=24:
+      text width=372 font-size=24 {own}:
         text "אבג" {first}
         text " and more"
 "##
             ))
         };
-        assert!(page("") == page(r#"direction="rtl""#));
+        let rtl = r#"direction="rtl""#;
+        assert!(page("", rtl) == page("", ""));
+        assert!(page(rtl, "") != page("", ""));
     }
 
     #[cfg(feature = "quads")]

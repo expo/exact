@@ -5655,8 +5655,10 @@ before publishing the frame or its targets.
 Draw the backgrounds of inline text before drawing the paragraph. Translate
 each displayed byte range to UTF-16 units. Ask the same DirectWrite layout
 for the boxes on each line and in each writing direction. Reuse the layout
-when only the background moves. Recompute the fills in the current scheme
-and submit them before the glyphs in the same clip. A paragraph with
+when only the background moves
+(`seeded_a_moving_mark_reuses_its_layout_and_mixed_ink_stays_out`).
+Recompute the fills in the current scheme and submit them before the glyphs
+in the same clip. A paragraph with
 different foreground colours uses a private layout with brushes from the
 software target. Check the glyphs against a plain label after moving the
 highlight (`seeded_directwrite_repaints_ranges_on_cached_text`). Compare

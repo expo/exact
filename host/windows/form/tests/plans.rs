@@ -60,6 +60,9 @@ fn seeded_joined_words_keep_one_line_and_its_weight() {
     let line = page.labels.last().unwrap();
     assert_eq!((line.text.as_str(), line.weight), ("Find Ticket home", 700));
     assert_eq!((line.area.w, line.width), (300, 300));
+    let clear = marked.replacen("text width", "text opacity=0 width", 1);
+    let clear = load(&format!("{LETTER}{clear}")).unwrap().stage().unwrap();
+    assert!(line.color != 0 && clear.labels.last().unwrap().color == 0);
 }
 
 #[test]

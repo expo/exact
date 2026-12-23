@@ -93,24 +93,31 @@ fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
 #[test]
 fn seeded_joined_runs_break_and_scale_like_one_label() {
     let width = exact_linux::font::width("wwwww");
-    let page = |styles: &str, runs: &[(&str, &str)]| {
-        let mut source =
-            format!("component App:\n  view:\n    column:\n      text width={width} {styles}:\n");
+    let page = |text: String| {
+        let source =
+            format!("component App:\n  view:\n    column:\n      {text}      text \"Next\"\n");
+        painted(&source, (160, 96))
+    };
+    let label =
+        |text: &str, styles: &str| page(format!("text \"{text}\" width={width} {styles}\n"));
+    let joined = |styles: &str, runs: &[(&str, &str)]| {
+        let mut source = format!("text width={width} {styles}:\n");
         for (text, styles) in runs {
             source += &format!("        text \"{text}\" {styles}\n");
         }
-        painted(&(source + "      text \"Next\"\n"), (160, 96))
+        page(source)
     };
     let anywhere = "overflow-wrap=\"anywhere\"";
-    let word = page(anywhere, &[("wwwwwwwwwwww", "")]);
-    assert!(word != page("", &[("wwwwwwwwwwww", "")]));
-    assert!(page(anywhere, &[("wwwwwww", ""), ("wwwww", "")]) == word);
+    assert!(joined(anywhere, &[("wwwwwww", ""), ("wwwww", "")]) == label("wwwwwwwwwwww", anywhere));
     // The accent holds on to the space, so the line breaks before both.
-    let accent = page(anywhere, &[("wwwww \u{301}ww", "")]);
-    assert!(page(anywhere, &[("www", ""), ("ww \u{301}w", ""), ("w", "")]) == accent);
+    assert!(
+        joined(anywhere, &[("www", ""), ("ww \u{301}w", ""), ("w", "")])
+            == label("wwwww \u{301}ww", anywhere)
+    );
     // Layout took the font from the run that collapses away.
-    let small = page("", &[("ab", "font-size=16")]);
-    assert!(page("", &[(" ", "font-size=16"), ("ab", "font-size=32")]) == small);
+    assert!(
+        joined("", &[(" ", "font-size=16"), ("ab", "font-size=32")]) == label("ab", "font-size=16")
+    );
 }
 
 #[test]

@@ -120,6 +120,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
     When passive text runs share one layout box, paint the paragraph once.
     Carry ranges in displayed bytes after resolving white space across
     nested runs. A collapsed space keeps the first run that supplied it.
+    Take what layout measured with: the font of the first run, even if its
+    text collapses, and the wrapping and direction of the paragraph
+    (`seeded_joined_runs_break_and_scale_like_one_label`).
     Resolve each run's ink and background independently under its inherited
     opacity. Compare the bitmap and replayed commands pixel for pixel
     (`seeded_inline_runs_keep_ink_opacity_and_interior_space`).
