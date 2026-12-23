@@ -62,7 +62,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
 
 // Validate before JSON encoding can turn a non-finite offset into null.
 // A bad record unsets just this column and leaves the editor's value intact.
-#[cfg(exact_field_decorations)]
+#[cfg(any(test, exact_field_decorations))]
 fn decoration_json(record: &exact_plan::Value) -> Option<String> {
     use core::fmt::Write;
     use exact_plan::{value::quote_json, Value};

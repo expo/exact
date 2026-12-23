@@ -22,6 +22,11 @@ import UIKit
     ("@cd", 0..<0, nil),
     ("@ef", 0..<0, nil),
     ("@ab", 0..<3, nil),
+    ("skip\n@ab", 5..<8, 5),
+    ("Lskip\n@ab", 5..<8, 1),
+    ("\n@ab", 0..<0, 0),
+    ("", 0..<0, 0),
+    ("@ab", 0..<3, 3),
   ]
 
   init(_ host: SessionView) {
@@ -53,6 +58,7 @@ import UIKit
         finish()
         return
       }
+      checkPaint(area, 0..<0)
       committed = true
       if area.text(in: marked) != "あい" { failures.append("lost marked candidate") }
       area.insertText("あい")
@@ -66,6 +72,9 @@ import UIKit
     }
     switch stage {
     case 0:
+      let ink = firstInk(area)
+      host.controlFace(UInt32(area.tag))
+      if ink == nil || firstInk(area) !== ink { failures.append("repainted unchanged spans") }
       area.becomeFirstResponder()
       area.selectedRange = NSRange(location: 7, length: 0)
       area.insertText("7")
@@ -80,6 +89,7 @@ import UIKit
       area.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
       DispatchQueue.main.async {
         if let mark = area.markedTextRange, area.text(in: mark) == "あ" {
+          self.checkPaint(area, 0..<0)
           area.unmarkText()
           if area.markedTextRange != nil { self.failures.append("commit left marked text") }
         } else {
@@ -103,6 +113,20 @@ import UIKit
       area.deleteBackward()
     case 8...12:
       host.press(host.views.values.compactMap { $0 as? UIButton }.first!)
+    case 13:
+      area.selectedRange = NSRange(location: 0, length: 0)
+      area.insertText("skip\n")
+    case 14:
+      area.selectedRange = NSRange(location: 0, length: 0)
+      area.insertText("L")
+    case 15:
+      area.selectedRange = NSRange(location: 0, length: 5)
+      area.deleteBackward()
+    case 16:
+      area.selectAll(nil)
+      area.deleteBackward()
+    case 17:
+      area.insertText("@ab")
     default:
       area.resignFirstResponder()
       let id = UInt32(area.tag)
@@ -121,6 +145,17 @@ import UIKit
 
   private func later() {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.next() }
+  }
+
+  private func firstInk(_ area: UITextView) -> UIColor? {
+    guard let manager = area.textLayoutManager else { return nil }
+    var colour: UIColor?
+    manager.enumerateRenderingAttributes(from: manager.documentRange.location, reverse: false) {
+      _, attributes, _ in
+      colour = attributes[.foregroundColor] as? UIColor
+      return colour == nil
+    }
+    return colour
   }
 
   private func checkPaint(_ area: UITextView, _ paint: Range<Int>) {
@@ -161,12 +196,15 @@ import UIKit
       || underline != lines.subtracting(IndexSet(integer: start + 1)) || strike != lines
     {
       failures.append(
-        "stage \(stage) \(area.text!) ink \(Array(ink)), background \(Array(background)), underline \(Array(underline)), strike \(Array(strike))"
+        "stage \(stage) marked=\(area.markedTextRange != nil) \(area.text!) ink \(Array(ink)), background \(Array(background)), underline \(Array(underline)), strike \(Array(strike))"
       )
     }
     if (traits.userInterfaceStyle == .dark) != (stage >= 5) { failures.append("wrong appearance") }
-    let stored = area.textStorage.attributes(at: start, effectiveRange: nil)
-    if [stored, area.typingAttributes].contains(where: {
+    var permanent = [area.typingAttributes]
+    if start < area.textStorage.length {
+      permanent.append(area.textStorage.attributes(at: start, effectiveRange: nil))
+    }
+    if permanent.contains(where: {
       ($0[.foregroundColor] as? UIColor)?.resolvedColor(with: traits) == expected
         || ($0[.backgroundColor] as? UIColor)?.resolvedColor(with: traits) == yellow
         || ($0[.underlineStyle] as? Int ?? 0) != 0 || ($0[.strikethroughStyle] as? Int ?? 0) != 0

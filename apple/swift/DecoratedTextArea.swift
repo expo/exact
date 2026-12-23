@@ -1,50 +1,86 @@
 import UIKit
 
+@MainActor func textAreaEdited(_ area: SceneTextArea) {
+  (area as? DecoratedTextArea)?.edited()
+}
+
 /// TextKit discards rendering attributes as it lays out edited fragments.
 /// Restore paint there without editing the backing string or typing attributes.
 class DecoratedTextArea: DecoratedTextAreaBase {
   private var spans: [ExactSceneFieldSpan] = []
   private var installed = false
+  private var composition: CFRunLoopObserver?
+  private var appliedWire = ""
+  private var textChanged = false
 
-  override var text: String! {
-    didSet { applyDecorations() }
+  fileprivate func edited() {
+    textChanged = true
+    if !spans.isEmpty && markedTextRange != nil { applyDecorations() }
   }
 
-  override func unmarkText() {
-    super.unmarkText()
-    applyDecorations()
+  override var text: String! {
+    didSet {
+      textChanged = true
+      applyDecorations()
+    }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if !spans.isEmpty && markedTextRange != nil { applyDecorations() }
   }
 
   override func textInputResetRecycled() {
+    composition.map(CFRunLoopObserverInvalidate)
+    composition = nil
     if let layout = textLayoutManager { clearDecorations(layout) }
     super.textInputResetRecycled()
   }
 
   private func clearDecorations(_ layout: NSTextLayoutManager) {
-    let previous = spans
+    guard !spans.isEmpty else { return }
+    appliedWire = ""
     spans = []
-    for span in previous {
-      if let range = range(span, layout) {
-        layout.invalidateRenderingAttributes(for: range)
-      }
-    }
+    // TextKit moves rendering attributes with edits, even in untouched paragraphs.
+    layout.invalidateRenderingAttributes(for: layout.documentRange)
   }
 
   func applyDecorations() {
-    guard markedTextRange == nil, let layout = textLayoutManager,
-      let host = textInputHost, let scene = host.snapshot, let id = UInt32(exactly: tag),
+    guard composition == nil, let layout = textLayoutManager else { return }
+    if markedTextRange != nil {
+      clearDecorations(layout)
+      // A same-text commit can skip both the edit and selection callbacks.
+      composition = CFRunLoopObserverCreateWithHandler(
+        nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
+      ) { [weak self] observer, _ in
+        guard self?.markedTextRange == nil else { return }
+        CFRunLoopObserverInvalidate(observer)
+        self?.composition = nil
+        self?.applyDecorations()
+      }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), composition, .commonModes)
+      return
+    }
+    guard let host = textInputHost, let scene = host.snapshot, let id = UInt32(exactly: tag),
       host.views[id] === self
     else { return }
     let wire = stringBytes {
       exact_snapshot_side_text(scene.raw, SceneTable.fielddecorations.rawValue, UInt64(id), $0)
     }
-    guard !wire.isEmpty || !spans.isEmpty else { return }
+    defer { textChanged = false }
+    if wire == appliedWire {
+      guard textChanged, !spans.isEmpty else { return }
+      layout.invalidateRenderingAttributes(for: layout.documentRange)
+      paint(layout, in: nil)
+      return
+    }
     let width = MemoryLayout<ExactSceneFieldSpan>.stride
     guard let data = Data(base64Encoded: wire), data.count.isMultiple(of: width) else {
       host.refuse("Invalid field decoration spans")
       return
     }
     clearDecorations(layout)
+    appliedWire = wire
     spans = data.withUnsafeBytes { bytes in
       stride(from: 0, to: bytes.count, by: width).map {
         bytes.loadUnaligned(fromByteOffset: $0, as: ExactSceneFieldSpan.self)

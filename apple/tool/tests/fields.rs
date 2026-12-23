@@ -388,6 +388,6 @@ fn decorations_follow_live_edits_and_assignments() -> Result<()> {
     let result = result?;
     eprintln!("{result}");
     assert_eq!(result["failures"], serde_json::json!([]));
-    assert_eq!(result["steps"], 14);
+    assert_eq!(result["steps"], 19);
     Ok(())
 }

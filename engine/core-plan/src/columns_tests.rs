@@ -123,3 +123,15 @@ fn binding_ordinals_select_the_named_rules_without_allocating() {
         assert_eq!(rule_of(&b, None), None);
     }
 }
+
+#[test]
+fn decoration_json_rejects_a_non_finite_offset_before_encoding() {
+    use exact_plan::Value;
+    let encode = |start, end| {
+        let span = Value::record(vec!["tag".into(), Value::Number(start), Value::Number(end)]);
+        decoration_json(&Value::record(vec!["🌊".into(), Value::list(vec![span])]))
+    };
+    assert_eq!(encode(-1., 2.5).as_deref(), Some(r#"["🌊",[["tag",0,2]]]"#));
+    assert_eq!(encode(f64::NAN, 2.), None);
+    assert_eq!(encode(0., f64::INFINITY), None);
+}

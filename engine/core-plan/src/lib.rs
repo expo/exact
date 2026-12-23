@@ -535,6 +535,13 @@ impl Links {
         let authored = host == AdmissionHost::UIKit
             && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit);
         move |key| {
+            // A build tool can inspect a UIKit target. A running session needs the reader.
+            if authored
+                && !cfg!(all(exact_native, exact_field_decorations))
+                && key == "prop.decorations"
+            {
+                return None;
+            }
             // UIKIT_TEST drives resize and pointer handlers directly. A native presenter
             // still has to implement each capability.
             if authored && matches!(key, "handlers.event.resize" | "value.style.user_select") {
