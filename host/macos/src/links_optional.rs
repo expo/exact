@@ -113,6 +113,8 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
         exact_scene_images::SYMBOL_INK_SWIFT,
         include_str!("../../../apple/image-pipeline/SymbolPaint.swift")
     ]);
+    swift_sources!(swift; selected.template_icons => [include_str!("../swift/TemplateIcons.swift")]
+        else "@inline(__always) func macTemplateIcon(_: String, _: CGFloat, tint: NSColor? = nil) -> NSImage? { nil }\n");
     swift_sources!(swift; selected.focus_ring_override => [r#"@MainActor func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {
   let suppress = flags & SceneFlag.suppressFocusRing != 0
   guard suppress || view.focusRingType == .none else { return }
@@ -261,8 +263,8 @@ func macTabRanksChanged(_ revision: Revision) -> Bool {
   guard let snapshot = control.enclosingSessionView()?.snapshot else { return false }
   var node = control.nodeId
   while let parent = UInt32(exactly: snapshot.parent(node)) {
-    if let row: ExactSceneKeyboardHints = snapshot.row(parent, .keyboardhints), row.flags >> 2 != 0 {
-      return row.flags >> 2 == 2
+    if let row: ExactSceneKeyboardHints = snapshot.row(parent, .keyboardhints), row.flags >> 2 & 3 != 0 {
+      return row.flags >> 2 & 3 == 2
     }
     node = parent
   }

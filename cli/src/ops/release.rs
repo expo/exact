@@ -9,6 +9,7 @@ mod installed;
 mod sets;
 #[path = "store.rs"]
 mod store;
+mod windows;
 pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
@@ -628,11 +629,10 @@ fn build_target(request: &Request) -> Outcome {
     {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
-    if contract::Manifest::declares_data_actor(&request.cwd) {
-        // A release of this app is refused on every host, so the source check reports it.
-        let development =
-            !request.flag("release") && request.string("profile").unwrap_or("direct") == "direct";
-        if cfg!(windows) && host_str == "ios" && development && !request.flag("plan") {
+    let ios_development = host_str == "ios" && !request.flag("release");
+    if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
+        let direct = request.string("profile").unwrap_or("direct") == "direct";
+        if cfg!(windows) && ios_development && direct && !request.flag("plan") {
             return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
         }
         let mut target = request.clone();
@@ -712,25 +712,7 @@ fn build_target(request: &Request) -> Outcome {
         if request.flag("unsigned") || request.flag("allow-unpinned-host-pack") {
             return usage("Omit --unsigned and --allow-unpinned-host-pack for Windows.");
         }
-        let missing = "This toolchain has no Windows packager. For a plain preview on Windows, \
-            run `contract build app.contract --target windows -o app.plan` and then \
-            `exact-windows app.plan`. For apps with native integrations or TypeScript, \
-            see host/windows/README.md.";
-        if !request.flag("plan") {
-            let finding = Diagnostic::new(ids::BUILD_PRODUCER_UNAVAILABLE, missing);
-            return package_refusal(host_str, profile, release, finding);
-        }
-        let mut blockers = vec![missing.to_owned()];
-        let mode = plan_host(platform, None, None).map_err(|e| blockers.push(e.reason));
-        return Outcome::new(
-            json!({
-                "target":host_str, "profile":profile.as_str(), "release":release,
-                "permits_native_code_ota":profile.permits_native_code_ota(),
-                "build_mode":mode.ok(), "privacy_manifest":null, "symbol_archive":null,
-                "state":"blocked", "blockers":blockers, "distributable":false,
-            }),
-            format!("build windows --plan blocked. {}", blockers.join(" ")),
-        );
+        return windows::build(request, profile);
     }
     build_mobile(request, platform, profile, release)
 }
