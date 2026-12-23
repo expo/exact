@@ -1473,6 +1473,7 @@ grow = [
   [9, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
   [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
   [147, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
+  [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
 ]
 
 [[piece]]
@@ -2311,6 +2312,7 @@ grow = [
   [4, "The engine decides from the node a style is mounted at whether the host needs a size that moves no layout box, so that launching an app does not search its whole plan for each computed width and height."],
   [17, "Hold a reload's visits and the send counter of development engines in one named allocation, so that an engine without them stays within the terminal host's size (LLP 1172.006)."],
   [124, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
+  [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
 ]
 
 [[piece]]
