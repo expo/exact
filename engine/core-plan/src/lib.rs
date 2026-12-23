@@ -46,9 +46,9 @@ pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
     bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
     guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls, open_line_height,
-    open_style_supported, parse_scalar_open, parse_scalar_open_with, solvers, themed_line_height,
-    BoundStyle, Declaration, GridLink, LineHeights, StyleLink, StyleUnit, StyleWrite,
-    SCALAR_STYLES,
+    open_style_supported, parse_scalar_open, parse_scalar_open_with,
+    parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
+    LineHeights, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -212,8 +212,9 @@ pub use links::{
 pub(crate) use links::{forest, held};
 pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
-    fixed_literal as theme_fixed_literal, fixed_scalar as theme_fixed_scalar, generic_font_stack,
-    FULL_THEME,
+    fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
+    fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
+    paint_value as theme_paint_value, takes_number as theme_takes_number, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -568,7 +569,7 @@ impl Links {
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
-                .or_else(|| metadata(appkit && (key == "timers.wait.2"
+                .or_else(|| metadata(appkit && (matches!(key, "handlers.event.paste" | "timers.wait.2")
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
