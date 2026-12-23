@@ -1,3 +1,4 @@
+use Feedback from "./feedback.contract"
 use Captures from "./captures.contract"
 use ExtendedLayout from "./extended-layout.contract"
 use DocumentScreen, DocumentLayers from "./dialog.contract"
@@ -55,6 +56,7 @@ routes nav:
     keyboard-resize "/safe-areas/keyboard-resize"
     keyboard-tracking "/safe-areas/keyboard-tracking"
     composer "/safe-areas/composer"
+    feedback "/safe-areas/feedback"
     captures "/safe-areas/captures"
     ancestors "/safe-areas/ancestors":
       ancestor-sheet "/safe-areas/ancestors/sheet" modal
@@ -275,6 +277,8 @@ component DuoLab:
     nav = push(nav, path("keyboard-tracking"))
   action openComposer:
     nav = push(nav, path("composer"))
+  action openFeedback:
+    nav = push(nav, path("feedback"))
   action openCaptures:
     nav = push(nav, path("captures"))
   action openAncestors:
@@ -665,6 +669,8 @@ component DuoLab:
                 KeyboardTracking(routeKey=`${entry.id}`)
               if entry.name == "composer":
                 Composer(routeKey=`${entry.id}`)
+              if entry.name == "feedback":
+                Feedback(routeKey=`${entry.id}`)
               if entry.name == "captures":
                 Captures(routeKey=`${entry.id}`)
               if entry.name == "ancestors":
@@ -740,6 +746,7 @@ component DuoLab:
                         button "Resizes Content" press=openResize buttonStyle="bordered" testId="open-keyboard-resize"
                         button "Keyboard Tracking" press=openTracking buttonStyle="bordered" testId="open-keyboard-tracking"
                         button "Composer" press=openComposer buttonStyle="bordered" testId="open-composer"
+                        button "Feedback" press=openFeedback buttonStyle="bordered" testId="open-feedback"
                         button "Captures" press=openCaptures buttonStyle="bordered" testId="open-captures"
                         button "Ancestors" press=openAncestors buttonStyle="bordered" testId="open-ancestors"
                         button "Nested sheets" press=openNestedSheets buttonStyle="bordered" testId="open-sheet-nested"

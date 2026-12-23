@@ -103,6 +103,14 @@ Bound feedback. A box that moves itself out of the band it reads must
 never expose the oscillating intermediate frames. A later independent
 change can start evaluation again.
 
+When development tools report `layout.unstable-insets`, identify the
+readers whose computed layout still changed on the last pass. Report
+only the local edges they read that changed. Give both measurements
+in points. Use the test identifier of the same mounted generation
+after rollback, or the slot and generation if the reader has no name
+or never committed. Clear the evidence when the next turn begins.
+Keep this diagnostic out of mobile release builds.
+
 ### D7 — Presentations and keyboards
 
 Document dialogs and banners keep their logical parent for actions
@@ -425,7 +433,7 @@ animation, focus or pixels.
 | C38 | Extending the controller under translucent bars preserves the first line’s window position. | D12. `duo_extended_edges_keep_the_first_line_at_the_guide` changes the edges and opaque-bar flag on the same controller and checks the frame, guide, scroll view and line. |
 | C41 | Controller numbers stop at the top of the containment chain. Named relationships can cross a presentation. | Duo Lab Ancestors and `check_ancestors` compare the mounted views and layout lengths with UIKit within half a point. Change the sheet container’s extra insets, restore them and dismiss. In Captures, change the presenting navigation controller’s inset while the sheet stays open. See LLP 1245.000 S3. |
 | C42, C43 | Embedded views and split columns follow native containment. | LLP 1263.000 D6 and LLP 1263.001. Collapse a column and check for stale ancestors. |
-| C44 | Feedback settles or refuses without an intermediate frame. | D6. Retry with an independent input. |
+| C44 | Feedback settles or refuses without an intermediate frame. | D6. Duo Lab Feedback exercises both stable positions. `inset_feedback_names_the_wrapping_reader_after_rollback` checks the unstable spacing, two refusals and a successful retry after an independent input. |
 | C45, C46 | Aspect fit and television overscan leave the document independent. | Measure the standalone guide and focused control on their respective hosts. |
 | C47 | Window chrome and screen exclusions can change independently. | `window_content_and_display_do_not_follow_view_clearance`, `window_content_and_screen_insets` and the D14 AppKit check. |
 | C48 | Mobile browser viewport, local overrides and segments follow the browser. | D17. Compare computed edges on the cover and inner screens with a dialog open. |

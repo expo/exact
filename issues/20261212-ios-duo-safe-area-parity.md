@@ -31,10 +31,29 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-23, Duo Lab declares 36 of the 40 screen URLs. Four still
-need routes in the shipping app. They are `bars`, `feedback`,
-`native-views` and `reach`. A route counts
-here even when some of its cases still need comparison.
+On 2026-12-23, Duo Lab declares 37 of the 40 screen URLs. Three still
+need routes in the shipping app. They are `bars`, `native-views` and
+`reach`. A route counts here even when some cases still need comparison.
+
+## Feedback (C44)
+
+In Combos, open Feedback. Press Wrap, then Reset. The orange strip
+reads the top band on the first line. When 64% of the line is taken,
+even its minimum width of 40% no longer fits. On the second line
+it reads zero. The panel pads itself by its own top inset. Its inner
+text stays in place.
+
+The Apple input test changes the occupied width from zero to 50%.
+The strip fits only when it reads zero. That moves it back under the
+bar, so the next pass makes it wrap again. The diagnostic identifies
+the test name and the top change from 0 to 62 points. The unrelated
+right overlap changes by 17 points. Neither that edge nor the panel
+belongs in the report. Two repeated attempts publish no revision.
+After clearing the top band, the same action succeeds.
+
+The app shows the stable positions. The test exercises the refusal.
+The diagnostic reports the final changing readers. A live list in the
+app and a complete dependency graph remain outside this comparison.
 
 ## Captures (C41)
 
@@ -143,8 +162,8 @@ separate controller-selected position in
 stops at a reading of 8 and a width of 9. Continue reaches 16 and 17.
 Check the stable revision and zero clock wakes in
 `duo_geometry_uses_the_mounted_page_and_settles`. This exercises the
-committed geometry feedback limit. The separate dependency diagnostic
-for an unstable local safe-area reader remains open under C44.
+committed geometry feedback limit. For local insets that fail to
+settle within a single turn, see Feedback (C44).
 
 ## Ancestors on 2026-12-22 (C41)
 
