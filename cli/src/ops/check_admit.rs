@@ -600,3 +600,13 @@ fn prop_id_by_key(name: &str) -> Option<u16> {
         .find(|id| id.name().eq_ignore_ascii_case(name))
         .map(|&id| id as u16)
 }
+
+#[test]
+fn select_repairs_distinguish_host_support_from_invalid_children() {
+    assert!(binding_repair("select.options")
+        .unwrap()
+        .contains("button for each choice"));
+    assert!(binding_repair("select.child")
+        .unwrap()
+        .contains("only option"));
+}

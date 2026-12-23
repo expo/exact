@@ -249,6 +249,11 @@ pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     styles: Option<&(AdmissionHost, crate::StyleUnit, StyleOf<Value>)>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str> {
+    // An update can introduce a select mount below the outer region's root.
+    #[cfg(all(exact_core_product, not(exact_live_options)))]
+    if select_mounts(p).next().is_some() {
+        return Err("select.options");
+    }
     let uikit = matches!(styles, Some((AdmissionHost::UIKit, ..)));
     let styles = styles.map(|(_, unit, read)| (unit, *read));
     let checked = cell::RefCell::new(BindingCache::new(p.bindings.cacheable_len()));

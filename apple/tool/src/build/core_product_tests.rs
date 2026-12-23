@@ -340,6 +340,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_arrangement",
         "exact_date_input",
         "exact_wall_clock",
+        "exact_live_options",
     ] {
         assert_eq!(flags.matches(&format!("'{cfg}'")).count(), 1, "{flags}");
         assert!(flags.contains(&format!("'--cfg','{cfg}'")), "{flags}");
@@ -355,6 +356,10 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
     assert!(!mac.iter().any(|arg| arg.contains("exact_advisory")));
     assert!(mac.iter().any(|arg| arg.contains("exact_wall_clock")));
     assert!(mac.iter().any(|arg| arg.contains("exact_select_control")));
+    assert!(
+        !mac.iter().any(|arg| arg.contains("exact_live_options")),
+        "{mac:?}"
+    );
     assert!(
         mac.iter().any(|arg| arg.contains("exact_bound_path")),
         "{mac:?}"
@@ -1093,16 +1098,6 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
     let app =
         |view: &str| contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
     let select = app("select aria-label=\"Mood\":\n      option \"Calm\" value=\"c\"");
-    let live = app(
-        "select aria-label=\"Mood\":\n      for mood in [\"Calm\"] key=mood:\n        option mood",
-    );
-    for (plan, expected) in [(&select, false), (&live, true)] {
-        let args = native_archive_args(plan, true);
-        assert_eq!(
-            args.iter().any(|a| a.contains("exact_live_options")),
-            expected
-        );
-    }
     let toggle = app(r#"input type="checkbox" switch aria-label="On""#);
     let list = app(
         "list listStyle=\"inset-grouped\":\n      section:\n        row:\n          text \"Map\"",

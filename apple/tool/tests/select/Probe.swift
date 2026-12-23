@@ -61,18 +61,6 @@ struct Probe {
     scene.style.alignment = SceneKernelTextAlign.right.rawValue + 1
     sync()
     precondition(button.currentTitle == "Portrait")
-    if !linksLiveOptions() {
-      scene.value = "other"
-      sync()
-      precondition(button.currentTitle == "other" && !button.changesSelectionAsPrimaryAction)
-      scene.value = ""
-      sync()
-      precondition(button.currentTitle == "Portrait")
-      scene.disabled = [2, 3]
-      sync()
-      precondition(button.currentTitle == "Landscape")
-      return
-    }
     precondition(button.configuration?.indicator == .popup, "use UIKit's pop-up indicator")
     precondition(button.configuration?.baseForegroundColor == nil)
     precondition(button.showsMenuAsPrimaryAction && button.changesSelectionAsPrimaryAction)
@@ -258,7 +246,11 @@ struct Probe {
     scene.disabled.remove(4)
     sync()
     button.sendAction(open[2])
-    precondition(host.choices.last == "square", "the option moved to the first position")
+    if linksLiveOptions() {
+      precondition(host.choices.last == "square", "the option moved to the first position")
+    } else {
+      precondition(host.choices.count == count, "a fixed menu ignores replaced actions")
+    }
     button.sendAction(button.menu!.children[1] as! UIAction)
     precondition(host.choices.last == "l")
     scene.options = [2, 3]

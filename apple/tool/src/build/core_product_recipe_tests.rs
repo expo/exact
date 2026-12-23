@@ -546,3 +546,35 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
     assert!(!omits(&|plan| plan.development = true));
     assert!(!omits(&|plan| plan.appkit_host = true));
 }
+
+#[test]
+fn live_options_link_only_for_changing_menus_or_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    for (body, live) in [
+        ("option \"Calm\"", false),
+        ("for m in [\"Calm\"] key=m:\n        option m", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    select aria-label=\"Mood\":\n      {body}\n"
+        ))
+        .unwrap();
+        let args = native_archive_args(&plan, true);
+        assert_eq!(args.iter().any(|a| a.contains("exact_live_options")), live);
+        for (resident, dynamic) in [(false, false), (true, false), (false, true)] {
+            let hooks = swift_link::select_opt_in_hosts(
+                &plan,
+                dir.path(),
+                false,
+                resident,
+                dynamic,
+                &mut Vec::new(),
+                &Selected::default(),
+            )
+            .unwrap();
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            let expected = live || resident || dynamic;
+            assert!(swift.contains(&format!("linksLiveOptions() -> Bool {{ {expected} }}")));
+        }
+    }
+}

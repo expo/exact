@@ -35,15 +35,15 @@ extension SessionView {
     guard let snapshot, let select = views[id] as? SceneSelect, let node = snapshot.node(id) else {
       return
     }
-    let current = snapshot.text(id)
     let options = snapshot.children(id).map(snapshot.selectOption)
     select.isEnabled = node.flags & SceneFlag.disabled == 0
-    var chosen = options.firstIndex { $0.value.utf8.elementsEqual(current.utf8) }
-    if linksLiveOptions() {
-      let bound: ExactSceneText? = snapshot.row(id, .text)
-      if bound == nil { chosen = options.firstIndex { !$0.disabled } }
-    } else if chosen == nil && current.isEmpty {
-      chosen = options.firstIndex { !$0.disabled } ?? options.indices.first
+    let chosen: Int?
+    let bound: ExactSceneText? = snapshot.row(id, .text)
+    if bound != nil {
+      let current = snapshot.text(id)
+      chosen = options.firstIndex { $0.value.utf8.elementsEqual(current.utf8) }
+    } else {
+      chosen = options.firstIndex { !$0.disabled }
     }
     let generation = node.generation
     let actions = options.enumerated().map { index, option in
@@ -88,7 +88,7 @@ extension SessionView {
       top: CGFloat(edges.top), leading: CGFloat(rtl ? edges.right : edges.left),
       bottom: CGFloat(edges.bottom), trailing: CGFloat(rtl ? edges.left : edges.right))
     face.titleLineBreakMode = .byTruncatingTail
-    face.title = chosen.map { options[$0].label } ?? (linksLiveOptions() ? "" : current)
+    face.title = chosen.map { options[$0].label } ?? ""
     let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
     face.baseForegroundColor = ink.map { packedControlColour($0.light, $0.dark) }
     if let size = snapshot.font(id) {

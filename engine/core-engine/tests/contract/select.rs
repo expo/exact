@@ -5,6 +5,7 @@ use exact_scene::Label;
 fn open(source: &str) -> (CoreEngine, Snapshot, u32) {
     let plan = contract::compile(source).unwrap();
     let mut engine = CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
+    engine.set_native_button_sizing(true);
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     present(&mut engine, &mut scene);
@@ -86,11 +87,11 @@ fn resource_options_arrive_after_the_bound_value() {
 source load() -> Plan[]?:
   url "https://example.org/plans"
 component App:
-  state plan = "team"
+  state plan = "long-unmatched-plan-id"
   resource plans = load() as shape Plan[]?
   view:
     column:
-      select bind=plan aria-label="Plan":
+      select bind=plan align-self="flex-start" aria-label="Plan":
         match plans:
           some(rows):
             for p in rows key=p.id:
@@ -100,19 +101,29 @@ component App:
 "#,
     );
     assert_eq!(options(&scene, select), [("Loading", "")]);
+    #[cfg(all(exact_select_control, not(exact_host_appkit)))]
+    assert_eq!(scene.item(select).unwrap().node.width, 7. * 8. + MENU_PAD);
     let work = engine.take_work();
     let reply = exact_engine_api::Reply::Response {
         status: 200,
         headers: vec![],
-        body: br#"[{"id":"team","name":"Team"}]"#.to_vec(),
+        body: br#"[{"id":"long-unmatched-plan-id","name":"Team"}]"#.to_vec(),
     };
     assert_eq!(
         engine.deliver(&work[0].capability, reply),
         Verdict::Accepted
     );
     present(&mut engine, &mut scene);
-    assert_eq!(options(&scene, select), [("Team", "team")]);
-    assert_eq!(scene.row::<Text>(select).unwrap().1, "team");
+    assert_eq!(
+        options(&scene, select),
+        [("Team", "long-unmatched-plan-id")]
+    );
+    assert_eq!(
+        scene.row::<Text>(select).unwrap().1,
+        "long-unmatched-plan-id"
+    );
+    #[cfg(all(exact_select_control, not(exact_host_appkit)))]
+    assert_eq!(scene.item(select).unwrap().node.width, 4. * 8. + MENU_PAD);
 }
 
 #[test]
