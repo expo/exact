@@ -187,7 +187,6 @@ struct ExactSceneSlop {
 struct ExactSceneEffect {
   var opacity: Float = 1
   var interactive: UInt32 = 1
-  var disabled_styled: UInt32 = 0
 }
 
 struct ExactSceneSite {

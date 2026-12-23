@@ -919,15 +919,33 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
     assert!(!plain.contains("SceneTable.dialog"));
     assert!(!plain.contains("view is MacMaterialView"));
     assert!(!plain.contains("NSGlassEffectContainerView"));
-    for (attr, accent) in [
-        ("", false),
-        (r#" buttonStyle="filled""#, true),
-        (r#" buttonStyle="bordered-prominent""#, true),
+    let ordinal = |name: &str| {
+        exact_schema::BUTTON_STYLES
+            .iter()
+            .position(|s| *s == name)
+            .unwrap()
+            + 1
+    };
+    let button = emit("component App:\n  view:\n    button \"Go\"\n");
+    assert!(!button.contains("face.applyAccent("));
+    assert!(!button.contains("return .accent"));
+    assert!(!button.contains("NSGlassEffectView"));
+    for (name, bezel) in [
+        ("filled", "accent"),
+        ("bordered-prominent", "accent"),
+        ("plain", "borderless"),
+        ("borderless", "borderless"),
     ] {
         let links = emit(&format!(
-            "component App:\n  view:\n    button \"Go\"{attr}\n"
+            "component App:\n  view:\n    button \"Go\" buttonStyle=\"{name}\"\n"
         ));
-        assert_eq!(links.contains("face.applyAccent("), accent, "{attr}");
+        assert!(links.contains("face.applyAccent("));
+        let mapping = links.split_once("func macButtonBezel(").expect(name).1;
+        let mapping = mapping.split_once("default: return .push").expect(name).0;
+        assert!(
+            mapping.contains(&format!("case {}: return .{bezel}", ordinal(name))),
+            "{name}"
+        );
         assert!(!links.contains("NSGlassEffectView"));
     }
     let dialog = r#"component App:
@@ -974,11 +992,7 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
         let clip = links.split_once("struct MacMaterialCapture").expect(name).1;
         assert!(clip.contains("view is MacMaterialView"), "{name}");
         let buttons = links.split_once("switch row.style").expect(name).1;
-        let ordinal = exact_schema::BUTTON_STYLES
-            .iter()
-            .position(|s| *s == name)
-            .unwrap()
-            + 1;
+        let ordinal = ordinal(name);
         assert!(
             buttons.contains(&format!(
                 "case {ordinal}: return .glass(clear: {clear}, prominent: {prominent})"

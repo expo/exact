@@ -404,6 +404,9 @@ extension ExactMacAppDelegate {
     func checkProminence() {
       let review = control("review")
       let later = control("later")
+      let save = control("save")
+      let send = control("send")
+      let edit = control("edit")
       let primary = face(review)
       let secondary = face(later)
       let reference = NSButton(title: "", target: nil, action: nil)
@@ -482,11 +485,23 @@ extension ExactMacAppDelegate {
         key(later, "\r", 36)
         precondition(review.isDisabled && !review.accessibilityPerformPress())
         compare(primary, "Review now", accent: true, disabled: true)
+        compare(face(save), "Save", accent: true, disabled: true)
         compare(secondary, "Later", accent: true)
+        later.updateLayer()
+        precondition(later.isAccessibilitySelected() && later.layer?.borderWidth == 2)
+        precondition(send.isDisabled && abs(send.alphaValue - 0.6) < 0.001)
+        precondition(face(send).cell.isBordered && face(send).cell.isEnabled)
+        let borderless = NSButton()
+        borderless.cell = face(edit).cell.copy() as! NSButtonCell
+        precondition(!borderless.isBordered && borderless.bezelColor == nil)
         key(later, "\r", 36)
         precondition(!review.isDisabled && primary === face(review) && secondary === face(later))
         compare(primary, "Review now", accent: true)
         compare(secondary, "Later", accent: false)
+        later.updateLayer()
+        precondition(!later.isAccessibilitySelected() && later.layer?.borderWidth == 0)
+        compare(face(save), "Save", accent: true)
+        compare(face(edit), "Edit", accent: true)
       }
       precondition(host.snapshot?.text(count) == "1")
     }

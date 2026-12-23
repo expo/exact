@@ -1195,12 +1195,21 @@ extension SessionView {
       box.headerFace = MacHeaderFace()
       configureBoxCommon(box, paint: paint)
       box.listensContextMenu = appContextTarget(snapshot, node)
-      var dim = disabled && opacity == 1 && (pressable || node.kind == SceneKind.button.rawValue)
       if !(hadReusable && box.canReusePaint && macPaintMatches(previous, paint)) {
         box.needsDisplay = true
       }
 
       if macosHasMaterial { applyAppMaterialOnBox(box, id, snapshot, self, closed: closedDialog) }
+      let button = node.kind == SceneKind.button.rawValue
+      let faceSpec = button ? macButtonFaceSpec(snapshot, id) : nil
+      let hasBackdrop =
+        button && macosHasMaterial && box.subviews.first.map(isAppBackdropSubview) == true
+      let bezel = faceSpec?.bezel
+      let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
+      let dim = disabled && opacity == 1
+      if dim && (pressable || button) && !(drawBezel && bezel == .accent) {
+        view.alphaValue = 0.45
+      }
 
       var (role, subrole) = mapAppKitRole(
         node.kind == SceneKind.box.rawValue && !snapshot.hasTable(.authored)
@@ -1215,7 +1224,7 @@ extension SessionView {
         role = value == nil ? .busyIndicator : .progressIndicator
         subrole = nil
       }
-      let caption = node.kind == SceneKind.button.rawValue ? buttonCaption(id, in: snapshot) : nil
+      let caption = button ? buttonCaption(id, in: snapshot) : nil
       let label =
         caption.flatMap { (snapshot.row(id, .label) as ExactSceneLabel?) == nil ? $0.title : nil }
         ?? snapshot.name(id)
@@ -1234,26 +1243,20 @@ extension SessionView {
         }
         if let caption {
           let owner = caption.owner
-          let faceSpec = macButtonFaceSpec(snapshot, id)
           let defaultSize = Float(
             NSFont.systemFontSize(for: macControlSize(faceSpec?.controlSize ?? 0)))
           let size = CGFloat(snapshot.font(owner) ?? defaultSize)
           let ts: ExactSceneTextStyle? = snapshot.row(owner, .textstyle)
           let font = fonts.resolve(size: size, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
-          let hasBackdrop =
-            macosHasMaterial && control.subviews.first.map(isAppBackdropSubview) == true
-          let borderless = faceSpec?.bezel == .borderless
           let face = control.applyNativeButton(
             title: caption.title, font: font, ink: snapshot.row(owner, .textcolour),
-            drawBezel: paint == nil && !hasBackdrop && !borderless, bezels: buttonBezels,
-            spec: faceSpec, isRtl: (node.flags & SceneFlag.layoutRtl) != 0)
-          if macApplyButtonAccent(face, disabled && effect?.disabled_styled != 1) { dim = false }
+            drawBezel: drawBezel, bezels: buttonBezels, spec: faceSpec,
+            isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {
           control.clearNativeButton()
         }
       }
-      if dim { view.alphaValue = 0.45 }
     }
     return z
   }
