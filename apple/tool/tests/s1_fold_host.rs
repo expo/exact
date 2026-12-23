@@ -1231,7 +1231,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             .unwrap()];
     let hooks = include_str!("../src/build/window_hooks.rs");
     let clip = &hooks[hooks.find("@MainActor func stripBacking").unwrap()..];
-    let clip = clip.split_once("\"#]").unwrap().0;
+    let clip = clip.split_once("\n\"#").unwrap().0;
     let completion = &reports[..reports.find("struct ScrollReport").unwrap()];
     let axis =
         format!("typealias ReportingScrollBase = UIScrollView\n\n{completion}\n{clip}\n{axis}");
