@@ -1,7 +1,7 @@
 use super::resources::Resources;
 use crate::Result;
 use exact_module_schema::{local, ModuleSchema};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -13,8 +13,50 @@ pub(super) struct Pin {
     pub(super) via: String,
 }
 
+#[derive(Deserialize, Serialize)]
+struct Artifact {
+    path: String,
+    module: Option<String>,
+    version: Option<String>,
+    digest: String,
+    via: String,
+    jars: BTreeMap<String, String>,
+}
+
+// Keep every import path, even when several providers share one physical JAR.
+#[derive(Default, Deserialize, Serialize)]
+struct Runtime {
+    artifacts: Vec<Artifact>,
+    classes: BTreeMap<String, Vec<String>>,
+}
+
+impl Runtime {
+    fn publish(&self, dir: &Path) -> Result<()> {
+        if self.artifacts.is_empty() {
+            return Ok(());
+        }
+        let mut seen = BTreeSet::new();
+        let mut owners = BTreeMap::new();
+        for artifact in &self.artifacts {
+            for (member, digest) in &artifact.jars {
+                if !seen.insert(digest) {
+                    continue;
+                }
+                for class in &self.classes[digest] {
+                    if let Some((first, path)) = owners.insert(class, (&artifact.via, member)) {
+                        bail!("duplicate Android class {class} in {first} ({path}) and {} ({member}). Use one shared JAR or mark the host runtime compileOnly.", artifact.via);
+                    }
+                }
+            }
+        }
+        let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("ExactLibraries.json"), bytes).map_err(|e| e.to_string())
+    }
+}
+
 #[derive(Default, Deserialize)]
 struct Contribution {
+    runtime: Runtime,
     manifests: Vec<Manifest>,
     refusals: Vec<String>,
     pins: Vec<Pin>,
@@ -22,6 +64,7 @@ struct Contribution {
 
 #[derive(Default)]
 pub(super) struct Libraries {
+    runtime: Runtime,
     pins: BTreeMap<String, Pin>,
     pub(super) resources: Resources,
     pub(super) refusals: Vec<String>,
@@ -57,6 +100,11 @@ impl Libraries {
             .ok_or_else(|| self.refusals.join("\n"))
     }
 
+    pub(super) fn publish(&self, dir: &Path) -> Result<()> {
+        self.check()?;
+        self.runtime.publish(dir)
+    }
+
     /// With no output directory, read only manifests already supplied by the app.
     pub(super) fn inspect(
         &mut self,
@@ -76,8 +124,12 @@ impl Libraries {
             .filter(|p| p.parent() == Some(&android) && p.extension().is_some_and(artifact))
             .collect();
         let has_sdk = inputs.iter().any(|p| p.starts_with(&sdk));
+        let has_binary = has_sdk
+            || artifacts
+                .iter()
+                .any(|p| !p.ends_with("AndroidManifest.xml"));
         let mut result = Contribution::default();
-        if let Some(dir) = out.filter(|_| has_sdk || !artifacts.is_empty()) {
+        if let Some(dir) = out.filter(|_| has_binary) {
             let scratch = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
             if has_sdk {
                 super::gradle::resolve(&sdk, &inputs, scratch.path())
@@ -87,6 +139,8 @@ impl Libraries {
             stage
                 .args(["-I", "-c", STAGE])
                 .arg(scratch.path())
+                .arg(KOTLIN)
+                .arg(self.pins.get(KOTLIN).map_or("", |p| &p.digest))
                 .args(artifacts);
             let bytes = super::output(&mut stage, id)?;
             result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -111,6 +165,27 @@ impl Libraries {
         }
         self.refusals
             .extend(result.refusals.into_iter().map(|r| format!("{id} -> {r}")));
+        self.runtime.classes.extend(result.runtime.classes);
+        for mut artifact in result.runtime.artifacts {
+            let owner = if artifact.via == "KOTLIN_STDLIB" {
+                "host"
+            } else {
+                id
+            };
+            if let Some(key) = &artifact.module {
+                let pin = Pin {
+                    key: key.clone(),
+                    version: artifact.version.clone(),
+                    digest: artifact.digest.clone(),
+                    via: artifact.via.clone(),
+                };
+                if let Err(e) = self.merge(owner, pin) {
+                    self.refusals.push(format!("{e}. Align the locked versions and checksums or use compileOnly for the host runtime."));
+                }
+            }
+            artifact.via = format!("{owner} -> {}", artifact.via);
+            self.runtime.artifacts.push(artifact);
+        }
         for pin in result.pins {
             if let Err(e) = self.merge(id, pin) {
                 self.refusals.push(e);
@@ -226,6 +301,8 @@ fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec
     }
 }
 
+const KOTLIN: &str = "org.jetbrains.kotlin:kotlin-stdlib";
+
 const STAGE: &str = r#"
 from pathlib import Path
 import hashlib, io, json, os, re, sys, zipfile
@@ -236,6 +313,9 @@ out = scratch.parent
 manifests = []
 refusals = []
 pins = []
+artifacts = []
+classes = {}
+kotlin, host = sys.argv[2:4]
 
 def refuse(source, problem, remedy):
     line = f'{source}: {problem}. {remedy}.'
@@ -267,10 +347,14 @@ def resources(z, source, data, xml):
         with target.open('xb') as f:
             f.write(z.read(e))
 
-def stage(source, data, product=False, nested=False):
-    if source == 'AndroidManifest.xml':
-        return manifests.append((source, list(data)))
-    if not nested and Path(source).suffix not in ('.jar', '.aar'):
+def library(source, data, via, module=None, version=None, product=False):
+    jars = {}
+    artifacts.append(dict(path=source, module=module, version=version, via=via,
+                          digest=hashlib.sha256(data).hexdigest(), jars=jars))
+    stage(source, data, jars, product)
+
+def stage(source, data, jars, product=False, member=None):
+    if not member and Path(source).suffix not in ('.jar', '.aar'):
         return refuse(source, 'unsupported Android runtime artifact', 'Supply a JAR or AAR')
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -279,11 +363,19 @@ def stage(source, data, product=False, nested=False):
     with archive as z:
         names = z.namelist()
         if source.endswith('.jar'):
-            if not any(n.endswith('.class') for n in names):
+            definitions = sorted(n[:-6].replace('/', '.') for n in names
+                                 if n.endswith('.class') and n != 'module-info.class'
+                                 and not n.startswith('META-INF/'))
+            if not definitions:
                 if product and all(n.startswith('META-INF/') for n in names):
                     return
                 return refuse(source, 'expected a compiled Android library', 'Supply a JAR with compiled classes')
-            target = out / (hashlib.sha256(data).hexdigest()+'.jar')
+            digest = hashlib.sha256(data).hexdigest()
+            jars[member or source] = digest
+            classes[digest] = definitions
+            if digest == host:
+                return
+            target = out / (digest+'.jar')
             if not target.exists():
                 target.write_bytes(data)
             return
@@ -301,7 +393,7 @@ def stage(source, data, product=False, nested=False):
                 continue
             member = source + '!/' + n
             if n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
-                stage(member, z.read(entry), nested=True)
+                stage(member, z.read(entry), jars, member=n)
             else:
                 kind = 'consumer shrinker rules' if n == 'proguard.txt' else {
                     'jni': 'native shared objects', 'prefab': 'Prefab files', 'assets': 'embedded assets'
@@ -331,21 +423,30 @@ def locked(graph):
         key = (dep['module'], dep['version'])
         if key not in metadata or hashes.get((key, path.name)) != digest:
             raise ValueError('expected locked SHA-256 for metadata and binary of ' + dep['via'])
-        pins.append(dict(key=dep['module'], version=dep['version'], digest=digest, via=dep['via']))
-        if dep['module'] == 'org.jetbrains.kotlin:kotlin-stdlib':
-            runtime = os.environ.get('KOTLIN_STDLIB')
-            if not runtime or Path(runtime).read_bytes() != data:
-                raise ValueError(dep['via'] + ' conflicts with the app Kotlin runtime. Use compileOnly.')
-        else:
-            stage(path.name, data)
+        if dep['module'] == kotlin and not host:
+            raise ValueError(dep['via'] + ' requires KOTLIN_STDLIB. Supply the host runtime.')
+        library(path.name, data, dep['via'], *key)
     product = Path(graph['product'])
-    stage(product.name, product.read_bytes(), True)
+    library(product.name, product.read_bytes(), 'android/SDK/' + product.name, product=True)
 
-for path in map(Path, sys.argv[2:]):
-    stage(path.name, path.read_bytes())
+runtime = os.environ.get('KOTLIN_STDLIB')
+if runtime and not host:
+    data = Path(runtime).read_bytes()
+    host = hashlib.sha256(data).hexdigest()
+    with zipfile.ZipFile(io.BytesIO(data)) as jar:
+        manifest = jar.read('META-INF/MANIFEST.MF').decode()
+        version = re.search(r'^Implementation-Version: (\S+)', manifest, re.M)
+    library('kotlin-stdlib.jar', data, 'KOTLIN_STDLIB', kotlin,
+            version.group(1).split('-release-')[0] if version else 'unknown')
+for path in map(Path, sys.argv[4:]):
+    if path.name == 'AndroidManifest.xml':
+        manifests.append((path.name, list(path.read_bytes())))
+    else:
+        library(path.name, path.read_bytes(), 'android/' + path.name)
 if (scratch/'graph.json').is_file():
     locked(json.loads((scratch/'graph.json').read_text()))
-print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins)))
+print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins,
+                      runtime=dict(artifacts=artifacts, classes=classes))))
 "#;
 
 #[cfg(test)]

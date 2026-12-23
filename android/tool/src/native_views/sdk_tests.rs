@@ -178,6 +178,18 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
                 .count(),
             4
         );
+        let inventory = inventory(&out);
+        let records = inventory["artifacts"].as_array().unwrap();
+        for slug in ["one", "two"] {
+            let via = format!("local/{slug} -> example:Scan:1 -> example:Leaf:1");
+            let leaf = records.iter().find(|a| a["via"] == via).unwrap();
+            assert_eq!(leaf["module"], "example:Leaf");
+            assert_eq!(leaf["version"], "1");
+            assert_eq!(
+                inventory["classes"][leaf["digest"].as_str().unwrap()],
+                serde_json::json!(["vendor.Leaf"])
+            );
+        }
         assert_eq!(fs::read_to_string(dir.join("compiled")).unwrap(), expected);
         assert!(!root.join("modules/one/android/SDK/build").exists());
         assert!(!root.join("modules/one/android/SDK/.gradle").exists());
@@ -487,4 +499,104 @@ component App:
         expected
     )
     .is_err());
+}
+
+#[test]
+fn seeded_runtime_shares_identical_jars_and_refuses_a_second_class_owner() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let out = tmp.path().join("stage");
+    run(
+        &root,
+        "python3",
+        &[
+            "-I",
+            "-c",
+            r#"
+from pathlib import Path
+import zipfile
+one = Path("modules/one/android/core-3.5.3.jar")
+with zipfile.ZipFile(one, "w") as jar:
+    jar.writestr("vendor/Decoder.class", b"shared")
+with zipfile.ZipFile("modules/two/android/sdk.aar", "w") as aar:
+    aar.writestr("AndroidManifest.xml", "<manifest/>")
+    aar.writestr("libs/core.jar", one.read_bytes())
+with zipfile.ZipFile("modules/two/android/different.jar", "w") as jar:
+    jar.writestr("vendor/Decoder.class", b"other")
+"#,
+        ],
+    );
+    let err = stage_android_native_views(&plan, &root, &out).unwrap_err();
+    for expected in [
+        "vendor.Decoder",
+        "local/one",
+        "core-3.5.3.jar",
+        "local/two",
+        "different.jar",
+    ] {
+        assert!(err.contains(expected), "{err}");
+    }
+    assert!(!out.exists());
+    fs::remove_file(root.join("modules/two/android/different.jar")).unwrap();
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let inventory = inventory(&out);
+    let records = inventory["artifacts"].as_array().unwrap();
+    let local: Vec<_> = records.iter().filter(|a| a["module"].is_null()).collect();
+    assert_eq!(local.len(), 2);
+    let jar = &local[0]["digest"];
+    assert_eq!(local[1]["jars"]["libs/core.jar"], *jar);
+    assert_eq!(
+        inventory["classes"][jar.as_str().unwrap()],
+        serde_json::json!(["vendor.Decoder"])
+    );
+    assert!(out.join(format!("{}.jar", jar.as_str().unwrap())).is_file());
+}
+
+fn inventory(dir: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(dir.join("ExactLibraries.json")).unwrap()).unwrap()
+}
+
+#[test]
+#[ignore = "requires the builder's KOTLIN_STDLIB"]
+fn seeded_host_kotlin_is_shared_but_cannot_be_replaced_by_a_bundled_class() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let dir = root.join("modules/one/android");
+    let out = tmp.path().join("stage");
+    fs::copy(
+        std::env::var_os("KOTLIN_STDLIB").unwrap(),
+        dir.join("runtime.jar"),
+    )
+    .unwrap();
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let inventory = inventory(&out);
+    let host = &inventory["artifacts"][0];
+    assert_eq!(host["module"], "org.jetbrains.kotlin:kotlin-stdlib");
+    assert_eq!(host["digest"], inventory["artifacts"][1]["digest"]);
+    assert!(!out
+        .join(format!("{}.jar", host["digest"].as_str().unwrap()))
+        .exists());
+
+    run(
+        &dir,
+        "python3",
+        &[
+            "-I",
+            "-c",
+            r#"
+import zipfile
+with zipfile.ZipFile("runtime.jar") as src, zipfile.ZipFile("vendor.jar", "w") as jar:
+    jar.writestr("kotlin/Unit.class", src.read("kotlin/Unit.class"))
+"#,
+        ],
+    );
+    let err = stage_android_native_views(&plan, &root, &tmp.path().join("bad")).unwrap_err();
+    for expected in [
+        "kotlin.Unit",
+        "host -> KOTLIN_STDLIB",
+        "local/one",
+        "vendor.jar",
+    ] {
+        assert!(err.contains(expected), "{err}");
+    }
 }
