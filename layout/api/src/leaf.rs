@@ -64,7 +64,7 @@ pub trait MeasureLeaf {
     fn unwrapped_text(&self) -> Result<Option<[U; 3]>, LeafFailure> {
         Ok(None)
     }
-    /// The last measured first line from the content top, before the box clamps its baseline.
+    /// The last measured first line from the content top, wherever the box puts its baseline.
     fn first_line(&self) -> i32 {
         0
     }
@@ -72,6 +72,11 @@ pub trait MeasureLeaf {
     /// Supplying the returned block size again preserves the size and baseline.
     fn natural_block_is_final(&self) -> bool {
         false
+    }
+    /// Whether the baseline moves up to the bottom edge of a box too short for it, as a control's
+    /// does. A line of text overflows such a box and keeps its baseline.
+    fn baseline_stays_in_box(&self) -> bool {
+        true
     }
     /// Minimum inline width from which the most recent constrained measurement is guaranteed
     /// width-invariant (e.g. `Some(ZERO)` for `white-space: nowrap|pre`, or an unwrapped line's
@@ -357,7 +362,10 @@ pub(crate) fn apply_block_offer(
                     .is_none()
         }
         LeafSizing::BlockText => {
-            !space.ignore_own_size[0]
+            // An aligned box with a keyword limit fits its content instead.
+            let fits = space.auto_inline == AutoInline::FitContent && style.has_intrinsic_bounds(0);
+            !fits
+                && !space.ignore_own_size[0]
                 && resolve_length(style.size[0], space.percent_basis[0], tree.calc_table())?
                     .is_none()
         }
@@ -425,20 +433,24 @@ fn baseline_safe(baseline: i32, cap: i32, req_h: Option<U>) -> bool {
 }
 
 #[inline]
-fn memo_baseline(baseline: i32, h: U) -> Option<U> {
-    (baseline != NO_LEAF_UNIT).then(|| U::from_raw(baseline).min(h))
+fn memo_baseline(baseline: i32) -> Option<U> {
+    (baseline != NO_LEAF_UNIT).then(|| U::from_raw(baseline))
 }
 
 #[inline]
 fn lookup_memo(
     memo: &LeafMemo,
+    source: Option<&dyn MeasureLeaf>,
     known: [Option<U>; 2],
     allow_definite_reuse: bool,
 ) -> Option<LeafMetrics> {
     let metrics = |w, nat_h, baseline| {
         let h = known[1].unwrap_or(nat_h);
         let mut out = LeafMetrics::fixed([w, h]);
-        out.baseline = memo_baseline(baseline, h);
+        out.baseline = memo_baseline(baseline);
+        if out.baseline > Some(h) && source.is_none_or(|s| s.baseline_stays_in_box()) {
+            out.baseline = Some(h);
+        }
         out.contributions[1] = MinMaxSizes::fixed(nat_h);
         out
     };
@@ -551,7 +563,7 @@ pub fn measure_leaf_cached(
     let hit = leaf_memos
         .get(&node)
         .filter(|m| m.epoch == epoch && m.env == env)
-        .and_then(|m| lookup_memo(m, known, false));
+        .and_then(|m| lookup_memo(m, Some(src), known, false));
     let m = hit.or_else(|| {
         let m = src.measure(known).ok().filter(|m| m.cacheable(known[0]))?;
         let inv = known[0].and_then(|_| src.width_invariant_from());
@@ -591,7 +603,7 @@ pub fn measure_leaf_natural(
             min,
             U::from_raw(m.max_w),
             h,
-            memo_baseline(m.nat_baseline, h),
+            memo_baseline(m.nat_baseline),
         )));
     }
     if let Some([w, h, b]) = src.unwrapped_text()? {
@@ -766,7 +778,7 @@ fn read_memoized(
     if let Some(hit) = memos
         .get(&ctx.node)
         .filter(|m| m.epoch == epoch && m.env == env)
-        .and_then(|m| lookup_memo(m, known, allow_definite_reuse))
+        .and_then(|m| lookup_memo(m, source, known, allow_definite_reuse))
     {
         return Ok(hit);
     }
@@ -1296,6 +1308,12 @@ fn answer_complex(
             Available::MaxContent => metrics.contributions[a].max_content,
             Available::Definite(_) if a == 0 && !metrics.has_natural_size && has_ratio => {
                 available_inline.unwrap()
+            }
+            Available::Definite(_) if a == 0 && space.auto_inline == AutoInline::FitContent => {
+                available_inline
+                    .unwrap()
+                    .min(intrinsic.max_content)
+                    .max(intrinsic.min_content)
             }
             Available::Definite(_) => metrics.size[a],
         })
