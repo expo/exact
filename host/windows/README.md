@@ -1271,6 +1271,13 @@ row. The field keeps its own shortcuts. Copy includes hidden cells.
 To paste, match the entire selection, even for a one-cell column.
 If the draft would exceed 4,096 UTF-16 units, select a smaller range.
 
+To set every selected cell to one value, select the range and
+enter a number or plain text in the draft. Check the address on
+**Set** before choosing it. In [Sales.tsv](../../apps/sheet/Sales.tsv),
+set B3:B6 to `Paid`. North totals 138 and South totals 159. Ctrl+Z
+in the grid undoes the whole change. For formulas, use Fill down or
+Fill right. Apply and Ctrl+Enter still require a matching block.
+
 With an empty draft, select a range to see the sum, average and
 number of numeric cells in the status line. Try B2 through B7 in
 [Market.tsv](../../apps/sheet/Market.tsv). The six quantities total

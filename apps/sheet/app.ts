@@ -422,15 +422,15 @@ function expands(fill: string): boolean {
   return fill === "expand" || fill === "expandDown" || fill === "expandRight"
 }
 
-// Pastes supply their own text. Stop at the next fill or clear because a
-// fill can copy earlier results beyond the rectangle that gets replaced.
+// A later fill can copy earlier results outside the replaced rectangle.
+// A paste or expansion supplies its own text.
 function replacedFill(fill: Edit, edits: readonly Edit[], index: number): boolean {
   for (let i = index + 1; i < edits.length; i++) {
     const next = edits.at(i)!
     if (!next.fill || expands(next.fill)) continue
     // A covering fill in the same direction reads a leading edge that
     // the earlier fill left untouched.
-    return (next.fill === "clear" || next.fill === fill.fill) &&
+    return (next.fill === "clear" || next.fill === "set" || next.fill === fill.fill) &&
       next.row <= fill.row && next.column <= fill.column &&
       next.row + next.height >= fill.row + fill.height &&
       next.column + next.width >= fill.column + fill.width
@@ -571,15 +571,23 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
     }
     if (edit.fill && !expands(edit.fill)) {
       const across = edit.fill === "right"
-      if ((!across && edit.fill !== "down" && edit.fill !== "clear") ||
+      const constant = edit.fill === "clear" || edit.fill === "set"
+      if ((!across && edit.fill !== "down" && !constant) ||
           edit.row < 0 || edit.height < 1 || edit.row + edit.height > data.length ||
           edit.column < 0 || edit.width < 1 || edit.column + edit.width > width) {
         return empty("Choose a range inside the table.")
       }
-      if (edit.fill === "clear") {
+      if (constant) {
+        const value = edit.fill === "clear" ? "" : edit.text
+        if (edit.fill === "set" && (!value.trim() || value.trim().startsWith("=") ||
+            value.length > 256 || /[\t\n\r\0]/.test(value))) {
+          return empty("Choose one value without a formula.")
+        }
         const end = edit.column + edit.width
         for (let r = edit.row; r < edit.row + edit.height; r++) {
-          data.at(r)!.fill("", edit.column, end)
+          const row = data.at(r)!
+          while (value && row.length < end) row.push("")
+          row.fill(value, edit.column, end)
           for (let c = edit.column; c < end; c++) fills.delete(r * stride + c)
         }
         continue

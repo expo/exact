@@ -759,3 +759,72 @@ fn seeded_grid_respects_the_focused_owner_and_other_shortcuts() {
     assert!(!pair(&mut app, "End", left()));
     assert_eq!(app.host.text("address").as_deref(), Some("A1"));
 }
+
+#[test]
+fn seeded_set_range_needs_a_fresh_press_and_undo_restores_the_fill() {
+    let (mut app, rx) = open_with_wake("2\t3\t=SUM(A1:B2)\n7");
+    let shift = Held {
+        shift: true,
+        ..Held::default()
+    };
+    click(&mut app, "B2");
+    for key in ["ArrowLeft", "ArrowUp"] {
+        app.dispatch(Input::Stroke(key, shift, false), |f, _| Ok(f))
+            .unwrap();
+    }
+    click(&mut app, "fill-down");
+    settle(&mut app, &rx);
+    let filled = export(&mut app);
+    assert_eq!(app.host.text("value-C1").as_deref(), Some("10"));
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    let mut type_value = |app: &mut Display<Table>, text: &str| {
+        let edit = draft.replace(0..draft.units(), text).unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    };
+    for invalid in [" =A2", "9\n10", "a\tb", "   "] {
+        type_value(&mut app, invalid);
+        assert!(app.host.find("set-range").is_none());
+    }
+    type_value(&mut app, "8");
+    click(&mut app, "apply");
+    assert_eq!(app.host.unanswered(), 0);
+    let [down, up] = pointer(&app, "set-range");
+    app.dispatch(down, |f, _| Ok(f)).unwrap();
+    type_value(&mut app, "9");
+    app.dispatch(up, |f, _| Ok(f)).unwrap();
+    assert_eq!(app.host.unanswered(), 0);
+    click(&mut app, "set-range");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:B2"));
+    assert_eq!(app.host.text("value-C1").as_deref(), Some("36"));
+    assert!(app.host.find("set-range").is_none());
+    let saved = export(&mut app);
+    assert_eq!(saved, "9\t9\t=SUM(A1:B2)\n9\t9\t");
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert_eq!(export(&mut app), filled);
+    assert_eq!(app.host.field_text(face.field.node), "9");
+    click(&mut app, "redo");
+    settle(&mut app, &rx);
+    assert_eq!(export(&mut app), saved);
+}
+
+#[test]
+fn seeded_set_column_stores_one_value_and_pads_short_rows() {
+    let source = format!("=SUM(C1:C2048)\t\t\n{}", "A\n".repeat(2047));
+    let (mut app, rx) = open_with_wake(&source);
+    click(&mut app, "column-C");
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "125\n").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "set-range");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("range").as_deref(), Some("C1:C2048"));
+    assert_eq!(app.host.text("value-A1").as_deref(), Some("256000"));
+    assert!(app.host.find("same-value").is_some());
+    let saved = export(&mut app);
+    assert!(saved.ends_with("A\t\t125"));
+    assert_eq!(saved.lines().count(), 2048);
+}
