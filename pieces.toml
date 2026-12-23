@@ -1456,6 +1456,7 @@ grow = [
   [10, "Let a list inside a coasting pager follow the same touch through one gesture-delegate method (LLP 1172.002)."],
   [9, "Let focus() reach an editor inside a pointer-events=\"none\" wrapper, while hidden, inert and disabled ancestors still refuse."],
   [7, "Refresh the pop guard when leading bar items change, through a stub that links nothing in apps without Back guards."],
+  [60, "UIKit keeps VoiceOver hints current on controls in the scene and on native tabs without changing names, values or badges."],
 ]
 
 [[piece]]
