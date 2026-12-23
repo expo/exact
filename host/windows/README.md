@@ -1477,7 +1477,10 @@ In a folder with 129 to 8,192 items, choose **All names** or press
 Ctrl+G. In a name search choose **All matches**. If you selected
 one item, the list starts at that name when it is still present.
 Otherwise it starts at the top. Filter the list with Ctrl+F.
-In the list, use Home, End or the up and down arrows.
+In the list, use Home, End or the up and down arrows. Press Page Down
+or Page Up to move by a screen of names with one row of overlap.
+At the initial window height, each press moves six names. Make
+the window taller to move farther.
 Click a name or choose **Show on page** to reveal it without opening
 it. The button’s accessible label includes the selected name. Moving the
 highlight cancels a held press. Escape returns to the page and keeps
