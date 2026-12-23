@@ -187,6 +187,31 @@ pub fn span_ranges(text: &str) -> impl FnMut(Span) -> Option<(usize, usize)> + '
     move |span| indexed_range(text, &mut breaks, span)
 }
 
+/// Resolve a file's byte spans to diagnostic ranges with character columns.
+pub fn diagnostic_ranges(
+    file: String,
+    text: &str,
+) -> impl FnMut(Span) -> Option<exact_diag::Range> + '_ {
+    let mut lookup = span_ranges(text);
+    move |span| {
+        let Some((start, end)) = lookup(span) else {
+            // The lexer places EOF on the next line even without a final newline.
+            return (span.col == 1
+                && span.end_col == 1
+                && span.line as usize == text.lines().count() + 1)
+                .then(|| exact_diag::Range::in_text(&file, text, text.len(), text.len()));
+        };
+        let prefix = text[..start].rsplit('\n').next().unwrap();
+        Some(exact_diag::Range {
+            file: file.clone(),
+            start,
+            end,
+            line: span.line as usize,
+            column: prefix.chars().count() + 1,
+        })
+    }
+}
+
 fn indexed_range(text: &str, breaks: &mut Vec<usize>, span: Span) -> Option<(usize, usize)> {
     let line = span.line.checked_sub(1)? as usize;
     while breaks.len() <= line {
