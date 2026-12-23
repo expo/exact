@@ -938,12 +938,17 @@ component App:
       stopPropagation()
   action write(k: string, event: KeyboardEvent):
     last = last + k
+    if k == "q":
+      close("options")
   action choose:
     last = "selected"
   view:
     main navigationKey=top(nav).id.toString() navigate=follow keycapture=capture keydown=write:
       text last testId="keys"
       button "Focus"
+      column keyup=write:
+        dialog id="options" aria-label="Options" keydown=write:
+          button "Apply"
       link href="/items/1" press=choose:
         text "Select"
 `;
@@ -957,6 +962,16 @@ component App:
         await page.getByRole('button').focus();
         await page.keyboard.press('z');
         expect(await read(page,'keys')).toBe('!w!!z');
+        const dialog = page.getByRole('dialog', {includeHidden:true});
+        await dialog.evaluate(node => node.showModal());
+        await page.keyboard.press('b');
+        expect(await read(page,'keys')).toBe('!w!!zb');
+        await page.keyboard.press('q');
+        expect(await read(page,'keys')).toBe('!w!!zbq');
+        await dialog.evaluate(node => node.show());
+        await dialog.getByRole('button').press('c');
+        expect(await read(page,'keys')).toBe('!w!!zbq!ccc');
+        await dialog.evaluate(node => node.close());
         await page.getByRole('link', {name:'Select'}).click();
         expect(await read(page,'keys')).toBe('selected');
         expect(page.url()).toBe(url.href);

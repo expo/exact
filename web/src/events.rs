@@ -384,13 +384,15 @@ pub(crate) fn dataset(binding: &BindingsRow) -> bool {
 }
 
 pub(crate) fn dataset_mentions(plan: &Plan, binding: &BindingsRow, word: &str) -> bool {
-    dataset(binding)
-        && exact_plan::bytecode::instructions(plan.code(binding.expr)).any(|ins| {
-            ins.is_ok_and(|i| {
-                i.op == exact_plan::Opcode::Str
-                    && plan.str(exact_plan::StrId(i.args[0] as u32)) == word
-            })
+    dataset(binding) && mentions(plan, binding, word)
+}
+
+fn mentions(plan: &Plan, binding: &BindingsRow, word: &str) -> bool {
+    exact_plan::bytecode::instructions(plan.code(binding.expr)).any(|ins| {
+        ins.is_ok_and(|i| {
+            i.op == exact_plan::Opcode::Str && plan.str(exact_plan::StrId(i.args[0] as u32)) == word
         })
+    })
 }
 
 pub(crate) fn layout_pan(plan: &Plan) -> bool {
@@ -421,6 +423,15 @@ pub(crate) fn menu_record(plan: &Plan, handler: &HandlersRow) -> bool {
 
 pub(crate) fn key_record(plan: &Plan, handler: &HandlersRow) -> bool {
     keyboard(handler.event) && plan.action(handler.action).params.len > handler.args.len + 1
+}
+
+pub(crate) fn modal_keys(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| keyboard(h.event))
+        && plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::SemanticTag as u16
+                && mentions(plan, &b, "dialog")
+        })
 }
 
 pub(crate) fn root_capture(plan: &Plan) -> bool {
@@ -460,6 +471,7 @@ pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String 
         &RowHooks {
             retired_events: hover(plan),
             root_capture: root_capture(plan),
+            modal_keys: modal_keys(plan),
             layout_pan: layout_pan(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             settle_cancelled_input: plan.router.is_none(),
@@ -612,7 +624,7 @@ fn runtime_for(
             "n._eventRun",
         )
     };
-    let dispatch = if hooks.text_input && controls == Some(true) {
+    let mut dispatch = if hooks.text_input && controls == Some(true) {
         format!("controlRun(n,e,{call})")
     } else if controls == Some(true) {
         format!("controlRun(n,e,e=>{call}(e))")
@@ -621,13 +633,16 @@ fn runtime_for(
     };
     // A consumed key can unmount its sheet before bubbling to a shortcut
     // on the next route. Never send that key to the new view.
-    let dispatch = if routed && kinds.contains(&EventKind::Key) {
-        format!(
-            "!(e.type==='keydown'&&e.defaultPrevented&&e.target?.isConnected===false)&&{dispatch}"
-        )
-    } else {
-        dispatch
-    };
+    if routed && kinds.contains(&EventKind::Key) {
+        dispatch.insert_str(
+            0,
+            "!(e.type==='keydown'&&e.defaultPrevented&&e.target?.isConnected===false)&&",
+        );
+    }
+    // Keep the modal boundary for this event even if a handler closes the dialog.
+    if hooks.modal_keys {
+        dispatch.insert_str(0, "(e.type!=='keydown'&&e.type!=='keyup'||(e._keyModal??=e.target?.closest?.('dialog:modal'))?.contains(n)!==false)&&");
+    }
     out.push_if(
         kinds.contains(&EventKind::Blur) && (retire || hooks.route_blur && !multi),
         "if(row.event[0]==='blur')n._retireBlur=row.press;",

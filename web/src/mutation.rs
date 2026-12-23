@@ -1002,6 +1002,7 @@ pub(crate) fn script(
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
     row_hooks.root_capture = events::root_capture(plan);
+    row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.route_blur = route_blur;
