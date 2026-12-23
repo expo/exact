@@ -11,9 +11,21 @@ tests need the signed-in desktop and run one at a time. Record
 
 ## Build an app from source
 
-Run `exact build windows --plan --json` to check packaging offline.
-A successful check can report `state: blocked`. The toolchain has no
-Windows packager. For a plain preview with the Contract compiler and
+From `apps/hello` in the checkout that built the CLI, use Windows x64
+MSVC with the Windows SDK and Cargo dependencies cached locally.
+
+```powershell
+exact build windows --plan --json
+exact build windows
+.\.exact\build\windows\Hello.exe
+```
+
+Copy just `Hello.exe` to run it elsewhere. It contains the compiled plan.
+Use `--out DIR` to choose another output directory. The executable is
+unsigned and for local development only. A blocked plan lists prerequisites
+and builds nothing. Installed toolchains and release builds remain blocked.
+
+For a plain preview of another app with the Contract compiler and
 the Windows runner, run these commands in your app directory.
 
 ```powershell
@@ -194,7 +206,7 @@ separately from the name. In Files, look for `F5` on Refresh and
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
-keyboard focus. The preview supports up to one permanent native input.
+keyboard focus. The preview supports up to one native input.
 Selection state is outside this preview.
 
 A successful UI Automation request queues a command. Check the result
@@ -667,6 +679,29 @@ A slow model can exceed the default 15-second request limit. Streaming
 allows a minute of inactivity and up to 20,000 UTF-16 units of text.
 If the app cannot confirm a complete reply, the service may have
 received your message. Only review and send again if you want another request.
+
+### Load data over HTTP
+
+Enable `reads` to run the declared `GET` sources in a plan, including
+those that load as the window opens. The Contract URL is the grant.
+Use HTTPS, or HTTP to `127.0.0.1` or `[::1]`. A request body, custom
+headers and a path relative to the serving origin are refused before
+the window opens. The [shared workers](../linux/src/reads.rs) follow
+no redirects, use no proxy, stop after 15 seconds and accept up to
+8 MiB. A display whose `Sources` supplies `LocalGet` keeps the
+stricter rules below.
+
+```powershell
+cargo run -p exact-windows --features reads,fields -- target/feed.plan
+```
+
+Enable `web-pictures` to show images named by URL as well. It includes
+`reads` and follows the same address rule. Pictures use
+[their own workers](src/web_pictures.rs), so they cannot delay a
+source. A picture is requested once while it is on screen. The window
+keeps up to 32 MiB of decoded pictures for rows that scroll back. A
+failed picture is tried again after ten seconds at the earliest. A
+display whose `Sources` supplies `preview` keeps that provider.
 
 ### Declare a local request
 
@@ -1356,13 +1391,26 @@ Count every row at the width of the widest row. One column can hold
 all 26 fit 236 rows. Press End to reach the last cell even when
 its column starts outside the view.
 Omit null characters. The original file stays unchanged.
-When you edit K512, the worker can return just row 512 even if
-every row has a running total. [Contract](../../apps/sheet/app.contract)
-keeps the earlier rows up to the first formula that reads a later
-row. For example, a total in B3 that reads A512 needs a new result
-when you change A512. [TypeScript](../../apps/sheet/app.ts) still
-replays the complete input and edit history. It skips retained rows
-with only literal cells before evaluating every formula in order.
+
+[Sheet](../../apps/sheet/app.contract) can keep rows above an edit
+when no formula in those rows reads across the boundary. Try this
+four-row CSV. Change A4 to 10.
+
+```csv
+1,=SUM(A1:A2)
+2,
+3,=SUM(A3:A4)
+4,
+```
+
+The second total rises from 7 to 13. The first stays at 3.
+
+The worker returns rows 3 and 4 together because B3 reads A4.
+The first pair stays in the grid. Change B1 to `=SUM(A1:A2)+B3`.
+Now editing A4 returns all four rows. [TypeScript](../../apps/sheet/app.ts)
+replays the input and applied edits and evaluates every formula in
+order. This preserves the same read limit and error results even
+when the [reply contains only two rows](tests/sheet/history.rs).
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
@@ -1607,10 +1655,13 @@ pointer. Filtering, changing pages and Refresh clear the range.
 While editing the filter, Ctrl+A and Ctrl+C act on its text.
 
 Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
-or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
-8,192 pixels per side and 4,194,304 pixels in total. Files also
-accepts sequential JPEGs up to 16,777,216 pixels in grayscale or
-RGB. The dimensions above the preview include rotation and describe
+or see a still PNG, JPEG, WebP, HEIC or AVIF. HEIC and AVIF require
+the corresponding Windows codecs. If one is missing, the thumbnail
+stays blank and the preview shows an error. Choose an image up to
+8 MiB and 8,192 pixels per side. The total limit is 4,194,304 pixels
+for PNG, WebP and progressive JPEG, or 16,777,216 pixels for HEIC,
+AVIF and sequential grayscale or RGB JPEG.
+The dimensions above the preview include rotation and describe
 the original image.
 Select the file with the arrows and press Enter. Press Enter again
 or Escape to close the preview. Choose **Clear** to deselect the file.
@@ -1704,15 +1755,17 @@ Bind the key to one `image` with explicit dimensions and
 `object-fit="contain"`, as in [Files](../../apps/files/app.contract).
 Each publication replaces any unclaimed snapshot. The painter holds
 the displayed picture until it unmounts. Ask for a fresh snapshot
-when reopening the preview. When you resize the window, the painter
-uses bilinear filtering for scaled stills, including thumbnails.
-It weights colours by alpha so transparent pixels leave no fringe.
-At the original size it copies pixels directly.
+when reopening the preview. The painter copies pixels directly at the
+original size. When each displayed pixel covers at least eight source
+pixels on both axes, it averages an eight-by-eight grid of samples.
+Other sizes use bilinear filtering. Both filters weight colours by
+alpha so transparent pixels leave no fringe.
 
 For user-selected local files, enable `local-photos` and construct
 the preview with `PicturePreview::local_files()`. Large sequential
 JPEGs can then decode at a reduced size for the preview and each
-thumbnail. Keep reads on the directory worker. Embedded images
+thumbnail, and HEIC and AVIF stills decode with the installed Windows
+codecs. Keep reads on the directory worker. Embedded images
 and `PicturePreview::default()` keep the ordinary pixel limit.
 
 For groups of up to four thumbnails, call `begin_thumbnails` with
@@ -1776,9 +1829,10 @@ disabled states. See [Files](../../apps/files/app.contract).
 ## Filter a list with a native text input
 
 Enable `fields` and set `const SINGLE_INPUT: bool = true;` in the
-packaged app's [Sources](files/main.rs) implementation. Put one
-permanent input or textarea above the list. Give it a label and a
-maximum length of 1 to 4,096 UTF-16 units. Bind its value to a local
+packaged app's [Sources](files/main.rs) implementation. The loose
+runner selects this itself for a plan with an input. Put one
+input or textarea outside the list. Give it a label. Its length is
+at most 4,096 UTF-16 units, or `maxlength` if that is less. Bind its value to a local
 string. The input action alone writes that string. Its first statement
 must assign the argument directly to the bound state, before any reset.
 
@@ -1792,6 +1846,13 @@ must assign the argument directly to the bound state, before any reset.
     column:
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
 ```
+
+The input can sit in a tab or an `if` branch. Showing it creates a
+native editor from the bound string. Hiding it destroys that editor
+with its selection and undo history, and moves keyboard focus to the
+window. Edits still queued for the old editor are dropped. A repeated
+body can contain the input if one copy is visible at a time. A second
+visible copy closes the window with an error.
 
 For one permanent single-line search field, set `inputmode="search"`
 and `const FIND_KEYS: bool = true;` in the display's `Sources`
@@ -2291,7 +2352,11 @@ The focus outline switches the frame to the software painter.
 Move the window to a display with a different scale.
 Text and buttons should redraw at the new resolution. A change of scale
 alone should preserve the line breaks at the same logical window size.
-The display-only build defaults to the bitmap font. Use the [combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
+The display-only build defaults to the bitmap font. To use
+`overflow-wrap="break-word"` or `overflow-wrap="anywhere"` with that font,
+build `exact-windows` with `--features bitmap-wrap`. The DirectWrite preview
+supports both values with `--features directwrite` alone. Use the
+[combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
 
 ## Compare Windows presentation on the tally
 
@@ -3393,7 +3458,7 @@ cargo test --release -p exact-windows-editor --test shaping -- --include-ignored
 
 Use trusted local plans. The preview checks the plan before creating a
 window, including controls behind conditions and unopened routes.
-The loose display rejects text inputs. The default `exact-windows-form`
+The loose display accepts one text input with `fields`. The default `exact-windows-form`
 build opens fixed forms. Enable `apps` for routes, conditional fields
 and the general display. Loose plans cannot supply native providers
 or call `copyText`. A user can still copy selected text from a form.
