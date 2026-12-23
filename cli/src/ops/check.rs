@@ -576,33 +576,21 @@ pub(super) fn check_source(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
-        if host == "linux" {
-            if !is_origin {
-                match super::linux::check(map, &plan) {
-                    Ok(app) => {
-                        if app.provider(&plan).has_activities() {
-                            use exact_linux_api::activity;
-                            activities = Some((activity::summary(&app), activity::report(&app)));
-                        }
-                        regions = app.regions;
+        if host == "linux" && !is_origin {
+            match super::linux::check(map, &plan) {
+                Ok(app) => {
+                    if app.provider(&plan).has_activities() {
+                        use exact_linux_api::activity;
+                        activities = Some((activity::summary(&app), activity::report(&app)));
                     }
-                    Err(message) => {
-                        refuse(message, None, None, Default::default());
-                        // Missing commands can mask the lack of a Linux media presenter.
-                        if plan
-                            .nodes
-                            .iter()
-                            .any(|node| node.node_type == exact_schema::NodeType::Video as u8)
-                        {
-                            refuse(
-                                "The Linux host has no media player.".into(),
-                                Some("node.video".into()),
-                                Some(
-                                    "Omit the player and its controls from the Linux entry.".into(),
-                                ),
-                                Default::default(),
-                            );
-                        }
+                    regions = app.regions;
+                }
+                Err(message) => {
+                    refuse(message, None, None, Default::default());
+                    if exact_core_link::plan_uses_video(&plan) {
+                        let reason = "The Linux host has no video player.".into();
+                        let hint = "Omit the player and its controls from the Linux entry.".into();
+                        refuse(reason, Some("node.video".into()), Some(hint), [].into());
                     }
                 }
             }

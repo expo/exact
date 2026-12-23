@@ -406,17 +406,12 @@ fn ranges_for_key(
         };
         return sites.into_iter().filter_map(to_range).collect();
     }
-    let style = key
-        .strip_prefix("style.")
-        .or_else(|| key.strip_prefix("value.style."))
-        .and_then(style_id_by_key)
-        .map(|id| (BindingKind::Style, id as u16));
-    let binding = style.or_else(|| {
-        let name = key
-            .strip_prefix("prop.")
-            .or_else(|| key.strip_prefix("value.prop."))?;
-        prop_id_by_key(name).map(|id| (BindingKind::Prop, id))
-    });
+    let property = key.strip_prefix("value.").unwrap_or(key);
+    let binding = match property.split_once('.') {
+        Some(("style", name)) => style_id_by_key(name).map(|id| (BindingKind::Style, id as u16)),
+        Some(("prop", name)) => prop_id_by_key(name).map(|id| (BindingKind::Prop, id)),
+        _ => None,
+    };
     if let Some((kind, wire)) = binding {
         let ids = ctx
             .plan
