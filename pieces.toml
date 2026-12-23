@@ -3611,6 +3611,7 @@ grow = [
   [5, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
   [123, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
   [5, "The Android library links on a Mac again: the thread affinity call is compiled only where the system has it."],
+  [50, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
 ]
 
 [[piece]]
