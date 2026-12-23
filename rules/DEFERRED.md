@@ -174,6 +174,15 @@ Without one of the two, a reviewer refuses the change.
   issuance and recovery. Move the same `exact:http` import into the actor
   and app code that reconciles before retrying will keep working.
 
+- **Kept secrets from stateless TypeScript** (LLP 1172.009.000 D1–D6,
+  LLP 1209.001 D1). Requested on 2026-12-23; not yet granted. A Mode 1
+  call may import `exact:secrets` to read the `secret.keep` names that
+  `app.ts` declares, and a source that a Contract action invokes with `send`
+  may write and remove them. A name that a `{secret:name}` header uses stays
+  with the account door. The watch host lane builds it in the stages of
+  LLP 1172.009.000 §4, consumed by an authenticator app's phone and watch
+  entries. The web stays refused.
+
 - **One TypeScript data actor per session between navigation resets** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
