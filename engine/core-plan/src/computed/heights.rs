@@ -1,6 +1,6 @@
 //! Bounded analysis of authored line-height values, including template operands.
 use super::*;
-use alloc::{collections::BTreeSet, rc::Rc};
+use alloc::{collections::BTreeSet, rc::Rc, vec};
 use exact_plan::{Code, SlotsId, Stdlib, TypeKind};
 
 // A local and both arms of a choice can share the same results. The flag
