@@ -375,7 +375,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private func configure(
     _ controller: ContentController, _ row: ExactSceneDialog, resized: Bool = false
   ) {
-    guard let sheet = controller.sheetPresentationController else { return }
+    let adaptive = controller.popoverPresentationController?.adaptiveSheetPresentationController
+    guard let sheet = adaptive ?? controller.sheetPresentationController else { return }
     let id = row.node
     let heights = row.has_detents == 0 ? "" : text(id)
     // Replacing detents on an unrelated revision can reset the user's selected height.
@@ -499,6 +500,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     return controller
   }
   private func updatePreferredSize(_ controller: UIViewController, _ id: UInt32, in s: Snapshot) {
+    if let panel = controller as? ContentController, let r = row(id), r.kind == 3,
+      r.has_detents != 0
+    {
+      return configure(panel, r)
+    }
     let size =
       s.node(id).map { CGSize(width: CGFloat($0.width), height: CGFloat($0.height)) } ?? .zero
     if controller.preferredContentSize != size { controller.preferredContentSize = size }
@@ -720,8 +726,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           }
         }
         DialogHost.scheduleAlertActionDeduplication(alert)
-      } else if let sheet = controllers[id] as? ContentController, let r = row(id), r.kind == 1 {
-        sheet.viewIfLoaded?.accessibilityLabel = s.name(id)
+      } else if let sheet = controllers[id] as? ContentController, let r = row(id),
+        r.kind == 1 || r.has_detents != 0
+      {
+        if r.kind == 1 { sheet.viewIfLoaded?.accessibilityLabel = s.name(id) }
         if !fresh { configure(sheet, r, resized: reframed.contains(id)) }
       } else if let controller = controllers[id], let r = row(id), r.kind == 3, !fresh,
         reframed.contains(id), !controller.isBeingDismissed
@@ -1182,9 +1190,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   func adaptivePresentationStyle(
     for controller: UIPresentationController, traitCollection: UITraitCollection
   ) -> UIModalPresentationStyle {
-    // Veto adaptation so popovers stay popovers in compact widths and avoid recursing
-    // through `controller.adaptivePresentationStyle(for:)` back into this delegate
-    .none
+    let key = ObjectIdentifier(controller.presentedViewController)
+    guard let id = controllerIDs[key], let panel = row(id), panel.kind == 3 else { return .none }
+    return panel.has_detents == 0 ? .none : .automatic
   }
 
   func presentationControllerShouldDismiss(_ presentation: UIPresentationController) -> Bool {

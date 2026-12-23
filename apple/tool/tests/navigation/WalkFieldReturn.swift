@@ -480,16 +480,29 @@ extension FrameObserver {
             || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
-        if id == "popover-content",
+        if id == "popover-content" || id == "popover-adaptive",
           let controller = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first,
-          let root = controller.viewIfLoaded,
-          let panel = controller.popoverPresentationController
+          let root = controller.viewIfLoaded
         {
+          let panel = controller.popoverPresentationController
+          layout["panelID"] = String(describing: ObjectIdentifier(controller))
+          layout["compact"] = window.traitCollection.horizontalSizeClass == .compact
+          layout["window"] = rect(window.bounds)
+          if id == "popover-adaptive", let sheet = panel?.adaptiveSheetPresentationController {
+            let heights = sheet.detents.map { $0.identifier }
+            layout["mediumLarge"] = heights == [.medium, .large]
+            layout["medium"] = (sheet.selectedDetentIdentifier ?? heights.first) == .medium
+            layout["noArrow"] = panel?.arrowDirection == .unknown
+            let inset = root.safeAreaInsets
+            layout["panelEdges"] = [inset.top, inset.right, inset.bottom, inset.left]
+            layout["grabber"] = sheet.prefersGrabberVisible
+          }
+          layout["windowBottom"] = window.safeAreaInsets.bottom
           layout["owner"] = rect(root.convert(root.bounds, to: window))
           layout["safe"] = rect(root.convert(root.safeAreaLayoutGuide.layoutFrame, to: window))
-          layout["arrow"] = panel.arrowDirection.rawValue
-          if let source = panel.sourceItem as? UIView {
+          layout["arrow"] = panel?.arrowDirection.rawValue
+          if let source = panel?.sourceItem as? UIView {
             layout["anchor"] = rect(source.convert(source.bounds, to: window))
           }
           if let presenter = controller.presentingViewController?.viewIfLoaded {

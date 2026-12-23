@@ -1,4 +1,4 @@
-use PopoverScreen, PopoverPanel from "./popover.contract"
+use PopoverScreen, PopoverPanel, AdaptivePanel from "./popover.contract"
 use ExtendScreen from "./extend.contract"
 use EdgeArt, IgnoreEdges, PaddingScreen, AdditionalScreen, GeometryScreen, KeyboardList, KeyboardResize, KeyboardEdges, edgeNames, KeyboardTracking, Composer, Ancestors, AncestorSheet, FittedPanes, Camera, Segments, Strip, Carousel, VerticalBar, BottomToolbar, InlineTitle, LargeTitle, PushedTitle, HeaderSearch, More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FittedScreen, FittedSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
 use ScrollPolicies, MovingEdge, Margins from "./scroll-policies.contract"
@@ -808,6 +808,7 @@ component DuoLab:
           image "symbol:icon.split"
           text "Arrange"
       PopoverPanel()
+      AdaptivePanel()
 
 component Facts:
   props:

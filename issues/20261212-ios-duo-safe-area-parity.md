@@ -60,9 +60,18 @@ The panel releases both readings when dismissed.
 On the iOS 27.2 Duo simulator the panel measures 320 × 288 both folded
 and flat. Its four insets are zero. The presenter has 84 points at the
 right and 34 at the bottom. On the SE the presenter has 20 points at
-the top. The panel stays a popover on both devices. The variant that
-adapts to a sheet in compact width remains open. A document banner and
-a centered top-layer dialog need their own checks as well.
+the top. The panel stays a popover on both devices.
+
+Choose Open adaptive panel. The medium sheet on the folded Duo has a
+450 × 390 allocation and a 374 × 356 safe rectangle. The right inset
+is 76 and the bottom inset is 34. On opening flat it becomes a
+320 × 457 popover with zero insets. At 130° the popover is 320 × 480.
+Folding back restores the sheet. The same controller and opener survive
+throughout. The SE sheet measures 375 × 362.5 and has no bottom inset.
+Check the mounted guide at each step since the system can change these
+sizes. Close the sheet and open the fixed panel again.
+
+A document banner and a centered top-layer dialog remain open.
 
 ## Geometry on 2026-12-22 (C35)
 

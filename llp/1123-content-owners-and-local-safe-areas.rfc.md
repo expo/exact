@@ -111,6 +111,21 @@ the arrow changes sides. UIKit can draw the arrow outside those
 bounds. Do not add a second allowance for it. The presenting
 controller’s edges remain available through the native hierarchy.
 
+A named UIKit panel opts into sheet adaptation with explicit
+`navigationDetent` heights. For example, on a `column` with
+`id="details" popover="manual" navigationDetent="medium large"`, use
+`width="100%" height="100%"` to fill the safe rectangle in both
+presentations. UIKit chooses the floating size and when to adapt.
+Give the popover’s `adaptiveSheetPresentationController` the requested
+heights and grabber. Never feed a measured sheet size back as the
+popover’s preferred size. A fold can change the presentation while
+preserving the controller, anchor and content.
+
+A panel without heights stays a popover and uses the authored size.
+The HTML popover mode controls light dismissal independently of this
+choice. Keep menu and alert presentation separate. Reserve intrinsic
+`fit-content` measurement for a sheet with a content-driven height.
+
 Use the immediate presenter for nested sheets. Follow the presented
 controller through detents, adaptation and dismissal. Determine docking
 at the screen controller. A floating keyboard can span a narrower
@@ -370,7 +385,7 @@ animation, focus or pixels.
 | C18, C24a, C26 | Changing stops changes local bounds, background interaction and residual keyboard clearance. | `duo_sheet_detents_follow_the_live_presentation` checks the undimmed stop and types into the Medium sheet. Compare each scroll view with its own guide and the keyboard. |
 | C19, C20 | Floating and compact-height sheets follow their own guides. | `duo_form_sheet_follows_the_window_edge` and `duo_sheet_detents_follow_the_live_presentation` check floating placement and edge attachment through rotation. |
 | C21, C22 | Full-screen and nested presentations resolve the immediate owner. | `duo_fullscreen_clears_the_window_and_restores_the_presenter` and `duo_nested_sheets_follow_the_immediate_presenter`. |
-| C24, C24b | Content-sized sheets and adapting popovers settle against native placement. | `fit_sheet_measures_children_while_owner_updates_edges_and_width` checks layout. `duo_sheet_detents_follow_the_live_presentation` checks the mounted sheet after growth and shrinkage. `duo_popover_moves_between_anchors_without_inheriting_the_presenter` checks a compact popover on both sides of its anchors. Compact adaptation to a sheet still needs a separate check. |
+| C24, C24b | Content-sized sheets and adapting popovers settle against native placement. | `fit_sheet_measures_children_while_owner_updates_edges_and_width` checks layout. `duo_sheet_detents_follow_the_live_presentation` checks the mounted sheet after growth and shrinkage. `duo_popover_moves_between_anchors_without_inheriting_the_presenter` checks a compact popover on both sides of its anchors. `duo_adaptive_popover_follows_the_granted_sheet` checks the compact sheet, dismissal and a subsequent fixed panel. |
 | C24c | The lower pane fits its content plus its own safe area. | `duo_fitted_pane_measures_content_independently_of_the_allocation` checks growth and shrinkage. `fitted_panes` compares the mounted frames in a split. |
 | C25, C27, C28, C29, C29a | Docked, floating and hardware keyboards preserve reveal, resize policy and tracking. | D7 and LLP 1263.002. In Duo Lab, use Keyboard List for reveal across a fold, Resizes Content for the four region choices and Keyboard Tracking for the guide and edge constraints. Check floating and hardware keyboards separately. |
 | C30, C31, C32 | Artwork can reach an edge while its controls honour an opt-out and minimum padding. | D4, D5 and LLP 1263.001. In Duo Lab, `duo_art_and_edge_choices_follow_the_page` checks the picture, captions and both bottom treatments against UIKit. `duo_padding_is_local_and_reversible` checks the larger of the side band and 16 points, plus fixed and automatic reservations through removal and restoration. |
