@@ -24,17 +24,17 @@ fn follow(case: &str, contract: &str, steps: &str) {
 
 #[test]
 #[ignore = "opens a split inside a tab beside a leading search field"]
-fn the_newest_page_decides_back_in_a_tabbed_split() {
+fn every_page_hides_back_in_a_tabbed_split() {
     follow(
         "BarTabs",
         include_str!("bar-tabs.contract"),
         r#"[
           ("folder", ["Back", "Search"]),
-          ("plain", ["Back", "Search"]),
-          ("back", ["Back", "Search"]),
-          ("bare", ["Search"]),
+          ("bare", ["Back", "Search"]),
           ("back", ["Back", "Search"]),
           ("quiet", nil),
+          ("bare", nil),
+          ("back", nil),
           ("auto", ["Back"]),
         ]"#,
     );
@@ -48,4 +48,36 @@ fn the_only_mounted_page_decides_back() {
         include_str!("bar-single.contract"),
         r#"[("next", nil), ("next", nil), ("bar", ["Back"]), ("bar", nil), ("back", nil)]"#,
     );
+}
+
+#[test]
+fn only_an_app_that_can_hide_its_bar_links_the_rule() {
+    let config = exact_macos::MacosAppConfig::defaults_for("Bar");
+    for (bar, linked) in [
+        (r#"navigationBar="none""#, true),
+        (r#"navigationBar=(bare ? "none" : "auto")"#, true),
+        (r#"navigationBar="auto""#, false),
+        (r#"navigationScroll="rows""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state bare = true
+  action toggle:
+    bare = !bare
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` {bar}:
+          scroll id="rows" height=80:
+            button "Bar" press=toggle
+"#
+        ))
+        .unwrap();
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        assert!(selected.nav_chrome, "{bar}");
+        let (_, swift) = exact_macos::build::emit_links(&selected);
+        assert_eq!(swift.contains("let modes = pages"), linked, "{bar}");
+    }
 }

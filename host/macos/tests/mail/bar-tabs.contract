@@ -1,9 +1,8 @@
 routes nav:
   tab home "/":
-    folder "/folder" split width=280 minWidth=600 empty=Nothing:
+    folder "/folder" split width=280 minWidth=600:
       bare "/folder/bare"
       auto "/folder/auto"
-      plain "/folder/plain"
   tab other "/other"
 component App:
   state quiet = false
@@ -27,7 +26,6 @@ component App:
               input type="search" value=query input=find aria-label="Find"
             button "Bare" press=open("/folder/bare") testId="bare"
             button "Auto" press=open("/folder/auto") testId="auto"
-            button "Plain" press=open("/folder/plain") testId="plain"
             button "Quiet" press=toggle testId="quiet"
         if e.name == "bare":
           column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
@@ -35,9 +33,3 @@ component App:
         if e.name == "auto":
           column navigationKey=`${e.id}` position="absolute" inset=0:
             text "Auto"
-        if e.name == "plain":
-          column navigationKey=`${e.id}` position="absolute" inset=0:
-            text "Plain"
-component Nothing:
-  view:
-    text "Choose a page"
