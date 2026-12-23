@@ -61,6 +61,7 @@ component Chat:
   derive hasImages = thread.messages.some(m => m.images.length > 0)
   derive searched = needle == "" ? thread.messages : thread.messages.filter(m => m.body.toLowerCase().includes(needle))
   derive results = filtered(searched, replies, withImages)
+  derive filtering = replies || withImages || query != ""
   derive inContext = returnTo > 0
   derive messages = inContext ? thread.messages : results
   derive chosen = messageAt(messages, cursor)
@@ -130,6 +131,7 @@ component Chat:
     formatted = false
     picture = 0
     if inContext:
+      reading = false
       scrollIntoView("timeline", messageAt(results, returnTo - 1).number, block="nearest")
       cursor = returnTo - 1
       returnTo = 0
@@ -223,10 +225,11 @@ component Chat:
         text "Chat history" font-size=22 font-weight=700 color="light-dark(#202342, #eeedff)" flex=1
         if reading:
           button "Back to message" press=details(cursor) aria-keyshortcuts="Escape" testId="back" width=150 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
-        elif !replies && !withImages && query == "" && messages.length > 1:
-          button "Read thread" press=readThread aria-keyshortcuts="Control+R" testId="read" width=110 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #282455)" border-radius=6
-          button "Latest" press=latest aria-keyshortcuts="End" testId="latest" width=80 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
-        if results.length > 0 && (replies || withImages || query != ""):
+        elif messages.length > 1 && (inContext || !filtering):
+          button "Read thread" press=readThread aria-keyshortcuts="Control+R" testId="read" width=110 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color=(inContext ? "light-dark(#e4e3fb, #37345f)" : "light-dark(#514ab7, #bfb8ff)") color=(inContext ? "light-dark(#35308a, #e9e7ff)" : "light-dark(#ffffff, #282455)") border-radius=6
+          if !inContext:
+            button "Latest" press=latest aria-keyshortcuts="End" testId="latest" width=80 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+        if results.length > 0 && filtering:
           button (inContext ? "Back to results" : "Show in chat") press=showContext aria-keyshortcuts="Control+Enter" testId="context" width=136 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #282455)" border-radius=6
         if !reading && !inContext && thread.messages.length > 0:
           button (replies ? "All messages" : "Replies only") press=filterResults(!replies, withImages) aria-keyshortcuts="F5" testId="toggle" width=120 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6

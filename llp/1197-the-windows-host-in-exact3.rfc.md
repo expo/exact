@@ -594,8 +594,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   picture. Page Up and Page Down move that pane independently of
   the timeline. Offer Latest in the unfiltered thread. End reveals
   the last message in the current list, including filtered results.
-  Offer continuous reading in the unfiltered conversation. Start
-  at the selected message. Virtualize the full bodies and show
+  Offer continuous reading in the full conversation, including
+  after **Show in chat**. Start at the selected message. [Check
+  that Ctrl+Enter](../host/windows/tests/chat/app.rs) from the
+  reader returns to the original filtered result and passage.
+  Virtualize the full bodies and show
   image counts without decoding. Centre the thread in at most 768
   layout pixels. Give the header, search row and two-pane view the
   same 1,120-pixel limit so switching views keeps search in place.
