@@ -87,6 +87,9 @@ pub struct IntrinsicInput {
     /// for `min_content` instead of measuring it, and a text leaf asks its host for
     /// no minimum.
     pub max_content_only: bool,
+    /// The caller fits a nested table to these sizes, and does not add them to its own:
+    /// the percentages of the table's columns count.
+    pub fits_nested_table: bool,
 }
 impl IntrinsicInput {
     /// Strip fields that `node` and its subtree cannot read when computing intrinsic sizes.
