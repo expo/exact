@@ -1025,9 +1025,8 @@ impl Session {
                     text_color_opt = Some(self.default_on_surface_argb(dark));
                 }
                 let has_text_color = u8::from(text_color_opt.is_some());
-                let text_color = text_color_opt.unwrap_or(0);
 
-                push_u32(&mut buf, text_color);
+                push_u32(&mut buf, text_color_opt.unwrap_or(0));
                 push_f32(&mut buf, font_size);
                 push_u16(&mut buf, font_weight);
                 push_f32(&mut buf, line_height);
