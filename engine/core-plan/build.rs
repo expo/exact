@@ -197,6 +197,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");

@@ -546,3 +546,26 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
     assert!(!omits(&|plan| plan.development = true));
     assert!(!omits(&|plan| plan.appkit_host = true));
 }
+
+#[test]
+fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
+    use crate::build::swift_hooks::{owner_policy, SwiftHooks};
+    let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract");
+    for (binding, expected) in [("", false), ("reorderdrop=drop", true)] {
+        let plan = contract::compile(&source.replace("reorderdrop=drop", binding)).unwrap();
+        let args = native_archive_args(&plan, true);
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_section_reorder")),
+            expected
+        );
+        let mut links = String::new();
+        SwiftHooks {
+            appearance: true,
+            gestures: true,
+            owner: owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert_eq!(links.contains("func hasReorderGrips("), expected);
+    }
+}

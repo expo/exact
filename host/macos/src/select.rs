@@ -201,6 +201,7 @@ selection_flags! {
         select_control: true from exact_core_link::plan_uses_select(plan),
         switch_control: false,
         grouped_rows: false,
+        section_reorder: false,
         wall_clock: true from selection::reads_wall_clock(plan),
         bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,

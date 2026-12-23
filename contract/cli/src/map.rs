@@ -204,6 +204,13 @@ impl SourceMap {
                 .map(|&span| refusal("share-file-target", span, message.clone()))
                 .collect());
         }
+        if let Some(span) = sites
+            .section_reorder
+            .filter(|_| !matches!(target, "ios" | "web"))
+        {
+            return Err(vec![refusal("lower-reorder-collection", span,
+                format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."))]);
+        }
         let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
             (Some(span), _) if target != "web" => (
                 "lower-attr-tag", span,

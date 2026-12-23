@@ -285,6 +285,13 @@ pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> boo
         .any(|b| window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b))
 }
 
+pub const SECTION_REORDER: bool = cfg!(any(not(exact_core_product), exact_section_reorder));
+
+/// The only eager list that takes a drop has a single reorderable card.
+pub fn uses_section_reorder(plan: &Plan) -> bool {
+    crate::native_tables::listeners(plan, EventKind::Reorderdrop).any(|(id, _)| !enabled(plan, id))
+}
+
 pub(crate) fn enabled(p: &Plan, id: NodesId) -> bool {
     p.node(id).node_type == NodeType::List as u8
         && bindings(p, id).any(|b| sets_virtualized(p, &b, true))
@@ -1153,6 +1160,13 @@ pub(super) fn inspect<const SELECT: u32>(
                 }
             }
         }
+        let web =
+            host == AdmissionHost::Portable && links.style_column == Some(crate::StyleColumn::Web);
+        if !(SECTION_REORDER && (web || host.uikit_viewport(links.style_column)))
+            && crate::handles(p, &n, EventKind::Reorderdrop)
+        {
+            count("list.section-reorder".into(), AdmissionSite::Node(id));
+        }
         use EventKind::{Reachend, Reachstart};
         if n.handlers
             .iter()
@@ -1234,6 +1248,7 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
 
 fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
+        ("list.section-reorder", "Use a flat virtualized list or remove reorderdrop and reorderFor from the grouped list"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
         ("list.window-content", "Give the virtualized list one keyed loop as its only content"),
         ("list.row-root", "Give each windowed row one flow root and put its conditional content inside it"),

@@ -118,3 +118,25 @@ fn numeric_keys_remain_valid_for_collections_without_reorderdrop() {
     contract::compile(&plain).unwrap();
     contract::compile(&base.replace("shape string[]", r#"shape enum<"0", "1">[]"#)).unwrap();
 }
+
+#[test]
+fn grouped_reorder_requires_a_host_that_measures_the_section() {
+    let source = include_str!("../../../tests/fixtures/section-reorder.contract");
+    let app = crate::diagnostics::App::new("grouped-reorder");
+    let path = app.write("app.contract", source);
+    let mut session = contract::CompileSession::default();
+    for host in ["ios", "android", "macos", "web", "linux", "windows"] {
+        let result = session.check_target(&path, Some(host), &mut Default::default());
+        if matches!(host, "ios" | "web") {
+            assert!(result.is_ok(), "{host} {:?}", result.err());
+        } else {
+            let errors = result.err().expect("grouped reorder needs host support");
+            assert!(
+                errors.iter().any(|e| e.id == "lower-reorder-collection"
+                    && e.message.contains(host)
+                    && e.message.contains("Remove `reorderdrop`")),
+                "{host} {errors:?}"
+            );
+        }
+    }
+}
