@@ -197,9 +197,9 @@ fn delivery_refusals_encode_complete_code_and_argument_values() {
     let ball =
         collide::Placed::new(&Shape::Sphere { radius: 1.0 }, Vec3::ZERO, &Pose::IDENTITY).unwrap();
     check(
-        || {
+        AssertUnwindSafe(|| {
             let _ = collide::sweep(&ball, Vec3::new(f32::NAN, 1.0, 0.0), &ball);
-        },
+        }),
         Refusal {
             code: "E0306",
             arguments: vec![
