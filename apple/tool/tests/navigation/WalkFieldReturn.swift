@@ -470,13 +470,17 @@ extension FrameObserver {
       for (key, view) in h.views where view.window === window {
         guard let id = h.testIdentifier(key),
           id.hasPrefix("sa-tracking-") || id.hasPrefix("sa-composer-")
+            || id.hasPrefix("sa-keyboard-") || id.hasPrefix("sa-resize-")
         else { continue }
-        if id == "sa-composer-list", let list = view as? UIScrollView {
+        if id == "sa-composer-list" || id == "sa-keyboard-list", let list = view as? UIScrollView {
+          let a = list.adjustedContentInset
+          layout["adjusted"] = [a.top, a.right, a.bottom, a.left]
+          layout[id] = rect(list.convert(list.bounds, to: window))
           layout["accessible"] = rect(list.accessibilityFrame)
           layout["automatic"] = list.contentInsetAdjustmentBehavior == .automatic
         }
         if id.hasSuffix("-field") || id == "sa-tracking-caption" || id == "sa-tracking-mode"
-          || id == "sa-composer-list" || id == "sa-composer-send" || id == "sa-composer-done"
+          || id.hasPrefix("sa-resize-") || id == "sa-composer-send" || id == "sa-composer-done"
           || id == "sa-composer-message-23"
           || id == "sa-composer-all" || id == "sa-composer-filter"
         {
@@ -486,6 +490,7 @@ extension FrameObserver {
           let page = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
         else { continue }
+        layout["window"] = rect(window.bounds)
         layout["focused"] = edit.isFirstResponder
         layout["text"] = edit.text
         layout["safe"] = rect(page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window))

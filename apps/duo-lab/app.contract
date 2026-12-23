@@ -1,4 +1,4 @@
-use KeyboardEdges, edgeNames, KeyboardTracking, Composer, Ancestors, AncestorSheet, FittedPanes, Camera, Segments, Strip, Carousel, VerticalBar, BottomToolbar, InlineTitle, LargeTitle, PushedTitle, HeaderSearch, More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FittedScreen, FittedSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
+use KeyboardList, KeyboardResize, KeyboardEdges, edgeNames, KeyboardTracking, Composer, Ancestors, AncestorSheet, FittedPanes, Camera, Segments, Strip, Carousel, VerticalBar, BottomToolbar, InlineTitle, LargeTitle, PushedTitle, HeaderSearch, More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FittedScreen, FittedSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
 use ScrollPolicies, MovingEdge, Margins from "./scroll-policies.contract"
 use ArrangementScreen from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
@@ -37,6 +37,8 @@ routes nav:
       fitted-cover "/safe-areas/sheet-fitted/sheet" modal detents="fit-content"
     sheet-form "/safe-areas/sheet-form":
       form-cover "/safe-areas/sheet-form/sheet" modal sizing="form"
+    keyboard-list "/safe-areas/keyboard"
+    keyboard-resize "/safe-areas/keyboard-resize"
     keyboard-tracking "/safe-areas/keyboard-tracking"
     composer "/safe-areas/composer"
     ancestors "/safe-areas/ancestors":
@@ -234,6 +236,10 @@ component DuoLab:
     nav = push(nav, path("sheet-form"))
   action presentForm:
     nav = push(nav, path("form-cover"))
+  action openKeyboardList:
+    nav = push(nav, path("keyboard-list"))
+  action openResize:
+    nav = push(nav, path("keyboard-resize"))
   action openTracking:
     nav = push(nav, path("keyboard-tracking"))
   action openComposer:
@@ -598,6 +604,10 @@ component DuoLab:
                 FormScreen(routeKey=`${entry.id}`, open=presentForm)
               if entry.name == "form-cover":
                 FormSheet(routeKey=`${entry.id}`, close=back)
+              if entry.name == "keyboard-list":
+                KeyboardList(routeKey=`${entry.id}`)
+              if entry.name == "keyboard-resize":
+                KeyboardResize(routeKey=`${entry.id}`)
               if entry.name == "keyboard-tracking":
                 KeyboardTracking(routeKey=`${entry.id}`)
               if entry.name == "composer":
@@ -662,6 +672,8 @@ component DuoLab:
                         button "Moving Edge" press=openMovingEdge buttonStyle="bordered" testId="open-moving-edge"
                         button "Full Screen" press=openFullScreen buttonStyle="bordered" testId="open-fullscreen"
                         button "Sheet detents" press=openDetentScreen buttonStyle="bordered" testId="open-sheet-detents"
+                        button "Keyboard List" press=openKeyboardList buttonStyle="bordered" testId="open-keyboard-list"
+                        button "Resizes Content" press=openResize buttonStyle="bordered" testId="open-keyboard-resize"
                         button "Keyboard Tracking" press=openTracking buttonStyle="bordered" testId="open-keyboard-tracking"
                         button "Composer" press=openComposer buttonStyle="bordered" testId="open-composer"
                         button "Ancestors" press=openAncestors buttonStyle="bordered" testId="open-ancestors"

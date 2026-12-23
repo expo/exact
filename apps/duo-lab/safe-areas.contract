@@ -1131,3 +1131,103 @@ component Composer:
         row id="sa-composer-composer" padding=8 gap=8 align-items="center" testId="sa-composer-composer":
           input id="sa-composer-field" value=draft input=write placeholder="Message" aria-label="Message" flex=1 min-height=36 testId="sa-composer-field"
           button "Send" press=send retainFocus=true buttonStyle="filled" testId="sa-composer-send"
+
+type KeyReadings = { safeArea: Insets?, keyboard: Insets?, keyboardUndocked: Insets? }
+type KeyFoot = { observations: KeyReadings? }
+
+fn depthOf(edge: Insets?) -> number? = match edge { case some(i) => some(i.bottom), case none => none }
+fn guideDepth(docked: number?, safe: number?) -> number? = match docked { case some(d) => match safe { case some(s) => some(max(d, s)), case none => none }, case none => none }
+
+component KeyboardList:
+  props:
+    routeKey: string
+  state note = ""
+  action edit(value: string):
+    note = value
+  action show:
+    focus("sa-keyboard-field")
+  action hide:
+    blur()
+  resource box = exactGeometry("sa-keyboard-probe") as shape EditorGuide
+  resource chain = exactNativeChain("sa-keyboard-list") as shape Hierarchy
+  resource foot = exactGeometry("sa-keyboard-foot") as shape KeyFoot
+  resource list = exactGeometry("sa-keyboard-list") as shape Port
+  derive expected = restsAbove(box, chain, 0)
+  derive docked = match foot.observations { case some(o) => depthOf(o.keyboard), case none => none }
+  derive undocked = match foot.observations { case some(o) => depthOf(o.keyboardUndocked), case none => none }
+  derive safe = match foot.observations { case some(o) => depthOf(o.safeArea), case none => none }
+  derive reach = match box.ownerSize { case some(s) => match keyTop(box) { case some(y) => some(s.height - y), case none => some(0) }, case none => none }
+  derive guide = guideDepth(docked, safe)
+  derive bottom = match list.frame { case some(f) => match list.scroll { case some(s) => some(f.y + f.height - s.adjustedContentInset.bottom), case none => none }, case none => none }
+  view:
+    column navigationKey=routeKey navigationScroll="sa-keyboard-list" class=NavigationSurface testId="screen-sa-keyboard":
+      header:
+        text "Keyboard List" role="heading" aria-level=1
+        button "Show Keyboard" press=show retainFocus=true testId="sa-keyboard-show"
+        button "Hide" press=hide testId="sa-keyboard-hide"
+      column id="sa-keyboard-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true
+      column id="sa-keyboard-foot" position="absolute" left=0 right=0 bottom=0 height=1 -exact-safe-area-ignore="bottom" pointer-events="none" aria-hidden=true
+      column flex=1 min-height=0 -exact-safe-area-ignore="keyboard bottom":
+        scroll id="sa-keyboard-list" flex=1 min-height=0 testId="sa-keyboard-list":
+          column padding=16 gap=10:
+            text "Tap Show Keyboard to focus the note at the end of the list. Hide returns the bottom edge to the safe area." color="-exact-secondary-label"
+            text "Visible list bottom" font-weight=600
+            text `${positionSaid(bottom)}  ·  expected ${positionSaid(expected)}` testId="sa-keyboard-list-bottom"
+            text positionCheck(bottom, expected) testId="sa-keyboard-list-verdict"
+            text "Docked keyboard" font-weight=600
+            text "Type a note, then open and close the display. The note should stay above the keys as these lines wrap."
+            text "Floating keyboard" font-weight=600
+            text "On iPad, move the keyboard over the insertion point. The note should move clear without shortening the entire page."
+            text "Hardware keyboard" font-weight=600
+            text "With the software keyboard hidden, the shortcuts bar can still take space. The default guide also includes the bottom safe area."
+            text "Overlap at the page edge" font-weight=600
+            text `Docked  ${positionSaid(docked)}` testId="sa-keyboard-docked"
+            text `Including floating  ${positionSaid(undocked)}` testId="sa-keyboard-undocked"
+            text `Default guide  ${positionSaid(guide)}` testId="sa-keyboard-guide"
+            text `Keyboard depth  ${positionSaid(reach)}` testId="sa-keyboard-depth"
+            text "Note" font-weight=600
+            input id="sa-keyboard-field" value=note input=edit placeholder="Type here" aria-label="Note" min-height=36 testId="sa-keyboard-field"
+
+component KeyboardResize:
+  props:
+    routeKey: string
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action hide:
+    blur()
+  resource viewport = exactViewport() as shape Size
+  resource box = exactGeometry("sa-resize-probe") as shape EditorGuide
+  resource chain = exactNativeChain("sa-resize-scroll") as shape Hierarchy
+  resource neither = exactGeometry("sa-resize-neither") as shape Probe
+  resource container = exactGeometry("sa-resize-container") as shape Probe
+  resource keyboard = exactGeometry("sa-resize-keyboard") as shape Probe
+  resource both = exactGeometry("sa-resize-both") as shape Probe
+  derive expected = restsAbove(box, chain, 0)
+  view:
+    column navigationKey=routeKey navigationScroll="sa-resize-scroll" class=Surface padding-bottom=0 testId="screen-sa-keyboard-resize":
+      header:
+        text "Resizes Content" role="heading" aria-level=1
+        button "Hide" press=hide testId="sa-resize-hide"
+      column id="sa-resize-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true
+      scroll id="sa-resize-scroll" flex=1 min-height=0 testId="sa-resize-scroll":
+        column padding=12 gap=8:
+          input id="sa-resize-field" value=draft input=edit placeholder="Tap to show the keyboard" aria-label="Resize field" min-height=36 testId="sa-resize-field"
+          text `Document  ${viewport.width} × ${viewport.height}` testId="sa-resize-viewport"
+          text `Content bottom  ${positionSaid(expected)}` testId="sa-resize-content"
+          text "Column bottoms, left to right" font-weight=600
+          text `${positionSaid(probeBottom(neither))}  ${positionSaid(probeBottom(container))}  ${positionSaid(probeBottom(keyboard))}  ${positionSaid(probeBottom(both))}` testId="sa-resize-bottoms"
+          text "Each column names what it ignores. The document keeps its height as the keyboard moves." color="-exact-secondary-label"
+      row align-items="stretch" gap=4:
+        column flex=1 padding-bottom="var(--exact-safe-area-inset-bottom)":
+          column id="sa-resize-neither" height=84 padding=6 box-sizing="border-box" background-color="-exact-secondary-fill" testId="sa-resize-neither":
+            text "Neither" font-weight=600
+        column flex=1 -exact-safe-area-ignore="container bottom":
+          column id="sa-resize-container" flex=1 padding=6 box-sizing="border-box" background-color="-exact-system-teal" testId="sa-resize-container":
+            text "Safe area" font-weight=600
+        column flex=1 -exact-safe-area-ignore="keyboard bottom" padding-bottom="var(--exact-safe-area-inset-bottom)":
+          column id="sa-resize-keyboard" flex=1 padding=6 box-sizing="border-box" background-color="-exact-system-orange" testId="sa-resize-keyboard":
+            text "Keyboard" font-weight=600
+        column flex=1 -exact-safe-area-ignore="bottom":
+          column id="sa-resize-both" flex=1 padding=6 box-sizing="border-box" background-color="-exact-system-indigo" testId="sa-resize-both":
+            text "Both" font-weight=600 color="white"
