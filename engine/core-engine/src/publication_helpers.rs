@@ -197,32 +197,6 @@ pub(crate) fn navigates(row: &exact_core::scene_delta::TextNode) -> bool {
         || is_split_placeholder(row)
 }
 
-/// A scene's node items and side rows, and the bytes they hold: what comparing or copying
-/// it visits. Development builds read it for the table-work counters.
-#[cfg(debug_assertions)]
-pub(crate) fn extent(t: &Tables) -> (u64, u64) {
-    struct Rows<'a>(&'a exact_scene::Sides, u64, u64);
-    impl exact_scene::Visit for Rows<'_> {
-        fn side<R: exact_scene::Side>(&mut self) {
-            for (_, text) in R::of(self.0).values() {
-                self.1 += 1;
-                self.2 += (core::mem::size_of::<(u64, R, String)>() + text.len()) as u64;
-            }
-        }
-    }
-    let mut rows = Rows(&t.sides, 0, 0);
-    exact_scene::each_side(&mut rows);
-    let items = t.items.len() as u64;
-    let children: usize = t.items.iter().map(|i| i.children.len()).sum();
-    let bytes = items * core::mem::size_of::<Item>() as u64 + 4 * children as u64;
-    (items + rows.1, bytes + rows.2)
-}
-
-#[cfg(not(debug_assertions))]
-pub(crate) fn extent(_: &Tables) -> (u64, u64) {
-    (0, 0)
-}
-
 pub(crate) fn fault(e: exact_core::CoreFault) -> String {
     format!("published scene: {e:?}")
 }
@@ -265,7 +239,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             for &child in &last.tables.items[last.rows.index(row.id)?].children {
                 let id = numbers.id(child)?;
                 let (_, s) = self.site(core, id)?;
-                if crate::stacking::Inputs::child_reads_item(core, &reader.get(id)?, s) {
+                if crate::stacking::child_reads_item(core, &reader.get(id)?, s) {
                     return None;
                 }
             }
