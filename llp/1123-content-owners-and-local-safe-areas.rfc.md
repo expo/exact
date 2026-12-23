@@ -136,6 +136,12 @@ directional and physical input distinct and honour controller minima
 where enabled. In a grouped list, charge only the margin remaining
 inside the column. A change of column can change that amount.
 
+A readable region used for padding can differ from the readable
+content guide on the same view. Compare the text’s two side gaps with
+the region and the guide reading with the guide’s frame. For corner
+adaptation use the horizontal result on the sides and the vertical
+result above and below. An edge may need no additional clearance.
+
 ### D9 — What a box reads
 
 `var(--exact-safe-area-inset-top, 0px)` reads local overlap. For a bar
@@ -286,7 +292,8 @@ animation, focus or pixels.
 | C25, C27, C28, C29, C29a | Docked, floating and hardware keyboards preserve reveal, resize policy and tracking. | D7 and `geometry_keyboard_tracking_is_measured_independently_of_frame_and_depth`. Check caret visibility with each keyboard. |
 | C30, C31, C32 | Artwork can reach an edge while its controls honour an opt-out and minimum padding. | D4, D5 and LLP 1263.001. Compare the image and control frames separately. |
 | C33, C33a, C40 | Adjacent and contained scrollers keep content, tracks and effects independent. | Duo Lab Carousel, D14 and LLP 1245.000 S3–S4. Insert a composer and repeat at both ends. |
-| C34, C35, C36 | Margins, logic and reservations follow the reader’s own column. | LLP 1263.000 D5. Change only the column minimum, then withdraw it. |
+| C34 | Each view reports its own margins, corners, readable region and guide. | Duo Lab Margins and `view_margins` compare readings and text edges with UIKit within half a point before and after exchanging directional margins and restoring them. |
+| C35, C36 | Logic and reservations follow the reader’s own column. | LLP 1263.000 D5. Change only the column minimum, then withdraw it. |
 | C37, C38, C39 | Edge bars, controller extension and surface reach have distinct effects. | D11–D13. Check adjoining and separated surfaces with opaque and transparent bars. |
 | C41, C42, C43 | Ancestor readings, embedded views and split columns follow native containment. | LLP 1263.000 D6 and LLP 1263.001. Collapse a column and check for stale ancestors. |
 | C44 | Feedback settles or refuses without an intermediate frame. | D6. Retry with an independent input. |
