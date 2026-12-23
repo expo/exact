@@ -17,6 +17,7 @@ export const contextMenu = `component App:
       link href="https://example.org/detail" contextmenu=aim contextPopover="menu" testId="row":
         text "Row"
       button "Outside" pointerup=outside testId="outside"
+      button "Open" popovertarget="menu" testId="opener"
       input aria-label="Field" testId="field"
       column id="menu" popover="auto" role="menu" aria-label="Row" toggle=turned:
         button "Delete" press=choose testId="item"
@@ -84,6 +85,23 @@ export async function staysOpen(page, engine) {
   await page.keyboard.press('Escape');
   expect(await open()).toBe(false);
   await page.waitForFunction(() => document.activeElement.dataset.testid === 'outside');
+  // The next time a button opens the same menu, and Escape gives the focus back to that button.
+  await page.getByTestId('opener').focus();
+  await page.keyboard.press('Enter');
+  await page.getByTestId('item').focus();
+  await press();
+  await release();
+  await page.keyboard.press('Escape');
+  expect(await open()).toBe(false);
+  await page.waitForFunction(() => document.activeElement.dataset.testid === 'opener');
+  // An Escape that the page uses for something else does not close the menu.
+  await press();
+  await page.evaluate(() => addEventListener('keydown', e => e.preventDefault(), {once:true}));
+  await page.keyboard.down('Escape');
+  await release();
+  await page.keyboard.up('Escape');
+  expect(await open()).toBe(true);
+  await page.keyboard.press('Escape');
   // The menu comes back with the focus it had. A field outside it keeps the focus and its draft.
   for (const id of ['drag','field']) {
     await press();

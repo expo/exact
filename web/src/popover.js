@@ -12,15 +12,19 @@ function popoverCommand([method,id,source],key){
     return node;
   });
 }
-/*context{*/let contextPress,contextBefore;
+/*context{*/let contextPress;
+// The element that had the focus when each popover opened, whatever opened it.
+const contextBefore=new WeakMap();
+r.addEventListener('beforetoggle',e=>{
+  if(e.newState==='open')contextBefore.set(e.target,r.getRootNode().activeElement);
+},true);
 function contextPopover(e){
   const trigger=e.target.closest('[data-exact-context]');
   if(!trigger?.dataset.exactContext||!r.contains(trigger))return;
-  const root=trigger.getRootNode(),active=root.activeElement;
+  const root=trigger.getRootNode();
   const menu=popoverCommand(['showPopover',trigger.dataset.exactContext,trigger],trigger.dataset.k?.replace(/^n[0-9]+/,''));
   if(!menu)return;
   e.preventDefault();
-  if(!menu.contains(active))contextBefore=active;
   if(!menu.contains(root.activeElement))
     menu.querySelector('button:enabled:not([aria-disabled=true]),a[href],[tabindex="0"]')?.focus();
   contextPress?.abort();
@@ -28,13 +32,14 @@ function contextPopover(e){
   // WebKit and Firefox take the release of this press for one outside the menu, and hide the
   // menu before they send pointerup. Show it again there, with the focus it had.
   const press=contextPress=new AbortController(),listen={capture:true,signal:press.signal};
-  const before=contextBefore,focused=root.activeElement;
+  const before=contextBefore.get(menu),focused=root.activeElement;
   let hidden=0,held,escape;
   // A submenu can stand beside the menu, so listen at the mount.
   r.addEventListener('beforetoggle',e=>{
     if(e.newState!=='closed')return;
     held=root.activeElement;
-    hidden=escape||e.source?0:e.timeStamp;
+    // The app can have used the Escape for something else.
+    hidden=escape&&!escape.defaultPrevented||e.source?0:e.timeStamp;
     escape=false;
     // A script's hide is over by now. The browser's own still waits for this event.
     queueMicrotask(()=>{if(!menu.matches(':popover-open'))hidden=0;});
@@ -42,7 +47,7 @@ function contextPopover(e){
   // A second button sends no pointerdown while the first is down.
   for(const type of ['pointerdown','mousedown','pointercancel'])addEventListener(type,()=>press.abort(),listen);
   for(const type of ['keydown','keyup'])
-    addEventListener(type,e=>{escape=type==='keydown'&&e.key==='Escape';},listen);
+    addEventListener(type,e=>{escape=type==='keydown'&&e.key==='Escape'&&e;},listen);
   addEventListener('pointerup',e=>{
     press.abort();
     // If the focus has left the menu meanwhile, the menu stays closed.
