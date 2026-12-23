@@ -477,7 +477,9 @@ impl Item {
                 _ => return None,
             }
         };
-        let input = intrinsic_input(ctx.tree, self.node, &space);
+        let mut input = intrinsic_input(ctx.tree, self.node, &space);
+        input.fits_nested_table =
+            !intrinsic_main && c.main == 1 && s.part == Some(BoxPart::NestedTable);
         Some((
             offer,
             self.question(s, QuestionKind::Intrinsic(input)),
@@ -901,7 +903,7 @@ impl Item {
     pub fn refits_to_percentages(&self, c: &Container, tree: &dyn LayoutTree) -> bool {
         self.definite_main(c)
             && tree.hints(self.node).intrinsic_depends_on_block != 0
-            && tree.deps(self.node).reads_basis(1, false)
+            && may_read_basis(tree, self.node, 1)
     }
 
     /// The hypothetical cross size of a flex item (Flexbox §9.4).
@@ -923,7 +925,9 @@ impl Item {
         let offer = if c.main == 1
             && c.inner[0].is_none()
             && parent.available[0] == Available::MaxContent
-            && (self.fits_column_width(style, c) || self.width_reads_height(tree))
+            && (self.fits_column_width(style, c)
+                || style.size[0].is_intrinsic_keyword()
+                || self.width_reads_height(tree))
         {
             self.use_preferred_height(style, space);
             Available::MaxContent
@@ -931,6 +935,7 @@ impl Item {
             return None;
         } else if style.aspect_ratio.is_none()
             && (self.needs_inline_fit
+                || style.size[0].is_intrinsic_keyword()
                 || style.size[0] == LengthValue::Auto
                     // The widest item sizes its line before that line stretches it.
                     && (!self.stretch
@@ -954,10 +959,15 @@ impl Item {
         } else {
             return None;
         };
+        // Percentages do not resolve against its own height, which the flex basis replaced.
+        space.ignore_own_size[1] |= space.fixed[1].is_some_and(|(_, definite)| !definite.0);
         // Keep the unconstrained fit for placement. The line can relax a
         // maximum that constrained this first measurement.
         space.ignore_own_bounds[0] |= self.stretch_bound;
-        *kind = QuestionKind::Intrinsic(intrinsic_input(tree, self.node, space));
+        *kind = QuestionKind::Intrinsic(IntrinsicInput {
+            fits_nested_table: style.part == Some(BoxPart::NestedTable),
+            ..intrinsic_input(tree, self.node, space)
+        });
         Some(offer)
     }
 
@@ -1293,11 +1303,7 @@ fn natural_width_flex(
     *budget -= children.len() as u16;
     let calc = tree.calc_table();
     let is_block = s.display == Display::Block;
-    let is_row = !is_block
-        && matches!(
-            s.flex_direction,
-            FlexDirection::Row | FlexDirection::RowReverse
-        );
+    let is_row = !is_block && !s.flex_direction.is_column();
     for &c in children {
         let cs = tree.style(c);
         if cs.display == Display::None {
