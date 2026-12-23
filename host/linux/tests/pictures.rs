@@ -192,7 +192,8 @@ fn the_same_picture_fits_each_box_and_stays_inside_it() {
       image "scope" width=2 height=1 object-fit="scale-down" aria-label="Shrink"
       column width=3 height=4 overflow="hidden"
         image "scope" width=4 height=4 object-fit="cover" border-radius=2 aria-label="Round"
-      image "scope" width=4 height=4 border="1px solid red" border-radius=3 aria-label="Framed""#,
+      image "scope" width=4 height=4 border="1px solid red" border-radius=3 aria-label="Framed"
+      image "scope" width=1 height=1 object-fit="fill" aria-label="Thumbnail""#,
     );
     let stripes = [GREY, BLACK, BLACK, GREY, GREY, BLACK, BLACK, GREY];
     drawn.borrow_mut().next = Some(picture(stripes));
@@ -211,6 +212,7 @@ fn the_same_picture_fits_each_box_and_stays_inside_it() {
     assert_eq!(row(17), [white, black, black, white]);
     assert_eq!(row(18), [black, black, black, white]);
     assert_eq!(row(23), [0xff0000, grey, black, black]);
+    assert_eq!(row(27), [black, white, white, white]);
 }
 
 #[test]
@@ -369,9 +371,9 @@ fn current_color_follows_each_image_through_a_change_of_ink() {
 
 #[test]
 fn clipped_picture_keeps_its_source_coordinates() {
-    let image = picture([
-        BLACK, GREY, CLEAR, 0xff000080, GREY, CLEAR, BLACK, 0x008800ff,
-    ]);
+    let (red, green) = (0xff00_0080, 0x0088_00ff);
+    let pixels = [BLACK, GREY, CLEAR, red, GREY, CLEAR, BLACK, green, GREY];
+    let image = raster(3, 3, pixels);
     let area = Rect::snap(1., 1., 9., 6.);
     let clip = Clip {
         rect: area,
@@ -386,9 +388,10 @@ fn clipped_picture_keeps_its_source_coordinates() {
         1,
         "a hidden picture keeps the solid ground"
     );
-    actual.picture(&image, Rect::snap(-2., 0., 12., 8.), clip);
-    for (i, colour) in image.pixels.into_iter().enumerate() {
-        let cell = Rect::snap((i % 4 * 3) as f32 - 2., (i / 4 * 4) as f32, 3., 4.);
+    actual.picture(&image, Rect::snap(-2., 0., 10., 8.), clip);
+    let (w, h) = (10. / 3., 8. / 3.);
+    for (i, colour) in pixels.into_iter().enumerate() {
+        let cell = Rect::snap((i % 3) as f32 * w - 2., (i / 3) as f32 * h, w, h);
         expected.fill(cell, SQUARE, clip, colour);
     }
     assert_eq!(actual, expected);

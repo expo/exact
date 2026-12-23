@@ -203,8 +203,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
   picture so cropping keeps the same samples. When the widths match,
   each visible column maps directly to its source column.
 
-  Nearest sampling is the default. With `smooth-pictures`, a session
-  can register a still provider through `Host::smooth_pictures_with`.
+  By default, draw the source pixel nearest the centre of each display pixel.
+  On a tie, choose the earlier source pixel. With `smooth-pictures`,
+  a session can register a still provider through `Host::smooth_pictures_with`.
   Apps that supply pictures directly in a `View` can enable
   `smooth-view-pictures` for both `paint` and `paint_native`.
   When each destination pixel spans at least eight source pixels on
