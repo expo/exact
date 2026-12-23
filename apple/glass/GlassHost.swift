@@ -12,7 +12,7 @@ private func isGlassMaterial(_ material: UInt32) -> Bool {
 // that fades to clear at its bottom, sized by the view's own bounds.
 // `ProgressiveBlur.swift` draws it, and only a plan that names it links that file.
 private let progressiveMaterial: UInt32 = 37
-private func progressiveBlurHook(_: some UIView, _: some UIView, _: Float?) {}
+private func progressiveBlurHook(_: some UIView, _: Float?) {}
 
 @MainActor
 func barHasGlass(_ host: SessionView, _ id: UInt32) -> Bool {
@@ -192,8 +192,7 @@ private final class GlassHost {
     {
       effect.applied = row
       applyEffect(to: effect, row)
-      progressiveBlurHook(
-        session, effect, row.material == progressiveMaterial ? row.blur_radius : nil)
+      progressiveBlurHook(effect, row.material == progressiveMaterial ? row.blur_radius : nil)
       if #available(iOS 26, *), !isGroup, isGlassMaterial(row.material), row.interactive == 2 {
         if effect.press == nil {
           let press = GlassPress(target: nil, action: nil)

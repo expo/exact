@@ -331,12 +331,14 @@ fn progressive_blur_probe(blur: &str) -> std::process::Output {
         [BOX_HOST, include_str!("ProgressiveBlurProbe.swift")].concat(),
     )
     .unwrap();
-    let setting = "UIAccessibility.isReduceTransparencyEnabled";
-    fs::write(
-        &source,
-        blur.replace(setting, "ProgressiveBlurProbe.reduced"),
-    )
-    .unwrap();
+    // The probe has no app, so it has neither the setting nor a window.
+    let blur = blur
+        .replace(
+            "UIAccessibility.isReduceTransparencyEnabled",
+            "ProgressiveBlurProbe.reduced",
+        )
+        .replace(".window != nil", ".superview != nil");
+    fs::write(&source, blur).unwrap();
     let bin = temp.path().join("progressive_blur");
     compile_scene(
         &[
@@ -372,9 +374,14 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
             "the foreground leaked into its backdrop",
         ),
         (
-            "    blur.refresh()\n    blur.laidOut = CACurrentMediaTime()",
-            "    if blur.kernel.width == 0 { blur.refresh() }",
+            "self?.view?.setNeedsLayout()",
+            "_ = self",
             "the blur kept the frame before the scroll",
+        ),
+        (
+            "interval: CFTimeInterval = 1 / 30",
+            "interval: CFTimeInterval = 0",
+            "looks in the time of",
         ),
         (
             "context.setFillColor(effect.standIn",

@@ -5,16 +5,16 @@ import UIKit
 /// at its top and not at all at its bottom, with no tint. UIKit has no public variable blur, so this
 /// draws the layers behind the box into a bitmap, blurs that and shows it under the foreground.
 ///
-/// The bitmap must belong to the same frame as the content around it. A scroll marks the box for
-/// layout, which runs inside the commit that moves the content. Every other change is caught before
-/// the run loop sleeps, ahead of Core Animation's own commit there.
+/// The bitmap must belong to the same frame as the content around it. A scroll behind the box marks
+/// it for layout, which runs inside the commit that moves the content. Every other change is caught
+/// before the run loop sleeps, ahead of Core Animation's own commit there.
 @MainActor
 final class ProgressiveBlur {
   private static let token = NSObject()
   private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
   /// Blurs behind `view` and draws into its content view, which clips and sizes the result.
-  static func set(_ session: UIView, _ view: UIVisualEffectView, _ radius: Float?) {
+  static func set(_ view: UIVisualEffectView, _ radius: Float?) {
     let current = objc_getAssociatedObject(view, key) as? ProgressiveBlur
     guard let radius, radius > 0 else {
       guard current != nil else { return }
@@ -28,31 +28,23 @@ final class ProgressiveBlur {
       objc_setAssociatedObject(view, key, blur, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       blur.observe()
     }
-    let views = blurred(in: session) ?? .weakObjects()
-    views.add(view)
-    objc_setAssociatedObject(session, key, views, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     view.setNeedsLayout()
   }
 
   static func layout(_ view: UIView) {
-    guard let blur = objc_getAssociatedObject(view, key) as? ProgressiveBlur else { return }
-    blur.refresh()
-    blur.laidOut = CACurrentMediaTime()
+    (objc_getAssociatedObject(view, key) as? ProgressiveBlur)?.refresh()
   }
 
-  static func scrolled(_ session: UIView) {
-    for view in blurred(in: session)?.allObjects ?? [] { view.setNeedsLayout() }
-  }
-
-  private static func blurred(in session: UIView) -> NSHashTable<UIView>? {
-    objc_getAssociatedObject(session, key) as? NSHashTable<UIView>
-  }
+  /// The least time between two looks behind the box that no scroll asked for. Any work on the main
+  /// thread wakes the run loop, and an assistive app alone can do so hundreds of times a second.
+  private static let interval: CFTimeInterval = 1 / 30
 
   private weak var view: UIVisualEffectView?
   private var radius: Float = 0
   private var kernel = RowBlur()
-  private var laidOut: CFTimeInterval = 0
+  private var refreshed: CFTimeInterval = 0
   private var rechecking = false
+  private let scrolls = NSMapTable<UIScrollView, NSKeyValueObservation>.weakToStrongObjects()
   private var opaque = false
 
   private init(_ view: UIVisualEffectView) { self.view = view }
@@ -72,12 +64,25 @@ final class ProgressiveBlur {
 
   private func settle() {
     guard view?.window != nil else { return }
-    // The run loop passes here several times a frame while scrolling. Look again after the last.
-    if CACurrentMediaTime() - laidOut > 0.012 { return refresh() }
+    if CACurrentMediaTime() - refreshed >= Self.interval { return refresh() }
+    // Look again after the last of the passes that come too soon.
     guard !rechecking else { return }
     rechecking = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.interval) { [weak self] in
       self?.rechecking = false
+    }
+  }
+
+  private func observe(_ found: Set<UIScrollView>) {
+    for case let scroll as UIScrollView in scrolls.keyEnumerator().allObjects
+    where !found.contains(scroll) {
+      scrolls.removeObject(forKey: scroll)
+    }
+    for scroll in found where scrolls.object(forKey: scroll) == nil {
+      let observation = scroll.observe(\.contentOffset) { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.view?.setNeedsLayout() }
+      }
+      scrolls.setObject(observation, forKey: scroll)
     }
   }
 
@@ -86,6 +91,7 @@ final class ProgressiveBlur {
     let size = view.bounds.size
     let (width, height) = (size.width.rounded(.up), size.height.rounded(.up))
     kernel.resize(Int(width), Int(height), sigma: radius)
+    defer { refreshed = CACurrentMediaTime() }
     // `render(in:)` outside a transaction opens one, which wakes the run loop again forever.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -99,7 +105,9 @@ final class ProgressiveBlur {
     guard !opaque else { return }
     kernel.capture { context in
       context.scaleBy(x: width / size.width, y: height / size.height)
-      Backdrop(of: view.layer, in: context).draw()
+      var backdrop = Backdrop(of: view.layer, in: context)
+      backdrop.draw()
+      observe(backdrop.scrolls)
     }
     if let image = kernel.blurIfChanged() { view.contentView.layer.contents = image }
   }
@@ -115,6 +123,7 @@ private struct Backdrop {
   let target: CALayer
   let context: CGContext
   private var path: [CALayer] = []
+  private(set) var scrolls: Set<UIScrollView> = []
 
   init(of target: CALayer, in context: CGContext) {
     (self.target, self.context) = (target, context)
@@ -130,7 +139,7 @@ private struct Backdrop {
     }
   }
 
-  func draw() {
+  mutating func draw() {
     guard path.count > 1, let root = path.last else { return }
     let origin = target.convert(CGPoint.zero, from: root)
     let x = target.convert(CGPoint(x: 1, y: 0), from: root)
@@ -144,7 +153,8 @@ private struct Backdrop {
 
   /// Draws `layer` in its own coordinates. `above` is its index in `path`, or nil off the path.
   /// True once the walk reached the target, after which nothing else is behind it.
-  private func draw(_ layer: CALayer, above: Int?) -> Bool {
+  private mutating func draw(_ layer: CALayer, above: Int?) -> Bool {
+    if layer.masksToBounds, let scroll = layer.delegate as? UIScrollView { scrolls.insert(scroll) }
     if above == nil {
       let visible = context.boundingBoxOfClipPath
       let effect = layer.delegate as? UIVisualEffectView

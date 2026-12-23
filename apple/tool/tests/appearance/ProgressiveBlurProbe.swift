@@ -11,13 +11,20 @@ extension SessionView {
 
 func refreshGradient(_ view: UIView) {}
 
-@MainActor func progressiveBlurHook(
-  _ session: SessionView, _ view: UIVisualEffectView, _ radius: Float?
-) {
-  ProgressiveBlur.set(session, view, radius)
+@MainActor func progressiveBlurHook(_ view: UIVisualEffectView, _ radius: Float?) {
+  ProgressiveBlur.set(view, radius)
 }
 @MainActor func layoutProgressiveBlurHook(_ view: UIVisualEffectView) {
   ProgressiveBlur.layout(view)
+}
+
+/// Counts how often the box looks at what is behind it.
+final class CountingLayer: CALayer {
+  nonisolated(unsafe) static var drawn = 0
+  override func render(in context: CGContext) {
+    Self.drawn += 1
+    super.render(in: context)
+  }
 }
 
 /// Black and white columns under a box that fades its blur out downward, with a red square in it.
@@ -99,9 +106,27 @@ struct ProgressiveBlurProbe {
     // this row, and still covers what is behind it.
     let before = pixel(4, box - 16).y
     scroll.contentOffset.x = 8
-    ProgressiveBlur.scrolled(host)
     pixel = draw()
     check(abs(before - pixel(4, box - 16).y) > 150, "the blur kept the frame before the scroll")
+
+    // Other work on the main thread wakes the run loop far more often than a frame is shown.
+    let counter = CountingLayer()
+    counter.frame = CGRect(x: 24, y: 0, width: 8, height: 8)
+    scroll.layer.addSublayer(counter)
+    func pass(_ count: Int) {
+      for _ in 0..<count { CFRunLoopRunInMode(.defaultMode, 0.001, false) }
+    }
+    let start = CACurrentMediaTime()
+    pass(300)
+    let most = Int((CACurrentMediaTime() - start) * 30) + 2
+    check(CountingLayer.drawn > 0, "the run loop never looked behind the box")
+    check(CountingLayer.drawn <= most, "\(CountingLayer.drawn) looks in the time of \(most)")
+    counter.backgroundColor = UIColor.green.cgColor
+    counter.bounds.size = CGSize(width: 2 * width, height: 2 * height)
+    pass(60)
+    let changed = draw()(24, 2)
+    check(changed.y > 200 && changed.x < 60, "a change behind the box was missed: \(changed)")
+    counter.removeFromSuperlayer()
 
     // With Reduce Transparency the box is opaque, as the system's own materials are.
     reduced = true

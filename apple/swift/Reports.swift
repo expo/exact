@@ -165,7 +165,6 @@ extension SessionView: UIScrollViewDelegate {
     if active { setRowRasterScrollerActive(self, id, true) }
     checkRowRasterPendingScroll(self, scroll)
     rebalanceImagePriorities(self)
-    scrollProgressiveBlurHook(self)
     enqueueScroll(
       scroll, allowQuiet: true, interactive: active || reports.scrollingToTop.contains(id))
   }
@@ -417,7 +416,6 @@ private func setRowRasterScrollerActive(_: some UIView, _: UInt32, _: Bool) {}
 private func checkRowRasterPendingScroll(_: some UIView, _: UIScrollView) {}
 private func startNearbyImagesHook(_: some UIView, _: UIScrollView, _: Double) {}
 private func rebalanceImagePriorities(_: some UIView) {}
-private func scrollProgressiveBlurHook(_: some UIView) {}
 private func scrollDragStartHook(_: some UIView, _: UInt32) {}
 private func listGestureHook(_: some UIView, _: UInt32, _: UInt32) -> Bool { false }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
