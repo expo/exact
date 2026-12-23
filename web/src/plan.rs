@@ -976,7 +976,7 @@ impl<'p> Plan<'p> {
 
     /// Whether the view emits a list whose rows extend an outer key. It must count every such list
     /// that `view_arms::regions` emits, or that list's rows lose the outer key.
-    pub(crate) fn has_nested_rows(&self) -> bool {
+    fn has_nested_rows(&self) -> bool {
         self.regions.iter().enumerate().any(|(id, region)| {
             crate::viewport_list::nested_each(self, id)
                 && crate::regions::included(self, region.parent, region.arm)
@@ -984,6 +984,12 @@ impl<'p> Plan<'p> {
                     .arm_path(region.arm)
                     .all(|(arm, _)| !crate::bindings::dead_length_arms(self).contains(&arm))
         })
+    }
+
+    /// Rows inside rows need their parent's key in front, unless the whole key is written already.
+    pub(crate) fn note_nested_rows(&self, qualified: bool) {
+        let prefix = !self.facts.flat_view.get() && !qualified && self.has_nested_rows();
+        self.facts.each_prefix.set(prefix);
     }
 
     pub(crate) fn baked_site(&self, node: &exact_plan::NodesRow) -> bool {

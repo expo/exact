@@ -275,9 +275,7 @@ pub(crate) fn view(
     scope.flat = plan.facts.flat_view.get();
     scope.instances = instances;
     scope.qualified_keys = repeat_keys_qualified(plan, instances, census.session_selection);
-    plan.facts
-        .each_prefix
-        .set(!scope.flat && !scope.qualified_keys && plan.has_nested_rows());
+    plan.note_nested_rows(scope.qualified_keys);
     let split = crate::routes::split::active(plan, census);
     scope.root_text =
         scope.flat && instances && !split && arm.is_none() && range_rows::root_text(plan);
