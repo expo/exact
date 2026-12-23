@@ -232,10 +232,11 @@ fn read_only_pickers_keep_their_values() {
     let product = build::build_simulator_app("readonly-pickers", &source).unwrap();
     let sim = Simulator::create().unwrap();
     simctl(&["install", &sim.id, product.bundle.to_str().unwrap()]).unwrap();
-    ui::run_xctest(
+    let run = ui::run_xctest(
         &sim,
         "testReadonly",
         &include_str!("ReadonlyPickers.swift").replace("BUNDLE", id),
-    )
-    .unwrap();
+    );
+    simctl(&["uninstall", &sim.id, id]).unwrap();
+    run.unwrap();
 }

@@ -10,7 +10,7 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
   private var value: PickerValue?
 
   func apply(_ view: SessionView, _ id: UInt32) {
-    guard let snapshot = view.snapshot, let node = snapshot.node(id) else { return }
+    guard let snapshot = view.snapshot else { return }
     if host == nil {
       configuration = .gray()
       addTarget(self, action: #selector(openCalendar), for: .primaryActionTriggered)
@@ -19,7 +19,7 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
       isTime: false, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
     if let input = target?.target,
       input.node != id || host !== view || !snapshot.acceptsTarget(id, generation: input.generation)
-        || snapshot.inert(id) || day != value || node.flags & SceneFlag.fieldReadonly != 0
+        || snapshot.inert(id) || day != value
     {
       close()
     }

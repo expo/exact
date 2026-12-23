@@ -1,10 +1,7 @@
 import UIKit
 
 enum Table { case formcontrol }
-enum SceneFlag {
-  static let disabled: UInt32 = 1
-  static let fieldReadonly: UInt32 = 2
-}
+enum SceneFlag { static let disabled: UInt32 = 1 }
 struct ExactSceneFormControl {
   var flags: UInt32
   var min: Float
@@ -21,9 +18,10 @@ final class Snapshot {
   var generation: UInt32 = 1
   var day = ""
   var blocked = false
+  var disabled = false
   var limits: ExactSceneFormControl?
   func node(_ id: UInt32) -> Snapshot? { self }
-  var flags: UInt32 = 0
+  let flags: UInt32 = 0
   func row(_ id: UInt32, _ table: Table) -> ExactSceneFormControl? { limits }
   func inert(_ id: UInt32) -> Bool { blocked }
   func text(_ id: UInt32) -> String { day }
@@ -31,7 +29,9 @@ final class Snapshot {
   func nativeTarget(_ id: UInt32) -> NativeTarget? {
     NativeTarget(target: .init(node: id, generation: generation))
   }
-  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { generation == self.generation }
+  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+    generation == self.generation && !disabled
+  }
 }
 enum SceneNativeEvent { case controlinput, controlchange, filecancel }
 func linksFileCancel() -> Bool { true }
@@ -195,12 +195,12 @@ final class SessionView {
     picker.dateSelection(disabled, didSelectDate: today)
     picker.isEnabled = true
     let locked = await open()
-    scene.flags = SceneFlag.fieldReadonly
+    scene.disabled = true
     picker.apply(host, 7)
     await wait { self.owner.presentedViewController == nil }
     picker.dateSelection(locked, didSelectDate: today)
     precondition(host.events.isEmpty)
-    scene.flags = 0
+    scene.disabled = false
     let replaced = await open()
     host.views.removeAll()
     picker.dateSelection(replaced, didSelectDate: today)

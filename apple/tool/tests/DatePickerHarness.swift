@@ -125,6 +125,10 @@ precondition(!picker.isEnabled && picker.minimumDate == nil && picker.maximumDat
 let kept = picker.date
 picker.setDate(kept.addingTimeInterval(3600), animated: false)
 precondition(picker.date == kept && picker.accessibilityValue == "09:30")
+view.views.removeAll()
+picker.setDate(kept.addingTimeInterval(3600), animated: false)
+precondition(picker.date != kept)
+view.views[7] = picker
 picker.isEnabled = true
 picker.apply(view, 7)
 precondition(picker.isEnabled)

@@ -6,14 +6,12 @@ struct ExactSceneFormControl {
   let max: Float
 }
 enum SceneKind: UInt32 { case date, time }
-enum SceneFlag { static let fieldReadonly: UInt32 = 1 }
 enum Table { case formcontrol }
 struct Snapshot {
   var kind = SceneKind.date.rawValue
   var value = "2024-02-29"
   var limits: ExactSceneFormControl?
   var generation: UInt32 = 1
-  var flags: UInt32 = 0
   var blocked = false
   func node(_ id: UInt32) -> Snapshot? { self }
   func row(_ id: UInt32, _ table: Table) -> ExactSceneFormControl? { limits }
@@ -97,13 +95,6 @@ MainActor.assumeIsolated {
   scene.limits = ExactSceneFormControl(flags: 24, min: 60, max: 90)
   apply(3)
   precondition(picker.dateValue.timeIntervalSince1970 == 5400)
-  scene.flags = SceneFlag.fieldReadonly
-  apply(3)
-  precondition(!picker.isEnabled && picker.dateValue.timeIntervalSince1970 == 5400)
-  edit(3660)
-  scene.flags = 0
-  apply(3)
-  precondition(picker.isEnabled && picker.dateValue.timeIntervalSince1970 == 5400)
   precondition(host.events.isEmpty)
   edit(3660)
   host.snapshot?.blocked = true

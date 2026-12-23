@@ -29,10 +29,12 @@ final class SceneTimePicker: UIDatePicker {
   }
 
   private func changed() {
+    guard acceptsEdits, let host, let id = UInt32(exactly: tag), host.views[id] === self else {
+      return
+    }
     // An open wheel still turns after its input is disabled. Show the app's value again.
-    if !isEnabled, let host, let id = UInt32(exactly: tag) { return apply(host, id) }
-    guard acceptsEdits, isEnabled, let host, let id = UInt32(exactly: tag),
-      host.views[id] === self, let snapshot = host.snapshot, !snapshot.inert(id),
+    guard isEnabled else { return apply(host, id) }
+    guard let snapshot = host.snapshot, !snapshot.inert(id),
       let input = snapshot.nativeTarget(id),
       snapshot.acceptsTarget(id, generation: input.target.generation),
       let value = PickerValue.display(date, isTime: true)

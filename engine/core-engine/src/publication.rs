@@ -1487,6 +1487,9 @@ impl AsRef<Tables> for Projection {
 #[path = "publication_helpers.rs"]
 mod helpers;
 use helpers::fault;
+pub(crate) use helpers::read_only_picker;
+#[cfg(exact_native)]
+pub(crate) use helpers::PICKERS;
 pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Staged};
 
 #[cfg(test)]

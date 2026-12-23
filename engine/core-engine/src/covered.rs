@@ -632,7 +632,9 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
         let node = self.independent(row.id)?;
         let published = &self.scene.item(node)?.node;
         let hidden = publication::hidden_label(kind, site);
-        let disabled = carried && p.flag(PropId::Disabled as u16) == Some(true);
+        let disabled = carried
+            && (p.flag(PropId::Disabled as u16) == Some(true)
+                || !cfg!(exact_android_canvas) && publication::read_only_picker(kind, p));
         if self.last.keyed.holds(node)
             || parent.map(|p| self.view.numbers.held(p)) != self.scene.parent(node).map(Some)
             || (inert || hidden) != (published.flags & flag::AUTHOREDINERT != 0)

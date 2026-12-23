@@ -10,14 +10,14 @@ final class Observe: XCTestCase {
     XCTAssertTrue(
       app.staticTexts["Values \(values)"].waitForExistence(timeout: 5), app.debugDescription)
   }
-  func openCalendar() -> Bool {
-    day.tap()
-    return app.navigationBars["Day"].waitForExistence(timeout: 3)
+  // The compact label covers only part of the control.
+  let edges = [0.25, 0.1, 0.75, 0.9]
+  func tapClock(_ dx: Double) {
+    clock.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).tap()
   }
   func openWheel() -> Bool {
-    // The compact label covers only part of the control.
-    [0.25, 0.1, 0.75, 0.9].contains { dx in
-      clock.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).tap()
+    edges.contains { dx in
+      tapClock(dx)
       return wheel.waitForExistence(timeout: 1)
     }
   }
@@ -27,12 +27,15 @@ final class Observe: XCTestCase {
     app.launch()
     XCTAssertTrue(day.waitForExistence(timeout: 15), app.debugDescription)
     XCTAssertFalse(day.isEnabled || clock.isEnabled)
-    XCTAssertFalse(openCalendar())
-    XCTAssertFalse(openWheel())
+    day.tap()
+    for dx in edges { tapClock(dx) }
+    // A query waits for the app to settle after the taps.
+    XCTAssertFalse(app.navigationBars["Day"].exists || wheel.exists, app.debugDescription)
     holds("2026-03-04 10:00")
 
     app.buttons["Unlock"].tap()
-    XCTAssertTrue(openCalendar())
+    day.tap()
+    XCTAssertTrue(app.navigationBars["Day"].waitForExistence(timeout: 5), app.debugDescription)
     app.descendants(matching: .any).matching(
       NSPredicate(format: "label CONTAINS 'March 12' OR label CONTAINS '12 March'")
     ).firstMatch.tap()
@@ -45,9 +48,10 @@ final class Observe: XCTestCase {
     let locked = expectation(for: NSPredicate(format: "enabled == false"), evaluatedWith: clock)
     wait(for: [locked], timeout: 15)
     wheel.swipeUp()
-    sleep(1)
+    let returned = expectation(
+      for: NSPredicate(format: "value BEGINSWITH '11'"), evaluatedWith: wheel)
+    wait(for: [returned], timeout: 5)
     XCTAssertEqual(clock.value as? String, "11:00")
-    XCTAssertTrue((wheel.value as? String)?.hasPrefix("11") == true, "\(wheel.value ?? "")")
     holds("2026-03-12 11:00")
   }
 }
