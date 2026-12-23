@@ -135,9 +135,12 @@
   // The old correction is expressed in the old box. Settle both channels
   // together before placing the new bounds. Other property clocks continue.
   static func settleScale(_ view: NSView) {
-    guard let layer = view.layer, layer.animation(forKey: "exact.transform.scale.x") != nil else {
-      return
-    }
+    // A held scale can leave only the pivot displacement running.
+    guard let layer = view.layer,
+      macScaleKeyframes
+        ? layer.animationKeys()?.contains(where: scaleKeys.contains) == true
+        : layer.animation(forKey: "exact.transform.scale.x") != nil
+    else { return }
     for key in scaleKeys { layer.removeAnimation(forKey: key) }
   }
 
@@ -240,11 +243,25 @@
           var from = CGFloat(old.row.scale)
           var to = CGFloat(row.scale)
           var base: CGFloat?
+          let half = row.rotatedHalf(size)
+          let pivot = row.transitions & 32 != 0
+          var move = CGPoint.zero
+          if pivot {
+            let before = old.row.offset(size)
+            let after = row.offset(size)
+            move = CGPoint(x: before.x - after.x, y: before.y - after.y)
+          }
           // The keyframe already places its scale and centre. Animate just
           // the difference between that sample and the displayed pose.
           if macScaleKeyframes, let target = host.fades.scale(id, at: now, resting: to),
             let live = layer.presentation()
           {
+            // The pivot moves the placed centre even when a keyframe holds
+            // the scale. Subtract the new keyframe's share of the position.
+            if pivot {
+              move.x += live.position.x - old.position.x - half.x * (to - target)
+              move.y += live.position.y - old.position.y - half.y * (to - target)
+            }
             from = Self.displayedScale(live, sign: target) - target
             to = 0
             base = 0
@@ -252,20 +269,14 @@
           }
           update("transform.scale.x", from, to, timing, relativeTo: base)
           update("transform.scale.y", from, to, timing, relativeTo: base)
-          let delta = to - from
-          let half = row.rotatedHalf(size)
-          let pivot = row.transitions & 32 != 0
-          let x =
-            pivot
-            ? old.row.offset(old.size).x - row.offset(old.size).x : half.x * delta
-          let y =
-            pivot
-            ? old.row.offset(old.size).y - row.offset(old.size).y : half.y * delta
+          if !pivot {
+            move = CGPoint(x: half.x * (to - from), y: half.y * (to - from))
+          }
           update(
-            "position.x", x, 0, timing, relativeTo: old.position.x,
+            "position.x", move.x, 0, timing, relativeTo: old.position.x,
             correction: layout ? old.correction.x : nil)
           update(
-            "position.y", y, 0, timing, relativeTo: old.position.y,
+            "position.y", move.y, 0, timing, relativeTo: old.position.y,
             correction: layout ? old.correction.y : nil)
         }
       }

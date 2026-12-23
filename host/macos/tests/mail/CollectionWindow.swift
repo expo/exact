@@ -423,15 +423,24 @@ extension ExactMacAppDelegate {
         guard scale > 0.5 && scale < 1,
           abs(edge + 30 * scale - (start.midX + target.minX - live)) < 0.5
         else { fatalError("scale moved the spring centre") }
-        let heldViews = ["held", "scaling", "combined"].map { view($0)!.layer! }
-        let poses = heldViews.map {
+        let names = ["held", "scaling", "combined", "finishedPivot", "heldPivot", "activePivot"]
+        let moving = names.map { view($0)!.layer! }
+        let poses = moving.map {
           ($0.presentation()!.position, $0.presentation()!.affineTransform().a)
         }
         guard abs(poses[0].1 + 0.75) < 0.01, abs(poses[1].1 + 0.75) < 0.01,
-          heldViews[0].animation(forKey: layoutKey) != nil,
-          heldViews[2].animation(forKey: "exact.transform.scale.x") != nil,
+          moving[0].animation(forKey: layoutKey) != nil,
+          moving[2].animation(forKey: "exact.transform.scale.x") != nil,
           abs(poses[0].0.x - 15 - poses[2].0.x - 20 * poses[2].1) < 0.5
         else { fatalError("scale keyframes lost the centre during a transition") }
+        // At 70 of 350 ms each centre is still 8 points left and 4 above
+        // its destination, independently of the keyframe.
+        for (layer, pose) in zip(moving.suffix(3), poses.suffix(3)) {
+          let end = layer.frame
+          guard abs(pose.0.x + 20 * pose.1 - end.midX + 8) < 0.5,
+            abs(pose.0.y + 10 * pose.1 - end.midY + 4) < 0.5
+          else { fatalError("the centre moved off the pivot transition") }
+        }
         precondition(host.performAccessiblePress(reorder.key))
         wait("reversed favorites") { park.frame == start && lake.frame == target }
         // An older worker frame can be snapped to a new display scale
@@ -442,12 +451,12 @@ extension ExactMacAppDelegate {
         guard host.layoutViewport.changed(host) else { fatalError("animated backing scale") }
         host.placementScale = previousScale
         present()
-        for (layer, pose) in zip(heldViews, poses) {
+        for (i, (layer, pose)) in zip(moving, poses).enumerated() {
           guard let live = layer.presentation(), abs(live.position.x - pose.0.x) < 0.5,
             abs(live.position.y - pose.0.y) < 0.5, abs(live.affineTransform().a - pose.1) < 0.01
           else {
             fatalError(
-              "scale keyframe jumped from \(pose) to \(layer.presentation()!.position), \(layer.presentation()!.affineTransform().a)"
+              "\(names[i]) jumped from \(pose) to \(layer.presentation()!.position), \(layer.presentation()!.affineTransform().a)"
             )
           }
         }

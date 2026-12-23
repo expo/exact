@@ -927,9 +927,15 @@ their current time. An opacity animation keeps its clock and layer animation.
 A layout reversal subtracts the displayed scale’s centring offset before
 restarting the slide. A scale transition adds the difference between the
 displayed scale and the keyframe sampled against the new placement. The
-offset that holds the centre follows the same difference. A held scale
-therefore stays in place. Translations add. Resizing a view during a scale
-track can still move its centre.
+offset that holds the centre follows the same difference. With a literal
+pivot, the placed centre also moves. On reversal take the displayed
+position and subtract the offset the new keyframe sample supplies. Once
+a keyframe ends without a fill, only the ordinary transition contributes.
+Translations add. Resizing a view during a scale track can still move its centre.
+
+The collection window reverses a 350 ms transition about the bottom-right
+corner after 70 ms with a running, held or finished scale track. The
+position must stay within half a point on each axis.
 
 The collection window renders an 80 by 30 toast at 50, 100 and 200 ms. It
 grows from quarter to half scale over 100 ms while it rises for 200 ms.

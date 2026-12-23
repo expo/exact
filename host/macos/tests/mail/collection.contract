@@ -104,6 +104,12 @@ component Cards:
         view testId="combined" position="absolute" left=(swapped ? 60 : 0) width=40 height=20 background-color="green"
           scale=(swapped ? 0.5 : 1) animation="hold 2s linear infinite alternate"
           transition="scale 350ms linear" -exact-layout-transition="350ms linear"
+        view testId="finishedPivot" position="absolute" width=40 height=20 background-color="green"
+          scale=(swapped ? 0.5 : 1) transform-origin="100% 100%" transition="scale 350ms linear" animation="hold 100ms linear"
+        view testId="heldPivot" position="absolute" width=40 height=20 background-color="green"
+          scale=(swapped ? 0.5 : 1) transform-origin="100% 100%" transition="scale 350ms linear" animation="hold 100ms linear forwards"
+        view testId="activePivot" position="absolute" width=40 height=20 background-color="green"
+          scale=(swapped ? 0.5 : 1) transform-origin="100% 100%" transition="scale 350ms linear" animation="hold 2s linear infinite alternate"
         if visible:
           view position="absolute" left=5 top=3 width=90 height=40 background-color="green" opacity=0.8 testId="badge":
             animation=(still ? "none" : "appear 200ms ease both")

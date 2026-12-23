@@ -63,7 +63,7 @@
     let spec = state.enter[i]
     let clock = state.clocks[i]
     guard let p = Self.directedProgress(spec, atLocalTime: clock.pause ?? (now - clock.start))
-    else { return resting }
+    else { return nil }
     return sampleTrack(
       spec: spec, progress: p, resting: resting, extract: { $0.scale.map { CGFloat($0) } },
       lerp: { $0 + ($1 - $0) * $2 })
