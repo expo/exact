@@ -1088,6 +1088,14 @@ component Panel(shown: bool)
 #[test]
 fn seeded_mac_mcp_relay_requires_a_store_and_an_explicit_boolean() {
     use serde_json::json;
+    for id in [".", ".."] {
+        let manifest = json!({"app":{"id":id},"host":{"macos":{"store":true,"mcpRelay":true}}});
+        let error = super::MacosAppConfig::parse_json(&manifest.to_string(), "Notes").unwrap_err();
+        assert!(
+            error.contains("app.id") && error.contains("mcpRelay"),
+            "{error}"
+        );
+    }
     for macos in [
         json!({"mcpRelay":true}),
         json!({"store":true,"mcpRelay":"yes"}),
@@ -1112,7 +1120,7 @@ fn seeded_mcp_relay_waits_for_access_and_drains_the_last_reply() {
     let contents = home.join("Notes.app/Contents");
     fs::create_dir_all(&contents).unwrap();
     let stage = |config: &super::MacosAppConfig| {
-        super::stage_mcp_relay(config, &["swiftc".into()], &contents, home).unwrap()
+        super::stage_mcp_relay(config, &["swiftc".into()], &contents, home, false).unwrap()
     };
     assert!(stage(&super::MacosAppConfig::defaults_for("Notes")).is_none());
     assert!(!contents.join("Helpers").exists());
@@ -1126,10 +1134,32 @@ fn seeded_mcp_relay_waits_for_access_and_drains_the_last_reply() {
         crate::plist::render_info_plist(&config).unwrap(),
     )
     .unwrap();
-    let mut command = Command::new(stage(&config).unwrap());
+    let helper = stage(&config).unwrap();
+    let executable = contents.join("MacOS/Notes");
+    fs::create_dir(contents.join("MacOS")).unwrap();
+    fs::copy("/usr/bin/true", executable).unwrap();
+    let bundle = home.join("Notes.app");
+    crate::package::sign_app(&bundle, Some("-"), None).unwrap();
+    let signature = Command::new("/usr/bin/codesign")
+        .arg("-dvv")
+        .arg(&helper)
+        .output()
+        .unwrap();
+    let detail = String::from_utf8_lossy(&signature.stderr);
+    assert!(
+        signature.status.success() && detail.contains("runtime"),
+        "{detail}"
+    );
+    let link = home.join("notes-mcp");
+    symlink(&helper, &link).unwrap();
+    let mut command = Command::new(link);
     command.env("CFFIXED_USER_HOME", home).env("PATH", "");
     let missing = command.output().unwrap();
     assert!(!missing.status.success() && missing.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("Open the app"),
+        "{missing:?}"
+    );
     let dir = home.join("Library/Application Support/test.mcp/mcp");
     fs::DirBuilder::new()
         .recursive(true)
@@ -1176,4 +1206,17 @@ fn seeded_mcp_relay_waits_for_access_and_drains_the_last_reply() {
         assert_eq!(output.status.success(), grant, "{output:?}");
         assert_eq!(output.stdout, if grant { reply.as_slice() } else { &[] });
     }
+}
+
+#[test]
+fn seeded_mcp_relay_is_independent_of_the_dev_host_template() {
+    let source = tempfile::tempdir().unwrap();
+    let key = || super::dev_host_cache_key("14.0", source.path()).unwrap();
+    let plain = key();
+    fs::write(
+        source.path().join("McpRelay.swift"),
+        "// separate executable",
+    )
+    .unwrap();
+    assert_eq!(key(), plain);
 }

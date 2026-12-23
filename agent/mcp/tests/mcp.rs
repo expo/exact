@@ -850,7 +850,7 @@ fn seeded_local_session_requires_consent_and_ends_on_drop() {
     let path = root.join("mcp/stdio");
     let manifest = test_manifest();
     let mut deny_first = true;
-    let open = move || {
+    let open = move |_: &dyn Fn(Duration) -> bool| {
         if std::mem::take(&mut deny_first) {
             return None;
         }
@@ -862,7 +862,9 @@ fn seeded_local_session_requires_consent_and_ends_on_drop() {
     let server = LocalMcp::bind(&library, open.clone()).unwrap();
     assert_eq!(mode(&root.join("mcp")), 0o700);
     assert_eq!(mode(&path), 0o600);
-    assert!(LocalMcp::bind(&library, open.clone()).is_err());
+    let busy = LocalMcp::bind(&library, open.clone()).err().unwrap();
+    assert_eq!(busy.kind(), std::io::ErrorKind::WouldBlock);
+    assert!(busy.to_string().contains("close"), "{busy}");
     let connect = || {
         let stream = UnixStream::connect(&path).unwrap();
         stream
@@ -923,4 +925,34 @@ fn seeded_local_session_requires_consent_and_ends_on_drop() {
     std::fs::write(&path, "keep").unwrap();
     assert!(LocalMcp::bind(&library, open).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+}
+
+#[cfg(unix)]
+#[test]
+fn seeded_local_drop_cancels_pending_consent() {
+    use exact_agent_mcp::LocalMcp;
+    use std::os::unix::net::UnixStream;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (start, started) = channel();
+    let (done, finished) = channel();
+    let limit = Duration::from_secs(10);
+    let server = LocalMcp::bind(&temp.path().join("library"), move |cancelled| {
+        start.send(cancelled(Duration::ZERO)).unwrap();
+        done.send(cancelled(limit)).unwrap();
+        None::<McpSession<InMemoryHost>>
+    })
+    .unwrap();
+    let connect = || {
+        let client = UnixStream::connect(temp.path().join("mcp/stdio")).unwrap();
+        assert!(!started.recv_timeout(limit).unwrap());
+        client
+    };
+    drop(connect());
+    assert!(finished.recv_timeout(limit).unwrap(), "client disconnected");
+    let _client = connect();
+    drop(server);
+    assert!(finished.try_recv().unwrap(), "store closed");
 }

@@ -1330,3 +1330,55 @@ fn probe_submits_a_field_without_a_scroll_view() {
         assert!(probe_texts(&probe).contains(&"Count 2"), "{name} {probe}");
     }
 }
+
+#[test]
+#[ignore = "builds a release app and re-signs its unsigned copy for a disk image"]
+fn mcp_relay_is_signed_inside_the_release_and_disk_image() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    for name in ["app.contract", "store.rs"] {
+        fs::copy(
+            workspace_root().join("host/macos/tests/mail").join(name),
+            app.join(name),
+        )
+        .unwrap();
+    }
+    fs::write(app.join("app.json"),
+        r#"{"app":{"name":"Mail","id":"test.mail"},"host":{"macos":{"store":true,"mcpRelay":true}}}"#,
+    ).unwrap();
+    let mut options = release_in(workspace_root().join("target/macos-mcp"));
+    options.signing_identity = Some("-".into());
+    let mut product = build_app(app, &options).unwrap();
+    let helper = product.bundle.join("Contents/Helpers/exact-mcp");
+    assert!(product.hardened_runtime && helper.is_file());
+    let symbols = Command::new("/usr/bin/unzip")
+        .arg("-Z1")
+        .arg(product.dsym_archive.as_ref().unwrap())
+        .output()
+        .unwrap();
+    let files = String::from_utf8_lossy(&symbols.stdout);
+    assert!(
+        symbols.status.success() && files.contains("DWARF/exact-mcp"),
+        "{files}"
+    );
+    let unsigned = app.join("Mail.app");
+    assert!(Command::new("/usr/bin/ditto")
+        .arg(&product.bundle)
+        .arg(&unsigned)
+        .status()
+        .unwrap()
+        .success());
+    product.bundle = unsigned;
+    let helper = product.bundle.join("Contents/Helpers/exact-mcp");
+    for path in [&product.bundle, &helper] {
+        assert!(Command::new("/usr/bin/codesign")
+            .arg("--remove-signature")
+            .arg(path)
+            .status()
+            .unwrap()
+            .success());
+    }
+    product.signed = false;
+    product.hardened_runtime = false;
+    exact_macos::package::package_dmg(&product, app, Some("-")).unwrap();
+}
