@@ -731,7 +731,7 @@ fn duo_nested_sheets_follow_the_immediate_presenter() -> Result<()> {
         assert_eq!(state["modalDepth"], depth);
         let suffix = ["", "/outer", "/outer/inner"][depth];
         assert_eq!(state["url"], format!("{route}{suffix}"));
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-nested-");
         assert_eq!(
             labels.iter().filter(|l| l["text"] == "holds").count(),
             4 + depth * 6,
@@ -821,7 +821,7 @@ fn duo_page_sheet_keeps_the_document_allocation() -> Result<()> {
     assert_eq!(states.len(), 5);
     let document = &states[0]["stack"]["frame"];
     for (index, state) in states.iter().enumerate() {
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-page-");
         let check_size = |title: &str, bounds: &super::Value| {
             let (width, height) = labels
                 .iter()
@@ -931,7 +931,7 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
     let states = duo_presentations("form", route, &steps)?;
     assert_eq!(states.len(), 3);
     for (index, state) in states.iter().enumerate() {
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-form-");
         assert!(
             !labels.iter().any(|l| l["text"] == "differs"),
             "step {index}: {state}"
@@ -988,6 +988,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
 #[path = "duo_navigation.rs"]
 mod duo_navigation;
 
+#[path = "native_views.rs"]
+mod native_views;
+
 #[path = "duo_status_bar.rs"]
 mod duo_status_bar;
 
@@ -1024,7 +1027,7 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
     let medium = 4..typing;
     compact_sheet::check_medium(&states[medium.clone()]);
     for (index, state) in states.iter().enumerate() {
-        let labels = state["labels"].as_array().unwrap();
+        let labels = compact_sheet::sheet_readings(state, "sheet-detents-");
         assert!(
             !labels.iter().any(|l| l["text"] == "differs"),
             "step {index}: {labels:?}"
@@ -1243,6 +1246,16 @@ fn duo_presentations(name: &str, route: &str, steps: &[super::Value]) -> Result<
         &[],
         |device, shot, record, i, _| {
             let step = steps.get(i);
+            if let Some(which) = step.and_then(|s| s["check-reach"].as_str()) {
+                return duo_navigation::reach::capture(
+                    device,
+                    &product.identifier,
+                    record,
+                    i,
+                    shot,
+                    which == "access",
+                );
+            }
             if step.is_some_and(|s| s["check-photo"].is_string()) {
                 let [x, y, w, h]: Frame = serde_json::from_value(
                     record["walk"][i]["artLayout"]["sa-extend-picture"].clone(),

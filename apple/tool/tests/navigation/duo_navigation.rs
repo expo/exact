@@ -1480,3 +1480,21 @@ fn duo_adaptive_popover_follows_the_granted_sheet() -> Result<()> {
     assert_eq!(frame(&panel["safe"])[2..], [320., 288.]);
     Ok(())
 }
+
+#[path = "document_layers.rs"]
+mod document_layers;
+
+#[path = "extended_edges.rs"]
+mod extended_edges;
+
+#[path = "capture_owner.rs"]
+mod capture_owner;
+
+#[path = "feedback.rs"]
+mod feedback;
+
+#[path = "reach.rs"]
+pub(super) mod reach;
+
+#[path = "pinned_bars.rs"]
+mod pinned_bars;

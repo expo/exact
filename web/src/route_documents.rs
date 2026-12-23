@@ -118,7 +118,10 @@ pub(crate) fn project(
             .cloned()
             .collect::<std::collections::BTreeSet<_>>();
         let starting = timed();
-        let ordinals = shared.tx_split && (pattern_shell || url_inputs::needed(plan));
+        // Only the booted view tells us which live styles are mounted. A style
+        // in an inactive branch can still leave the page adopting rows by key.
+        let ordinals = shared.tx_split && (pattern_shell || url_inputs::needed(plan))
+            || shared.base_live && resource::adopts_by_key(plan, options.development);
         let runner = plan.boot_document(url, ordinals);
         crate::finish_edit(
             starting,
@@ -411,11 +414,8 @@ pub(crate) fn project(
         }
         layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
-        let sheets = if census.embed.is_none() && census.fragment.is_none() {
-            routes::split::sheet_style(plan)
-        } else {
-            ""
-        };
+        let whole = census.embed.is_none() && census.fragment.is_none();
+        let sheets = pick(whole, routes::split::sheet_style(plan));
         layout_css.push_str(sheets);
         layout_css.push_str(html_css(&page.animation_style, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
