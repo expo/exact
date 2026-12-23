@@ -2316,6 +2316,7 @@ grow = [
   [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
   [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
   [34, "Android previews use the natural image ratio when a percentage height has no definite basis."],
+  [44, "Mark the tab list that a host with the optional controls can show as platform tabs, take the drawn one off the page there, and decide the room under the bar again with each page, scroll extent and padding (LLP 1209.005 D1)."],
 ]
 
 [[piece]]
@@ -3632,6 +3633,7 @@ grow = [
   [5, "The Android library links on a Mac again: the thread affinity call is compiled only where the system has it."],
   [50, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
   [8, "Android follows the visible page's status bar style and draws a box's outer shadow, each linked only into an app that declares it."],
+  [48, "Mark the tab list that a host with the optional controls can show as platform tabs, take the drawn one off the page there, and decide the room under the bar again with each page, scroll extent and padding (LLP 1209.005 D1)."],
 ]
 
 [[piece]]
