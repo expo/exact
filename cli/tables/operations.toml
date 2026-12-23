@@ -1158,12 +1158,12 @@ summary = "Inspect a node's source, styles and layout."
 description = """
 Show the declaring component, inlined calls from inner to outer, shared use
 site, style tokens and the presented value and origin of text_color and
-row_gap. Omit the test id to inspect the held selection."""
+row_gap. Omit the test id to inspect the held selection. iOS requires a test id."""
 handler = "exact_session::cli::inspect"
 hosts = ["web", "ios"]
 engine = true
 target = { name = "test-id", required = false, help = "The node's test id." }
-flags = [{ name = "text-lines", help = "Add subtree boxes and line advances in web viewport CSS pixels. Other hosts report unsupported." }]
+flags = [{ name = "text-lines", help = "Add web subtree boxes and line advances in viewport CSS pixels. Engine and iOS targets report unsupported." }]
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -1186,7 +1186,7 @@ output = '''
   ],
   "properties": {
     "geometry": {
-      "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Other hosts report unsupported.",
+      "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Inspecting a target on the engine or iOS reports unsupported.",
       "oneOf": [
         {
           "type": "object", "additionalProperties": false,

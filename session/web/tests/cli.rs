@@ -441,23 +441,32 @@ fn presented_wait_waits_for_the_page_web() {
         .prefix("ex-held-")
         .tempdir_in("/tmp")
         .unwrap();
-    let app = scratch.path().join("app");
-    copy(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello"),
-        &app,
-    );
-    let _cleanup = Cleanup(vec![exact_session::default_dir(&app).unwrap()]);
+    let app = scratch.path();
+    std::fs::write(
+        app.join("app.json"),
+        include_str!("../../../apps/hello/app.json"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        "component Hello:\n  view:\n    text \"Hello\" testId=\"title\"\n",
+    )
+    .unwrap();
+    let _cleanup = Cleanup(vec![exact_session::default_dir(app).unwrap()]);
     let held = |words: &[&str]| {
         let output = Command::new(binary())
             .args(words)
             .arg("--json")
             .env("EXACT_SESSION_HOLD_PRESENTATION", "1")
-            .current_dir(&app)
+            .current_dir(app)
             .output()
             .unwrap();
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     assert_eq!(held(&["open", "web", "/"])["verdict"], "pass");
+    let read = held(&["inspect", "web", "title", "--text-lines"]);
+    assert_eq!(read["result"]["geometry"]["status"], "pending", "{read}");
+    assert!(read["result"]["geometry"].get("nodes").is_none());
     let miss = held(&["wait", "web", "--presented", "--within", "0"]);
     eprintln!("Chrome presented miss while held: {miss}");
     assert_eq!(miss["findings"][0]["id"], "session.wait-missed", "{miss}");
@@ -712,6 +721,7 @@ fn inspect_text_lines_uses_the_presented_subtree_without_moving_the_checkpoint()
     let get = |id: &str| nodes.iter().find(|row| row["test_id"] == id).unwrap();
     let edge = |v: &Value, key: &str| v[key].as_f64().unwrap();
     let photo = edge(&get("photo")["box"], "left");
+    let clears_photo = |edges: &Value| photo - edge(edges, "right") >= 24.;
     for id in ["left", "right"] {
         let row = get(id);
         let width = edge(&row["box"], "right") - edge(&row["box"], "left");
@@ -719,12 +729,14 @@ fn inspect_text_lines_uses_the_presented_subtree_without_moving_the_checkpoint()
         assert_eq!(row["text"]["kind"], "advance");
         let line = &row["text"]["lines"][0];
         let right = edge(line, "right");
-        assert_eq!(photo - right < 24., id == "right");
+        assert_eq!(clears_photo(line), id == "left");
         assert!((1.0..80.0).contains(&(right - edge(line, "left"))));
         let baseline = edge(line, "baseline");
         assert!(baseline > edge(&row["box"], "top") && baseline < edge(&row["box"], "bottom"));
         assert!(edge(line, "ascent") > 0. && edge(line, "descent") > 0.);
     }
+    // Substituting the wrap box for the left-aligned line must fail the same check.
+    assert!(!clears_photo(&get("left")["box"]));
     let wrapped = get("wrap")["text"]["lines"].as_array().unwrap();
     assert_eq!(wrapped.len(), 2);
     assert!(edge(&wrapped[0], "right") > edge(&wrapped[1], "right"));

@@ -3068,12 +3068,12 @@ Usage: exact inspect [host] [test-id] [--text-lines]
 
 Show the declaring component, inlined calls from inner to outer, shared use
 site, style tokens and the presented value and origin of text_color and
-row_gap. Omit the test id to inspect the held selection.
+row_gap. Omit the test id to inspect the held selection. iOS requires a test id.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, optional. The node's test id.
 Flags:
-  --text-lines  Add subtree boxes and line advances in web viewport CSS pixels. Other hosts report unsupported.
+  --text-lines  Add web subtree boxes and line advances in viewport CSS pixels. Engine and iOS targets report unsupported.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -3131,7 +3131,7 @@ Its result, when it passes:
       "type": "string"
     },
     "geometry": {
-      "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Other hosts report unsupported.",
+      "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Inspecting a target on the engine or iOS reports unsupported.",
       "oneOf": [
         {
           "additionalProperties": false,
