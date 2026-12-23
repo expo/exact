@@ -19,7 +19,7 @@ fn arithmetic(plan: &Plan) -> bool {
         for h in plan.view_handlers() {
             roots.extend(crate::active::handler_codes(plan, &h));
         }
-        for a in plan.mutations.iter().filter_map(|m| m.then) {
+        for a in plan.mutation_actions() {
             roots.push(plan.action(a).body);
         }
         roots.extend(plan.all_timer_codes());

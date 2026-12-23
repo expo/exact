@@ -495,3 +495,38 @@ test('a mounted counter survives a render that does not read it', () =>
     await click('Step');
     expect(await value.textContent()).toBe('1');
   }), 45000);
+
+test('two invalid sends each run a failure handler after the sending turn', async () => {
+  const source = `source save(title: string) -> bool:
+  url "https://save.example/write"
+  header "X-Title" "{title}"
+
+component App:
+  state handled = 0
+  mutation saved as shape bool
+    on failed(e):
+      saved = none
+      handled = handled + 1
+  action save:
+    send saved = save("a\\nb")
+  view:
+    column:
+      button "Save" press=save
+      text \`\${failed(saved)} / \${handled}\` testId="status"
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {show}) => {
+    const sent = [];
+    await page.route('https://save.example/**', route => {
+      sent.push(route.request().url());
+      return route.abort();
+    });
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      document.querySelector('button').click();
+      document.querySelector('button').click();
+      return document.querySelector('[data-testid=status]').textContent;
+    })).toBe('true / 0');
+    await show('false / 2');
+    expect(sent).toEqual([]);
+  });
+}, 30000);

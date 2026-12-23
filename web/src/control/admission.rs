@@ -510,8 +510,7 @@ fn classify(plan: &Plan) -> Admission {
             }
         }
     }
-    // Actions reachable ONLY from `mutation.then` cannot fire before cold adoption and
-    // drain complete, because no network reply is delivered before boot.
+    // Actions reached only through mutation replies run after cold adoption and input replay.
     let mut live_triggers = BTreeSet::new();
     let mut excluded_route_handlers = BTreeSet::new();
     for node in plan.nodes.iter() {
@@ -535,9 +534,7 @@ fn classify(plan: &Plan) -> Admission {
         .collect();
     live_triggers.extend(async_elsewhere.iter().copied());
     let then_only: BTreeSet<u32> = plan
-        .mutations
-        .iter()
-        .filter_map(|m| m.then)
+        .mutation_actions()
         .map(|a| a.0)
         .filter(|aid| !live_triggers.contains(aid) && !excluded_route_handlers.contains(aid))
         .collect();

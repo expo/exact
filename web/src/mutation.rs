@@ -375,8 +375,17 @@ pub(crate) fn script(
         js.push(']');
     }
     js.push(';');
+    let header_failures =
+        !plan.mutation_failures.is_empty() && plan.fetches.iter().any(|f| !f.headers.is_empty());
     if crate::resource::sources::extended(plan) {
-        js.push_str(&crate::resource::sources::helpers(plan));
+        let mut helpers = crate::resource::sources::helpers(plan);
+        if header_failures {
+            helpers.patch(
+                "throw Error('the header `'",
+                "throw new InvalidHeader('the header `'",
+            )?;
+        }
+        js.push_str(&helpers);
     }
     let write_start = js.len();
     js.push_str(crate::tx_opt::apply_write(plan, development));
@@ -501,6 +510,9 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
+        if delivery && !plan.mutation_failures.is_empty() {
+            host::failure_actions(&mut template, header_failures, !plan.resources.is_empty())?;
+        }
         if development && !crate::admission::auth::declared(plan) {
             template.patch("crypto.randomUUID()", PREVIEW_ID)?;
         }

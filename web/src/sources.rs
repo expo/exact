@@ -446,7 +446,7 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
 fn reads_failure(plan: &Plan) -> bool {
     use exact_plan::Opcode::{FailureMoreResource, FailureMutation, FailureResource};
     let readers = [FailureResource, FailureMutation, FailureMoreResource];
-    let mut reads = false;
+    let mut reads = !plan.mutation_failures.is_empty();
     plan.each_code(&mut |body| {
         reads = reads
             || exact_plan::bytecode::instructions(&plan.code_at(body))
@@ -499,7 +499,8 @@ pub(crate) fn read_only(plan: &Plan) -> bool {
 }
 
 fn retry_turn(plan: &Plan) -> bool {
-    !plan.resource_pages.is_empty()
+    !plan.mutation_failures.is_empty()
+        || !plan.resource_pages.is_empty()
         || (plan.facts.covered_regions.get() && !plan.fetches.is_empty())
 }
 
@@ -613,7 +614,8 @@ pub(crate) fn wire(
     let extended = extended(plan);
     // A recovery turn can close a dependent read. Reconcile its request
     // even when the decoder needs the extended type checks.
-    let reuse = !extended
+    let reuse = !plan.mutation_failures.is_empty()
+        || !extended
         || request_helpers(plan)
         || keyed(plan)
         || !plan.resource_pages.is_empty()

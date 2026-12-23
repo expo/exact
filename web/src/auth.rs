@@ -205,6 +205,12 @@ pub(crate) fn runtime(
     ] {
         script = script.replacen(from, &to, 1);
     }
+    if !plan.mutation_failures.is_empty() {
+        script.after(
+            "m.value=accountUnsent[i];",
+            "if(m.completed)m.completed=[];",
+        )?;
+    }
     if let Some(provider) = &web.pkce {
         let config = serde_json::json!({
             "clientId": provider.client_id,
