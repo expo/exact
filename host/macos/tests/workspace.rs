@@ -229,9 +229,6 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         .lines()
         .filter(|line| {
             line.contains("func appList")
-                || line.contains("func macButtonBezel(")
-                || line.contains("func macButtonFaceSpec(")
-                || line.contains("func macApplyButtonAccent(")
                 || line.contains("func setAppScrollActive(")
                 || line.contains("typealias ListPlacementRow")
                 || line.contains("typealias MacGeometryClip")

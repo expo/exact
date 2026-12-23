@@ -1195,21 +1195,14 @@ extension SessionView {
       box.headerFace = MacHeaderFace()
       configureBoxCommon(box, paint: paint)
       box.listensContextMenu = appContextTarget(snapshot, node)
+      let button = node.kind == SceneKind.button.rawValue
+      let dim = disabled && opacity == 1
+      var dimBox = dim && (pressable || button)
       if !(hadReusable && box.canReusePaint && macPaintMatches(previous, paint)) {
         box.needsDisplay = true
       }
 
       if macosHasMaterial { applyAppMaterialOnBox(box, id, snapshot, self, closed: closedDialog) }
-      let button = node.kind == SceneKind.button.rawValue
-      let faceSpec = button ? macButtonFaceSpec(snapshot, id) : nil
-      let hasBackdrop =
-        button && macosHasMaterial && box.subviews.first.map(isAppBackdropSubview) == true
-      let bezel = faceSpec?.bezel
-      let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
-      let dim = disabled && opacity == 1
-      if dim && (pressable || button) && !(drawBezel && bezel == .accent) {
-        view.alphaValue = 0.45
-      }
 
       var (role, subrole) = mapAppKitRole(
         node.kind == SceneKind.box.rawValue && !snapshot.hasTable(.authored)
@@ -1243,11 +1236,17 @@ extension SessionView {
         }
         if let caption {
           let owner = caption.owner
+          let faceSpec = macButtonFaceSpec(snapshot, id)
           let defaultSize = Float(
             NSFont.systemFontSize(for: macControlSize(faceSpec?.controlSize ?? 0)))
           let size = CGFloat(snapshot.font(owner) ?? defaultSize)
           let ts: ExactSceneTextStyle? = snapshot.row(owner, .textstyle)
           let font = fonts.resolve(size: size, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
+          let hasBackdrop =
+            macosHasMaterial && control.subviews.first.map(isAppBackdropSubview) == true
+          let bezel = faceSpec?.bezel
+          let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
+          if drawBezel && bezel == .accent { dimBox = false }
           let face = control.applyNativeButton(
             title: caption.title, font: font, ink: snapshot.row(owner, .textcolour),
             drawBezel: drawBezel, bezels: buttonBezels, spec: faceSpec,
@@ -1257,6 +1256,7 @@ extension SessionView {
           control.clearNativeButton()
         }
       }
+      if dimBox { view.alphaValue = 0.45 }
     }
     return z
   }
