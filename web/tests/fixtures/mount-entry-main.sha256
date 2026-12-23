@@ -10,9 +10,10 @@
 # bounded release resource.js history, and auth.js peer-leave TTL + CommitRefused backoff (LLP 1184).
 # Cookie sessions check Exact-Login and confirm sign-out before leaving the page (LLP 1172.009 E5 and E15).
 # The root release page emits fixed GET URLs and evaluates independent gates once per update.
+# Development pages print why a turn was refused.
 d2bd3f6bc2c71618bdb79b19edc247b9c6a886bb0c241c507b0ef39fd62d7071  root-false
-981c3ba3f81e3234af162ab4b2e2b8c6925b3f618aa731e9af4195da76df94b3  root-true
+85a1ad911a3b6bbf0e7c28ece28d72a32f8999b39252201700458cd22af8ca67  root-true
 4e787c48f9113eec8669176c20db13047b6ba53e5934880e00ade2ddbc38d139  keyed-false
-778faf53d754ce9a5a78b06b9a1535ee3d6c6324ce3e9bf8f467c3f84f944427  keyed-true
+3a3c2300303dddc7514b0d0aa2378248300935f803d22b24e80876504666b6cb  keyed-true
 e77ee825a659a587692cb128b90fe19daff86cc2ead95242a119c6afe9f8caf3  auth-false
-9424f02fc658c8a0ee51db99c74271eb2c1ea24fca535db19358974c567193f2  auth-true
+d48e34089c48d520d53180dc3ea8173f887aed81da3fc955e38db2684456a089  auth-true
