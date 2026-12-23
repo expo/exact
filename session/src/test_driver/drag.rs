@@ -1,12 +1,13 @@
 use super::*;
 use exact_engine_api::{Touch, TouchPhase};
 
-/// A live control without pointer bindings needs a host to recognize its press.
+/// Return an observed refusal for replay. A session error leaves the test unconfirmed.
 pub(super) fn run(
     client: &Client,
     step: &Step,
-    has_request_assertions: bool,
-) -> Result<bool, String> {
+    node: u32,
+    mount: u32,
+) -> Result<Option<String>, String> {
     let Step::Drag {
         target,
         dx,
@@ -20,15 +21,6 @@ pub(super) fn run(
     else {
         unreachable!()
     };
-    let node = find(client, target)?.ok_or_else(|| format!("no drag target {target:?}"))?;
-    let mount = match call(client, Op::TestPointerMount(node))? {
-        Answer::TestPointerMount(Some(mount)) => mount,
-        Answer::TestPointerMount(None) => return Ok(false),
-        Answer::Verdict(Verdict::Dropped) => {
-            return Err(format!("drag target {target:?} is unavailable"))
-        }
-        _ => return Err("could not inspect the drag target".into()),
-    };
     let measures = ["left", "top", "width", "height"].map(|key| (target.clone(), key.into()));
     let Answer::Layout(frame) = call(client, Op::Layout(measures.into()))? else {
         return Err("could not read the drag frame".into());
@@ -40,9 +32,6 @@ pub(super) fn run(
         if ms < 0. || !ms.is_finite() {
             return Err("drag durations must be finite and nonnegative".into());
         }
-    }
-    if has_request_assertions {
-        take_requests(client)?;
     }
     let end = (x + dx, y + dy);
     for (phase, (x, y), delays) in [
@@ -61,13 +50,13 @@ pub(super) fn run(
             offset: [x, y],
             client: [x + left, y + top],
         });
-        if !matches!(
-            call(client, Op::Input(event))?,
-            Answer::Verdict(Verdict::Accepted)
-        ) {
-            return Err(format!("touch {phase:?} refused on {target:?}"));
+        match call(client, Op::Input(event))? {
+            Answer::Verdict(Verdict::Accepted) => settle(client)?,
+            Answer::Verdict(Verdict::Dropped | Verdict::CommitRefused) => {
+                return Ok(Some(format!("touch {phase:?} refused on {target:?}")));
+            }
+            _ => return Err(format!("could not deliver touch {phase:?} to {target:?}")),
         }
-        settle(client)?;
     }
-    Ok(true)
+    Ok(None)
 }

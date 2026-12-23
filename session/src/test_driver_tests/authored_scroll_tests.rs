@@ -328,5 +328,5 @@ test "hidden":
     );
     assert!(rows[0].1.is_empty(), "{rows:?}");
     assert!(rows[1].1[0].contains("missing"));
-    assert!(rows[2].1[0].contains("Scroll was refused"));
+    assert_eq!(rows[2].1, [r#"scroll target "hidden" is unavailable"#]);
 }

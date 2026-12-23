@@ -780,11 +780,41 @@ fn run_lines(
                     _ => return Err(format!("could not read focus for {target:?}")),
                 }
             }
-            Step::Drag { target, span, .. } => {
-                if !drag::run(client, step, has_request_assertions)? {
-                    let reason =
-                        format!("drag on {target:?} needs a host or explicit pointer handlers");
-                    result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
+            Step::Drag { target, span, .. } | Step::Scroll { target, span } => {
+                let kind = step.kind().to_ascii_lowercase();
+                let Some(node) = find(client, target)? else {
+                    let hint = did_you_mean(target, &known_ids);
+                    assertions.push(format!(
+                        "the Contract test found no {kind} target {target:?}{hint}"
+                    ));
+                    break;
+                };
+                if has_request_assertions {
+                    take_requests(client)?;
+                }
+                let op = match step {
+                    Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
+                    _ => Op::TestPointerMount(node),
+                };
+                let refusal = match call(client, op)? {
+                    Answer::Verdict(Verdict::Accepted) => {
+                        settle(client)?;
+                        continue;
+                    }
+                    Answer::TestPointerMount(Some(mount)) => drag::run(client, step, node, mount)?,
+                    Answer::TestPointerMount(None) => {
+                        let reason =
+                            format!("drag on {target:?} needs a host or explicit pointer handlers");
+                        result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
+                        break;
+                    }
+                    Answer::Verdict(Verdict::Dropped) => {
+                        Some(format!("{kind} target {target:?} is unavailable"))
+                    }
+                    _ => return Err(format!("the Contract test's {kind} was refused")),
+                };
+                if let Some(why) = refusal {
+                    assertions.push(why);
                     break;
                 }
             }
@@ -922,6 +952,7 @@ fn run_lines(
                 }
             }
             Step::ExpectText { target, value, .. } => {
+                let kind = step.kind().to_ascii_lowercase();
                 let Some(node) = find(client, target)? else {
                     let hint = did_you_mean(target, &known_ids);
                     assertions.push(format!(
@@ -1001,8 +1032,7 @@ fn run_lines(
             }
             _ => {
                 let target = match step {
-                    Step::Scroll { target, .. }
-                    | Step::Pick { target, .. }
+                    Step::Pick { target, .. }
                     | Step::Tap { target, .. }
                     | Step::TapRefusal { target, .. }
                     | Step::Clipboard { target, .. }
@@ -1278,9 +1308,6 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), St
             };
             Event::Text { node, text }
         }
-        Step::Scroll { target, .. } => Event::Reveal {
-            node: require(target, "scroll target")?,
-        },
         Step::Back { .. } => Event::Back,
         Step::Clock { arg, .. } if arg == "data" => return settle(client),
         Step::Clock { arg, .. } if arg == "settle" => return clock_settle(client),
