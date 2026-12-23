@@ -140,7 +140,7 @@ pub(crate) fn opens_unmatched(plan: &Plan) -> bool {
     *plan.facts.view.opens_unmatched.get_or_init(|| {
         plan.router.is_some()
             && !plan.routes.iter().any(|route| route.notfound)
-            && plan.nodes.iter().any(|node| {
+            && plan.view_nodes().any(|(_, node)| {
                 node.node_type != exact_kernel_style::NodeType::SvgUse as u8
                     && crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::Href)
                         .is_some_and(|href| unmatched_link(plan, href.expr))
