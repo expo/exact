@@ -86,9 +86,6 @@ private final class Arrangements {
       controller.setViewController(panes[1], for: .secondary)
     }
   }
-  private final class SecondaryPane: ContentPane {
-    override func makePaneView() -> UIView { SecondaryPaneView() }
-  }
 
   private var pairs: [UInt32: Pair] = [:]
 
@@ -166,7 +163,8 @@ private final class Arrangements {
       let settings = changed.contains(id) ? readSettings(scene, id) : pair?.bar.settings
       let children = scene.children(id)
       guard binding != nil, let settings, children.count == 2,
-        children.allSatisfy({ host.views[$0] is UIScrollView }),
+        let primary = host.views[children[0]] as? UIScrollView,
+        let secondary = host.views[children[1]] as? UIScrollView,
         let (owner, ownerNode) = owner(host, scene, id),
         let (target, frame) = host.views[id].map({ ($0, $0.bounds) }) ?? host.placement(id)
       else {
@@ -181,17 +179,17 @@ private final class Arrangements {
         state.remove(host, id, pair)
       }
       if state.pairs[id] == nil {
-        let panes = children.compactMap { child in
-          scene.node(child).map {
-            child == children[1]
-              ? SecondaryPane(host, child, $0.generation, mounted: arrangedParent)
-              : ContentPane(host, child, $0.generation, mounted: arrangedParent)
-          }
+        guard let first = scene.node(children[0]), let second = scene.node(children[1]) else {
+          continue
         }
-        guard panes.count == 2 else { continue }
-        let pair = Pair(panes)
+        let pair = Pair([
+          ContentPane(host, children[0], first.generation, mounted: arrangedParent),
+          ContentPane(
+            host, children[1], second.generation,
+            makePaneView: { SecondaryPaneView() }, mounted: arrangedParent),
+        ])
         state.pairs[id] = pair
-        for pane in panes { state.roots[pane.root] = pane }
+        for pane in pair.panes { state.roots[pane.root] = pane }
         owner.addChild(pair.controller)
       }
       guard let pair = state.pairs[id] else { continue }
@@ -202,10 +200,9 @@ private final class Arrangements {
       let initial = pair.bar.settings == nil
       if controller.view.superview !== target { target.addSubview(controller.view) }
       if controller.view.frame != frame { controller.view.frame = frame }
-      let secondary = host.views[children[1]] as? UIScrollView
       let fitted = settings.layout == "vertical-fit"
       (pair.panes[1].view as? SecondaryPaneView)?.contentHeight =
-        fitted ? secondary?.contentSize.height : nil
+        fitted ? secondary.contentSize.height : nil
       if settings.resolvedLayout != pair.bar.settings?.resolvedLayout {
         let animated =
           !initial && controller.view.window != nil && !UIAccessibility.isReduceMotionEnabled
@@ -230,10 +227,7 @@ private final class Arrangements {
         controller.didMove(toParent: owner)
         for child in children { host.mount(child, ordering: false) }
       }
-      pair.bar.apply(
-        settings, to: owner,
-        primary: host.views[children[0]] as? UIScrollView,
-        secondary: secondary)
+      pair.bar.apply(settings, to: owner, primary: primary, secondary: secondary)
       pair.ownerNode = ownerNode
       syncBlankLargeTitle(host, owner, ownerNode)
     }
