@@ -86,10 +86,10 @@ impl Navigation {
         // A full, opaque panel at a higher paint rank replaces the lower
         // siblings for picking and accessibility as well as drawing.
         for (order, _) in scene.rows::<PaintOrder>().values() {
-            if order.rank <= 1 {
+            let node = order.node;
+            if order.rank <= 1 || result.covered(scene, node) {
                 continue;
             }
-            let node = order.node;
             let Some(parent) = scene.parent(node).and_then(|id| scene.item(id)) else {
                 continue;
             };

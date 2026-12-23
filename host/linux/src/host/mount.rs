@@ -56,6 +56,7 @@ where
         #[cfg(all(target_os = "linux", feature = "desktop"))]
         let media = media_for(&plan);
         let mut engine = CoreEngine::product(plan, session, inputs, links.in_outlet::<DATA>())?;
+        engine.set_drawn_bars(true);
         configure(&mut engine);
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
         Ok(Self::mounted(

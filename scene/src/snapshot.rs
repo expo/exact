@@ -835,14 +835,7 @@ impl Snapshot {
         self.covered.clear();
         let (mut top, mut outlet_col) = (alloc::collections::BTreeMap::new(), (0u32, 0u32));
         let mut modal_top = None::<(u32, u32)>;
-        let tabbed = self.sides.entries.values().any(|(entry, _)| {
-            #[cfg(test)]
-            if COUNT {
-                self.work.count(|work| work.entry_reads += 1);
-            }
-            entry.stack().is_some()
-        });
-        let mut pending = false;
+        let (mut tabbed, mut pending) = (false, false);
         for (e, _) in self.ordered_entries::<COUNT>(
             #[cfg(all(test, exact_native))]
             (None, false),
@@ -851,11 +844,14 @@ impl Snapshot {
             if COUNT {
                 self.work.count(|work| work.entry_reads += 1);
             }
-            if tabbed {
-                if e.stack().is_none() {
-                    continue;
+            if e.stack().is_some() {
+                // Another tab's modal does not cover the selected stack.
+                if !tabbed {
+                    (tabbed, modal_top) = (true, None);
                 }
                 pending = e.outlet == 0;
+            } else if tabbed {
+                continue;
             }
             let order = e.stack_order();
             if e.modal_group != 0 && !e.presenter_live() {

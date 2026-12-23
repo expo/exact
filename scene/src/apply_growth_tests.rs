@@ -133,14 +133,14 @@ fn navigation_url_and_first_inert_edits_read_only_changed_rows() {
             let refusal = assert_growth(seeded_outlet, 4).unwrap_err();
             assert!(refusal.contains("exceed bound"));
             println!("outlet rebuild refused: {refusal}");
-        }
-        // Selecting the visible top reads the changed row twice (validation and shape), then
-        // the two outlet tops the mode change reevaluates.
-        if !selected {
-            assert_growth(select_top, SELECT_TOP_READS).unwrap();
-            let refusal = assert_growth(seeded_select, SELECT_TOP_READS).unwrap_err();
-            assert!(refusal.contains("exceed bound"));
-            println!("selection rebuild refused: {refusal}");
+            // Selecting the visible top reads the changed row twice (validation and shape), then
+            // the two outlet tops the mode change reevaluates.
+            if !selected {
+                assert_growth(select_top, SELECT_TOP_READS).unwrap();
+                let refusal = assert_growth(seeded_select, SELECT_TOP_READS).unwrap_err();
+                assert!(refusal.contains("exceed bound"));
+                println!("selection rebuild refused: {refusal}");
+            }
         }
         let url_refusal = assert_growth(seeded_urls, 2).unwrap_err();
         let inert_refusal = assert_growth(seeded_inert, 0).unwrap_err();

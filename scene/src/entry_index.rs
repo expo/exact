@@ -371,16 +371,16 @@ impl EntryIndex {
     /// waits for its outlet, and the top `(modal_group, stack_order)` among active modal-group
     /// entries (`LLP 1212` D3).
     pub(crate) fn mode(&self) -> (bool, bool, Option<(u32, u64)>) {
-        let (tabbed, pending) = {
-            let selected = self.last(relation(SELECTED));
-            selected.map_or((false, false), |key| (true, key.2 == 0))
-        };
-        let modal_range = if tabbed {
-            Key(MODAL_ENTRY | (1 << 55), 0, 0)..Key(MODAL_ENTRY + (1 << 56), 0, 0)
+        // The selected entries sort just after the modal ones, so one search serves an app without tabs.
+        let last = self.last(relation(MODAL_ENTRY).start..relation(SELECTED).end);
+        let selected = last.filter(|key| key.0 >= SELECTED);
+        let (tabbed, pending) = (selected.is_some(), selected.is_some_and(|key| key.2 == 0));
+        let modal = if tabbed {
+            self.last(Key(MODAL_ENTRY | (1 << 55), 0, 0)..relation(MODAL_ENTRY).end)
         } else {
-            relation(MODAL_ENTRY)
+            last
         };
-        let modal_top = self.last(modal_range).map(|key| (key.0 as u32, key.1));
+        let modal_top = modal.map(|key| (key.0 as u32, key.1));
         (tabbed, pending, modal_top)
     }
 
