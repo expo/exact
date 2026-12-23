@@ -44,6 +44,7 @@ internal class ExactControls(
 
     override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
         window = insets
+        delivered = null
         tabs.view?.dispatchApplyWindowInsets(insets)
         requestLayout()
         return insets
@@ -108,7 +109,7 @@ internal class ExactControls(
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) blocked = false
         if (blocked) return true
-        if (tabs.consume(event) || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+        if (tabs.consume(event)) {
             if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) interrupt()
             blocked = true
             val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }

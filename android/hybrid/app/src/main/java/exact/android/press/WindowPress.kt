@@ -7,22 +7,18 @@ import android.os.SystemClock
 import android.view.ViewTreeObserver
 import android.view.WindowId
 
-// WindowId delivers callbacks on the thread that created the observer.
-// All canvases share one queue independent of a stalled UI thread.
-private val focusEvents by lazy {
-    Handler(HandlerThread("WindowPress").apply { start() }.looper)
-}
-
-private val main = Handler(Looper.getMainLooper())
-
 /** One attachment. Only the UI thread touches the view tree and gestures. */
 internal class WindowPress(
+    private val scene: SceneState,
     private val window: WindowId,
     private val tree: ViewTreeObserver,
     initiallyFocused: Boolean,
 ) {
-    @Volatile var changedAt = Long.MAX_VALUE
-        private set
+    // The page and its sheets share one queue. Only the UI thread adds or removes windows.
+    private val focusEvents = scene.focusEvents ?: Handler(
+        HandlerThread("WindowPress").apply { start() }.looper
+    ).also { scene.focusEvents = it }
+    private val main = Handler(Looper.getMainLooper())
 
     // A Binder callback is addressed to the observer registered at the
     // time of the change. Retire it at each root gain instead of matching
@@ -53,31 +49,9 @@ internal class WindowPress(
         }
     }
 
-    private var pendingLoss = false
-    private inner class Observer(private val owner: Interval) : WindowId.FocusObserver() {
-        private var registered = false
-
-        fun open() {
-            window.registerFocusObserver(this)
-            registered = true
-        }
-
-        fun close() {
-            if (registered) window.unregisterFocusObserver(this)
-            registered = false
-        }
-
-        override fun onFocusLost(token: WindowId?) {
-            pendingLoss = true
-            owner.onFocusLost(token)
-            changedAt = SystemClock.uptimeMillis()
-        }
-
-        override fun onFocusGained(token: WindowId?) {
-            owner.onFocusGained(token)
-            if (pendingLoss) changedAt = SystemClock.uptimeMillis()
-            pendingLoss = false
-        }
+    private class Observer(private val owner: Interval) : WindowId.FocusObserver() {
+        override fun onFocusLost(token: WindowId?) = owner.onFocusLost(token)
+        override fun onFocusGained(token: WindowId?) = owner.onFocusGained(token)
     }
 
     private var observer: Observer? = null
@@ -103,14 +77,14 @@ internal class WindowPress(
         interval = next
         focusEvents.post {
             val retired = observer
-            observer = Observer(next).apply { open() }
+            observer = Observer(next).also(window::registerFocusObserver)
             window.unregisterFocusObserver(next)
-            retired?.close()
-            if (retired == null) changedAt = SystemClock.uptimeMillis()
+            retired?.let(window::unregisterFocusObserver)
         }
     }
 
     init {
+        scene.focusWindows++
         tree.addOnWindowFocusChangeListener(listener)
         observe(interval)
     }
@@ -145,6 +119,11 @@ internal class WindowPress(
 
     fun close() {
         if (tree.isAlive) tree.removeOnWindowFocusChangeListener(listener)
-        focusEvents.post { observer?.close() }
+        focusEvents.post { observer?.let(window::unregisterFocusObserver) }
+        if (--scene.focusWindows == 0) {
+            scene.focusEvents = null
+            // Drain pending observer handoffs and the final unregister before leaving.
+            focusEvents.looper.quitSafely()
+        }
     }
 }

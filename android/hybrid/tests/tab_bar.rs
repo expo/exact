@@ -220,6 +220,40 @@ component App:
         }
     }
 
+    #[cfg(feature = "material-tabs")]
+    #[test]
+    fn a_tab_list_away_from_the_bottom_edge_stays_drawn() {
+        let row = NATIVE_TABS_APP.find("      row role=\"tablist\"").unwrap();
+        let (page, tabs) = NATIVE_TABS_APP.split_at(row);
+        let (head, page) = page.split_at(page.find("      column flex=1").unwrap());
+        let footer = "      text \"Offline\" height=24\n";
+        for (app, native) in [
+            (NATIVE_TABS_APP.to_owned(), true),
+            (format!("{head}{tabs}{page}"), false),
+            (format!("{NATIVE_TABS_APP}{footer}"), false),
+        ] {
+            let app = app.replace("state miniVisible = true", "state miniVisible = false");
+            let plan = contract::compile(&app).unwrap();
+            let mut session = Session::boot(
+                &plan.encode(),
+                1,
+                viewport(),
+                SafeAreaInsets::default(),
+                FixedMeasure,
+            )
+            .unwrap();
+            let mut scene = crate::wire::Mirror::default();
+            scene.apply(&session.take_and_acknowledge_delta().unwrap());
+            let bar = &scene.nodes[&scene.by_test_id("tabs").unwrap()];
+            assert_eq!(
+                bar.flags & exact_android::FLAG_TAB_BAR != 0,
+                native,
+                "{:?}",
+                bar.frame
+            );
+        }
+    }
+
     fn find_by_text(session: &Session, label: &str) -> (u32, u32) {
         // Use live `reading_order()` so we locate the button inside the currently active tab!
         for id in session.snapshot().reading_order() {

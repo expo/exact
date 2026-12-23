@@ -1,7 +1,14 @@
 package exact.android
 
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.View
+
+/** The keys a focused control reports as a click. */
+internal val KeyEvent.activates get() = when (keyCode) {
+    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_SPACE -> true
+    else -> false
+}
 
 /** One press stream per window. All callbacks run on its UI thread. */
 internal class NativePress(
@@ -18,7 +25,7 @@ internal class NativePress(
     private var down: Long? = null
 
     fun attach(view: View) {
-        guard = view.windowId?.let { WindowPress(it, view.viewTreeObserver, view.hasWindowFocus()) }
+        guard = view.windowId?.let { WindowPress(scene, it, view.viewTreeObserver, view.hasWindowFocus()) }
     }
 
     fun detach() {

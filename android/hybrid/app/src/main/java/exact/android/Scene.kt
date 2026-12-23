@@ -391,6 +391,8 @@ class SceneState : PlacementOwner() {
     }
     val imageNodesByUrl = HashMap<String, MutableSet<Int>>(128)
     internal var tabBar = 0
+    internal var focusEvents: android.os.Handler? = null
+    internal var focusWindows = 0
     val editableIds = HashSet<Int>(8)
     internal var autofocusRequests: ArrayList<Int>? = null
     private var _liveRegionIds: HashSet<Int>? = null

@@ -162,24 +162,27 @@ where
         })
     }
 
-    /// An absolutely positioned tab list or wrapper takes no height from the outlet.
+    /// Whether a tab list along the window's bottom edge takes height from the outlet.
+    /// `None` leaves a list anywhere else to the authored layout.
     #[cfg(exact_native)]
-    pub fn tab_bar_in_flow(&self, bar: &exact_scene::TabBar) -> bool {
+    pub fn tab_bar_slot(&self, bar: &exact_scene::TabBar) -> Option<bool> {
+        let snapshot = self.view.scene.snapshot();
         let mut node = bar.node;
-        while node != bar.outlet {
-            let Some((session, slot)) = self.mounted_node(node) else {
-                return false;
-            };
-            let style = session.core().computed_style(slot);
-            if style.is_none_or(|s| s.position == 2) {
-                return false;
+        let mut frame = &snapshot.item(node)?.node;
+        let mut bottom = frame.height;
+        let (mut below_outlet, mut in_flow) = (true, true);
+        while let Some(parent) = snapshot.parent(node) {
+            below_outlet &= node != bar.outlet;
+            if below_outlet {
+                let (session, slot) = self.mounted_node(node)?;
+                in_flow &= session.core().computed_style(slot)?.position != 2;
             }
-            let Some(parent) = self.view.scene.snapshot().parent(node) else {
-                return false;
-            };
+            bottom += frame.y;
             node = parent;
+            frame = &snapshot.item(node)?.node;
         }
-        true
+        let clear = self.window.layout_env().safe_area[2] + 1.;
+        (bottom + clear >= frame.height).then_some(in_flow)
     }
 
     fn published_scroll(&self, revision: u64, node: u32) -> Option<exact_core::SlotId> {

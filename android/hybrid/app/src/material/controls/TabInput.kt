@@ -75,8 +75,9 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
         invalid = SystemClock.uptimeMillis()
     }
 
-    fun stale(event: KeyEvent): Boolean =
-        !event.isSystem && event.downTime <= maxOf(invalid, focusChanged)
+    /** A key pressed before focus or its press changed cannot activate the tab focused now. */
+    fun stale(event: KeyEvent): Boolean = event.activates && bar?.hasFocus() == true &&
+        event.downTime <= maxOf(invalid, focusChanged)
 
     fun observeSheet(source: View, event: MotionEvent) {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -114,6 +115,7 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
             if (frame.start < at) break
         }
         if (touching) until = SystemClock.uptimeMillis() + ViewConfiguration.getDoubleTapTimeout()
-        return repeated || at <= invalid || (!current && touching)
+        // A second finger can join a page gesture, but ends a press on the bar.
+        return repeated || if (current) !first || at <= invalid else touching
     }
 }

@@ -1203,11 +1203,10 @@ compile_host() {
     rm -f "$stage/classes/exact/android/SettingsStubKt.class" "$stage/classes/exact/android/ScrollSnapStubKt.class"
     rm -f "$stage/classes/exact/android/orientation/ScreenActivityStubKt.class" \
         "$stage/classes/exact/android/power/WakeActivityStubKt.class"
-    rm -f "$stage/classes/exact/android/PopoverStubKt.class"
     rm -f "$stage/classes/exact/android/RoundedClipsStubKt.class" "$stage/classes/exact/android/VirtualHitTestStubKt.class" \
         "$stage/classes/exact/android/InlineControlsStubKt.class"
-    rm -f "$stage/classes/exact/android/OpenUrlStubKt.class"
-    rm -f "$stage/classes/exact/android/ExactGradientsStubKt.class"
+    rm -f "$stage/classes/exact/android/PopoverStubKt.class" "$stage/classes/exact/android/OpenUrlStubKt.class" \
+        "$stage/classes/exact/android/ExactGradientsStubKt.class"
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi

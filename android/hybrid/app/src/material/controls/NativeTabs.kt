@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.pm.ApplicationInfo
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -48,7 +49,7 @@ internal class NativeTabs(
 
     private fun unpack(node: SceneNode): Face? {
         if (node.role != ROLE_TAB || node.children.size !in 1..3) return null
-        val children = node.children.map { scene.nodes[it] ?: return null }
+        val children = node.readingChildren.map { scene.nodes[it] ?: return null }
         val image = children.first().takeIf { it.kind == KIND_IMAGE } ?: return null
         val caption = children.getOrNull(1)?.takeIf { it.kind == KIND_TEXT }
         val name = node.label.ifBlank { caption?.text.orEmpty() }
@@ -69,8 +70,14 @@ internal class NativeTabs(
 
     override fun sync() {
         val row = scene.nodes[scene.tabBar] ?: return clear()
-        if (row.role != ROLE_TABLIST || row.children.size !in 2..5 || row.isCovered || row.isAxHidden) return clear()
-        val nodes = row.children.map { scene.nodes[it] ?: return clear() }
+        if (row.role != ROLE_TABLIST || row.isCovered || row.isAxHidden) return clear()
+        // Android ignores a view's direction unless the app supports RTL. Keep the authored order drawn.
+        val rtl = row.flags and FLAG_LAYOUT_RTL != 0
+        if (rtl && parent.context.applicationInfo.flags and ApplicationInfo.FLAG_SUPPORTS_RTL == 0) return clear()
+        // A tab with display:none keeps its node and has an empty frame.
+        val nodes = row.readingChildren.map { scene.nodes[it] ?: return clear() }
+            .filter { it.width > 0f && it.height > 0f }
+        if (nodes.size !in 2..5) return clear()
         val next = nodes.map { Item(it.id, it.generation, it.mountedAt) }
         val data = nodes.map { unpack(it) ?: return clear() }
         if (data.count { it.selected } != 1) return clear()
@@ -122,10 +129,8 @@ internal class NativeTabs(
                     interrupt()
                     true
                 }
-                setOnKeyListener { _, key, event ->
-                    if (key != KeyEvent.KEYCODE_ENTER && key != KeyEvent.KEYCODE_DPAD_CENTER &&
-                        key != KeyEvent.KEYCODE_SPACE) return@setOnKeyListener false
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                setOnKeyListener { _, _, event ->
+                    if (event.activates && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                         pending = scene.nodes[item.id]?.let { item.id to begin(it) }
                     }
                     false
@@ -169,6 +174,7 @@ internal class NativeTabs(
             layout.topMargin = margin
             bar.requestLayout()
         }
+        bar.layoutDirection = if (row.flags and FLAG_LAYOUT_RTL != 0) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         if (bar.contentDescription != row.label) bar.contentDescription = row.label
         if (next == faces && surface == row.bgColor) return
         val selected = next.indexOfFirst { it.selected }

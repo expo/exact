@@ -1,8 +1,6 @@
 package exact.android
 
 import android.app.Activity
-import android.os.Handler
-import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.widget.FrameLayout
@@ -31,14 +29,21 @@ class ControlWindowTest {
         var calls = 0
         val press = NativePress(scene, { page.hasWindowFocus() }, { error("unguarded release") }) { _, _, _ -> calls++ }
         press.attach(page)
-        val events = Thread.getAllStackTraces().keys.filterIsInstance<HandlerThread>().single { it.name == "WindowPress" }
+        val events = checkNotNull(scene.focusEvents)
         fun settle() {
             val done = CountDownLatch(1)
-            Handler(events.looper).post { done.countDown() }
+            events.post { done.countDown() }
             check(done.await(3, TimeUnit.SECONDS))
             repeat(3) { shadowOf(Looper.getMainLooper()).idle() }
         }
         try {
+            val sheet = NativePress(scene, { true }, { it() }) { _, _, _ -> error("unexpected click") }
+            sheet.attach(page)
+            try {
+                check(scene.focusEvents === events)
+            } finally {
+                sheet.detach()
+            }
             settle()
             check(window.isFocused) { "WindowId missing focus" }
             for ((index, leave) in listOf(false, true, false).withIndex()) {
@@ -56,5 +61,8 @@ class ControlWindowTest {
             press.detach()
             controller.pause().stop().destroy()
         }
+        check(scene.focusEvents == null)
+        events.looper.thread.join(3000)
+        check(!events.looper.thread.isAlive) { "Focus queue survived the last window" }
     }
 }
