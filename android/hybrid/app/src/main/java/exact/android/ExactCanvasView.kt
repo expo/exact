@@ -1360,7 +1360,7 @@ class ExactCanvasView(
         return super.onTouchEvent(event)
     }
 
-    internal fun hitTest(xDp: Float, yDp: Float): CanvasHitResult =
+    internal fun hitTest(xDp: Float, yDp: Float, fieldPath: Set<Int>? = null): CanvasHitResult =
         hitTestScene(
             scene,
             renderRootOverride,
@@ -1369,6 +1369,7 @@ class ExactCanvasView(
             yDp,
             nativeViewsEnabled,
             gestures.hiddenReorderRowId,
+            fieldPath,
         )
 
     fun enableImmediateLiveAnnouncements() = ax.enableImmediateLiveAnnouncements()

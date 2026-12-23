@@ -5,19 +5,18 @@ import kotlin.math.sin
 
 internal typealias ListLanding = () -> Pair<Float, Float>?
 
-internal data class CanvasHitResult(
-    var pressableId: Int = 0,
-    var pressableGen: Int = 0,
-    var pressableX: Float = 0f,
-    var pressableY: Float = 0f,
-    var pressableTouchX: Float = 0f,
-    var pressableTouchY: Float = 0f,
-    var pressableW: Float = 0f,
-    var pressableH: Float = 0f,
-    var scrollId: Int = 0,
-    val scrollables: ArrayList<Int> = ArrayList(4),
-    val gestures: ArrayList<Int> = ArrayList(4),
-) {
+internal class CanvasHitResult {
+    var pressableId = 0
+    var pressableGen = 0
+    var pressableX = 0f
+    var pressableY = 0f
+    var pressableTouchX = 0f
+    var pressableTouchY = 0f
+    var pressableW = 0f
+    var pressableH = 0f
+    var scrollId = 0
+    val scrollables = ArrayList<Int>(4)
+    val gestures = ArrayList<Int>(4)
     var fieldId: Int = 0
     var nativeViewId: Int = 0
     var videoTap: VideoTouch? = null
@@ -99,6 +98,7 @@ internal fun hitTestScene(
     yDp: Float,
     nativeViewsEnabled: Boolean = EXACT_NATIVE_VIEWS_ENABLED && scene.trackNativeViews,
     hiddenReorderRowId: Int = 0,
+    fieldPath: Set<Int>? = null,
 ): CanvasHitResult {
     val result = CanvasHitResult()
     val hasActiveModal = scene.hasActiveModalEntry()
@@ -121,6 +121,7 @@ internal fun hitTestScene(
                 allowDialogRoot = true,
                 nativeViewsEnabled = nativeViewsEnabled,
                 hiddenReorderRowId = hiddenReorderRowId,
+                fieldPath = fieldPath,
             )
         }
         return result
@@ -139,6 +140,7 @@ internal fun hitTestScene(
                 hasActiveModal = hasActiveModal,
                 nativeViewsEnabled = nativeViewsEnabled,
                 hiddenReorderRowId = hiddenReorderRowId,
+                fieldPath = fieldPath,
             )
         ) {
             break
@@ -160,6 +162,7 @@ private fun hitTestNode(
     allowDialogRoot: Boolean = false,
     nativeViewsEnabled: Boolean = false,
     hiddenReorderRowId: Int = 0,
+    fieldPath: Set<Int>? = null,
 ): Boolean {
     if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f ||
         (EXACT_NATIVE_VIEWS_ENABLED && hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
@@ -199,8 +202,9 @@ private fun hitTestNode(
         sy = screenOffsetY + dyNode
     }
     val allowOverflow = !node.isScrollable && !node.clipEnabled && node.children.isNotEmpty() && scene.isOverflowAncestor(node.id)
-    if (effH <= 0f && !allowOverflow) return false
-    val inside = effH > 0f && nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH
+    val inside = effH > 0f && nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH ||
+        fieldPath?.contains(node.id) == true
+    if (!inside && effH <= 0f && !allowOverflow) return false
     if (!allowOverflow) {
         if (!inside && (node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)) return false
     }
@@ -229,11 +233,14 @@ private fun hitTestNode(
                 hasActiveModal = hasActiveModal,
                 nativeViewsEnabled = nativeViewsEnabled,
                 hiddenReorderRowId = hiddenReorderRowId,
+                fieldPath = fieldPath,
             )
         ) {
             if (!node.inert) {
                 out.include(node)
-                if (inside && out.pressableId == 0 && node.isPressable && !node.isDisabled && !node.isPointerNone) {
+                if (inside && out.fieldId == 0 && out.pressableId == 0 &&
+                    node.isPressable && !node.isDisabled && !node.isPointerNone
+                ) {
                     out.press(node, sx, sy, nx, ny, effH)
                 }
             }

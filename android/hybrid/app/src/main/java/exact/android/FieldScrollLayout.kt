@@ -191,10 +191,14 @@ internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
         event: MotionEvent,
     ): Boolean {
         val edit = field.view
-        val x = event.x + edit.left
-        val y = event.y + edit.top
+        val x = event.x + edit.x
+        val y = event.y + edit.y
         val density = canvas.primitives.density
-        val hit = canvas.hitTest((x - canvas.left) / density, (y - canvas.top) / density)
+        // Android already tested the editor and its viewport clip in pixels.
+        // Rounding or a layout transition can put that point outside the scene boxes.
+        val path = hashSetOf(field.id)
+        scene.markAncestors(field.id, path)
+        val hit = canvas.hitTest((x - canvas.left) / density, (y - canvas.top) / density, path)
         if (hit.fieldId != field.id) return false
         if (hit.scrollId != 0 && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
             contact = Contact(edit, scene, canvas, field.id, field.generation, hit, x, y)

@@ -865,13 +865,19 @@ private fun checkInputInk(context: Context, errors: MutableList<String>) {
     editor.isCursorVisible = true
 
     // Change alignment on the same editor. The hint uses a separate Android layout.
-    node.placeholder = "HH"
-    for ((align, value) in listOf(1 to "HH", 1 to "", 2 to "HH", 3 to "שלום", 2 to "שלום")) {
+    fun checkAlignment(align: Int, value: String, traits: Int = 0) {
         node.text = value
         node.textAlign = align
-        val edit = layout(FieldHints(0, 0, left = 24f, right = 8f), 48f)
+        val edit = layout(FieldHints(traits, 0, left = 24f, right = 8f), 64f)
+        if (node.isFieldMultiline) check(edit.lineCount == 2)
+        val caret = value.isEmpty() && node.placeholder.isEmpty()
+        if (caret) {
+            check(edit.requestFocus())
+            edit.onPreDraw()
+        }
         val frame = Bitmap.createBitmap(edit.width, edit.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(frame))
+        if (caret) edit.clearFocus()
         val background = frame.getPixel(0, 0)
         var first = edit.width
         var last = -1
@@ -890,10 +896,26 @@ private fun checkInputInk(context: Context, errors: MutableList<String>) {
             else -> leftGap
         }
         if (last < first || abs(gap) > 4 * density) {
-            errors += "Input density=$density align=$align value='$value' drew at $first..$last inside ${edit.paddingLeft}..$end"
+            errors += "Input density=$density align=$align value='$value' caret=$caret traits=$traits " +
+                "drew at $first..$last inside ${edit.paddingLeft}..$end"
         }
     }
+    node.placeholder = "HH"
+    checkAlignment(1, "HH")
+    checkAlignment(1, "")
+    checkAlignment(2, "HH")
+    checkAlignment(0, "HH")
+    checkAlignment(3, "שלום")
+    checkAlignment(2, "שלום")
     node.placeholder = ""
+    checkAlignment(1, "")
+    checkAlignment(2, "")
+    node.flags = FLAG_FIELD_MULTILINE
+    checkAlignment(1, "HH\nHH", CONTENT_SIZING_BIT)
+    checkAlignment(1, "HH\nHH")
+    checkAlignment(2, "HH\nHH")
+    checkAlignment(0, "HH\nHH")
+    node.flags = 0
     node.textAlign = 0
 
     node.fontSize = 14f
@@ -1136,19 +1158,57 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         height = 48f
     }
     scene.nodes[clear.id] = clear
-    fun tapOverlap() = with(Stroke(edit.top + px(16).toFloat(), x = 244)) {
+    fun tapField(x: Int = 244) = with(Stroke(edit.top + px(16).toFloat(), x)) {
+        presses.clear()
+        edit.clearFocus()
+        check(!edit.isFocused)
         send(MotionEvent.ACTION_DOWN, 0, 0)
         send(MotionEvent.ACTION_UP, 20, 0)
     }
-    presses.clear()
     port.children = intArrayOf(2, clear.id)
-    tapOverlap()
-    check(presses == listOf(clear.id)) { "The editor took the button's tap" }
+    edit.translationX = px(20).toFloat()
+    tapField(210)
+    edit.translationX = 0f
+    check(presses == listOf(clear.id) && !edit.isFocused) { "Translated field took the button tap" }
+    tapField()
+    check(presses == listOf(clear.id) && !edit.isFocused) { "The editor took the button's tap" }
     port.children = intArrayOf(clear.id, 2)
-    tapOverlap()
-    check(presses == listOf(clear.id)) { "The button took a tap through the editor" }
+    tapField()
+    check(presses.isEmpty() && edit.isFocused) { "The top editor missed the tap" }
     port.children = intArrayOf(2)
     scene.nodes.remove(clear.id)
+
+    val field = scene.nodes.getValue(2)
+    // Round the field's edge down by a quarter pixel, first on the field and then on its parent.
+    for (node in listOf(field, port)) {
+        node.x = (px(10) + 0.25f) / density
+        fields.sync(false)
+        layout()
+        tapField(10)
+        check(edit.isFocused && presses.isEmpty()) { "The editor missed the first pixel of ${node.id}" }
+        node.x = 0f
+    }
+    fields.sync(false)
+    layout()
+    field.layoutSample = doubleArrayOf(60.0, field.y.toDouble(), field.width.toDouble(), field.height.toDouble())
+    check(field.shownX != field.x)
+    tapField(20)
+    check(edit.isFocused && presses.isEmpty()) { "The editor missed a tap during layout motion" }
+    field.layoutSample = null
+
+    port.flags = FLAG_SCROLLS or FLAG_PRESSABLE
+    for (flags in listOf(FLAG_DISABLED, 0)) {
+        field.flags = flags
+        fields.sync(false)
+        layout()
+        tapField()
+        check(presses.isEmpty() && edit.isFocused == !field.isDisabled)
+        val hit = canvas.hitTest(244f, edit.top / density + 16f)
+        check(hit.pressableId == 0 && hit.scrollId == port.id) {
+            "The field hit selected press ${hit.pressableId} and scroller ${hit.scrollId}"
+        }
+    }
+    port.flags = FLAG_SCROLLS
 
     // Half of the editor crosses a fixed header. Only the native view paints green.
     port.y = 56f

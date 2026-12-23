@@ -1174,7 +1174,7 @@ class SceneState : PlacementOwner() {
     internal fun isOverflowAncestor(id: Int): Boolean =
         if (TRACK_OVERFLOW) sceneOverflowIsAncestor(this, id) else false
 
-    private fun markAncestors(id: Int, into: MutableSet<Int> = gestureAncestors) {
+    internal fun markAncestors(id: Int, into: MutableSet<Int> = gestureAncestors) {
         var parent = nodes[id]?.parentId ?: 0
         repeat(MAX_SCENE_DEPTH) {
             if (parent == 0 || !into.add(parent)) return
