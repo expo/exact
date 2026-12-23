@@ -91,7 +91,7 @@ struct Probe {
     shared.release(holder: ObjectIdentifier(a))
     checks.that(activation.counts == (1, 1), "the last release did not deactivate")
 
-    // A start whose activation fails rolls back: no hold, no file, not recording.
+    // A refused activation leaves the process audio session alone.
     let failing = Activation()
     failing.fail = true
     let failingSessions = ExactMediaAudioSessions(activation: failing)
@@ -106,7 +106,7 @@ struct Probe {
     checks.that(
       first is CocoaError,
       "a refused activation did not fail the start: \(String(describing: first))")
-    checks.that(failing.counts.1 == 1, "a failed activation did not deactivate")
+    checks.that(failing.counts == (0, 0), "a failed activation deactivated the audio session")
     checks.that(failingSessions.holderCount == 0, "a failed start kept its audio session hold")
     checks.that(files(dir).isEmpty, "a failed start left a file: \(files(dir))")
     var second: Error?
@@ -140,10 +140,10 @@ struct Probe {
       _ = try await recording.stopAudioRecording(
         context: context(), args: ExactMedia_StopAudioRecordingArgs())
     } catch {}
-    await recording.destroy(sessionId: 1)
     checks.that(
-      platformSessions.holderCount == 0 && platform.counts.0 == platform.counts.1,
-      "a recording session left the audio session held after destroy")
+      platformSessions.holderCount == 0 && platform.counts == (1, 1),
+      "the recorder did not release its successful activation before destroy")
+    await recording.destroy(sessionId: 1)
     checks.that(files(recDir).isEmpty, "destroy left a recording file: \(files(recDir))")
 
     // A destroyed session refuses to start.

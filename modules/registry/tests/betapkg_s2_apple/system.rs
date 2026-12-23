@@ -8,7 +8,7 @@ pub const PROBES: &[Probe] = &[
         swift: "media-limit.swift",
         support: &["../../../packages/media/tests/ios/AudioInput.swift"],
         rust_core: None,
-        checks: 12,
+        checks: 14,
     },
     Probe {
         name: "media-audio",
@@ -113,12 +113,23 @@ pub const SEEDS: &[Seed] = &[
         message: "a failed encoder returned a clip",
     },
     Seed {
-        tag: "media-activation-rollback",
+        tag: "media-empty-recording",
+        probe: "media-limit",
+        dir: "media",
+        file: "ExactMedia.swift",
+        edits: &[("track.length > 0, ", "")],
+        message: "Stop published an empty recording",
+    },
+    Seed {
+        tag: "media-failed-activation",
         probe: "media-audio",
         dir: "media",
         file: "ExactMedia.swift",
-        edits: &[("activation.deactivate()\n          throw error", "throw error")],
-        message: "a failed activation did not deactivate",
+        edits: &[(
+            "try activation.activate()",
+            "do { try activation.activate() } catch {\n          activation.deactivate()\n          throw error\n        }",
+        )],
+        message: "a failed activation deactivated the audio session",
     },
     // Releasing one holder deactivates the audio session another session still holds.
     Seed {

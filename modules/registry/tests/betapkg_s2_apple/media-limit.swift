@@ -2,8 +2,9 @@ import AVFoundation
 import ExactModules
 import os
 
-// Only iOS can construct a deactivation context. Keep the system session,
-// notification names and source values while supplying the context here.
+// Only iOS can construct a deactivation context. The adapter in this probe
+// casts to the double below. The session, notification names and sources
+// come from AVFoundation.
 enum AVAudioSession {
   typealias System = AVFoundation.AVAudioSession
   static func sharedInstance() -> System { .sharedInstance() }
@@ -150,6 +151,27 @@ struct Probe {
     checks.that(
       reread == expected && !FileManager.default.fileExists(atPath: failed.url.path),
       "an encoder failure damaged an earlier take or kept a failed file")
+
+    // An interruption can arrive before the first frame.
+    let empty = try await start()
+    empty.stop()
+    _ = try AVAudioFile(forWriting: empty.url, settings: ExactMediaSession.recorderSettings())
+    if #available(iOS 27, *) {
+      center.post(
+        name: AVAudioSession.didBecomeInactiveNotification, object: AVAudioSession.sharedInstance())
+    } else {
+      postInterruption(began: true)
+    }
+    checks.that(
+      await signaled(audio.released) && sessions.holderCount == 0,
+      "an interruption without a context left the microphone held")
+    do {
+      _ = try await stop()
+      checks.that(false, "Stop published an empty recording")
+    } catch ModuleCallError.declaredRefusal {
+      checks.that(
+        !FileManager.default.fileExists(atPath: empty.url.path), "Stop kept an empty recording")
+    }
 
     let last = try await start()
     last.stop()

@@ -38,10 +38,8 @@ public struct ExactMediaSystemAudioSession: ExactMediaAudioSessionActivation {
   }
 }
 
-/// The recording attempts holding an audio session, so closing one recording never
-/// deactivates another, even in the same session. Activation and its rollback
-/// run inside the same lock as the holder-count transition, so a release that empties the set
-/// cannot deactivate after a later acquire has activated: activation always follows the count.
+/// Each recording attempt holds audio independently. Serialize the first activation
+/// and last deactivation so a late release cannot silence the next recording.
 public final class ExactMediaAudioSessions: Sendable {
   /// The holders of the platform audio session. `AVAudioSession` is one per process, so its
   /// holders are counted once per process: every media session not given another coordinator
@@ -62,12 +60,8 @@ public final class ExactMediaAudioSessions: Sendable {
     try holders.withLock { set in
       guard !set.contains(holder) else { return }
       if set.isEmpty {
-        do {
-          try activation.activate()
-        } catch {
-          activation.deactivate()
-          throw error
-        }
+        // A failed activation must never deactivate audio the recorder did not acquire.
+        try activation.activate()
       }
       set.insert(holder)
     }
