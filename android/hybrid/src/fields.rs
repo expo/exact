@@ -109,7 +109,7 @@ pub(crate) fn uses_insets(snapshot: &Snapshot, id: u32) -> bool {
     })
 }
 
-#[cfg(exact_caret_color)]
+#[cfg(all(exact_native, exact_scene_admission, exact_caret_color))]
 fn caret_color(snapshot: &Snapshot, node: u32, dark: bool) -> Option<u32> {
     use exact_scene::{ColourScope, ScopeAccent};
     let scope = std::iter::successors(Some(node), |&id| snapshot.parent(id))
@@ -202,9 +202,9 @@ pub fn encode_field_hints(
                     coloured,
                     cfg!(exact_field_sizing) && h.content_sizing != 0,
                 );
-                #[cfg(exact_caret_color)]
+                #[cfg(all(exact_scene_admission, exact_caret_color))]
                 let caret = caret_color(snapshot, node, dark);
-                #[cfg(not(exact_caret_color))]
+                #[cfg(not(all(exact_scene_admission, exact_caret_color)))]
                 let caret: Option<u32> = None;
                 let packed = packed | (u32::from(caret.is_some()) * CARET_COLOURED_BIT);
                 let argb = if coloured {

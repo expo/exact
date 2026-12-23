@@ -643,7 +643,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
-        } else if b.is_style(StyleId::CaretColor) && super::style::names_host_role(p, &b) {
+        } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b) {
             record(Gap::CaretRole, site);
         }
     }

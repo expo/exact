@@ -581,20 +581,40 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
 "##
         )
     };
-    for caret in [
-        r#""AccentColor""#,
-        r#"(ink == "" ? "auto" : "CanvasText")"#,
-        r#"(ink == "" ? "AccentColor" : ink)"#,
-    ] {
-        let out = run_app("exact check android", &app("", caret));
+    let role = "theme:\n  brand = \"AccentColor\"\n\n";
+    let fixed = "theme:\n  AccentColor = \"#a92d21\"\n\n";
+    let refused = [
+        app("", r#""AccentColor""#),
+        app("", r#"(ink == "" ? "auto" : "CanvasText")"#),
+        app("", r#"(ink == "" ? "AccentColor" : ink)"#),
+        app("", r#"(ink == "" ? none : "AccentColor")"#),
+        app(role, r#""brand""#),
+        app("", "ink").replace("\"#abc\"", "\"AccentColor\""),
+        app("", "ink").replace("= next", r#"= next == "auto" ? "auto" : "AccentColor""#),
+    ];
+    for source in refused {
+        let out = run_app("exact check android", &source);
         let key = "host.android.caret-role";
-        assert_eq!(finding_sites(&out, key), [("app.contract", 7)], "{caret}");
+        let line = source
+            .lines()
+            .position(|l| l.contains("caret-color"))
+            .unwrap()
+            + 1;
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", line)],
+            "{source}"
+        );
         let repair = finding(&out, key).unwrap().expected.as_deref().unwrap();
         assert!(repair.contains("light-dark"), "{repair}");
     }
-    let theme = "theme:\n  AccentColor = \"#a92d21\"\n\n";
-    for (theme, caret) in [("", "ink"), (theme, r#""AccentColor""#)] {
-        let out = run_app("exact check android", &app(theme, caret));
-        assert_eq!(out.exit_code, 0, "{caret}: {:?}", out.findings);
+    let admitted = [
+        app("", "ink"),
+        app(fixed, r#""AccentColor""#),
+        app("", "ink").replace("= next", r##"= next == "AccentColor" ? "#a92d21" : next"##),
+    ];
+    for source in admitted {
+        let out = run_app("exact check android", &source);
+        assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
     }
 }
