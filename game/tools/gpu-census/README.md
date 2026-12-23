@@ -230,6 +230,21 @@ launch that makes another mount's pipeline, and a descriptor in the other mount'
 
 ## A game's shader bundle
 
+To run Drift on a Mac with Xcode's Metal toolchain and the pinned Bun, start
+at the repository root. The first command writes all the verified bundles
+beside the debug examples, including `drift.shaders` for `drift-metal`.
+
+```sh
+EXACT_GAME_BUNDLES="$PWD/game/target/debug/examples" \
+  cargo test --locked --manifest-path game/Cargo.toml -p exact-gpu-census \
+  --test census game_shader_keyed_bundles -- --ignored --exact --nocapture
+cargo run --locked --manifest-path game/Cargo.toml -p exact-game-native --example drift-metal
+```
+
+If you use a different Cargo target directory, set `EXACT_GAME_BUNDLES` to
+the absolute path of its `debug/examples` directory. For a release build,
+pass `--release` to both Cargo commands and use `release/examples`.
+
 A native executor compiles no WGSL (LLP 1187 D3). A renderer asked to
 (`Renderer::record_selections`) has each producer registration record its selection:
 the producer's name and the parts its registration states with `Registrar::shader_part`
@@ -311,7 +326,7 @@ A new case needs two lines: an entry `<cfg>: '<case>'` in `fixtures` in
 against it as `game`, and a `#[cfg(<cfg>)]` call of the game's producers in
 `fixtures/guest.rs` through its public path (for a page game, `WebGame::producers`). The
 labels and cases come from the table and the package from the case; the producers' path
-is the part no metadata holds. A game whose producers are not public cannot be driven:
+is the part no metadata holds. If a game's producers are private to its example,
 name its target in `unreachable`. A game whose producers read baked assets bakes them
 as Easel's and Plant Life's are, in `fixtures/record.mjs`.
 
