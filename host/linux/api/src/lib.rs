@@ -704,7 +704,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let admission = links.admit(p)?;
     if !admission.missing.is_empty() {
         return Err(format!(
-            "Linux engine does not admit {:?}",
+            "Remove {:?} from the Linux entry",
             admission.missing
         ));
     }

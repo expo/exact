@@ -71,6 +71,8 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
+        "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
+        "command.exitFullscreen" => "Remove this call from this entry. Only the web and macOS support it.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
@@ -402,16 +404,13 @@ fn ranges_for_key(
         };
         return sites.into_iter().filter_map(to_range).collect();
     }
-    let style = key
+    let binding_key = key.strip_prefix("value.").unwrap_or(key);
+    let style = binding_key
         .strip_prefix("style.")
-        .or_else(|| key.strip_prefix("value.style."))
         .and_then(style_id_by_key)
         .map(|id| (BindingKind::Style, id as u16));
     let binding = style.or_else(|| {
-        let name = key
-            .strip_prefix("prop.")
-            .or_else(|| key.strip_prefix("value.prop."))?;
-        prop_id_by_key(name).map(|id| (BindingKind::Prop, id))
+        prop_id_by_key(binding_key.strip_prefix("prop.")?).map(|id| (BindingKind::Prop, id))
     });
     if let Some((kind, wire)) = binding {
         let ids = ctx
