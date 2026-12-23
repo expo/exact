@@ -621,6 +621,8 @@ unsafe fn boot_inputs(
         ibc: ibc.map(|_| code),
         #[cfg(exact_material_type)]
         material: Some(material),
+        #[cfg(exact_reduced_motion)]
+        reduced_motion: raw::reduced_motion(env),
         ..Default::default()
     };
     Some((inputs, font, JniMeasure::new(env, measurer)?))
@@ -1019,6 +1021,15 @@ session_jni!(Java_exact_android_Native_resizeWindow(
     #[cfg(exact_material_type)]
     session.engine_mut().stage_window_font(None);
     bottom.unwrap_or(f32::NAN)
+});
+
+#[cfg(exact_reduced_motion)]
+session_jni!(Java_exact_android_MotionNative_set(
+    _env, session: &mut Session,
+    reduced: JBoolean,
+    now_ms: JLong,
+) -> JBoolean, fallback(0) {
+    u8::from(session.set_reduced_motion(reduced != 0, now_ms.max(0) as u64))
 });
 
 session_jni!(Java_exact_android_Native_setDark(
