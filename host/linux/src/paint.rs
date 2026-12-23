@@ -8,7 +8,7 @@
 use crate::font;
 use crate::frame::{faded, inner, pixel, Clip, Frame, Grid, Picture, Radii, Rect, SQUARE};
 use crate::navigation::Navigation;
-use exact_core_engine::TerminalCompanion;
+use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
 use exact_scene::scroll_rows::ScrollRows;
 use exact_scene::text::{
     line_offer,
