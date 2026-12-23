@@ -32,7 +32,11 @@ pub(super) fn inspect<const SELECT: u32>(
         if r.each.len != 0 && !links.data.is_some_and(|link| link.members) {
             missing_resource("resources.members-unlinked");
         }
-        if p.visit_inputs.iter().any(|v| v.resource == res_id) {
+        if !links.data.is_some_and(|link| link.visit_inputs.is_some())
+            && p.visit_inputs
+                .binary_search_by_key(&res_id.0, |v| v.resource.0)
+                .is_ok()
+        {
             missing_resource("resources.visit-inputs-unlinked");
         }
         let src = p.str(r.source);

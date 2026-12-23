@@ -27,6 +27,7 @@ pub struct SourceLinks {
     pub(crate) accounts: bool,
     pub(crate) public_account: bool,
     pub(crate) members: bool,
+    pub(crate) visit_inputs: Option<state::visits::Reader>,
     pub(crate) paginated: bool,
     pub(crate) failures: bool,
     pub(crate) lower: exact_core_data::DataLink,
@@ -129,6 +130,12 @@ impl SourceLinks {
         self.select()
     }
 
+    /// Resolve a keyed route request in the owning visit's frame.
+    pub const fn with_visit_inputs(mut self) -> Self {
+        self.visit_inputs = Some(state::visits::frame);
+        self
+    }
+
     pub const fn with_pages(mut self) -> Self {
         self.paginated = true;
         self.select()
@@ -153,6 +160,7 @@ pub const READS: &SourceLinks = &SourceLinks {
     accounts: false,
     public_account: false,
     members: false,
+    visit_inputs: None,
     paginated: false,
     failures: false,
     lower: exact_core_data::READS,
@@ -177,6 +185,7 @@ pub const SOURCES: &SourceLinks = &SourceLinks {
 };
 pub const DYNAMIC_SOURCES: &SourceLinks = &SourceLinks {
     members: true,
+    visit_inputs: Some(state::visits::frame),
     paginated: true,
     failures: true,
     lower: exact_core_data::DYNAMIC,

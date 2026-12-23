@@ -389,6 +389,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     context.stage(&mut locals, id.0, value, exact_core_eval::equivalent)?;
                 }
             }
+            if DATA && state.visit_inputs.is_some() && !locals.is_empty() {
+                let data = state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
+                for input in &self.plan.visit_inputs {
+                    if !input.initial_only
+                        && locals
+                            .values()
+                            .any(|writes| writes.contains_key(&input.slot.0))
+                    {
+                        staging
+                            .affected
+                            .insert(data.binding(input.resource.0 as usize));
+                    }
+                }
+            }
             let mut names = self.mounted.names.clone();
             let mut runs = 0;
             let mut scratch = exact_core_eval::Scratch::default();
@@ -430,6 +444,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     scope.questions = Some(&staging.questions);
                     if let (true, Destination::Resource(resource)) = (DATA, &binding.target) {
                         let resource = *resource;
+                        let local_only = state.visit_inputs.is_some()
+                            && !locals.is_empty()
+                            && staging.candidate.changes.is_empty()
+                            && !clock_changed
+                            && !demands.contains_key(&resource);
                         let question = data::ask(
                             &self.plan,
                             state,
@@ -437,6 +456,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             &mut scope,
                             demands.get(&resource).copied().unwrap_or(Demand::Observe),
                             staging.questions.get(&resource),
+                            Some(visits::Edits {
+                                writes: &locals,
+                                only: local_only.then_some(context),
+                            }),
                         )
                         .map_err(|e| {
                             refuse(
@@ -444,7 +467,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 CoreFault::InvalidPlan,
                             )
                         })?;
-                        let reads = scope.reads;
+                        let mut reads = scope.reads;
+                        if local_only {
+                            // A skipped sibling still owns its root subscriptions.
+                            reads.extend(&binding.reads);
+                        }
                         finish(&mut staging.candidate, index, reads, &mut pool);
                         if let Some(question) = question {
                             staging.question::<SELECT>(turn, resource, question)?;

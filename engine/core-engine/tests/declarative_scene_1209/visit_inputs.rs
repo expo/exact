@@ -1,4 +1,5 @@
 use super::*;
+use exact_engine_api::Reply;
 
 const SEARCH: &str = r#"
 routes nav:
@@ -22,10 +23,17 @@ component Search:
   derive active = enabled
   derive ready = active && term != ""
   resource hits = lookup(term) when ready as shape string
+  action another:
+    nav = push(nav, path("search", q="second"))
+  action toggle:
+    enabled = !enabled
   view:
     column:
-      input bind=query aria-label="Search"
-      text hits
+      input bind=query aria-label="Search" testId=`input-${visitId}`
+      text query testId=`draft-${visitId}`
+      text hits testId=`hits-${visitId}`
+      button "Push" press=another testId=`push-${visitId}`
+      button "Toggle" press=toggle testId=`toggle-${visitId}`
 "#;
 
 #[test]
@@ -56,8 +64,18 @@ fn arguments_and_gates_resolve_to_the_owning_slots() {
         [("seed", true), ("query", false), ("enabled", false)]
     );
     let literal = source.replace("lookup(term) when ready", "lookup(\"notes\")");
-    assert!(contract::compile(&literal).unwrap().visit_inputs.is_empty());
-    assert!(exact_core_link::admit(&plan)
+    let literal = contract::compile(&literal).unwrap();
+    assert!(literal.visit_inputs.is_empty());
+    assert!(!exact_core_link::emit(&literal)
+        .unwrap()
+        .contains(".with_visit_inputs()"));
+    assert!(exact_core_link::emit(&plan)
+        .unwrap()
+        .contains(".with_members().with_visit_inputs()"));
+    let mut links = exact_core_link::DYNAMIC;
+    links.data = Some(const { &exact_core_plan::READS.with_members() });
+    assert!(links
+        .admit(&plan)
         .unwrap()
         .missing
         .contains_key("resources.visit-inputs-unlinked"));
@@ -105,4 +123,100 @@ fn separate_route_arms_cannot_share_input_slots() {
     );
     plan.visit_inputs[1].slot = second;
     assert!(Plan::decode(&plan.encode()).is_err());
+}
+
+fn present(engine: &mut CoreEngine) {
+    if let Some(rev) = engine.take_revision().unwrap() {
+        ack(engine, &rev);
+    }
+}
+
+fn post(engine: &mut CoreEngine, id: &str, text: Option<&str>) {
+    let Answered::Node(Some(node)) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
+    else {
+        panic!("missing {id}")
+    };
+    let event = match text {
+        Some(text) => Event::Text {
+            node,
+            text: text.into(),
+        },
+        None => Event::Press { node },
+    };
+    assert_eq!(engine.post(event), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(engine);
+}
+
+fn lookup(engine: &mut CoreEngine, term: &str) -> exact_core_engine::Capability {
+    let work = engine.take_work();
+    assert_eq!(work.len(), 1, "{term}: {work:?}");
+    let request = work.into_iter().next().unwrap();
+    assert_eq!(
+        request.url,
+        format!("https://notes.example/search?q={term}")
+    );
+    request.capability
+}
+
+fn reply(body: &str) -> Reply {
+    Reply::Response {
+        status: 200,
+        headers: vec![],
+        body: format!("\"{body}\"").into_bytes(),
+    }
+}
+
+#[test]
+fn the_first_request_reads_the_initial_draft() {
+    let source = SEARCH
+        .replace("state query = q", r#"state query = """#)
+        .replace("lookup(term) when ready", "lookup(query)");
+    let mut engine = visit_engine(&source);
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let initial = lookup(&mut engine, "");
+    post(&mut engine, "input-0", Some("notes"));
+    lookup(&mut engine, "notes");
+    assert_eq!(engine.deliver(&initial, reply("Late")), Verdict::Cancelled);
+}
+
+#[test]
+fn notes_search_edits_only_one_visit_and_back_keeps_its_answer() {
+    let mut engine = visit_engine(SEARCH);
+    engine.open("/").unwrap();
+    present(&mut engine);
+    assert!(engine.take_work().is_empty());
+    post(&mut engine, "input-0", Some("old"));
+    let old = lookup(&mut engine, "old");
+    post(&mut engine, "input-0", Some("first"));
+    let first = lookup(&mut engine, "first");
+    assert_eq!(engine.deliver(&first, reply("Notes")), Verdict::Accepted);
+    present(&mut engine);
+    assert_eq!(engine.deliver(&old, reply("Older")), Verdict::Cancelled);
+    post(&mut engine, "push-0", None);
+    let second = lookup(&mut engine, "second");
+    post(&mut engine, "toggle-1", None);
+    assert!(engine.take_work().is_empty());
+    assert_eq!(engine.deliver(&second, reply("Gated")), Verdict::Cancelled);
+    post(&mut engine, "input-1", Some("last"));
+    assert!(engine.take_work().is_empty());
+    post(&mut engine, "toggle-1", None);
+    let last = lookup(&mut engine, "last");
+    assert_eq!(engine.post(Event::Back), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine);
+    assert_eq!(engine.deliver(&last, reply("Retired")), Verdict::Cancelled);
+    assert!(engine.take_work().is_empty());
+    for (id, value) in [("draft-0", "first"), ("hits-0", "Notes")] {
+        let Answered::Node(Some(node)) =
+            engine.sync(Question::Find { test_id: id.into() }).unwrap()
+        else {
+            panic!("missing {id}")
+        };
+        let Answered::Texts(words) = engine.sync(Question::Text { node }).unwrap() else {
+            panic!("missing text")
+        };
+        assert_eq!(words.join(""), value);
+    }
 }

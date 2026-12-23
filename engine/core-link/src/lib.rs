@@ -660,6 +660,9 @@ fn link_product<const EMIT: bool>(
         if p.resources.iter().any(|r| r.each.len != 0) {
             selectors.push_str(".with_members()");
         }
+        if !p.visit_inputs.is_empty() {
+            selectors.push_str(".with_visit_inputs()");
+        }
         if !p.resource_pages.is_empty() {
             selectors.push_str(".with_pages()");
         }

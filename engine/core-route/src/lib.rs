@@ -1023,7 +1023,8 @@ fn tab_fields(value: &Value) -> Option<(&str, &[Value])> {
     };
     Some((name.as_str()?, stack))
 }
-fn visit_id(value: &Value) -> Option<u64> {
+/// The stable visit key of a routed entry.
+pub fn visit_id(value: &Value) -> Option<u64> {
     fields(value)?.first().and_then(integer)
 }
 fn fields(value: &Value) -> Option<&[Value]> {

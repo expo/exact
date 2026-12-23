@@ -698,7 +698,7 @@ component NoteSection:
         contract::compile(&from_screen).unwrap().visit_inputs.len(),
         1
     );
-    for app in [src, subsection.as_str()] {
+    for app in [src, subsection.as_str(), from_screen.as_str()] {
         exercise_visits(app);
     }
     let siblings = subsection.replace(
