@@ -1093,7 +1093,7 @@ fn trace(
     phases: &[f32],
     out: &mut [Matrix],
 ) -> Result<(), Refused> {
-    if out.len() != path.len() * phases.len() {
+    if path.len().checked_mul(phases.len()) != Some(out.len()) {
         return Err(Refused::Length);
     }
     if !phases.iter().all(|phase| (0.0..=1.0).contains(phase)) {
@@ -1121,7 +1121,11 @@ fn trace(
             let mut local = [Pose::IDENTITY];
             sample_nodes(rig, &playing, node, &mut local)?;
             let local = Matrix::of(local[0]);
-            out[i] = parent.map_or(local, |p| out[p].times(local));
+            let matrix = parent.map_or(local, |p| out[p].times(local));
+            if !matrix.0.iter().flatten().all(|v| v.is_finite()) {
+                return Err(Refused::Field);
+            }
+            out[i] = matrix;
         }
     }
     Ok(())
@@ -1139,22 +1143,26 @@ Keep a copy of the model’s record before you pass its bytes to
 record again. The copy costs the size of the record in memory.
 
 [Find the wrists by name](#check-a-boot-between-ticks) and pass
-`|node| rig.parent(node).unwrap()` to `path_to`. The place of a wrist in the list
-is `path.iter().position(|step| step.0 == wrist)`. For the phase at index `k`, add
-`k * path.len()` to find its matrix in `out`. Reuse `out` between frames and
-`trace` allocates nothing.
+`|node| rig.parent(node).unwrap()` to `path_to`. For each wrist, save its place
+in the list with `let wrist_place = path.iter().position(|step| step.0 == wrist).unwrap();`.
 
 For each tick of the trail, keep the `FrameClips` that `present` gave to
 `Animate` and the character’s placement. For an instance, that is
 `place.0.admitted()` from its `Place`. For an entity, `FrameData::pair` gives the
-placements before and after the tick. When a tick leaves a value unchanged,
-keep the last one again.
+placements before and after the tick on screen. When a tick leaves a value
+unchanged, keep the last one again. If the renderer skips ticks, start a new
+trail at the gap. To capture every tick in a replay, advance one tick at a time.
 
-Phases from 0 to 1 run from the tick of those clips to the next one. Between
-ticks, the renderer plays the previous tick’s clips, so pass those to match the
-picture. At phase 1 it shows the current clips at phase 0. After a cut to another
-clip, those two poses differ. A new character has no previous clips and holds
-its first pose until the next tick.
+To sample every quarter tick, give `out` room for exactly `4 * path.len()`
+matrices and call `trace(rig, &path, &previous, &[0.0, 0.25, 0.5, 0.75], &mut out)?`.
+Here `previous` holds the previous tick’s clips, which the renderer plays
+between ticks. At phase 1 the renderer shows the current clips at phase 0.
+After a cut to another clip, advancing the previous clips to phase 1 would
+give the wrong pose. A new character holds its first pose until the next tick.
+
+For sample `k`, read `out[k * path.len() + wrist_place]`. Reuse `out` between
+frames and `trace` allocates nothing. Discard the batch on error. Even finite
+scales can overflow when you combine parent and child transforms.
 
 Each matrix is in the model’s space. Transform a grip offset with
 `Matrix::point`, then with the character’s placement. For a trail that stays

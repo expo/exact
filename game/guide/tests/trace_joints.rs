@@ -30,7 +30,7 @@ fn trace(
     phases: &[f32],
     out: &mut [Matrix],
 ) -> Result<(), Refused> {
-    if out.len() != path.len() * phases.len() {
+    if path.len().checked_mul(phases.len()) != Some(out.len()) {
         return Err(Refused::Length);
     }
     if !phases.iter().all(|phase| (0.0..=1.0).contains(phase)) {
@@ -58,7 +58,11 @@ fn trace(
             let mut local = [Pose::IDENTITY];
             sample_nodes(rig, &playing, node, &mut local)?;
             let local = Matrix::of(local[0]);
-            out[i] = parent.map_or(local, |p| out[p].times(local));
+            let matrix = parent.map_or(local, |p| out[p].times(local));
+            if !matrix.0.iter().flatten().all(|v| v.is_finite()) {
+                return Err(Refused::Field);
+            }
+            out[i] = matrix;
         }
     }
     Ok(())
@@ -94,7 +98,7 @@ fn keys(clip: usize, node: usize, track: usize) -> Vec<CurveKey> {
 }
 
 /// A recorded model rigged as two arms under one chest, with no palette joints.
-fn arms() -> Vec<u8> {
+fn arms(initial_hip_scale: f32) -> Vec<u8> {
     let hex = include_str!("../../clips/tests/fixtures/indexed.hex");
     let digits: Vec<u8> = hex.bytes().filter(u8::is_ascii_hexdigit).collect();
     let bytes: Vec<u8> = digits
@@ -109,11 +113,12 @@ fn arms() -> Vec<u8> {
             ..model.node(node as u32).unwrap()
         })
         .collect();
-    let curves = [0, 1].map(|clip| {
+    let mut curves = [0, 1].map(|clip| {
         (0..count * 3)
             .map(|row| keys(clip, row / 3, row % 3))
             .collect::<Vec<_>>()
     });
+    curves[0][2][0].value[0] = initial_hip_scale;
     let clips = [("one", &curves[0]), ("two", &curves[1])].map(|(name, curves)| Animation {
         name,
         length: 12,
@@ -142,7 +147,7 @@ fn library(names: &[&str]) -> Library {
     Library::new(clips.collect(), spaces).unwrap()
 }
 
-fn full(rig: AnimatedModel<'_>, clips: &FrameClips, phase: f32) -> Vec<Matrix> {
+fn full(rig: AnimatedModel<'_>, clips: &FrameClips, phase: f32) -> Result<Vec<Matrix>, Refused> {
     let playing: Vec<_> = clips
         .at(phase)
         .map(|clip| {
@@ -154,16 +159,16 @@ fn full(rig: AnimatedModel<'_>, clips: &FrameClips, phase: f32) -> Vec<Matrix> {
         .collect();
     let mut poses = vec![Pose::IDENTITY; rig.node_count() as usize];
     let mut worlds = vec![Matrix::IDENTITY; poses.len()];
-    sample_nodes(rig, &playing, 0, &mut poses).unwrap();
-    compose(rig, &poses, &mut worlds, &mut []).unwrap();
-    worlds
+    sample_nodes(rig, &playing, 0, &mut poses)?;
+    compose(rig, &poses, &mut worlds, &mut [])?;
+    Ok(worlds)
 }
 
 fn agrees(rig: AnimatedModel<'_>, clips: &FrameClips, path: &[Step]) -> bool {
     let mut out = vec![Matrix::IDENTITY; path.len() * PHASES.len()];
     trace(rig, path, clips, &PHASES, &mut out).unwrap();
     PHASES.iter().enumerate().all(|(k, &phase)| {
-        let worlds = full(rig, clips, phase);
+        let worlds = full(rig, clips, phase).unwrap();
         path.iter()
             .zip(&out[k * path.len()..])
             .all(|(step, matrix)| *matrix == worlds[step.0 as usize])
@@ -172,7 +177,7 @@ fn agrees(rig: AnimatedModel<'_>, clips: &FrameClips, path: &[Step]) -> bool {
 
 #[test]
 fn traced_wrists_equal_a_full_sample() {
-    let bytes = arms();
+    let bytes = arms(1.0);
     let clips = library(&["one", "two"]);
     let rig = AnimatedModel::read(&bytes).unwrap();
     let mut path = path_to(|node| rig.parent(node).unwrap(), &[3, 6, 3]);
@@ -212,6 +217,21 @@ fn traced_wrists_equal_a_full_sample() {
     // The second arm hung from the hips must not pass for one on the chest.
     path[4].1 = Some(0);
     assert!(!agrees(rig, &fade, &path));
+}
+
+#[test]
+fn finite_keys_can_overflow_when_the_hips_scale_the_chest_offset() {
+    let bytes = arms(f32::MAX);
+    let rig = AnimatedModel::read(&bytes).unwrap();
+    let path = path_to(|node| rig.parent(node).unwrap(), &[3, 6]);
+    let playing = Playing::new(ClipId::of("one"), Mode::Once);
+    let clips = FrameClips::read(&library(&["one"]), Playback::Playing(&playing));
+    let mut out = [Matrix::IDENTITY; 6];
+    assert_eq!(full(rig, &clips, 0.0), Err(Refused::Field));
+    assert_eq!(
+        trace(rig, &path, &clips, &[0.0], &mut out),
+        Err(Refused::Field)
+    );
 }
 
 #[test]
