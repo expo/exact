@@ -1,5 +1,5 @@
 //! Lazy virtualized row materialization and same-frame slot recycling helpers.
-use crate::control_emission::{pick, when};
+use crate::control_emission::{choose, pick, when};
 use crate::list_window::{Selection, Window};
 use crate::plan::Plan;
 use exact_kernel_style::{NodeType, PropId};
@@ -81,6 +81,15 @@ pub(super) fn classify(
         && !has_special(row, 0)
         && !descendants(plan, parent, row.arm, 0, &has_special);
     (lazy, recycle, item_only_key)
+}
+
+pub(super) fn image(plan: &Plan, node: &NodesRow, _: u32) -> bool {
+    NodeType::from_wire(node.node_type) == Some(NodeType::Image)
+        && crate::plan::bindings(plan, node).any(|b| {
+            b.kind == BindingKind::Prop
+                && b.id == PropId::ImageSource as u16
+                && !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+        })
 }
 
 fn arm_has_owned(plan: &Plan, root: exact_plan::ArmsId) -> bool {
@@ -190,11 +199,11 @@ pub(super) fn parts(
         } else {
             "const pre='r'+regionId+':';"
         };
-        let key = if qualified_keys {
-            "nodeKey+pre+JSON.stringify(rk)+']]'"
-        } else {
-            "nodeKey+pre+rk"
-        };
+        let key = choose(
+            qualified_keys,
+            "nodeKey+pre+JSON.stringify(rk)+']]'",
+            "nodeKey+pre+rk",
+        );
         let mut runtime = crate::control_emission::parts(
             include_str!("list-window-lazy.js"),
             &[
@@ -238,15 +247,18 @@ pub(super) fn parts(
                     ("key-budget", &exact_plan::strings::MAX_STRING.to_string()),
                     ("lazy-prefix", prefix),
                     ("lazy-key", key),
-                    (
-                        "page-item",
-                        if indexed {
-                            "[view.at(i),i]"
-                        } else {
-                            "view.at(i)"
-                        },
-                    ),
+                    ("page-item", choose(indexed, "[view.at(i),i]", "view.at(i)")),
                 ],
+            )?);
+        }
+        if selection.images {
+            runtime.push_str(&crate::control_emission::parts(
+                include_str!("list-window-images.js"),
+                &[(
+                    // No slot owns the scope yet, so take and drop its references together.
+                    "release-scope",
+                    scope("scopeRetire(null,row._scope);scopeRetire(row._scope,null);"),
+                )],
             )?);
         }
         runtime

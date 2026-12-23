@@ -461,7 +461,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_defaults)");
-    let (flat, field_defaults) = product::selected(".");
+    let (flat, url, field_defaults) = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -994,6 +994,14 @@ fn main() {
     let table_names: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
     check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
+    let body = if url { "$($item)*" } else { "" };
+    writeln!(
+        w,
+        "/// Link the native URL binding for a program that can use it.
+        #[macro_export]
+        macro_rules! link_ibex_url {{ ($($item:tt)*) => {{ {body} }} }}"
+    )
+    .unwrap();
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
 }

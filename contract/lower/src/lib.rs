@@ -29,7 +29,8 @@ mod atoms;
 mod attrs;
 mod box_transform;
 mod bundled;
-pub use bundled::image_svg_paths;
+mod labelled_by;
+pub use bundled::{image_svg_paths, SvgImages};
 mod buttons;
 mod cells;
 mod chrome;
@@ -433,6 +434,7 @@ fn lower_with_sites(
         .iter()
         .map(|f| contract_syntax::share_calls(&f.body, &is_fn))
         .collect();
+    cx.scene_names = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
     let mut l = Lowerer {
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
@@ -441,7 +443,7 @@ fn lower_with_sites(
         field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
+        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture, cx.android_target)),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
@@ -826,7 +828,8 @@ fn lower_body<'a>(
             &ex.body_instances,
         )?;
     }
-    l.nodes(view, None, None, &scope, 0, None)?;
+    let view = l.scene_view(view);
+    l.nodes(&view, None, None, &scope, 0, None)?;
     if !l.errors.is_empty() {
         // Row slots name regions a refused element may not have lowered.
         return Err(Vec::new());

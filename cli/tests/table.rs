@@ -12,6 +12,8 @@ mod ios;
 mod macos;
 #[path = "support/mobile.rs"]
 mod mobile;
+#[path = "table/recipes.rs"]
+mod recipes;
 #[path = "table/reference.rs"]
 mod reference;
 #[path = "table/signing.rs"]
@@ -237,7 +239,7 @@ component Panel:
         text "Press"
       button -exact-press-opacity=1:
         text "Inert"
-      box animation="show 200ms linear forwards":
+      box animation="show 200ms linear forwards, grow 200ms linear":
         text "Fade"
       box animation="none":
         text "Still"
@@ -248,7 +250,10 @@ component Panel:
         text "Exit"
 
 keyframes shrink:
-  to scale=0.5
+  to scale=0.5 background-color="red"
+
+keyframes grow:
+  from scale=0.5
 "#;
     let entry = b"use Panel from \"./Panel.contract\"\ncomponent App:\n  view:\n    Panel()\n";
     let (out, _) = run(
@@ -510,6 +515,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         ("exact fix records.json --dry-run", fix_files),
         ("exact fix records.json", fix_files),
         ("exact governs src", governed),
+        ("exact cache stats", &[]),
         (
             "exact fmt app.contract --check",
             &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
@@ -1133,6 +1139,7 @@ fn ios_style_findings_locate_only_refused_declarations() {
       text "Selectable" user-select="text"
       button "Act" user-select="none"
       button "Second" user-select="text"
+      input aria-label="Name" user-select="none"
 "#;
     let (out, _) = run("exact check ios", &[("app.contract", app)]);
     let finding = out
@@ -1149,8 +1156,8 @@ fn ios_style_findings_locate_only_refused_declarations() {
     assert_eq!(
         locations,
         [
-            (6, b"user-select".as_slice()),
-            (7, b"user-select".as_slice())
+            (7, b"user-select".as_slice()),
+            (8, b"user-select".as_slice())
         ]
     );
 }

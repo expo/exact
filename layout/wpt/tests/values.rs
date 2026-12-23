@@ -784,6 +784,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "column-width" => column_width(value),
         "column-count" => column_count(value),
         "contain" => matches!(value, "none" | "size" | "strict"),
+        "content-visibility" => value == "hidden",
         "contain-intrinsic-width" | "contain-intrinsic-height" => {
             value == "none" || matches!(dimension(value), Some((n, "px")) if n >= 0.)
         }
@@ -795,6 +796,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "direction" => one_of(value, "ltr rtl"),
         "float" => one_of(value, "none left right inline-start inline-end"),
         "clear" => one_of(value, "none left right both inline-start inline-end"),
+        "flex-basis" if value == "content" => true,
         "width" | "height" | "min-width" | "min-height" | "flex-basis" => {
             length(value, true, false) || one_of(value, SIZE_KEYWORDS)
         }
@@ -1043,8 +1045,17 @@ impl Units {
         Ok(match unit {
             "em" => self.em.ok_or("font")?,
             "rem" => self.rem,
-            "ch" if self.ahem => self.em.ok_or("font")?,
-            "ex" if self.ahem => self.em.ok_or("font")? * 0.8,
+            "ch" if self.ahem => crate::ahem::face_size(self.em.ok_or("font")?),
+            "ex" if self.ahem => {
+                let em = self.em.ok_or("font")?;
+                let face = crate::ahem::face_size(em);
+                // CSS Values 4 §6.1.1 supplies half an em without a usable x-height.
+                if face == 0. {
+                    em * 0.5
+                } else {
+                    face * 0.8
+                }
+            }
             "ch" | "ex" => return Err("font".into()),
             _ => viewport_unit_px(unit).ok_or_else(|| format!("unit {unit}"))?,
         })
@@ -1208,6 +1219,7 @@ impl LineHeight {
 pub fn parse_grid_alignment(value: &str) -> Result<exact_layout::GridAlignment, String> {
     use exact_layout::{AlignSelf, GridAlignment};
     let safe = value.starts_with("safe ");
+    let is_unsafe = value.starts_with("unsafe ");
     let value = value
         .strip_prefix("safe ")
         .or_else(|| value.strip_prefix("unsafe "))
@@ -1231,6 +1243,8 @@ pub fn parse_grid_alignment(value: &str) -> Result<exact_layout::GridAlignment, 
     };
     Ok(if safe {
         GridAlignment::Safe(align)
+    } else if is_unsafe {
+        GridAlignment::Unsafe(align)
     } else {
         GridAlignment::Standard(align)
     })
