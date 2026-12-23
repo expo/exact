@@ -31,8 +31,8 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 33 of the 40 screen URLs. Seven still
-need routes in the shipping app. They are `bars`, `captures`, `dialog`,
+On 2026-12-22, Duo Lab declares 34 of the 40 screen URLs. Six still
+need routes in the shipping app. They are `bars`, `captures`,
 `extended-layout`, `feedback`, `native-views` and `reach`. A route counts
 here even when some of its cases still need comparison.
 
@@ -71,7 +71,19 @@ throughout. The SE sheet measures 375 × 362.5 and has no bottom inset.
 Check the mounted guide at each step since the system can change these
 sizes. Close the sheet and open the fixed panel again.
 
-A document banner and a centered top-layer dialog remain open.
+## Document dialog and banner (C24b)
+
+In Combos, choose Top layer. Open the centered dialog. Its vertical
+insets should both be zero. Close it and show the banner. Compare its
+top edge with the session, including on a phone with a status bar.
+Hide the banner, open it again and tap its opener a second time.
+The modal blocks that button while the banner leaves it usable.
+`duo_document_dialog_and_banner_follow_the_session` checks these
+positions and taps against the mounted views.
+
+The iOS 27.2 SE simulator reports a 20-point top inset on the banner.
+The folded Duo reports 84 points on its right. Both report zero on
+the bottom of the banner and on every edge of the centered dialog.
 
 ## Geometry on 2026-12-22 (C35)
 
