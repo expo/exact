@@ -176,7 +176,7 @@ component App:
       button("Rate it 5", press=rate)
 ```
 
-The web refuses this example, because its state holds a record and an enum with cases. See [Restrictions on the web](#restrictions-on-the-web).
+The web refuses this example because `rate` changes the record `book`. See [Restrictions on the web](#restrictions-on-the-web).
 
 - Build a record with its type's name and every field: `Book(title="Dune", rating=4)`. A missing field is refused (`type-record-missing`). Contract has no `{ … }` record literal.
 - An enum's cases start with a capital letter and can carry fields. A string enum lists quoted strings instead, and `*` marks its default.
@@ -518,9 +518,12 @@ component Choice(label: string, chosen: action(string)):
     button(label, press=chosen(label))
 ```
 
-- Give a prop a default to make it optional. A use that leaves out a required prop is refused (`syntax-missing-prop`).
+- Give a prop a default of its declared type to make it optional. A default can use file-level `data`, functions and enum cases. Pass values that depend on other props or state at the use site. An `action` prop takes no default. A use that leaves out a required prop is refused (`syntax-missing-prop`).
 - `in label: string` and `event chosen(name: string)` declare one prop each, on their own lines. An `event` is a prop that takes an action.
-- `slot` accepts the nodes indented under a use, and `children` draws them. `@footer: view` declares a named slot, and `@footer` draws it.
+- `slot` accepts the unnamed nodes indented under a use, and `children` draws them.
+- `@footer: view` requires a fill at every use (`type-missing-slot`). Write `@footer?: view` or put `slot footer` on its own line to allow omission. A route cannot fill a named slot.
+- Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
+- Put `@footer:` directly under the use. For a conditional fill, write `@footer when shown:`. Indent content under either form, even for an optional slot. A bare `@footer` under the use goes to `children`. To forward a slot, put its placeholder inside the fill. The compiler refuses unknown names (`type-unknown-slot`) and misplaced fills (`type-misplaced-slot`).
 - `provide:` gives a value to every component below, and `inject:` reads it.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) are refused (`syntax-no-two-way-binding`).
 
@@ -712,7 +715,7 @@ element   = TAG [ "#" NAME ]
             [ block( attr-line | style-state | part | media | node ) ] ;
 attr-line = attr { attr } NL ;
 content   = expr ;
-use-node  = NAME "(" [ args ] ")" [ block( node | "@" NAME block(node) ) ] ;
+use-node  = NAME "(" [ args ] ")" [ block( node | "@" NAME [ "when" expr ] block(node) ) ] ;
 attr      = NAME [ "." NAME ] "=" value | NAME ;
 if-node   = "if" expr block(node) { "elif" expr block(node) } [ "else" block(node) ] ;
 for-node  = "for" NAME [ "," NAME ] "in" expr [ "key" "=" expr ] block(node)
@@ -829,7 +832,7 @@ list       = "[" [ expr { "," expr } [ "," ] ] "]" ;
 args       = arg { "," arg } [ "," ] ;
 arg        = expr | NAME "=" expr | arrow ;
 arrow      = ( NAME | "(" [ NAME { "," NAME } ] ")" ) "=>" expr ;
-match-expr = "match" expr "{" "case" pattern "=>" expr { "," "case" pattern "=>" expr } [ "," ] "}" ;
+match-expr = "match" expr "{" "case" pattern "=>" expr { [ "," ] "case" pattern "=>" expr } [ "," ] "}" ;
 match-block = "match" expr block( [ "case" ] pattern ":" expr NL ) ;
 pattern    = "some" "(" NAME ")" | "none"
            | [ NAME "." ] NAME [ "(" binding { "," binding } ")" ]
@@ -843,7 +846,9 @@ binding    = NAME | "_" ;
 
 ### match
 
-A `match` must cover each case (`type-match-nonexhaustive`), and `_` covers the rest. An option has the cases `some(x)` and `none`. A string enum's cases are strings, which `|` can join. `match` does not take a number: compare it with `==`.
+A `match` must cover every case. Write cases in any order, with `_` last to cover the rest. A string enum's cases are strings, which `|` can join. A plain string needs a final `_` (`type-match-nonexhaustive`). Compare numbers with `==`.
+
+An option has two cases, `some(x)` and `none`. You can replace the second case with `_`. For example, `match note { case none => "Empty", case _ => "Saved" }` tests for a value without naming it. Cover both cases (`contract-match-arms`) unless this is a view, where omitting `none` draws nothing for a missing value.
 
 ```contract
 enum Size = Small | Medium | Large
@@ -870,16 +875,17 @@ component App:
       button("Grow", press=grow)
 ```
 
-The web refuses this example, because `size` holds an enum and an expression reads the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
+The web refuses this example because `grow` changes both inputs to the label, the enum `size` and the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
 
-Use the form in braces anywhere an expression goes. For an option, put `case some(x)` first and `case none` second. An indented `match` expression works for an enum as the result of a `fn` block or one of its `if` branches.
+Use the form in braces anywhere an expression goes. An indented `match` expression works as the result of a `fn` block or one of its `if` branches.
 
 ### Options
 
 `T?` is a value that can be missing. Contract does not convert between `T` and `T?`:
 
 - Write `some(3)` to store a value in an option (`type-assign`).
-- Read it with `match`, with `x ?? fallback`, or with `x?.field`, which is itself an option.
+- Read it with `match`, `x ?? fallback` or `x?.field`. A chain such as `x?.a?.b` gives one option. It gives `none` if `x`, `a` or `b` is `none`.
+- `?.` reads fields only. Use `match` to call a method or read the length of a string or list. For example, `match x { case some(v) => some(v.length), case none => none }` gives the length when `x` is present.
 - `x.isSome()` and `x.isNone()` test it.
 - `xs.at(i)`, `xs.find(…)` and other lookups return an option. `xs[i]` is refused (`syntax-refused-idiom`).
 
@@ -972,10 +978,10 @@ If a child cannot own a request or task, declare it in the root and pass the val
 
 The web compiler turns an app into a static page with a small script, and refuses state that the script cannot hold (`web.static-required`):
 
-- A state cannot hold a record or an enum with cases. Keep each field in its own state, or use a string enum. A list of records is fine.
-- A state can hold an option. Read it with a `match` in the view, not with `??` or a `match` expression.
+- The compiler can render [text from a record](contract.md#records) or [an enum](contract.md#match) at build time when it reads only root state that never changes. For values the script must update, keep each field in its own state or use a string enum. A list of records is fine.
+- For an option that can change, use a `match` in the view. The script cannot update a `??` or `match` expression over that option.
 
-`exact check web` names the state and the line.
+`exact check web` points to the expression or action the compiler cannot translate.
 
 ### Compile limits
 

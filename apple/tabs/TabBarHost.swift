@@ -1,6 +1,12 @@
 import ObjectiveC
 import UIKit
 
+@MainActor private func makeTabSlot(_: some UIView) -> UIViewController { UIViewController() }
+
+@inline(__always) private func withTabHints(
+  _ session: some UIView, _ scene: Snapshot, _ update: ((UInt32) -> String?) -> Void
+) {}
+
 private final class TabBarHostAssocKey {
   static let token = TabBarHostAssocKey()
 }
@@ -190,6 +196,24 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tabController = tbc
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
     }
+    // A description can change while every field of the tab item stays the same.
+    withTabHints(session, snapshot) { hint in
+      let visible = authoredItems(in: tbc)
+      for (index, spec) in items.enumerated() {
+        let next = hint(spec.node)
+        let item: UITabBarItem
+        if #available(iOS 18.0, *) {
+          guard tbc.tabs.indices.contains(index) else { continue }
+          let tab = tbc.tabs[index]
+          if tab.accessibilityHint != next { tab.accessibilityHint = next }
+          guard let visible, index < visible.count else { continue }
+          item = visible[index]
+        } else {
+          item = slotControllers[index].tabBarItem
+        }
+        if item.accessibilityHint != next { item.accessibilityHint = next }
+      }
+    }
     #if os(iOS)
       // Apply only authored changes so native overrides survive unrelated updates.
       if #available(iOS 26.0, *), appliedMinimize != bar.minimize {
@@ -271,7 +295,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       if session.splitColumnCount(outletNode) > 1 {
         session.layoutSplitColumns(outletNode)
       } else if let nav = adoptedNav, let container = activeContainerController(in: tbc) {
-        syncMore(container, detail: nav.viewControllers.count > 1)
+        // UIKit removes the outgoing page before a Back swipe has committed.
+        if nav.transitionCoordinator?.initiallyInteractive != true {
+          syncMore(container, detail: nav.viewControllers.count > 1)
+        }
         if nav.view.frame != container.view.bounds {
           nav.view.frame = container.view.bounds
         }
@@ -707,7 +734,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       for sec in adoptedSecondaryNavs { Self.detachController(sec) }
       detachInactiveSlotNavs(except: adoptedNav)
       slotControllers = items.map { _ in
-        let vc = UIViewController()
+        let vc = makeTabSlot(session)
         vc.view.backgroundColor = .clear
         return vc
       }
@@ -1141,7 +1168,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     } else {
       view.frame = CGRect(origin: .zero, size: size)
       #if APPEARANCE
-        if let layer = session.layers[accessoryId] {
+        if let layer = session.layers[accessoryId], !groupedPaint(session, accessoryId) {
           session.placeLayer(layer, below: view.layer, in: wrap.layer)
           layer.frame = view.frame
         }
@@ -1165,7 +1192,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     }
     func settleLayer() {
       #if APPEARANCE
-        if let layer = session.layers[id] {
+        if let layer = session.layers[id], !groupedPaint(session, id) {
           session.placeLayer(layer, below: view.layer, in: wrap.layer)
           session.frameLayer(layer, rect)
         }
@@ -1234,7 +1261,7 @@ extension SessionView {
     }
     if framing { frameView(object, CGRect(origin: .zero, size: frame.size)) }
     #if APPEARANCE
-      if let layer = layers[id] {
+      if let layer = layers[id], !groupedPaint(self, id) {
         if let parent = object.layer.superlayer {
           placeLayer(layer, below: object.layer, in: parent)
         }

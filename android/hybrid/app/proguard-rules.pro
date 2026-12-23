@@ -10,6 +10,9 @@
 -keep class exact.android.ExactFoldBridge {
     public *;
 }
+-keep class exact.android.ChildOrder
+-keep class exact.android.MaterialBackdrop
+-keep class exact.android.GestureController$ScaleSlot
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.ExactActivity {
     public *;

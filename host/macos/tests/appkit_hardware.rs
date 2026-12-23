@@ -880,8 +880,8 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
     );
 
     // 3. Real hover + W3C keyboard event delivery app (`hover-enter`, `key`).
-    //    A key reaches an input's `keydown` only while the input has focus, and only an
-    //    editable input can take focus, so the input is bound and the script focuses it.
+    //    A key reaches an input's `keydown` only while the input has focus. The input needs
+    //    no binding to take it.
     let hk_dir = out_root.join("hover-key-app");
     fs::create_dir_all(&hk_dir).unwrap();
     fs::write(
@@ -889,7 +889,6 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
         r##"component HoverKey:
   state hovered = 0
   state lastKey = "none"
-  state draft = ""
   action onHover(over: bool):
     hovered = over ? 1 : 2
   action onKey(keyName: string):
@@ -897,7 +896,7 @@ fn slice4_verifies_alerts_navigation_hover_keys_and_full_shop_on_macos() {
   view:
     column width=300 height=200 padding=12 gap=8:
       text `hover:${hovered}|key:${lastKey}` testId="status"
-      input bind=draft keydown=onKey aria-label="Key input" width=180 height=36 testId="keybox"
+      input keydown=onKey aria-label="Key input" width=180 height=36 testId="keybox"
       column hover=onHover width=160 height=44 background-color="#e5e5ea" border-radius=8 testId="target":
         text "Target"
 "##,
@@ -1252,12 +1251,13 @@ fn build_window_fixture(
         || selected.multi_window
         || selected.router
         || selected.workspace;
+    let calls = config.store || app.join("app.ts").is_file();
     for (enabled, file) in [
         (
             selected.workspace || selected.field || selected.field_keys || menus || chrome,
             "WorkspaceRules",
         ),
-        (config.store || app.join("app.ts").is_file(), "Calls"),
+        (calls, "Calls"),
         (selected.scroll, "Scroll"),
         (selected.scroll, "ScrollReports"),
         (selected.scroll, "RowRecycle"),
@@ -1288,6 +1288,9 @@ fn build_window_fixture(
     }
     if selected.box_shadow && selected.native_hints {
         compile.args([host.join("BoxShadow.swift"), work.join("ShadowWire.swift")]);
+    }
+    if calls {
+        compile.arg(ws.join("apple/native-views/AppWorker.swift"));
     }
     if selected.tier2 {
         compile.arg(ws.join("apple/selection/GlyphLayout.swift"));
@@ -1321,7 +1324,7 @@ fn build_window_fixture(
         compile.arg(ws.join("modules/packages/webview/swift/ExactWebView.swift"));
         compile.args(["-framework", "WebKit"]);
     }
-    if selected.vectors {
+    if selected.vectors || selected.template_icons {
         compile.arg(ws.join("apple/vectors/swift/VectorRecord.swift"));
     }
     let core = if selected.tier2 {
