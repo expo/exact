@@ -793,6 +793,7 @@ internal class ExactFieldHost(
         onDispatchText(id, rev, gen, value, secureAtCapture, binding)
     }
 
+    @JvmName("flushChangeDraft")
     internal fun flushChangeDraft(id: Int, binding: FieldBinding) {
         val target = scene.nodes[id] ?: return
         val value = binding.view.text?.toString() ?: ""
