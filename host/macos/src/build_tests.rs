@@ -1132,7 +1132,9 @@ fn seeded_mac_mcp_relay_requires_a_store_and_an_explicit_boolean() {
 #[test]
 fn seeded_mcp_relay_waits_for_access_and_drains_the_last_reply() {
     use std::io::{Read, Write};
-    use std::os::unix::{fs::DirBuilderExt, net::UnixListener};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -1190,9 +1192,18 @@ fn seeded_mcp_relay_waits_for_access_and_drains_the_last_reply() {
         .unwrap();
     let listener = UnixListener::bind(dir.join("stdio")).unwrap();
     listener.set_nonblocking(true).unwrap();
-    for grant in [false, true] {
+    for (grant, read_error) in [(false, false), (true, false), (true, true)] {
+        let request = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
+        let (input, mut client) = UnixStream::pair().unwrap();
+        client.write_all(request).unwrap();
+        if read_error {
+            // The second stdin read will return EAGAIN while the app owes a reply.
+            input.set_nonblocking(true).unwrap();
+        } else {
+            client.shutdown(std::net::Shutdown::Write).unwrap();
+        }
         let mut relay = command
-            .stdin(Stdio::piped())
+            .stdin(OwnedFd::from(input))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -1213,8 +1224,6 @@ fn seeded_mcp_relay_waits_for_access_and_drains_the_last_reply() {
         peer.set_nonblocking(false).unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        let request = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
-        relay.stdin.take().unwrap().write_all(request).unwrap();
         let reply = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
         if grant {
             peer.write_all(b"\n").unwrap();

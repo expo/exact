@@ -2,7 +2,6 @@
 use crate::{McpSession, OperationHost};
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketType};
-use std::cell::Cell;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, BufReader, BufWriter, ErrorKind, Read, Write};
 use std::os::unix::{
@@ -46,17 +45,24 @@ impl LocalMcp {
                             break;
                         }
                     };
-                    let channel = Channel {
-                        peer,
+                    let end = Instant::now() + Duration::from_secs(30);
+                    let input = Channel {
+                        peer: &peer,
                         cancel: &cancel,
-                        deadline: Cell::new(Instant::now() + Duration::from_secs(30)),
+                        deadline: None,
+                        frame_timeout: FRAME_TIMEOUT,
                     };
-                    if channel.cancelled(Duration::ZERO) {
+                    let cancelled = |wait| input.cancelled(end, wait);
+                    if cancelled(Duration::ZERO) {
                         continue;
                     }
-                    if let Some(mut session) = authorize(&|wait| channel.cancelled(wait)) {
-                        let _ = channel.serve(&mut session);
-                    }
+                    let Some(mut session) = authorize(&cancelled) else {
+                        continue;
+                    };
+                    let Ok(writer) = input.grant(end) else {
+                        continue;
+                    };
+                    let _ = session.serve_stdio(BufReader::new(input), writer);
                 }
             })?;
         Ok(Self {
@@ -184,29 +190,32 @@ fn ready(
 }
 
 struct Channel<'a> {
-    peer: UnixStream,
+    peer: &'a UnixStream,
     cancel: &'a UnixStream,
-    deadline: Cell<Instant>,
+    deadline: Option<Instant>,
+    frame_timeout: Duration,
 }
 
 impl Channel<'_> {
-    fn cancelled(&self, wait: Duration) -> bool {
-        let end = self.deadline.get();
+    fn cancelled(&self, end: Instant, wait: Duration) -> bool {
         let now = Instant::now();
         let until = now + wait.min(end.saturating_duration_since(now));
         // Before the grant the helper never sends data. Readability means
         // it disconnected or the peer did not wait for the grant.
-        let result = ready(&self.peer, PollFlags::IN, self.cancel, Some(until));
+        let result = ready(self.peer, PollFlags::IN, self.cancel, Some(until));
         Instant::now() >= end || !result.is_err_and(|e| e.kind() == ErrorKind::TimedOut)
     }
 
-    fn serve(&self, session: &mut McpSession<impl OperationHost>) -> io::Result<()> {
+    fn grant(&self, end: Instant) -> io::Result<BufWriter<Self>> {
         self.peer.set_nonblocking(true)?;
         // The helper waits for this empty line before forwarding any client data.
-        let mut writer = BufWriter::new(self);
+        let mut writer = BufWriter::new(Self {
+            deadline: Some(end),
+            ..*self
+        });
         writer.write_all(b"\n")?;
         writer.flush()?;
-        session.serve_stdio(BufReader::new(self), writer)
+        Ok(writer)
     }
 
     fn transfer(
@@ -214,13 +223,12 @@ impl Channel<'_> {
         events: PollFlags,
         mut action: impl FnMut(&UnixStream) -> io::Result<usize>,
     ) -> io::Result<usize> {
-        let end = self.deadline.get();
         loop {
-            if Instant::now() >= end {
+            if self.deadline.is_some_and(|end| Instant::now() >= end) {
                 return Err(ErrorKind::TimedOut.into());
             }
-            ready(&self.peer, events, self.cancel, Some(end))?;
-            match action(&self.peer) {
+            ready(self.peer, events, self.cancel, self.deadline)?;
+            match action(self.peer) {
                 Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
                 result => return result,
             }
@@ -228,44 +236,69 @@ impl Channel<'_> {
     }
 }
 
-impl Read for &Channel<'_> {
+impl Read for Channel<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.transfer(PollFlags::IN, |mut peer| peer.read(buf))?;
-        if buf[..n].contains(&b'\n') {
-            self.deadline.set(Instant::now() + FRAME_TIMEOUT);
+        // A read can end with a partial frame after several complete ones.
+        if n == 0 || buf[..n].ends_with(b"\n") {
+            self.deadline = None;
+        } else if self.deadline.is_none() || buf[..n].contains(&b'\n') {
+            self.deadline = Some(Instant::now() + self.frame_timeout);
         }
         Ok(n)
     }
 }
 
-impl Write for &Channel<'_> {
+impl Write for Channel<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.deadline
+            .get_or_insert_with(|| Instant::now() + self.frame_timeout);
         self.transfer(PollFlags::OUT, |mut peer| peer.write(buf))
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.deadline.set(Instant::now() + FRAME_TIMEOUT);
+        self.deadline = None;
         Ok(())
     }
 }
 
 #[test]
-fn seeded_partial_reads_do_not_renew_the_frame_deadline() {
+fn seeded_only_an_unfinished_frame_times_out() {
     let (peer, mut client) = UnixStream::pair().unwrap();
     let (_stop, cancel) = UnixStream::pair().unwrap();
-    let end = Instant::now() + Duration::from_secs(10);
-    let channel = Channel {
-        peer,
+    let timeout = Duration::from_millis(25);
+    let mut input = Channel {
+        peer: &peer,
         cancel: &cancel,
-        deadline: Cell::new(end),
+        deadline: None,
+        frame_timeout: timeout,
     };
-    client.write_all(b"a\nb").unwrap();
-    let mut byte = [0];
-    (&channel).read_exact(&mut byte).unwrap();
-    assert_eq!(channel.deadline.get(), end);
-    channel.deadline.set(Instant::now());
+    let mut output = input
+        .grant(Instant::now() + Duration::from_secs(10))
+        .unwrap();
+    let mut line = [0; 5];
+    client.read_exact(&mut line[..1]).unwrap();
+    assert_eq!(line[0], b'\n');
+    for call in [b"init\n", b"ping\n"] {
+        // The client may wait before initialize and between calls.
+        std::thread::sleep(timeout * 2);
+        client.write_all(call).unwrap();
+        input.read_exact(&mut line).unwrap();
+        output.write_all(&line).unwrap();
+        output.flush().unwrap();
+        client.read_exact(&mut line).unwrap();
+        assert_eq!(&line, call);
+    }
+    client.write_all(b"ping\npa").unwrap();
+    input.read_exact(&mut [0; 7]).unwrap();
+    let end = input.deadline.unwrap();
+    output.write_all(b"pong\n").unwrap();
+    output.flush().unwrap();
+    client.write_all(b"rt").unwrap();
+    input.read_exact(&mut [0; 2]).unwrap();
+    assert_eq!(input.deadline, Some(end));
     assert_eq!(
-        (&channel).read(&mut byte).unwrap_err().kind(),
+        input.read(&mut line).unwrap_err().kind(),
         ErrorKind::TimedOut
     );
 }

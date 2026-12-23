@@ -183,8 +183,9 @@ The helper resolves symlinks before looking up the enclosing bundle ID.
 It uses that ID to find the store in the user's Application Support directory.
 It checks the private directory and the peer's account and waits up to
 30 seconds for consent, including any interruptions. The client can still
-receive the last reply if it closes stdin or writes after the app stops
-reading. Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
+receive the last reply if stdin closes, a read from stdin fails or the
+client writes after the app stops reading.
+Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
 ordinary Mac apps. A team-signed App Sandbox build remains unverified.
 
 Both macOS builders keep an ordinary `plan.bin` in raw `EXPL` form unless

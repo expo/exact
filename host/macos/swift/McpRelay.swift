@@ -66,8 +66,8 @@ private func copyStream(_ source: Int32, _ destination: Int32) {
   var buffer = [UInt8](repeating: 0, count: 16384)
   while true {
     let count = read(source, &buffer, buffer.count)
-    if count == 0 { return }
     if count < 0 && errno == EINTR { continue }
+    if count == 0 || (count < 0 && source == STDIN_FILENO) { return }
     guard count > 0 else { fail("Could not read the local connection.") }
     var offset = 0
     while offset < count {
