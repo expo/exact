@@ -1,6 +1,8 @@
+mod approvals;
 use super::resources::Resources;
 use crate::Result;
-use exact_module_schema::{local, ModuleSchema};
+use approvals::{Approvals, APP};
+use exact_module_schema::{local, BundleContribution, ModuleSchema};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -31,7 +33,7 @@ struct Runtime {
 }
 
 impl Runtime {
-    fn publish(&self, dir: &Path) -> Result<()> {
+    fn publish(&self, dir: &Path, selected: &BTreeSet<BundleContribution>) -> Result<()> {
         if self.artifacts.is_empty() {
             return Ok(());
         }
@@ -49,6 +51,18 @@ impl Runtime {
                 }
             }
         }
+        let mut keep = String::new();
+        for item in selected {
+            if let BundleContribution::AndroidActivity { name, .. } = item {
+                if !owners.contains_key(name) {
+                    bail!("Missing Android activity {name}. Supply its class in a selected library or remove its declaration.");
+                }
+                keep.push_str(&format!("-keep class {name} {{ public <init>(); }}\n"));
+            }
+        }
+        if !keep.is_empty() {
+            super::write(dir, "activities.pro", &keep)?;
+        }
         let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("ExactLibraries.json"), bytes).map_err(|e| e.to_string())
     }
@@ -64,6 +78,7 @@ struct Contribution {
 
 #[derive(Default)]
 pub(super) struct Libraries {
+    approvals: Approvals,
     runtime: Runtime,
     pins: BTreeMap<String, Pin>,
     pub(super) resources: Resources,
@@ -93,16 +108,43 @@ impl Libraries {
         Ok(())
     }
 
-    pub(super) fn check(&self) -> Result<()> {
+    pub(super) fn check(&mut self) -> Result<()> {
+        self.approvals.check(&mut self.refusals);
         self.refusals
             .is_empty()
             .then_some(())
             .ok_or_else(|| self.refusals.join("\n"))
     }
 
-    pub(super) fn publish(&self, dir: &Path) -> Result<()> {
+    pub(super) fn for_app(app: &Path) -> Result<Self> {
+        let mut libs = Self::default();
+        if let Some(xml) = local::android_manifest(app)? {
+            let mut requests = Requests::new();
+            manifest(
+                (APP.into(), xml),
+                0,
+                &mut requests,
+                &mut libs.refusals,
+                &mut libs.approvals,
+            );
+            match local::approved_android_permissions(app, "app", &requests) {
+                Ok(names) => libs.approvals.selected.extend(
+                    names
+                        .into_iter()
+                        .map(|name| BundleContribution::AndroidPermission { name }),
+                ),
+                Err(error) => libs.refusals.push(error),
+            }
+        }
+        Ok(libs)
+    }
+
+    pub(super) fn publish(&mut self, dir: &Path) -> Result<Vec<BundleContribution>> {
         self.check()?;
-        self.runtime.publish(dir)
+        self.runtime.publish(dir, &self.approvals.selected)?;
+        Ok(std::mem::take(&mut self.approvals.selected)
+            .into_iter()
+            .collect())
     }
 
     /// With no output directory, read only manifests already supplied by the app.
@@ -124,6 +166,7 @@ impl Libraries {
             .filter(|p| p.parent() == Some(&android) && p.extension().is_some_and(artifact))
             .collect();
         let has_sdk = inputs.iter().any(|p| p.starts_with(&sdk));
+        self.approvals.pending_sdk |= has_sdk && out.is_none();
         let has_binary = has_sdk
             || artifacts
                 .iter()
@@ -161,7 +204,13 @@ impl Libraries {
         }
         let mut requests = Requests::new();
         for input in result.manifests {
-            manifest(input, min_sdk, &mut requests, &mut result.refusals);
+            manifest(
+                input,
+                min_sdk,
+                &mut requests,
+                &mut result.refusals,
+                &mut self.approvals,
+            );
         }
         self.refusals
             .extend(result.refusals.into_iter().map(|r| format!("{id} -> {r}")));
@@ -199,9 +248,16 @@ type Requests = BTreeSet<(String, String)>;
 
 type Manifest = (String, Vec<u8>);
 
-fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec<String>) {
+const ANDROID: &str = "http://schemas.android.com/apk/res/android";
+
+fn manifest(
+    input: Manifest,
+    api: u32,
+    requests: &mut Requests,
+    errors: &mut Vec<String>,
+    approvals: &mut Approvals,
+) {
     let (source, data) = input;
-    const ANDROID: &str = "http://schemas.android.com/apk/res/android";
     let mut refuse = |message: &str| {
         let line = format!("{source}: {message}");
         let unsafe_text = line.contains(char::is_control);
@@ -244,29 +300,19 @@ fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec
             "unsupported Android manifest attribute {key}. Remove the attribute."
         ));
     }
-    let label = |node: roxmltree::Node| {
-        let tag = node.tag_name();
-        let name = node.attribute((ANDROID, "name")).unwrap_or("");
-        format!("{tag:?} {name}").trim_end().to_owned()
+    let mut check = |parent: &str, node: roxmltree::Node| {
+        if source == "AndroidManifest.xml" && !node.has_tag_name("uses-permission") {
+            let name = node.attribute((ANDROID, "name")).unwrap_or("");
+            return Err(format!("unsupported Android contribution {parent}{:?} {name}. Remove this element from the module manifest (LLP 1172.008.003 D2–D3).", node.tag_name()));
+        }
+        approvals.element(&source, parent, node, requests)
     };
     for node in root.children().filter(roxmltree::Node::is_element) {
         let tag = node.tag_name();
         let attrs = node.attributes().len();
         let empty = node.first_element_child().is_none();
-        let name = node.attribute((ANDROID, "name"));
-        match (tag.namespace(), tag.name(), name) {
-            (None, "uses-permission", Some(name)) if empty && attrs == 1 => {
-                let valid = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.');
-                if name.len() > 1
-                    && matches!(name.as_bytes()[0], b'a'..=b'z'|b'A'..=b'Z'|b'_')
-                    && name.bytes().all(valid)
-                {
-                    requests.insert((name.into(), source.clone()));
-                } else {
-                    refuse("invalid uses-permission name. Use a literal permission name.");
-                }
-            }
-            (None, "uses-sdk", _) => {
+        match (tag.namespace(), tag.name()) {
+            (None, "uses-sdk") if source != APP => {
                 let min = node.attribute((ANDROID, "minSdkVersion"));
                 if !empty || attrs != usize::from(min.is_some()) {
                     refuse("unsupported uses-sdk declaration. Keep only android:minSdkVersion.");
@@ -285,17 +331,28 @@ fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec
                     _ => {}
                 }
             }
-            _ => {
-                if tag == "application".into() {
-                    for child in node.children().filter(roxmltree::Node::is_element) {
-                        let child = label(child);
-                        refuse(&format!("unsupported Android contribution application/{child}. Module manifests cannot add children to <application> (LLP 1172.008.003 D2–D3). Remove this element or use a library without it."));
-                    }
-                    if attrs == 0 {
-                        continue;
+            (None, "application" | "queries") => {
+                let parent = if tag.name() == "application" {
+                    "application/"
+                } else {
+                    "queries/"
+                };
+                for attr in node.attributes() {
+                    refuse(&format!("unsupported Android contribution {tag:?}/{}. Remove this container attribute.", attr.name()));
+                }
+                if parent == "queries/" && empty {
+                    refuse("Remove the empty queries element.");
+                }
+                for child in node.children().filter(roxmltree::Node::is_element) {
+                    if let Err(error) = check(parent, child) {
+                        refuse(&error);
                     }
                 }
-                refuse(&format!("unsupported Android contribution {}. Use a library without this manifest declaration.", label(node)));
+            }
+            _ => {
+                if let Err(error) = check("", node) {
+                    refuse(&error);
+                }
             }
         }
     }

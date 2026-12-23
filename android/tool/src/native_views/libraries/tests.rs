@@ -43,7 +43,13 @@ fn seeded_aar_minimum_preserves_decimal_spellings() {
         );
         let mut errors = Vec::new();
         let source = "widgets.aar!/AndroidManifest.xml".to_owned();
-        manifest((source, xml.into()), 29, &mut Requests::new(), &mut errors);
+        manifest(
+            (source, xml.into()),
+            29,
+            &mut Requests::new(),
+            &mut errors,
+            &mut Default::default(),
+        );
         assert_eq!(
             errors.len(),
             usize::from(want.is_some()),
@@ -214,4 +220,133 @@ fn seeded_aar_permissions_keep_their_sources_across_archives_and_packages() {
             expect_issue(&path, name, "app.json android.permissions");
         }
     }
+}
+
+#[test]
+fn seeded_library_manifest_requires_the_apps_exact_approval() {
+    use std::fs;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let dir = root.join("modules/one/android");
+    let out = tmp.path().join("out");
+    let app = root.join("android/AndroidManifest.xml");
+    fs::create_dir(root.join("android")).unwrap();
+    let xml = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:tools="http://schemas.android.com/tools" package="example.store">
+        <uses-permission android:name="example.LOCATION"/>
+        <uses-feature android:name="android.hardware.wifi" android:required="false"/>
+        <queries>
+          <intent><action android:name="example.BIND"/></intent>
+          <intent><action android:name="example.TEST"/></intent>
+          <package android:name="example.companion"/>
+        </queries>
+        <application>
+          <meta-data android:name="example.version" android:value="9.1.0"/>
+          <activity android:name="example.Proxy" android:exported="false" android:configChanges="keyboard|orientation" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+          <activity android:name="example.ProxyV2" android:exported="false" android:launchMode="singleTop"/>
+        </application>
+    </manifest>"#;
+    let library = |text: &str| {
+        run(
+            &dir,
+            "python3",
+            &[
+                "-I",
+                "-c",
+                r#"
+import io, sys, zipfile
+classes = io.BytesIO()
+with zipfile.ZipFile(classes, "w") as jar:
+    for name in ("Proxy", "ProxyV2"):
+        jar.writestr("example/" + name + ".class", b"stub")
+with zipfile.ZipFile("store.aar", "w") as z:
+    z.writestr("AndroidManifest.xml", sys.argv[1])
+    z.writestr("classes.jar", classes.getvalue())
+"#,
+                text,
+            ],
+        );
+    };
+    let refused = |needle: &str| {
+        let err = crate::check_manifests(&plan, &root, 29).unwrap_err();
+        assert!(err.contains(needle), "{err}");
+        assert_eq!(
+            err,
+            stage_android_native_views(&plan, &root, &out).unwrap_err()
+        );
+        assert!(!out.exists());
+    };
+    library(xml);
+    refused("android/AndroidManifest.xml");
+    let approved = xml.replace(
+        "example.LOCATION\"",
+        r#"example.LOCATION" tools:node="remove" tools:selector="example.store""#,
+    );
+    fs::write(&app, approved.replace("example.store", "example.other")).unwrap();
+    refused("matched 0 declarations");
+    fs::write(&app, &approved).unwrap();
+    let second = root.join("modules/two/android/store.aar");
+    fs::copy(dir.join("store.aar"), &second).unwrap();
+    refused("matched 2 declarations");
+    fs::remove_file(second).unwrap();
+    fs::write(&app, approved.replace("9.1.0", "8.0.0")).unwrap();
+    refused("example.version");
+    fs::write(&app, &approved).unwrap();
+    library(&xml.replace(
+        "<intent><action android:name=\"example.BIND\"/></intent>",
+        "<action android:name=\"example.BIND\"/>",
+    ));
+    refused("one action");
+    library(&xml.replace("exported=\"false", "exported=\"true"));
+    refused("example.Proxy");
+    library(&xml.replace("required=\"false", "required=\"true"));
+    refused("android.hardware.wifi");
+    fs::write(
+        &app,
+        approved.replace(r#"android:required="false""#, r#"tools:node="remove""#),
+    )
+    .unwrap();
+    refused("Cannot remove uses-feature");
+    fs::write(&app, &approved).unwrap();
+    library(xml);
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let merged = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    for name in [
+        "example.BIND",
+        "example.TEST",
+        "example.companion",
+        "example.version",
+        "example.ProxyV2",
+        "android.hardware.wifi",
+    ] {
+        assert_eq!(merged.matches(name).count(), 1, "{merged}");
+    }
+    assert!(!merged.contains("example.LOCATION"));
+    let config = root.join("app.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["android"]["permissions"] = serde_json::json!(["example.LOCATION"]);
+    fs::write(config, settings.to_string()).unwrap();
+    fs::write(
+        &app,
+        approved.replace(
+            "<queries>",
+            r#"<uses-permission android:name="example.LOCATION"/><queries>"#,
+        ),
+    )
+    .unwrap();
+    let retained = tmp.path().join("retained");
+    stage_android_native_views(&plan, &root, &retained).unwrap();
+    assert!(fs::read_to_string(retained.join("AndroidManifest.xml"))
+        .unwrap()
+        .contains("example.LOCATION"));
+    assert_ne!(
+        fs::read(out.join("ExactModules.json")).unwrap(),
+        fs::read(retained.join("ExactModules.json")).unwrap()
+    );
+    assert_eq!(merged.matches("android:exported=\"false\"").count(), 2);
+    assert!(fs::read_to_string(out.join("activities.pro"))
+        .unwrap()
+        .contains("example.ProxyV2"));
 }

@@ -237,6 +237,11 @@ pub(super) fn release_for(
     let mut uses_swift_sdk = false;
     let manifest = read_manifest(&app)?;
     let mut protocol_routes = routes(&manifest)?;
+    let approvals = if target == Target::Android && !packages.is_empty() {
+        android_manifest(&app)?
+    } else {
+        None
+    };
     let mut recording = false;
     for id in packages {
         let (unit, files) = Workspace::read_inputs(&app, id, &[target])?;
@@ -250,6 +255,9 @@ pub(super) fn release_for(
         }
         let pkg = id.to_string();
         let mut implementation = implementation(&app, id, target, files)?;
+        if let Some(xml) = &approvals {
+            implementation = crate::digest::sha256_hex(&[implementation.as_bytes(), xml].concat());
+        }
         let grants = &unit.schema.slices[0].grants;
         if target == Target::Linux && !grants.is_empty() {
             linux_access(&unit.schema)?;

@@ -817,6 +817,11 @@ fn seeded_packaged_protocol_routes_match_the_exported_activity() {
     }
     let verify = |fragment: &str| check(fragment, exports);
     verify(fragment).unwrap();
+    let private = r#"          E: activity (line=30)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.Proxy"
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+"#;
+    verify(&format!("{fragment}{private}")).unwrap();
     let filters = &fragment[fragment.find("              E: intent-filter").unwrap()..];
     for bad in [
         String::new(),
@@ -826,6 +831,8 @@ fn seeded_packaged_protocol_routes_match_the_exported_activity() {
         fragment.replace("ExactActivity", "OtherActivity"),
         fragment.replace("=true", "=false"),
         format!("{fragment}{filters}"),
+        format!("{fragment}{}", private.replace("=false", "=true")),
+        format!("{fragment}{private}{filters}"),
         format!("{fragment}{}", filters.replace("shop", "other")),
     ] {
         let err = verify(&bad).unwrap_err();
