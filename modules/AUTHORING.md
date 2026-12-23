@@ -758,6 +758,49 @@ decoder.dateDecodingStrategy = .millisecondsSince1970
 let word = try decoder.decode(WordSummary.self, from: JSONEncoder().encode(reply))
 ```
 
+### Rebuild the Swift adapter with the app
+
+On iOS and macOS, a precompiled library can own the query and return
+`Lexicon.WordSummary` through its own interface. Keep references to
+generated types in `modules/words/apple/Words.swift`. The 1.x guarantee for
+generated Swift covers rebuilding that source with the app. Only an
+explicitly versioned external interface can carry a binary guarantee.
+
+For a live list that needs just three fields, use this smaller reply
+in place of the dated one.
+
+```text
+type WordReply = { id: string, spelling: string, reading: string? }
+type LeftResult = { items: WordReply[] }
+```
+
+Put the initializer alongside the provider. Swift checks each property
+access, so renaming `spelling` in the library breaks the build here.
+
+```swift
+extension WordReply {
+  init(_ row: Lexicon.WordSummary) {
+    self.init(id: row.id, spelling: row.spelling, reading: row.reading)
+  }
+}
+
+func page(_ rows: [Lexicon.WordSummary]) -> LeftResult {
+  let items = rows.map(WordReply.init)
+  return LeftResult(items: items)
+}
+```
+
+This skips the intermediate JSON conversion. The generated encoder sends
+`null` for an absent reading and leaves private columns in the library.
+For an `Int64` ID declared as `id: int`, it rejects values outside
+±9,007,199,254,740,991.
+
+If a package schema adds an **omittable** `tag`, the same call to
+`LeftResult(items: items)` rebuilds with `tag` set to `nil`. The initializer
+symbol changes to `init(items:tag:)`. A precompiled caller still needs the
+old symbol. In a local `module.contract`, `tag: string?` is a required field
+with a nullable value. Pass `tag: nil` explicitly there.
+
 ### Keep SQLiteData dependencies inside a static framework
 
 If the provider build reports `missing required module 'GRDBSQLite'`,

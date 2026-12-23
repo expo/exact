@@ -4,6 +4,7 @@ mod cache;
 mod device;
 #[path = "name_tests.rs"]
 mod names;
+mod rebuild_tests;
 use super::*;
 use names::meter_bindings;
 
@@ -470,6 +471,7 @@ module:
         .unwrap();
     assert!(app.join("ExactModules.json").is_file());
     assert!(app.join("Shared_Shared.bundle").is_dir());
+    rebuild_tests::rebuild_provider(app);
     let main = app.join("Exercise.swift");
     fs::write(&main,r##"import AppKit
 import LocalOne
