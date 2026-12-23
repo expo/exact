@@ -1021,7 +1021,7 @@ fn link_and_finalize(
         .link_frameworks(ctx.canvas_product.is_some(), !reference, &mut args);
     delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
-    let entitlements = ctx.own.packages.ios_entitlements(
+    let mut entitlements = ctx.own.packages.ios_entitlements(
         ctx.manifest,
         ctx.identifier,
         if simulator {
@@ -1032,6 +1032,11 @@ fn link_and_finalize(
         development,
         ctx.origin.is_some_and(|origin| origin.account.is_some()),
     );
+    if !ctx.shared_host && ctx.manifest.json.get("share_target").is_some() {
+        entitlements
+            .application_groups
+            .push(share_target::group(ctx.identifier));
+    }
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     world::link_if_selected(
         &root(),
@@ -1189,6 +1194,9 @@ fn link_and_finalize(
     let plist = ctx
         .own
         .named(exact_apple_stamp::plist::render_info_plist(&opts));
+    if !entitlements.application_groups.is_empty() {
+        share_target::package(ctx, &opts, &entitlements)?;
+    }
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
@@ -1242,7 +1250,8 @@ pub(super) fn entitle_simulator(
 ) -> Result<SimulatorEntitlements> {
     if simulator
         && (!entitlements.keychain_access_groups.is_empty()
-            || !entitlements.associated_domains.is_empty())
+            || !entitlements.associated_domains.is_empty()
+            || !entitlements.application_groups.is_empty())
     {
         account_origin::entitle(args, bundle, entitlements)?;
         let dir = bundle

@@ -205,7 +205,7 @@ component Summary:
 }
 
 #[test]
-fn seeded_share_target_stops_standalone_ios_builds_before_prebuild() {
+fn seeded_ios_share_target_requires_a_routable_text_field() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("app.contract");
     fs::write(
@@ -222,7 +222,7 @@ component Home:
     text "Ready"
 component Share:
   view:
-    text "Shared"
+    text searchParam(top(nav), "draft")
 "#,
     )
     .unwrap();
@@ -238,6 +238,19 @@ component Share:
     });
     fs::write(&path, app.to_string()).unwrap();
     assert_missing_extension(&source, "share_target", "share extension");
+
+    app["share_target"] = json!({"action": "/share", "params": {"text": "draft"}});
+    fs::write(&path, app.to_string()).unwrap();
+    assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+    for params in [
+        json!({"text": "unknown"}),
+        json!({"text": "draft", "url": "link"}),
+        json!({"title": "draft"}),
+    ] {
+        app["share_target"]["params"] = params;
+        fs::write(&path, app.to_string()).unwrap();
+        assert_missing_extension(&source, "share_target", "share extension");
+    }
 
     app["share_target"]
         .as_object_mut()

@@ -1364,3 +1364,62 @@ fn frame_health_selects_a_standalone_link_only_for_core() {
         }
     }
 }
+
+#[test]
+fn a_text_share_needs_a_standalone_ios_link_and_a_readable_parameter() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.contract"),
+        r#"routes nav:
+  home "/"
+  share "/share"
+component App:
+  view:
+    text searchParam(top(nav), "score")
+"#,
+    )
+    .unwrap();
+    let mut manifest = serde_json::json!({
+        "app": {"id": "org.example.league", "name": "League"},
+        "share_target": {"action": "/share", "method": "GET", "params": {"text": "score"}}
+    });
+    let run = |cmd: &str| {
+        let args = cmd
+            .split_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        exact_cli::run(&args, dir)
+    };
+    let refuses = |cmd: &str, remedy: &str| {
+        let out = run(cmd);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("share_target") && f.message.contains(remedy)),
+            "{cmd}: {:?}",
+            out.findings
+        );
+    };
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let cmd = "build ios --plan --sdk simulator";
+    let out = run(cmd);
+    assert_eq!(
+        out.result["build_mode"], "local-xcode",
+        "{:?}",
+        out.findings
+    );
+    refuses("check ios --host-pack pack", "standalone");
+    refuses("check android", "Remove");
+    assert!(
+        exact_apple_tool::build::resident::Resident::preflight("share", dir)
+            .unwrap_err()
+            .to_string()
+            .contains("share_target")
+    );
+    manifest["share_target"]["params"]["text"] = "unread".into();
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    for command in ["check ios", cmd] {
+        refuses(command, "searchParam");
+    }
+}

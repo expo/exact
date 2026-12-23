@@ -141,6 +141,7 @@ mod publication;
 mod scene_headers;
 mod session_archive;
 use session_archive::SessionArchive;
+pub(crate) mod share_target;
 pub(crate) mod sharing;
 mod swift_hooks;
 mod swift_link;
@@ -352,8 +353,12 @@ fn build_at(
             )
             .map_err(|why| Failure::finding(why, &fix))?;
         }
-        if !compile_only && resident.is_none() {
-            publication::check_extensions(&manifest.json)?;
+        if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
+            publication::check_extensions(
+                &manifest.json,
+                &compiled.0,
+                shared_host || origin.is_some(),
+            )?;
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>
@@ -1313,6 +1318,7 @@ fn build_at(
             simulator_checks,
         );
         if let Some(target) = app_target {
+            share_target::link(&target.json, &identifier, &mut registry, &mut sources);
             if let Some(entry) = crate::admit::fresh_entry(&plan, &target.json)? {
                 registry += &format!(
                     "func freshWindowLocation(_: ScreenController) -> String {{ {entry:?} }}\n"

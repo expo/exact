@@ -85,7 +85,11 @@ impl Manifest {
     /// Select a local source build before resolving a prebuilt host pack.
     pub fn needs_standalone_build(dir: &Path, ios_development: bool) -> bool {
         match Self::read_diagnostics(dir) {
-            Ok(m) => m.data_actor().is_some() || (ios_development && m.frame_health_core()),
+            Ok(m) => {
+                m.data_actor().is_some()
+                    || (ios_development
+                        && (m.frame_health_core() || m.json.get("share_target").is_some()))
+            }
             Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
         }
     }

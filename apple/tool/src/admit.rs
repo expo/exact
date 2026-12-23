@@ -304,6 +304,9 @@ pub fn check_ios_plan(
         )]
     })?;
     let mut refusals = Vec::new();
+    if let Err(message) = build::share_target::check(&manifest.json, plan, is_origin) {
+        refusals.push(app_error(Some("share_target".into()), message, None));
+    }
     if let Err(message) = fresh_entry(plan, &manifest.json) {
         refusals.push(app_error(
             Some("start_url".into()),
