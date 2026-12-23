@@ -174,12 +174,8 @@ impl<V: Clone + Default> Siblings<V> {
     /// A write in a deeper frame invalidates only the child that owns it.
     pub fn enter_arm(&mut self, prefix: &str) {
         let suffix = self.parts.first().and_then(|p| p.path.strip_prefix(prefix));
-        if !suffix.is_some_and(|s| s.starts_with('/'))
-            || self
-                .writes
-                .binary_search_by(|w| w.as_str().cmp(prefix))
-                .is_ok()
-        {
+        let written = self.writes.binary_search_by(|w| w.as_str().cmp(prefix));
+        if written.is_ok() || !suffix.is_some_and(|s| s.starts_with('/')) {
             self.parts.clear();
         }
     }
