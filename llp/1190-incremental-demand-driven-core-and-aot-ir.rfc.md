@@ -113,6 +113,8 @@ The `core` unit in `loop/tables/units/core.toml` checks the family smoke cases. 
 
 The hourly acceptance commands are `cargo test -p exact-core`, `cargo test -p exact-core-http` and `cargo test -p exact-core-plan`. They run the complete suites, including the completion schedules, the ten-thousand-row controls and the plan census. The VM acceptance target is `cargo test -p exact-core --test all slot_identity::` within the core suite. Each suite keeps its failure seeds as tests. `exact-core-engine` implements the `engine/api` boundary for admitted format-6 plans. The hostless probes also exercise `CoreSession` directly.
 
+The plan census compiles [Local Chat](../apps/local-chat/app.contract) as the Windows host does. It compiles the UI first, then binds the POST stream in [app.json](../apps/local-chat/app.json) to that plan (LLP 1016.000 D5). A compile error or a missing or invalid stream fails the census.
+
 When a conditional returns fixed colours, the product generator includes every reachable colour even if only one branch calls a helper. A jump over an inlined helper skips that helper’s local cleanup. The plan reader strips only cleanup shared by both branches. A branch that returns a runtime value keeps the set open (`a_paint_choice_can_call_a_helper_in_just_its_last_arm`).
 
 An open border, background, pressed background or text colour links the sRGB parser (`only_open_colours_link_the_srgb_parser`). It shares the literal reader’s hex, named, RGB, HSL and HWB rules and reads both colours of a `light-dark()` pair. A malformed colour refuses the whole turn, including any text change from the same press (`live_border_and_label_commit_together_on_press`).
