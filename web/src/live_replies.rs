@@ -36,15 +36,17 @@ struct Stream {
 
 impl Replies {
     // Parse only after reconciliation has identified the current keyed element.
-    pub fn patch(&self, mut dom: String) -> Result<String, String> {
+    pub fn patch(&self, mut dom: String, cold_patch: bool) -> Result<String, String> {
         let anchor = "if(row.text!==undefined){";
         let create = "document.createElement(row.tag)";
         if self.atoms {
             dom.before(create, "row.atoms?styledEditor():")?;
-            dom.before(
-                anchor,
-                "if(node._styled&&row.atoms)syncAtoms(node,row);else ",
-            )?;
+            let project = "if(row.atoms)syncAtoms(node,row);else ";
+            dom.before(anchor, project)?;
+            if cold_patch {
+                // The editor owns its spans even when the page adopts children by position.
+                dom.before("if(row.text===undefined", project)?;
+            }
         }
         if self.styled {
             dom.before(

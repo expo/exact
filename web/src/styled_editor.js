@@ -4,7 +4,7 @@ function editorRuns(field){
   const source=field.value,plain=()=>[[0,source.length,source,'']];
   field._pairs=[];
   if(!source)return [];
-  if(!liveReader/*atoms{*/?.parse/*}else{*//*}atoms*/)return plain();
+  if(!liveReader/*atoms{*/?.parse||field._atoms?.plain/*}else{*//*}atoms*/)return plain();
   const rows=liveMarkdown(source,'editor',2);
   if(!rows)return plain();
   const [syntax,pairs]=editorFacts({value:source},'projection');

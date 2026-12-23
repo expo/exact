@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
+import {site} from './adoption/sites.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 const fixture=join(import.meta.dir,'fixtures/live-replies');
@@ -1171,23 +1172,33 @@ component App:
   }
 },30000);
 
+const face=(source,label)=>`[AtomFace(source="${source}", label="${label}", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")]`;
+const mentionFaces=face('@ada','Ada');
+function publishAtoms(app,out,source){
+  writeFileSync(join(app,'app.json'),JSON.stringify({name:'Tokens',app:{name:'Tokens',id:'dev.exact.tokens'}}));
+  writeFileSync(join(app,'app.contract'),source);
+  const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+  expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+}
+
 for(const markdown of [false,true])test('atom faces preserve the source selection, markdown='+markdown,async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-atoms-')),out=join(app,'site');
   const source=markdown?'**hi @ada there** tail':'🐈 *word* for @ada there\n# not a heading';
   let browser;
   try{
-    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Tokens',app:{name:'Tokens',id:'dev.exact.tokens'}}));
-    writeFileSync(join(app,'app.contract'),`atom mention prefix="@"${markdown?'':' role="none"'}
+    publishAtoms(app,out,`atom mention prefix="@"${markdown?'':' role="none"'}
 
 component Tokens:
   state draft = ${JSON.stringify(source)}
   state faces: AtomFace[] = []
   action edit(v: string):
     draft = v
-    faces = [AtomFace(source="@ada", label="Ada", icon="", title="Ada", color="", backgroundColor="", direction="", ariaLabel="")]
+    faces = ${mentionFaces}
   state selected = ""
+  state formats = ""
   action pick(s: MarkdownSelection):
     selected = s.atom
+    formats = s.formats
   action clear:
     faces = []
   view:
@@ -1195,10 +1206,10 @@ component Tokens:
       textarea aria-label="Message" value=draft input=edit${markdown?' markup="markdown"':''} atoms="mention" atomFaces=faces select=pick
       text draft testId="out"
       text selected testId="selected"
+      text formats testId="formats"
       button "Clear" press=clear
+      button "Show" press=edit(draft)
 `);
-    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
-    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
     if(!markdown){
       const path=join(app,'app.contract'),code=readFileSync(path,'utf8');
       writeFileSync(path,code.replace(' atoms=', ' markup="none" atoms='));
@@ -1239,9 +1250,9 @@ component Tokens:
       expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd])).toEqual([at,at+4]);
       await until(async()=>await page.getByTestId('selected').textContent()==='@ada','selected source');
       expect(await field.evaluate(n=>{
-        const clipboardData=new DataTransfer();
-        n.dispatchEvent(new ClipboardEvent('copy',{cancelable:true,clipboardData}));
-        return clipboardData.getData('text/plain');
+        const copy=new ClipboardEvent('copy',{cancelable:true,clipboardData:new DataTransfer()});
+        n.dispatchEvent(copy);
+        return copy.clipboardData.getData('text/plain');
       })).toBe('@ada');
       await field.press('Backspace');
       expect(await field.evaluate(n=>n.value)).toBe(text.replace('@ada',''));
@@ -1256,9 +1267,140 @@ component Tokens:
     expect(await pill.count()).toBe(0);
     expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd,n.selectionDirection,getSelection().toString()]))
       .toEqual([at+5,at+10,'backward','there']);
+    await field.evaluate((n,at)=>n.setSelectionRange(at+2,at+10,'backward'),at);
+    await page.getByText('Show').evaluate(n=>n.click());
+    expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd,n.selectionDirection,getSelection().toString()]))
+      .toEqual([at,at+10,'backward','Ada there']);
+    if(markdown){
+      await pill.click();
+      await until(async()=>await page.getByTestId('selected').textContent()==='@ada','selected bold atom');
+      expect([await pill.evaluate(n=>getComputedStyle(n).fontWeight),await page.getByTestId('formats').textContent()])
+        .toEqual(['700','bold']);
+    }
     expect(errors).toEqual([]);
   }finally{
     await browser?.close();
     rmSync(app,{recursive:true,force:true});
   }
 },30000);
+
+// Hold the activation script so the browser can edit the original textarea.
+async function atomPage(source,run,kind='mention prefix="@"'){
+  const app=mkdtempSync(join(tmpdir(),'exact-atom-start-')),out=join(app,'site');
+  let browser,server;
+  try{
+    publishAtoms(app,out,`atom ${kind}
+component Tokens:
+  action edit(v: string):
+    draft = v
+${source}`);
+    server=site(out,'script');
+    browser=await suiteBrowser();
+    const page=await browser.newPage(),errors=[];
+    page.setDefaultTimeout(4000);
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.goto(server.url,{waitUntil:'commit'});
+    await server.requested;
+    await run(page,page.getByLabel('Draft'),async()=>{
+      server.release();
+      await page.waitForLoadState('load');
+    });
+    expect(errors).toEqual([]);
+  }finally{
+    server?.close();
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+}
+
+test('a link atom keeps only the formats common to its label',()=>atomPage(`
+  state draft = "hi [**file** name](path) there"
+  state files: AtomFace[] = ${face('[**file** name](path)','PDF')}
+  state facts = ""
+  action pick(s: MarkdownSelection):
+    facts = s.formats + "/" + s.link + "/" + s.mixed.toString()
+  view:
+    column:
+      textarea aria-label="Draft" markup="markdown" atoms="file" atomFaces=files input=edit value=draft select=pick
+      text facts testId="facts"
+`,async(page,field,activate)=>{
+  await activate();
+  const pill=field.getByRole('link',{name:'PDF'});
+  await pill.click();
+  const facts=page.getByTestId('facts');
+  await until(async()=>(await facts.textContent()).includes('path'),'selected file');
+  expect([await pill.evaluate(n=>getComputedStyle(n).fontWeight),await facts.textContent()]).toEqual(['400','link/path/false']);
+},'file link="relative" role="link"'),15000);
+
+test('positional adoption keeps an atom field and its initial label',()=>atomPage(`
+  state draft = "Hi @ada now"
+  state faces: AtomFace[] = ${mentionFaces}
+  view:
+    column:
+      textarea aria-label="Draft" atoms="mention" atomFaces=faces input=edit value=draft
+      text draft
+${'      text "Item"\n'.repeat(50)}`,async(page,field,activate)=>{
+  await activate();
+  await field.focus();
+  await field.locator('[data-exact-atom]').waitFor();
+  expect(await field.evaluate(n=>[n.value,n.textContent])).toEqual(['Hi @ada now','Hi Ada now']);
+}),15000);
+
+test('an early save reads the atom field between edits',()=>atomPage(`
+  state draft = "A"
+  state sent = ""
+  action save:
+    sent = draft
+  view:
+    column:
+      textarea aria-label="Draft" atoms="mention" input=edit value=draft
+      button "Save" press=save
+      text draft testId="draft"
+      text sent testId="sent"
+`,async(page,field,activate)=>{
+  const append=async text=>{
+    await field.evaluate(n=>{n.focus();n.setSelectionRange(n.value.length,n.value.length)});
+    await page.keyboard.insertText(text);
+  };
+  await append('B');
+  await page.getByRole('button',{name:'Save'}).press('Enter');
+  await append('C');
+  await activate();
+  expect(await page.getByTestId('draft').textContent()).toBe('ABC');
+  expect(await page.getByTestId('sent').textContent()).toBe('AB');
+}),15000);
+
+for(const late of [false,true])test('plain atoms next to a Markdown editor, late mount='+late,()=>atomPage(`
+  state draft = "*word* for @ada there"
+  state other = "**Hi @ada there**"
+  state faces: AtomFace[] = ${mentionFaces}
+  state editing = ${!late}
+  action open:
+    editing = true
+  action write(v: string):
+    other = v
+  view:
+    column:
+      textarea aria-label="Other" markup="markdown" atoms="mention" atomFaces=faces value=other input=write
+${late?'      button "New" press=open':''}
+      if editing:
+        textarea aria-label="Draft" atoms="mention" atomFaces=faces input=edit value=draft
+      text draft testId="draft"
+`,async(page,field,activate)=>{
+  if(!late)await field.evaluate(n=>{n.focus();n.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))});
+  await activate();
+  await page.getByLabel('Other').locator('[data-exact-atom]').waitFor();
+  if(late){
+    await page.getByText('New').click();
+    await field.evaluate(n=>{n.focus();n.setSelectionRange(1,5)});
+    await field.press('Backspace');
+    expect(await page.getByTestId('draft').textContent()).toBe('** for @ada there');
+  }else{
+    await field.evaluate(n=>{
+      n.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+      n.blur();n.focus();n.setSelectionRange(7,10);
+    });
+    await field.press('Control+b');
+    expect(await field.inputValue()).toBe('*word* for @ada there');
+  }
+}),15000);

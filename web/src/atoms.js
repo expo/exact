@@ -9,11 +9,18 @@ for(const field of r.querySelectorAll('textarea[data-exact-atoms]')){
   n.value=field.value;
   const active=field===document.activeElement;
   n.setSelectionRange(field.selectionStart,field.selectionEnd,field.selectionDirection);
+  if(r._log)field._editorNode=n;
   field.replaceWith(n);
   if(active)n.focus({preventScroll:true});
 }
+// Replay each edit at its original position among presses.
+for(const entry of r._log??[])if(entry[0]?._editorNode)entry[0]=entry[0]._editorNode;
 
 function syncAtoms(n,{atoms,atomFaces,plain}){
+  if(!n._styled){
+    n._atoms={plain};
+    return;
+  }
   n._styled.sync();
   const prior=n._atoms;
   if(prior&&prior.kinds===atoms&&prior.plain===plain&&prior.rows===atomFaces)return;
@@ -34,8 +41,8 @@ function syncAtoms(n,{atoms,atomFaces,plain}){
 // Merge the parser's sorted, nonoverlapping tokens with the editor's runs.
 // A link's hidden markers and its visible label become one source interval.
 function tokenRuns(n){
-  const {plain,kinds,roles,keys,faces}=n._atoms,source=n.value;
-  const runs=plain?(source?[[0,source.length,source,'']]:[]):editorRuns(n);
+  const {kinds,roles,keys,faces}=n._atoms,source=n.value;
+  const runs=editorRuns(n);
   n._atoms.tokens=null;
   if(!liveReader||!source)return runs;
   const tokens=n._atoms.tokens=editorFacts(n,kinds,keys,true);
@@ -54,7 +61,14 @@ function tokenRuns(n){
   for(const [a,b,index,label] of tokens){
     through(a);
     const face=faces.get(source.slice(a,b))??[];
-    result.push([a,b,face[0]||label,'',null,roles[index],face]);
+    // A link label can span several runs. Only their shared styles apply
+    // to the whole pill.
+    let style=runs[i]?.[0]<b?runs[i][3]:'';
+    for(let j=i+1;style&&j<runs.length&&runs[j][0]<b;j++){
+      const next=runs[j][3].split(';');
+      style=style.split(';').filter(rule=>next.includes(rule)).join(';');
+    }
+    result.push([a,b,face[0]||label,style,null,roles[index],face]);
     from=b;
   }
   through(source.length);
@@ -74,6 +88,9 @@ function drawAtom(span,run){
 }
 function tokenSelection(n,token){
   const atom=token?n.value.slice(token[0],token[1]):'';
-  return {formats:'',mixed:false,link:token?.[4]??'',atom,unavailable:n._atoms.plain?
-    'bold italic code strike link heading bullet ordered task quote codeblock footnote figure indent outdent toggleTask':'link'};
+  if(n._atoms.plain)return {formats:'',mixed:false,link:'',atom,unavailable:
+    'bold italic code strike link heading bullet ordered task quote codeblock footnote figure indent outdent toggleTask'};
+  const [selectionStart,selectionEnd,,,link]=token;
+  const facts=editorFacts({value:n.value,selectionStart,selectionEnd});
+  if(facts)return {formats:facts.formats,mixed:!link&&facts.mixed,atom,link,unavailable:'link'};
 }

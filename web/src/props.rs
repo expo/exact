@@ -1327,7 +1327,7 @@ pub(crate) fn attribute_at(
         return Err(super::nodes::FILE_INPUT.into());
     }
     if id == PropId::Atoms {
-        return Ok(" data-exact-atoms".into());
+        return Ok(" data-exact-atoms data-exact-editor".into());
     }
     if id == PropId::Value && matches!(tag, "select" | "textarea") {
         return Ok(String::new());
