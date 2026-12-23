@@ -67,6 +67,10 @@ fn authored_argument_refusals_match_the_runner_before_a_turn() {
     let long = "x".repeat(exact_plan::strings::MAX_STRING + 1);
     let args = [Value::Number(2.), long.into()];
     refuse(&args, r#"StringTooLong { name: "note" }"#);
+    let unknown = ActionsId(1);
+    let err = s.action(unknown, &[]).unwrap_err();
+    assert_eq!(err, exact_core_plan::ActionError::UnknownAction(unknown));
+    assert_eq!(s.core().outcomes().len(), turns);
 }
 
 #[test]
