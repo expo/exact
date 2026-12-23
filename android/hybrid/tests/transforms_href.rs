@@ -477,7 +477,8 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     assert!(hit_kt.contains("if (node.inert || !inside || node.isPointerNone) return false"));
     assert!(a11y_kt
         .contains("if (node.inert || !inOwnBounds || node.isPointerNone) return HOST_VIEW_ID"));
-    assert!(a11y_kt.contains(
+    let metadata = include_str!("../app/src/main/java/exact/android/SceneMetadata.kt");
+    assert!(metadata.contains(
         "info.isClickable = node.isPressable && !node.isDisabled && !node.isPointerNone"
     ));
     assert!(
