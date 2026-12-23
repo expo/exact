@@ -233,8 +233,85 @@ fn a_query_default_does_not_read_a_derive_named_like_its_helper() {
     lookup(&mut engine, "all");
 }
 
+fn search_with_refresh() -> (CoreEngine, exact_core_engine::Capability) {
+    let mut engine = visit_engine(
+        r#"
+routes nav:
+  search "/" ?q: string = "" Search
+source lookup(term: string) -> string:
+  url "https://notes.example/search?q={term}"
+component App:
+  resource config = lookup("config") as shape string
+  action reloadConfig:
+    refresh config
+  provide:
+    reloadConfig = reloadConfig
+    busy = pending(config)
+  view:
+    main:
+      if true:
+        Panel()
+      outlet
+component Panel:
+  inject:
+    reloadConfig: action
+  state count = 0
+  action update:
+    count = count + 1
+    reloadConfig()
+  view:
+    button "Reload" press=update testId="panel"
+component Search:
+  props:
+    visitId: string
+    q: string
+  inject:
+    reloadConfig: action
+    busy: bool
+  state query = q
+  resource hits = lookup(query) when !busy as shape string
+  action update:
+    query = "edited"
+    reloadConfig()
+  action another:
+    nav = push(nav, path("search", q="second"))
+  view:
+    column:
+      text hits
+      button "Edit" press=update testId=`edit-${visitId}`
+      button "Push" press=another testId=`push-${visitId}`
+"#,
+    );
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let config = lookup(&mut engine, "config");
+    assert_eq!(engine.deliver(&config, reply("Ready")), Verdict::Accepted);
+    present(&mut engine);
+    let first = lookup(&mut engine, "");
+    (engine, first)
+}
+
 #[test]
-fn a_delayed_outlet_uses_the_draft_at_mount() {
+fn a_panel_refresh_can_wake_a_route_outside_its_context() {
+    let (mut engine, first) = search_with_refresh();
+    post(&mut engine, "panel", None);
+    lookup(&mut engine, "config");
+    assert_eq!(engine.deliver(&first, reply("Old")), Verdict::Cancelled);
+}
+
+#[test]
+fn a_refresh_with_an_edit_closes_the_gate_on_both_visits() {
+    let (mut engine, first) = search_with_refresh();
+    post(&mut engine, "push-0", None);
+    let second = lookup(&mut engine, "second");
+    post(&mut engine, "edit-1", None);
+    lookup(&mut engine, "config");
+    for ticket in [first, second] {
+        assert_eq!(engine.deliver(&ticket, reply("Old")), Verdict::Cancelled);
+    }
+}
+
+fn delayed_outlet() -> CoreEngine {
     let source = SEARCH
         .replace(
             "component App:",
@@ -245,11 +322,14 @@ fn a_delayed_outlet_uses_the_draft_at_mount() {
     defaultQuery = defaultQuery
   action show:
     defaultQuery = ready ? "v3" : "v2"
-    ready = true"#,
+    ready = true
+  action toggle:
+    ready = !ready"#,
         )
         .replace(
             "      outlet",
             r#"      button "Show" press=show testId="show"
+      button "Toggle" press=toggle testId="outlet"
       if ready:
         outlet"#,
         )
@@ -260,6 +340,12 @@ fn a_delayed_outlet_uses_the_draft_at_mount() {
     let mut engine = visit_engine(&source);
     engine.open("/").unwrap();
     present(&mut engine);
+    engine
+}
+
+#[test]
+fn a_delayed_outlet_uses_the_draft_at_mount() {
+    let mut engine = delayed_outlet();
     let first = lookup(&mut engine, "v1");
     post(&mut engine, "show", None);
     assert_text(&mut engine, "draft-0", "v2");
@@ -274,6 +360,26 @@ fn a_delayed_outlet_uses_the_draft_at_mount() {
     assert!(engine.take_work().is_empty());
     assert_text(&mut engine, "draft-0", "v2");
     assert_text(&mut engine, "hits-0", "Current");
+    post(&mut engine, "outlet", None);
+    assert!(engine.take_work().is_empty());
+    post(&mut engine, "outlet", None);
+    assert_text(&mut engine, "draft-0", "v3");
+    lookup(&mut engine, "v3");
+}
+
+#[test]
+fn a_remounted_outlet_searches_with_the_reset_draft() {
+    let mut engine = delayed_outlet();
+    lookup(&mut engine, "v1");
+    post(&mut engine, "outlet", None);
+    post(&mut engine, "input-0", Some("edited"));
+    let edited = lookup(&mut engine, "edited");
+    post(&mut engine, "outlet", None);
+    assert!(engine.take_work().is_empty());
+    post(&mut engine, "outlet", None);
+    assert_text(&mut engine, "draft-0", "v1");
+    lookup(&mut engine, "v1");
+    assert_eq!(engine.deliver(&edited, reply("Late")), Verdict::Cancelled);
 }
 
 #[test]

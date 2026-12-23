@@ -377,15 +377,14 @@ component Search:
     assert!(session.take_calls().is_empty());
     assert!(session.target("edit-0").is_some());
     let target = session.target("edit-1").unwrap();
-    session.state.as_mut().unwrap().visit_inputs =
-        Some(|plan, rows, root, live, edits, bodies, run| {
-            assert!(
-                edits.unwrap().only.is_some(),
-                "scanned siblings for {:?}",
-                rows[0].resource
-            );
-            visits::frame(plan, rows, root, live, edits, bodies, run)
-        });
+    session.state.as_mut().unwrap().visit_inputs = Some(|plan, rows, root, edits, bodies, run| {
+        assert!(
+            edits.unwrap().only.is_some(),
+            "scanned siblings for {:?}",
+            rows[0].resource
+        );
+        visits::frame(plan, rows, root, edits, bodies, run)
+    });
     session.dispatch(target, EventKind::Press, None).unwrap();
     assert_eq!(session.take_calls().len(), 2);
 }

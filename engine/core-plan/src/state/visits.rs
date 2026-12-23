@@ -7,6 +7,7 @@ use exact_plan::VisitInputsRow;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Edits<'a> {
+    pub(super) state: &'a State,
     pub writes: &'a LocalWrites<Value>,
     pub only: Option<&'a Context<Value>>,
 }
@@ -15,7 +16,6 @@ pub(crate) type Reader = for<'a> fn(
     &'a Plan,
     &'a [VisitInputsRow],
     &'a mut dyn Scope,
-    Option<&Instances<Value>>,
     Option<Edits<'a>>,
     &'a Bodies,
     crate::RunLink,
@@ -25,17 +25,20 @@ pub(crate) fn frame<'a>(
     plan: &'a Plan,
     inputs: &'a [VisitInputsRow],
     root: &'a mut dyn Scope,
-    live: Option<&Instances<Value>>,
     edits: Option<Edits<'a>>,
     bodies: &'a Bodies,
     run: crate::RunLink,
 ) -> Box<dyn Scope + 'a> {
+    if let Some(edit) = edits {
+        watch_outlet(plan, inputs[0].slot, edit.state, root);
+    }
     // A field edit already carries its visit. Avoid scanning the mounted
     // scene on each keystroke.
-    let owners = live
-        .filter(|_| edits.and_then(|e| e.only).is_none())
+    let owners = edits
+        .filter(|e| e.only.is_none())
+        .and_then(|e| e.state.region.as_ref())
         .into_iter()
-        .flat_map(|live| live.row_owners(inputs[0].slot.0))
+        .flat_map(|r| r.live.row_owners(inputs[0].slot.0))
         .filter_map(|(entry, owner)| Some((visit_id(entry)?, owner)))
         .collect();
     Box::new(Frame {
@@ -49,6 +52,43 @@ pub(crate) fn frame<'a>(
         entry: Value::Unit,
         values: BTreeMap::new(),
     })
+}
+
+// Hiding an outlet drops the mounted drafts. Watch the conditions outside
+// the visit walk so showing it again asks with the fresh initializers.
+// Do not evaluate a hidden branch or make visibility a request gate.
+fn watch_outlet(plan: &Plan, slot: SlotsId, state: &State, root: &mut dyn Scope) {
+    let Some(reads) = root.reads() else { return };
+    let parent = |arm| plan.region(plan.arm(arm).region).arm;
+    let mut outer = plan.slot(slot).owner.and_then(parent).and_then(parent);
+    while let Some(arm) = outer {
+        let region = plan.region(plan.arm(arm).region);
+        outer = region.arm;
+        if region.kind == exact_plan::RegionKind::Each {
+            continue;
+        }
+        for step in crate::code::Scan::instructions(&plan.code_at(region.subject)) {
+            let id = step.args[0] as usize;
+            let cell = match step.op {
+                Opcode::LoadSlot => Some(id),
+                Opcode::LoadDerive => state.derives[id].map(|d| d.slot.0 as usize),
+                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
+                    Some(data::mutation_cell(
+                        state.mutation_start,
+                        id,
+                        step.op != Opcode::PendingMutation,
+                    ))
+                }
+                Opcode::FailureResource => state.failure_cell(id),
+                Opcode::Call if id == exact_plan::Stdlib::PerformanceNow as usize => {
+                    Some(state.graph.clock_source())
+                }
+                op => exact_core_eval::ResourcePart::from_opcode(op)
+                    .map(|part| exact_core_data::cell(plan, id, part)),
+            };
+            reads.extend(cell);
+        }
+    }
 }
 
 struct Frame<'a> {

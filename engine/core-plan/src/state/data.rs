@@ -195,12 +195,10 @@ pub(super) fn ask(
         let rows = &plan.visit_inputs[start..];
         let count = rows.partition_point(|v| v.resource.0 as usize == resource);
         if count > 0 {
-            let live = state.region.as_ref().map(|r| &r.live);
             return ask(&mut *frame(
                 plan,
                 &rows[..count],
                 scope,
-                live,
                 edits,
                 &state.bodies,
                 run,

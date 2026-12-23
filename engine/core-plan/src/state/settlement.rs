@@ -404,8 +404,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
-            // A request can stage its own flags without changing which visit was edited.
-            let local_only = edited_visit && staging.candidate.changes.is_empty() && !clock_changed;
+            // A demand can wake other requests through a root resource's flags.
+            let local_only = edited_visit
+                && demands.is_empty()
+                && staging.candidate.changes.is_empty()
+                && !clock_changed;
             let mut names = self.mounted.names.clone();
             let mut runs = 0;
             let mut scratch = exact_core_eval::Scratch::default();
@@ -447,7 +450,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     scope.questions = Some(&staging.questions);
                     if let (true, Destination::Resource(resource)) = (DATA, &binding.target) {
                         let resource = *resource;
-                        let local_only = local_only && !demands.contains_key(&resource);
+                        // Earlier requests can change a shared input during settlement.
+                        let local_only = local_only
+                            && !binding
+                                .reads
+                                .iter()
+                                .any(|id| staging.candidate.changes.contains_key(id));
                         let question = data::ask(
                             &self.plan,
                             state,
@@ -456,6 +464,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             demands.get(&resource).copied().unwrap_or(Demand::Observe),
                             staging.questions.get(&resource),
                             Some(visits::Edits {
+                                state,
                                 writes: &locals,
                                 only: local_only.then_some(context),
                             }),

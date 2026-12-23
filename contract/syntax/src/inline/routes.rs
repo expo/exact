@@ -1034,7 +1034,7 @@ pub(super) fn visit_inputs(
         .chain(root.derives.iter().map(|d| d.name.as_str()))
         .collect();
     let mut inputs = Vec::new();
-    for (resource, r) in root.resources.iter().enumerate() {
+    'request: for (resource, r) in root.resources.iter().enumerate() {
         let Some((owner, entry)) = visits.get(&r.name) else {
             continue;
         };
@@ -1059,11 +1059,11 @@ pub(super) fn visit_inputs(
                     || (before.is_some() && settled.contains(name.as_str()))
                 {
                     errors.push(refuse("before its input state initializes"));
-                    break;
+                    continue 'request;
                 }
                 if name.contains('#') && name != *entry && !settled.contains(name.as_str()) {
                     errors.push(refuse("outside its visit"));
-                    break;
+                    continue 'request;
                 }
                 continue;
             };
@@ -1072,11 +1072,11 @@ pub(super) fn visit_inputs(
             }
             if owners[slot] != *owner || !matches!(owner, Owner::Arm { .. }) {
                 errors.push(refuse("from another owner"));
-                break;
+                continue 'request;
             }
             if before.is_some_and(|i| slot >= i) {
                 errors.push(refuse("before it initializes"));
-                break;
+                continue 'request;
             }
             if required.insert(slot) {
                 let mut init = BTreeSet::new();
