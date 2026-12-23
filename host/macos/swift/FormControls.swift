@@ -176,10 +176,24 @@ final class SceneSelectView: MacFormView {
 
   @objc private func selectionChanged() {
     let index = popup.indexOfSelectedItem
-    guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled else { return }
+    guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled,
+      let item = popup.selectedItem
+    else { return }
     send(choices[index].value)
-    // A refused pick may leave the pop-up out of the revision entirely.
-    guard let host, host.views[nodeId] === self, let scene = host.snapshot else { return }
+    reconcile(item)
+  }
+
+  private func reconcile(_ item: NSMenuItem) {
+    guard let host, !host.retired, host.views[nodeId] === self, let scene = host.snapshot,
+      popup.selectedItem === item
+    else { return }
+    // A worker can finish a refused pick without publishing a frame or waking the window.
+    guard macEditsSettled(host, includingModules: false) else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) { [weak self] in
+        self?.reconcile(item)
+      }
+      return
+    }
     updateSelection(scene.text(nodeId))
   }
 }

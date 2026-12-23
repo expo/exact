@@ -69,3 +69,29 @@ fn markdown_menu_links_only_for_source_editors() {
         assert_eq!(header.contains("exact_mac_markdown("), expected);
     }
 }
+
+#[test]
+fn select_delivery_returns_whether_the_caller_should_run_the_post() {
+    for captured_shown in [false, true] {
+        let mut hooks = String::new();
+        SwiftHooks {
+            select_control: true,
+            captured_shown,
+            ..SwiftHooks::default()
+        }
+        .emit_control_hooks(&mut hooks);
+        let (_, body) = hooks
+            .split_once("func deliverSelectValue(_ id: UInt32, _ value: String) -> Bool {")
+            .unwrap();
+        let (body, _) = body.split_once("\n  }").unwrap();
+        assert!(!body.contains("runPosted"));
+        if captured_shown {
+            assert!(body.contains("guard let shown = snapshot.shown(target) else { return false }"));
+            assert!(body.contains("shown.authority.raw, $0.baseAddress, $0.count, &queued"));
+            assert!(body.ends_with("return queued"));
+        } else {
+            assert!(body.contains("exact_session_text(session, &t, $0.baseAddress, $0.count)"));
+            assert!(body.ends_with("return ok"));
+        }
+    }
+}

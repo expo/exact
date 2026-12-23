@@ -6,6 +6,8 @@ final class Snapshot {
   var insets: ExactSceneFieldInsets?
   var ink: ExactSceneTextColour?
   var size: Float?
+  var covered = false
+  func inert(_ id: UInt32) -> Bool { covered }
   var value = "p"
   var options: [UInt32] = [2, 3]
   var disabled: Set<UInt32> = [2]
@@ -33,6 +35,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var snapshot: Snapshot?
   var choices: [String] = []
+  var acknowledgement: CFRunLoopObserver?
   var queued = true
   var posted: ((Bool) -> Void)?
   func deliverSelectValue(_ id: UInt32, _ value: String) -> Bool {
@@ -259,23 +262,54 @@ struct Probe {
     host.posted?(false)
     check("Apple", ["other"])
     pick("Other")
+    // Applying an inert ancestor disables the button without changing its own flags.
+    scene.covered = true
+    button.isEnabled = false
     host.posted?(true)
     check("Apple", ["other", "other"])
-    pick("Pear")
-    scene.value = "pear"
-    host.syncSelectFace(1)
-    let replacement = button.menu
-    host.posted?(true)
+    precondition(!button.isEnabled, "reconciliation enabled an inert select")
+    scene.covered = false
+    button.isEnabled = true
+    func waitFor(_ ready: () -> Bool) {
+      let limit = Date(timeIntervalSinceNow: 5)
+      while !ready() && Date() < limit {
+        _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+      }
+      precondition(ready())
+    }
+    func pickWhileHeld(_ title: String, take: @escaping () -> Void) {
+      var drained = false
+      let held = CFRunLoopObserverCreateWithHandler(
+        nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 0
+      ) { _, _ in
+        host.acknowledgement = nil
+        DispatchQueue.main.async {
+          take()
+          DispatchQueue.main.async { drained = true }
+        }
+      }
+      host.acknowledgement = held
+      CFRunLoopAddObserver(CFRunLoopGetMain(), held, .commonModes)
+      pick(title)
+      host.posted?(false)
+      precondition(button.currentTitle == title, "reverted \(title) before acknowledgement")
+      waitFor { drained }
+    }
+    var replacement: UIMenu?
+    pickWhileHeld("Pear") {
+      precondition(button.currentTitle == "Pear", "reverted before taking the new value")
+      scene.value = "pear"
+      host.syncSelectFace(1)
+      replacement = button.menu
+    }
     precondition(button.menu === replacement)
     check("Pear", ["other", "other", "pear"])
+    pickWhileHeld("Other") {}
+    check("Pear", ["other", "other", "pear", "other"])
     host.queued = false
     pick("Other")
     precondition(host.posted == nil)
-    var drained = false
-    DispatchQueue.main.async { drained = true }
-    let limit = Date(timeIntervalSinceNow: 5)
-    while !drained && Date() < limit { _ = RunLoop.main.run(mode: .default, before: limit) }
-    precondition(drained)
-    check("Pear", ["other", "other", "pear"])
+    waitFor { button.currentTitle == "Pear" }
+    check("Pear", ["other", "other", "pear", "other"])
   }
 }

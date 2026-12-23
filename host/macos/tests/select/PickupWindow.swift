@@ -1,16 +1,79 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let window, let host = sessionView, let scene = host.snapshot,
-      let pickup = scene.order.first(where: { scene.name($0) == "Pickup" }),
-      let control = host.views[pickup] as? SceneSelectView,
+    guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
+      fatalError("wrong Pickup session")
+    }
+    func until(_ ready: () -> Bool) {
+      let limit = Date(timeIntervalSinceNow: 10)
+      while !ready() {
+        if Date() > limit { fatalError("Pickup did not settle") }
+        _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+      }
+    }
+    until { host.snapshot != nil && macEditsSettled(host) }
+    guard let scene = host.snapshot,
       let fruit = scene.order.first(where: { scene.name($0) == "Fruit" }),
-      let select = host.views[fruit] as? SceneSelectView,
+      let select = host.views[fruit] as? SceneSelectView
+    else { fatalError("missing fruit control") }
+    window.layoutIfNeeded()
+    let fruitButton = select.popup
+    let menu = fruitButton.menu!
+    func pick(_ key: String, _ code: UInt16) {
+      let center = NotificationCenter.default
+      let token = center.addObserver(
+        forName: NSMenu.didBeginTrackingNotification, object: menu,
+        queue: nil
+      ) { _ in
+        for (text, code) in [(key, code), ("\r", 36)] {
+          let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: text, charactersIgnoringModifiers: text,
+            isARepeat: false, keyCode: code)!
+          NSApp.postEvent(event, atStart: false)
+        }
+      }
+      let timeout = Timer(timeInterval: 10, repeats: false) { _ in
+        fatalError("Fruit menu stayed open")
+      }
+      RunLoop.main.add(timeout, forMode: .eventTracking)
+      fruitButton.performClick(nil)
+      center.removeObserver(token)
+      timeout.invalidate()
+    }
+    func checkFruit(_ title: String, _ picks: Int) {
+      let expected = "value: \(title.lowercased()), picks: \(picks)"
+      if macCoreOffMain { until { macEditsSettled(host) && fruitButton.title == title } }
+      let checked = menu.items.filter { $0.state == .on }.map(\.title)
+      guard scene.order.contains(where: { scene.text($0) == expected }) else {
+        fatalError(expected)
+      }
+      guard fruitButton.title == title && checked == [title] else {
+        fatalError("expected \(title), got \(fruitButton.title), checked \(checked)")
+      }
+    }
+    pick("o", 31)
+    checkFruit("Apple", 1)
+    pick("p", 35)
+    guard fruitButton.title == "Pear" else {
+      fatalError(
+        "accepted Pear reverted to \(fruitButton.title) at revision \(scene.header.revision)")
+    }
+    checkFruit("Pear", 2)
+    precondition(fruitButton.itemTitles == ["Granny Smith", "Pear", "Other"])
+    let revision = scene.header.revision
+    precondition(select.selectValueFromScript("other"))
+    checkFruit("Pear", 2)
+    precondition(scene.header.revision == revision)
+
+    guard !macCoreOffMain else { return }
+    guard let pickup = scene.order.first(where: { scene.name($0) == "Pickup" }),
+      let control = host.views[pickup] as? SceneSelectView,
       let lock = scene.order.first(where: { scene.name($0) == "Lock" }),
       let swap = scene.order.first(where: { scene.name($0) == "Swap keys" }),
       let hours = scene.order.first(where: { scene.name($0) == "Hours" })
     else { fatalError("missing pickup controls") }
-    window.layoutIfNeeded()
     let popup = control.popup
     func check(_ row: Int, _ value: String) {
       let expected = "Destination " + value
@@ -82,50 +145,6 @@ extension ExactMacAppDelegate {
     precondition(host.performAccessiblePress(hours))
     precondition(popup.item(at: 2)?.isEnabled == false)
     check(2, "park")
-    let fruitButton = select.popup
-    let menu = fruitButton.menu!
-    func pick(_ key: String, _ code: UInt16) {
-      let center = NotificationCenter.default
-      let token = center.addObserver(
-        forName: NSMenu.didBeginTrackingNotification, object: menu,
-        queue: nil
-      ) { _ in
-        for (text, code) in [(key, code), ("\r", 36)] {
-          let event = NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, characters: text, charactersIgnoringModifiers: text,
-            isARepeat: false, keyCode: code)!
-          NSApp.postEvent(event, atStart: false)
-        }
-      }
-      let timeout = Timer(timeInterval: 10, repeats: false) { _ in
-        fatalError("Fruit menu stayed open")
-      }
-      RunLoop.main.add(timeout, forMode: .eventTracking)
-      fruitButton.performClick(nil)
-      center.removeObserver(token)
-      timeout.invalidate()
-    }
-    func checkFruit(_ title: String, _ picks: Int) {
-      let expected = "value: \(title.lowercased()), picks: \(picks)"
-      let checked = menu.items.filter { $0.state == .on }.map(\.title)
-      guard scene.order.contains(where: { scene.text($0) == expected }) else {
-        fatalError(expected)
-      }
-      guard fruitButton.title == title && checked == [title] else {
-        fatalError("expected \(title), got \(fruitButton.title), checked \(checked)")
-      }
-    }
-    pick("o", 31)
-    checkFruit("Apple", 1)
-    pick("p", 35)
-    checkFruit("Pear", 2)
-    precondition(fruitButton.itemTitles == ["Granny Smith", "Pear", "Other"])
-    let revision = scene.header.revision
-    precondition(select.selectValueFromScript("other"))
-    checkFruit("Pear", 2)
-    precondition(scene.header.revision == revision)
     let original = host.session
     for _ in 0..<2 {
       window.performClose(nil)

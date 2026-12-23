@@ -21,6 +21,27 @@ extension SessionView {
     (view as? SceneSelect)?.removeOptions()
   }
 
+  private func pick(_ id: UInt32, _ value: String, from menu: UIMenu) {
+    let reconcile = { [weak self] in
+      guard let self, (self.views[id] as? SceneSelect)?.menu === menu else { return }
+      self.syncSelectFace(id)
+    }
+    // Even without a post, UIKit finishes selecting the action before we can restore the face.
+    guard deliverSelectValue(id, value) else { return DispatchQueue.main.async(execute: reconcile) }
+    runPosted(shown: true) { [weak self] delivered in
+      guard !delivered, let held = self?.acknowledgement else { return reconcile() }
+      // The previous frame's acknowledgement posts the take that can commit this pick.
+      let observer = CFRunLoopObserverCreateWithHandler(
+        nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFRunLoopObserverGetOrder(held) + 1
+      ) { observer, _ in
+        guard !CFRunLoopObserverIsValid(held) else { return }
+        CFRunLoopObserverInvalidate(observer)
+        DispatchQueue.main.async(execute: reconcile)
+      }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+  }
+
   func syncSelectFace(_ id: UInt32) {
     guard let snapshot, let select = views[id] as? SceneSelect, let node = snapshot.node(id) else {
       return
@@ -33,7 +54,7 @@ extension SessionView {
       let disabled = (snapshot.node(child)?.flags ?? 0) & SceneFlag.disabled != 0
       return (label: label.isEmpty ? value : label, value: value, disabled: disabled)
     }
-    select.isEnabled = node.flags & SceneFlag.disabled == 0
+    select.isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
     var chosen = options.firstIndex { $0.value.utf8.elementsEqual(current.utf8) }
     if chosen == nil && current.isEmpty {
       chosen = options.firstIndex { !$0.disabled } ?? options.indices.first
@@ -48,16 +69,7 @@ extension SessionView {
           button.isEnabled, let menu = button.menu,
           menu.children.contains(where: { ($0 as? UIAction)?.identifier == action.identifier })
         else { return }
-        // UIKit selects the action even when the app keeps the previous value.
-        let reconcile = { [weak self] in
-          guard let self, (self.views[id] as? SceneSelect)?.menu === menu else { return }
-          self.syncSelectFace(id)
-        }
-        if self.deliverSelectValue(id, option.value) {
-          self.runPosted(shown: true) { _ in reconcile() }
-        } else {
-          DispatchQueue.main.async(execute: reconcile)
-        }
+        self.pick(id, option.value, from: menu)
       }
     }
     select.semanticContentAttribute =
