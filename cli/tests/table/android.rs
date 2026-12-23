@@ -304,6 +304,8 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
       view border="1px solid #ffffff"
       view border-left="1px dashed #ffffff"
       text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
+      view transform-origin="top left" scale=(on ? 1.2 : 1) transition="translate 300ms"
+      view transform-origin="left top" scale=1.25 transition="scale 200ms, translate 300ms"
 "##;
     let files = [("app.contract", source.as_bytes())];
     for command in [
@@ -326,7 +328,7 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
         };
         check(
             "host.android.transition.translate",
-            &[8],
+            &[8, 17, 18],
             "transition",
             "translate",
         );

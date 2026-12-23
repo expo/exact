@@ -241,6 +241,10 @@ fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
 fn android_links_refuse_missing_canvas_effects() {
     for (style, reason) in [
         (r#"transition="translate 1s, color 1s""#, "translate"),
+        (
+            r#"transform-origin="top left" scale=1.2 transition="translate 1s""#,
+            "translate",
+        ),
         (r#"transition="all 1s, translate 0s, rotate 0s""#, "opacity"),
         (r#"transition="all 1s, translate 0s, opacity 0s""#, "rotate"),
         (

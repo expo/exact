@@ -606,7 +606,9 @@ const REFRESH_REPAIR: &str =
 /// Android check and the APK linker must reject the same missing presenters.
 pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRefusal> {
     use exact_core_plan::binding_closed_values;
-    use exact_core_plan::presentation::{carries, drag, may_have_gesture, transition_text};
+    use exact_core_plan::presentation::{
+        carries, drag, may_have_gesture, scale_origin, transition_text,
+    };
     use exact_motion::{Property, Transitions};
     use std::collections::BTreeMap;
 
@@ -641,6 +643,13 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         )
         .flat_map(|node| node.bindings.iter())
         .collect();
+    // The engine reserves translation for the offset from the centre to the scale pivot.
+    let pivots: BTreeSet<_> = p
+        .nodes
+        .iter()
+        .filter(|node| exact_core_plan::node_bindings(p, node).any(|b| scale_origin(p, node, &b)))
+        .flat_map(|node| node.bindings.iter())
+        .collect();
     // The canvas receives final rotations, and the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
         if b.kind != exact_plan::BindingKind::Style {
@@ -654,7 +663,9 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
                 for property in [Property::Translate, Property::Opacity, Property::Rotate] {
-                    if (property == Property::Rotate || !plays)
+                    if (property == Property::Rotate
+                        || !plays
+                        || (property == Property::Translate && pivots.contains(&id)))
                         && rows.matching(property).is_some_and(|row| row.starts())
                     {
                         record(Gap::Transition(property), site);
@@ -678,7 +689,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 (
                     format!("host.android.transition.{name}"),
                     format!("Android cannot animate `{name}` with this `transition`."),
-                    format!("Omit `transition` for an immediate `{name}` change. On a box without a `gesture`, Android animates `opacity`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing."),
+                    format!("Omit `transition` for an immediate `{name}` change. On a box without a `gesture` or `transform-origin`, Android animates `opacity`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing."),
                 )
             }
             Gap::OpenTransition => (
