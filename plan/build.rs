@@ -495,7 +495,7 @@ fn validate(schema: &Schema) {
 #[allow(dead_code)] // The engine reads the rest.
 mod code_links;
 
-fn code_selection() -> (bool, bool) {
+fn code_selection() -> (bool, String) {
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed=src/code_links.rs");
@@ -506,26 +506,23 @@ fn code_selection() -> (bool, bool) {
                 "paged" => false,
                 _ => panic!("regenerate the origin archive with flat or paged code"),
             },
-            true,
+            String::new(),
         );
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        return (false, true);
+        return (false, String::new());
     };
     let path = Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
     let links = std::fs::read_to_string(path).expect("read the generated core links");
-    (
-        links.starts_with(code_links::header(false)),
-        !links.ends_with(code_links::NO_URL),
-    )
+    (links.starts_with(code_links::header(false)), links)
 }
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    let (flat, url) = code_selection();
+    let (flat, links) = code_selection();
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -1059,6 +1056,9 @@ fn main() {
     let table_names: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
     check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
+    let ibex_digest = !links.contains(code_links::NO_DIGEST);
+    writeln!(w, "pub const IBEX_DIGEST: bool = {ibex_digest};").unwrap();
+    let url = !links.contains(code_links::NO_URL);
     let body = if url { "$($item)*" } else { "" };
     writeln!(
         w,

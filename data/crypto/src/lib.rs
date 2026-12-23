@@ -1,8 +1,7 @@
-//! Pure cryptographic primitives shared by `exact-data` and `exact-js-ibex`
-//! (LLP 1069.005 D1, D2b, D5) without pulling `exact-runner`, `exact-fs`, or `exact-kernel`.
+//! Pure cryptographic primitives for the Ibex host.
 #![forbid(unsafe_code)]
 
-/// The agent's repeatable random stream (LLP 1069.005 D2b): the ChaCha20
+/// The agent's repeatable random stream (LLP 1069.005) uses the ChaCha20
 /// keystream (RFC 8439 §2.3, 20 rounds) under a key that is the launch seed
 /// as eight little-endian bytes followed by 24 zero bytes, with the
 /// executor's label (`typescript`, `rust`) as the nonce, zero-padded to 12
@@ -89,10 +88,10 @@ impl AgentStream {
     }
 }
 
-/// A hash for [`digest`]: the four that Web Crypto's `digest` names (LLP 1069.005).
+/// A [Web Crypto](https://www.w3.org/TR/webcrypto/#sha) hash for [`digest`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sha {
-    /// SHA-1: 20 bytes, for protocols that require it, such as TOTP.
+    /// SHA-1 produces 20 bytes for uses such as the HMAC-SHA-1 variant of TOTP (RFC 6238).
     Sha1,
     /// SHA-256: 32 bytes.
     Sha256,
@@ -102,8 +101,8 @@ pub enum Sha {
     Sha512,
 }
 
-/// The digest of `data`: pure, so no read and allowed anywhere, as
-/// `crypto.subtle.digest` is on every executor (LLP 1069.005 D1, D5).
+/// Hash `data` without drawing entropy. Ibex requires the `crypto.random`
+/// grant for `crypto.subtle.digest` (LLP 1209.001 D2).
 pub fn digest(sha: Sha, data: &[u8]) -> Vec<u8> {
     use sha2::Digest;
     match sha {

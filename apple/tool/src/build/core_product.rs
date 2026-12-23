@@ -628,7 +628,7 @@ pub fn select_code(links: &mut String, updates: bool, ibc: Option<&[u8]>) {
     if updates {
         exact_core_link::enable_plan_updates(links);
     } else if let Some(ibc) = ibc {
-        links.push_str(exact_js_ibex::links::for_module(ibc));
+        links.push_str(&exact_js_ibex::links::for_module(ibc));
     }
 }
 

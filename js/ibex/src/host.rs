@@ -525,14 +525,14 @@ fn make_subtle_digest_cb() -> CapCallback {
         } else {
             Cow::Borrowed("")
         };
-        let sha = if alg_str.eq_ignore_ascii_case("SHA-1") {
-            Sha::Sha1
-        } else if alg_str.eq_ignore_ascii_case("SHA-256") {
+        let sha = if alg_str.eq_ignore_ascii_case("SHA-256") {
             Sha::Sha256
         } else if alg_str.eq_ignore_ascii_case("SHA-384") {
             Sha::Sha384
         } else if alg_str.eq_ignore_ascii_case("SHA-512") {
             Sha::Sha512
+        } else if alg_str.eq_ignore_ascii_case("SHA-1") {
+            Sha::Sha1
         } else {
             let err_msg = format!(
                 "unsupported digest algorithm: {}",
@@ -576,7 +576,11 @@ pub(crate) fn prelude_callbacks(
         [
             make_get_random_values_cb(state.clone()),
             make_random_uuid_cb(state.clone()),
-            make_subtle_digest_cb(),
+            if exact_plan::IBEX_DIGEST {
+                make_subtle_digest_cb()
+            } else {
+                deny()
+            },
         ]
     } else {
         [deny(), deny(), deny()]

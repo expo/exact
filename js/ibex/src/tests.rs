@@ -1243,8 +1243,8 @@ fn seeded_length_tracking_views_span_the_current_buffer() {
     assert_eq!(out.as_str(), Some("8 32 true true TypeError TypeError"));
 }
 
-/// `crypto.subtle.digest` takes SHA-1, as Web Crypto does, in any case: "abc" gives the FIPS
-/// 180-2 vector. A name outside the four Web Crypto digests is still refused.
+/// Both forms of the algorithm identifier give the FIPS 180 digest of "abc".
+/// Ibex keeps its TypeError for an unsupported algorithm.
 #[test]
 fn seeded_sha1_digest_matches_web_crypto() {
     let module = compile_module(
@@ -1253,19 +1253,24 @@ fn seeded_sha1_digest_matches_web_crypto() {
         export async function sha1() {
             const hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
             const abc = new Uint8Array([0x61, 0x62, 0x63]);
-            const upper = hex(await crypto.subtle.digest("SHA-1", abc));
+            const result = crypto.subtle.digest("SHA-1", abc);
+            const bytes = await result;
+            if (!(result instanceof Promise && bytes instanceof ArrayBuffer)) return "wrong type";
+            const upper = hex(bytes);
             const lower = hex(await crypto.subtle.digest("sha-1", abc));
+            const named = hex(await crypto.subtle.digest({ name: "sHa-1" }, abc));
             let md5 = "none";
             try { await crypto.subtle.digest("MD5", abc); } catch (e) { md5 = e.constructor.name; }
-            return [upper, upper === lower, md5].join(" ");
+            return [upper, upper === lower && upper === named, md5].join(" ");
         }
         "#,
     )
     .unwrap()
     .with_grants(StatelessGrants::CRYPTO_RANDOM);
     let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
-    let out = engine.call_stateless(&module, "sha1", &[], None);
-    let out = Value::from_bytes(&out.unwrap().value_bytes).unwrap();
+    let out = engine.call_stateless(&module, "sha1", &[], None).unwrap();
+    assert_eq!(out.entropy_draws, 0);
+    let out = Value::from_bytes(&out.value_bytes).unwrap();
     assert_eq!(
         out.as_str(),
         Some("a9993e364706816aba3e25717850c26c9cd0d89d true TypeError")
