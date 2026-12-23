@@ -106,16 +106,19 @@ impl ViewFunctions {
             return self.declare("_,k", body);
         }
         let env = environment(plan, scope);
-        // Keep the joined router's packed row vectors byte-stable.
-        let packed = scope.component_def.is_none() && crate::routes::joined(plan);
         let locals = env
             .iter()
             .enumerate()
             // A substring match can keep an extra local but never drops a reference.
-            .filter(|(_, name)| packed || body.contains(name.as_str()))
+            .filter(|(_, name)| body.contains(name.as_str()))
             .map(|(at, name)| format!("const {name}=env.at(-{});", env.len() - at))
             .collect::<String>();
-        self.declare("_,k,env", &format!("{locals}{body}"))
+        let params = if locals.is_empty() && crate::routes::joined(plan) {
+            "_,k"
+        } else {
+            "_,k,env"
+        };
+        self.declare(params, &format!("{locals}{body}"))
     }
 
     pub fn read(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
