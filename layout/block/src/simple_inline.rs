@@ -428,11 +428,13 @@ fn try_answer_cold_block_inner(
         };
         place_child(ctx.arena, &mut placed, patching_list, child_idx, item);
         if let (Some(sc), Some(port)) = (&mut scroll_content, scroll_port) {
-            sc.include_in_flow(child.overflow, offset, port, [false, false]);
+            sc.include_reachable(child.overflow, offset, port, [false, false]);
             let mut flow_m = m;
             if child.self_collapsing {
                 flow_m.top = Z;
                 flow_m.bottom = Z;
+            } else {
+                flow_m.bottom = sum(margin(child.end_margin_strut, m.bottom));
             }
             sc.include_flow(
                 flow_offset,
