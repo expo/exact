@@ -625,22 +625,21 @@ internal fun testFieldReveal() = with(NestedField()) {
     field.y = 540f
     field.height = 20f
 
-    scene.roots = intArrayOf(outer.id)
     val focus = FieldFocus(field.id, field.generation)
     fun reveal(): Boolean {
         scene.revision++
         return focus.reveal(scene, 0) { node, y -> node.moveScroll(node.scrollX, y) }
     }
-    check(!reveal())
     field.height = 40f
-    reveal()
-    requireHybridEquals(20f, inner.scrollY, "a new line stays visible in the same viewport")
-    scene.roots = intArrayOf()
-    inner.scrollY = 0f
-    inner.height = 300f
-    outer.height = 380f
     check(!reveal() && inner.scrollY == 0f && outer.scrollY == 0f)
     scene.roots = intArrayOf(outer.id)
+    field.height = 20f
+    check(!reveal())
+    field.height = 40f
+    check(reveal())
+    requireHybridEquals(20f, inner.scrollY, "a new line stays visible in the same viewport")
+    inner.height = 300f
+    outer.height = 380f
     check(reveal())
     requireHybridEquals(280f, inner.scrollY, "inner viewport reveals the bottom edge")
     requireHybridEquals(20f, outer.scrollY, "outer viewport uses the new inner offset")
