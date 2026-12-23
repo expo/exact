@@ -606,3 +606,26 @@ test "absent":
         "{rows:?}"
     );
 }
+
+#[test]
+fn scroll_behavior_refusals_name_the_declaration_and_repair() {
+    let source = r#"component App:
+  view:
+    scroll height=100 scroll-behavior="smooth":
+      text "Today"
+"#;
+    for host in ["macos", "android"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        );
+        let error = finding(&report, "style.scroll_behavior").unwrap();
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], "scroll-behavior");
+        assert!(error
+            .expected
+            .as_deref()
+            .unwrap()
+            .contains("Omit `scroll-behavior`"));
+    }
+}
