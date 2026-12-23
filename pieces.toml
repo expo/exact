@@ -2307,6 +2307,7 @@ grow = [
   [111, "Host/macos: 167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
   [93, "Native apps can use Forma number tokens for opacity, flex growth and press feedback even when a conditional action or component argument supplies the token."],
   [4, "The engine decides from the node a style is mounted at whether the host needs a size that moves no layout box, so that launching an app does not search its whole plan for each computed width and height."],
+  [38, "Android previews use the natural image ratio when a percentage height has no definite basis."],
 ]
 
 [[piece]]
@@ -3402,6 +3403,7 @@ grow = [
   [37, "Carry the view reader edge mask and generation through the layout driver (LLP 1263.000 D2)."],
   [12, "Track changes to the reporting axis in the existing layout flags (LLP 1172.002 E7)."],
   [2, "Carry the host’s local list margin with the controller allocation (LLP 1263.004 D6)."],
+  [33, "Android previews use the natural image ratio when a percentage height has no definite basis."],
 ]
 
 [[piece]]
