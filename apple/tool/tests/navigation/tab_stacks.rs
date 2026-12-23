@@ -297,15 +297,27 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "forgets-hidden-tabs",
-            "for slot in slotControllers where slot !== container {",
+            "for slot in slotControllers where slot !== container && slot !== split {",
             "for slot in slotControllers where slot === container {",
             "beside a page a hidden tab gives up",
         ),
         (
             "forgets-tabs-beside-columns",
-            "for slot in slotControllers where slot !== container {",
+            "for slot in slotControllers where slot !== container && slot !== split {",
             "for slot in slotControllers\n        where slot !== container && session.splitColumnCount(outletNode) < 2 {",
             "beside columns a hidden tab gives up",
+        ),
+        (
+            "widens-column",
+            "for slot in slotControllers where slot !== container && slot !== split {",
+            "for slot in slotControllers where slot !== container {",
+            "before its tab is selected a column is as wide as",
+        ),
+        (
+            "covers-first-visit",
+            "fitPage(nav.view, in: slot.view)",
+            "nav.view.frame = slot.view.bounds",
+            "a first visit gives up",
         ),
         (
             "covers-page",

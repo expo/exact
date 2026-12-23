@@ -148,6 +148,23 @@ struct TabKeyboardMain {
       settle(nil)
       expect(bottom(of: tabs.tabBar), bar, "after dismissal the bar ends at")
       expect(bottom(of: page), pageEnd, "after dismissal the page ends at")
+      // A first visit prepares the stack of its tab before UIKit selects that tab.
+      hidden.willMove(toParent: nil)
+      hidden.view.removeFromSuperview()
+      hidden.removeFromParent()
+      settle(floor - 300)
+      scene.tabBarRow = ExactSceneTabBar(
+        node: 2, outlet: 10, selected_index: 1, hidden: 0, accessory: 0)
+      prepareTabStack(
+        session, 10,
+        [ExactSceneEntry(visit: 2, node: 20, outlet: 10, presented_stack: 1, column: 0)])
+      let first = session.navigation[10]!
+      if first.parent !== slot { failures.append("\(name): the first visit has no stack") }
+      expect(slot.view.bounds.height - first.view.frame.height, shown, "a first visit gives up")
+      session.splitCounts[10] = 2
+      session.columnWidth = 150
+      session.layoutTabBarHost()
+      expect(first.view.frame.width, 150, "before its tab is selected a column is as wide as")
     }
     run("inset", root.safeAreaLayoutGuide.layoutFrame)
     run("cover", cover: true, root.bounds)

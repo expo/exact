@@ -160,7 +160,10 @@ final class SessionView: UIView {
   var splitCounts: [UInt32: Int] = [:]
   var secondaryNavs: [(outlet: UInt32, column: UInt32, nav: UINavigationController)] = []
   func splitColumnCount(_ outlet: UInt32) -> Int { splitCounts[outlet] ?? 0 }
-  func layoutSplitColumns(_ outlet: UInt32) {}
+  var columnWidth: CGFloat?
+  func layoutSplitColumns(_ outlet: UInt32) {
+    if let columnWidth { navigation[outlet]?.view.frame.size.width = columnWidth }
+  }
   func splitColumnNavs() -> [UINavigationController] { secondaryNavs.map(\.nav) }
   func splitColumnOwner(_ nav: UINavigationController) -> (outlet: UInt32, column: UInt32)? {
     secondaryNavs.first { $0.nav === nav }.map { ($0.outlet, $0.column) }

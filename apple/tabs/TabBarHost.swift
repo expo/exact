@@ -302,8 +302,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         }
         fitPage(nav.view, in: container.view)
       }
-      // UIKit can select another tab before the next revision.
-      for slot in slotControllers where slot !== container {
+      // UIKit can select another tab before the next revision. A split sizes its own columns, also
+      // while UIKit still shows the tab before it.
+      let split = session.splitColumnCount(outletNode) > 1 ? adoptedNav?.parent : nil
+      for slot in slotControllers where slot !== container && slot !== split {
         for case let other as UINavigationController in slot.children {
           fitPage(other.view, in: slot.view)
         }
