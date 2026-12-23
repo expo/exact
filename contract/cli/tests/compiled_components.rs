@@ -1030,3 +1030,37 @@ component Field(id: string):
         }
     }
 }
+
+#[test]
+fn a_shared_body_can_inline_a_helper_beside_a_device_reader() {
+    let source = r#"type Viewport = { width: number }
+component App:
+  view:
+    column:
+      Card(label="first")
+      Card(label="second")
+      Width()
+component Card(label: string):
+  view:
+    row:
+      Caption(label=label)
+component Caption(label: string):
+  view:
+    if label != "":
+      text label
+component Width:
+  resource vp = exactViewport() as shape Viewport
+  view:
+    text `${vp.width}`
+"#;
+    let (compiled, inline) = accepted(source);
+    assert_eq!(compiled.component_defs.len(), 1);
+    assert_eq!(compiled.str(compiled.component_defs[0].name), "Card");
+    assert_eq!(compiled.resources.len(), 1);
+    compare(
+        "shared card",
+        (Outcome::Accepted(compiled), Outcome::Accepted(inline)),
+        &[],
+    )
+    .unwrap();
+}
