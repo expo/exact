@@ -1451,7 +1451,11 @@ fn seeded_all_names_reveals_a_moved_name_and_keeps_the_page_on_escape() {
     press(&mut app, "all-names");
     settle(&mut app);
     assert_eq!(app.host.text("name-255").as_deref(), Some("Tea 255.txt"));
+    let (x, y) = point(&app, "show-name");
+    app.dispatch(Input::Down(x, y), show).unwrap();
     key(&mut app, "ArrowUp");
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    assert_eq!(app.host.focus(), app.host.find("show-name"));
     assert_eq!(
         app.host.text("current-name").as_deref(),
         Some("Tea 254.txt")
