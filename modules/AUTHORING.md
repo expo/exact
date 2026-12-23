@@ -670,6 +670,7 @@ This costs one extra JSON encode and decode per call.
 Suppose your `Lexicon` package uses SQLiteData and returns this row.
 
 ```swift
+import Foundation
 import SQLiteData
 
 @Table("words")
@@ -677,6 +678,8 @@ public struct WordSummary: Codable, Sendable {
   public let id: String
   public let spelling: String
   public let reading: String?
+  public let due: Date?
+  public let day: String
 }
 ```
 
@@ -697,7 +700,7 @@ Add `"local/words"` to `packages` in `app.json`. Give the reply a distinct
 name in `modules/words/module.contract`.
 
 ```text
-type WordReply = { id: string, spelling: string, reading: string? }
+type WordReply = { id: string, spelling: string, reading: string?, due: number?, day: string }
 
 module:
   async lookup(id: string) -> WordReply
@@ -720,7 +723,9 @@ final class WordsModule: ExactModule {
     context: CallContext, args: LocalWords_LookupArgs
   ) async throws -> WordReply {
     let word = try await Lexicon.lookup(id: args.id)
-    let data = try JSONEncoder().encode(word)
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .millisecondsSince1970
+    let data = try encoder.encode(word)
     return try JSONDecoder().decode(WordReply.self, from: data)
   }
 }
@@ -731,12 +736,27 @@ In `app.ts`, add `import { lookup } from "local/words"` and call
 package's JSON keys and types match the declaration. Swift's decoder
 ignores extra keys.
 
-- For `{"id":"1","spelling":"猫"}`, the decoder reads the absent `reading`
-  as `nil`. Exact's generated encoder sends
-  `{"id":"1","spelling":"猫","reading":null}`.
-- A reading of `"ねこ"` passes through unchanged.
-- Omitting `id` or `spelling` throws `DecodingError.keyNotFound` before
-  the provider can return a reply.
+Use Unix milliseconds for an instant. Foundation’s default encodes midnight
+UTC on 2001-01-01 as `0`. That number decodes successfully but displays
+1970-01-01. With the encoder above, `due` is `978307200000` and
+`formatDate(978307200000, 0, "iso")` returns `"2001-01-01"`. Unwrap
+`due` with `match` before calling `formatDate`. Keep a calendar day such
+as `"2024-02-29"` in `day` as a `YYYY-MM-DD` string so a time zone change
+cannot shift it.
+
+For `{"id":"1","spelling":"猫","day":"2024-02-29"}`, Swift decodes both
+`reading` and `due` as `nil`. Exact sends both keys with `null`. A reading
+of `"ねこ"` passes through unchanged. A missing `id`, `spelling` or `day`
+throws `DecodingError.keyNotFound`.
+
+When saving a `WordReply` back to Swift, set the matching strategy on
+the decoder that constructs the package row.
+
+```swift
+let decoder = JSONDecoder()
+decoder.dateDecodingStrategy = .millisecondsSince1970
+let word = try decoder.decode(WordSummary.self, from: JSONEncoder().encode(reply))
+```
 
 ### Keep SQLiteData dependencies inside a static framework
 
@@ -780,7 +800,9 @@ public func lookup<Reply: Decodable & Sendable>(
   id: String, as type: Reply.Type
 ) async throws -> Reply {
   let word = try await Lexicon.lookup(id: id)
-  let data = try JSONEncoder().encode(word)
+  let encoder = JSONEncoder()
+  encoder.dateEncodingStrategy = .millisecondsSince1970
+  let data = try encoder.encode(word)
   return try JSONDecoder().decode(type, from: data)
 }
 ```
