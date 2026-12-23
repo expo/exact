@@ -131,6 +131,17 @@ internal fun Window.applyEdgeToEdge(background: Int) {
     decorView.setBackgroundColor(background)
 }
 
+/** Asks for the fastest mode at the current resolution. Some phones hold a window that does not ask at 60 Hz. */
+@Suppress("DEPRECATION")
+internal fun Window.preferFastestRefresh() {
+    val display = windowManager.defaultDisplay
+    val size = display.mode
+    val fastest = display.supportedModes
+        .filter { it.physicalWidth == size.physicalWidth && it.physicalHeight == size.physicalHeight }
+        .maxOfOrNull { it.refreshRate } ?: return
+    attributes = attributes.apply { preferredRefreshRate = fastest }
+}
+
 @Suppress("DEPRECATION")
 internal fun Window.applySystemBarAppearance(dark: Boolean) {
     if (Build.VERSION.SDK_INT >= 30) {

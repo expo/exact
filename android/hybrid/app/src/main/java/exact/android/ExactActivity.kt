@@ -173,6 +173,7 @@ class ExactActivity : MotionActivity() {
             resources.configuration.locales.toLanguageTags(),
         )
         window.applyEdgeToEdge(themeState.surfaceArgb(darkMode))
+        window.preferFastestRefresh()
 
         val density = resources.displayMetrics.density
         fonts = ExactFontRegistry(assets)
