@@ -46,6 +46,7 @@ pub fn check(
                         Input::Press { .. }
                             | Input::Type { .. }
                             | Input::Paste { .. }
+                            | Input::Key { .. }
                             | Input::Enter { .. }
                     ) && !matches!(turn.handler, Handler::Action { .. })
                     {

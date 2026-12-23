@@ -274,8 +274,8 @@ pub(crate) struct State<E: Engine> {
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
     browsers: BTreeSet<Ticket>,
-    /// Some until the first data wait in a test that opens with `before data`.
-    deferred: Option<Vec<(CapabilityInfo, Reply)>>,
+    /// Held until the next data wait after `before data` or `burst`.
+    deferred: Option<replies::Deferred>,
     pending_failures: Option<Result<Vec<api::TestFailure>, String>>,
     cancelled: Vec<Ticket>,
     /// The session's name, which qualifies its tickets for `why`.
@@ -506,8 +506,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .and_then(|()| self.engine.test_matches(&path, &comparison)),
                 ));
             }
-            Op::TestPointerMount(_) | Op::TestDismissBrowser if self.require_test().is_err() => {
+            Op::TestBurst | Op::TestPointerMount(_) | Op::TestDismissBrowser
+                if self.require_test().is_err() =>
+            {
                 return Ok(Answer::Verdict(Verdict::AppRefused));
+            }
+            Op::TestBurst => {
+                self.deferred.get_or_insert_default().burst = true;
+                return Ok(Answer::Verdict(Verdict::Accepted));
             }
             Op::TestPointerMount(node) => {
                 return Ok(self
@@ -842,6 +848,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
     /// Deliver what the partition's writer answered, and journal the turns it caused.
     pub fn collected(&mut self) {
+        if let Some(held) = self.deferred.as_mut().filter(|d| d.burst) {
+            held.collected = true;
+            return;
+        }
         self.engine.collected();
         self.absorb(None);
     }

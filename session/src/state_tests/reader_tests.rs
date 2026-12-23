@@ -221,6 +221,7 @@ component App:
     for op in [
         prefer.clone(),
         Op::TestPointerMount(1),
+        Op::TestBurst,
         Op::TestDismissBrowser,
         Op::TestViewport(size, None, false, None, Default::default()),
     ] {

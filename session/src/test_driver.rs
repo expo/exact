@@ -20,6 +20,8 @@ pub use crate::test_faults::offline_account;
 pub use crate::test_faults::{Failure, Hit};
 
 mod drag;
+mod input;
+pub use input::burst_refusal;
 mod request;
 mod unarranged;
 
@@ -265,7 +267,9 @@ pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
             | Step::TapRefusal {
                 form, modifiers, ..
             } => tap_requirement(form, modifiers)?,
-            Step::Key { .. } if !is_enter(step) => "keyboard input beyond a single Enter",
+            Step::Key {
+                phase, duration, ..
+            } if phase.is_some() || duration.is_some() => "a key phase or held key",
             Step::Drag {
                 to: None,
                 into: None,
@@ -1033,28 +1037,14 @@ fn run_lines(
                     result.request_mismatches.push((step.span().line, issued));
                 }
             }
-            _ => {
-                let target = match step {
-                    Step::Pick { target, .. }
-                    | Step::Tap { target, .. }
-                    | Step::TapRefusal { target, .. }
-                    | Step::Clipboard { target, .. }
-                    | Step::Key { target, .. }
-                    | Step::Type { target, .. }
-                    | Step::TypeRefusal { target, .. } => Some(target.as_str()),
-                    _ => None,
-                };
-                if has_request_assertions && (target.is_some() || matches!(step, Step::Back { .. }))
-                {
-                    let _ = take_requests(client)?;
-                }
-                if let Err(err) = drive(client, step, Some(fixtures)) {
-                    if let Some(t) = target.filter(|_| err.contains("found no ")) {
-                        return Err(format!("{err}{}", did_you_mean(t, &known_ids)));
-                    }
-                    return Err(err);
-                }
-            }
+            _ => input::run(
+                client,
+                step,
+                Some(fixtures),
+                Some(faults),
+                has_request_assertions,
+                |target| did_you_mean(target, &known_ids),
+            )?,
         }
     }
     Ok(())
@@ -1196,11 +1186,6 @@ fn configure(client: &Client, step: &Step) -> Result<(), String> {
     }
 }
 
-/// Only a complete Enter can stand for a field submission without a keyboard host.
-fn is_enter(step: &Step) -> bool {
-    matches!(step, Step::Key { key, phase: None, duration: None, .. } if key == "Enter")
-}
-
 pub(crate) fn photo<'a>(root: &Path, path: &'a str) -> Option<(&'a str, &'static str, u64)> {
     if path.contains([':', '\\', '\0']) || path.split('/').any(|s| matches!(s, "" | "." | "..")) {
         return None;
@@ -1222,10 +1207,10 @@ pub(crate) fn photo<'a>(root: &Path, path: &'a str) -> Option<(&'a str, &'static
 
 /// The steps shared by the authored test runner and the verifier's replays.
 pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
-    drive(client, step, None)
+    input::run(client, step, None, None, false, |_| String::new())
 }
 
-fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), String> {
+fn drive(client: &Client, step: &Step, fixtures: Option<&Path>, wait: bool) -> Result<(), String> {
     let require = |target: &str, kind: &str| {
         find(client, target)?.ok_or_else(|| format!("the Contract test found no {kind} {target:?}"))
     };
@@ -1287,9 +1272,23 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), St
             node: require(target, "field")?,
             text: text.clone(),
         },
-        Step::Key { target, .. } if is_enter(step) => Event::Enter {
-            node: require(target, "field")?,
-        },
+        Step::Key {
+            target,
+            key,
+            phase: None,
+            duration: None,
+            ..
+        } => {
+            let node = require(target, "key target")?;
+            if key == "Enter" {
+                Event::Enter { node }
+            } else {
+                Event::Key {
+                    node,
+                    key: key.clone(),
+                }
+            }
+        }
         Step::Type {
             target,
             text,
@@ -1348,7 +1347,11 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), St
                 other => Err(format!("the Contract test expected {kind} to be refused, got {other:?}")),
             }
         }
+        (_, Answer::Verdict(Verdict::Accepted)) if !wait => Ok(()),
         (_, Answer::Verdict(Verdict::Accepted)) => settle(client),
+        (Step::Key { target, key, .. }, Answer::Verdict(Verdict::Dropped)) if key != "Enter" => Err(format!(
+            "Key {key:?} needs a focused control with a keydown handler. Check the focus of {target:?}."
+        )),
         (Step::Key { target, .. }, Answer::Verdict(Verdict::Dropped)) => Err(format!(
             "Enter was refused for {target:?}. Use a visible, enabled input with a submit handler and no keydown handler."
         )),

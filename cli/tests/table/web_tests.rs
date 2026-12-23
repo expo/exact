@@ -39,6 +39,30 @@ test "device" on ios
 }
 
 #[test]
+fn burst_needs_the_hostless_reply_schedule() {
+    let suite = br#"test "edit"
+  burst
+    tap "go"
+    type "go" "next"
+"#;
+    let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
+    for command in [
+        "exact test web",
+        "exact check web app.test.contract",
+        "exact check ios app.test.contract",
+    ] {
+        let (out, _) = run(command, files);
+        let refusal = out
+            .findings
+            .iter()
+            .find(|f| f.message.contains("`burst`"))
+            .unwrap_or_else(|| panic!("{command}: {out:?}"));
+        assert!(refusal.message.contains("exact test"), "{refusal:?}");
+        assert_eq!(refusal.range.as_ref().unwrap().line, 2);
+    }
+}
+
+#[test]
 fn only_an_explicit_web_host_selects_browser_tests() {
     let suite = b"test \"browser\" on web\n  back\n";
     for (line, root) in [("exact test", ""), ("exact test ./web", "web/")] {
@@ -168,6 +192,8 @@ expect mediasession has "play"
 expect sound has "note"
 expect wakelock held
 tap midi "keys" 90 00 08
+burst
+    tap "id"
 perf
     tap "id"
   expect perf built "id" <= 1
