@@ -41,7 +41,8 @@ export function history(input: string): History {
       return invalid(`Message ${number} must fit in 16,384 UTF-16 units and contain no null characters.`)
     }
     const preview = body.replace(/\s+/g, " ").trim().slice(0, 96).replace(/[\uD800-\uDBFF]$/, "")
-    messages.push({ number, author, body, bytes: utf8.encode(body).length, preview, images })
+    const bytes = /[^\x00-\x7f]/.test(body) ? utf8.encode(body).length : body.length
+    messages.push({ number, author, body, bytes, preview, images })
   }
   return { messages, error: "" }
 }

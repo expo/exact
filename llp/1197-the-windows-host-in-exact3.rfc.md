@@ -583,8 +583,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   note. Keep original bodies in conversation order. Identify the
   author and message number in each heading. Report omitted images
   before saving and in the heading. Exclude image data and hidden
-  messages. Count UTF-8 body bytes in TypeScript and include the
-  ASCII headings and line breaks in the 64 KiB limit. Hide the
+  messages. Count UTF-8 body bytes in TypeScript. For ASCII bodies,
+  use the string length to avoid a byte array per message at launch.
+  Include the ASCII headings and line breaks in the 64 KiB limit. Hide the
   command in context or on overflow. [Check a queued command across
   filtering and the last byte](../host/windows/tests/chat/app.rs).
   Intersect these filters with **With images** by counting attachments.
