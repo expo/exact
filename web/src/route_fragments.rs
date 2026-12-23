@@ -20,11 +20,12 @@ fn matched(plan: &Plan, address: &str) -> bool {
     let fits = |(part, text): (&str, &str)| part.starts_with(':') || part == text;
     !path.contains(UNKNOWN)
         && (super::href(plan, path).is_ok()
-            || plan.routes.iter().any(|route| {
-                let parts = plan.str(route.pattern).split('/');
-                parts.clone().count() == path.split('/').count()
-                    && parts.zip(path.split('/')).all(fits)
-            }))
+            || path.contains(SEGMENT)
+                && plan.routes.iter().any(|route| {
+                    let parts = plan.str(route.pattern).split('/');
+                    parts.clone().count() == path.split('/').count()
+                        && parts.zip(path.split('/')).all(fits)
+                }))
 }
 
 /// Follow an address through state and derived values, to a fragment or to a missing route.
@@ -46,7 +47,7 @@ fn can_hold(plan: &Plan, code: exact_plan::Code, missing: bool) -> bool {
             return true;
         }
         for id in sources.derives {
-            let Some((def, prop)) = plan.component_prop(id) else {
+            let Some((def, prop)) = plan.component_prop(id).filter(|_| missing) else {
                 pending.push((None, plan.derives[id as usize].body));
                 continue;
             };

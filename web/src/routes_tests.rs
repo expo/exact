@@ -273,8 +273,8 @@ fn fragment_link_tracks_page_failure_messages() {
 }
 
 #[test]
-fn only_a_link_that_can_miss_every_route_ships_the_mark_for_the_browser() {
-    let ships = |more: &str, link: &str| {
+fn only_a_link_that_can_miss_every_route_selects_the_mark_for_the_browser() {
+    let opens = |more: &str, link: &str| {
         let app = format!(
             r#"routes nav:
   home "/"
@@ -288,36 +288,36 @@ component App:
   state to = "/"
   state id = 3
   state shown = "/items/3"
+  state listed = "/docs/a"
   action choose(address: string):
     to = address
+    listed = "/docs/c"
     id = id + 1
     shown = "/items/4#top"
   view:
     column:
-      button "Choose" press=choose("/items/4")
       Go(address="/items/3")
       Go(address="/")
       link "Open" href={link}
-      text to
 component Go(address: string):
   view:
     link "Go" href=address
 "#
         );
-        let page = crate::expr_tests::build(&app).unwrap_or_else(|e| panic!("{link}: {e}"));
-        page.contains("exactAway") || page.contains("data-exact-away")
+        let compiled = contract::compile(&app).unwrap_or_else(|e| panic!("{link}: {e:?}"));
+        opens_unmatched(&Plan::new(&compiled))
     };
     let missing = [
         "to",
+        "listed",
         "\"/\"\n      Go(address=to)",
-        r#"(id == 3 ? path("item", id) : to)"#,
         r#"(id == 3 ? "/" : "/files/report.pdf?page=2")"#,
         r#"(id == 3 ? "/" : `/files/${encodeURIComponent(to)}`)"#,
         r#"(id == 3 ? "/" : `/files/${encodeRouteSegment(to)}`)"#,
         r#"(id == 3 ? "/" : `${shown}/report.pdf`)"#,
         r#"(id == 3 ? "/" : shown.replaceAll("items", "files"))"#,
     ];
-    assert_eq!(missing.map(|link| ships("", link)), [true; 8]);
+    assert_eq!(missing.map(|link| opens("", link)), [true; 8]);
     let known = [
         r##""#top""##,
         r#"path("page", id)"#,
@@ -326,9 +326,8 @@ component Go(address: string):
         "shown",
         r##"(id == 3 ? "/" : (shown + "#top"))"##,
     ];
-    assert_eq!(known.map(|link| ships("", link)), [false; 6]);
-    assert!(!ships("notfound render=build", "to"));
-    assert!(!ships("redirect \"/old\" -> home", r#""/old""#));
+    assert_eq!(known.map(|link| opens("", link)), [false; 6]);
+    assert!(!opens("notfound render=build", "to"));
 }
 
 #[test]

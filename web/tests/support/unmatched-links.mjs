@@ -17,6 +17,7 @@ function app(split) {
         link item.name href=item.url
       Named(name="Shown", address=to)
       Named(name="Known", address="/other")
+      link "Counted" href=to press=count
       link "Window" href=to window="new"
       text "[Moved](/legacy)" markup="markdown"
 `,
@@ -30,6 +31,8 @@ ${source}component App:
   state presses = 0
 ${resource}  action choose(url: string):
     to = url
+    presses = presses + 1
+  action count:
     presses = presses + 1
   action follow(url: string):
     nav = push(nav, ${address})
@@ -120,9 +123,12 @@ export function unmatchedLinks(build, visit, read) {
           await page.goBack();
         }
         await press('File');
-        await link('Shown').click();
-        await arrive('File', `${file}?page=2#end`);
-        await page.goBack();
+        // One link has its address from a component's prop, the other has its own press action.
+        for (const name of ['Shown', 'Counted']) {
+          await link(name).click();
+          await arrive('File', `${file}?page=2#end`);
+          await page.goBack();
+        }
         const opened = page.waitForEvent('popup');
         await link('Window').click();
         expect((await opened).url()).toBe(`${url.origin}${file}?page=2#end`);
