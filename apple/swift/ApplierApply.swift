@@ -428,18 +428,15 @@ extension SessionView {
         if stableTree && !gated && translated.contains(id) { continue }
       #endif
       let prev = trackViews ? views[id] : nil
-      update(
-        id, skipAccess: gated,
-        hold: { view in
-          #if APPEARANCE
-            guard !view.subviews.isEmpty else { return false }
-            wrappers.append((id, view))
-            return true
-          #else
-            return false
-          #endif
-        }
-      ) {
+      update(id, skipAccess: gated) { view in
+        #if APPEARANCE
+          guard !view.subviews.isEmpty else { return false }
+          wrappers.append((id, view))
+          return true
+        #else
+          return false
+        #endif
+      } onBlurSwap: {
         guard !whole else { return }
         gates.insert(id)
         geometry.append(id)
