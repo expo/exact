@@ -157,6 +157,11 @@ Compiler intrinsics and special forms additionally include:
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
 | `DeclaredShape(field=value, …)` | Construct a record | `Day(key="mon", ml=0)` is a `Day` |
 | `base with { field: value, … }` | Update a record | `d with { ml: d.ml + 250 }` is `d` with `ml` changed |
+| `pendingMore(feed)` | Boolean. A resource with `pages` is loading a page after the first. `pending` covers the first page. | `pendingMore(feed)` is `true` from `more feed` until its reply |
+| `failedMore(feed)` | Boolean. The request for a page after the first failed. Earlier pages stay. `retry` asks for the page again. | `failedMore(feed)` is `true` once the second page fails |
+| `failureMore(feed)` | `option<Failure>` for the page after the first that failed, as `failure` gives for the first. | `match failureMore(feed)` with `case some(f)` reads `f.code` |
+| `hasMore(feed)` | Boolean. The last page named another one, and `limit` is not reached. A failed later page leaves it `true`. | `if hasMore(feed)` shows a "Load more" button |
+| `capped(feed)` | Boolean. `limit` stopped the list while the last page still named another. | `capped(feed)` is `true` after page 10 of `limit 10` when there is a page 11 |
 
 `failure(x).code` preserves a nonempty string `reason` from a source error.
 A declared HTTP `source` or an `api` accepts one `refusal "field"` line.

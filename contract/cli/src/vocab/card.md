@@ -66,7 +66,7 @@ dialog | closedby | cancel close
 
 ## rules
 - Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- For text fields, `input` and `change` handlers may take an `InputEvent` after the new text.
+- Text `input`/`change` handlers may take an `InputEvent` after the text.
 
 ```contract
 component App:
@@ -83,7 +83,7 @@ component App:
 ```
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
 - Numeric `min`/`max`/`step`. A negative `min` adds ± to `inputmode="decimal"`.
-- Slate v1: `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
+- `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract (`vocab <name>`): abs pow sqrt sort reduce contains padStart parseInt.
 
@@ -128,7 +128,7 @@ dialog#remove(role="alertdialog", aria-label="Delete it?"):
   button("Cancel", commandfor="remove", command="close")
 ```
 ### a timer
-`every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers` for `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+`every(ms, act)` repeats, `after(ms, act)` runs once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
 ```contract
 state now = 0
 task tick mount:
@@ -143,7 +143,7 @@ Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records
 state units = "C" persist
 ```
 ### colour
-Keep default accents and controls. Use roles like `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red`. Avoid hex.
+Keep default accents and controls. Use roles: `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red`. Avoid hex.
 ```contract
 main:
   text("Total", color="-exact-secondary-label")
