@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {tool} from '../../tools/browser/paths.mjs';
+import {frozenDocument} from './support/browser.mjs';
 
 const exact = process.env.EXACT_BIN === undefined
   ? tool(resolve(import.meta.dir, '../..'), 'exact', ['-p', 'exact-cli', '--bin', 'exact'])
@@ -95,7 +96,7 @@ beforeAll(async () => {
   }});
   // Without the back/forward cache, a history return makes the document again.
   chromium = await suiteBrowser('chromium');
-  caching = await suiteBrowser('chromium', {needs:['bfcache'], ignoreDefaultArgs:['--disable-back-forward-cache']});
+  caching = await suiteBrowser('chromium', {...frozenDocument, ignoreDefaultArgs:['--disable-back-forward-cache']});
   firefox = await suiteBrowser('firefox', process.env.FIREFOX_BIN ? {executablePath:process.env.FIREFOX_BIN} : {});
   if (process.platform === 'darwin') webkit = await suiteBrowser('webkit');
 }, 60000);
@@ -154,6 +155,11 @@ async function expectReject(run, pattern) {
   try { await run(); } catch (error) { caught = error; }
   expect(caught, `expected rejection matching ${pattern}`).not.toBeNull();
   expect(String(caught)).toContain(pattern);
+}
+// The page's timers wait until the test runs its clock.
+async function holdClock(page) {
+  await page.clock.install({time:0});
+  await page.clock.pauseAt(1000);
 }
 async function drive(browser, {url}, run, mutate, prepare) {
   const page = await browser.newPage();
@@ -253,14 +259,15 @@ for (const mode of ['release','development']) {
       const cdp = await page.context().newCDPSession(page);
       await compose(cdp,'B');
       expect(await text(page,'draft')).toBe('B');
-      await page.waitForFunction(() => document.querySelector('[data-testid=draft]').textContent === 'D');
+      await page.clock.runFor(300);
+      expect(await text(page,'draft')).toBe('D');
       expect(await field(page).inputValue()).toBe('B');
       await compose(cdp,'C');
       await cdp.send('Input.insertText',{text:'C'});
       await page.keyboard.press('Tab');
       expect(await page.evaluate(() => inputs.filter(([type])=>type==='change'))).toEqual([['change',true,'C']]);
       expect([await text(page,'draft'),await text(page,'reads'),await text(page,'changes')]).toEqual(['C','2','C']);
-    });
+    }, null, holdClock);
   });
   for (const engine of browserEngines) test(`4 ${mode} ${engine} commits a composition once per editor selection`, async () => {
     for (const sibling of ['select','reader','none']) {
@@ -289,11 +296,12 @@ for (const mode of ['release','development']) {
       await field(page).selectText();
       const cdp = await page.context().newCDPSession(page);
       await compose(cdp,'B');
-      await page.waitForFunction(() => document.querySelector('[data-testid=draft]').textContent === 'D');
+      await page.clock.runFor(300);
+      expect(await text(page,'draft')).toBe('D');
       expect(await field(page).inputValue()).toBe('B');
       await cdp.send('Input.insertText',{text:'B'});
       expect(await field(page).inputValue()).toBe('D');
-    });
+    }, null, holdClock);
   });
   test(`6a ${mode} an unread composition with no debt keeps its native value`, async () => {
     await drive(chromium, publish('editable-quiet',mode,fixture('editable','checkbox')), async page => {
@@ -733,15 +741,16 @@ ${rows}`;
         await field(page).focus();
         if (shape === 'handlers') await page.keyboard.type('B');
         expect(new URL(page.url()).pathname, 'the node has focus before the timer runs').toBe(path);
+        await page.clock.runFor(1500);
         await page.waitForURL(/\/other$/);
         expect([await text(page, 'message'), await text(page, 'draft')]).toEqual([message, shape === 'handlers' ? 'B' : '']);
       };
-      await drive(chromium, page, page => leave(page, 'blurred'));
+      await drive(chromium, page, page => leave(page, 'blurred'), null, holdClock);
       // Seed: the commit reads the focused node's row, which a row of several handlers and a
       // node with no binding do not have.
       const read = shape === 'handlers' ? "document.activeElement._events?.['blur:Listener']" : 'document.activeElement._retireBlur';
       const rowRead = html => seed(html, read, "document.activeElement?._row?.event?.[0]==='blur'");
-      await drive(chromium, page, page => leave(page, 'waiting'), rowRead);
+      await drive(chromium, page, page => leave(page, 'waiting'), rowRead, holdClock);
     });
   }
   test(`14 ${mode} a field its pane covers while composing delivers nothing`, async () => {
