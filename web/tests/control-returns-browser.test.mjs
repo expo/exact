@@ -2,14 +2,11 @@ import {afterAll, beforeAll, expect, setDefaultTimeout, test} from 'bun:test';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {tool} from '../../tools/browser/paths.mjs';
-import {frozenDocument} from './support/browser.mjs';
+import {frozenDocument, webPublisher} from './support/browser.mjs';
 
-const exact = process.env.EXACT_BIN === undefined
-  ? tool(resolve(import.meta.dir, '../..'), 'exact', ['-p', 'exact-cli', '--bin', 'exact'])
-  : resolve(process.env.EXACT_BIN);
+const exact = webPublisher(process.env.EXACT_BIN);
 const config = readFileSync('apps/hello/app.json');
 const states = {
   controlled: 'input value=draft input=edit',
@@ -499,7 +496,8 @@ ${rows}`;
         n.value = 'draftか';
         n.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'か', isComposing: true }));
       });
-      await page.waitForFunction(() => document.querySelector('[data-testid=draft]').textContent === 'D');
+      await page.clock.runFor(300);
+      expect(await text(page,'draft')).toBe('D');
       // Deferred publication must wait until composition ends.
       expect(await field(page).inputValue()).toBe('draftか');
       await field(page).evaluate(n => {
@@ -508,7 +506,7 @@ ${rows}`;
       });
       // After cancelled composition with owed write, model D lands.
       expect(await field(page).inputValue()).toBe('D');
-    });
+    }, null, holdClock);
   });
   test(`11 ${mode} delayed activation delivers unbound input/change edits and preserves focused change-only edits across keyup`, async () => {
     const scalar = `component App:
@@ -1025,8 +1023,13 @@ async function restoredThenRemoved(page) {
   await page.getByTestId('other').selectText();
   await page.keyboard.type('Y');
   expect([await text(page,'shown-other'),await text(page,'reads')]).toEqual(['Y','1']);
+  await page.addInitScript(() => addEventListener('pageshow', () => {
+    window.restoredOther = document.querySelector('[data-testid=other]')?.value;
+  }));
   await recreate(page);
+  expect(await page.evaluate(() => [restoredField, restoredOther]), 'the browser restores both fields').toEqual(['X','Y']);
   await page.getByTestId('other').waitFor();
+  expect(await field(page).evaluate(n => n.model), 'the first field is delivered').toBe('X');
   expect([await text(page,'shown-other'),await text(page,'reads')], 'a removed restored field delivers nothing').toEqual(['A','0']);
 }
 const componentDraft = `component App:
@@ -1342,4 +1345,4 @@ test('6b repository publications enumerate the fields that default to readonly',
   }
   expect(new Set(list).size).toBe(list.length);
   console.info(JSON.stringify({readonly:list.sort(), apps:apps.length, published:counts}));
-});
+}, 600000);
