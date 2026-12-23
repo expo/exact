@@ -2,16 +2,37 @@ import AVFoundation
 import ExactModules
 import os
 
+// Only iOS can construct a deactivation context. Keep the system session,
+// notification names and source values while supplying the context here.
+enum AVAudioSession {
+  typealias System = AVFoundation.AVAudioSession
+  static func sharedInstance() -> System { .sharedInstance() }
+  typealias InterruptionType = System.InterruptionType
+  static let interruptionNotification = System.interruptionNotification
+
+  @available(iOS 27, *)
+  static var didBecomeInactiveNotification: Notification.Name {
+    System.didBecomeInactiveNotification
+  }
+  @available(iOS 27, *)
+  static var deactivationContextKey: String { System.deactivationContextKey }
+  @available(iOS 27, *)
+  struct DeactivationContext {
+    let source: System.DeactivationSource
+  }
+}
+
 private final class Activation: ExactMediaAudioSessionActivation {
   let released = DispatchSemaphore(value: 0)
 
   func activate() throws {}
   func deactivate() { released.signal() }
-  func didRelease() async -> Bool {
-    await withCheckedContinuation { reply in
-      DispatchQueue.global().async {
-        reply.resume(returning: self.released.wait(timeout: .now() + 3) == .success)
-      }
+}
+
+private func signaled(_ event: DispatchSemaphore) async -> Bool {
+  await withCheckedContinuation { reply in
+    DispatchQueue.global().async {
+      reply.resume(returning: event.wait(timeout: .now() + 3) == .success)
     }
   }
 }
@@ -31,29 +52,28 @@ struct Probe {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let session = ExactMediaSession(audioSessions: sessions, tempDirectory: root)
-    let input = OSAllocatedUnfairLock<AVAudioRecorder?>(initialState: nil)
+    let input = OSAllocatedUnfairLock<AVAudioRecorder?>(uncheckedState: nil)
     let center = NotificationCenter.default
     let token = center.addObserver(forName: .init("VoiceInputWritten"), object: nil, queue: nil) {
       event in
       let recorder = event.object as? AVAudioRecorder
-      input.withLock { $0 = recorder }
+      input.withLockUnchecked { $0 = recorder }
     }
     defer { center.removeObserver(token) }
 
     func start() async throws -> AVAudioRecorder {
       try await session.startAudioRecording(context: context(), args: .init())
-      return input.withLock { $0! }
+      return input.withLockUnchecked { $0! }
     }
     func stop() async throws -> RecordingOutput {
       try await session.stopAudioRecording(context: context(), args: .init())
     }
     let first = try await start()
     checks.that(first.limit == 600 && sessions.holderCount == 1, "missing recorder limit or hold")
-    let callback = first.delegate
     first.stop()
-    callback?.audioRecorderDidFinishRecording?(first, successfully: true)
+    first.delegate?.audioRecorderDidFinishRecording?(first, successfully: true)
     checks.that(
-      await audio.didRelease() && sessions.holderCount == 0,
+      await signaled(audio.released) && sessions.holderCount == 0,
       "a finished recording held audio until Stop")
     do {
       _ = try await start()
@@ -77,21 +97,39 @@ struct Probe {
       checks.that(false, "Stop returned the capped take twice")
     } catch ModuleCallError.custom(code: "NotRecording", message: _) {}
 
-    let second = try await start()
-    callback?.audioRecorderDidFinishRecording?(first, successfully: false)
-    checks.that(sessions.holderCount == 1, "a late finish released another take")
-    if #available(iOS 27, *) {
-      center.post(
-        name: AVAudioSession.didBecomeInactiveNotification, object: AVAudioSession.sharedInstance())
-    } else {
-      center.post(
-        name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
-        userInfo: [
-          AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue
-        ])
+    // Stop detaches the old take before closing its recorder. Start another
+    // during that interval and join Stop before checking the remaining hold.
+    let old = try await start()
+    let closing = DispatchSemaphore(value: 0)
+    let resume = DispatchSemaphore(value: 0)
+    old.beforeStop = {
+      closing.signal()
+      precondition(resume.wait(timeout: .now() + 15) == .success, "Start blocked behind Stop")
     }
+    let pending = Task { try await session.stopAudioRecording(context: context(), args: .init()) }
+    checks.that(await signaled(closing), "Stop did not reach the recorder")
+    let second = try await start()
+    resume.signal()
+    _ = try await pending.value
+    checks.that(sessions.holderCount == 1, "a late close released another take")
+
+    func postInterruption(began: Bool) {
+      let system = AVAudioSession.sharedInstance()
+      if #available(iOS 27, *) {
+        let cause = AVAudioSession.DeactivationContext(source: began ? .system : .app)
+        center.post(
+          name: AVAudioSession.didBecomeInactiveNotification, object: system,
+          userInfo: [AVAudioSession.deactivationContextKey: cause])
+      } else {
+        let type: AVAudioSession.InterruptionType = began ? .began : .ended
+        center.post(
+          name: AVAudioSession.interruptionNotification, object: system,
+          userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+      }
+    }
+    postInterruption(began: true)
     checks.that(
-      await audio.didRelease() && sessions.holderCount == 0,
+      await signaled(audio.released) && sessions.holderCount == 0,
       "an interruption left the microphone held")
     let partial = try await stop()
     checks.that(
@@ -99,8 +137,11 @@ struct Probe {
       "an interruption lost the partial take")
 
     let failed = try await start()
+    // The first terminal event wins. An ignored notification must leave
+    // the encoder free to report failure, even if close runs later.
+    postInterruption(began: false)
     failed.delegate?.audioRecorderEncodeErrorDidOccur?(failed, error: nil)
-    checks.that(await audio.didRelease(), "an encoder failure left the microphone held")
+    checks.that(await signaled(audio.released), "an encoder failure left the microphone held")
     do {
       _ = try await stop()
       checks.that(false, "a failed encoder returned a clip")

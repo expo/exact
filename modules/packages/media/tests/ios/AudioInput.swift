@@ -5,6 +5,7 @@ import AVFoundation
 final class AVAudioRecorder: AVFoundation.AVAudioRecorder, @unchecked Sendable {
   private var file: AVAudioFile?
   private(set) var limit: TimeInterval = 0
+  var beforeStop: (@Sendable () -> Void)?
 
   override init(url: URL, settings: [String: Any]) throws {
     try super.init(url: url, settings: settings)
@@ -27,6 +28,7 @@ final class AVAudioRecorder: AVFoundation.AVAudioRecorder, @unchecked Sendable {
   }
 
   override func stop() {
+    beforeStop?()
     file = nil
   }
 }

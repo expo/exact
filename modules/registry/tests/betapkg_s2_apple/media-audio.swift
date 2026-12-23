@@ -153,11 +153,9 @@ struct Probe {
         context: context(), args: ExactMedia_StartAudioRecordingArgs())
     } catch { afterDestroy = error }
     checks.that(
-      (afterDestroy as? ModuleCallError).map {
-        if case .custom(let code, _) = $0 { return code == "SESSION_DESTROYED" }
-        return false
-      } ?? false,
-      "a destroyed session started a recording")
+      afterDestroy as? ModuleCallError
+        == .custom(code: "SESSION_DESTROYED", message: "@exact/media session is destroyed"),
+      "a start after teardown did not report SESSION_DESTROYED")
 
     // A `destroy()` while activation is held open ends the start before the recorder exists
     // (a spawned process has no microphone grant, so a recorder would refuse to start) and

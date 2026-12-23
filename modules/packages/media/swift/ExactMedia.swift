@@ -38,8 +38,8 @@ public struct ExactMediaSystemAudioSession: ExactMediaAudioSessionActivation {
   }
 }
 
-/// The recording sessions holding an audio session, so destroying an idle session or stopping
-/// one recording never deactivates another session's recording. Activation and its rollback
+/// The recording attempts holding an audio session, so closing one recording never
+/// deactivates another, even in the same session. Activation and its rollback
 /// run inside the same lock as the holder-count transition, so a release that empties the set
 /// cannot deactivate after a later acquire has activated: activation always follows the count.
 public final class ExactMediaAudioSessions: Sendable {
@@ -55,7 +55,7 @@ public final class ExactMediaAudioSessions: Sendable {
     self.activation = activation
   }
 
-  /// How many sessions hold the audio session.
+  /// How many recording attempts hold the audio session.
   public var holderCount: Int { holders.withLock { $0.count } }
 
   func acquire(holder: ObjectIdentifier) throws {
@@ -193,14 +193,22 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
       var starting: Take?
       var recording: Take?
     #endif
+
+    func ensureAlive() throws {
+      if destroyed {
+        throw ModuleCallError.custom(
+          code: "SESSION_DESTROYED",
+          message: "@exact/media session is destroyed"
+        )
+      }
+    }
   }
 
   private let lock: OSAllocatedUnfairLock<State>
   private let tempDirectory: URL
   let audioSessions: ExactMediaAudioSessions
 
-  /// A session counted among `audioSessions`' holders: the process's platform audio session
-  /// unless a test gives it an isolated coordinator.
+  /// Recordings share the process's audio session unless given an isolated coordinator.
   public init(
     audioSessions: ExactMediaAudioSessions = .process,
     tempDirectory: URL = FileManager.default.temporaryDirectory
@@ -218,18 +226,18 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
     context _: CallContext,
     args: ExactMedia_StartAudioRecordingArgs
   ) async throws {
-    try ensureAlive()
     try args.validate()
     #if os(tvOS)
+      try lock.withLock { try $0.ensureAlive() }
       throw ModuleCallError.declaredRefusal(
         reason: "No local camera or microphone capture on tvOS."
       )
     #elseif canImport(AVFoundation)
-      try Task.checkCancellation()
       let fileUrl = tempDirectory.appendingPathComponent("exact-media-\(UUID().uuidString).m4a")
       let take = Take(audioSessions, file: fileUrl)
       try lock.withLock { st in
-        guard !st.destroyed else { throw CancellationError() }
+        try st.ensureAlive()
+        try Task.checkCancellation()
         guard st.starting == nil && st.recording == nil else {
           throw ModuleCallError.custom(
             code: "AlreadyRecording",
@@ -243,12 +251,7 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
         try audioSessions.acquire(holder: ObjectIdentifier(take))
         // Stop and teardown can both overtake activation.
         try lock.withLock { st in
-          guard !st.destroyed else {
-            throw ModuleCallError.custom(
-              code: "SESSION_DESTROYED",
-              message: "@exact/media session is destroyed"
-            )
-          }
+          try st.ensureAlive()
           guard st.starting === take else {
             throw ModuleCallError.custom(
               code: "Cancelled",
@@ -270,6 +273,7 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
         throw error
       }
     #else
+      try lock.withLock { try $0.ensureAlive() }
       throw ModuleCallError.declaredRefusal(
         reason: "AVFoundation is unavailable on this platform"
       )
@@ -280,7 +284,7 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
     context _: CallContext,
     args: ExactMedia_StopAudioRecordingArgs
   ) async throws -> RecordingOutput {
-    try ensureAlive()
+    try lock.withLock { try $0.ensureAlive() }
     try args.validate()
     #if canImport(AVFoundation) && !os(tvOS)
       let recording = try lock.withLock { st -> Take in
@@ -430,13 +434,4 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
     #endif
   }
 
-  private func ensureAlive() throws {
-    let destroyed = lock.withLock { $0.destroyed }
-    if destroyed {
-      throw ModuleCallError.custom(
-        code: "SESSION_DESTROYED",
-        message: "@exact/media session is destroyed"
-      )
-    }
-  }
 }
