@@ -1382,7 +1382,7 @@ class ExactCanvasView(
         releaseVelocityTracker()
     }
 
-    internal fun hitTest(xDp: Float, yDp: Float): CanvasHitResult =
+    internal fun hitTest(xDp: Float, yDp: Float, editorId: Int = 0): CanvasHitResult =
         hitTestScene(
             scene,
             renderRootOverride,
@@ -1391,6 +1391,7 @@ class ExactCanvasView(
             yDp,
             nativeViewsEnabled,
             gestures.hiddenReorderRowId,
+            editorId,
         )
 
     fun enableImmediateLiveAnnouncements() = ax.enableImmediateLiveAnnouncements()
