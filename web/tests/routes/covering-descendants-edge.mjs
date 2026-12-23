@@ -189,8 +189,8 @@ export function coveringDescendantEdgeTests({
     await fixtureReady(page, pane + ' click', `${node(pane + '-hits')}.textContent==='${hits}'`);
   }
 
-  // The pane becomes inert with the same style, is released, then becomes inert
-  // again with a new style. Each turn writes `inert` before the split commits.
+  // The pane's authored `inert` turns on with the same style, turns off, then
+  // turns on again with a new style.
   async function checkResized(page, label) {
     const strip = node('strip');
     const state = () => page.evaluate(`(() => {
