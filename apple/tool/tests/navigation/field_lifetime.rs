@@ -1145,15 +1145,21 @@ pub(super) fn field_answer_identity(device: &mut Simulator) -> Result<()> {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    let name = "phase-keyboard-chat";
-    let source = source_with(
-        include_str!("keyboard_chat.contract"),
-        name,
-        "",
-        false,
-        false,
-    );
-    keyboard_fit(device, &field_product(name, &source, false)?, true)
+    // The window sizes the first page. The second one owns its viewport.
+    for (name, contract) in [
+        (
+            "phase-keyboard-chat",
+            include_str!("keyboard_chat.contract"),
+        ),
+        (
+            "phase-keyboard-routed",
+            include_str!("keyboard_routed.contract"),
+        ),
+    ] {
+        let product = field_product(name, &fixture(name, contract), false)?;
+        keyboard_fit(device, &product, true)?;
+    }
+    Ok(())
 }
 
 #[test]
