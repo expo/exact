@@ -538,6 +538,25 @@ impl Routes {
         })
     }
 
+    /// Keep the HTTP status when resolving a declared redirect for a document load.
+    pub fn web_request(&self, raw: &str) -> Result<(String, Option<u16>), loc::Refusal> {
+        let (target, status) = self.rewrite_redirect(raw)?;
+        self.with_declared(None, true, |(r, p, q, t, rd, _)| {
+            let url = exact_location::web_entry_query(&target, |name| q.contains(&name))?;
+            let canonical = loc::canonical_resolved(r, p, q, t, rd, true, Some(&url))?;
+            Ok((canonical, status))
+        })
+    }
+
+    fn rewrite_redirect(&self, raw: &str) -> Result<(String, Option<u16>), loc::Refusal> {
+        self.with_redirects(|rules| {
+            loc::RedirectTable::rewrite(rules, raw, |name| {
+                let i = self.table.index_named(name).ok_or_else(loc::undeclared)?;
+                Ok(self.table.routes[i].pattern.as_str())
+            })
+        })
+    }
+
     fn fast_chain<'a>(&self, raw: &'a str) -> Option<(Cow<'a, str>, [usize; 16], usize)> {
         if raw.contains("_context") || raw.contains("_outlet.") {
             return None;
@@ -556,14 +575,7 @@ impl Routes {
             Some(idx) => (Cow::Borrowed(raw), idx),
             None if no_rd => return None,
             None => {
-                let (out, _) = self
-                    .with_redirects(|rules| {
-                        loc::RedirectTable::rewrite(rules, raw, |name| {
-                            let i = self.table.index_named(name).ok_or_else(loc::undeclared)?;
-                            Ok(self.table.routes[i].pattern.as_str())
-                        })
-                    })
-                    .ok()?;
+                let (out, _) = self.rewrite_redirect(raw).ok()?;
                 let idx = match_url(&out)?;
                 (Cow::Owned(out), idx)
             }

@@ -1,87 +1,407 @@
-//! One anonymous request route rendered through CoreEngine (LLP 1153.004).
-use crate::{census::Census, output, plan::Plan, projection, snapshot};
-use exact_core_engine::Capability;
-use exact_engine_api::{Reply, Work};
+//! Anonymous request documents through CoreEngine (LLP 1153.004).
+//! Prepare once alongside the static publication. A `None` answer leaves the
+//! request with the static host, including guards that need browser state.
+use crate::{census::Census, output, plan::Plan, projection, route_documents, snapshot};
+use exact_core_engine::{style_snapshot::RequestPlan, Capability, CoreEngine};
+use exact_core_route::{RouteTables, Routes};
+use exact_diag::Diagnostic;
+use exact_engine_api::{Calls, Engine, Reply, Verdict, Work};
+use exact_plan::{EventKind, RenderPolicy, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Read};
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Answer {
-    /// Send 302 with this destination in `Location`. The guard ran before any fetch.
-    Redirect(String),
-    /// A settled document, or an empty 404 without an authored `notfound` view.
-    Document { status: u16, html: String },
+#[path = "request_fetch.rs"]
+mod transport;
+use transport::Budget;
+pub use transport::{Get, Limits, Upstream};
+
+#[derive(Debug)]
+pub struct Answer {
+    pub status: u16,
+    pub location: Option<String>,
+    pub html: String,
+    /// For server diagnostics only. Never include this in the response body.
+    pub refusal: Option<String>,
 }
 
-/// Compile the app and render one request. For a server, use [`render_compiled`].
-pub fn render(
-    app: &Path,
-    url: &str,
-    limit: usize,
-    fetch: impl FnMut(&Work<Capability>) -> Reply,
-) -> Result<Answer, String> {
-    let (plan, map) =
-        contract::compile_path_mapped(&app.join("app.contract")).map_err(|e| e.to_string())?;
-    render_compiled(&plan, &map, app, url, limit, fetch)
-}
+impl Answer {
+    pub fn headers(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("Cache-Control", "no-store"),
+            ("Content-Type", "text/html; charset=utf-8"),
+        ]
+        .into_iter()
+        .chain(self.location.as_deref().map(|url| ("Location", url)))
+    }
 
-/// Render an item path and query in a fresh engine using the plan and source
-/// map from one call to [`contract::compile_path_mapped`]. The route allows
-/// two distinct GETs. The caller may set a smaller `limit`.
-pub fn render_compiled(
-    plan: &exact_plan::Plan,
-    map: &contract::SourceMap,
-    app: &Path,
-    url: &str,
-    limit: usize,
-    mut fetch: impl FnMut(&Work<Capability>) -> Reply,
-) -> Result<Answer, String> {
-    // An authored notfound route admits the unmatched URL for projection.
-    let canonical = match exact_core_route::web_entry_url(plan, url) {
-        Ok(canonical) => canonical,
-        Err(e) if e.reason == exact_location::Reason::UnknownRoute => {
-            return Ok(Answer::Document {
-                status: 404,
-                html: String::new(),
-            })
+    fn document(status: u16, html: String) -> Self {
+        Self {
+            status,
+            html,
+            location: None,
+            refusal: None,
         }
-        Err(e) => return Err(e.to_string()),
-    };
-    let (mut engine, destination) = snapshot::open_engine(plan, &canonical)?;
-    if destination != canonical {
-        return Ok(Answer::Redirect(destination));
     }
-    snapshot::settle_gets(&mut engine, limit.min(2), |work| Ok(fetch(work)))?;
-    let settled = engine.style_snapshot()?;
-    let source = Plan::new(settled.plan());
-    let (documents, _, _) = crate::routes::documents(&source, false).map_err(|d| d.message)?;
-    // Starting a browser session here would discard the answers and fetch them again.
+
+    fn redirect(status: u16, url: String) -> Self {
+        Self {
+            location: Some(url),
+            ..Self::document(status, String::new())
+        }
+    }
+
+    fn error(status: u16, why: impl Into<String>) -> Self {
+        Self {
+            refusal: Some(why.into()),
+            ..Self::document(status, String::new())
+        }
+    }
+
+    fn refused(why: impl Into<String>) -> Self {
+        Self::error(500, why)
+    }
+}
+
+/// The release plan and document inputs. No request borrows the compiler or app directory.
+pub struct Server {
+    request: Option<RequestPlan>,
+    routes: Arc<RouteTables>,
+    policies: BTreeMap<usize, Policy>,
+    documents: Vec<(String, String)>,
+    missing: String,
+    title: String,
+    lang: String,
+    scheme: &'static str,
+    fonts: String,
+    app_head: String,
+    viewport: String,
+    options: crate::routes::codec::Options,
+    asset_urls: Arc<BTreeMap<String, String>>,
+    asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
+    mode_css: BTreeMap<(String, usize), String>,
+    pointer: crate::viewport_pointer::Sheet,
+    paired: bool,
+    ink_order: &'static str,
+}
+
+/// Compile, admit and project the ordinary release once. Serve its files alongside this renderer.
+pub fn prepare(app: &Path) -> Result<Server, Vec<Diagnostic>> {
+    let build = crate::Build {
+        app: app.into(),
+        out: Default::default(),
+        development: false,
+        fragment: None,
+    };
     let mut census = Census::default();
-    census.native = true;
-    let page = projection::project_plan(
-        source,
-        &settled,
-        map,
-        app,
-        &documents,
-        &mut census,
-        (false, false),
-    )
-    .map_err(|d| d.message)?;
-    if let Some(d) = census.refusals.values().next() {
-        return Err(d.message.clone());
+    census.prepare_requests = true;
+    let prepared = crate::prepare_recorded(&build, &mut census)?;
+    Ok(*prepared.server.expect("request preparation selected"))
+}
+
+/// Compile for a single request. A long-lived host should use [`prepare`] and [`render_compiled`].
+pub fn render<R: Read>(
+    app: &Path,
+    url: &str,
+    limits: Limits,
+    fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
+) -> Result<Option<Answer>, Vec<Diagnostic>> {
+    Ok(render_compiled(&prepare(app)?, url, limits, fetch))
+}
+
+/// Render one origin-relative path and query. The host supplies a single-hop
+/// transport that observes the given deadline through the last body read.
+pub fn render_compiled<R: Read>(
+    server: &Server,
+    url: &str,
+    limits: Limits,
+    fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
+) -> Option<Answer> {
+    server.respond(url, limits, fetch, Instant::now)
+}
+
+impl Server {
+    pub(crate) fn from_publication(
+        plan: &Plan,
+        census: &Census,
+        shared: &route_documents::Shared,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<Self, Box<Diagnostic>> {
+        let routing = plan.shared_routing();
+        let routes = routing
+            .routes
+            .map_err(projection::unsupported)?
+            .ok_or_else(|| projection::unsupported("Declare a router for request rendering"))?;
+        let missing = if plan.routes.iter().any(|r| r.notfound) {
+            files
+                .get("404.html")
+                .map(|bytes| String::from_utf8(bytes.clone()))
+                .transpose()
+                .map_err(|e| projection::unsupported(e.to_string()))?
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mut policies = BTreeMap::new();
+        for (sample, _) in shared.routes {
+            if let Some(i) = plan.route_pattern(sample) {
+                if plan.routes[i].render == RenderPolicy::Request {
+                    policies.insert(i, policy(plan, &routes, i, sample));
+                }
+            }
+        }
+        let request = policies
+            .values()
+            .any(|p| matches!(p, Policy::Render(_)))
+            .then(|| RequestPlan::new(routing.index, snapshot::host().column))
+            .transpose()
+            .map_err(projection::unsupported)?;
+        Ok(Self {
+            request,
+            policies,
+            routes,
+            documents: shared.routes.to_vec(),
+            missing,
+            title: shared.title.into(),
+            lang: shared.lang.into(),
+            scheme: census.edit_scheme,
+            fonts: shared.fonts.into(),
+            app_head: shared.app_head.into(),
+            viewport: shared.viewport_meta.clone()?,
+            options: plan.facts.route_options.clone(),
+            asset_urls: plan.facts.asset_urls.clone(),
+            asset_dims: plan.facts.asset_dims.clone(),
+            mode_css: shared.control_mode_css.clone(),
+            pointer: census.pointer.clone(),
+            paired: shared.control_paired_paint,
+            ink_order: census.ink_order,
+        })
     }
-    let status = if settled.route_matches(&canonical) {
-        page.head.status.unwrap_or(200)
-    } else {
-        404
+
+    fn respond<R: Read>(
+        &self,
+        url: &str,
+        limits: Limits,
+        fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
+        now: impl Fn() -> Instant + Sync,
+    ) -> Option<Answer> {
+        let mut budget = Budget::new(limits, &now);
+        let routes = Routes::sharing(self.routes.clone());
+        let missing = || Answer::document(404, self.missing.clone());
+        if url.contains('#') || url.bytes().any(|b| b.is_ascii_control()) {
+            return Some(Answer::error(400, "Supply the encoded path and query"));
+        }
+        let (canonical, redirect) = match routes.web_request(url) {
+            Ok(pair) => pair,
+            Err(e) if e.reason == exact_location::Reason::UnknownRoute => return Some(missing()),
+            Err(e) => return Some(Answer::error(400, e.to_string())),
+        };
+        if let Some(status) = redirect {
+            return Some(Answer::redirect(status, canonical));
+        }
+        let Some(route) = routes.table.matches_pattern_index(&canonical) else {
+            return Some(missing());
+        };
+        let inputs = match self.policies.get(&route)? {
+            Policy::Shell => return None,
+            Policy::Refuse(why) => return Some(Answer::refused(why)),
+            Policy::Render(inputs) => inputs,
+        };
+        let result = (|| {
+            budget.check()?;
+            let request = self.request.as_ref().expect("admitted request route");
+            let mut engine = request.engine(snapshot::host()).map_err(Answer::refused)?;
+            engine
+                .open(&canonical)
+                .map_err(|e| Answer::refused(e.to_string()))?;
+            settle(&mut engine, &canonical, inputs, &mut budget, &fetch)?;
+            let settled = request
+                .project(&engine)
+                .map_err(Answer::refused)?
+                .ok_or_else(|| Answer::error(502, "The view did not handle a failed resource"))?;
+            self.document(&settled)
+        })();
+        let answer = match budget.check().and(result) {
+            Ok(document) => document,
+            Err(response) => response,
+        };
+        Some(answer)
+    }
+
+    fn document(&self, settled: &exact_core_engine::DevStyleSnapshot) -> Result<Answer, Answer> {
+        let mut source = Plan::new(settled.plan());
+        source.facts.asset_dims = self.asset_dims.clone();
+        source.facts.asset_urls = self.asset_urls.clone();
+        source.facts.route_options = self.options.clone();
+        let mut census = Census::default();
+        census.native = true;
+        census.edit_scheme = self.scheme;
+        census.mode_css.clone_from(&self.mode_css);
+        census.pointer.clone_from(&self.pointer);
+        let mut page = projection::project_plan(
+            Plan::for_projection(&source, settled.plan()),
+            settled,
+            None,
+            &self.documents,
+            &mut census,
+            (false, false),
+        )
+        .map_err(|d| Answer::refused(d.message))?;
+        if let Some(d) = census.refusals.values().next() {
+            return Err(Answer::refused(&d.message));
+        }
+        if page.has_inline_script
+            || !page.activation.is_empty()
+            || !page.request_head.html.is_empty()
+        {
+            return Err(Answer::refused(
+                "Serve the published shell for a page that needs activation",
+            ));
+        }
+        page.app_head.clone_from(&self.app_head);
+        if crate::grouped::selected(&source) {
+            page.grouped_style = crate::grouped::document_sheet(&source, settled, false);
+        }
+        let insets = projection::styles::reads_local_inset(&self.pointer.css);
+        let sheets = route_documents::sheets(
+            &source,
+            &mut census,
+            &page,
+            &self.fonts,
+            insets,
+            self.paired,
+            None,
+        );
+        let html = output::open_document(
+            &self.title,
+            &self.lang,
+            &page,
+            (self.ink_order, &sheets.root_css, self.pointer.sheets().1),
+            &self.viewport,
+            false,
+        );
+        Ok(Answer::document(
+            page.head.status.unwrap_or(200),
+            html + output::DOCUMENT_END,
+        ))
+    }
+}
+
+fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) -> bool {
+    let name = plan.str(resource.source);
+    crate::resource::sources::platform(plan, resource)
+        || name == "exactAccount"
+        || plan.fetch_named(name).is_none()
+}
+
+enum Policy {
+    Shell,
+    Refuse(String),
+    Render(BTreeSet<String>),
+}
+
+// Resolve the guard's dependencies and the route-name branches once, at publication.
+// The request engine alone decides the guard and data-dependent branches.
+fn policy(plan: &Plan, routes: &RouteTables, route: usize, sample: &str) -> Policy {
+    let mut inputs = BTreeSet::new();
+    let mut visit = Some(route);
+    while let Some(i) = visit {
+        for guard in plan.route_guards.iter().filter(|g| g.route.0 as usize == i) {
+            if crate::web_persist::has_persisted_slots(plan) {
+                return Policy::Shell;
+            }
+            for id in plan.route_guard_resource_ids(guard) {
+                let resource = &plan.resources[id as usize];
+                if browser_source(plan, resource) {
+                    return Policy::Shell;
+                }
+                inputs.insert(plan.str(resource.name).to_owned());
+            }
+        }
+        visit = routes.table.routes[i].parent;
+    }
+    for resource in &plan.resources {
+        if browser_source(plan, resource) {
+            return Policy::Refuse(format!(
+                "Serve the published shell for {}()",
+                plan.str(resource.source)
+            ));
+        }
+    }
+    if crate::admission::auth::declared(plan)
+        || !plan.timers.is_empty()
+        || crate::web_persist::has_persisted_slots(plan)
+    {
+        return Policy::Refuse("Serve the published shell for client state or timers".into());
+    }
+    let runner = match plan.boot(sample) {
+        Ok(runner) => runner,
+        Err(d) => return Policy::Refuse(d.message),
     };
-    let title = map.admitted_manifest().map_or("", |(m, _)| m.name.as_str());
-    let css = census.layout_defaults.css();
-    let html = output::open_document(title, "en", &page, ("", &css, ""), "", false);
-    Ok(Answer::Document {
-        status,
-        html: html + output::DOCUMENT_END,
-    })
+    let mut selected = plan.selection();
+    selected.facts.route_arms = Some(crate::regions::selection(plan, &runner));
+    if plan.nodes.iter().any(|node| {
+        plan.events(&node).any(|event| event != EventKind::Navigate)
+            && crate::regions::included(&selected, node.parent, node.arm)
+    }) {
+        return Policy::Refuse("Serve the published shell for a page with event handlers".into());
+    }
+    Policy::Render(inputs)
+}
+
+type Request = Work<Capability>;
+
+fn settle<R: Read>(
+    engine: &mut CoreEngine,
+    canonical: &str,
+    inputs: &BTreeSet<String>,
+    budget: &mut Budget<'_>,
+    fetch: &(impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync),
+) -> Result<(), Answer> {
+    let mut deferred = Vec::new();
+    loop {
+        let destination = engine.url();
+        if destination != canonical {
+            return Err(Answer::redirect(302, destination));
+        }
+        if !engine.take_calls().is_empty() {
+            return Err(Answer::refused("Serve the published shell for app calls"));
+        }
+        let mut work = engine.take_work();
+        work.append(&mut deferred);
+        if engine.slot_by_name("@route_hold") == Some(&Value::Bool(true)) {
+            (work, deferred) = work
+                .into_iter()
+                .partition(|w| inputs.contains(w.target.as_str()));
+            if work.is_empty() {
+                return Err(Answer::refused("The route guard has no remaining input"));
+            }
+        }
+        if work.is_empty() {
+            return Ok(());
+        }
+        let replies = budget.wave(engine.plan(), &work, fetch)?;
+        for (request, reply) in work.iter().zip(replies) {
+            deliver(engine, request, reply)?;
+            let destination = engine.url();
+            if destination != canonical {
+                return Err(Answer::redirect(302, destination));
+            }
+        }
+    }
+}
+
+fn deliver(engine: &mut CoreEngine, request: &Request, reply: Reply) -> Result<(), Answer> {
+    let verdict = engine.deliver(&request.capability, reply);
+    if verdict != Verdict::Accepted {
+        return Err(Answer::refused(format!(
+            "Reply to {} refused. {verdict:?}",
+            request.target
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

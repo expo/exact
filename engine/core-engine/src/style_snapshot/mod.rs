@@ -159,6 +159,7 @@ pub(super) struct EvalState {
     pub(super) pending_resources: Vec<bool>,
     pub(super) current_resources: Vec<bool>,
     pub(super) failed_resources: Vec<Option<String>>,
+    unhandled: Option<RefCell<BTreeSet<usize>>>,
     pub(super) pending_mutations: Vec<bool>,
     pub(super) mutation_failures: Vec<Value>,
     pub(super) routes: Option<Rc<Routes>>,
@@ -180,6 +181,7 @@ impl EvalState {
             current_resources: vec![false; n],
             tail: HashMap::new(),
             failed_resources: vec![None; n],
+            unhandled: None,
             pending_mutations: vec![false; plan.mutations.len()],
             mutation_failures: vec![Value::NONE; plan.mutations.len()],
             routes,
@@ -419,6 +421,11 @@ impl Scope for DevScope<'_> {
             reads.push((part.opcode(), u64::from(index)));
         }
         let i = index as usize;
+        if matches!(part, ResourcePart::Failed) {
+            if let Some(unhandled) = &self.state.unhandled {
+                unhandled.borrow_mut().remove(&i);
+            }
+        }
         let flag = |v: &[bool]| Ok(Value::Bool(v.get(i).copied().unwrap_or(false)));
         match part {
             ResourcePart::Value => Ok(self.state.resource(i).cloned().unwrap_or(Value::Unit)),
@@ -441,6 +448,9 @@ impl Scope for DevScope<'_> {
     }
 
     fn resource_failure(&mut self, index: usize, _pc: usize) -> Result<Value, Trap> {
+        if let Some(unhandled) = &self.state.unhandled {
+            unhandled.borrow_mut().remove(&index);
+        }
         Ok(
             match self
                 .state
@@ -1054,13 +1064,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
-    /// Build a runner-free [`DevStyleSnapshot`] synced to this engine's committed state.
-    pub fn style_snapshot(&self) -> Result<DevStyleSnapshot, String> {
+    fn project_session(
+        &self,
+        index: Rc<PlanIndex>,
+        request: bool,
+    ) -> Result<DevStyleSnapshot, String> {
         let session = self
             .session
             .as_ref()
             .ok_or("open a URL before reading development facts")?;
-        let authored_arc = Arc::clone(&self.plan);
+        let authored_arc = Arc::clone(&index.plan);
         let authored: &Plan = &authored_arc;
 
         let routes = authored
@@ -1068,7 +1081,6 @@ where
             .is_some()
             .then(|| Routes::for_window(authored, self.window.rooted).map(Rc::new))
             .transpose()?;
-        let index = Rc::new(PlanIndex::new(Arc::clone(&authored_arc)));
         let mut eval = EvalState::new(&index, routes, session.now());
         for (i, slot) in eval.slots.iter_mut().enumerate() {
             *slot = session.slot(SlotsId(i as u32)).cloned().unwrap_or_default();
@@ -1102,7 +1114,20 @@ where
         // inside mounted regions/component uses evaluate against real values.
         eval.init_slots(|_, s| s.owner.is_some());
 
-        let mut snap = build_snapshot(
+        if request {
+            if eval.pending_resources.contains(&true) || eval.pending_mutations.contains(&true) {
+                return Err("The request still has pending work".into());
+            }
+            // Only reads made by the selected view handle an upstream failure.
+            let failures = eval
+                .failed_resources
+                .iter()
+                .enumerate()
+                .filter_map(|(i, reason)| reason.as_ref().map(|_| i))
+                .collect();
+            eval.unhandled = Some(RefCell::new(failures));
+        }
+        build_snapshot(
             authored_arc,
             &index,
             eval,
@@ -1112,7 +1137,15 @@ where
                 .style_column
                 .map_or(0., exact_core_plan::vocab::safe_area_padding),
             false,
-        )?;
+        )
+    }
+
+    /// Build a runner-free [`DevStyleSnapshot`] synced to this engine's committed state.
+    pub fn style_snapshot(&self) -> Result<DevStyleSnapshot, String> {
+        let index = Rc::new(PlanIndex::new(Arc::clone(&self.plan)));
+        let mut snap = self.project_session(index, false)?;
+        let session = self.session.as_ref().unwrap();
+
         let view_count = snap.sites.len();
 
         let empty_keys: Rc<[String]> = Rc::from([]);
@@ -1238,6 +1271,62 @@ where
         }
         snap.mapping = NodeMapping::Mapped(core_to_kernel, kernel_to_core);
         Ok(snap)
+    }
+}
+
+/// A request needs the root graph for settlement and the authored view for HTML.
+/// Keeping the view off the session avoids mounting and laying out a native scene.
+pub struct RequestPlan {
+    graph: Admitted<true, { u32::MAX }>,
+    view: Arc<IndexTables>,
+}
+
+impl RequestPlan {
+    pub fn new(
+        view: Arc<IndexTables>,
+        column: exact_core_plan::StyleColumn,
+    ) -> Result<Self, String> {
+        let mut graph = (*view.plan).clone();
+        graph.nodes = Default::default();
+        graph.bindings = Default::default();
+        graph.regions.clear();
+        graph.arms.clear();
+        graph.handlers.clear();
+        graph.looks.clear();
+        graph.views.clear();
+        graph.component_defs.clear();
+        graph.component_uses.clear();
+        graph.component_def_frames.clear();
+        graph.component_use_frames.clear();
+        graph.component_use_actions.clear();
+        graph.component_slots.clear();
+        let mut links = exact_core_link::development(&graph, column, false);
+        routing::link::<true>(&mut links);
+        Ok(Self {
+            graph: Admitted::document_graph(graph, links)?,
+            view,
+        })
+    }
+
+    pub fn engine(&self, host: HostInputs) -> Result<CoreEngine, String> {
+        CoreEngine::with_admission(|| Ok(self.graph.clone()), 1, host)
+    }
+
+    /// An unhandled upstream failure yields no document.
+    pub fn project(&self, engine: &CoreEngine) -> Result<Option<DevStyleSnapshot>, String> {
+        if !std::ptr::eq(self.graph.plan(), engine.plan()) {
+            return Err("Project the engine opened for this request plan".into());
+        }
+        let index = Rc::new(PlanIndex::sharing(self.view.clone()));
+        let snapshot = engine.project_session(index, true)?;
+        let handled = snapshot
+            .eval
+            .unhandled
+            .as_ref()
+            .unwrap()
+            .borrow()
+            .is_empty();
+        Ok(handled.then_some(snapshot))
     }
 }
 

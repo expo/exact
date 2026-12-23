@@ -1,5 +1,5 @@
 use super::*;
-use exact_engine_api::FailureKind;
+use std::{io::Cursor, sync::Mutex, time::Duration};
 
 const FIXTURE: &str = include_str!("../tests/route-requests/app.contract");
 const MANIFEST: &str = include_str!("../tests/route-requests/app.json");
@@ -19,34 +19,67 @@ fn edit(from: &str, to: &str) -> String {
     FIXTURE.replacen(from, to, 1)
 }
 
-fn ok(value: &str) -> Reply {
-    Reply::Response {
-        status: 200,
+const LIMITS: Limits = Limits {
+    requests: 2,
+    waves: 2,
+    reply_bytes: 4096,
+    total_bytes: 8192,
+    fetch_timeout: Duration::from_secs(10),
+    render_timeout: Duration::from_secs(30),
+};
+
+type Response = io::Result<Upstream<Cursor<Vec<u8>>>>;
+
+fn response(status: u16, body: &[u8]) -> Response {
+    Ok(Upstream {
+        status,
         headers: vec![],
-        body: format!(r#"{{"value":"{value}"}}"#).into_bytes(),
-    }
+        body: Cursor::new(body.to_vec()),
+    })
+}
+
+fn ok(value: &str) -> Response {
+    response(
+        200,
+        serde_json::json!({"value":value}).to_string().as_bytes(),
+    )
+}
+
+fn server(source: &str) -> Server {
+    let dir = app(source);
+    prepare(dir.path()).unwrap_or_else(|errors| panic!("{errors:?}"))
 }
 
 fn serve(
-    source: &str,
+    server: &Server,
     url: &str,
-    mut reply: impl FnMut(&str) -> Reply,
-) -> (Result<Answer, String>, Vec<String>) {
-    let dir = app(source);
-    let mut asked = Vec::new();
-    let answer = render(dir.path(), url, 2, |work| {
-        asked.push(format!("{} {}", work.method, work.url));
-        reply(&work.url)
-    });
+    limits: Limits,
+    reply: impl Fn(&str) -> Response + Sync,
+) -> (Answer, Vec<String>) {
+    let asked = Mutex::new(Vec::new());
+    let answer = render_compiled(server, url, limits, |get| {
+        asked.lock().unwrap().push(get.url.to_owned());
+        reply(get.url)
+    })
+    .expect("request dispatch");
+    let headers: BTreeMap<_, _> = answer.headers().collect();
+    assert_eq!(headers["Cache-Control"], "no-store");
+    assert_eq!(headers.get("Location").copied(), answer.location.as_deref());
+    let mut asked = asked.into_inner().unwrap();
+    asked.sort();
     (answer, asked)
 }
 
-fn answers(url: &str) -> Reply {
+fn answers(url: &str) -> Response {
     match url {
         ITEM => ok("first-answer"),
         EXTRA => ok("second-answer"),
         _ => panic!("unexpected request {url}"),
     }
+}
+
+fn never(get: Get<'_>) -> Response {
+    panic!("unexpected request {}", get.url)
 }
 
 // Only the fixture's plain text between body tags counts toward this comparison.
@@ -61,42 +94,31 @@ fn body_text(html: &str) -> String {
         .join(" ")
 }
 
-fn document(answer: Result<Answer, String>) -> (u16, String) {
-    match answer {
-        Ok(Answer::Document { status, html }) => {
-            assert!(
-                !html.contains("<script"),
-                "activation would repeat the GETs"
-            );
-            (status, body_text(&html))
-        }
-        other => panic!("{other:?}"),
-    }
+fn document(answer: Answer) -> (u16, String) {
+    assert!(answer.refusal.is_none(), "{answer:?}");
+    assert!(
+        !answer.html.contains("<script"),
+        "activation would repeat the GETs"
+    );
+    (answer.status, body_text(&answer.html))
 }
 
 #[test]
-fn request_route_settles_both_answers_into_visible_html() {
-    let (answer, asked) = serve(FIXTURE, DETAIL, answers);
-    let (status, text) = document(answer);
-    assert_eq!(status, 200);
-    assert_eq!(text, "7 first-answer second-answer List", "{text}");
-    assert_eq!(asked, [format!("GET {ITEM}"), format!("GET {EXTRA}")]);
-}
-
-#[test]
-fn compiled_route_reuses_its_sources_but_never_a_previous_answer() {
-    let dir = app(FIXTURE);
-    let path = dir.path().join("app.contract");
-    let (plan, map) = contract::compile_path_mapped(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
+fn compiled_route_reuses_the_publication_but_never_a_previous_answer() {
+    fn shareable<T: Send + Sync>() {}
+    shareable::<Server>();
+    let server = server(FIXTURE);
+    let limits = Limits { waves: 1, ..LIMITS };
     for value in ["initial", "updated"] {
-        let mut asked = Vec::new();
-        let answer = render_compiled(&plan, &map, dir.path(), DETAIL, 2, |work| {
-            asked.push(work.url.clone());
-            ok(value)
+        let (answer, asked) = serve(&server, DETAIL, limits, |url| match url {
+            ITEM => ok(value),
+            _ => answers(url),
         });
-        assert_eq!(document(answer).1, format!("7 {value} {value} List"));
-        assert_eq!(asked, [ITEM, EXTRA]);
+        assert_eq!(
+            document(answer),
+            (200, format!("7 {value} second-answer List"))
+        );
+        assert_eq!(asked, [EXTRA, ITEM]);
     }
 }
 
@@ -106,26 +128,52 @@ fn settlement_drains_work_released_by_the_first_reply() {
         "extra(id, query) when detail",
         "extra(id, query) when detail && first.value == \"first-answer\"",
     );
-    let (answer, asked) = serve(&source, DETAIL, answers);
-    assert_eq!(asked, [format!("GET {ITEM}"), format!("GET {EXTRA}")]);
+    let server = server(&source);
+    let (answer, asked) = serve(&server, DETAIL, LIMITS, answers);
     assert_eq!(document(answer).1, "7 first-answer second-answer List");
+    assert_eq!(asked, [EXTRA, ITEM]);
+    let (answer, asked) = serve(&server, DETAIL, Limits { waves: 1, ..LIMITS }, answers);
+    assert_eq!(asked, [ITEM]);
+    assert!(answer.refusal.unwrap().contains("wave"));
 }
 
 #[test]
 fn web_entry_filters_unrelated_parameters_and_refuses_duplicate_values() {
-    let (answer, asked) = serve(FIXTURE, "/items/%37?other=ignore&q=bl%75e", answers);
-    assert_eq!(asked, [format!("GET {ITEM}"), format!("GET {EXTRA}")]);
-    assert!(matches!(answer, Ok(Answer::Document { status: 200, .. })));
-    let (answer, asked) = serve(FIXTURE, "/items/7?q=blue&q=green", answers);
-    assert!(asked.is_empty());
-    assert!(answer.unwrap_err().contains("Duplicate"));
+    let server = server(FIXTURE);
+    let (answer, asked) = serve(&server, "/items/%37?other=ignore&q=bl%75e", LIMITS, answers);
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert_eq!(asked, [EXTRA, ITEM]);
+    for url in [
+        "/items/7?q=blue&q=green",
+        "/items/7?q=%zz",
+        "/items/%xx",
+        "/items/7\r\n",
+    ] {
+        assert_eq!(
+            render_compiled(&server, url, LIMITS, never).unwrap().status,
+            400,
+            "{url}"
+        );
+    }
+    assert!(render_compiled(&server, "/", LIMITS, never).is_none());
 }
 
 #[test]
-fn refused_delivery_stops_before_the_next_fetch() {
-    let (answer, asked) = serve(FIXTURE, DETAIL, |_| Reply::Called(Ok(vec![])));
-    assert!(answer.unwrap_err().contains("ReplyRefused"));
-    assert_eq!(asked, [format!("GET {ITEM}")]);
+fn refused_delivery_is_a_server_error() {
+    let server = server(FIXTURE);
+    let mut engine = server
+        .request
+        .as_ref()
+        .unwrap()
+        .engine(snapshot::host())
+        .unwrap();
+    assert!(engine.plan().nodes.is_empty() && engine.plan().regions.is_empty());
+    engine.open(DETAIL).unwrap();
+    let work = engine.take_work();
+    assert!(server.request.as_ref().unwrap().project(&engine).is_err());
+    let error = deliver(&mut engine, &work[0], Reply::Called(Ok(vec![]))).unwrap_err();
+    assert_eq!(error.status, 500);
+    assert!(error.refusal.unwrap().contains("ReplyRefused"));
 }
 
 #[test]
@@ -134,37 +182,23 @@ fn failed_answer_shows_its_fallback_beside_the_other_answer() {
         "text first.value testId=\"first\"",
         "text failed(first) ? \"Unavailable\" : first.value testId=\"first\"",
     );
-    let failures = [
-        Reply::Failed {
-            kind: FailureKind::Network,
-            message: "offline".into(),
-        },
-        Reply::Response {
-            status: 503,
-            headers: vec![],
-            body: vec![],
-        },
-    ];
-    for failure in failures {
-        let mut failure = Some(failure);
-        let (answer, asked) = serve(&source, DETAIL, |url| match url {
-            ITEM => failure.take().unwrap(),
+    let handled = server(&source);
+    let unhandled = server(FIXTURE);
+    for failure in [0, 503, 404, 200, 302] {
+        let fetch = |url: &str| match url {
+            ITEM if failure == 0 => Err(io::Error::other("offline")),
+            ITEM => response(failure, b"not JSON"),
             _ => answers(url),
-        });
-        let (status, text) = document(answer);
-        assert_eq!(asked, [format!("GET {ITEM}"), format!("GET {EXTRA}")]);
-        assert_eq!(status, 200);
-        assert_eq!(text, "7 Unavailable second-answer List", "{text}");
+        };
+        let (answer, asked) = serve(&handled, DETAIL, LIMITS, fetch);
+        assert_eq!(asked, [EXTRA, ITEM]);
+        assert_eq!(
+            document(answer),
+            (200, "7 Unavailable second-answer List".into())
+        );
+        let (answer, _) = serve(&unhandled, DETAIL, LIMITS, fetch);
+        assert_eq!(answer.status, 502, "{answer:?}");
     }
-    // The unmodified fixture cannot tell a failure from a pending answer.
-    let (answer, _) = serve(FIXTURE, DETAIL, |url| match url {
-        ITEM => Reply::Failed {
-            kind: FailureKind::Network,
-            message: "offline".into(),
-        },
-        _ => answers(url),
-    });
-    assert_eq!(document(answer).1, "7 second-answer List");
 }
 
 #[test]
@@ -173,38 +207,23 @@ fn authored_head_status_is_the_page_status() {
         "        if detail:\n",
         "        if detail:\n          head status=503\n",
     );
-    let (answer, _) = serve(&source, DETAIL, answers);
+    let (answer, _) = serve(&server(&source), DETAIL, LIMITS, answers);
     assert_eq!(document(answer).0, 503);
 }
 
 #[test]
-fn unknown_url_is_404_and_releases_no_request() {
-    let (answer, asked) = serve(FIXTURE, "/no/such/page", answers);
-    assert_eq!(
-        answer,
-        Ok(Answer::Document {
-            status: 404,
-            html: String::new()
-        })
-    );
-    assert!(asked.is_empty());
-    let source = edit(
-        "    protected \"/protected\" render=request\n",
-        "    protected \"/protected\" render=request\n  notfound render=build\n",
-    )
-    .replace(
-        "        else:\n          text privateAnswer.value",
-        "        else:\n          if route.name == \"notfound\":\n            text \"Missing\"\n          text privateAnswer.value",
-    );
-    let with_status = source.replace(
-        "text \"Missing\"",
-        "head status=503\n            text \"Missing\"",
-    );
-    for variant in [&with_status, &source] {
-        let (answer, asked) = serve(variant, "/no/such/page", answers);
-        assert!(asked.is_empty());
-        assert_eq!(document(answer), (404, "Missing".into()));
-    }
+fn a_miss_with_an_ungated_root_read_never_fetches() {
+    let source = edit("when false as shape", "as shape");
+    let url = "/no/such/page";
+    let missing = render_compiled(&server(&source), url, LIMITS, never).unwrap();
+    assert_eq!(missing.status, 404);
+    assert!(missing.html.is_empty());
+    let source = source.replace("type Reply", "  notfound render=build\n\ntype Reply")
+        .replace("          text privateAnswer.value", "          if route.name == \"notfound\":\n            head status=503\n            text \"Missing\"\n          text privateAnswer.value");
+    let (answer, asked) = serve(&server(&source), url, LIMITS, answers);
+    assert!(asked.is_empty(), "{asked:?}");
+    assert_eq!(answer.status, 404);
+    assert!(answer.html.contains(">Missing<"), "{answer:?}");
 }
 
 #[test]
@@ -217,33 +236,122 @@ fn guard_redirects_before_any_request() {
         "  state count = 0\n",
         "  state count = 0\n  state signedIn = false\n",
     );
-    let (answer, asked) = serve(&source, DETAIL, answers);
-    assert_eq!(answer, Ok(Answer::Redirect("/".into())));
+    let (answer, asked) = serve(&server(&source), DETAIL, LIMITS, answers);
+    assert_eq!(
+        (answer.status, answer.location.as_deref()),
+        (302, Some("/"))
+    );
     assert!(asked.is_empty());
 }
 
 #[test]
-fn seeded_work_past_the_route_limit_never_reaches_the_fetcher() {
-    let dir = app(FIXTURE);
-    let mut asked = 0;
-    let answer = render(dir.path(), DETAIL, 1, |work| {
-        asked += 1;
-        answers(&work.url)
-    });
-    assert!(answer.is_err(), "{answer:?}");
-    assert_eq!(asked, 1);
+fn static_redirects_and_client_routes_bypass_the_engine() {
+    let source = edit("type Reply", "  login \"/login\" render=client\n  redirect \"/old/:id\" -> detail status = 301\n  redirect \"/gone\" -> list status = 308\n\ntype Reply");
+    let server = server(&source);
+    for (url, status, target) in [("/old/7?q=blue", 301, DETAIL), ("/gone", 308, "/")] {
+        let (answer, asked) = serve(&server, url, LIMITS, answers);
+        assert!(asked.is_empty());
+        assert_eq!(
+            (answer.status, answer.location.as_deref()),
+            (status, Some(target))
+        );
+    }
+    assert!(render_compiled(&server, "/login", LIMITS, never).is_none());
+}
+
+fn guarded() -> String {
+    edit(
+        "    detail \"/items/:id\" render=request\n",
+        "    detail \"/items/:id\" render=request:\n      when session.value == \"open\" else redirect login\n",
+    )
+    .replace("type Reply", "  login \"/login\" ?next: string = \"\" render=client\n\ntype Reply")
+    .replace("  state count", "  resource session = secret() as shape Reply else empty()\n  state count")
 }
 
 #[test]
-fn seeded_third_get_stops_even_when_the_caller_allows_more() {
-    let dir = app(&edit("closed(id) when false", "closed(id) when detail"));
-    let mut asked = Vec::new();
-    let answer = render(dir.path(), DETAIL, 3, |work| {
-        asked.push(work.url.clone());
-        ok("answer")
-    });
-    assert_eq!(asked, [ITEM, EXTRA]);
-    assert!(answer.unwrap_err().contains("limit"));
+fn held_guard_must_decide_before_the_item_is_fetched() {
+    const SESSION: &str = "https://requests.example/api/secret";
+    let server = server(&guarded());
+    for deny in [true, false] {
+        let (answer, asked) = serve(&server, DETAIL, LIMITS, |_| {
+            if deny {
+                ok("denied")
+            } else {
+                Err(io::Error::other("offline"))
+            }
+        });
+        assert_eq!(asked, [SESSION], "{answer:?}");
+        assert_eq!(answer.status, 302, "{answer:?}");
+        assert_eq!(
+            answer.location.as_deref(),
+            Some("/login?next=%2Fitems%2F7%3Fq%3Dblue")
+        );
+    }
+    let (answer, asked) = serve(
+        &server,
+        DETAIL,
+        Limits {
+            requests: 3,
+            ..LIMITS
+        },
+        |url| {
+            if url == SESSION {
+                ok("open")
+            } else {
+                answers(url)
+            }
+        },
+    );
+    assert_eq!(document(answer).1, "7 first-answer second-answer List");
+    assert_eq!(asked, [EXTRA, ITEM, SESSION]);
+    let mut engine = server
+        .request
+        .as_ref()
+        .unwrap()
+        .engine(snapshot::host())
+        .unwrap();
+    engine.open(DETAIL).unwrap();
+    let _unanswered = engine.take_work();
+    let budget = &mut Budget::new(LIMITS, &Instant::now);
+    assert!(
+        settle(&mut engine, DETAIL, &BTreeSet::new(), budget, &never)
+            .unwrap_err()
+            .refusal
+            .unwrap()
+            .contains("guard")
+    );
+}
+
+#[test]
+fn seeded_third_get_stops_before_dispatch() {
+    let source = edit(
+        "closed(id) when false",
+        "closed(id) when first.value == \"first-answer\"",
+    );
+    let server = server(&source);
+    let (answer, asked) = serve(&server, DETAIL, LIMITS, answers);
+    assert_eq!(asked, [EXTRA, ITEM]);
+    assert!(answer.refusal.unwrap().contains("limit"));
+    let (answer, asked) = serve(
+        &server,
+        DETAIL,
+        Limits {
+            requests: 3,
+            ..LIMITS
+        },
+        |url| {
+            if url.ends_with("/closed/7") {
+                ok("third")
+            } else {
+                answers(url)
+            }
+        },
+    );
+    assert_eq!(asked.len(), 3);
+    assert_eq!(
+        document(answer).1,
+        "7 first-answer second-answer third List"
+    );
 }
 
 #[test]
@@ -252,21 +360,27 @@ fn seeded_post_never_reaches_the_fetcher() {
         "  url \"https://requests.example/api/item/{id}\"",
         "  url \"https://requests.example/api/item/{id}\"\n  method \"POST\"\n  body json",
     );
-    let (answer, asked) = serve(&source, DETAIL, |_| ok("answer"));
-    assert!(asked.is_empty(), "{asked:?}");
-    assert!(answer.unwrap_err().contains("GET"));
+    let answer = render_compiled(&server(&source), DETAIL, LIMITS, never).unwrap();
+    assert!(answer.refusal.unwrap().contains("GET"));
 }
 
 #[test]
-fn seeded_repeated_request_never_reaches_the_fetcher_twice() {
-    // Point `extra` at the item URL so both resources release the same request.
+fn two_resources_may_share_the_same_url() {
     let source = edit(
         "  url \"https://requests.example/api/extra/{id}?q={query}\"",
         "  url \"https://requests.example/api/item/{id}\"",
     );
-    let (answer, asked) = serve(&source, DETAIL, answers);
-    assert!(answer.unwrap_err().contains("repeats"));
-    assert_eq!(asked, [format!("GET {ITEM}")]);
+    let answer = render_compiled(
+        &server(&source),
+        DETAIL,
+        Limits { waves: 1, ..LIMITS },
+        |get| {
+            assert_eq!(get.url, ITEM);
+            ok(get.resource)
+        },
+    )
+    .unwrap();
+    assert_eq!(document(answer).1, "7 first second List");
 }
 
 #[test]
@@ -275,26 +389,362 @@ fn seeded_link_without_a_route_refuses_projection() {
         "href=\"/\" testId=\"list-link\"",
         "href=first.value testId=\"list-link\"",
     );
-    let (answer, _) = serve(&source, DETAIL, |_| ok("/missing"));
-    let error = answer.unwrap_err();
+    let (answer, _) = serve(&server(&source), DETAIL, LIMITS, |_| ok("/missing"));
+    let error = answer.refusal.unwrap();
     assert!(error.contains("Unreachable link"), "{error}");
 }
 
 #[test]
-fn seeded_map_missing_a_visible_range_refuses_the_render() {
+fn seeded_map_missing_a_visible_range_refuses_development_projection() {
     let dir = app(FIXTURE);
     let path = dir.path().join("app.contract");
     let (plan, _) = contract::compile_path_mapped(&path).unwrap();
-    // Omit the last visible link from the map, keeping all earlier nodes in place.
     let shorter = edit(
         "          link href=\"/\" testId=\"list-link\":\n            text \"List\"\n",
         "",
     );
     std::fs::write(&path, shorter).unwrap();
     let (_, map) = contract::compile_path_mapped(&path).unwrap();
-    let answer = render_compiled(&plan, &map, dir.path(), DETAIL, 2, |work| {
-        answers(&work.url)
+    let runner = projection::boot(plan, DETAIL).unwrap();
+    let mut census = Census::default();
+    census.development = true;
+    census.native = true;
+    let error = projection::project(&runner, &map, dir.path(), &[], &mut census, false, false)
+        .err()
+        .unwrap();
+    assert!(error.message.contains("no development site"), "{error:?}");
+}
+
+#[test]
+fn a_button_on_the_request_page_refuses_before_work() {
+    let source = edit(
+        "          text id",
+        "          button press=increment:\n            text \"Click\"\n          text id",
+    );
+    let answer = render_compiled(&server(&source), DETAIL, LIMITS, never).unwrap();
+    assert!(answer.refusal.unwrap().contains("handlers"));
+}
+
+#[test]
+fn typed_query_rejects_bad_values_before_work() {
+    let source = edit(
+        "detail \"/items/:id\" render",
+        "detail \"/items/:id\" ?edit: bool = false render",
+    );
+    let server = server(&source);
+    let (answer, asked) = serve(&server, "/items/7?edit=wrong", LIMITS, |_| ok("yes"));
+    assert_eq!(answer.status, 400, "{asked:?} {answer:?}");
+    assert!(asked.is_empty());
+    let (answer, _) = serve(&server, "/items/7?edit=true", LIMITS, |_| ok("yes"));
+    assert_eq!(answer.status, 200, "{answer:?}");
+}
+
+#[test]
+fn a_persisted_guard_stays_in_the_browser() {
+    let source = edit(
+        "    detail \"/items/:id\" render=request\n",
+        "    detail \"/items/:id\" render=request:\n      when signedIn else redirect list\n",
+    )
+    .replace(
+        "  state count",
+        "  state signedIn = false persist\n  state count",
+    );
+    assert!(render_compiled(&server(&source), DETAIL, LIMITS, never).is_none());
+}
+
+#[test]
+fn browser_inputs_refuse_before_work() {
+    for (name, source, value) in [
+        (
+            "exactViewport",
+            "exactViewport() as shape Window",
+            "`${local.width}`",
+        ),
+        ("exactTime", "exactTime()", "local.locale"),
+        (
+            "exactAccount",
+            "exactAccount() as shape Account",
+            "local.state",
+        ),
+        (
+            "countLetters",
+            "countLetters(\"abc\") as shape number",
+            "`${local}`",
+        ),
+    ] {
+        let source = edit("  state count", &format!("  resource local = {source}\n  state count"))
+            .replace("component App:", "type Window = {\n  width: number,\n}\ntype Account = {\n  state: string,\n  subject: string,\n  error: string,\n}\ncomponent App:")
+            .replace("          text id", &format!("          text {value}\n          text id"));
+        let dir = app(&source);
+        if name == "exactAccount" {
+            std::fs::write(
+                dir.path().join("app.json"),
+                include_str!("../tests/auth-cookie/app.json"),
+            )
+            .unwrap();
+        }
+        if name == "countLetters" {
+            std::fs::write(
+                dir.path().join("app.ts"),
+                include_str!("../../apps/web-fixture/data/app.ts"),
+            )
+            .unwrap();
+        }
+        let refusal = match render(dir.path(), DETAIL, LIMITS, never) {
+            Err(d) if name == "countLetters" => d[0].message.clone(),
+            answer => answer.unwrap().unwrap().refusal.unwrap(),
+        };
+        assert!(refusal.contains(name), "{name}: {refusal}");
+    }
+}
+
+#[test]
+fn published_assets_and_metadata_survive_removing_the_sources() {
+    let source = edit("          text id", "          image \"assets/picture.svg\" alt=\"Picture\" width=16 height=16\n          text id font-family=\"Book\" color=\"#123456\"");
+    let dir = app(&format!(
+        "font \"Book\":\n  100 900 = \"assets/Book.ttf\"\n{source}"
+    ));
+    std::fs::write(
+        dir.path().join("app.json"),
+        MANIFEST.replace(
+            "{\"name\"",
+            "{\"lang\":\"fr\",\"userInterfaceStyle\":\"dark\",\"name\"",
+        ),
+    )
+    .unwrap();
+    let assets = dir.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(
+        assets.join("Book.ttf"),
+        include_bytes!("../tests/fixtures/InterVariable.ttf"),
+    )
+    .unwrap();
+    std::fs::write(assets.join("picture.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>"#).unwrap();
+    let build = crate::Build {
+        app: dir.path().into(),
+        out: Default::default(),
+        development: false,
+        fragment: None,
+    };
+    let mut census = Census::default();
+    census.prepare_requests = true;
+    let mut prepared = crate::prepare_recorded(&build, &mut census).unwrap();
+    let server = prepared.server.take().unwrap();
+    let static_html = String::from_utf8(prepared.files["routes/1.html"].clone()).unwrap();
+    let assets: Vec<_> = prepared
+        .files
+        .keys()
+        .filter(|file| file.ends_with(".woff2") || file.ends_with(".svg"))
+        .map(|file| format!("/{file}"))
+        .collect();
+    assert_eq!(assets.len(), 2);
+    drop(prepared);
+    dir.close().unwrap();
+    let (answer, _) = serve(&server, DETAIL, LIMITS, answers);
+    assert_eq!(answer.status, 200, "{answer:?}");
+    for part in [
+        "lang=\"fr\"",
+        "color-scheme:dark",
+        "@font-face",
+        "#123456",
+        &assets[0],
+        &assets[1],
+    ] {
+        assert!(static_html.contains(part), "publication lacks {part}");
+        assert!(
+            answer.html.contains(part),
+            "request lacks {part}: {answer:?}"
+        );
+    }
+}
+
+#[test]
+fn independent_gets_overlap() {
+    use std::sync::Condvar;
+    let entered = Mutex::new(0);
+    let ready = Condvar::new();
+    let (answer, _) = serve(&server(FIXTURE), DETAIL, LIMITS, |url| {
+        let mut count = entered.lock().unwrap();
+        *count += 1;
+        ready.notify_all();
+        let (_guard, wait) = ready
+            .wait_timeout_while(count, LIMITS.fetch_timeout, |n| *n < 2)
+            .unwrap();
+        assert!(!wait.timed_out(), "the second GET never started");
+        answers(url)
     });
-    let error = answer.unwrap_err();
-    assert!(error.contains("no compiler source range"), "{error}");
+    assert_eq!(answer.status, 200);
+}
+
+#[test]
+fn changing_destinations_cannot_reset_limits() {
+    let server = server(FIXTURE);
+    let mut engine = server
+        .request
+        .as_ref()
+        .unwrap()
+        .engine(snapshot::host())
+        .unwrap();
+    engine.open(DETAIL).unwrap();
+    let mut request = engine.take_work().remove(0);
+    for (waves, requests, limit) in [(2, 3, "wave"), (3, 2, "request")] {
+        let mut budget = Budget::new(
+            Limits {
+                waves,
+                requests,
+                ..LIMITS
+            },
+            &Instant::now,
+        );
+        for id in 1..=3 {
+            request.url = format!("https://requests.example/api/item/{id}");
+            let result = budget.wave(engine.plan(), std::slice::from_ref(&request), &|get| {
+                assert!(id < 3, "unexpected GET {}", get.url);
+                ok("value")
+            });
+            if id < 3 {
+                result.unwrap();
+            } else {
+                assert!(result.err().unwrap().refusal.unwrap().contains(limit));
+            }
+        }
+    }
+}
+
+#[test]
+fn byte_limits_apply_to_each_stream_and_the_whole_render() {
+    let server = server(FIXTURE);
+    let size = ok("value").unwrap().body.into_inner().len();
+    for (reply_bytes, total_bytes, status) in [
+        (size, size * 2, 200),
+        (size - 1, size * 2, 502),
+        (size, size * 2 - 1, 502),
+    ] {
+        let limits = Limits {
+            reply_bytes,
+            total_bytes,
+            ..LIMITS
+        };
+        let (answer, _) = serve(&server, DETAIL, limits, |_| ok("value"));
+        assert_eq!(answer.status, status, "{answer:?}");
+    }
+}
+
+#[test]
+fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    struct Stream<'a>(&'a AtomicU64);
+    impl Read for Stream<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            assert_eq!(self.0.swap(1, Relaxed), 0);
+            buf[0] = b'{';
+            Ok(1)
+        }
+    }
+    let source = edit(
+        "when detail as shape Reply else empty()\n  resource excluded",
+        "when false as shape Reply else empty()\n  resource excluded",
+    );
+    let server = server(&source);
+    let start = Instant::now();
+    for timeout in [
+        Limits {
+            fetch_timeout: Duration::from_secs(1),
+            ..LIMITS
+        },
+        Limits {
+            render_timeout: Duration::from_secs(1),
+            ..LIMITS
+        },
+    ] {
+        let seconds = AtomicU64::new(0);
+        let answer = server
+            .respond(
+                DETAIL,
+                timeout,
+                |get| {
+                    assert_eq!(get.deadline, start + Duration::from_secs(1));
+                    Ok(Upstream {
+                        status: 200,
+                        headers: vec![],
+                        body: Stream(&seconds),
+                    })
+                },
+                || start + Duration::from_secs(seconds.load(Relaxed)),
+            )
+            .unwrap();
+        assert_eq!(answer.status, 504, "{answer:?}");
+        assert_eq!(seconds.load(Relaxed), 1);
+    }
+    let answer = render_compiled(
+        &server,
+        DETAIL,
+        Limits {
+            render_timeout: Duration::ZERO,
+            ..LIMITS
+        },
+        never,
+    )
+    .unwrap();
+    assert_eq!(answer.status, 504);
+}
+
+#[test]
+fn only_encoded_single_hop_destinations_reach_transport() {
+    let server = server(FIXTURE);
+    let mut engine = server
+        .request
+        .as_ref()
+        .unwrap()
+        .engine(snapshot::host())
+        .unwrap();
+    engine.open(DETAIL).unwrap();
+    let mut work = engine.take_work();
+    for url in [
+        "https://other.example/7",
+        "https://requests.example/api/item/..",
+        "https://user@requests.example/7",
+    ] {
+        work[0].url = url.into();
+        let mut budget = Budget::new(LIMITS, &Instant::now);
+        assert!(budget.wave(engine.plan(), &work, &never).is_err());
+    }
+    work[0].url = ITEM.into();
+    work[0]
+        .headers
+        .push(("test".into(), "x\r\nInjected: yes".into()));
+    assert!(Budget::new(LIMITS, &Instant::now)
+        .wave(engine.plan(), &work, &never)
+        .is_err());
+    let (answer, asked) = serve(&server, DETAIL, LIMITS, |_| {
+        Ok(Upstream {
+            status: 302,
+            headers: vec![("Location".into(), "https://other.example/7".into())],
+            body: Cursor::new(Vec::new()),
+        })
+    });
+    assert_eq!(asked, [EXTRA, ITEM]);
+    assert_eq!(answer.status, 502);
+}
+
+#[test]
+fn data_cannot_supply_markup_path_segments_or_headers() {
+    let server = server(FIXTURE);
+    for id in ["..", "%2E%2E", "a%2fb"] {
+        let answer = render_compiled(&server, &format!("/items/{id}"), LIMITS, never).unwrap();
+        assert!(matches!(answer.status, 400 | 404), "{answer:?}");
+    }
+    let (answer, asked) = serve(&server, "/items/%3C%22?q=%0D%0A%26x%3D%2F", LIMITS, |_| {
+        ok("<img src=\"x\">\r\n")
+    });
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert_eq!(
+        asked,
+        [
+            "https://requests.example/api/extra/%3C%22?q=%0D%0A%26x%3D%2F",
+            "https://requests.example/api/item/%3C%22"
+        ]
+    );
+    assert!(!answer.html.contains("<img"));
+    assert!(answer.html.contains("&lt;img src="));
 }

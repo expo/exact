@@ -83,7 +83,7 @@ Keep route paths, redirect sources and `web_entries` outside the directories and
 
 ## Routes with parameters
 
-A route with a parameter without static `pages=` publishes one HTML shell for the entire pattern. For a matching address such as `/entries/one`, use `routes.json` to find the shell and serve it with HTTP status 200. The browser uses the requested address to render the route.
+A parameterized route without static `pages=` publishes one HTML shell for the entire pattern. For a matching address such as `/entries/one`, use `routes.json` to find the shell and serve it with HTTP status 200. The browser uses the requested address to render the route.
 
 ```contract
 routes nav:
@@ -97,6 +97,16 @@ component App:
       link href=path("entry", "one"):
         text "First entry"
 ```
+
+A Rust server can send an anonymous `render=request` page with its HTTP data already visible.
+Use [the request fixture](tests/route-requests/app.contract) for a detail page with two reads
+and a link back to the list. Publish the static files as usual. Call
+`exact_static_web::request::prepare` once with the app directory. Pass that server, the encoded
+path and query, `Limits` and a fetch function to `request::render_compiled` for each page request.
+
+- The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently.
+- For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
+- Request documents contain no activation script. Use ordinary links. Keep app calls, account data, persisted state, timers, viewport and clock reads in browser apps. A request view with button handlers needs the published shell. Handle an unavailable answer with `failed(first) ? "Unavailable" : first.value` to keep the page status.
 
 - **Names.** A `routes` declaration reserves the type name `Entry`. Common helpers include `parseNumber`, `toFixed`, `sum`, `first`, `round`, `min`, `max`, `slice`, `split`, `filter`, `map`, `concat`, `includes`, `trim`, `toLowerCase`.
 - **Path segments.** One escaped literal disables `path()` for the whole table. See how the [publisher and static host handle escapes and redirects](REFERENCE.md#escaped-paths-and-redirects).

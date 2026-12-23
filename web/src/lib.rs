@@ -176,6 +176,7 @@ impl OpenStage {
 
 #[derive(Default)]
 pub(crate) struct Prepared {
+    server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     reader_policies: Option<(serde_json::Value, Option<String>)>,
     /// Authored statuses of a publication without a route table, which would carry them.
@@ -346,6 +347,7 @@ fn prepare_for(
         } else {
             "The navigation bindings emitted no cold activation".into()
         };
+        census.prepare_requests = previous.prepare_requests;
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
         census.agent_manifest = previous.agent_manifest;
@@ -1177,7 +1179,12 @@ fn prepare_inner(
     }
     OpenStage::Publish.report(options, census)?;
     let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
+    let server = census
+        .prepare_requests
+        .then(|| request::Server::from_publication(&plan, census, &shared, &files).map(Box::new))
+        .transpose()?;
     Ok(Prepared {
+        server,
         regions: census.regions.clone(),
         reader_policies: if plan.facts.replies.editor || !plan.facts.replies.sites.is_empty() {
             let docs = document_files.into_iter().collect::<Vec<_>>();

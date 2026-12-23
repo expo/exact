@@ -71,8 +71,28 @@ pub struct Admitted<const DATA: bool, const SELECT: u32> {
 impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     /// Admit `p` under `links`, refusing a construct the links do not support.
     pub fn new(p: impl crate::IntoPlan, links: crate::Links) -> Result<Self, String> {
+        Self::admit::<false>(p, links)
+    }
+
+    /// A document settles its root graph without publishing a scene revision.
+    #[cfg(not(exact_core_product))]
+    pub fn document_graph(
+        p: impl crate::IntoPlan,
+        mut links: crate::Links,
+    ) -> Result<Self, String> {
+        links.layout = None;
+        Self::admit::<true>(p, links)
+    }
+
+    fn admit<const DOCUMENT: bool>(
+        p: impl crate::IntoPlan,
+        links: crate::Links,
+    ) -> Result<Self, String> {
         let input = p.into_input();
-        let admission = links.inspect_input::<DATA, SELECT>(input.view())?;
+        let mut admission = links.inspect_input::<DATA, SELECT>(input.view())?;
+        if DOCUMENT && !crate::needs_layout(input.plan()) {
+            admission.missing.remove("nodes.empty-revision");
+        }
         crate::require_supported::<SELECT>(&admission)?;
         Ok(Self {
             plan: crate::IntoPlan::into_plan(input),
