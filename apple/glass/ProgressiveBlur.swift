@@ -43,6 +43,8 @@ final class ProgressiveBlur {
   private var slot = 0.0
   private var looks = 0
   private var rechecking = false
+  private var drawing = false
+  private var missed = false
   private let scrolls = NSMapTable<UIScrollView, NSKeyValueObservation>.weakToStrongObjects()
   private var opaque = false
 
@@ -98,6 +100,19 @@ final class ProgressiveBlur {
 
   private func refresh() {
     guard let view, view.bounds.width >= 1, view.bounds.height >= 1 else { return }
+    // `render(in:)` first lays out what needs it, which can include this box.
+    guard !drawing else {
+      missed = true
+      return
+    }
+    drawing = true
+    defer {
+      drawing = false
+      if missed {
+        missed = false
+        view.setNeedsLayout()
+      }
+    }
     let size = view.bounds.size
     let (width, height) = (size.width.rounded(.up), size.height.rounded(.up))
     kernel.resize(Int(width), Int(height), sigma: radius)

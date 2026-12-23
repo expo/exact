@@ -118,6 +118,14 @@ struct ProgressiveBlurProbe {
     pixel = draw()
     check(abs(before - pixel(4, box - 16).y) > 150, "the blur kept the frame before the scroll")
 
+    // Drawing a layer lays out what needs it first, which after a scroll can include the box itself.
+    func soil(_ view: UIView) {
+      view.setNeedsLayout()
+      view.subviews.forEach(soil)
+    }
+    soil(host)
+    CFRunLoopRunInMode(.defaultMode, 0.1, false)
+
     // Other work on the main thread wakes the run loop far more often than a frame is shown.
     let counter = CountingLayer()
     counter.frame = CGRect(x: 24, y: 0, width: 8, height: 8)

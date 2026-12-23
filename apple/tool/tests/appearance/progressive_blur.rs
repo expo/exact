@@ -74,6 +74,7 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
             "_ = self",
             "the blur kept the frame before the scroll",
         ),
+        ("guard !drawing else", "guard true else", "exclusive access"),
         (
             "if looks <= 3 {",
             "if looks <= .max {",
