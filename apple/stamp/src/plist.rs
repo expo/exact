@@ -714,11 +714,11 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     }
     if opts.allows_local_networking || opts.allows_arbitrary_loads {
         w.0.push_str("<key>NSAppTransportSecurity</key><dict>");
-        if opts.allows_local_networking {
-            w.bool_entry("NSAllowsLocalNetworking", true);
-        }
+        // iOS ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is present.
         if opts.allows_arbitrary_loads {
             w.bool_entry("NSAllowsArbitraryLoads", true);
+        } else {
+            w.bool_entry("NSAllowsLocalNetworking", true);
         }
         w.0.push_str("</dict>");
     }

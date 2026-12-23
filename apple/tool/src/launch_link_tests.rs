@@ -487,9 +487,15 @@ fn seeded_linked_local_networking_respects_explicit_transport_settings() {
     let explicit = render(json!({"appTransportSecurity": {"allowsLocalNetworking": true}}));
     assert!(explicit.contains(local));
     assert!(!explicit.contains("NSLocalNetworkUsageDescription"));
+    let disabled = render(json!({
+        "localNetworking": "Sync music & photos.",
+        "appTransportSecurity": {"allowsLocalNetworking": false}
+    }));
+    assert!(disabled.contains(usage));
+    assert!(!disabled.contains("NSAppTransportSecurity"));
     let overridden = render(json!({
         "localNetworking": "Sync music & photos.",
-        "appTransportSecurity": {"allowsLocalNetworking": false, "allowsArbitraryLoads": true}
+        "appTransportSecurity": {"allowsArbitraryLoads": true}
     }));
     assert!(overridden.contains(usage));
     assert!(!overridden.contains("NSAllowsLocalNetworking"));
