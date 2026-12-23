@@ -97,6 +97,7 @@ class ExactActivity : MotionActivity() {
     private lateinit var windowInsets: ExactWindowInsets
     private var darkMode = false
     private var activityResumed = false
+    private var touching = false
     private val clipboard = if (ExactClipboardWriter.selected) {
         ExactClipboardWriter(this, owner, { sessionHandle }, { appHandle })
     } else null
@@ -173,7 +174,6 @@ class ExactActivity : MotionActivity() {
             resources.configuration.locales.toLanguageTags(),
         )
         window.applyEdgeToEdge(themeState.surfaceArgb(darkMode))
-        window.preferFastestRefresh()
 
         val density = resources.displayMetrics.density
         fonts = ExactFontRegistry(assets)
@@ -345,6 +345,7 @@ class ExactActivity : MotionActivity() {
             if (::dialogHost.isInitialized) dialogHost.layoutFrame()
         }
         canvasView.isDarkMode = darkMode
+        canvasView.onMotion = { updateRefreshRate() }
         canvasView.isAnnouncementSurfaceActive = {
             activityResumed && (!::dialogHost.isInitialized || !dialogHost.hasOpenDialog())
         }
@@ -655,6 +656,8 @@ class ExactActivity : MotionActivity() {
     override fun onPause() {
         activityPaused = true
         activityResumed = false
+        touching = false
+        window.preferFastestRefresh(false)
         if (ExactClipboardWriter.selected) clipboard?.setResumed(false)
         if (::canvasView.isInitialized) canvasView.onSurfaceActivityChanged(false)
         if (::dialogHost.isInitialized) dialogHost.onActivityActiveChanged(false)
@@ -709,6 +712,23 @@ class ExactActivity : MotionActivity() {
         super.dump(prefix, fd, writer, args)
         writer.print(prefix)
         writer.println("ExactSession: scrollWakes=$scrollWakeCount revision=${scene.revision}")
+    }
+
+    private fun updateRefreshRate(displayChanged: Boolean = false) {
+        window.preferFastestRefresh(activityResumed && (touching || canvasView.inMotion), displayChanged)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // A new touch can stop a fling inside dispatch. Keep the preference across that handoff.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) touching = true
+        val handled = super.dispatchTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> touching = handled
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touching = false
+            else -> return handled
+        }
+        updateRefreshRate()
+        return handled
     }
 
     override fun onUserInteraction() {
@@ -902,6 +922,7 @@ class ExactActivity : MotionActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        updateRefreshRate(displayChanged = true)
         windowInsets.resample()
         val nextDark = isNightMode(newConfig)
         val paletteChanged = themeState.updateFrom(this)
