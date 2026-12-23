@@ -34,8 +34,6 @@ pub enum Declaration {
 type Binding = Box<dyn BoundStyle>;
 pub type Bind = fn(&Plan, &BindingsRow, StyleLink) -> Option<Binding>;
 pub type StyleLink = fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>;
-/// A [`StyleLink`] given the theme's rows by name, or nothing to have it scan them.
-pub type HeightLink = fn(&Plan, &BindingsRow, &[u32], &Value) -> Option<Declaration>;
 pub type BlockGuard =
     fn(&Plan, &dyn Fn(BindingsId) -> Option<bool>, Option<StyleColumn>, &mut dyn FnMut(BindingsId));
 
@@ -73,34 +71,22 @@ pub struct StyleUnit {
 /// products without non-enumerated line heights. Only open bindings need the unit scan.
 #[derive(Clone, Copy)]
 pub struct LineHeights {
-    pub(crate) open: Option<HeightLink>,
-    /// The order in which keyed rows search the theme.
-    pub(crate) order: fn(&Plan) -> Vec<u32>,
+    pub(crate) open: Option<StyleLink>,
     prepare: fn(&StyleUnit, &Plan, &BindingsRow) -> Option<Binding>,
 }
 
 impl LineHeights {
     pub const FIXED: Self = Self {
         open: None,
-        order: |_| Vec::new(),
         prepare: StyleUnit::prepare_height::<false, false>,
     };
     pub const PLAIN: Self = Self {
-        open: Some(|_, _, _, v| open_line_height(v)),
-        order: |_| Vec::new(),
+        open: Some(|_, _, v| open_line_height(v)),
         prepare: StyleUnit::prepare_height::<true, false>,
     };
-    /// The product's own theme rows, which keyed rows search by name.
-    pub const THEMED: Self = Self {
-        open: Some(themed_line_height),
-        order: crate::theme::order,
-        prepare: StyleUnit::prepare_height::<true, true>,
-    };
-    /// A reader that resolves the theme itself.
-    pub const fn with_theme(reader: HeightLink) -> Self {
+    pub const fn with_theme(reader: StyleLink) -> Self {
         Self {
             open: Some(reader),
-            order: |_| Vec::new(),
             prepare: StyleUnit::prepare_height::<true, true>,
         }
     }
@@ -365,13 +351,8 @@ fn strip_unit<'a>(token: &'a str, expected: &str) -> Option<&'a str> {
 }
 
 /// A direct binding can name a scalar that row mounting resolves through the theme.
-fn themed_line_height(
-    p: &Plan,
-    _: &BindingsRow,
-    order: &[u32],
-    value: &Value,
-) -> Option<Declaration> {
-    let resolved = crate::theme::line_height(p, order, value);
+pub fn themed_line_height(p: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
+    let resolved = crate::theme::line_height(p, value);
     open_line_height(resolved.as_ref().unwrap_or(value))
 }
 
@@ -814,7 +795,7 @@ fn choice_scalar(d: &Declaration, height: bool) -> Result<u32, CoreFault> {
 struct DynamicStyle {
     binding: BindingsRow,
     parse: StyleLink,
-    open_height: Option<HeightLink>,
+    open_height: Option<StyleLink>,
     tracked: Option<(u16, bool)>,
 }
 
@@ -826,7 +807,7 @@ impl BoundStyle for DynamicStyle {
             (self.parse)(write.plan, &self.binding, value)
                 .or_else(|| {
                     let read = self.open_height?;
-                    read(write.plan, &self.binding, &[], value).or_else(|| {
+                    read(write.plan, &self.binding, value).or_else(|| {
                         let word = literal::Literal::Str(value.as_str()?);
                         write
                             .turn

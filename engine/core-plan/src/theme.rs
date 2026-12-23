@@ -10,6 +10,13 @@ pub(crate) fn entry<'p>(p: &'p Plan, name: &str) -> Option<&'p ThemeRow> {
     p.theme.iter().find(|r| row_name(p, r) == name)
 }
 
+/// The [`entry`] of a kind that `kind` accepts. The compiler gives a name to one row, so a row
+/// of another kind is passed without reading its name.
+fn entry_of<'p>(p: &'p Plan, name: &str, kind: impl Fn(u8) -> bool) -> Option<&'p ThemeRow> {
+    let mut rows = p.theme.iter().filter(|r| kind(r.kind));
+    rows.find(|r| row_name(p, r) == name)
+}
+
 fn row_name<'p>(p: &'p Plan, row: &ThemeRow) -> &'p str {
     #[cfg(test)]
     tests::READ.set(tests::READ.get() + 1);
@@ -35,11 +42,21 @@ impl SessionTheme {
             .map(|link| (link.open)(p))
     }
 
+    /// Rows of one name keep their order, so the first still answers for it.
     pub(crate) fn open<const FULL: bool>(p: &Plan) -> Self {
+        let name = |i: u32| p.str(p.theme[i as usize].name);
+        let mut order = Vec::new();
+        if p.theme.len() >= SEARCHED {
+            order.reserve_exact(p.theme.len());
+            for i in 0..p.theme.len() as u32 {
+                let after = order.partition_point(|&j| name(j) <= name(i));
+                order.insert(after, i);
+            }
+        }
         Self {
             rows: rows::<FULL>,
             themed: themed::<FULL>,
-            order: order(p),
+            order,
         }
     }
 
@@ -50,21 +67,6 @@ impl SessionTheme {
     pub(crate) fn themed(&self, p: &Plan, field: Field, v: Value) -> Value {
         (self.themed)(p, &self.order, field, v)
     }
-}
-
-/// The theme's rows by name, or nothing where the theme is short enough to scan. Rows of
-/// one name keep their order, so the first still answers for it.
-pub(crate) fn order(p: &Plan) -> Vec<u32> {
-    let name = |i: u32| p.str(p.theme[i as usize].name);
-    let mut order = Vec::new();
-    if p.theme.len() >= SEARCHED {
-        order.reserve_exact(p.theme.len());
-        for i in 0..p.theme.len() as u32 {
-            let after = order.partition_point(|&j| name(j) <= name(i));
-            order.insert(after, i);
-        }
-    }
-    order
 }
 
 /// [`entry`] by a search of `order`, or by a scan where there is no order.
@@ -98,7 +100,11 @@ fn is_hex(s: &str) -> bool {
 /// literal or a `light-dark(#hex, #hex)` pair, as the current engine's row setter reads
 /// the name with the plan's theme bound.
 pub fn colour<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
-    fixed_colour(p, entry(p, name)?)
+    // A name is an identifier: a hex colour or a function is not one.
+    if name.starts_with('#') || name.ends_with(')') {
+        return None;
+    }
+    fixed_colour(p, entry_of(p, name, |k| k == 0)?)
 }
 
 fn fixed_colour<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
@@ -114,7 +120,7 @@ fn fixed_colour<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
 
 /// The declared stack of a fixed family token.
 pub(crate) fn family(p: &Plan, name: &str) -> Option<u16> {
-    fixed_family(p, entry(p, name)?)
+    fixed_family(p, entry_of(p, name, |k| k == 6)?)
 }
 
 fn fixed_family(p: &Plan, row: &ThemeRow) -> Option<u16> {
@@ -126,14 +132,8 @@ fn fixed_family(p: &Plan, row: &ThemeRow) -> Option<u16> {
 
 /// A number or length literal, including a single base name for the column reader.
 pub fn fixed_scalar<'p>(p: &'p Plan, name: &str) -> Option<(u8, &'p str)> {
-    scalar(p, entry(p, name)?)
-}
-
-fn scalar<'p>(p: &'p Plan, row: &ThemeRow) -> Option<(u8, &'p str)> {
-    match row.kind {
-        1 | 2 => Some((row.kind, fixed_style(p, row, true)?)),
-        _ => None,
-    }
+    let row = entry_of(p, name, |k| matches!(k, 1 | 2))?;
+    Some((row.kind, fixed_style(p, row, true)?))
 }
 
 /// Non-colour values shared by product admission and the baked choice table.
@@ -174,8 +174,8 @@ fn literal<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
 }
 
 // A number token supplies a factor, while a string such as "1.5" is invalid CSS here.
-pub(crate) fn line_height(p: &Plan, order: &[u32], value: &Value) -> Option<Value> {
-    match scalar(p, find(p, order, value.as_str()?.trim())?)? {
+pub(crate) fn line_height(p: &Plan, value: &Value) -> Option<Value> {
+    match fixed_scalar(p, value.as_str()?.trim())? {
         (1, raw) => Some(Value::str(raw)),
         (2, raw) => Some(Value::Number(exact_num::parse_f64(raw).ok()?)),
         _ => None,

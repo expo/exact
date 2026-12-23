@@ -28,7 +28,6 @@ pub(crate) struct Mounted {
         &'static crate::StyleUnit,
         Option<exact_core::keyed::schedule::Interval<exact_plan::NodesId>>,
         bool,
-        alloc::vec::Vec<u32>,
     )>,
 }
 pub(crate) trait Operands {
@@ -87,7 +86,7 @@ impl Mounted {
         written: bool,
         value: Literal<'_>,
     ) -> Option<Declaration> {
-        let &(unit, span, check_product, ref order) = self.dynamic.as_ref()?;
+        let &(unit, span, check_product) = self.dynamic.as_ref()?;
         let row = self.plan.nodes.get(node? as usize)?;
         if !crate::computed::open_style_supported(prop)
             || !crate::regions::in_forest(&self.plan, span, row)
@@ -107,7 +106,7 @@ impl Mounted {
         };
         (unit.parse)(&self.plan, &binding, &val).or_else(|| {
             (prop == StylePropId::LINE_HEIGHT).then_some(())?;
-            match (unit.line_height?.open?)(&self.plan, &binding, order, &val)? {
+            match (unit.line_height?.open?)(&self.plan, &binding, &val)? {
                 Declaration::Set(v) if unit.missing_environment(prop, v).is_some() => None,
                 d => Some(d),
             }
@@ -171,12 +170,7 @@ pub(crate) fn mount_operands(
     let dynamic = stateful
         .then(|| links.regions.and_then(|r| (r.interval)(p)))
         .filter(|span| !p.arms.is_empty() || span.is_some())
-        .map(|span| {
-            let order = unit
-                .line_height
-                .map_or_else(Default::default, |l| (l.order)(p));
-            (unit, span, links.product.is_some(), order)
-        });
+        .map(|span| (unit, span, links.product.is_some()));
     let sheet_headers = links.sheet_headers(p);
     (paint.is_some() || values.is_some() || dynamic.is_some() || sheet_headers.is_some()).then(
         || {

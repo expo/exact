@@ -76,9 +76,7 @@ pub(crate) const DYNAMIC: Links = Links {
             },
         ),
         parse: dynamic_style::parse,
-        line_height: Some(LineHeights::with_theme(|p, b, _, v| {
-            dynamic_style::parse(p, b, v)
-        })),
+        line_height: Some(LineHeights::with_theme(dynamic_style::parse)),
         bind: Some(bind_painted_style),
     }),
     routes: Some(ROUTES),

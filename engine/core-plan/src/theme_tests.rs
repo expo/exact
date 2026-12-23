@@ -82,39 +82,43 @@ fn a_keystroke_searches_the_theme_instead_of_reading_every_row() {
 }
 
 #[test]
-fn a_line_height_held_in_state_searches_the_theme_in_every_row() {
+fn a_line_height_or_colour_held_in_state_reads_few_names_in_every_row() {
     const ROWS: usize = 50;
     let app = format!(
         r##"component App
   state lead = "token4"
+  state ink = "token171"
   action type
     lead = lead == "token4" ? "token14" : "token4"
+    ink = "rgb(12, 34, 56)"
   view
     column
       for i in range({ROWS}) key=i
-        text "Name" line-height=lead
+        text "Name" line-height=lead color=ink
 "##
     );
-    let plan = themed_app(&app, &[(14, "24px"), (4, "20px")]);
-    // A product's own parser has no line height that its build did not know.
+    let named = [(14, "24px"), (4, "20px"), (171, "#0000ab")];
+    let plan = themed_app(&app, &named);
+    // The readers of a product whose build knew neither value.
     const PRODUCT: crate::Links = crate::Links {
         styles: Some(&crate::StyleUnit {
-            line_height: Some(crate::LineHeights::THEMED),
-            parse: |p, b, v| {
-                (b.id != crate::vocab::StyleId::LineHeight as u16)
-                    .then(|| (DYNAMIC.styles?.parse)(p, b, v))?
-            },
+            line_height: Some(crate::LineHeights::with_theme(crate::themed_line_height)),
+            parse: crate::parse_scalar_open,
             ..*DYNAMIC.styles.unwrap()
         }),
         ..DYNAMIC
     };
     let mut session =
         crate::boot_selected(&plan, 1, Default::default(), "/", 0.0, PRODUCT).unwrap();
+    assert_eq!(name(&session).color, 0x0000abff);
     READ.set(0);
     session.action(ActionsId(0), &[]).unwrap();
     let turn = READ.get();
-    assert_eq!(name(&session).text.start.line_height(16.0), Some(24.0));
-    assert!(turn > 0 && turn <= ROWS * 2 * LOOKUP, "{turn} names");
+    let name = name(&session);
+    assert_eq!(name.text.start.line_height(16.0), Some(24.0));
+    assert_eq!(name.color, 0x0c2238ff);
+    // Each row searches for its colour, then reads the theme's two lengths for its line height.
+    assert!(turn > 0 && turn <= ROWS * (LOOKUP + 2 * 2), "{turn} names");
 }
 
 #[test]

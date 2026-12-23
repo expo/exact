@@ -25,7 +25,7 @@ pub(crate) mod theme_batch;
 
 pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
     if exact_core_plan::LineHeights::needs_theme(p) {
-        "Some(exact_core_plan::LineHeights::THEMED)"
+        "Some(exact_core_plan::LineHeights::with_theme(exact_core_plan::themed_line_height))"
     } else {
         "Some(exact_core_plan::LineHeights::PLAIN)"
     }
