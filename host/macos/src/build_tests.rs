@@ -1133,6 +1133,7 @@ fn seeded_mac_mcp_relay_requires_a_store_and_an_explicit_boolean() {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "compiles and signs the MCP relay, then runs it against a socket"]
 fn seeded_mcp_relay_waits_for_access_and_drains_the_last_reply() {
     use std::io::{Read, Write};
     use std::os::fd::OwnedFd;
