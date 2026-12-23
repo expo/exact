@@ -585,7 +585,17 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
     let fixed = "theme:\n  AccentColor = \"#a92d21\"\n\n";
     let kept = r#"  let colour = next == "auto" ? "auto" : "AccentColor"
     ink = colour"#;
+    let choose = "fn choose(s: string, other: string) -> string = s == \"\" ? other : s\n\n";
+    let press = "      button press=set(\"AccentColor\"):\n        text \"Tint\"\n";
+    let canvas = "theme:\n  CanvasText = \"#a92d21\"\n\n";
+    let alias = "theme:\n  brand = \"AccentColor\"\n  AccentColor = \"#a92d21\"\n\n";
+    let settled =
+        app(fixed, "tint").replace("  action", "  derive tint = \"accentcolor\"\n  action");
     let refused = [
+        settled,
+        app(choose, r#"(choose(ink, "AccentColor"))"#),
+        app(canvas, "ink").replace("#abc", "canvastext"),
+        app("", "ink").replace("      input", &format!("{press}      input")),
         app("", r#""AccentColor""#),
         app("", r#"(ink == "" ? "auto" : "CanvasText")"#),
         app("", r#"(ink == "" ? "AccentColor" : ink)"#),
@@ -615,6 +625,7 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
     let admitted = [
         app("", "ink"),
         app(fixed, r#""AccentColor""#),
+        app(alias, "ink").replace("#abc", "brand"),
         app("", "ink").replace("= next", r##"= next == "AccentColor" ? "#a92d21" : next"##),
     ];
     for source in admitted {

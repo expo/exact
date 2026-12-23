@@ -1177,35 +1177,39 @@ pub(super) fn open_roles(
     Some(())
 }
 
-/// Whether a caret can name a colour that the device chooses. A theme can fix it for a value the
-/// linker bakes. The reader of an open value knows no such name.
+/// Whether a caret can name a colour that the device chooses. A theme can fix it for a literal.
+/// The reader of an open value knows no such name.
 pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
     let mut found = false;
-    let mut read = |value: &Value, baked: bool| {
+    let literal = exact_core_plan::binding_literal_value(plan, binding).is_some();
+    let mut read = |value: &Value| {
+        found |= !literal
+            && value
+                .as_str()
+                .is_some_and(|word| roles::role(word).is_some());
         let mut patch = StyleProps::default();
         found |= set_binding_style(&mut patch, binding, value, plan).is_ok()
             && match patch.caret_color {
                 Some(ColorValue::Role(id)) => {
-                    let role = roles::role_of(id).filter(|_| baked);
-                    role.is_none_or(|r| fixed_role_pair(plan, r.name).is_none())
+                    roles::role_of(id).is_none_or(|r| fixed_role_pair(plan, r.name).is_none())
                 }
                 Some(ColorValue::Platform(_)) => true,
                 _ => false,
             };
     };
     let closed = exact_core_plan::binding_closed_values(plan, binding, |value| {
-        read(&value, true);
+        read(&value);
         Some(())
     });
     if closed.is_none() {
-        open_words(plan, binding, |word| read(&Value::str(word), false));
+        open_words(plan, binding, |word| read(&Value::str(word)));
     }
     found
 }
 
-/// The words an open value can take from its expression, from the state it reads and from the
-/// actions that set that state. A word that only a predicate reads is not one of them. A word
-/// that an action keeps in a local may reach the state.
+/// The words an open value can take from its expression, from the state it reads, from the
+/// actions that set that state and from the arguments of their handlers. A word that only a
+/// predicate reads is not one of them. A word that a local keeps may be.
 fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
     use exact_plan::{Opcode, StrId};
     let mut bodies = vec![(binding.expr, None)];
@@ -1229,8 +1233,14 @@ fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
                 Opcode::LoadSlot => {
                     bodies.extend(plan.slots.get(id as usize).map(|row| (row.init, None)));
                     let sets = |i| plan.write(i).slot.0 == id;
-                    let actions = plan.actions.iter().filter(|a| a.writes.iter().any(sets));
-                    bodies.extend(actions.map(|a| (a.body, Some(id))));
+                    for (at, action) in plan.actions.iter().enumerate() {
+                        if action.writes.iter().any(sets) {
+                            bodies.push((action.body, Some(id)));
+                            let calls = plan.handlers.iter().filter(|h| h.action.0 as usize == at);
+                            let args = calls.flat_map(|h| h.args.iter());
+                            bodies.extend(args.map(|arg| (plan.arg(arg).expr, None)));
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -1248,7 +1258,7 @@ fn becomes(code: &[u8], mut at: usize, slot: Option<u32>) -> bool {
         };
         match op {
             Opcode::Return => return slot.is_none(),
-            Opcode::BindLocal => return slot.is_some(),
+            Opcode::BindLocal => return true,
             Opcode::StoreSlot => return slot.map(u64::from) == Some(args[0]),
             Opcode::DropLocal | Opcode::Some | Opcode::JumpIfNone => at += reader.position(),
             Opcode::Jump if args[0] > at as u64 => at = args[0] as usize,

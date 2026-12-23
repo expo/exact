@@ -828,7 +828,7 @@ component App:
     assert_eq!(mirror.nodes[&dyn_field].background, 0xFFE0_F2FE);
 }
 
-#[cfg(not(any(exact_core_product, exact_caret_color)))]
+#[cfg(all(debug_assertions, not(any(exact_core_product, exact_caret_color))))]
 #[test]
 fn a_host_without_the_caret_reader_refuses_the_plan() {
     let plan = contract::compile(
