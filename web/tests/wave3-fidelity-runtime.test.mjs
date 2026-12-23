@@ -519,8 +519,8 @@ const meterApi = {
   ops: {}, values: {}, streams: { samples: [{kind: 'string'}, {kind: 'lossless', capacity: 1}] },
 };
 
-test('local ID props preserve leading zeros and calls require string IDs', async () => {
-  const id = {kind: 'id', entity: 'Meter'};
+test('local string props keep leading zeros and calls reject numeric arguments and results', async () => {
+  const id = {kind: 'string'};
   const { host, node } = localFixture(() => ({
     __exact: {...meterApi, props: {meter: {key: id}}, ops: {read: [{key: id}, id]}},
     roster: {meter: {view: class { constructor({props}) { this.key = props.key; } }}},

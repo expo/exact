@@ -890,12 +890,15 @@ fn string_ids_reach_swift_arguments_and_result_fields() {
 
 #[test]
 fn only_swift_needs_declarations_for_string_ids() {
-    let schema = meter_schema("module:\n  async read() -> option<Id<Card>[]>\n");
+    let schema = meter_schema(
+        "type Unused = { key: Id<Book> }\nmodule:\n  async read() -> option<Id<Card>[]>\n",
+    );
     let kotlin = codegen::generate_kotlin_package(&schema, &["core"]).unwrap();
     assert_eq!(kotlin.len(), 1);
     assert!(kotlin[0].content.contains("List<String>?"));
     let swift = codegen::generate_swift6_package(&schema, &["core"], "ExactModules").unwrap();
     assert!(swift[0].content.contains("struct ExactId_Card:"));
+    assert!(!swift[0].content.contains("ExactId_Book"));
     assert!(swift[1].content.contains("[ExactId_Card]?"));
     let schema = cards_schema();
     assert!(codegen::generate_typescript_dts(&schema)
