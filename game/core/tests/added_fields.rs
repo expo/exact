@@ -193,6 +193,43 @@ fn a_steps_refusal_is_not_given_the_builds_field_names() {
     ));
 }
 
+/// A rename reads no field, so only the build's shape refuses the row.
+#[test]
+fn a_renamed_type_is_refused_by_name_with_or_without_a_report() {
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
+    pub struct Task {
+        pub gold: u32,
+        pub gems: u32,
+    }
+    components! { resources: [Task] }
+    struct Renames;
+    impl Game for Renames {
+        type Args = ();
+        fn registration() -> Registration {
+            let step = data::renamed(data::fnv1a(b"Quest"), data::fnv1a(b"Task"));
+            let now = Identity {
+                logic: 2,
+                content: 0,
+            };
+            Registration::new()
+                .list(list())
+                .continues(now, Migrates::OLD, vec![step])
+        }
+        fn setup(_: &mut World, _: &()) {}
+        fn tick(_: &mut World, _: &Input, _: &()) {}
+    }
+    let save = Sim::new::<Release<only::Quest>>((), 0, Migrates::OLD)
+        .unwrap()
+        .save();
+    let text = MISSING
+        .replace("`Quest`", "`Task`")
+        .replace("tag 2", "tag 1");
+    let loaded = Sim::load::<Renames>(&save).err().unwrap();
+    assert_eq!(loaded.to_string(), text);
+    let reported = Sim::load_reported::<Renames>(&save).err().unwrap();
+    assert_eq!(reported.to_string(), text);
+}
+
 mod nested {
     use super::*;
     macro_rules! release {

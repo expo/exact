@@ -429,12 +429,14 @@ impl<'a> Plan<'a> {
         }
         Ok(wire)
     }
-    /// Why a row was refused. With no step, only its conversion to the build's shape
-    /// can refuse it by a field, which is named. A step also reads its own source type,
-    /// which can share an id with the build's, so its refusal keeps the id.
+    /// Why a row was refused. With no step that reads a value, only the conversion to
+    /// the build's shape can refuse it by a field, which is named. A step that reads one
+    /// has its own source type, which can share an id with the build's, so its refusal
+    /// keeps the id.
     fn refused(&self, error: DecodeError) -> Named {
+        let unread = self.steps.iter().all(|(step, _)| step.shapes().is_none());
         match &self.convert {
-            Some(saved) if self.steps.is_empty() => named(error, saved, &self.now),
+            Some(saved) if unread => named(error, saved, &self.now),
             _ => error.into(),
         }
     }

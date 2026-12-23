@@ -168,3 +168,48 @@ fn a_decode_errors_field_is_named_and_its_record_grown_in_every_place() {
     );
     assert_eq!(at(Longer::shape(), 0, 1), None);
 }
+
+/// Two types can share a name while they share a layout. A field with a default is
+/// never the one that a save lacks.
+#[test]
+fn a_field_with_a_default_is_not_named_as_missing() {
+    mod other {
+        use super::*;
+        #[derive(Clone, Copy, Data)]
+        pub struct Stats {
+            pub a: u32,
+            #[data(default)]
+            pub limit: u32,
+        }
+    }
+    #[derive(Clone, Copy, Data)]
+    pub struct Stats {
+        pub a: u32,
+        pub gems: u32,
+    }
+    #[derive(Clone, Copy, Data)]
+    #[data(name = "Pair")]
+    struct Saved(saved::Stats, saved::Stats);
+    #[derive(Clone, Copy, Data)]
+    #[data(name = "Pair")]
+    struct Now(other::Stats, Stats);
+    let stats = data::fnv1a(b"Stats");
+    let at = Saved::shape().reshaped(&Now::shape(), Some((stats, 1)));
+    assert_eq!(at.unwrap().field, "gems");
+}
+
+/// A published page gives these texts, without names.
+#[test]
+fn a_nameless_refusal_says_where_a_field_belongs() {
+    let (ty, tag) = (0x1234, 2);
+    assert_eq!(
+        data::DecodeError::MissingField { ty, tag }.to_string(),
+        "type 0x0000000000001234 was saved without field tag 2; put a new field or variant last \
+         and mark the new field `#[data(default)]`; for any other change, register a migration"
+    );
+    assert_eq!(
+        data::DecodeError::UnknownField { ty, tag }.to_string(),
+        "type 0x0000000000001234 was saved with field tag 2, which it no longer declares; keep \
+         each saved field and variant in its place, or register a migration"
+    );
+}

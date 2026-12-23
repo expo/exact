@@ -467,6 +467,10 @@ impl Shape {
         let within = |id: u64, saved: &[Field], now: &[Field], name: &dyn Fn(&str, u32) -> _| {
             if let Some((_, tag)) = lacks.filter(|(ty, _)| *ty == id) {
                 let field = now.iter().find(|n| n.tag == tag);
+                // Types of one name share an id. The one whose field has a default lacks none.
+                if field.is_some_and(|n| n.default.is_some()) {
+                    return None;
+                }
                 return Some(
                     field.map_or_else(|| name(&tag.to_string(), tag), |n| name(n.name, tag)),
                 );
