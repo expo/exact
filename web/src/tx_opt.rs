@@ -696,7 +696,7 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let external = crate::routes::external_guard(plan, "a");
     Ok(format!(
         "function routeInput(raw,owner){{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}\
-function regionRunLink(event,url,a){{{owner_expr}const guess=regionUrlMap[url.pathname];return (async()=>{{const seq=++regionNavSeq;traversing='link';try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;await nm.handleLink(event,url,owner,seq);}}catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}finally{{traversing=false;}}}})();}}\
+function regionRunLink(event,url,a){{{owner_expr}const guess=regionUrlMap[url.pathname];return (async()=>{{const seq=++regionNavSeq;traversing='link';try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;await nm.handleLink(event,url,owner,seq);}}catch(error){{if(!event.signal.aborted)location.reload();}}finally{{traversing=false;}}}})();}}\
 function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
@@ -734,8 +734,12 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // The codec prelude supplies routeURL, routeRows, urlDecode and urlEncode.
     // Preserve any prefix before scopeKey and keep routeAncestor with routeMove.
     let prefix = take(&["const scopeKey="], "scopeKey")?;
-    let codec_part = format!("{prelude}{prefix}");
-    take(&["function routeMove("], "routeMove")?;
+    // The page's own session declares the rest of this section, but not the single root.
+    let root = take(&["function routeMove("], "routeMove")?
+        .split_once("const routeRoot=")
+        .and_then(|(_, rest)| rest.split_once(';'))
+        .map_or_else(String::new, |(root, _)| format!("const routeRoot={root};"));
+    let codec_part = format!("{prelude}{prefix}{root}");
     let move_part =
         take(&["let nav="], "let nav")?.replacen("function routeMove(", "function _routeMove(", 1);
 
@@ -958,12 +962,14 @@ fn mutation_handler(plan: &Plan, census: &mut crate::census::Census, index: usiz
     format!("({})=>{{{body}}}", crate::window_mode::argument(plan))
 }
 
+/// The navigation has committed its URL when this runs, so a route that fails to load reloads
+/// that URL as a document. Assigning it again would be intercepted again.
 pub(crate) const TX_NAV_HANDLER: &str = concat!(
     "async handler(){const seq=++regionNavSeq;traversing='link';try{",
     "await regionLoad(routeURL(destination).row.name);",
     "event.signal.throwIfAborted();if(seq!==regionNavSeq)return;",
     "routeInput(destination,owner);",
-    "}catch(error){if(!event.signal.aborted)location.assign(event.destination.url);}",
+    "}catch(error){if(!event.signal.aborted)location.reload();}",
     "finally{traversing=false;",
 );
 
