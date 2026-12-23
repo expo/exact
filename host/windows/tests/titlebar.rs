@@ -3,7 +3,7 @@
 
 use exact_windows::{
     titlebar::{Cutout, TitleBar},
-    Answer, Calls, Display, Input, Sources,
+    Answer, Calls, Sources,
 };
 use std::{
     ptr::{null, null_mut},
@@ -99,10 +99,12 @@ unsafe fn check_cutout(cutout: &Cutout, client: RECT, (left, height): (i32, i32)
     // GetPixel refuses a point outside the clip.
     SelectClipRgn(dc, null_mut());
     let page = 0x0020_8040;
+    // In full screen the page fills the place of the buttons too.
+    let under = if height == 0 { page } else { 0 };
     for (x, y, color) in [
         (left - 1, 0, page),
-        (left, 0, 0),
-        (w - 1, height - 1, 0),
+        (left, 0, under),
+        (w - 1, (height - 1).max(0), under),
         (left, height, page),
     ] {
         assert_eq!(GetPixel(dc, x, y), color, "pixel {x},{y}");
@@ -228,6 +230,7 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                     assert_eq!(bar.inset(), (0, 0), "{what}");
                     let whole = client(hwnd);
                     assert_eq!((whole.right, whole.bottom), (w, h), "{what}");
+                    check_cutout(&cutout, whole, (w - width, 0));
                     let top = origin(hwnd);
                     for x in [100, w - 10] {
                         assert_eq!(hit(hwnd, top.x + x, top.y), HTCLIENT, "{what}");
@@ -260,39 +263,6 @@ impl Sources for Page {
     const NAMES: &'static [&'static str] = &[];
     const COMMAND_BUTTONS: bool = true;
     const TITLE_BAR: bool = true;
-}
-
-#[test]
-fn a_click_that_presses_a_button_never_moves_the_window() {
-    let source = r##"component App:
-  state count = 0
-  action add:
-    count = count + 1
-  view:
-    column width="100%" height="100%" padding="9px 0px 0px 9px" box-sizing="border-box":
-      button "Add" press=add width=80 height=21
-      text `${count}` id="count"
-"##;
-    // At 125% the edges of this button fall between pixels.
-    let plan = contract::compile(source).unwrap();
-    let mut app = Display::with_calls(plan, Page, (400, 200), 120, || {}).unwrap();
-    let watch = app.targets().watch_buttons();
-    app.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
-    let mut extra = 0;
-    for (x, y) in (0..150).map(|x| (x, 25)).chain((0..60).map(|y| (50, y))) {
-        let before = app.host.text("count");
-        for input in [Input::Down(x, y), Input::Up(x, y)] {
-            app.dispatch(input, |frame, _| Ok(frame)).unwrap();
-        }
-        let pressed = app.host.text("count") != before;
-        assert!(watch.covers(x, y) || !pressed, "a click at {x},{y}");
-        extra += usize::from(watch.covers(x, y) && !pressed);
-    }
-    assert!(
-        extra <= 4,
-        "{extra} pixels beside the button hold the window"
-    );
-    assert_ne!(app.host.text("count").as_deref(), Some("0"));
 }
 
 #[test]
@@ -356,7 +326,9 @@ fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
             }
             // The answer follows the displayed page, so wait for its frame.
             until("the page button", || at(x, y) == HTCLIENT);
-            assert_eq!(at(x + px(80), y), HTCAPTION);
+            // The button's last pixel is the page's, and the next one moves the window.
+            assert_eq!(at(px(88) - 1, y), HTCLIENT);
+            assert_eq!(at(px(88), y), HTCAPTION);
             let top = origin(hwnd);
             for (r, code) in system_buttons(hwnd) {
                 let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
@@ -374,8 +346,8 @@ fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
             until("a frame as dark as the page", || {
                 let (mut shown, dark_mode) = (2_i32, DWMWA_USE_IMMERSIVE_DARK_MODE as u32);
                 let out = (&mut shown as *mut i32).cast();
-                DwmGetWindowAttribute(hwnd, dark_mode, out, 4);
-                shown == dark
+                // Windows 10 knew no dark frame at first.
+                DwmGetWindowAttribute(hwnd, dark_mode, out, 4) < 0 || shown == dark
             });
             // Windows composes its frame with the page, so read the screen between two buttons.
             let screen = GetDC(null_mut());

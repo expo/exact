@@ -363,20 +363,17 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         caption: app.program.caption.then(Default::default),
         #[cfg(feature = "post-attention")]
         attention: C::POST_ATTENTION.is_some().then(Default::default),
-        #[cfg(feature = "titlebar")]
-        cutout: (C::TITLE_BAR && !cfg!(feature = "warp")).then(Default::default),
         ..Default::default()
     };
     #[cfg(feature = "titlebar")]
     if const {
         assert!(crate::buttons::exposed::<C>() || !C::TITLE_BAR);
-        C::TITLE_BAR
+        C::TITLE_BAR && !cfg!(feature = "warp")
     } {
-        if let Some(cutout) = targets.cutout.clone() {
-            let shown = targets.watch_buttons();
-            let draggable = move |x, y| !shown.covers(x, y);
-            crate::titlebar::TitleBar::install(hwnd, cutout, draggable)?;
-        }
+        let cutout = targets.buttons.share_title_bar();
+        let shown = targets.watch_buttons();
+        let draggable = move |x, y| !shown.covers(x, y);
+        crate::titlebar::TitleBar::install(hwnd, cutout, draggable)?;
     }
     let size = client_size(hwnd)?;
     #[cfg(feature = "player")]
@@ -914,7 +911,7 @@ fn engine<C: crate::Sources>(
             playback
         });
         #[cfg(all(feature = "titlebar", not(feature = "warp")))]
-        let cutout = targets.cutout.clone();
+        let cutout = targets.buttons.cutout().cloned();
         scope.spawn(move || {
             let aware =
                 unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -1153,11 +1150,12 @@ fn blit(
         }
         let painted = draw_frame(dc, frame, pixels);
         ReleaseDC(hwnd, dc);
-        if !painted? && IsIconic(hwnd) == 0 {
+        let painted = painted?;
+        if !painted && IsIconic(hwnd) == 0 {
             return Err("could not display the window frame".into());
         }
         #[cfg(feature = "titlebar")]
-        if let Some(cutout) = cutout {
+        if let Some(cutout) = cutout.filter(|_| painted) {
             cutout.tint(hwnd, frame, pixels.0);
         }
     }

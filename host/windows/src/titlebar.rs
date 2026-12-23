@@ -220,7 +220,7 @@ impl TitleBar {
         if native == HTCLIENT as LRESULT
             && (0..b.left).contains(&p.x)
             && (0..b.height).contains(&p.y)
-            // Unwinding into Windows would end the process. Leave the point to the page.
+            // A build that unwinds must not unwind into Windows. Leave the point to the page.
             && catch_unwind(AssertUnwindSafe(|| (self.draggable)(p.x, p.y))).unwrap_or(false)
         {
             return HTCAPTION as LRESULT;
@@ -262,11 +262,11 @@ unsafe fn border(dpi: u32) -> i32 {
 }
 
 unsafe fn extend(hwnd: HWND) -> bool {
-    let dpi = GetDpiForWindow(hwnd);
-    let margins = MARGINS {
-        cyTopHeight: border(dpi) + GetSystemMetricsForDpi(SM_CYCAPTION, dpi),
-        ..Default::default()
-    };
+    let mut margins = MARGINS::default();
+    if captioned(hwnd) {
+        let dpi = GetDpiForWindow(hwnd);
+        margins.cyTopHeight = border(dpi) + GetSystemMetricsForDpi(SM_CYCAPTION, dpi);
+    }
     DwmExtendFrameIntoClientArea(hwnd, &margins) >= 0
 }
 
