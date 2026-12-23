@@ -1,16 +1,16 @@
 # Port a mobile app to Exact
 
-Use this guide to move an app from React Native, SwiftUI, UIKit, Jetpack Compose or Android views. You write the screens again in Contract and move calculations to TypeScript. Your server and your design stay as they are. For an app written for Exact 2, follow [Moving from Exact 2](migrate.md).
+Start with one screen of your iOS or Android app. Describe its views, state and requests in Contract. Keep short calculations in a `derive` and move longer functions to TypeScript. For an app written for Exact 2, follow [Moving from Exact 2](migrate.md).
 
 ## Before you start
 
-[Create an app](start.md#create-an-app) and check three things that decide how much you can move today:
+[Create an app](start.md#create-an-app) and check which features work on the hosts you need.
 
 - **Hosts.** Run `exact check ios` and `exact check android` on each screen as you write it. A control can pass on one and be refused on the other. See [Which control each host draws](controls.md#which-control-each-host-draws).
 - **Device features.** Look up each camera, notification or sign-in call in [Where packages run](../../@main/modules/PACKAGES.md#where-packages-run). Several standard packages declare operations that no native host runs yet.
 - **Stored records.** Android has no local collections, and iOS keeps them only for a signed-in account. See [Keep data on the device](data.md).
 
-Then move one screen with a list, a detail screen and one write. It covers routes, requests and state, and shows you what the rest will need.
+After the list works, open a detail screen from a row and save one edit. That exercises navigation and writes before you move the rest of the app.
 
 ## Find the matching feature
 
@@ -18,7 +18,7 @@ Then move one screen with a list, a detail screen and one write. It covers route
 
 | You have | Use in Exact |
 | --- | --- |
-| A function component, a SwiftUI `View` or a composable | A [`component`](contract.md#components-providers-and-slots) with typed `props` |
+| A function component, a `View` or a composable | A [`component`](contract.md#components-providers-and-slots) with typed `props` |
 | `useState`, `@State` or `remember` | [`state`](contract.md#state-derives-and-actions) |
 | `useMemo` or a computed property | `derive` |
 | An event handler or a view model method | `action` |
@@ -26,7 +26,7 @@ Then move one screen with a list, a detail screen and one write. It covers route
 | A fetch when a screen appears | A [`source` and a `resource`](contract.md#resources-and-mutations) |
 | A save, with a loading state | A [`mutation`](contract.md#send-a-mutation) sent from an action |
 | `setInterval`, `Timer` or a delayed coroutine | A [`task`](contract.md#timers) with `every` or `after` |
-| `Platform.OS` or `#if os(iOS)` | [`exactPage()`](../../@main/modules/BUILTINS.md), which reports `platform` |
+| `Platform.OS` | [`exactPage()`](../../@main/modules/BUILTINS.md) reports `platform` at runtime. Both branches must pass the host's checks. |
 | `Dimensions` or a size class | `exactViewport()`, which reports `width`, `height` and the safe area |
 
 ### Views and controls
@@ -41,7 +41,7 @@ Then move one screen with a list, a detail screen and one write. It covers route
 | A grouped settings screen | `list listStyle="inset-grouped"` with a `section` for each group |
 | `Pressable`, `Button` | `button` with `press` |
 | `TextInput`, `TextField`, `EditText` | `input` with `value` and `input` |
-| `Switch`, `Toggle` | `input type="checkbox" switch` |
+| `Switch`, `Toggle` | `input type="checkbox" switch` on iOS. Android accepts it but doesn't draw it yet. |
 | `Image`, `AsyncImage` | `image` with `alt` and a size |
 | SF Symbols or Material icons | [`image "symbol:add"`](styles.md#icons-and-symbols) |
 | `Alert` | `dialog role="alertdialog"` |
@@ -65,7 +65,7 @@ Then move one screen with a list, a detail screen and one write. It covers route
 
 ## Move one screen
 
-This React Native screen loads a list of tasks and can hide the ones that are done.
+This screen loads a list of tasks and can hide the ones that are done. Each task has a string ID, a title and a boolean `done` flag.
 
 ```tsx
 export function Tasks() {
@@ -91,7 +91,7 @@ export function Tasks() {
 }
 ```
 
-In Contract, the request is a `source`, the filter is a `derive` and the screen handles the reply that hasn't arrived and the one that failed.
+In `app.contract`, declare the request as a `source` and the filter as a `derive`. The screen shows a loading message while the request is pending and offers a retry if it fails.
 
 ```contract
 type Task = {
@@ -114,15 +114,15 @@ component Tasks:
   view:
     column width="100%" height="100%" padding=16 gap=12 box-sizing="border-box":
       text "Tasks" role="heading" aria-level=1
-      button "Show or hide done" press=toggleDone
+      button "Show or hide done" press=toggleDone testId="toggle"
       if pending(tasks):
         text "Loading" role="status"
       elif failed(tasks):
-        button "Try again" press=reload
+        button "Try again" press=reload testId="retry"
       list virtualized=true flex=1 min-height=0 estimated-item-height=44:
         for t in visible key=t.id:
           row min-height=44 align-items="center":
-            text t.title
+            text t.title testId=`task-${t.id}`
 ```
 
 - There is no effect to write. A resource loads when its component appears and again when an argument changes, so `loadTasks(filter)` would follow `filter`.
@@ -130,7 +130,24 @@ component Tasks:
 - `key=t.id` keeps a row's state with its record. Don't use the row's position.
 - `width="100%" height="100%"` on the root makes room for the list, which needs a limited height to scroll.
 
-## Unlearn these habits
+Use the `testId` values in `app.test.contract` to check the port with `exact test`. This test loses the first request, answers the retry and checks that filtering makes no further requests.
+
+```contract-test
+test "Retry and hide completed tasks":
+  before data
+  fail fetch "https://api.example.com/tasks" times 1
+  expect tree has "retry"
+  answer fetch "https://api.example.com/tasks" with 200 [{"id":"a","title":"Read","done":false},{"id":"b","title":"Write","done":true}]
+  tap "retry"
+  clock data
+  expect text "task-b" == "Write"
+  tap "toggle"
+  expect tree missing "task-b"
+  expect text "task-a" == "Read"
+  expect fetch "https://api.example.com/tasks" times == 2
+```
+
+## Check the screen's behavior
 
 - **State changes when the action ends.** An action reads the values from before it ran, and the compiler refuses a read after a write. Name a new value with `let` and use the name. See [Actions read the state before the action](contract.md#actions-read-the-state-before-the-action).
 - **`box` isn't a flex container.** Children of a `box` follow CSS block layout. Use `column` or `row` where you relied on `flex`.
@@ -143,7 +160,7 @@ component Tasks:
 
 Keep short calculations in a `derive`. Move parsing, formatting and validation to [`app.ts`](typescript.md), where each exported function takes its input as arguments and returns a value. On iOS, Android, macOS, Linux and in `exact test`, the ibex engine runs it.
 
-Three things change for most code that comes from another app:
+Check these limits as you move each function.
 
 - **No request in a function.** `fetch` and `setTimeout` aren't available as globals in an ordinary source. Declare the request as a Contract `source` and pass the reply to your function.
 - **No state between calls.** The web refuses a top-level `let`. Keep the value in Contract state, or see [Share TypeScript state across calls](typescript.md#share-typescript-state-across-calls) for Apple hosts.

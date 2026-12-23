@@ -84,6 +84,9 @@ test('a page answers at its path, and every other spelling of it redirects there
   }
   expect(await get('/docs/reference/controls')).toEqual(page);
   expect(await get('/docs/reference/contract-grammar')).toEqual(page);
+  expect(await get('/docs/reference/pitfalls')).toEqual(page);
+  expect(await get('/docs/reference/game-pitfalls')).toEqual(page);
+  expect(await get('/docs/learn/porting-from-mobile')).toEqual(page);
   expect(await get('/docs/exact2/reference/controls')).toEqual(page);
   expect(await get('/docs/start/')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/docs/start.html')).toMatchObject({ status: 308, location: '/docs/start' });
@@ -119,6 +122,9 @@ test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its ar
     ['/reference/pitfalls', '/docs/reference/pitfalls'],
     ['/reference/pitfalls/layout', '/docs/reference/pitfalls/layout'],
     ['/reference/pitfalls/porting-a-mobile-app', '/docs/learn/porting-from-mobile'],
+    ['/reference/pitfalls/porting-a-react-native-app.md', '/docs/learn/porting-from-mobile.md'],
+    ['/docs/exact2/reference/pitfalls/porting-a-react-native-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
+    ['/reference/pitfalls/sound.md', '/docs/builtins.md#play-video-and-audio'],
     ['/reference/pitfalls/transformdragfor-has-one-owner-at-a-time', '/docs/reference/pitfalls/drag-handles'],
     ['/docs/recipes/game', '/docs/learn/games'],
     ['/recipes/game', '/docs/learn/games'],

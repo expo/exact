@@ -68,7 +68,7 @@ export const sections: NavSection[] = [
         route: 'porting',
         path: '/docs/learn/porting-from-mobile',
         source: 'site/pages/porting.md',
-        description: 'Match React Native, iOS and Android features to Contract, then move one screen, its logic and its data.',
+        description: 'Match iOS and Android features to Contract, then move a task list and test how it handles a failed request.',
       },
     ],
   },

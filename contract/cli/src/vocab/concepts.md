@@ -1623,7 +1623,8 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/site/pages/pitfalls.md ("Layout"), docs/site/pages/styles.md ("Safe areas and layout regions"), docs/contract-grammar.md (length strings)
+See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
+and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css

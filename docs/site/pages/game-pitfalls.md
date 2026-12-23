@@ -69,7 +69,7 @@ Rules belong in `tick`, which runs at the rate set by `Registration::hz`. `prese
 
 ### An old save loads with the wrong values
 
-A save stores an enum case and a field by number, counted in the order you declared them. If you add `Green` before `Red`, a save that held `Red` loads as `Green` and reports nothing. Add new cases and fields at the end, and mark a new field `#[data(default)]` so older saves still load.
+A save identifies fields and enum cases by numeric tags. Unless you set a tag with `#[data(tag = n)]`, the declaration order determines it. Adding `Green` before `Red` can make a saved `Red` load as `Green` without an error. Append new cases and fields, and mark a new field `#[data(default)]` so older saves still load.
 
 ```rust
 use exact_game_core::*;
@@ -135,7 +135,7 @@ Browsers offer WebGPU only on secure pages. `http://localhost` counts as secure,
 
 ### The page reports `the game's module did not compile`
 
-The server sent the `.wasm` file with the wrong type. Set `application/wasm` for `.wasm` files on your host.
+Check the worker's request for the `.wasm` file in the browser's Network panel. It needs the compiled module beside the worker, served as `application/wasm`. A missing file, an HTML fallback page or the wrong content type can all cause this error.
 
 ### The frame counter stops
 

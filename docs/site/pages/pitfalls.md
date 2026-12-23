@@ -73,9 +73,11 @@ Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in 
 
 A `scroll` directly inside a bounded `column` scrolls on its own. When a flex wrapper `column` sits between the bounded container and the `scroll` (such as a screen component's root `column` with `flex=1`), that wrapper is at least as tall as its content and stops the `scroll` from scrolling. Add `min-height=0` to the wrapper `column`. The compiler warns about this layout with `lower-scroll-grows`.
 
-### A safe-area inset is always zero
+### A safe-area inset is zero inside a route
 
-On iOS and Android, the default `viewport-fit="auto"` lays out routes inside the safe area and leaves `env(safe-area-inset-top)` at 0. Inside an ordinary route, omit extra inset padding. To draw behind the bars and read the window insets with `env()`, set `viewport-fit="cover"` on the root element. `var(--exact-safe-area-inset-top)` reads the remaining overlap at that box, so it is 0 inside a route that already clears the top edge, on a box that doesn't touch that edge, or inside a `scroll`; release that edge on the route with `-exact-safe-area-ignore="container top"` if you want to pad it yourself. See [Safe areas and layout regions](styles.md#safe-areas-and-layout-regions) for the names. In a test, `prefer safe-area "47 0 34 0"` gives the screen insets to check against.
+On iOS and Android, the default `viewport-fit="auto"` lays out routes inside the safe area and leaves `env(safe-area-inset-top)` at 0. Omit extra padding on an ordinary route. To draw behind the bars and read the [window insets](styles.md#safe-areas-and-layout-regions) with `env()`, set `viewport-fit="cover"` on the root element.
+
+`var(--exact-safe-area-inset-top)` measures the remaining overlap at this box. It reads zero if the route has already cleared the bar, the box is below the safe edge or it sits inside a `scroll`. To supply your own top padding, set `-exact-safe-area-ignore="container top"` on the route. In a test, `prefer safe-area "47 0 34 0"` sets the top inset to 47 and the bottom to 34.
 
 ## Lists and scrolling
 
@@ -139,7 +141,7 @@ A closed `dialog` keeps its content, so a `for` inside it makes every row before
 
 ### The navigation bar has no title
 
-iOS takes the title from a `header` only when it is the first child of the element with the route's `navigationKey`. With a banner above it, the bar shows the Back button alone and the title is drawn in the page. The app compiles without a warning. Put the `header` first and the banner after it.
+Place the `header` first inside the element with the route's `navigationKey`. A document `head` can precede it. With a banner above the `header`, the bar shows the Back button alone and the title is drawn in the page. The app compiles without a warning. Put the banner after the `header`.
 
 ```contract
 routes nav:
@@ -192,7 +194,7 @@ The first screen in a stack stays its root route, so `replace` with another rout
 
 ### The app shows the wrong component
 
-The first component in the file is the app. If you add a helper above `App`, the helper becomes the app and nothing in `App` is checked, so the file can still build with no errors. A test then fails with `found no control`. Keep the root component first and put the others below it.
+Exact opens the first component in the file. If you put a helper above `App`, the app can pass `exact check` and open with just the helper on screen. Tests then fail to find controls in `App`. Move the root component above the helper.
 
 ### A counter of elapsed time stands still
 
@@ -298,9 +300,11 @@ Rows that share one `x` and `y` move together after a release. Keep each photo's
 
 A photo follows one handle at a time. While a finger holds one of its handles, the others do nothing until that finger lifts.
 
-### A drag works on Android and is refused on iOS
+### A drag passes the Android check and fails the iOS check
 
-`transformDragFor` must match one literal ancestor `id`. If the name is misspelled, two ancestors share the ID, or the ID is built from a value such as ``id=`photo-${name}` ``, `exact check ios` and `exact check web` refuse the handle while `exact check android` and `exact check macos` pass. Linux refuses `transformDragFor` altogether. Check every host you ship. [Drag handles](motion.md#drag-handles) lists the other requirements.
+Give the target a unique literal `id` that matches `transformDragFor`. If no ancestor matches, two ancestors share the ID or the ID is built from a value such as ``id=`photo-${name}` ``, `exact check ios` and `exact check web` refuse the handle while `exact check android` and `exact check macos` pass. The web also checks for duplicate IDs outside the chain of ancestors.
+
+Try the gesture on each host. macOS accepts the handle but doesn't deliver the drag, and Linux refuses this example. See [Drag handles](motion.md#drag-handles).
 
 ## Access hatches
 
@@ -314,8 +318,9 @@ component App:
         text "Glow"
 ```
 
-```json
+```json app.json
 {
+  "app": { "id": "org.example.glow", "name": "Glow" },
   "hatches": { "glow": ["ios"] },
   "data": ["tint"]
 }
@@ -401,7 +406,7 @@ component App:
 
 ### A route has no page
 
-A route becomes an HTML file only with `render=build`. Add it to each route that has a fixed path and to `notfound`, which needs it on the web even if you didn't write the line yourself.
+Add `render=build` to each route with a fixed path so the web build writes its HTML file. If you declare a `notfound` route, it also needs `render=build`. If you omit the route, Exact writes a default 404 page.
 
 ```contract
 routes nav:
@@ -435,8 +440,8 @@ A host can accept a control that it doesn't draw yet, as Android does with a `se
 
 ### A browser test reports `unknown`
 
-`exact test web` runs `at`, `tap`, `type`, `back` and `expect text`. Any other step makes the whole case `unknown`, even when the steps before it passed. Keep browser cases short and test the clock, requests and layout with plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
+`exact test web` runs `at`, plain `tap`, `type`, `back` and `expect text`. It checks the whole case before opening a browser. If any step is unsupported, the case is `unknown` and no steps run. Test the clock, requests and layout with plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
 
 ### A resource stays pending in a test
 
-`exact test` sends no HTTP requests, so a resource waits until the test answers it. Put an `answer fetch` rule above the tests, or at the start of the test before any request is sent, to deliver the reply at launch. If the test starts with `before data` to check the loading state first, register `answer fetch` before `before data` and then call `clock data` to deliver the held reply; changing a fixture affects only future requests. [Answer requests](testing.md#answer-requests) shows both.
+`exact test` sends no HTTP requests. Put `answer fetch` before the request it should match. For a resource that loads at launch, put the rule above the first test. If you use `before data` to check the loading screen, follow that check with `clock data` to deliver the reply. A rule added after the request affects only future requests. See [Answer requests](testing.md#answer-requests).
