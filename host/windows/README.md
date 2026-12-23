@@ -1485,6 +1485,12 @@ also shows headings, emphasis and code. Links stay inactive.
 **Copy source** and **Drag source** include the Markdown punctuation.
 Text search keeps the source lines so F3 can find each match.
 
+In an expanded Markdown or text file, press Left or Right to open
+the previous or next .md or .txt file on this page. The reader
+uses the current sort and filter. Each file opens in source view.
+If the file is gone or too large, keep moving with the arrows.
+Escape returns to the list with that file selected.
+
 In a text preview, choose **Copy text** or press Ctrl+Shift+C to
 copy the whole open text. This includes lines outside the window
 and leaves out search highlighting and line numbers. To pick up
