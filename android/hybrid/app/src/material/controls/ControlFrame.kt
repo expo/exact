@@ -36,8 +36,9 @@ internal class ControlFrame(private val scene: SceneState, private val density: 
         return box
     }
 
-    /** Whether the node has no opacity, transform or gesture of its own. */
+    /** Whether the node has no opacity, transform, gesture or live region of its own. */
     fun plain(node: SceneNode) = node.opacity == 1f && !node.hasGesture &&
+        !node.isAxLivePolite && !node.isAxLiveAssertive &&
         (node.motion?.let { it.scale == 1f && it.tx == 0f && it.ty == 0f } ?: true) &&
         scene.transforms.visual(node.id, null) == null &&
         scene.transforms.dx(node) == 0f && scene.transforms.dy(node) == 0f

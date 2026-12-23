@@ -24,8 +24,8 @@ internal class NativePress(
     private var guard: WindowPress? = null
     private var down: Long? = null
 
-    fun attach(view: View) {
-        guard = view.windowId?.let { WindowPress(scene, it, view.viewTreeObserver, view.hasWindowFocus()) }
+    fun attach(view: View, focus: FocusQueue) {
+        guard = view.windowId?.let { WindowPress(focus, it, view.viewTreeObserver, view.hasWindowFocus()) }
     }
 
     fun detach() {

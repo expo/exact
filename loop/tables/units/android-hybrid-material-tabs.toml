@@ -4,9 +4,11 @@ package = "exact-android"
 paths = [
     "android/hybrid/src/delta",
     "android/hybrid/src/delta.rs",
+    "android/hybrid/src/lib.rs",
     "android/hybrid/src/material.rs",
     "android/hybrid/tests/tab_bar.rs",
     "android/hybrid/tests/wire",
+    "engine/core-engine/src/tab_bar.rs",
     "engine/core-engine/src/viewport.rs",
 ]
 

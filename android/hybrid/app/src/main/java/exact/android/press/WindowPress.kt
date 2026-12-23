@@ -7,17 +7,22 @@ import android.os.SystemClock
 import android.view.ViewTreeObserver
 import android.view.WindowId
 
+/** The thread that hears of window focus. The page and its sheets share it until the last window closes. */
+internal class FocusQueue {
+    var events: Handler? = null
+    var windows = 0
+}
+
 /** One attachment. Only the UI thread touches the view tree and gestures. */
 internal class WindowPress(
-    private val scene: SceneState,
+    private val focus: FocusQueue,
     private val window: WindowId,
     private val tree: ViewTreeObserver,
     initiallyFocused: Boolean,
 ) {
-    // The page and its sheets share one queue. Only the UI thread adds or removes windows.
-    private val focusEvents = scene.focusEvents ?: Handler(
+    private val focusEvents = focus.events ?: Handler(
         HandlerThread("WindowPress").apply { start() }.looper
-    ).also { scene.focusEvents = it }
+    ).also { focus.events = it }
     private val main = Handler(Looper.getMainLooper())
 
     // A Binder callback is addressed to the observer registered at the
@@ -84,7 +89,7 @@ internal class WindowPress(
     }
 
     init {
-        scene.focusWindows++
+        focus.windows++
         tree.addOnWindowFocusChangeListener(listener)
         observe(interval)
     }
@@ -120,8 +125,8 @@ internal class WindowPress(
     fun close() {
         if (tree.isAlive) tree.removeOnWindowFocusChangeListener(listener)
         focusEvents.post { observer?.let(window::unregisterFocusObserver) }
-        if (--scene.focusWindows == 0) {
-            scene.focusEvents = null
+        if (--focus.windows == 0) {
+            focus.events = null
             // Drain pending observer handoffs and the final unregister before leaving.
             focusEvents.looper.quitSafely()
         }

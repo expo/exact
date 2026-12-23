@@ -196,13 +196,16 @@ where
         if boxes.any(|node| edges(node).is_some_and(|(_, end)| end <= top + 1.)) {
             return Some(true);
         }
-        // Padding in the page can keep its content above the list as well.
+        // Padding in the page or its scroll view can keep the last row above the list as well.
         let mut nodes = vec![page.node];
         let mut end = 0f32;
         while let Some(node) = nodes.pop() {
             let item = snapshot.item(node)?;
             if item.children.is_empty() || item.node.flags & exact_scene::flag::SCROLLS != 0 {
-                end = end.max(edges(node)?.1);
+                let port = self
+                    .published_scroll(snapshot.header.revision, node)
+                    .and_then(|slot| self.session.as_ref()?.core().scroll_port(slot));
+                end = end.max(edges(node)?.1 - port.map_or(0., |port| port.padding[2]));
             } else {
                 nodes.extend(&item.children);
             }

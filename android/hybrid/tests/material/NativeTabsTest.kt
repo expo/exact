@@ -313,6 +313,8 @@ class NativeTabsTest {
             check(native(node) { gestureSpec = "" })
             check(!native(node) { flags = flags or FLAG_AX_HIDDEN }) { "The bar spoke ${node.id}" }
             check(native(node) { flags = flags and FLAG_AX_HIDDEN.inv() })
+            check(!native(node) { flags = flags or FLAG_AX_LIVE_POLITE }) { "The bar would not announce ${node.id}" }
+            check(native(node) { flags = flags and FLAG_AX_LIVE_POLITE.inv() })
             check(!native(node) { move(-24f) }) { "The bar left ${node.id} behind" }
             check(native(node) { move(0f) })
             check(!native(node) { move(0f, 5f) }) { "The bar ignored the angle of ${node.id}" }

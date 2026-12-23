@@ -9,10 +9,11 @@ internal typealias ExactControls = FrameLayout
 typealias ControlNode = ChildOrder
 typealias ControlOwner = PlacementOwner
 
-internal inline var SceneNode.nativeControl: Boolean
+// Inlining these would leave this file's name in every class that tests NATIVE_CONTROLS.
+internal var SceneNode.nativeControl: Boolean
     get() = false
     set(value) {}
-internal inline var SceneState.controls: ExactControls?
+internal var SceneState.controls: ExactControls?
     get() = null
     set(value) {}
 

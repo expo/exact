@@ -247,6 +247,11 @@ component App:
         let long = page.replace(title, "text e.name flex=1 testId");
         let entry = r#"navigationBar="none" position="absolute" inset=0"#;
         let padded = long.replace(entry, &format!("{entry} padding-bottom=56"));
+        let scrolls = |padding| {
+            page.replace(entry, &format!("{entry} padding-bottom={padding}"))
+                .replace("column navigationKey", "scroll navigationKey")
+                .replace(title, "text e.name height=900 flex-shrink=0 testId")
+        };
         let gap = body.replace("flex=1 min-height=0", "flex=1 min-height=0 margin-bottom=8");
         // Some(true) means that the page already ends where the tabs begin.
         for (name, body, slot) in [
@@ -273,6 +278,12 @@ component App:
             ),
             ("below a gap", gap, Some(true)),
             ("over padding in the page", padded + &over("0"), Some(true)),
+            (
+                "over a scroll view that pads its end",
+                scrolls(72) + &over("0"),
+                Some(true),
+            ),
+            ("over a scroll view", scrolls(16) + &over("0"), Some(false)),
             ("over the page", format!("{long}{}", over("0")), Some(false)),
             (
                 "over a short page",

@@ -28,8 +28,8 @@ class ControlWindowTest {
         scene.nodes[item.id] = item
         var calls = 0
         val press = NativePress(scene, { page.hasWindowFocus() }, { error("unguarded release") }) { _, _, _ -> calls++ }
-        press.attach(page)
-        val events = checkNotNull(scene.focusEvents)
+        press.attach(page, scene.focus)
+        val events = checkNotNull(scene.focus.events)
         fun settle() {
             val done = CountDownLatch(1)
             events.post { done.countDown() }
@@ -38,9 +38,9 @@ class ControlWindowTest {
         }
         try {
             val sheet = NativePress(scene, { true }, { it() }) { _, _, _ -> error("unexpected click") }
-            sheet.attach(page)
+            sheet.attach(page, scene.focus)
             try {
-                check(scene.focusEvents === events)
+                check(scene.focus.events === events)
             } finally {
                 sheet.detach()
             }
@@ -61,7 +61,7 @@ class ControlWindowTest {
             press.detach()
             controller.pause().stop().destroy()
         }
-        check(scene.focusEvents == null)
+        check(scene.focus.events == null)
         events.looper.thread.join(3000)
         check(!events.looper.thread.isAlive) { "Focus queue survived the last window" }
     }

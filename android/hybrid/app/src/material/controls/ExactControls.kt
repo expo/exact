@@ -2,7 +2,6 @@ package exact.android
 
 import android.content.Context
 import android.content.res.Configuration
-import android.os.Handler
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -26,10 +25,7 @@ open class ControlNode : ChildOrder() {
 open class ControlOwner : PlacementOwner() {
     internal var controls: ExactControls? = null
     internal var tabBar = 0
-
-    // The thread that hears of window focus, and the windows that need it.
-    internal var focusEvents: Handler? = null
-    internal var focusWindows = 0
+    internal val focus = FocusQueue()
 }
 
 /** Find the nodes that a platform view can replace without a scan of the scene. */
@@ -87,7 +83,7 @@ internal fun mountControls(
 /** The page and its platform controls share a window and an input lifetime. */
 internal class ExactControls(
     private val page: FrameLayout,
-    scene: SceneState,
+    private val scene: SceneState,
     private val press: NativePress,
     canvas: ExactCanvasView? = null,
 ) : LinearLayout(page.context), NativeControl {
@@ -155,7 +151,7 @@ internal class ExactControls(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (guarded) press.attach(this)
+        if (guarded) press.attach(this, scene.focus)
     }
 
     override fun onDetachedFromWindow() {
