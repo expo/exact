@@ -805,3 +805,146 @@ fn duo_composers_follow_the_keyboard_guide() -> Result<()> {
     }
     Ok(())
 }
+
+fn resize_bottoms(owner: Frame, safe: Frame, keys: Frame, actual: [f64; 4]) -> bool {
+    let end = owner[1] + owner[3];
+    let band = safe[1] + safe[3];
+    let key = if keys[1] < band { keys[1] } else { end };
+    [key.min(band), key, band, end]
+        .into_iter()
+        .zip(actual)
+        .all(|(a, b)| close(a, b))
+}
+
+fn note_visible(field: Frame, safe: Frame, keys: Frame, end: f64) -> bool {
+    close(end, keys[1].min(safe[1] + safe[3]))
+        && field[3] > 0.
+        && field[1] >= safe[1] - 0.5
+        && field[1] + field[3] <= end + 0.5
+}
+
+#[test]
+fn keyboard_rejects_a_hidden_note_double_insets_and_ignored_siblings() {
+    let owner = [0., 0., 466., 678.];
+    let safe = [0., 82., 382., 562.];
+    let keys = [0., 374., 466., 304.];
+    let rest = [0., 644., 466., 34.];
+    let field = [16., 322., 350., 36.];
+    assert!(note_visible(field, safe, keys, 374.));
+    assert!(!note_visible([16., 350., 350., 36.], safe, keys, 374.));
+    assert!(!note_visible([16., 75., 350., 36.], safe, keys, 374.));
+    assert!(!note_visible(field, safe, keys, 340.));
+    let up = [374., 374., 644., 678.];
+    let down = [644., 678., 644., 678.];
+    assert!(resize_bottoms(owner, safe, rest, down));
+    assert!(resize_bottoms(owner, safe, keys, up));
+    assert!(!resize_bottoms(owner, safe, rest, up));
+    for i in 0..4 {
+        let mut wrong = up;
+        wrong[i] = if i < 2 { 644. } else { 374. };
+        assert!(!resize_bottoms(owner, safe, keys, wrong));
+    }
+}
+
+#[test]
+#[ignore = "needs the software keyboard and a UIKit scrolling route"]
+fn duo_keyboard_list_reveals_the_note_and_resize_preserves_the_document() -> Result<()> {
+    let steps = [
+        json!({"check-keyboard-layout":"yes","wait-for-clock":"settle"}),
+        json!({"press-bar":"Show Keyboard","wait-for-clock":"settle"}),
+        json!({"editor":"Note","edit":"Hello","wait-for-clock":"settle"}),
+        json!({"press-bar":"Hide","wait-for-clock":"settle"}),
+        json!({"scroll":"end","wait-for-clock":"settle"}),
+        json!({"open":"/safe-areas/keyboard-resize","wait-for-clock":"settle"}),
+        json!({"focus":"Resize field","wait-for-clock":"settle"}),
+        json!({"editor":"Resize field","edit":"Draft","wait-for-clock":"settle"}),
+        json!({"press-bar":"Hide","wait-for-clock":"settle"}),
+    ];
+    let states = duo_presentations("KeyboardList", "/safe-areas/keyboard", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for (i, state) in states.iter().enumerate().skip(1) {
+        let k = &state["keyboardLayout"];
+        let safe = frame(&k["safe"]);
+        let keys = frame(&k["keyboard"]);
+        let owner = frame(&k["owner"]);
+        let active = matches!(i, 2 | 3 | 7 | 8);
+        assert_eq!(k["focused"], active, "step {i}");
+        assert_eq!(keys[1] < safe[1] + safe[3], active, "step {i}");
+        let text = |id: &str| label(state, id)["text"].as_str().unwrap();
+        if i < 6 {
+            let port = frame(&k["sa-keyboard-list"]);
+            let inset = frame(&k["adjusted"]);
+            let field = frame(&k["sa-keyboard-field"]);
+            let end = port[1] + port[3] - inset[2];
+            assert_eq!(k["automatic"], true);
+            assert!(close(port[1] + port[3], owner[1] + owner[3]));
+            assert!(close(port[1] + inset[0], safe[1]));
+            assert!(field[0] >= safe[0] && field[0] + field[2] <= safe[0] + safe[2] + 0.5);
+            if i == 1 {
+                assert!(
+                    field[1] + field[3] > end,
+                    "the note must start below the fold"
+                );
+            }
+            assert!(close(end, keys[1].min(safe[1] + safe[3])));
+            assert_eq!(text("sa-keyboard-list-verdict"), "holds");
+            assert_eq!(k["text"], if i >= 3 { "Hello" } else { "" });
+            if active || i == 5 {
+                assert!(note_visible(field, safe, keys, end), "step {i}: {k}");
+            }
+            let reported = |id| {
+                text(id)
+                    .split_whitespace()
+                    .last()
+                    .unwrap()
+                    .parse::<f64>()
+                    .unwrap()
+            };
+            let depth = if active {
+                owner[1] + owner[3] - keys[1]
+            } else {
+                0.
+            };
+            for id in [
+                "sa-keyboard-depth",
+                "sa-keyboard-docked",
+                "sa-keyboard-undocked",
+            ] {
+                assert!(close(reported(id), depth), "{id} at step {i}");
+            }
+            assert!(close(
+                reported("sa-keyboard-guide"),
+                owner[1] + owner[3] - end
+            ));
+        } else {
+            assert_eq!(k["text"], if i >= 8 { "Draft" } else { "" });
+            let window = frame(&k["window"]);
+            let dims: Vec<_> = text("sa-resize-viewport")
+                .split_whitespace()
+                .filter_map(|s| s.parse::<f64>().ok())
+                .collect();
+            assert_eq!(dims, window[2..]);
+            let field = frame(&k["sa-resize-field"]);
+            assert!(note_visible(
+                field,
+                safe,
+                keys,
+                keys[1].min(safe[1] + safe[3])
+            ));
+            let content = text("sa-resize-content")
+                .split_whitespace()
+                .last()
+                .unwrap()
+                .parse::<f64>()
+                .unwrap();
+            let bottoms = ["neither", "container", "keyboard", "both"].map(|name| {
+                let rect = frame(&k[format!("sa-resize-{name}")]);
+                rect[1] + rect[3]
+            });
+            assert!(resize_bottoms(owner, safe, keys, bottoms), "step {i}: {k}");
+            assert!(close(content, bottoms[0]));
+            assert!(matches_edges(text("sa-resize-bottoms"), bottoms));
+        }
+    }
+    Ok(())
+}

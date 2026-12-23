@@ -468,6 +468,35 @@ and removing the margin restored 82 and 34. These samples check the
 settled content. The controlled test exercises the intermediate width
 and checks both native indicator properties.
 
+## Keyboard List and Resizes Content on 2026-12-22 (C25, C27–C29)
+
+Open Keyboard List in Combinations. Tap Show Keyboard, type a note,
+open the Duo and close it again. On iOS 27.2 the inner field ended at
+389 points from the top of the window, 16 points above the keyboard.
+Closing moved the keyboard from 405 to 374. The list gained 9 points of height but narrowed by 485, wrapping
+the text above the note. With the same app plan the field ended at 511
+before the width check and 374 with it. Focus and text survived. The
+native list still fills the page and its adjusted bottom inset changes
+from 264 to 304. Hide restores the 34-point bottom inset.
+
+In Resizes Content, the columns ignore neither region, the container,
+the keyboard and both, in that order. The document keeps its size while
+the keyboard moves. These are bottom edges in window points.
+
+| Simulator | Document | At rest and after Hide | With software keyboard |
+|---|---|---|---|
+| Duo cover | 466 × 678 | 644, 678, 644, 678 | 374, 374, 644, 678 |
+| Duo inner | 951 × 669 | 635, 669, 635, 669 | 405, 405, 635, 669 |
+| SE | 375 × 667 | 584, 667, 584, 667 | No software keyboard |
+
+The SE accepted input and kept its 83-point bottom clearance.
+`duo_keyboard_list_reveals_the_note_and_resize_preserves_the_document`
+compares the mounted field and scroll view with UIKit before and after
+editing. `keyboard_narrower_list` removes width tracking for a visible
+caret away from the edge. The keyboard probe also exercises floating
+and hardware input with controlled frames. An iPad with a floating
+keyboard and physical input still need separate runs.
+
 ## Keyboard Tracking and Composer on 2026-12-22 (C29a, C33a)
 
 In Duo Lab, open Combinations and choose Keyboard Tracking. Focus the
