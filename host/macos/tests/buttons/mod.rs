@@ -717,6 +717,7 @@ fn focus_rings_follow_the_shape_a_button_shows() {
       button testId="pill" aria-label="Pill" press=toggle width=96 height=32 border-radius=(changed ? 0 : 16) background-color="#336699"
       button testId="soft" aria-label="Soft" press=toggle width=120 height=48 border-radius=12 background-color="#336699"
       button testId="corners" aria-label="Corners" press=toggle width=120 height=48 border-top-left-radius=24 border-bottom-right-radius=8 background-color="#336699"
+      button testId="thick" aria-label="Thick" press=toggle width=120 height=48 box-sizing="border-box" border-width=8 border-style="solid" border-color="blue" border-top-left-radius=24 border-bottom-right-radius=8
       button testId="panel" aria-label="Panel" press=toggle width=120 height=48 border-top-right-radius=20 overflow="hidden" backgroundMaterial="sidebar":
         text "Panel"
       button testId="clear" aria-label="Clear" press=toggle width=32 height=32 border-radius=16 background-color="transparent"

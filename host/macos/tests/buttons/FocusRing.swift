@@ -86,6 +86,8 @@ extension ExactMacAppDelegate {
     }
     window.layoutIfNeeded()
     for name in ["pill", "soft", "corners"] { checkPainted(name) }
+    require(control("thick").paint?.top == 8, "missing border")
+    check("thick", ring(control("corners")))
     checkClipped("panel")
     checkRadius("clear", 16, .continuous)
     checkRadius("open", 5, .circular)
