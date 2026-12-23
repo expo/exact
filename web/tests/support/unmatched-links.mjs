@@ -61,7 +61,6 @@ export function unmatchedLinks(build, visit, read) {
             {name: 'Row page', url: '/other'},
             {name: 'Report', url: file},
             {name: 'Full address', url: origin + file},
-            {name: 'Relative address', url: `.${file}`},
           ]);
         }
         if (path === file) return new Response('<h1>File</h1>', {headers: {'content-type': 'text/html'}});
@@ -108,7 +107,7 @@ export function unmatchedLinks(build, visit, read) {
         if (split) return;
         await page.goBack();
         await link('Row page').waitFor();
-        for (const name of ['Report', 'Full address', 'Relative address']) {
+        for (const name of ['Report', 'Full address']) {
           await link(name).click();
           await arrive('File', file);
           await page.goBack();

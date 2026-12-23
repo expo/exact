@@ -1,8 +1,7 @@
 use crate::plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 
-// Stand in an address for an encoded segment and for text that publication cannot know.
-const SEGMENT: &str = "\0";
+// Stands in an address for text that publication cannot know.
 const UNKNOWN: &str = "\u{1}";
 
 pub(crate) fn fragment_link(plan: &Plan, code: exact_plan::Code) -> bool {
@@ -16,15 +15,8 @@ pub(crate) fn unmatched_link(plan: &Plan, code: exact_plan::Code) -> bool {
 
 fn matched(plan: &Plan, address: &str) -> bool {
     let path = address.split(['?', '#']).next().unwrap_or_default();
-    if !path.contains(SEGMENT) {
-        return !path.contains(UNKNOWN) && super::href(plan, path).is_ok();
-    }
-    plan.routes.iter().any(|route| {
-        let pattern = plan.str(route.pattern);
-        pattern.split('/').count() == path.split('/').count()
-            && (pattern.split('/').zip(path.split('/')))
-                .all(|(part, text)| part.starts_with(':') || part == text)
-    })
+    !path.contains(UNKNOWN)
+        && (super::href(plan, path).is_ok() || plan.route_pattern(path).is_some())
 }
 
 /// Follow an address through state and derived values, to a fragment or to a missing route.
@@ -103,6 +95,10 @@ impl FragmentSources {
             texts
         };
         let (starts, ends) = (texts(self), texts(end));
+        let past_the_path = ends.iter().all(|text| text.starts_with(['?', '#']));
+        if starts.contains(UNKNOWN) && past_the_path {
+            return self.clone();
+        }
         if starts.len() * ends.len() > 64 {
             return Self::text(UNKNOWN, true);
         }
@@ -207,7 +203,8 @@ fn fragment_sources(
             }
             O::Call => match F::from_wire(id as u8)? {
                 F::EncodeURIComponent => Some(FragmentSources::text(UNKNOWN, false)),
-                F::EncodeRouteSegment => Some(FragmentSources::text(SEGMENT, false)),
+                // Any segment fits a route's parameter, and this one stands for them all.
+                F::EncodeRouteSegment => Some(FragmentSources::text("0", false)),
                 F::SearchParam | F::Fragment | F::T => Some(FragmentSources::text(UNKNOWN, true)),
                 _ => missing.then(|| FragmentSources::text(UNKNOWN, true)),
             },

@@ -318,12 +318,13 @@ component Go(address: string):
             r#"(id == 3 ? "/" : `/files/${encodeRouteSegment(to)}`)"#,
         ),
         ("", r#"(id == 3 ? "/" : `${shown}/report.pdf`)"#),
+        ("", r#"(id == 3 ? "/" : (path("item", id) + to))"#),
         (
             "",
             r#"(id == 3 ? "/" : shown.replaceAll("items", "files"))"#,
         ),
     ];
-    assert_eq!(missing.map(ships), [true; 7]);
+    assert_eq!(missing.map(ships), [true; 8]);
     let known = [
         ("  notfound render=build\n", "to"),
         ("  redirect \"/old\" -> home\n", r#""/old""#),
@@ -337,8 +338,13 @@ component Go(address: string):
             r#"(id == 3 ? "/" : `/?from=${encodeURIComponent(to)}`)"#,
         ),
         ("", r#"(id == 3 ? "/" : `/#${to}`)"#),
+        ("", r##"(id == 3 ? "/" : (shown + "#top"))"##),
+        (
+            "  search \"/search\" ?q: string\n",
+            r#"path("search", q=to)"#,
+        ),
     ];
-    assert_eq!(known.map(ships), [false; 9]);
+    assert_eq!(known.map(ships), [false; 11]);
 }
 
 #[test]
