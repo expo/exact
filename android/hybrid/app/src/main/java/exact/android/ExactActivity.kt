@@ -1221,6 +1221,8 @@ class ExactActivity : PageActivity() {
                                     drainOwner(settledFlightSeq = flightSeq)
                                 }
                             }
+                            // Recovered input can finish once the owner acknowledges this snapshot.
+                            if (LAYOUT_PANS && whole) scene.finishInterruptedPan()
                             if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.flushPendingNativeViewEvents()
                         },
                     )
