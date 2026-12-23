@@ -1231,3 +1231,76 @@ component KeyboardResize:
         column flex=1 -exact-safe-area-ignore="bottom":
           column id="sa-resize-both" flex=1 padding=6 box-sizing="border-box" background-color="-exact-system-indigo" testId="sa-resize-both":
             text "Both" font-weight=600 color="white"
+
+component EdgeReading:
+  props:
+    label: string
+    value: string
+    name: string
+  view:
+    row gap=8:
+      text label flex=1 color="-exact-secondary-label"
+      text value font-weight=600 testId=name
+
+fn measuredHeight(box: FirstRow) -> string = positionSaid(match box.frame { case some(f) => some(f.height), case none => none })
+fn measuredTop(box: FirstRow) -> string = positionSaid(match box.frame { case some(f) => some(f.y), case none => none })
+
+component EdgeArt:
+  props:
+    routeKey: string
+  resource chain = exactNativeChain("sa-art-body") as shape Hierarchy
+  resource hero = exactGeometry("sa-art-hero") as shape FirstRow
+  resource body = exactGeometry("sa-art-body") as shape FirstRow
+  resource foot = exactGeometry("sa-art-foot") as shape FirstRow
+  derive band = insets(entries(chain).at(0))
+  view:
+    column navigationKey=routeKey position="absolute" inset=0 background-color="-exact-system-indigo" testId="screen-sa-edge-art":
+      header:
+        text "Edge Art" role="heading" aria-level=1
+      image "assets/alpine-water.png" id="sa-art-hero" aria-label="Alpine water" height=200 object-fit="cover" -exact-safe-area-ignore="container top left right" testId="sa-art-hero"
+      column position="absolute" top=0 left=0 right=0 height=0 -exact-safe-area-ignore="container top left right" background-color="light-dark(#ffffffb3, #000000b3)" pointer-events="none" aria-hidden=true testId="sa-art-title-ground"
+      column id="sa-art-body" flex=1 min-height=0 background-color="Canvas" testId="sa-art-body":
+        scroll flex=1 min-height=0:
+          column padding=16 gap=8:
+            text "Edge measurements" font-weight=600 testId="sa-art-caption"
+            text "The photo extends behind the bar and ends 200 points below it."
+            EdgeReading(label="Controller", value=reading(band), name="sa-art-raw")
+            EdgeReading(label="Photo height", value=measuredHeight(hero), name="sa-art-height")
+            EdgeReading(label="Body top", value=measuredTop(body), name="sa-art-start")
+            EdgeReading(label="Footer insets", value=clearOfBars(foot), name="sa-art-insets")
+      column id="sa-art-foot" height=24 background-color="-exact-system-teal" -exact-safe-area-ignore="container bottom left right" aria-hidden=true testId="sa-art-foot"
+
+component IgnoreEdges:
+  props:
+    routeKey: string
+  resource chain = exactNativeChain("sa-ignore-top") as shape Hierarchy
+  resource whole = exactGeometry("sa-ignore-probe") as shape FirstRow
+  resource strip = exactGeometry("sa-ignore-top") as shape FirstRow
+  resource caption = exactGeometry("sa-ignore-top-text") as shape FirstRow
+  resource sides = exactGeometry("sa-ignore-sides") as shape FirstRow
+  resource fill = exactGeometry("sa-ignore-bottom") as shape FirstRow
+  resource fixed = exactGeometry("sa-ignore-aligned") as shape FirstRow
+  view:
+    column navigationKey=routeKey position="absolute" inset=0 testId="screen-sa-ignore":
+      header:
+        text "Ignore Edges" role="heading" aria-level=1
+      column id="sa-ignore-probe" position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none" aria-hidden=true
+      column id="sa-ignore-top" -exact-safe-area-ignore="container top" background-color="-exact-secondary-background" padding-top="calc(var(--exact-safe-area-inset-top) + 8px)" padding-bottom=8 padding-left=16 padding-right=16 testId="sa-ignore-top":
+        text "This label starts 8 points below the bar." id="sa-ignore-top-text" testId="sa-ignore-top-text"
+      scroll flex=1 min-height=0 testId="sa-ignore-scroll":
+        column padding=16 gap=10:
+          text "Top, right, bottom, left" font-weight=600
+          EdgeReading(label="Controller", value=reading(insets(entries(chain).at(0))), name="sa-ignore-raw")
+          EdgeReading(label="Full page", value=clearOfBars(whole), name="sa-ignore-band")
+          EdgeReading(label="Top strip", value=clearOfBars(strip), name="sa-ignore-strip")
+          EdgeReading(label="Label top", value=measuredTop(caption), name="sa-ignore-start")
+          EdgeReading(label="Side strip", value=clearOfBars(sides), name="sa-ignore-row")
+          EdgeReading(label="Bottom fill", value=clearOfBars(fill), name="sa-ignore-fill")
+          EdgeReading(label="Aligned height", value=measuredHeight(fixed), name="sa-ignore-height")
+          text "The teal fill grows into the bottom inset. The indigo block moves to the edge and stays 44 points tall." color="-exact-secondary-label"
+      row id="sa-ignore-sides" -exact-safe-area-ignore="container left right" background-color="-exact-secondary-background" padding-left="calc(var(--exact-safe-area-inset-left) + 16px)" padding-right="calc(var(--exact-safe-area-inset-right) + 16px)" padding-top=8 padding-bottom=8 testId="sa-ignore-sides":
+        text "16 points inside each safe edge" flex=1 testId="sa-ignore-sides-text"
+      row:
+        column id="sa-ignore-bottom" flex=1 -exact-safe-area-ignore="container bottom" background-color="-exact-system-teal" padding-top=8 padding-left=16 padding-right=16 padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 8px)" testId="sa-ignore-bottom":
+          text "Extended fill" font-weight=600 color="black" testId="sa-ignore-bottom-text"
+        column id="sa-ignore-aligned" align-self="flex-end" width=88 height=44 -exact-safe-area-ignore="container bottom align bottom" background-color="-exact-system-indigo" aria-hidden=true testId="sa-ignore-aligned"

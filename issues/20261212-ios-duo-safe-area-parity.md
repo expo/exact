@@ -468,6 +468,33 @@ and removing the margin restored 82 and 34. These samples check the
 settled content. The controlled test exercises the intermediate width
 and checks both native indicator properties.
 
+## Edge Art and Ignore Edges on 2026-12-22 (C30 and C31)
+
+In Duo Lab, open Combinations and choose Edge Art or Ignore Edges.
+These two pages use automatic window fit. Their children can take one
+edge without releasing it for the rest of the page. Going back restores
+the prior fit. Check the original scroll frame, adjusted insets and
+offset in `duo_art_and_edge_choices_follow_the_page`.
+
+| iOS 27.2 simulator | Picture width × height | Body width | Top label y | Footer height | Aligned height |
+|---|---|---|---|---|---|
+| Duo cover | 466 × 282 | 382 | 90 | 58 | 44 |
+| Duo inner | 951 × 282 | 867 | 90 | 58 | 44 |
+| SE | 375 × 326 | 375 | 134 | 107 | 44 |
+
+The photo starts at the window origin. Only the area behind the title
+gets a translucent background. The body starts 200 points below the
+top guide. The 24-point footer extends through the bottom inset. On
+Ignore Edges the top label starts 8 points below the guide and the side
+label stays 16 points inside both safe edges. The bottom fill grows.
+The aligned block moves to the window edge without growing. Repeat
+with each page visible while opening and closing the Duo.
+
+C32 and C36 still need separate coverage. An iOS build of a column with
+`-exact-safe-area-padding` set to `20px` or `auto 0` reports
+`lower-unknown-attr`, as does `-exact-additional-safe-area` set to
+`0 0 20px 0`. A matching frame alone would miss the child's local reading.
+
 ## Keyboard List and Resizes Content on 2026-12-22 (C25, C27–C29)
 
 Open Keyboard List in Combinations. Tap Show Keyboard, type a note,

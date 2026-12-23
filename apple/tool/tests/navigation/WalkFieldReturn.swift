@@ -451,6 +451,27 @@ extension FrameObserver {
       reading["navigation"] = controller(page.navigationController)
       reading["tab"] = controller(page.tabBarController)
     }
+    if steps.first?["check-edge-art"] != nil {
+      var layout: [String: Any] = [:]
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key),
+          id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-")
+        else { continue }
+        layout[id] = rect(view.convert(view.bounds, to: window))
+        if let picture = view as? UIImageView, id == "sa-art-hero" {
+          layout["loaded"] = picture.image != nil
+          layout["cover"] = picture.contentMode == .scaleAspectFill
+        }
+        if id == "sa-art-hero" || id == "sa-ignore-top-text",
+          let page = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
+        {
+          layout["safe"] = rect(page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window))
+          layout["owner"] = rect(page.convert(page.bounds, to: window))
+        }
+      }
+      reading["artLayout"] = layout
+    }
     if steps.first?["check-keyboard-layout"] != nil,
       let root = window.rootViewController?.viewIfLoaded
     {

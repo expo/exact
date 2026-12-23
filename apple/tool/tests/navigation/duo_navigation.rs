@@ -948,3 +948,154 @@ fn duo_keyboard_list_reveals_the_note_and_resize_preserves_the_document() -> Res
     }
     Ok(())
 }
+
+fn edge_picture(owner: Frame, safe: Frame, hero: Frame, body: Frame, foot: Frame) -> bool {
+    let [x, y, w, h] = owner;
+    let [left, top, width, height] = safe;
+    close(hero[0], x)
+        && close(hero[1], y)
+        && close(hero[2], w)
+        && close(hero[1] + hero[3], top + 200.)
+        && close(body[0], left)
+        && close(body[1], top + 200.)
+        && close(body[2], width)
+        && close(body[1] + body[3], top + height - 24.)
+        && close(foot[0], x)
+        && close(foot[2], w)
+        && close(foot[1], top + height - 24.)
+        && close(foot[1] + foot[3], y + h)
+}
+
+fn bottom_pair(owner: Frame, safe: Frame, fill: Frame, fixed: Frame) -> bool {
+    let end = owner[1] + owner[3];
+    close(fill[1] + fill[3], end)
+        && fill[1] < safe[1] + safe[3]
+        && close(fixed[1] + fixed[3], end)
+        && close(fixed[3], 44.)
+        && close(fill[0], safe[0])
+        && close(fill[0] + fill[2], fixed[0])
+        && close(fixed[0] + fixed[2], safe[0] + safe[2])
+}
+
+#[test]
+fn edge_art_rejects_clipped_paint_double_clearance_and_a_stretched_aligned_box() {
+    let owner = [0., 0., 466., 678.];
+    let safe = [0., 82., 382., 562.];
+    let art = |hero, body, foot| edge_picture(owner, safe, hero, body, foot);
+    let hero = [0., 0., 466., 282.];
+    let body = [0., 282., 382., 338.];
+    let foot = [0., 620., 466., 58.];
+    assert!(art(hero, body, foot));
+    assert!(!art([0., 82., 382., 200.], body, foot));
+    assert!(!art([0., 0., 382., 282.], body, foot));
+    assert!(!art(hero, [0., 364., 382., 256.], foot));
+    assert!(!art(hero, body, [0., 620., 466., 24.]));
+    let fill = [0., 600., 294., 78.];
+    assert!(bottom_pair(owner, safe, fill, [294., 634., 88., 44.]));
+    assert!(!bottom_pair(owner, safe, fill, [294., 600., 88., 78.]));
+    assert!(!bottom_pair(owner, safe, fill, [294., 600., 88., 44.]));
+}
+
+#[test]
+#[ignore = "compares mounted edge art, labels and aligned fills with UIKit"]
+fn duo_art_and_edge_choices_follow_the_page() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle","observe-wake-pair":"yes"}),
+        json!({"open":"/safe-areas/edge-art","wait-for-clock":"settle"}),
+        json!({"open":"/safe-areas/ignore","wait-for-clock":"settle"}),
+        json!({"back":"yes","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle"}),
+        json!({"back":"yes","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+    ];
+    let states = duo_presentations("EdgeArt", "/safe-areas/nav-inline", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for (i, state) in states.iter().enumerate().skip(1) {
+        if matches!(i, 1 | 6 | 7) {
+            assert_eq!(state["url"], "/safe-areas/nav-inline");
+            assert_eq!(state["contentScroll"]["automatic"], true);
+            for key in ["frame", "adjusted", "offset"] {
+                assert_eq!(state["contentScroll"][key], states[1]["contentScroll"][key]);
+            }
+            assert_eq!(
+                label(state, "nav-inline-first-top-verdict")["text"],
+                "holds"
+            );
+            continue;
+        }
+        let layout = &state["artLayout"];
+        let owner = frame(&layout["owner"]);
+        let safe = frame(&layout["safe"]);
+        let [x, y, w, h] = owner;
+        let [left, top, width, height] = safe;
+        let raw = [
+            top - y,
+            x + w - left - width,
+            y + h - top - height,
+            left - x,
+        ];
+        let edges = |id: &str, expected: Frame| {
+            let text = label(state, id)["text"].as_str().unwrap();
+            assert!(
+                matches_edges(text, expected),
+                "{id}: {text} vs {expected:?}"
+            );
+        };
+        let get = |id: &str| frame(&layout[id]);
+        let number = |id: &str| {
+            label(state, id)["text"]
+                .as_str()
+                .unwrap()
+                .parse::<f64>()
+                .unwrap()
+        };
+        if i == 3 {
+            edges("sa-ignore-raw", raw);
+            edges("sa-ignore-band", raw);
+            edges("sa-ignore-strip", [raw[0], 0., 0., 0.]);
+            edges("sa-ignore-row", [0., raw[1], 0., raw[3]]);
+            edges("sa-ignore-fill", [0., 0., raw[2], 0.]);
+            assert!(close(get("sa-ignore-top")[1], y));
+            let caption = get("sa-ignore-top-text");
+            assert!(close(number("sa-ignore-start"), caption[1]));
+            assert!(close(number("sa-ignore-height"), 44.));
+            assert!(
+                close(caption[0], left + 16.)
+                    && close(caption[1], top + 8.)
+                    && close(caption[2], width - 32.)
+            );
+            let row = get("sa-ignore-sides");
+            assert!(close(row[0], x) && close(row[2], w));
+            let label = get("sa-ignore-sides-text");
+            assert!(close(label[0], left + 16.) && close(label[2], width - 32.));
+            assert!(bottom_pair(
+                owner,
+                safe,
+                get("sa-ignore-bottom"),
+                get("sa-ignore-aligned")
+            ));
+            let text = get("sa-ignore-bottom-text");
+            assert!(text[1] + text[3] <= top + height);
+        } else {
+            assert_eq!(layout["loaded"], true);
+            let ground = get("sa-art-title-ground");
+            for (actual, target) in ground.into_iter().zip([x, y, w, raw[0]]) {
+                assert!(close(actual, target));
+            }
+            assert!(close(number("sa-art-height"), 200. + raw[0]));
+            assert!(close(number("sa-art-start"), 200. + raw[0]));
+            assert_eq!(layout["cover"], true);
+            edges("sa-art-raw", raw);
+            edges("sa-art-insets", [0., raw[1], raw[2], raw[3]]);
+            assert!(edge_picture(
+                owner,
+                safe,
+                get("sa-art-hero"),
+                get("sa-art-body"),
+                get("sa-art-foot")
+            ));
+            assert!(first_row(get("sa-art-body"), get("sa-art-caption")));
+        }
+    }
+    Ok(())
+}
