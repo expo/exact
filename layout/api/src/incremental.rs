@@ -395,30 +395,38 @@ impl LayoutJob {
     }
     pub fn intern_calc(&mut self, expr: CalcExpression) -> CalcId {
         finished!(self, "intern_calc", "turn", "batch of writes", "layout");
-        for (i, existing) in self.tree.calc.expressions.iter().enumerate() {
-            if existing.px.to_bits() == expr.px.to_bits()
-                && existing.fraction.to_bits() == expr.fraction.to_bits()
-                && existing.percent == expr.percent
-            {
-                return CalcId(i as u32);
-            }
-        }
-        self.tree.calc.insert(expr)
+        let calc = &mut self.tree.calc;
+        calc.find(&[expr]).unwrap_or_else(|| calc.insert(expr))
     }
 
-    /// Add pixels to a length. `auto` counts as none, and a sizing keyword stays as it is.
-    pub fn add_px(&mut self, value: LengthValue, added: f32) -> LengthValue {
-        match value {
-            _ if added == 0. => value,
-            LengthValue::Auto => LengthValue::Px(added),
-            LengthValue::Px(px) => LengthValue::Px(px.max(0.) + added),
-            _ => match value.sum(&self.tree.calc) {
-                Some(mut sum) => {
-                    sum.px += f64::from(added);
-                    LengthValue::Calc(self.intern_calc(sum))
-                }
-                None => value,
-            },
+    /// Adds `added` to a length, whose own pixels count as no less than `least`. `auto` counts
+    /// as none, and a sizing keyword stays as it is.
+    pub fn add_length(
+        &mut self,
+        value: LengthValue,
+        added: LayoutUnit,
+        least: LayoutUnit,
+    ) -> LengthValue {
+        let calc = &self.tree.calc;
+        let own = match value {
+            _ if added == LayoutUnit::ZERO => return value,
+            LengthValue::Px(_) => resolve_length(value, None, calc).ok().flatten(),
+            LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => {
+                let sum = self.tree.calc.add_to_comparison(id, added.to_f64());
+                return LengthValue::Calc(sum);
+            }
+            _ => None,
+        };
+        let mut sum = match value.sum(calc) {
+            Some(sum) => sum,
+            None if value == LengthValue::Auto => CalcExpression::default(),
+            None => return value,
+        };
+        sum.px = own.map_or(sum.px, |own| own.max(least).to_f64()) + added.to_f64();
+        // Single precision holds no 1/64 px from 262,144 px on.
+        match LengthValue::Px(sum.px as f32) {
+            px if px.sum(calc) == Some(sum) => px,
+            _ => LengthValue::Calc(self.intern_calc(sum)),
         }
     }
 
