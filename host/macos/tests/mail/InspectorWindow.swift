@@ -66,7 +66,7 @@ extension ExactMacAppDelegate {
         until("native chain disagreed with inspector safe area") {
           let values = [pane.safeAreaInsets.top, window.contentView!.safeAreaInsets.top]
           let expected = values.map { String(Int($0.rounded())) }.joined(separator: ",")
-          return host.snapshot?.text(find("reported")!)?.hasPrefix(expected + "/") == true
+          return host.snapshot?.text(find("reported")!).hasPrefix(expected + "/") == true
         }
       }
     }
