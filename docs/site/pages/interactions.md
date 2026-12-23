@@ -237,6 +237,19 @@ component Groceries:
 - iOS, macOS and Android draw swipe to delete. The web and Linux refuse it.
 - The web refuses a `list` with a `for` that is not virtualized.
 
+To keep a title and a source line above the card, put a column of text
+labels in the section header. Each label can have its own font and colour.
+
+```contract
+section:
+  header:
+    column:
+      text "Title"
+      text "Source" font-weight=400 font-size="0.875rem"
+  row:
+    text "Amount"
+```
+
 ### Confirm before removing a row
 
 On the web, put one `dialog` beside the `column` of repeated rows because a dialog inside a row disappears without firing `close` when that row is removed. Save the order ID before calling `showModal` so the title and the action still refer to that order if the selection changes.
