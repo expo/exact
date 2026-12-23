@@ -4336,7 +4336,7 @@ grow = [
   [17, "Share the declared read workers with a display that has no desktop presenter (LLP 1197 D1)."],
   [22, "Ask a still picture provider once while its source stays mounted (LLP 1197 D1)."],
   [35, "Follow one touch contact from its start in the direct window (LLP 1231.000 D3)."],
-  [96, "Direct CPU presenters soften visible content beneath glass while keeping borders and labels sharp as the box scrolls."],
+  [107, "Direct CPU presenters soften visible content beneath glass while keeping borders and labels sharp as the box scrolls."],
 ]
 
 [[piece]]
