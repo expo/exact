@@ -99,6 +99,9 @@ impl LayoutJob {
                 self.cancel();
                 self.state.txn.retired.clear();
                 self.state.deferred.drop_turn(&self.state.arena);
+                if let Some(work) = &mut self.state.spare_work {
+                    work.memos_of = Default::default();
+                }
                 // What an abandoned revalidation kept goes with the turn's releases.
                 self.retire_isolated();
                 let count = self.state.txn.undo.len();
