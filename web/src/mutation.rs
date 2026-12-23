@@ -905,7 +905,7 @@ pub(crate) fn script(
         crate::media::retire_surface_hooks(plan),
     );
     let mut row_hooks = controls.rows(&remove_tree);
-    row_hooks.stable_focus = crate::active::regroups(plan) || variable_address;
+    row_hooks.stable_focus = crate::active::focus_placement(plan) || variable_address;
     // A managed field stops accepting events at controlDrop. Deliver its blur
     // before retirement when the patch owns focus loss.
     if patch_guard && row_hooks.control_drop && !retire && focus_loss {

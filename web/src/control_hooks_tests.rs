@@ -1096,18 +1096,72 @@ fn a_lowered_input_hands_over_the_value_of_its_control() {
     }
 }
 
+fn keeps_focus(source: &str, development: bool) -> bool {
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = development;
+    let result = crate::build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    std::fs::read_to_string(request.out.join("index.html"))
+        .unwrap()
+        .contains(crate::control_emission::FOCUSED_PLACEMENT)
+}
+
 #[test]
 fn only_a_changing_list_pays_to_keep_focus_in_place() {
     let publish = |rows: &str| {
-        let (_temp, request) = crate::regressions_tests::fixture(&format!(
+        let source = format!(
             "component App:\n  state n = 0\n  state rows = [\"a\", \"b\"]\n  action press(key: string):\n    n = n + 1\n    rows = rows.concat([key])\n  view:\n    column:\n      input keydown=press aria-label=\"Name\"\n      for row in {rows} key=row:\n        text `${{row}}`\n      text `${{n}}`\n      text `${{rows.length}}`\n"
-        ));
-        let result = crate::build(&request);
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        std::fs::read_to_string(request.out.join("index.html")).unwrap()
+        );
+        keeps_focus(&source, true)
     };
-    let keeps = crate::control_emission::FOCUSED_PLACEMENT;
-    assert!(publish("rows").contains(keeps));
-    assert!(!publish("[\"a\", \"b\"]").contains(keeps));
-    assert!(!publish("range(3)").contains(keeps));
+    assert!(publish("rows"));
+    assert!(!publish("[\"a\", \"b\"]"));
+    assert!(!publish("range(3)"));
+}
+
+#[test]
+fn focus_placement_follows_the_argument_that_controls_each_shared_row() {
+    let source = r#"component App:
+  state shown = true
+  action hide(key: string):
+    shown = false
+  view:
+    column:
+      Card(visible=true, marked=shown)
+      Card(visible=false, marked=false)
+      input aria-label="Name" keydown=hide
+component Card(visible: bool, marked: bool):
+  view:
+    column:
+      if visible:
+        text (marked ? "Marked" : "Plain")
+"#;
+    for dev in [false, true] {
+        assert!(!keeps_focus(source, dev));
+        assert!(keeps_focus(
+            &source.replace("visible=false", "visible=shown"),
+            dev
+        ));
+    }
+}
+
+#[test]
+fn focus_placement_skips_display_only_pages() {
+    let source = include_str!("../tests/fixtures/viewport/presence.contract");
+    for dev in [false, true] {
+        assert!(!keeps_focus(source, dev));
+        for target in [
+            "column tabindex=0",
+            "column overflow-y=\"auto\"",
+            "scroll",
+            "button \"Keep\"",
+            "link href=\"https://example.org/\":\n        text \"Home\"",
+        ] {
+            let page = source.replace(
+                "      column:\n        text \"Content\" testId=\"content\"",
+                &format!("      {target}"),
+            );
+            assert!(keeps_focus(&page, dev), "{target}");
+        }
+    }
 }
