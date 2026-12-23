@@ -1558,3 +1558,5 @@
 {"command":"cargo test -p exact-windows-app --features script --test census -- --exact seeded_every_accepted_app_also_passes_the_runner","seconds":0.83,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-windows-api","seconds":0.05,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-windows-raster","seconds":0.02,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_images --cfg exact_dynamic_colours' cargo test -p exact-android --features material-tabs --test tab_bar","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"bun test web/tests/opening-answers.test.mjs","seconds":0.632,"build_seconds":0.0,"evidence":"apportioned"}

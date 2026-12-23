@@ -3318,6 +3318,7 @@ grow = [
   [25, "Size a contained image from the sizes its style gives, once its host has measured it, without passing the image's own ratio to the boxes around it (LLP 1186.000)."],
   [414, "Place blocks under legacy text alignment, and find the gap between floats that Chromium takes for a box or a line, including floats whose edges cross and floats without height (LLP 1186.000 S4.2, S4.4, S7.2)."],
   [119, "Keep per box whether its style suits the cold flex path, so that a first layout does not ask again, and store what a resize replaces once for its root and in smaller records (LLP 1186.006 D6)."],
+  [170, "Release, compare and store the layouts a resize replaces with fewer steps and allocations, and keep the rows of a list as places where an edit can stop (LLP 1186, 1186.006)."],
 ]
 
 [[piece]]
@@ -3637,6 +3638,7 @@ grow = [
   [5, "The Android library links on a Mac again: the thread affinity call is compiled only where the system has it."],
   [50, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
   [8, "Android follows the visible page's status bar style and draws a box's outer shadow, each linked only into an app that declares it."],
+  [48, "Mark the tab list that a host with the optional controls can show as platform tabs, take the drawn one off the page there, and decide the room under the bar again with each page, scroll extent and padding (LLP 1209.005 D1)."],
 ]
 
 [[piece]]

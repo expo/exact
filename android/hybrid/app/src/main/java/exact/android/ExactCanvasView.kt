@@ -755,7 +755,7 @@ class ExactCanvasView(
         val gt = gestures.transformFor(node.id)
         val opacity = gt.opacityOr(node.opacity)
         if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot) || opacity <= 0f ||
-            node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
+            (NATIVE_CONTROLS && node.nativeControl) || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
         val xPx = (node.shownX + scene.transforms.dx(node)) * density + colOffsetXPx
