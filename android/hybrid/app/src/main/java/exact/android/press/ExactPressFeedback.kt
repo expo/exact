@@ -100,7 +100,8 @@ internal class ExactPressFeedback {
         val duration = if (ValueAnimator.areAnimatorsEnabled()) DURATION_MS else 0L
         val from = poses[heldId]?.progress ?: 0f
         poses[heldId] = Pose(view, from, SystemClock.uptimeMillis(), duration)
-        view.postInvalidateOnAnimation()
+        // Join the current frame, as the ripple does.
+        view.invalidate()
     }
 
     private fun letGo() {

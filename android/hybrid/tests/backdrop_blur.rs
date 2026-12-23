@@ -100,3 +100,29 @@ fn a_radius_of_zero_or_less_draws_no_blur() {
         assert!(!delta.windows(4).any(|w| w == MAGIC), "{attr}");
     }
 }
+
+/// A position-only frame has no room for a tail, so a revision that also changes a radius must not
+/// travel as one.
+#[cfg(all(exact_native, exact_backdrop_blur))]
+#[test]
+fn a_radius_that_changes_while_boxes_move_still_arrives() {
+    let src = "component App:\n  state tick = 0\n  action step:\n    tick = tick + 1\n  task ticker mount:\n    every(8, step)\n  view:\n    column width=300 height=600 position=\"relative\"\n      box position=\"absolute\" left=(tick * 3) top=0 width=16 height=16\n      view width=200 height=80 backgroundMaterial=\"progressive-blur\" progressiveBlurRadius=(tick > 2 ? 24 : 16)\n";
+    let mut session = boot(src).unwrap();
+    session.set_test_clock_ms(0.0);
+    let mut radii = Vec::new();
+    let mut packed = 0;
+    for _ in 0..6 {
+        let delta = session
+            .take_and_acknowledge_delta()
+            .expect("a delta per tick");
+        let due = session.next_deadline().expect("the ticker is armed");
+        session.set_test_clock_ms(due.at_ms);
+        session.wake_deadline(due.token, due.at_ms as u64);
+        packed += usize::from(delta[12] == 2);
+        if delta.windows(4).any(|w| w == MAGIC) {
+            radii.extend(tail(&delta).into_iter().map(|(_, radius)| radius));
+        }
+    }
+    assert!(packed > 0, "the moving box must use position-only frames");
+    assert_eq!(radii, [16.0, 24.0]);
+}

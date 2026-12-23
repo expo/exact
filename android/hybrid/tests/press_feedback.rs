@@ -87,3 +87,32 @@ fn a_colour_scheme_change_sends_the_other_pressed_background() {
     let dark = rows(&session.take_and_acknowledge_delta().unwrap()).expect("EXPF tail");
     assert_eq!(dark[0][4], 0xFF00_00FF);
 }
+
+/// A position-only frame has no room for a tail, so a revision that also changes a pressed look
+/// must not travel as one.
+#[cfg(all(exact_native, exact_press_feedback))]
+#[test]
+fn a_look_that_changes_while_boxes_move_still_arrives() {
+    let src = "component App:\n  state tick = 0\n  action step:\n    tick = tick + 1\n  task ticker mount:\n    every(8, step)\n  view:\n    column width=300 height=600 position=\"relative\"\n      box position=\"absolute\" left=(tick * 3) top=0 width=16 height=16\n      button appearance=\"none\" press=step testId=\"tap\" width=80 height=40\n        :active:\n          scale=(tick > 2 ? 0.5 : 0.85)\n        text \"Tap\"\n";
+    let mut session = boot(src);
+    session.set_test_clock_ms(0.0);
+    let mut scales = Vec::new();
+    let mut packed = 0;
+    for _ in 0..6 {
+        let delta = session
+            .take_and_acknowledge_delta()
+            .expect("a delta per tick");
+        let due = session.next_deadline().expect("the ticker is armed");
+        session.set_test_clock_ms(due.at_ms);
+        session.wake_deadline(due.token, due.at_ms as u64);
+        packed += usize::from(delta[12] == 2);
+        scales.extend(
+            rows(&delta)
+                .into_iter()
+                .flatten()
+                .map(|row| f32::from_bits(row[3])),
+        );
+    }
+    assert!(packed > 0, "the moving box must use position-only frames");
+    assert_eq!(scales, [0.85, 0.5]);
+}

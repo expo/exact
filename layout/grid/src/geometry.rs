@@ -86,6 +86,11 @@ impl BoxGeometry {
         self.basis[1].is_none() && self.limits[1][1] == LayoutUnit::MAX
     }
 
+    /// The content size of an axis, where a percentage of an item can resolve against it.
+    pub(crate) fn definite(&self, axis: usize) -> Option<LayoutUnit> {
+        self.basis[axis].filter(|_| axis == 0 || self.definite_block)
+    }
+
     fn inline_transfer(&self, style: &BoxStyle) -> Option<InlineTransfer> {
         let block = self.basis[1].map(|h| h + self.edges[1]);
         let limits = self.limits[1].map(|h| h + self.edges[1]);
@@ -469,12 +474,33 @@ impl ItemGeometry {
         measure: bool,
         calc: &CalcTable,
     ) -> Result<Self, UnitDiagnostic> {
+        let block_basis = (!measure).then_some(area[1].1);
+        Self::with_block_basis(parent, item, area, measure, block_basis, calc)
+    }
+
+    /// `block_basis` is what percentages in the block axis resolve against.
+    pub fn with_block_basis(
+        parent: (&BoxGeometry, &BoxStyle),
+        item: (&BoxStyle, bool),
+        area: [(i64, LayoutUnit); 2],
+        measure: bool,
+        block_basis: Option<LayoutUnit>,
+        calc: &CalcTable,
+    ) -> Result<Self, UnitDiagnostic> {
         let (parent, parent_style) = parent;
         let (style, measured) = item;
         let ratio = AspectRatio::preferred(style.aspect_ratio)?;
         let orthogonal = parent.writing.mode.is_vertical() != style.writing.mode.is_vertical();
         let alignments = [0, 1].map(|axis| item_alignment(parent_style, style, axis));
-        let align = alignments.map(|(align, _)| align);
+        let mut align = alignments.map(|(align, _)| align);
+        // Row lanes stack their items along the inline axis, where one only fills the space
+        // past it once the lanes are full.
+        if matches!(align[0], AlignSelf::Normal | AlignSelf::Stretch)
+            && parent_style.display.is_grid_lanes()
+            && lanes::grid_axis_for(parent_style) == 1
+        {
+            align[0] = AlignSelf::Start;
+        }
         let margin = if all_zero_edges(&style.margin) {
             [[Some(LayoutUnit::ZERO); 2]; 2]
         } else {
@@ -482,7 +508,7 @@ impl ItemGeometry {
             logical_edges(parent.writing, values)
         };
         let size = area.map(|a| a.1);
-        let parent_basis = [Some(size[0]), (!measure).then_some(size[1])];
+        let parent_basis = [Some(size[0]), block_basis];
         let child_basis = if orthogonal {
             [parent_basis[1], parent_basis[0]]
         } else {
@@ -514,7 +540,7 @@ impl ItemGeometry {
             // to shrink-wrapping tables while the row is unresolved.
             let normal_inline = !orthogonal
                 && grid_axis == 0
-                && (measured && align[1] != AlignSelf::Stretch
+                && (measured && (measure || align[1] != AlignSelf::Stretch)
                     || measure && style.display == Display::Table)
                 && resolve_length(style.size[1], child_basis[1], calc)?.is_none();
             // A replaced leaf fits intrinsic limits to an explicit stretch
@@ -1159,31 +1185,6 @@ impl GridFrame {
         }
         Ok(content)
     }
-}
-
-pub(crate) fn clamp_stretch(
-    style: &BoxStyle,
-    axis: usize,
-    size: LayoutUnit,
-    basis: Option<LayoutUnit>,
-    inline: Option<LayoutUnit>,
-    calc: &CalcTable,
-) -> Result<LayoutUnit, UnitDiagnostic> {
-    let edges = box_edges(style, inline, calc)?[axis];
-    let min = if style.min_size[axis] == LengthValue::Auto || style.min_size[axis].is_zero_px() {
-        edges
-    } else {
-        resolve_length(style.min_size[axis], basis, calc)?
-            .map_or(edges, |v| style.specified_border_size(v, axis, edges))
-    };
-    let max = if style.max_size[axis] == LengthValue::Auto {
-        LayoutUnit::MAX
-    } else {
-        resolve_length(style.max_size[axis], basis, calc)?.map_or(LayoutUnit::MAX, |v| {
-            style.specified_border_size(v, axis, edges)
-        })
-    };
-    Ok(size.min(max).max(min))
 }
 
 pub(super) fn block_reads_percentage(style: &BoxStyle, calc: &CalcTable) -> bool {

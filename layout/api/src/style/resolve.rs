@@ -269,6 +269,13 @@ impl ContentBlockLimits {
 }
 
 impl crate::ConstraintSpace {
+    /// Whether a block size the ratio supplies has the content as its minimum. A percentage
+    /// without a basis takes the ratio's size too, but has no such minimum.
+    pub fn ratio_block_grows_to_content(&self, style: &BoxStyle) -> bool {
+        (self.ignore_own_size[1] || style.size[1].is_auto_or_intrinsic())
+            && style.automatic_content_minimum(1)
+    }
+
     /// Apply intrinsic block limits after fitting the inline axis. The parent
     /// owns fixed assignments and can request the unconstrained contribution.
     pub fn fit_ratio_block(
@@ -357,7 +364,7 @@ impl crate::ConstraintSpace {
     }
 
     /// Resolve a preferred size or limit to the border box (CSS Sizing 4 §3.2).
-    #[inline]
+    #[inline(never)]
     pub fn border_size(
         &self,
         style: &BoxStyle,
@@ -507,7 +514,7 @@ fn resolve_nonneg_one(
 }
 
 /// Resolve four non-negative edge lengths (such as padding) against a shared basis.
-#[inline]
+#[inline(never)]
 pub fn resolve_nonneg_edges(
     values: &[LengthValue; 4],
     basis: Option<LayoutUnit>,
@@ -600,7 +607,7 @@ pub fn resolve_margins(
 }
 
 /// Resolve four signed edge lengths (such as margin, with `auto` mapped to zero) against a shared basis.
-#[inline]
+#[inline(never)]
 pub fn resolve_signed_edges(
     values: &[LengthValue; 4],
     basis: Option<LayoutUnit>,
