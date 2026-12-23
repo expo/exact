@@ -4,7 +4,6 @@ import android.os.Build
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
-import kotlin.math.abs
 
 open class KeyboardOwner : ScrollSnapHost() {
     internal val keyboardMotion = KeyboardMotion(this as SceneState)
@@ -18,11 +17,30 @@ open class KeyboardOwner : ScrollSnapHost() {
  * stays the final layout's, which gestures and reports use. Only where it is shown moves.
  */
 internal class KeyboardMotion(private val scene: SceneState) {
-    private class Box(val y: Float, val height: Float, val clipY: Float, val clipHeight: Float) {
-        constructor(node: SceneNode) : this(node.y, node.height, node.clipY, node.clipH)
+    private class Rect(val x: Float, val y: Float, val width: Float, val height: Float) {
+        operator fun minus(o: Rect) = Rect(x - o.x, y - o.y, width - o.width, height - o.height)
+        val isZero get() = x == 0f && y == 0f && sizeIsZero
+        val sizeIsZero get() = width == 0f && height == 0f
+    }
 
-        operator fun minus(o: Box) = Box(y - o.y, height - o.height, clipY - o.clipY, clipHeight - o.clipHeight)
-        val isZero get() = y == 0f && height == 0f && clipY == 0f && clipHeight == 0f
+    private class Box(val bounds: Rect, val clip: Rect) {
+        constructor(node: SceneNode) : this(
+            Rect(node.x, node.y, node.width, node.height),
+            Rect(node.clipX, node.clipY, node.clipW, node.clipH),
+        )
+
+        operator fun minus(o: Box) = Box(bounds - o.bounds, clip - o.clip)
+
+        fun place(node: SceneNode, by: Box, at: Float) {
+            node.x = bounds.x + by.bounds.x * at
+            node.y = bounds.y + by.bounds.y * at
+            node.width = bounds.width + by.bounds.width * at
+            node.height = bounds.height + by.bounds.height * at
+            node.clipX = clip.x + by.clip.x * at
+            node.clipY = clip.y + by.clip.y * at
+            node.clipW = clip.width + by.clip.width * at
+            node.clipH = clip.height + by.clip.height * at
+        }
     }
 
     /** A node in the layout the keyboard leaves, and the scroll offset it showed. */
@@ -50,7 +68,7 @@ internal class KeyboardMotion(private val scene: SceneState) {
 
         // Content that fits is reported as tall as its viewport, so only the smaller viewport bounds it.
         fun scrollable(height: Float): Float {
-            val content = if (contentHeight > to.height) contentHeight else minOf(contentHeight, leftContent)
+            val content = if (contentHeight > to.bounds.height) contentHeight else minOf(contentHeight, leftContent)
             return (content - height).coerceAtLeast(0f)
         }
     }
@@ -64,11 +82,12 @@ internal class KeyboardMotion(private val scene: SceneState) {
     private var keyboard = 0f
     private var from = 0f
 
-    // What remains of the travel above the system bar, and of the keyboard's own.
-    private var above = 0f
-    private var whole = 0f
-    private var heldAbove = 0f
-    private var heldWhole = 0f
+    // A page inside the safe area rests on the system bar. A covering page rests behind it.
+    private var inSafeArea = false
+
+    // What remains of the travel, from 1 to 0.
+    private var remaining = 0f
+    private var held = 0f
 
     fun attach(root: View, onFrame: () -> Unit) {
         if (Build.VERSION.SDK_INT < 30) return
@@ -95,6 +114,7 @@ internal class KeyboardMotion(private val scene: SceneState) {
 
     /** End the canvas at the keyboard once it is still. Until then the canvas continues behind it. */
     fun pad(window: WindowSample, bottom: Float, pad: (WindowSample) -> Unit) {
+        inSafeArea = true
         val still = { pad(window.copy(bottom = bottom)) }
         if (animation == null || bottom <= window.bottom) {
             onStill = null
@@ -105,17 +125,22 @@ internal class KeyboardMotion(private val scene: SceneState) {
         }
     }
 
+    /** The page covers the safe area from now on. */
+    fun unpad() {
+        inSafeArea = false
+        onStill = null
+    }
+
     /** Put every box at its committed place while a delta laid out for [window] is applied. */
     fun hold(window: WindowSample) {
         val previous = laidOut
         val shown = HashMap<Int, Float>()
-        if (whole != 0f && previous != window) {
+        if (remaining != 0f && previous != window) {
             for (id in shifts.keys) scene.nodes[id]?.let { shown[id] = shownScrollY(it, it.scrollY) }
         }
         laidOut = window
-        heldAbove = above
-        heldWhole = whole
-        present(0f, 0f)
+        held = remaining
+        present(0f)
         if (previous == null || previous == window) return
         if (animation != null && previous == window.copy(keyboard = previous.keyboard)) {
             from = previous.keyboard
@@ -143,36 +168,41 @@ internal class KeyboardMotion(private val scene: SceneState) {
                 val node = scene.nodes[id] ?: continue
                 // An authored layout transition owns its box, and a sheet places its own card.
                 if (node.generation != was.generation || node.animatingLayout) continue
-                val shift = Shift(was, node, if (heldWhole == 0f) 1f else 0f)
-                if (!(shift.by.isZero && shift.scrollBy == 0f) && !inDialog(node)) shifts[id] = shift
+                val shift = Shift(was, node, if (held == 0f) 1f else 0f)
+                if (!(shift.by.bounds.isZero && shift.by.clip.isZero && shift.scrollBy == 0f) && !inDialog(node)) shifts[id] = shift
             }
         }
         if (shifts.isEmpty()) return
-        if (left == null) present(heldAbove, heldWhole) else follow()
+        if (left == null) present(held) else follow()
         onFrame()
     }
 
+    val isMoving get() = remaining != 0f
+
     /** Run [block] on committed geometry between frames. */
     fun <T> settled(block: () -> T): T {
-        val a = above
-        val w = whole
-        if (w == 0f) return block()
-        present(0f, 0f)
+        val at = remaining
+        if (at == 0f) return block()
+        present(0f)
         try {
             return block()
         } finally {
-            present(a, w)
+            present(at)
         }
     }
 
     /** Where a scroller at [y] in the final layout is shown now. */
     fun shownScrollY(node: SceneNode, y: Float): Float {
-        val shift = (if (whole == 0f) null else shifts[node.id]) ?: return y
+        val shift = (if (remaining == 0f) null else shifts[node.id]) ?: return y
         return (y + shift.scroll).coerceIn(0f, shift.range)
     }
 
-    /** The height to decode a displaced image at. */
-    fun imageHeight(node: SceneNode): Float? = if (whole == 0f) null else shifts[node.id]?.to?.height
+    /** The size to decode a displaced image at. */
+    fun imageWidth(node: SceneNode): Float? = committed(node)?.width
+
+    fun imageHeight(node: SceneNode): Float? = committed(node)?.height
+
+    private fun committed(node: SceneNode) = if (remaining == 0f) null else shifts[node.id]?.to?.bounds
 
     fun begin(animation: Any) {
         this.animation = animation
@@ -198,48 +228,37 @@ internal class KeyboardMotion(private val scene: SceneState) {
         onStill?.invoke()
         onStill = null
         if (shifts.isEmpty()) return
-        present(0f, 0f)
+        present(0f)
         shifts.clear()
         onFrame()
     }
 
-    // The keyboard covers the system bar, so it displaces what sits above the bar only once it is taller.
-    private fun inset(keyboard: Float) = maxOf(laidOut?.bottom ?: 0f, keyboard)
+    // The keyboard covers the system bar, so it displaces a page above the bar only once it is taller.
+    private fun inset(keyboard: Float) = if (inSafeArea) maxOf(laidOut!!.bottom, keyboard) else keyboard
 
+    // Every box shares the fraction, so boxes that meet in both layouts also meet between them.
     private fun follow() {
-        val to = laidOut!!.keyboard
-        present(remaining(inset(from), inset(to), inset(keyboard)), remaining(from, to, keyboard))
+        val start = inset(from)
+        val end = inset(laidOut!!.keyboard)
+        present(if (start == end) 0f else ((end - inset(keyboard)) / (end - start)).coerceIn(0f, 1f))
     }
 
-    private fun remaining(from: Float, to: Float, at: Float) =
-        if (from == to) 0f else ((to - at) / (to - from)).coerceIn(0f, 1f)
-
-    private fun present(nextAbove: Float, nextWhole: Float) {
-        if (nextAbove == above && nextWhole == whole) return
-        above = nextAbove
-        whole = nextWhole
-        val travel = abs((laidOut?.keyboard ?: 0f) - from)
-        // A box that rested behind the system bar travels the bar's height as well.
-        fun remains(by: Float) = if (abs(abs(by) - travel) < 0.5f) whole else above
-        fun at(by: Float) = by * remains(by)
+    private fun present(next: Float) {
+        if (next == remaining) return
+        remaining = next
         for ((id, shift) in shifts) {
             val node = scene.nodes[id] ?: continue
-            val to = shift.to
             val by = shift.by
-            node.y = to.y + at(by.y)
-            node.height = to.height + at(by.height)
-            node.clipY = to.clipY + at(by.clipY)
-            node.clipH = to.clipHeight + at(by.clipHeight)
+            shift.to.place(node, by, next)
             // The largest scroll offset stays the final layout's.
-            node.contentHeight = shift.contentHeight + at(by.height)
+            if (node.isScrollable) node.contentHeight = shift.contentHeight + by.bounds.height * next
             shift.range = shift.scrollable(node.height)
             // A keyboard that turns back starts at the offset shown then, and Android may first return it
             // to the bottom.
-            val scrolls = remains(shift.scrollBy)
-            shift.start = maxOf(shift.start, scrolls)
-            val scrollBy = if (scrolls == 0f) 0f else shift.scrollBy * scrolls / shift.start
+            shift.start = maxOf(shift.start, next)
+            val scrollBy = if (next == 0f) 0f else shift.scrollBy * next / shift.start
             shift.scroll = (shift.offset + scrollBy).coerceIn(0f, shift.range) - shift.offset
-            val moved = by.height == 0f && by.clipY == 0f && by.clipHeight == 0f
+            val moved = by.bounds.sizeIsZero && by.clip.isZero
             scene.markEnclosingRowDirty(if (moved) node.parentId else id)
         }
     }

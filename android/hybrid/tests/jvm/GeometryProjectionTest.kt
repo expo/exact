@@ -699,6 +699,8 @@ internal fun testKeyboardMotion() {
     val bar = node(2, 1)
     val list = node(3, 1).apply { flags = FLAG_SCROLLS }
     val composer = node(4, 1)
+    // `height: 50%; aspect-ratio: 1`, centered.
+    val square = node(6, 1)
     val field = node(5, 3).apply {
         kind = KIND_FIELD
         y = 640f
@@ -708,6 +710,8 @@ internal fun testKeyboardMotion() {
     val focus = FieldFocus(field.id, field.generation)
     var reveals = 0
     var rows = 1000f
+    scene.roots = intArrayOf(root.id)
+    motion.pad(WindowSample(400f, 800f, 16f, 0f, 0f, 24f, 0f, 0f), 24f) {}
     // Above a 24dp system bar until the keyboard is taller. A covering page passes its own inset.
     fun layOut(keyboard: Float, extra: Float = 0f, width: Float = 400f, inset: Float = maxOf(24f, keyboard)) {
         val height = 800f - inset
@@ -723,6 +727,10 @@ internal fun testKeyboardMotion() {
         list.scrollY = list.scrollY.coerceAtMost(list.maxScrollY)
         composer.y = height - 60f - extra
         composer.height = 60f + extra
+        square.width = height / 2
+        square.height = height / 2
+        square.x = (400f - square.width) / 2
+        square.y = height / 4
         focus.reveal(scene, 0) { node, y ->
             node.moveScroll(0f, y)
             reveals++
@@ -736,7 +744,11 @@ internal fun testKeyboardMotion() {
         close(composer.y, list.y + list.height, "$message: no gap above the composer")
         close(800f - inset, root.height, "$message: root")
         close(800f - inset, root.clipH, "$message: root clip")
-        requireHybridTrue(bar.y == 0f && bar.height == 50f) { "$message: the top bar stays" }
+        requireHybridTrue(bar.y == 0f && bar.height == 50f && bar.contentHeight == 0f) { "$message: the top bar stays" }
+        close(root.height / 2, square.height, "$message: square height")
+        close(root.height / 2, square.width, "$message: square width")
+        close(root.height / 4, square.y, "$message: square top")
+        close((400f - square.width) / 2, square.x, "$message: square left")
     }
     fun offset(expected: Float, message: String) = close(expected, scene.shownScrollY(list), message)
     fun stop(animation: Any) {
@@ -846,6 +858,7 @@ internal fun testKeyboardMotion() {
     stop(hide)
 
     // A page behind the system bar rests under it, so the keyboard moves it from the first frame.
+    motion.unpad()
     layOut(0f, inset = 0f)
     motion.begin(show)
     layOut(300f, inset = 300f)
@@ -865,7 +878,11 @@ internal fun testKeyboardMotion() {
     motion.pad(window.copy(keyboard = 0f), 24f) { edges.add(it.bottom) }
     stop(hide)
     motion.pad(window, 300f) { edges.add(it.bottom) }
-    requireHybridEquals(listOf(24f, 300f, 24f, 300f), edges, "the canvas edge")
+    motion.begin(show)
+    motion.pad(window, 300f) { edges.add(it.bottom) }
+    motion.unpad()
+    stop(show)
+    requireHybridEquals(listOf(24f, 300f, 24f, 300f, 24f), edges, "the canvas edge")
 }
 
 internal fun testPhotoRelease() {

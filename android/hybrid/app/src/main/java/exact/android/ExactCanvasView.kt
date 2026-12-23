@@ -944,7 +944,7 @@ class ExactCanvasView(
             if (node.imageUrl.startsWith("exact-vec:")) {
                 primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
             } else {
-                val requestW = if (node.animatingLayout) node.width * density else wPx
+                val requestW = scene.keyboardMotion.imageWidth(node)?.times(density) ?: if (node.animatingLayout) node.width * density else wPx
                 val requestH = scene.keyboardMotion.imageHeight(node)?.times(density) ?: if (node.animatingLayout) node.height * density else hPx
                 val bmp = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), node.objectFit)
                 if (bmp != null) {

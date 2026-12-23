@@ -950,7 +950,10 @@ class ExactActivity : MotionActivity() {
         if (safe == inSafeArea) return false
         inSafeArea = safe
         resizeSession(h)
-        if (!safe) postOwnerResult { windowInsets.unpad(rootLayout) }
+        if (!safe) postOwnerResult {
+            scene.keyboardMotion.unpad()
+            windowInsets.unpad(rootLayout)
+        }
         return true
     }
 

@@ -5,14 +5,16 @@ package exact.android
 import android.view.View
 
 typealias KeyboardOwner = ScrollSnapHost
-internal inline val SceneState.keyboardMotion get() = KeyboardMotionStub
+internal inline val SceneState.keyboardMotion get() = this
 
-internal object KeyboardMotionStub {
-    inline fun attach(root: View, onFrame: () -> Unit) {}
-    inline fun pad(window: WindowSample, bottom: Float, pad: (WindowSample) -> Unit) = pad(window.copy(bottom = bottom))
-    inline fun hold(window: WindowSample) {}
-    inline fun release() {}
-    inline fun <T> settled(block: () -> T): T = block()
-    inline fun shownScrollY(node: SceneNode, y: Float) = y
-    inline fun imageHeight(node: SceneNode): Float? = null
-}
+internal inline fun SceneState.attach(root: View, onFrame: () -> Unit) {}
+internal inline fun SceneState.pad(window: WindowSample, bottom: Float, pad: (WindowSample) -> Unit) =
+    pad(window.copy(bottom = bottom))
+internal inline fun SceneState.unpad() {}
+internal inline fun SceneState.hold(window: WindowSample) {}
+internal inline fun SceneState.release() {}
+internal inline fun <T> SceneState.settled(block: () -> T): T = block()
+internal inline fun SceneState.shownScrollY(node: SceneNode, y: Float) = y
+internal inline fun SceneState.imageWidth(node: SceneNode): Float? = null
+internal inline fun SceneState.imageHeight(node: SceneNode): Float? = null
+internal inline val SceneState.isMoving get() = false

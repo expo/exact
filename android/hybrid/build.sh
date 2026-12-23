@@ -1228,6 +1228,7 @@ compile_host() {
         "$stage/classes/exact/android/ExactWallClockStubKt.class" \
         "$stage/classes/exact/android/ExactPageStubKt.class" \
         "$stage/classes/exact/android/MotionPreferenceStubKt.class" \
+        "$stage/classes/exact/android/KeyboardMotionStubKt.class" \
         "$stage/classes/exact/android/MaterialBackdropStubKt.class" \
         "$stage/classes/exact/android/ChildOrderStubKt.class" \
         "$stage/classes/exact/android/InputEditTextStubKt.class" \
