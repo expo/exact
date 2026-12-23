@@ -895,6 +895,8 @@ A stale, cancelled, spent, wrong-class, out-of-order, post-closure or reservatio
 
 ### C7. Descriptor codec, style IR and plan-selected link roots
 
+Literal and computed `flex-grow` and `flex-shrink` factors must be nonnegative before conversion and finite in binary32. Preserve small factors so the flex solver can round each item’s share of space (LLP 1186). When two empty columns divide 300 px with grow factors of 100 and 2⁻⁴⁶, the second column gets zero width and the update commits.
+
 A generated product with a computed `z-index` selects the paint reader even when the index is its only open binding. The reader accepts a signed 32-bit integer or `auto`. Zero establishes a stacking context where `auto` would let a descendant escape. A keyed row can supply its own index on insertion. `open_z_index_links_on_its_own_and_matches_literal_paint` checks AppKit selection and agreement with the literal parser at both limits, and rejects fractional and out-of-range values.
 
 AppKit and Android admit `caret-color` as paint. Their linked operations distinguish an explicit `auto` from a colour pair. Publish the choice at the declaring node in `ColourScope` so a change on an ancestor can reach an active editor without restyling every descendant.
