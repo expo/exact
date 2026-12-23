@@ -899,12 +899,20 @@ A view placed at zero scale stays hidden. Move the origin on the scale
 clock so that a separate translation keeps its own timing. When an exit
 interrupts an entry, resolve its stops against the displayed scale and
 shrink about the displayed centre. If that scale is zero, the exit stays
-hidden.
+hidden. An entry that is still rotating is an exception. The in-process
+presentation layer composes its additive matrices in a different order from
+the window server, so the exit can start away from the displayed centre.
+
+A layout transition that reverses during a scale track leaves the track's
+share out of its starting offset. A transition and a keyframe on the same
+channel both play: translations add and scales multiply. While both scales
+run, the centre can drift.
 
 The collection window renders an 80 by 30 toast at 50, 100 and 200 ms. It
 grows from quarter to half scale over 100 ms while it rises for 200 ms.
 The centre follows the rise to within half a pixel. A box caught 8
-points into a slide keeps its centre while its exit shrinks it.
+points into a slide keeps its centre while its exit shrinks it. A box
+placed at half scale and 30 degrees keeps its centre while it turns.
 
 On entry and exit, only the last animation on each channel plays.
 Removing it restores the earlier track at its current time. Keep infinite animations attached

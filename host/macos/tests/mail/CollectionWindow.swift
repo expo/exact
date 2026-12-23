@@ -59,8 +59,9 @@ extension ExactMacAppDelegate {
         }
         let left = sample(1)
         let right = sample(3)
-        guard left.redComponent > 0.8, left.blueComponent < 0.2,
-          scale == 1 ? right.redComponent > 0.8 : right.blueComponent > 0.8
+        // The display profile shifts both colours. Compare their channels.
+        func warmth(_ color: NSColor) -> CGFloat { color.redComponent - color.blueComponent }
+        guard warmth(left) > 0.5, scale == 1 ? warmth(right) > 0.5 : warmth(right) < -0.5
         else { fatalError("scale \(scale) left \(left) right \(right)") }
       }
     }
@@ -257,6 +258,7 @@ extension ExactMacAppDelegate {
       let moving = MacFades.Basis(
         reduced: false, opacity: 1, w: 0.8, h: 0.3, angle: 0, x: 0, y: 0, scale: 0.5)
       checkInterruptedSlide(host.fades, vanish, moving, texture.device)
+      checkPlacedTurn(host.fades, spec.exit[1], moving, texture.device)
       let entry = face.animation(forKey: opacityKey) as? CAKeyframeAnimation
       guard reduced ? entry == nil : abs((entry?.duration ?? 0) - 0.2) < 0.001
       else { fatalError("missing opacity animation on entry") }
@@ -408,6 +410,12 @@ extension ExactMacAppDelegate {
         guard scale > 0.5 && scale < 1,
           abs(edge + 30 * scale - (start.midX + target.minX - live)) < 0.5
         else { fatalError("scale moved the spring centre") }
+        // A held scale keyframe moves the origin. The reversal must not add
+        // that share to the spring as well.
+        host.fades.play([vanish], card, basis, 0, clocks: [(0, nil)])
+        present()
+        guard let shifted = card.presentation()?.position.x, abs(shifted - live - 22.5) < 0.5
+        else { fatalError("missing keyframe origin") }
         precondition(host.performAccessiblePress(reorder.key))
         wait("reversed favorites") { park.frame == start && lake.frame == target }
         // An older worker frame can be snapped to a new display scale
@@ -418,10 +426,13 @@ extension ExactMacAppDelegate {
         guard host.layoutViewport.changed(host) else { fatalError("animated backing scale") }
         host.placementScale = previousScale
         present()
-        guard let reversed = card.presentation(), abs(reversed.position.x - live) < 0.5,
+        guard let reversed = card.presentation(), abs(reversed.position.x - shifted) < 0.5,
           let peer = other.presentation(), abs(peer.position.x - edge) < 0.5,
           abs(peer.affineTransform().a - scale) < 0.01
         else { fatalError("jump on reversing the favorite spring") }
+        for key in card.animationKeys() ?? [] where key.hasPrefix("exact.keyframe.") {
+          card.removeAnimation(forKey: key)
+        }
       }
       let key = "exact.transform.scale.x"
       let keys = [
@@ -714,6 +725,22 @@ extension ExactMacAppDelegate {
   drawKeyframes(slid, 1, [0, 0.07, 0.14], device) { _, ink in
     defer { last = ink.width }
     return abs(ink.midX - 40) <= 0.5 && ink.width < last - 2
+  }
+}
+
+/// A turn keeps the centre of a view that is already scaled and turned.
+@MainActor private func checkPlacedTurn(
+  _ fades: MacFades, _ spin: MotionAnimSpec, _ basis: MacFades.Basis, _ device: MTLDevice
+) {
+  let turned = CALayer()
+  turned.anchorPoint = .zero
+  turned.bounds = CGRect(x: 0, y: 0, width: 80, height: 30)
+  let placed = CGAffineTransform(rotationAngle: .pi / 6).scaledBy(x: 0.5, y: 0.5)
+  turned.setAffineTransform(placed)
+  let centre = CGPoint(x: 40, y: 15).applying(placed)
+  fades.play([spin], turned, basis, 1)
+  drawKeyframes(turned, 1, [0, 0.07, 0.14], device) { _, ink in
+    abs(ink.midX - 12 - centre.x) <= 1 && abs(ink.midY - 24.5 - centre.y) <= 1
   }
 }
 

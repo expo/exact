@@ -95,8 +95,9 @@
     var correction = CGPoint.zero
     // A layout spring and a centred scale both add to position. Recover
     // the scale part from its own clock before replacing either animation.
-    if row.transitions & 17 == 17, let layer = view.layer,
-      layer.animation(forKey: "exact.transform.scale.x") != nil, let live = layer.presentation()
+    if row.transitions & 16 != 0, let layer = view.layer,
+      layer.animationKeys()?.contains(where: { $0.hasSuffix("transform.scale.x") }) == true,
+      let live = layer.presentation()
     {
       let matrix = live.affineTransform()
       let delta = CGFloat(row.scale) - hypot(matrix.a, matrix.b)

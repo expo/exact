@@ -117,13 +117,7 @@
       ("opacity", { $0.opacity.map(Double.init) }),
       ("transform", { $0.rotate.map { Double($0 - b.angle) * .pi / 180 } }),
       // The frame already includes the authored scale. A collapsed view has no visible track.
-      (
-        "transform.scale",
-        { stop in
-          guard b.scale != 0, let scale = stop.scale else { return nil }
-          return Double(scale) / Double(b.scale)
-        }
-      ),
+      ("transform.scale", { b.scale == 0 ? nil : $0.scale.map { Double($0 / b.scale) } }),
       ("transform.translation.x", { $0.translate.map { Double($0.0 + $0.2 * b.w - b.x) } }),
       ("transform.translation.y", { $0.translate.map { Double($0.1 + $0.3 * b.h - b.y) } }),
     ]
