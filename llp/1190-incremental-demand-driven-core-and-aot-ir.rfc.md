@@ -244,7 +244,9 @@ pages and discard those with no live rows. This works in either order of
 acknowledgement and release. A refused turn can leave a mark on a live page.
 
 Freezing a revision links its removed slots in the delta's ascending
-slot order. A replacement for a refused revision keeps the earlier
+slot order. Each list head stores the slot number plus one. Zero denotes
+an empty list. Removal epochs start at one, so zero also marks the
+absence of pending removals. A replacement for a refused revision keeps the earlier
 batch in quarantine too. Acknowledgement links the batch to the front
 of the ready list in constant work. Cancelled creations are reused first.
 After 1,000 rows unmount, 30 replacements of a 12-row window must stay
