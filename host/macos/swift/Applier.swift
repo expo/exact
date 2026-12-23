@@ -1203,6 +1203,8 @@ extension SessionView {
       }
 
       if macosHasMaterial { applyAppMaterialOnBox(box, id, snapshot, self, closed: closedDialog) }
+      // AppKit keeps the focus ring's shape until the view moves or resizes.
+      if box.window?.firstResponder === box { box.noteFocusRingMaskChanged() }
 
       var (role, subrole) = mapAppKitRole(
         node.kind == SceneKind.box.rawValue && !snapshot.hasTable(.authored)

@@ -485,12 +485,20 @@ class SceneControlView: MacChoiceBox {
   override var focusRingMaskBounds: NSRect { bounds }
 
   override func drawFocusRingMask() {
-    if let paint, let context = NSGraphicsContext.current?.cgContext {
-      context.addPath(MacBoxBorder(p: paint, dark: false).path(in: bounds))
-      context.fillPath()
+    let border = paint.map { MacBoxBorder(p: $0, dark: macViewIsDark(self)) }
+    let glass = macBackdropRadius(self)
+    // Fill the shape the way updateLayer paints it, so the corners have the same curve.
+    let shape = CAShapeLayer()
+    shape.frame = bounds
+    if glass == nil, let border, !border.uniform {
+      shape.path = border.path(in: bounds)
     } else {
-      NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+      let styled = glass ?? border?.maxRadius
+      let radius = min(styled ?? 5, min(bounds.width, bounds.height) * 0.5)
+      let curve: CALayerCornerCurve = styled == nil ? .circular : .continuous
+      MacBoxBorder.paintUniform(shape, bg: .black, radius: radius, curve: curve)
     }
+    if let context = NSGraphicsContext.current?.cgContext { shape.render(in: context) }
   }
 
   func applyNativeButton(

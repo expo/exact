@@ -27,6 +27,7 @@ private final class MacMaterialView: NSView {
   private var accent = false
   private var tintSynced = false
   private var capsule = false
+  fileprivate private(set) var radius: CGFloat = 0
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -52,7 +53,7 @@ private final class MacMaterialView: NSView {
     _ material: MacMaterial, tinted: Bool, tintLight: UInt32, tintDark: UInt32,
     interactive: UInt32, radius: CGFloat, capsule: Bool = false, active: Bool
   ) {
-    self.capsule = capsule
+    (self.capsule, self.radius) = (capsule, capsule ? .infinity : radius)
     let resolvedRadius = capsule ? min(bounds.width, bounds.height) * 0.5 : radius
     switch material {
     case .glass(let clear, let prominent):
@@ -150,6 +151,10 @@ func macGlassOwner(_ view: NSView) -> UInt32? {
 func isAppBackdropSubview(_ view: NSView) -> Bool {
   if #available(macOS 26.0, *), view is NSGlassEffectContainerView { return true }
   return (view as? MacMaterialView)?.behindField == false
+}
+
+func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? {
+  (box.subviews.first as? MacMaterialView).flatMap { $0.behindField ? nil : $0.radius }
 }
 
 // Reopening a panel usually creates new scene IDs. Keep only the two
