@@ -7,8 +7,8 @@
 //! platform's own.
 
 use crate::LowerError;
-use contract_syntax::{Attr, Expr, Node};
-use std::collections::BTreeMap;
+use contract_syntax::{Attr, Expr, Node, Span};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn has(attrs: &[Attr], name: &str) -> bool {
     attrs.iter().any(|a| a.name == name)
@@ -155,13 +155,60 @@ fn walk(nodes: &[Node], in_menu: bool, ids: &BTreeMap<&str, Kind>, out: &mut Vec
     }
 }
 
+// Inlining erases the component boundary. Qualify colliding hint ids and their
+// local references together before either host sees the flattened plan.
+#[derive(Default)]
+pub(crate) struct HintIds {
+    declared: BTreeMap<String, bool>,
+    local: BTreeMap<Span, BTreeSet<String>>,
+}
+
+impl HintIds {
+    pub(crate) fn scoped(
+        &self,
+        attr: &Attr,
+        instance: u32,
+        arm: Option<exact_plan::ArmsId>,
+    ) -> Option<Attr> {
+        let names = self.local.get(&attr.span)?;
+        let Expr::Str(value, span) = &attr.value else {
+            return None;
+        };
+        let mut words = Vec::new();
+        for word in value.split_ascii_whitespace() {
+            let mut id = word.to_owned();
+            if names.contains(word) {
+                id = format!("{word}@{instance}.{}", arm.map_or(0, |a| a.0 + 1));
+                while self.declared.contains_key(&id) {
+                    id.push('_');
+                }
+            }
+            words.push(id);
+        }
+        Some(Attr {
+            value: Expr::Str(words.join(" "), *span),
+            ..attr.clone()
+        })
+    }
+}
+
 /// An interest target must exist whenever its invoker does. Each arm and
 /// keyed row has its own set of ids, even in a shared component body.
-pub(crate) fn interest(view: &[Node]) -> Result<Option<contract_syntax::Span>, LowerError> {
+pub(crate) fn interest(view: &[Node], ids: &mut HintIds) -> Result<Option<Span>, LowerError> {
     if !Node::walk(view)
         .any(|n| matches!(n, Node::Element { attrs, .. } if has(attrs, "interestfor")))
     {
         return Ok(None);
+    }
+    for node in Node::walk(view) {
+        if let Node::Element { attrs, .. } = node {
+            if let Some(id) = literal(attrs, "id") {
+                ids.declared
+                    .entry(id.into())
+                    .and_modify(|duplicate| *duplicate = true)
+                    .or_insert(false);
+            }
+        }
     }
     let mut scopes = vec![view];
     let mut first = None;
@@ -169,6 +216,7 @@ pub(crate) fn interest(view: &[Node]) -> Result<Option<contract_syntax::Span>, L
         let mut pending: Vec<_> = scope.iter().collect();
         let mut targets = BTreeMap::new();
         let mut invokers = Vec::new();
+        let mut references = Vec::new();
         while let Some(node) = pending.pop() {
             if matches!(
                 node,
@@ -198,10 +246,32 @@ pub(crate) fn interest(view: &[Node]) -> Result<Option<contract_syntax::Span>, L
                     .and_modify(|unique| *unique = false)
                     .or_insert(hint);
             }
+            for attr in attrs {
+                if matches!(
+                    attr.name.as_str(),
+                    "interestfor"
+                        | "id"
+                        | "aria-describedby"
+                        | "aria-labelledby"
+                        | "aria-controls"
+                        | "aria-activedescendant"
+                        | "popovertarget"
+                        | "commandfor"
+                ) {
+                    if let Expr::Str(value, _) = &attr.value {
+                        references.extend(
+                            value
+                                .split_ascii_whitespace()
+                                .map(|name| ((instance, name), attr.span)),
+                        );
+                    }
+                }
+            }
             if let Some(attr) = attrs.iter().find(|a| a.name == "interestfor") {
                 invokers.push((instance, tag, attr));
             }
         }
+        let mut hints = BTreeSet::new();
         for (instance, tag, attr) in invokers {
             let name = match &attr.value {
                 Expr::Str(id, _) if !id.is_empty() && !id.contains(char::is_whitespace) => {
@@ -222,6 +292,14 @@ pub(crate) fn interest(view: &[Node]) -> Result<Option<contract_syntax::Span>, L
                 );
             }
             first.get_or_insert(attr.span);
+            if let Some(name) = name.filter(|id| ids.declared.get(*id) == Some(&true)) {
+                hints.insert((instance, name));
+            }
+        }
+        for (key, span) in references {
+            if hints.contains(&key) {
+                ids.local.entry(span).or_default().insert(key.1.to_owned());
+            }
         }
     }
     Ok(first)

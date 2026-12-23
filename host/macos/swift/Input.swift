@@ -130,7 +130,7 @@ extension SessionView {
   }
 
   private func tracksPointer(_ event: NSEvent) -> Bool {
-    if let sheet = routeSheets.front {
+    if let sheet = interest.sheet?.window ?? routeSheets.front {
       return (event.window == nil || event.window === sheet)
         && macInputWindow(self) === sheet && !routeSheets.transitioning
     }

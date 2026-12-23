@@ -38,6 +38,16 @@ final class MacInterest {
     }
   }
 
+  private(set) weak var sheet: NSView?
+
+  func track(_ host: SessionView, _ pane: @autoclosure () -> NSView?) {
+    MainActor.assumeIsolated {
+      let previous = host.pointerRoot
+      sheet = pane()
+      host.movePointerTracking(from: previous)
+    }
+  }
+
   private var pointer, focus: Pair?
   private var fromKeyboard = false
   private(set) var timer: Timer?

@@ -255,7 +255,7 @@ final class SessionView: SessionViewBase {
     rootTrackingArea = area
   }
 
-  var pointerRoot: NSView { routeSheets.front?.contentView ?? self }
+  var pointerRoot: NSView { interest.sheet ?? routeSheets.front?.contentView ?? self }
 
   func activePointerRoot(in window: NSWindow?) -> NSView? {
     guard let window, !retired, !routeSheets.transitioning,

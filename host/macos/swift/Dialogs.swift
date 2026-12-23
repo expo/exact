@@ -513,6 +513,7 @@ final class MacDialogHost {
     (content.isHidden, content.frame, content.autoresizingMask) = (false, frame, [.width, .height])
     container.addSubview(content)
     sheetWin.contentView = container
+    if !background { host.interest.track(host, container) }
     host.resnapDescendants(dialogId, in: snapshot)
     refreshSheetSubtreeDisplay(content)
     focusInitialField()
@@ -588,6 +589,11 @@ final class MacDialogHost {
     guard alert != nil || sheetWin != nil || popover != nil else { return }
     stack.first { $0.node == dialogId }?.detach?()
     sheetWin?.makeFirstResponder(nil)
+    if sheetWin != nil, !background, let host {
+      host.interest.track(
+        host, stack.last { openSheets[$0.node] != nil }.flatMap { openSheets[$0.node]?.contentView }
+      )
+    }
     if !background, let window = alert?.window ?? sheetWin { transitions.end(window) }
     if popover != nil { nativePopovers.close(dialogId) }
     if retiring {

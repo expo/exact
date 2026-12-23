@@ -323,6 +323,8 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         else r#"
 typealias MacInterestControl = MacChoiceBox
 struct MacInterest {
+  var sheet: NSView? { nil }
+  @inline(__always) func track(_ host: SessionView, _ pane: @autoclosure () -> NSView?) {}
   var shown: UInt32? { nil }
   @inline(__always) func update(_ host: SessionView, _ hit: NSView?, keyboard: Bool) {}
   @inline(__always) func stale(_ id: UInt32, _ snapshot: Snapshot) -> Bool { false }

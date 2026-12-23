@@ -61,7 +61,7 @@ Bind `beforeunload=leave` on the editor and call `preventDefault()` in `leave` o
 
 ## Show a tooltip
 
-On the web and macOS, put `interestfor` on a button or link. Give its popover a matching literal `id` in the same component, branch and row. The same pair of names works in every keyed row.
+On the web and macOS, put `interestfor` on a button or link. Give its popover a matching literal `id` in the same component, branch and row. You can reuse the same id in every copy of a component and every keyed row.
 
 ```text
 component App:
@@ -73,7 +73,7 @@ component App:
           text ("Save " + label) id="tip" role="tooltip" popover="hint"
 ```
 
-Hovering or focusing the button from the keyboard opens the row’s hint above the scrolling content. Leaving the button, moving focus away or pressing Escape dismisses it. The button keeps its press action. Touch does not start a hover timer.
+Hovering or focusing the button from the keyboard opens the row’s hint above the scrolling content. Leaving the button, moving focus away or pressing Escape dismisses it. Pressing the button with Enter or Space cancels the delay or closes the hint and runs the usual action. Touch does not start a hover timer.
 
 Set `web_tooltips.hover_delay_ms` and `web_tooltips.focus_delay_ms` in `app.json` to choose each delay. Both accept whole milliseconds from 0 through 65535. AppKit uses the system tooltip delay for each setting you omit. The other `web_tooltips` options below apply only on the web.
 

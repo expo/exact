@@ -741,10 +741,11 @@ impl Lowerer<'_> {
                 self.errors.push(e);
                 continue;
             }
+            let scoped = self.hint_ids.scoped(a, *instance, arm);
             if let Err(e) = self.attr(
                 tag,
                 payload_control,
-                (a, expanded),
+                (scoped.as_ref().unwrap_or(a), expanded),
                 scope,
                 locals,
                 &mut bindings,

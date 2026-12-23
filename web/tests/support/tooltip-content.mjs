@@ -154,3 +154,55 @@ export async function interestHints(build, visit, engine, mounted) {
     expect(await open.allTextContents()).toEqual(['Pinned']);
   });
 }
+
+export async function interestCopies(build, visit, mounted) {
+  const source = readFileSync(new URL('../../../host/macos/tests/menus/interest-copies.contract', import.meta.url), 'utf8');
+  const {result, out} = build('interest-copies-' + mounted, source, false, {
+    'app.json': JSON.stringify({name: 'Hints', app: {id: 'dev.exact.hints', name: 'Hints'}, web_mounted_references: mounted}),
+  });
+  expect(result.exitCode, result.stdout.toString()).toBe(0);
+  await visit(readFileSync(out + '/index.html', 'utf8'), async (page, url) => {
+    await page.clock.install();
+    await page.goto(url.href);
+    for (const name of ['First', 'Second', 'Third', 'Fourth']) {
+      const button = page.getByTestId(name);
+      await button.dispatchEvent('pointerover');
+      await page.clock.runFor(380);
+      expect(await page.locator(':popover-open').allTextContents()).toEqual(['Help ' + name]);
+      if (name === 'First' || name === 'Second')
+        expect(await button.getAttribute('aria-describedby')).toBe(await page.getByTestId('tip' + name).getAttribute('id'));
+      await button.dispatchEvent('pointerout');
+    }
+  });
+}
+
+export async function keyboardPress(publish, visit) {
+  const source = `component App:
+  state count = 0
+  action save:
+    count = count + 1
+  view:
+    column:
+      button "Save" interestfor="tip" press=save
+      text "Save draft" id="tip" popover="hint"
+      button "Send" aria-describedby="manual" press=save
+      text "Send draft" id="manual" popover="manual" role="tooltip"
+      text count.toString() testId="count"
+`;
+  await visit(publish('keyboard-hints', source, false), async (page, url) => {
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
+    await page.goto(url.href);
+    const open = page.locator(':popover-open');
+    for (const key of ['Enter', 'Space']) for (const delay of [0, 180]) for (const name of ['Save', 'Send']) {
+      await page.getByRole('button', {name}).focus();
+      await page.clock.runFor(delay);
+      expect(await open.count()).toBe(delay ? 1 : 0);
+      await page.keyboard.down(key);
+      await page.clock.runFor(180);
+      expect(await open.count(), name + ' ' + key + ' at ' + delay + ' ms').toBe(0);
+      await page.keyboard.up(key);
+    }
+    expect(await page.getByTestId('count').textContent()).toBe('8');
+  });
+}

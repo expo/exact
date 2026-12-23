@@ -193,6 +193,12 @@ fn repeated_targets_belong_to_the_invoking_row() {
 fn a_press_opens_its_newly_mounted_target_once() {
     use exact_engine_api::{DialogAction, DialogCommands, Engine};
     for (button, target, action) in [
+        #[cfg(exact_interest)]
+        (
+            r#"commandfor="m" command="show-modal" interestfor="tip""#,
+            "dialog",
+            DialogAction::ShowModal,
+        ),
         (
             r#"commandfor="m" command="show-modal""#,
             "dialog",
@@ -222,6 +228,7 @@ fn a_press_opens_its_newly_mounted_target_once() {
   view
     column
       button "Open" press=mount {button} testId="show"
+      text "Help" id="tip" popover="hint"
       if mounted
         {target} id="m" testId="sheet"
           text "Item"
@@ -367,5 +374,22 @@ fn commands_require_the_right_target_kind_on_mount_and_afterwards() {
         let go = host.node("go");
         assert!(host.scene.row::<Invocation>(go).is_none(), "{command}");
         assert!(host.apply(&Op::Press("go")).contains("Accepted"));
+    }
+}
+
+#[test]
+#[cfg(exact_interest)]
+fn interestfor_keeps_the_component_and_branch_of_the_button() {
+    let mut host = presented(include_str!(
+        "../../../host/macos/tests/menus/interest-copies.contract"
+    ));
+    for name in ["First", "Second", "Third", "Fourth"] {
+        let button = host.node(name);
+        let tip = host.node(&format!("tip{name}"));
+        assert_eq!(
+            host.scene.row::<Invocation>(button).unwrap().0.interest,
+            tip,
+            "{name}"
+        );
     }
 }

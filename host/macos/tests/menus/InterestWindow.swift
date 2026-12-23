@@ -84,6 +84,16 @@ extension ExactMacAppDelegate {
       let sheet = macInputWindow(host)!
       let target = host.views[find(name + "Button")]!
       precondition(sheet.makeFirstResponder(nil))
+      let point = NSPoint(x: target.bounds.midX, y: target.bounds.midY)
+      let event = NSEvent.mouseEvent(
+        with: .mouseMoved, location: target.convert(point, to: nil), modifierFlags: [],
+        timestamp: 0, windowNumber: sheet.windowNumber, context: nil, eventNumber: 0,
+        clickCount: 0, pressure: 0)!
+      delayed(0.2) { host.mouseMoved(with: event) }
+      precondition(sheet.contentView!.trackingAreas.contains { $0.owner === host })
+      shown(name, at: target)
+      host.leavePointer()
+      until("leave " + name) { host.interest.shown == nil }
       precondition(sheet.makeFirstResponder(target))
       shown(name, at: target)
       sheet.sendEvent(key(sheet))
@@ -99,7 +109,7 @@ extension ExactMacAppDelegate {
       precondition((dialog is NSPanel) == (name == "Glass"))
       dialog.sendEvent(key(dialog))
       until("Escape closes " + name + " during delay") { dialog.sheetParent == nil }
-      precondition(host.interest.timer == nil)
+      precondition(host.interest.timer == nil && host.pointerRoot === host)
     }
     let route = focusSheet("route", "Route")
     let target = host.views[find("RouteButton")]!

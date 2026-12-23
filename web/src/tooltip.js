@@ -158,7 +158,9 @@
     /*}else{*//*}interest*/if (current && event.newState === 'open' && event.target !== current.tip && event.target.popover === 'auto') dismiss();
   }, true);
   root.addEventListener('keydown', event => {
-    /*keydown{*/if (current) dismiss();/*}else{*/if (event.key !== 'Escape' || !current) return;
+    /*keydown{*/if (current) dismiss();/*}else{*/if (!current) return;
+    if ((event.key === 'Enter' || event.key === ' ') && current.anchor.contains(event.target)) return dismiss();
+    if (event.key !== 'Escape') return;
     if (current.tip.matches(':popover-open')) event.preventDefault();
     dismiss();/*}keydown*/
   }, true);
