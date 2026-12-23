@@ -206,6 +206,16 @@ impl HostTemplate {
             .any(|e| e.package_id == "runtime/ibex3")
     }
 
+    pub(crate) fn has_image_reader(&self) -> bool {
+        self.images || self.engine == "interim" || self.supports_surface("exact/images", "image")
+    }
+
+    pub(crate) fn has_font_reader(&self) -> bool {
+        self.custom_fonts
+            || self.engine == "interim"
+            || self.supports_surface("exact/fonts", "fonts")
+    }
+
     pub(crate) fn has_vector_reader(&self) -> bool {
         self.svg_vectors
             || self.engine == "interim"

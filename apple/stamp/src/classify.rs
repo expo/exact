@@ -330,15 +330,30 @@ pub(crate) fn classify_and_compile(
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
             .is_empty();
     let needs_link = local || writer == Ok(true) || domains || custom_scheme;
-    if let Some(host) = template.filter(|t| needs_link || !t.gesture_bridge) {
+    if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
-        if needs_gesture_readers(full) {
+        let mut unsupported = |kind: &str, feature: &str| {
             let detail = if needs_link {
-                "The iOS module SDK lacks gesture and layout pan support. Build the app from source.".into()
+                format!("The iOS module SDK lacks {feature} support. Build the app from source.")
             } else {
-                format!("Host `{}` lacks gesture and layout pan support. Update the host pack or build from source.", host.id)
+                format!(
+                    "Host `{}` lacks {feature} support. Update the host pack or build from source.",
+                    host.id
+                )
             };
-            contract_reason(&mut reasons, "gesture_bridge_unsupported", detail);
+            contract_reason(&mut reasons, kind, detail);
+        };
+        if (needs_link || !host.gesture_bridge) && needs_gesture_readers(full) {
+            unsupported("gesture_bridge_unsupported", "gesture and layout pan");
+        }
+        if (needs_link || !host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
+            unsupported("images_unsupported", "image");
+        }
+        if (needs_link || !host.has_font_reader())
+            && (exact_core_link::plan_uses_custom_fonts(full)
+                || !crate::plist::collect_bundled_fonts(req.app_dir, full).is_empty())
+        {
+            unsupported("custom_fonts_unsupported", "custom font");
         }
     }
     let stampable = development && reasons.is_empty();
@@ -625,12 +640,10 @@ fn module_link(
             !id.starts_with("local/") && *id != exact_core_plan::clipboard_identity::PACKAGE_ID
         })
         || exact_core_link::admit_ios(plan, false).is_err()
-        || exact_core_link::plan_uses_images(plan)
         || exact_core_plan::native_tables::uses_audio(plan)
         || exact_core_link::plan_uses_video(plan)
         || exact_core_link::plan_uses_material(plan)
         || exact_core_link::plan_uses_native_tab_bar(plan)
-        || exact_core_link::plan_uses_custom_fonts(plan)
     {
         return false;
     }
@@ -846,10 +859,6 @@ fn classify_plan(
             );
         }
     }
-    let images = template.images || linked("exact/images", "image");
-    if !images && exact_core_link::plan_uses_images(plan) {
-        contract_reason(reasons, "images_unsupported", link_error("image loading"));
-    }
     if exact_core_link::plan_uses_video(plan) && !linked("exact/video", "video") {
         contract_reason(
             reasons,
@@ -888,17 +897,6 @@ fn classify_plan(
             link_error("native UITabBarController projection"),
         );
     }
-    if (exact_core_link::plan_uses_custom_fonts(plan)
-        || !crate::plist::collect_bundled_fonts(app_dir, plan).is_empty())
-        && !template.custom_fonts
-        && !linked("exact/fonts", "fonts")
-    {
-        contract_reason(
-            reasons,
-            "custom_fonts_unsupported",
-            link_error("custom font stack registration"),
-        );
-    }
     for h in &plan.hatches {
         contract_reason(
             reasons,
@@ -928,7 +926,7 @@ fn classify_plan(
         push(reasons, "uikit_style_unsupported", detail, Some(path), None);
     }
     let column = template.parse_style_column()?;
-    let links = if images {
+    let links = if template.has_image_reader() {
         exact_core_link::dynamic_images(column)
     } else {
         exact_core_link::dynamic(column)
