@@ -400,7 +400,9 @@ mod tests;
 
 /// Only UIKit reads the accent mask to follow a view's tint.
 pub fn native_hints(plan: &Plan) -> bool {
-    shared_native_hints(plan) || exact_core_link::plan_paints_accent(plan)
+    shared_native_hints(plan)
+        || exact_core_link::plan_paints_accent(plan)
+        || exact_core_plan::field_decorations(plan)
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {

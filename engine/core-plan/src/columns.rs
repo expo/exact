@@ -27,6 +27,8 @@ pub struct ColumnLink {
     /// Write one node's column from a binding's value through the store given; `false`
     /// where the value was of another kind and the column is unset.
     pub publish: Publish,
+    #[cfg(exact_field_decorations)]
+    pub decoration: fn(&str, &str) -> Option<[u32; 5]>,
 }
 pub type Publish = fn(
     &'static Link,
@@ -41,7 +43,10 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         line: unset_line,
         ..link(exact_num::push_js)
     },
-    kind: if support::WAKE_ROWS
+    #[cfg(exact_field_decorations)]
+    decoration: |_, _| None,
+    kind: if support::FIELD_PAINT
+        || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
         || (support::WHEEL_ROWS && cfg!(exact_host_appkit))
     {
@@ -72,6 +77,15 @@ fn publish(
         Some(Value::Option(None)) => None,
         other => other,
     };
+    #[cfg(exact_field_decorations)]
+    if column == crate::vocab::PropId::Decorations as u16 {
+        let mut json = String::new();
+        let paint = value.map(|record| {
+            exact_plan::value::untyped_json(record, &mut json);
+            Operand::Text(&json)
+        });
+        return turn.set_column(store, id, column, kind, paint);
+    }
     let operand = value.map(|value| match value {
         Value::Bool(on) => Operand::Bool(*on),
         Value::Number(n) => Operand::Number(*n),

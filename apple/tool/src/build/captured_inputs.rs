@@ -318,6 +318,8 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(detail, "swift/SearchResults");
         sources.swift(keyboard, "swift/KeyboardHost");
         sources.swift(self.textarea, "swift/TextArea");
+        sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
+        sources.swift(self.field_decorations, "selection/DecoratedTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");

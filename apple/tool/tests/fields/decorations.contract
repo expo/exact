@@ -1,0 +1,18 @@
+decoration mention color="light-dark(#d52052, #ff85ad)"
+decoration tag background-color="#ffdd88" text-decoration-line="underline"
+component App:
+  state note = "hi @sam"
+  state visible = true
+  derive atSign = note.indexOf("@")
+  derive start = atSign < 0 || !visible ? note.length : atSign
+  derive space = note.slice(start).indexOf(" ")
+  derive end = space < 0 ? note.length + 10 : start + space
+  action typed(value: string):
+    note = value
+  action assign:
+    visible = note != "🌊🌊 @ok"
+    note = "🌊🌊 @ok"
+  view:
+    column padding=48:
+      textarea value=note input=typed aria-label="Note" height=128 decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=start, end=end), TextDecorationSpan(name="tag", start=start, end=start+1)])
+      button "Assign" press=assign

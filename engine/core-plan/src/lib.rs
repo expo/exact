@@ -347,6 +347,10 @@ pub fn wakelock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Wakelock)
 }
 
+pub fn field_decorations(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Decorations)
+}
+
 pub fn orientationlock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Orientationlock)
 }

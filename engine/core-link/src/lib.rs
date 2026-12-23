@@ -19,6 +19,7 @@ mod android_url_tests;
 pub use android_url::android_open_url;
 mod appkit;
 pub use appkit::appkit_presenter_refusals;
+mod decorations;
 mod development;
 mod fonts;
 mod grid;
@@ -740,6 +741,13 @@ fn link_product<const EMIT: bool>(
         (_, true) => "Some(&exact_core_plan::TAB_COLUMNS)",
         (true, false) => "Some(&exact_core_plan::COLUMNS)",
         _ => "None",
+    };
+    let decorated;
+    let columns = if host == AdmissionHost::UIKit && exact_core_plan::field_decorations(p) {
+        decorated = decorations::columns(p, panels)?;
+        &decorated
+    } else {
+        columns
     };
     let style_column = selected(
         terminal_surface,

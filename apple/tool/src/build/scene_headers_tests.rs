@@ -170,3 +170,30 @@ fn hatches_changes_only_the_hatches_bit_of_each_native_schema_version() {
         assert_eq!(plain ^ hatches, 1 << 17, "{flags:?}");
     }
 }
+
+#[test]
+fn only_decorated_fields_link_the_span_reader_and_scene_rows() {
+    let source = include_str!("../../tests/fields/decorations.contract");
+    let plain = source
+        .lines()
+        .map(|line| line.split(" decorations=").next().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (text, decorated) in [(plain.as_str(), false), (source, true)] {
+        let plan = contract::compile(text).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(own.config.field_decorations, decorated);
+        for audio in [false, true] {
+            for hatches in [false, true] {
+                own.config.audio = audio;
+                own.config.hatches = hatches;
+                let (header, swift) = own.scene_headers(false, false, true, true, false);
+                assert_eq!(header.contains("ExactSceneFieldSpan"), decorated);
+                assert_eq!(swift.contains("case `fielddecorations`"), decorated);
+                assert_eq!(version(swift) & (1 << 21) != 0, decorated);
+            }
+        }
+    }
+}

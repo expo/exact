@@ -676,6 +676,9 @@ fn build_at(
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
         let textarea = hooks.field && enabled(selection::textarea);
+        hooks.field_decorations = own.config.field_decorations;
+        hooks.decoration_checks =
+            simulator && app == "field-decorations" && hooks.field_decorations;
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         hooks.field_selection = hooks.field && enabled(selection::field_selection);
         own.config.selection_events = hooks.field_selection;

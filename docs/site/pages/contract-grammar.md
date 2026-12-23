@@ -351,8 +351,30 @@ color-profile = "color-profile" "--" NAME row ;
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
 - A `font` names a TTF or OTF file. A face starts with its weight, or the two ends of a variable font's weight range.
 - `timeline` names a scroll timeline that an `animation-timeline` can follow.
-- `decoration` styles a range of text in a plain `textarea`.
+- `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
 - `atom` styles an inline token in Markdown text. It takes `prefix="@"` or `link="user:"`, which say which text or links become tokens. The web and Linux refuse text that uses one.
+
+### decorations
+
+In a standalone iOS app, give a plain `textarea` a `value` and an `input` handler that updates it. A `decoration` names the paint. Pass `decorations` the text you used to find the ranges and a list of spans. Here the first mention grows as you type, up to the next space.
+
+```contract
+decoration mention color="light-dark(#d52052, #ff85ad)"
+component App:
+  state note = "hi @sam"
+  derive atSign = note.indexOf("@")
+  derive start = atSign < 0 ? note.length : atSign
+  derive space = note.slice(start).indexOf(" ")
+  derive end = space < 0 ? note.length : start + space
+  action typed(value: string):
+    note = value
+  view:
+    textarea value=note input=typed aria-label="Note" decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=start, end=end)])
+```
+
+Offsets count UTF-16 code units from zero. The span includes `start` and stops before `end`. Exact clips ranges to the text and skips empty spans and unknown names. Later spans win where they set the same property. Use `color`, `background-color` or `text-decoration-line` for an underline or a line through the text. The paint stays out of the value, selection and undo history.
+
+Other targets require you to omit `decorations`. A single-line `input` and a Markdown editor also require plain values without `decorations`.
 
 ### routes
 

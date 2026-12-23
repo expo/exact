@@ -16,6 +16,9 @@ use exact_schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(exact_field_decorations)]
+pub(super) mod decorations;
+
 mod items;
 
 pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {

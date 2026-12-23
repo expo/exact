@@ -3,61 +3,9 @@
 //! the named JSON fields the hosts receive, and the declaration table.
 
 use exact_kernel_style::decorations::{Decorations, Range, Span};
-use exact_kernel_style::{StyleId, StyleProps, StyleValue};
+pub use exact_kernel_style::StyleTable;
 use exact_plan::Value;
 use serde_json::{json, Value as Json};
-use std::collections::BTreeMap;
-
-/// The `decoration` declarations visible to one field, decoded with the
-/// same style codecs as node rows.
-#[derive(Debug, Clone, Default)]
-pub struct StyleTable(BTreeMap<String, StyleProps>);
-
-impl StyleTable {
-    /// Read the compiler's ordered `[kernelStyleId, literal]` rows.
-    pub fn decode(text: &str) -> Result<Self, String> {
-        let table: BTreeMap<String, Json> =
-            serde_json::from_str(text).map_err(|e| e.to_string())?;
-        let mut styles = BTreeMap::new();
-        for (name, rows) in table {
-            let Some(rows) = rows.as_array() else {
-                return Err("decoration styles: expected rows".into());
-            };
-            let mut patch = StyleProps::default();
-            for row in rows {
-                let Some(row) = row.as_array().filter(|row| row.len() == 2) else {
-                    return Err("decoration styles: invalid row".into());
-                };
-                let id = row[0]
-                    .as_u64()
-                    .and_then(|id| StyleId::from_bit(u32::try_from(id).ok()?))
-                    .ok_or("decoration styles: unknown row")?;
-                let value = match &row[1] {
-                    Json::String(text) => StyleValue::Text(text.as_str().into()),
-                    Json::Number(number) => StyleValue::Number(
-                        number.as_f64().ok_or("decoration styles: invalid number")?,
-                    ),
-                    _ => return Err("decoration styles: expected literal".into()),
-                };
-                patch
-                    .set_dynamic(id, &value)
-                    .map_err(|error| format!("decoration styles: {error:?}"))?;
-            }
-            styles.insert(name, patch);
-        }
-        Ok(Self(styles))
-    }
-
-    /// A declaration's rows; only the rows its mask names were written.
-    pub fn get(&self, name: &str) -> Option<&StyleProps> {
-        self.0.get(name)
-    }
-
-    /// Visible names in stable order.
-    pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.0.keys().map(String::as_str)
-    }
-}
 
 /// Read a field's `decorations` prop. An invalid record is refused as a
 /// whole; a span naming no visible declaration is the host's to report.
@@ -212,6 +160,7 @@ pub fn face_color(text: &str) -> Option<exact_kernel_style::ColorValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exact_kernel_style::StyleId;
 
     #[test]
     fn declarations_decode_their_paint_rows_by_name() {
