@@ -619,3 +619,27 @@ fn spring_loading_belongs_to_a_link_with_a_destination() {
         }
     }
 }
+
+#[test]
+fn a_preview_selection_needs_web_admission() {
+    let source = r#"component App:
+  state quote = ""
+  action pick(s: Selection):
+    quote = s.text
+  view:
+    column data-markdown-source="Hello" selectionchange=pick:
+      text "Hello"
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let checked =
+        contract_types::check_all(&file, false, contract_lower::tags::style, None).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    for profile in [Profile::Web, Profile::Terminal] {
+        let errors = contract_lower::lower_all(&checked, &analysis, None, false, profile, None)
+            .err()
+            .expect("a host-independent plan accepted a web-only event");
+        assert!(errors
+            .iter()
+            .any(|e| e.message.contains("data-markdown-source")));
+    }
+}

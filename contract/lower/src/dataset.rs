@@ -203,17 +203,6 @@ pub fn data_words(file: &File) -> Vec<(String, Span)> {
     attr_words(file, |a| word(&a.name).map(str::to_owned))
 }
 
-/// A preview opts in by supplying both the source and its selection handler.
-pub fn selection_source<'a>(tag: &str, attrs: &'a [Attr]) -> Option<&'a Attr> {
-    if tag != "column" || !attrs.iter().any(|a| a.name == "selectionchange") {
-        return None;
-    }
-    attrs
-        .iter()
-        .rev()
-        .find(|a| a.name == "data-markdown-source")
-}
-
 /// Every `hatch` word the file's views use, with where (LLP 1075.003.000
 /// Q1): the driver checks them against `app.json` `hatches`
 /// (`bake-undeclared-hatch`). Only a literal is a word; lowering refuses the

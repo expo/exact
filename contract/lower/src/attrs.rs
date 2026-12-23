@@ -488,13 +488,24 @@ impl Lowerer<'_> {
             && !tags::paragraph(tag)
             && !matches!(tag, "input" | "textarea")
         {
-            let Some(source) = crate::dataset::selection_source(tag, siblings) else {
+            let Some(source) = siblings
+                .iter()
+                .rev()
+                .find(|attr| tag == "column" && attr.name == "data-markdown-source")
+            else {
                 return err(
                     "lower-attr-tag",
                     format!("For `selectionchange` on `{tag}`, use a text field, a `text` paragraph or a web preview `column` with `data-markdown-source`"),
                     a.span,
                 );
             };
+            if !self.cx.web_target || self.profile == crate::Profile::Terminal {
+                return err(
+                    "lower-attr-tag",
+                    "Only the web reports `selectionchange` across a `column` with `data-markdown-source`. Remove the column handler or use a web entry for this preview.",
+                    source.span,
+                );
+            }
             let ty = contract_types::infer(&source.value, scope, &self.types.shapes);
             if !matches!(ty, Ok(Ty::String | Ty::Enum(_))) {
                 return err(

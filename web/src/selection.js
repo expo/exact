@@ -15,7 +15,7 @@ function attachSelection(n,type,run){
   }
   n.setAttribute('data-exact-selection','');
   n._readSelection=run;/*source{*/
-  if(n.hasAttribute('data-markdown-source'))return watchSource(n);/*}else{*//*}source*/
+  if(n.hasAttribute('data-markdown-source'))return;/*}else{*//*}source*/
   // Hand off the final range after a drag. Selection changes during it
   // would replace the reader with an editor before the user lets go.
   let press;
@@ -62,7 +62,11 @@ document.addEventListener('selectionchange',e=>{
       if(!node.contains(local.endContainer))local.setEnd(node,node.childNodes.length);
       value=/*source{*/node.hasAttribute('data-markdown-source')?
         sourceSelection(node,local)??value:/*}else{*//*}source*/readerSelection(node,local,false);
-    }else if(!node._selected)continue;
+    }else if(!node._selected)continue;/*source{*/
+    if(node.hasAttribute('data-markdown-source')){
+      if(!node._selected&&range?.collapsed)continue;
+      watchSource(node,value[1]!==value[2]?range:null);
+    }/*}else{*//*}source*/
     node._selected=value[1]!==value[2];
     node._readSelection({target:node,selection:value,stopPropagation(){}});
   }

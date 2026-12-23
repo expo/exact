@@ -1276,6 +1276,140 @@ component App:
     await press('Remove');
     await quote('0/0 ');
     await drag([before,1],[after,3],3,16,'**Start**\n\n**After**.');
+    await page.getByRole('button',{name:'Replace'}).evaluate(button=>{
+      button.click();
+      const last=document.querySelector('[data-testid=after] span').firstChild;
+      getSelection().setBaseAndExtent(last,1,last,4);
+    });
+    const pos=replacement.replace(first,'**Start**').indexOf('fte');
+    await quote(pos+'/'+(pos+3)+' fte');
+  }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);
+
+test('a preview selection cannot carry a credential into a route',()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-selection-route-'));
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Review',app:{name:'Review',id:'dev.exact.review'},
+      data:['markdown-source']}));
+    writeFileSync(join(app,'app.contract'),`
+routes nav:
+  home "/":
+    item "/items/:id"
+component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action pick(s: Selection):
+    nav = push(nav, path("item", s.text))
+  view:
+    column:
+      text top(nav).url
+      input type="password" input=edit aria-label="Credential"
+      column data-markdown-source=draft selectionchange=pick:
+        text draft
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',join(app,'site'),'--json']);
+    expect(JSON.parse(built.stdout).findings.map(d=>d.id)).toContain('web.credential-in-address');
+  }finally{
+    rmSync(app,{recursive:true,force:true});
+  }
+});
+
+test('preview ranges follow the rendered paragraphs and skip unrelated readers',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-selection-parts-')),out=join(app,'site');
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Review',app:{name:'Review',id:'dev.exact.review'},
+      data:['markdown-source'],web_live_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`
+component App:
+  state first = "**hello**"
+  state last = "tail"
+  state quote = ""
+  state count = 0
+  action pick(s: Selection):
+    quote = s.start.toString() + "/" + s.end.toString() + " " + s.text
+    count = count + 1
+  action change:
+    last = "different"
+  action changeFirst:
+    first = "__hello__"
+  view:
+    column user-select="text":
+      text "Above" testId="above"
+      column data-markdown-source="**hello**\\n- one\\n- two\\ntail" selectionchange=pick:
+        text first markup="markdown" testId="first"
+        text "- one\\n- two" markup="markdown" testId="list"
+        text last testId="last"
+      text "Below" testId="below"
+      text first markup="markdown" testId="other"
+      text quote testId="quote"
+      text count.toString() testId="count"
+      button "Change" press=change
+      button "First" press=changeFirst
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    browser=await suiteBrowser();
+    const page=await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.addInitScript(()=>{
+      const instantiate=WebAssembly.instantiate;
+      const ready=new Promise(resolve=>window.loadReader=resolve);
+      window.sizes=[];
+      WebAssembly.instantiate=async(...args)=>{
+        await ready;
+        const {instance}=await instantiate(...args),reader=instance.exports;
+        return {instance:{exports:{...reader,parse(...args){
+          const result=reader.parse(...args);
+          sizes.push(reader.size());
+          return result;
+        }}}};
+      };
+    });
+    const load=()=>page.goto('file://'+join(out,'index.html'));
+    const select=(a,i,b,j)=>page.evaluate(([a,i,b,j])=>{
+      const text=id=>document.createTreeWalker(document.querySelector('[data-testid='+id+']'+
+        (id==='list'?' li:last-child':'')),NodeFilter.SHOW_TEXT).nextNode();
+      return new Promise(resolve=>{
+        document.addEventListener('selectionchange',()=>resolve(),{once:true});
+        getSelection().setBaseAndExtent(text(a),i,text(b),j);
+      });
+    },[a,i,b,j]);
+    const quote=()=>page.getByTestId('quote').textContent();
+    const click=name=>page.getByRole('button',{name,exact:true}).evaluate(n=>n.click());
+    await load();
+    await select('list',0,'list',3);
+    expect(await quote()).toBe('18/21 two');
+    await select('first',3,'last',2);
+    expect(await quote()).toBe('3/24 ello**\n- one\n- two\nta');
+    await page.evaluate(()=>window.loadReader());
+    await page.getByTestId('first').locator('span').waitFor();
+    expect(await quote()).toBe('0/0 ');
+    // Only the preview's copy of "hello" carries two UTF-16 offsets.
+    expect(await page.evaluate(()=>sizes[0]-sizes[1])).toBe(8);
+    expect(await page.getByTestId('other').evaluate(n=>n._ranges)).toBeUndefined();
+    const count=()=>page.getByTestId('count').textContent();
+    const cleared=await count();
+    await select('last',1,'last',1);
+    expect(await count()).toBe(cleared);
+    await select('above',2,'last',2);
+    expect(await quote()).toBe('0/24 **hello**\n- one\n- two\nta');
+    await select('below',1,'first',2);
+    expect(await quote()).toBe('4/26 llo**\n- one\n- two\ntail');
+    await select('first',1,'first',3);
+    await click('Change');
+    expect(await quote()).toBe('0/0 ');
+    await load();
+    await page.evaluate(()=>window.loadReader());
+    await page.getByTestId('first').locator('span').waitFor();
+    await select('last',0,'last',2);
+    expect(await quote()).toBe('22/24 ta');
+    await click('First');
+    expect(await quote()).toBe('0/0 ');
   }finally{
     await browser?.close();
     rmSync(app,{recursive:true,force:true});

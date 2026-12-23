@@ -1,14 +1,34 @@
 // A replacement can leave both DOM endpoints untouched. Never apply the old
 // selection to the replacement, even when only a hidden destination changed.
-function watchSource(node){
-  new MutationObserver(changes=>{
-    if(!node.isConnected)return;
-    if(!changes.some(c=>c.target===node||c.type==='attributes'&&c.target.parentElement===node))return;
-    if(readerDrag(node))document.getSelection().removeAllRanges();
-    if(!node._selected)return;
-    node._selected=false;
-    node._readSelection({target:node,selection:['',0,0,[]],stopPropagation(){}});
-  }).observe(node,{attributes:true,attributeFilter:['data-markdown-source'],childList:true,subtree:true});
+function clearSource(node){
+  if(!node._sourceRange)return;
+  const mounted=node.isConnected&&r.contains(node);
+  if(mounted&&readerDrag(node)===node._sourceRange)document.getSelection().removeAllRanges();
+  watchSource(node,null);
+  node._selected=false;
+  if(mounted)node._readSelection({target:node,selection:['',0,0,[]],stopPropagation(){}});
+}
+
+function watchSource(node,range){
+  node._sourceRange=range;
+  if(!range){
+    node._sourceObserver?.disconnect();
+    node._sourceObserver=null;
+    return;
+  }
+  if(node._sourceObserver)return;
+  const observer=node._sourceObserver=new MutationObserver(changes=>{
+    if(!node.isConnected||!r.contains(node)||changes.some(change=>node.contains(change.target)))
+      clearSource(node);
+  });
+  // Watch the path for removal, and the paragraphs for text and reader
+  // changes. A card's visible label can change independently of its source.
+  for(let parent=node.parentElement;parent;parent=parent.parentElement)
+    observer.observe(parent,{childList:true});
+  const attributeFilter=['data-markdown-source','data-exact-source-ranges'];
+  observer.observe(node,{attributeFilter,childList:true});
+  for(const part of node.children)observer.observe(part,part.hasAttribute('data-markdown-source')?
+    {attributeFilter}:{attributeFilter,childList:true,characterData:true,subtree:true});
 }
 
 function sourceSelection(node,range){

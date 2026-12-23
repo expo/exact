@@ -173,7 +173,11 @@ impl Replies {
 }
 pub fn content(plan: &Plan, site: usize, text: String) -> String {
     if plan.facts.replies.sites.contains(&site) {
-        format!("reader:true,text:{text}")
+        let mapped = !plan.facts.replies.editor && crate::markup::preview_paragraph(plan, site);
+        format!(
+            "reader:true,{}text:{text}",
+            crate::control_emission::pick(mapped, "mapped:true,")
+        )
     } else {
         format!("text:{text}")
     }
@@ -208,12 +212,16 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
         js.push_str(include_str!("event_stream.js"));
     }
     if replies.editor || !replies.sites.is_empty() {
-        let ranges = replies.editor || crate::events::selects_source(plan);
+        let preview = replies
+            .sites
+            .iter()
+            .any(|&site| crate::markup::preview_paragraph(plan, site));
+        let mapped = preview && !replies.editor;
         let module: &[u8] = if replies.editor {
             js.push_if(replies.styled, include_str!("styled_editor.js"));
             js.push_str(include_str!("editor.js"));
             include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm"))
-        } else if ranges {
+        } else if mapped {
             include_bytes!(concat!(env!("OUT_DIR"), "/mapped.wasm"))
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
@@ -223,7 +231,9 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
             "editor",
             replies.editor,
         );
-        let reader = crate::routes::select_template(&reader, "ranges", ranges);
+        let reader = crate::routes::select_template(&reader, "preview", preview);
+        let reader = crate::routes::select_template(&reader, "mapped", mapped);
+        let reader = crate::routes::select_template(&reader, "ranges", mapped || replies.editor);
         js.push_str(&reader.replace(
             "/*reader*/",
             &base64::engine::general_purpose::STANDARD.encode(module),

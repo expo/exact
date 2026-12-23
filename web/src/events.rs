@@ -362,6 +362,10 @@ pub(crate) fn source_selection(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type != NodeType::Text as u8
         && node.node_type != NodeType::TextInput as u8
         && handles(plan, node, EventKind::Selectionchange)
+        && node
+            .bindings
+            .iter()
+            .any(|id| dataset_mentions(plan, &plan.binding(id), "markdown-source"))
 }
 
 pub(crate) fn selects_source(plan: &Plan) -> bool {

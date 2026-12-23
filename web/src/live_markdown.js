@@ -20,7 +20,7 @@ Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reade
   }).catch(readerUnavailable);
 // The keyed element owns its current source and rendered result. Removing
 // the element releases both, and moving it preserves both.
-function patchMarkdown(node,{text,key}){
+function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*/}){
   /*editor{*/const links=node.dataset.markdownPreview==='true'?1:node.dataset.markdownLinks==='true'?2:0;
   const tables=node.dataset.markdownTables==='true',mode=links+(tables?4:0);
   if(node._mode!==mode){
@@ -28,8 +28,12 @@ function patchMarkdown(node,{text,key}){
     node._markdown=null;
   }
   node._mode=mode;/*}else{*//*}editor*/
-  if(liveReader&&node._markdown===text)return;
-  const children=liveReader&&liveMarkdown(text,key/*editor{*/,links,tables/*}else{*//*}editor*/);
+  if(liveReader&&node._markdown===text)return;/*preview{*/
+  // Markdown delimiters can change without changing any rendered text.
+  const preview=node.parentElement;
+  if(liveReader&&node._markdown!==undefined&&preview?._sourceRange)
+    queueMicrotask(()=>clearSource(preview));/*}else{*//*}preview*/
+  const children=liveReader&&liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*/);
   node._markdown=liveReader?text:undefined;
   node._text=null;
   /*editor{*/if(children&&links===1){
@@ -38,7 +42,7 @@ function patchMarkdown(node,{text,key}){
     node.title=caption;node.textContent=caption;
     return;
   }/*}else{*//*}editor*//*ranges{*/
-  node._ranges=children&&readerRanges(children,[]);/*}else{*//*}ranges*/
+  /*mapped{*/if(mapped)/*}else{*//*}mapped*/node._ranges=children&&readerRanges(children,[]);/*}else{*//*}ranges*/
   if(children){
     if(!node.firstElementChild)node.textContent='';
     patch(node,children);
@@ -112,7 +116,7 @@ function tablePieces(text,key,links,parts){
       return {href:url.href,target:'_blank',rel:'external noopener noreferrer'};
   }catch{}
 }/*}else{*//*}editor*/
-function liveMarkdown(text,key/*editor{*/,links,tables/*}else{*//*}editor*/){
+function liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*/){
   /*editor{*/const limit=links||tables?65536:16384;/*}else{*//*}editor*/
   if(text.length>/*editor{*/limit/*}else{*/16384/*}editor*/)return;
   try{
@@ -124,7 +128,7 @@ function liveMarkdown(text,key/*editor{*/,links,tables/*}else{*//*}editor*/){
       const start=reader.tables();
       if(start)return tablePieces(text,key,links,new DataView(reader.memory.buffer.slice(start,start+reader.size())));
     }/*}else{*//*}editor*/
-    const start=reader.parse(/*editor{*/links/*}else{*//*}editor*/);
+    const start=reader.parse(/*mapped{*/mapped/*}else{*//*}mapped*//*editor{*/links/*}else{*//*}editor*/);
     if(start){
       const view=new DataView(reader.memory.buffer,start,reader.size());
       const decode=new TextDecoder(),children=[];
@@ -132,8 +136,8 @@ function liveMarkdown(text,key/*editor{*/,links,tables/*}else{*//*}editor*/){
         const flags=view.getUint8(pos),weight=view.getUint16(pos+1,true);
         const scale=view.getFloat32(pos+3,true),len=view.getUint32(pos+7,true);
         pos+=11;
-        /*ranges{*/const a=view.getInt32(pos,true),b=view.getInt32(pos+4,true);
-        pos+=8;/*}else{*//*}ranges*//*editor{*/
+        /*ranges{*//*mapped{*/let range;if(mapped){/*}else{*//*}mapped*/const a=view.getInt32(pos,true),b=view.getInt32(pos+4,true);
+        pos+=8;/*mapped{*/range=a<0?[]:[a,b];}/*}else{*//*}mapped*//*}else{*//*}ranges*//*editor{*/
         let link;
         if(links===2){
           const size=view.getUint32(pos,true);pos+=4;
@@ -147,7 +151,7 @@ function liveMarkdown(text,key/*editor{*/,links,tables/*}else{*//*}editor*/){
         if(flags&2)style+='font-family:monospace;';
         if(flags&4)style+='text-decoration:line-through;';
         children.push({tag:/*editor{*/link?'a':/*}else{*//*}editor*/'span',key:'m'+/*editor{*/(link?'a':'')+/*}else{*//*}editor*/children.length+'-'+key,attrs:{style/*editor{*/,...link/*}else{*//*}editor*/},
-          /*ranges{*/range:a<0?[]:[a,b],/*}else{*//*}ranges*/text:decode.decode(new Uint8Array(view.buffer,start+pos,len))});
+          /*editor{*/range:a<0?[]:[a,b],/*}else{*//*}editor*//*mapped{*/range,/*}else{*//*}mapped*/text:decode.decode(new Uint8Array(view.buffer,start+pos,len))});
         pos+=len;
       }
       return children;

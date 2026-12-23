@@ -219,7 +219,7 @@ component App:
 
 Use direct children in source order. Each child is a plain or Markdown paragraph, or a block with its own `data-markdown-source`. Keep any line breaks between pieces in the full source. The app chooses which blocks to draw and what their controls do. Leave unrecognized input in a paragraph.
 
-`Selection.start` and `end` are UTF-16 offsets with an exclusive end. `text` is the corresponding source slice. Selecting even part of a card includes the whole block. The browser keeps its own highlight and Copy behavior. Clearing the selection or changing the source clears the quote. If the pieces do not match the document, the handler receives an empty selection.
+`Selection.start` and `end` are UTF-16 offsets with an exclusive end. `text` is the corresponding source slice. Selecting even part of a card includes the whole block. The browser keeps its own highlight and Copy behavior. Clearing a selection, changing the source or replacing literal text with formatted paragraphs clears the quote. A click without a selection sends no action. If the pieces do not match the document, the handler receives an empty selection.
 
 ## Edit a Markdown document
 
