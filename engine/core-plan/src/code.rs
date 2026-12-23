@@ -733,9 +733,7 @@ mod domain {
             .filter(|r| r.writes.iter().any(|i| p.write(i).slot == slot))
         {
             let code = p.code_at(action.body);
-            if const { crate::links::positions(SELECT) } && b.is_style(StyleId::PositionType)
-                || SELECT == u32::MAX && b.is_prop(crate::vocab::PropId::NavigationBar)
-            {
+            if const { crate::links::positions(SELECT) } && b.is_style(StyleId::PositionType) {
                 keywords::stores(p, b, slot, &code, &mut add)?;
                 continue;
             }
@@ -747,6 +745,10 @@ mod domain {
                     op,
                     Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map
                 ) {
+                    if SELECT == u32::MAX && b.is_prop(crate::vocab::PropId::NavigationBar) {
+                        keywords::stores(p, b, slot, &code, &mut add)?;
+                        continue 'writers;
+                    }
                     if const { SELECT & crate::DISPLAY_TOGGLE != 0 }
                         && op == Opcode::JumpIfFalse
                         && b.expr == expr
