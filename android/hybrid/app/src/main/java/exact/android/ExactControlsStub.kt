@@ -17,4 +17,3 @@ internal inline fun mountControls(
 internal inline fun ExactControls.sync() {}
 internal inline fun ExactControls.interrupt() {}
 internal inline fun ExactControls.clear() {}
-internal inline fun ExactControls.sheet(): FrameLayout? = null

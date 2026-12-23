@@ -454,6 +454,8 @@ object PlainStubParityTest {
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
         assert!(!activity.contains("java.lang.Object page;"));
+        // Both hosts select the stub. No instruction may read or write its field.
+        assert!(!activity.contains("Field controls:"));
         let app = fs::read(host.join("ExactApplication.class")).unwrap();
         for name in ["SettingsKt", "createApp", "getSharedPreferences"] {
             let present = app.windows(name.len()).any(|part| part == name.as_bytes());

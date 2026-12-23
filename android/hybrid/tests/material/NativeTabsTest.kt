@@ -3,6 +3,9 @@ package exact.android
 import android.app.Activity
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Insets
 import android.os.Build
 import android.os.Looper
@@ -13,9 +16,13 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.View.MeasureSpec
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import exact.android.images.ImageStore
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +30,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29, 36, 37], manifest = Config.NONE, qualifiers = "w393dp-h820dp-mdpi")
@@ -67,8 +75,6 @@ class NativeTabsTest {
             scene.nodes[id + 1] = SceneNode(id + 1).apply {
                 parentId = id
                 kind = KIND_IMAGE
-                width = 22f
-                height = 22f
                 imageUrl = "exact-vec:0,0,10,10,1:M0,0;L8,0;L8,8;Z;"
             }
         }
@@ -146,13 +152,11 @@ class NativeTabsTest {
         check(sent == listOf(30)) { "Expected only the spoken tab, got $sent" }
     }
 
-    /** The engine paints a symbol after its caption and gives display:none an empty, covered frame. */
+    /** The engine paints a symbol after its caption. A button's parts have empty frames. */
     private fun part(id: Int, tab: Int, type: Int, change: SceneNode.() -> Unit) {
         scene.nodes[id] = SceneNode(id).apply {
             parentId = tab
             kind = type
-            width = 40f
-            height = 16f
             change()
         }
     }
@@ -162,7 +166,7 @@ class NativeTabsTest {
             part(id + 2, id, KIND_TEXT) { text = if (id == 10) "Workout" else "Teams" }
             part(id + 3, id, KIND_BOX) {
                 children = intArrayOf(id + 4)
-                if (id == 10) { flags = FLAG_COVERED; width = 0f; height = 0f }
+                if (id == 10) flags = FLAG_COVERED
             }
             part(id + 4, id + 3, KIND_TEXT) { text = "7" }
             scene.nodes.getValue(id).apply {
@@ -173,7 +177,7 @@ class NativeTabsTest {
         }
         row.children = intArrayOf(20, 10, 30)
         row.sourceChildren = intArrayOf(10, 20, 30)
-        scene.nodes.getValue(30).apply { flags = FLAG_COVERED; width = 0f; height = 0f }
+        scene.nodes.getValue(30).flags = FLAG_COVERED
         scene.tabBar = row.id
         root.sync()
         check(row.nativeControl) { "An authored image and caption stayed on the canvas" }
@@ -182,10 +186,36 @@ class NativeTabsTest {
         check(titles == listOf("Workout", "Teams")) { "The bar shows $titles" }
         check(bar.getBadge(10) == null) { "The bar shows a hidden badge" }
         check(bar.getBadge(20)?.text == "7")
+        scene.nodes.getValue(23).opacity = 0f
+        root.sync()
+        check(bar.getBadge(20) == null) { "The bar shows a transparent badge" }
+        scene.nodes.getValue(23).opacity = 0.5f
+        root.sync()
+        check(!row.nativeControl) { "The bar cannot show a badge that is half transparent" }
+    }
+
+    @Test fun aNewCaptionRetiresThePressOnTheOldOne() {
+        for ((i, id) in row.children.withIndex()) {
+            part(id + 2, id, KIND_TEXT) { text = listOf("Today", "Week", "Month")[i] }
+            scene.nodes.getValue(id).apply { label = ""; children = intArrayOf(id + 1, id + 2) }
+        }
+        scene.tabBar = row.id
+        root.sync()
+        layout(0)
+        val tab = root.getChildAt(1).findViewById<View>(20)
+        tab.performClick()
+        scene.nodes.getValue(22).text = "Delete"
+        root.sync()
+        posted.removeFirst()()
+        check(sent.isEmpty()) { "A press on Week chose Delete" }
+        tab.performClick()
+        posted.removeFirst()()
+        check(sent == listOf(20))
     }
 
     @Test fun theBarFollowsSelectionAndDisplaySettings() {
         scene.nodes[2] = SceneNode(2).apply { children = intArrayOf(row.id) }
+        scene.roots = intArrayOf(2)
         row.parentId = 2
         scene.axTopologyChanged = false
         scene.nodes.getValue(2).renderDirty = false
@@ -244,9 +274,113 @@ class NativeTabsTest {
         check(!page(820f, true)) { "The bar and the row would alternate" }
         check(!page(820f, false) && page(820f, true)) { "An app could not show its tabs again" }
         check(!page(756f, false) && page(756f, true)) { "Tabs stayed drawn before the page grew" }
+        check(!page(756f, false) && page(820f, true)) { "One change with a resize is not a loop" }
         check(!page(756f, false) && !page(820f, true))
         layout(0, 820, 393)
         check(page(393f, true)) { "Rotation kept the tabs drawn" }
+    }
+
+    @Test fun aRowThatMovesWithThePageHeightStaysDrawn() {
+        val window = SceneNode(2).apply { children = intArrayOf(row.id) }
+        scene.nodes[window.id] = window
+        scene.roots = intArrayOf(window.id)
+        row.parentId = window.id
+        scene.tabBar = row.id
+        layout(0)
+        val native = listOf(820f, 756f, 820f, 756f, 820f).mapIndexed { i, height ->
+            window.height = height
+            row.flags = FLAG_TAB_BAR or if (i % 2 == 0) FLAG_TAB_SLOT else 0
+            root.sync()
+            row.nativeControl
+        }
+        check(native == listOf(true, true, false, false, false)) { "The bar moved with the page: $native" }
+    }
+
+    /** What the scene draws over the tabs cannot show above a view. */
+    @Test fun contentAboveTheTabsReturnsThemToTheCanvas() {
+        val window = SceneNode(2).apply { width = 393f; height = 820f; children = intArrayOf(row.id, 3) }
+        val panel = SceneNode(3).apply { parentId = 2; width = 393f; height = 820f }
+        scene.nodes[2] = window
+        scene.nodes[3] = panel
+        scene.roots = intArrayOf(2)
+        row.apply { parentId = 2; y = 764f; width = 393f; height = 56f }
+        scene.tabBar = row.id
+        fun native(change: SceneNode.() -> Unit): Boolean {
+            panel.reset(3)
+            panel.apply { parentId = 2; width = 393f; height = 820f; opacity = 1f }.change()
+            root.sync()
+            return row.nativeControl
+        }
+        check(native {}) { "An empty box hid the tabs" }
+        check(!native { bgColor = -1 }) { "The bar covered a panel" }
+        check(native { bgColor = -1; height = 764f }) { "A panel beside the tabs hid them" }
+        check(!native { flags = FLAG_PRESSABLE; y = 740f; height = 48f }) { "The bar covered a button" }
+        check(native { bgColor = -1; opacity = 0f }) { "An invisible panel hid the tabs" }
+        check(native {})
+        row.opacity = 0.5f
+        root.sync()
+        check(!row.nativeControl) { "The bar ignored the row's opacity" }
+    }
+
+    /** Send the row through the delta that the canvas and the bar both read. */
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun theCanvasGivesUpTheRowAndTakesItBack() {
+        val images = ImageStore(activity, activity.assets, HttpTransport({ error("no requests") }, false), { it }, {})
+        val canvas = ExactCanvasView(
+            activity, scene, TextMeasurer(1f), images, ExactVectorRenderer(activity.assets), ExactThemeState(),
+            onPress = { _, _, _ -> }, onScrollReport = { _, _ -> }, onGestureCommit = { _, _, _, _, _ -> },
+            onLocalScroll = {},
+        )
+        page.addView(canvas)
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+        for (id in row.children) scene.nodes.getValue(id).bgColor = Color.RED
+        layout(0)
+        val bitmap = Bitmap.createBitmap(393, 820, Bitmap.Config.ARGB_8888)
+        for (marked in listOf(false, true, false)) {
+            val delta = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
+            delta.putLong(scene.revision + 1).putInt(scene.generation).put(0)
+            delta.putInt(1).putInt(row.id).putInt(0).putInt(0).putInt(1)
+            delta.putInt(row.id).put(MASK_GEOM.toByte()).putInt(row.generation).put(KIND_BOX.toByte())
+            delta.put(ROLE_TABLIST.toByte()).putInt(if (marked) FLAG_TAB_BAR else 0).putInt(0)
+            for (edge in listOf(0f, 0f, 393f, 56f)) delta.putFloat(edge)
+            delta.put(0)
+            repeat(4) { delta.putInt(0) }
+            scene.applyDelta(delta.array().copyOf(delta.position()))
+            root.sync()
+            canvas.onSceneUpdated()
+            layout(0)
+            bitmap.eraseColor(Color.TRANSPARENT)
+            canvas.draw(Canvas(bitmap))
+            val drawn = listOf(
+                bitmap.getPixel(100, 50) == Color.RED,
+                hitTestScene(scene, 0, { null }, 100f, 20f).pressableId == 10,
+                canvas.accessibilityNodeProvider.createAccessibilityNodeInfo(10) != null,
+                CanvasAccessibility.hitVirtualAt(scene, 100f, 20f, 393f, 820f) == 10,
+            )
+            check(drawn.all { it != marked }) { "Paint, touch and accessibility with the bar $marked: $drawn" }
+            check((root.childCount == 2) == marked)
+        }
+    }
+
+    @Test fun aKeyPressedOnATabDoesNotReachTheFieldThatTakesFocus() {
+        scene.tabBar = row.id
+        root.sync()
+        layout(0)
+        val keys = mutableListOf<Int>()
+        draft.setOnKeyListener { _, _, event -> keys.add(event.action) }
+        check(root.getChildAt(1).findViewById<View>(20).requestFocusFromTouch())
+        SystemClock.sleep(2)
+        val queued = SystemClock.uptimeMillis()
+        SystemClock.sleep(2)
+        scene.tabBar = 0
+        root.sync()
+        draft.requestFocus()
+        fun enter(down: Long) = root.dispatchKeyEvent(
+            KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0))
+        enter(queued)
+        check(keys.isEmpty()) { "The field got a key that was pressed on a tab" }
+        SystemClock.sleep(2)
+        enter(SystemClock.uptimeMillis())
+        check(keys == listOf(KeyEvent.ACTION_DOWN)) { "The field lost its own key" }
     }
 
     @Test fun aHeldKeyKeepsEditingTheFocusedField() {
@@ -314,10 +448,10 @@ class NativeTabsTest {
         SystemClock.sleep(2)
         val held = SystemClock.uptimeMillis()
         touch(MotionEvent.ACTION_DOWN, held, 200f)
-        SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout() + 50L)
         touch(second, held, 200f, y)
         check(seen.last() == MotionEvent.ACTION_POINTER_DOWN) { "An old tap ended a page gesture" }
         touch(MotionEvent.ACTION_CANCEL, held, 200f, y)
+        SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout() + 50L)
         val fresh = SystemClock.uptimeMillis()
         touch(MotionEvent.ACTION_DOWN, fresh, y)
         check(seen.last() == MotionEvent.ACTION_DOWN) { "The page lost the space the bar left" }

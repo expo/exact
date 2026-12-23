@@ -184,11 +184,11 @@ where
             .map(|(entry, _)| entry)
             .filter(|entry| entry.modal_group == 0 && entry.outlet == bar.outlet)
             .min_by_key(|entry| entry.presented_stack == 0)?;
-        // Compare the boxes that hold the page and the list inside their common parent.
-        let beside = path(page.node)
-            .take_while(|&node| path(bar.node).all(|n| n != node))
-            .last()?;
-        Some(edges(beside)?.1 <= top + 1.)
+        // Below their common parent, a box around the page can end exactly at the list. Without one,
+        // the outermost box decides.
+        let boxes = path(page.node).take_while(|&node| path(bar.node).all(|n| n != node));
+        let ends: Vec<f32> = boxes.filter_map(edges).map(|(_, end)| end).collect();
+        Some(ends.iter().any(|end| (end - top).abs() <= 1.) || *ends.last()? <= top)
     }
 
     fn published_scroll(&self, revision: u64, node: u32) -> Option<exact_core::SlotId> {

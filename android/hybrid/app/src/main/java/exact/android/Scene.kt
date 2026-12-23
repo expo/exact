@@ -35,8 +35,6 @@ const val FLAG_FIELD_INPUT = 1 shl 10
 const val FLAG_FIELD_CHANGE = 1 shl 11
 const val FLAG_FIELD_FOCUS = 1 shl 12
 const val FLAG_FIELD_BLUR = 1 shl 13
-const val FLAG_TAB_SLOT = 1 shl 8
-const val FLAG_TAB_BAR = 1 shl 15
 const val FLAG_FIELD_SUBMIT = 1 shl 16
 const val FLAG_FIELD_BARE = 1 shl 17
 const val FLAG_LAYOUT_RTL = 1 shl 18
@@ -106,12 +104,6 @@ const val ROLE_STATUS = 72
 const val ROLE_SWITCH = 77
 const val ROLE_TAB = 78
 const val ROLE_TABLIST = 80
-
-const val FIT_FILL = 0
-const val FIT_CONTAIN = 1
-const val FIT_COVER = 2
-const val FIT_NONE = 3
-const val FIT_SCALE_DOWN = 4
 
 const val MASK_GEOM = 1 shl 0
 const val MASK_PAINT = 1 shl 1
@@ -786,9 +778,8 @@ class SceneState : PlacementOwner() {
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
                 node.flags = buf.int
-                if (NATIVE_CONTROLS) {
-                    if (node.flags and FLAG_TAB_BAR != 0) tabBar = id else if (tabBar == id) tabBar = 0
-                }
+                if (NATIVE_CONTROLS && node.role == ROLE_TABLIST && node.flags and FLAG_TAB_BAR != 0) tabBar = id
+                else if (NATIVE_CONTROLS && tabBar == id) tabBar = 0
                 check((node.flags and (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) != (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) {
                     "contradictory FLAG_AX_EXPANDED and FLAG_AX_COLLAPSED for node $id"
                 }
@@ -1254,6 +1245,15 @@ class SceneState : PlacementOwner() {
         return false
     }
 
+    /** True when any active route entry is a modal or sheet that may escape an inert ancestor. */
+    fun hasActiveModalEntry(): Boolean {
+        for (i in 0 until entries.size) {
+            val e = entries[i]
+            if (e.modalGroup != 0 || e.presentation == PRESENTATION_SHEET) return true
+        }
+        return false
+    }
+
     /**
      * Resolve the unique engine-authoritative poppable stack-top visit (`isBackTop`, from
      * `CoreEngine::back_top_visit`, `P12`), excluding depth-1 roots/rooted modals, inactive tabs,
@@ -1368,6 +1368,14 @@ class SceneState : PlacementOwner() {
             depth++
         }
         return 0L
+    }
+
+    fun hasEntryVisit(visit: Long): Boolean {
+        if (visit == 0L) return false
+        for (i in 0 until entries.size) {
+            if (entries[i].visit == visit) return true
+        }
+        return false
     }
 
     fun isHiddenByCoverOrInert(nodeId: Int, rootOverride: Int = 0): Boolean {

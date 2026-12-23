@@ -21,7 +21,7 @@ fn activity_wires_launch_workers_and_platform_exit_before_content_attachment() {
     let activity = include_str!("../app/src/main/java/exact/android/ExactActivity.kt");
     let (before_create, create) = activity.split_once("override fun onCreate(").unwrap();
     let (setup, _) = create
-        .split_once("setContentView(controls ?: rootLayout)")
+        .split_once("setContentView(if (NATIVE_CONTROLS)")
         .unwrap();
     let (early, _) = setup.split_once("themeState.initFrom(").unwrap();
     let (_, loading) = early

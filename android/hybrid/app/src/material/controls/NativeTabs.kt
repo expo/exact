@@ -42,6 +42,7 @@ internal class NativeTabs(
     private var faces = emptyList<Face>()
     private var pending: Pair<Int, () -> Unit>? = null
     private val input = TabInput(parent, ::interrupt)
+    private val frames = ControlFrame(scene, parent.resources.displayMetrics.density)
     private val slop = ViewConfiguration.get(parent.context).scaledTouchSlop
     private var startX = 0f
     private var startY = 0f
@@ -71,31 +72,44 @@ internal class NativeTabs(
 
     private val SceneNode.ink get() = if (hasTextColor) textColor else null
 
-    /** Children in authored order, without those a style hides. Null while one is missing. */
+    /**
+     * Children in authored order, without those a style hides. Null when the view could not show one.
+     * The parts of a button's caption have empty frames.
+     */
     private fun visible(node: SceneNode): List<SceneNode>? =
         node.readingChildren.map { scene.nodes[it] ?: return null }
-            .filter { !it.isCovered && it.width > 0f && it.height > 0f }
+            .filter { !it.isCovered && it.opacity > 0f }
+            .takeIf { it.all(frames::upright) }
+
+    /** Page and window height with the row's part in them: none, over the page or below it. */
+    private data class Layout(val page: Float, val window: Int, val row: Int)
+    private var last = Layout(0f, 0, 0)
+    private var turns = 0
 
     /**
-     * The page and window heights when a mounted bar's row left. Removing the bar resizes the page.
-     * If the row comes back with that resize, its display depends on the bar, so it stays drawn.
+     * The bar changes the page's height. A row that depends on that height would change back
+     * without the bar, and so on. Count its turns until the app or the window changes it.
      */
-    private data class Exit(val page: Float, val window: Int)
-    private var exit: Exit? = null
+    private fun settles(row: SceneNode?): Boolean {
+        val part = if (row == null) 0 else if (row.flags and FLAG_TAB_SLOT == 0) 1 else 2
+        val next = Layout(scene.roots.firstOrNull()?.let(scene.nodes::get)?.height ?: 0f, parent.height, part)
+        if (next.window != last.window) turns = 0
+        else if (next.row != last.row) turns = if (next.page == last.page) 0 else turns + 1
+        last = next
+        return turns < 2
+    }
 
     override fun sync() {
-        val row = scene.nodes[scene.tabBar]?.takeIf { it.role == ROLE_TABLIST && !it.isCovered && !it.isAxHidden }
-        val nodes = row?.let(::visible)?.takeIf { it.size in 2..5 }.orEmpty()
+        val shown = scene.nodes[scene.tabBar]?.takeIf {
+            it.role == ROLE_TABLIST && !it.isAxHidden && frames.of(it) != null
+        }
+        val nodes = shown?.let(::visible)?.takeIf { it.size in 2..5 }.orEmpty()
         val data = nodes.mapNotNull(::unpack)
         rtl = nodes.isNotEmpty() && nodes.first().x > nodes.last().x
-        val here = Exit(scene.roots.firstOrNull()?.let(scene.nodes::get)?.height ?: 0f, parent.height)
         // Android ignores a view's direction unless the app supports RTL.
-        if (row == null || data.size != nodes.size || data.count { it.selected } != 1 ||
-            rtl && parent.context.applicationInfo.flags and ApplicationInfo.FLAG_SUPPORTS_RTL == 0) {
-            if (view != null) exit = here else if (exit != here) exit = null
-            return clear()
-        }
-        if (view == null && exit?.let { it != here && it.window == here.window } == true) return
+        val directed = !rtl || parent.context.applicationInfo.flags and ApplicationInfo.FLAG_SUPPORTS_RTL != 0
+        val row = shown?.takeIf { directed && data.size == nodes.size && data.count { it.selected } == 1 }
+        if (!settles(row) || row == null) return clear()
         val next = nodes.map { Item(it.id, it.generation, it.mountedAt) }
         val key = Item(row.id, row.generation, row.mountedAt)
         val config = parent.resources.configuration
@@ -134,10 +148,10 @@ internal class NativeTabs(
     }
 
     private fun begin(node: SceneNode): () -> Unit {
-        // Selecting and reselecting a tab are different actions.
-        val selected = node.isAxSelected
-        val label = node.label
-        return press.begin(node) { node.isAxSelected == selected && node.label == label }
+        // A tab that has another name or is now selected takes a different action.
+        fun shown() = faces.getOrNull(items.indexOfFirst { it.id == node.id })?.let { it.name to it.selected }
+        val face = shown()
+        return press.begin(node) { shown() == face }
     }
 
     private fun createBar(): BottomNavigationView {

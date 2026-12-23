@@ -23,6 +23,11 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
     private var until = -1L
     private var invalid = -1L
     private var focusChanged = -1L
+
+    // Whether a tab has keyboard focus, and the last time one took it and lost it.
+    private var focused = false
+    private var entered = -1L
+    private var left = -1L
     private var touching = false
 
     init {
@@ -30,12 +35,18 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
             measure()
             true
         }
-        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ ->
-            focusChanged = SystemClock.uptimeMillis()
-        }
+        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, _ -> focus(bar?.hasFocus() == true) }
+    }
+
+    private fun focus(tab: Boolean) {
+        focusChanged = SystemClock.uptimeMillis()
+        if (focused) left = focusChanged
+        if (tab) entered = focusChanged
+        focused = tab
     }
 
     fun attach(next: BottomNavigationView?) {
+        if (focused) focus(false)
         bar = next
         replaced = true
         next?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> measure() }
@@ -74,9 +85,12 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
         invalid = SystemClock.uptimeMillis()
     }
 
-    /** A key pressed before focus or its press changed cannot activate the tab focused now. */
-    fun stale(event: KeyEvent): Boolean = event.activates && bar?.hasFocus() == true &&
-        event.downTime <= maxOf(invalid, focusChanged)
+    /**
+     * A key pressed before focus or its press changed cannot activate the tab focused now.
+     * A key pressed on a tab cannot act on the page that took focus from it.
+     */
+    fun stale(event: KeyEvent): Boolean = event.activates &&
+        (bar?.hasFocus() == true && event.downTime <= maxOf(invalid, focusChanged) || event.downTime in entered..left)
 
     fun consume(event: MotionEvent): Boolean {
         val first = event.actionMasked == MotionEvent.ACTION_DOWN
@@ -87,10 +101,12 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
         root.getLocationOnScreen(location)
         val x = location[0] + event.getX(event.actionIndex).toInt()
         val y = location[1] + event.getY(event.actionIndex).toInt()
-        if (first) touching = false
-        if (event.eventTime > until) recent.clear()
+        if (first) {
+            touching = false
+            if (event.eventTime > until) recent.clear()
+        }
         val current = bar != null && frames.lastOrNull()?.cells?.any { it.contains(x, y) } == true
-        val repeated = !current && recent.any { it.contains(x, y) }
+        val repeated = first && !current && recent.any { it.contains(x, y) }
         val at = if (first) event.downTime else event.eventTime
         for (frame in frames.asReversed()) {
             if (frame.start > at) continue

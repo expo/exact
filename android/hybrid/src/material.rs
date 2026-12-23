@@ -7,24 +7,18 @@ use exact_scene::{ColourScope, Revision, ScopeAccent, ScopeScheme, Table};
 #[cfg(all(exact_native, exact_scene_admission))]
 use std::collections::{BTreeSet, HashMap};
 
-/// Item selection affects paint. A supported native bar also changes geometry.
+/// Mark the projected bars again. A node that moves can change the room a page leaves for one.
+#[cfg(feature = "material-tabs")]
 pub(crate) fn tab_changes(
     rev: &exact_scene::Revision,
-    _snapshot: &exact_scene::Snapshot,
+    snapshot: &Snapshot,
     mut mark: impl FnMut(u32, u8),
 ) {
-    if !crate::core_engine::TABS {
+    if rev.nodes.is_empty() && rev.tab_bars.is_empty() {
         return;
     }
-    #[cfg(feature = "material-tabs")]
-    if !rev.nodes.is_empty() || !rev.tab_bars.is_empty() {
-        // A wrapper can leave flow without moving the bar itself.
-        for (bar, _) in _snapshot.rows::<exact_scene::TabBar>().values() {
-            mark(bar.node, crate::delta::MASK_GEOM);
-        }
-    }
-    for row in &rev.tab_bar_items {
-        mark(row.node, crate::delta::MASK_PAINT);
+    for (bar, _) in snapshot.rows::<exact_scene::TabBar>().values() {
+        mark(bar.node, crate::delta::MASK_GEOM);
     }
 }
 
@@ -41,7 +35,6 @@ pub(crate) fn tab_flags(
     let Some((bar, _)) = snapshot.row::<exact_scene::TabBar>(id) else {
         return flags;
     };
-    let flags = flags & !crate::FLAG_TAB_SLOT;
     if bar.hidden != 0 || bar.accessory != 0 {
         return flags;
     }

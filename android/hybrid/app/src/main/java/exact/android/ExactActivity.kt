@@ -481,7 +481,7 @@ class ExactActivity : PageActivity() {
             }
         }
         if (NATIVE_CONTROLS) controls = mountControls(rootLayout, scene, canvasView, ::dispatchPressOnOwner)
-        setContentView(controls ?: rootLayout)
+        setContentView(if (NATIVE_CONTROLS) controls ?: rootLayout else rootLayout)
         canvasView.requestFocus()
 
         foldBridge = ExactFoldBridge(this) { geom ->
@@ -1103,7 +1103,9 @@ class ExactActivity : PageActivity() {
                         applied = false
                         null
                     } else {
-                        clearSceneControls()
+                        if (NATIVE_CONTROLS) controls?.clear()
+                        if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate()
+                        if (::dialogHost.isInitialized) dialogHost.cancelPredictiveBackImmediate()
                         if (EXACT_NATIVE_VIEWS_ENABLED && nvHost != null) {
                             nvHost.runNativeViewDecodeFailureReset { scene.resetOnDecodeFailure() }
                         } else {
@@ -1126,7 +1128,9 @@ class ExactActivity : PageActivity() {
                         onSyncDialogs = { if (::dialogHost.isInitialized) dialogHost.sync(darkMode, if (FIELD_COMMANDS) commands else null) },
                     )
                     if (err != null) {
-                        clearSceneControls()
+                        if (NATIVE_CONTROLS) controls?.clear()
+                        if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate()
+                        if (::dialogHost.isInitialized) dialogHost.cancelPredictiveBackImmediate()
                         syncBackCallback()
                         if (whole || consecutiveDecodeFailures >= 1) throw err
                         consecutiveDecodeFailures++
@@ -1316,16 +1320,12 @@ class ExactActivity : PageActivity() {
 
     private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
-    private fun clearSceneControls() {
-        if (NATIVE_CONTROLS) controls?.clear()
-        if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate()
-        if (::dialogHost.isInitialized) dialogHost.cancelPredictiveBackImmediate()
-    }
-
     override fun onDestroy() {
         splashExit.finish()
-        if (NATIVE_CONTROLS) controls?.clear()
-        controls = null
+        if (NATIVE_CONTROLS) {
+            controls?.clear()
+            controls = null
+        }
         if (DATE_PICKERS) scene.dismissPicker()
         scene.layoutMotion.clear()
         deadlineWake.onDestroy()

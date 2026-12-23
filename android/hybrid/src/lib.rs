@@ -93,11 +93,11 @@ const _: () = assert!(
         && exact_scene::flag::IMAGELAZY == NODE_WIRE_FLAGS_MASK + 1
 );
 
-/// The Kotlin host does not read the hover bit. On its wire the bit marks a projected navigation bar.
-pub const FLAG_TAB_BAR: u32 = exact_scene::flag::NATIVEHOVER;
-const _: () = assert!(FLAG_TAB_BAR == 1 << 15);
+/// Marks a tab list that platform tabs can replace. On other nodes, only a read-only field sets it.
+pub const FLAG_TAB_BAR: u32 = exact_scene::flag::FIELDREADONLY;
+const _: () = assert!(FLAG_TAB_BAR == 1 << 9);
 
-/// A tab list has no field editor. This bit marks space already taken by the row.
+/// The page already leaves room for the marked list. Only an editable field sets it elsewhere.
 pub const FLAG_TAB_SLOT: u32 = exact_scene::flag::FIELDEDITABLE;
 const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
 

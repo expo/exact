@@ -390,7 +390,13 @@ impl Session {
                 add_mask(row.node, MASK_GEOM);
             }
             #[cfg(exact_native)]
-            material::tab_changes(rev, snapshot, &mut add_mask);
+            if crate::core_engine::TABS {
+                #[cfg(feature = "material-tabs")]
+                material::tab_changes(rev, snapshot, &mut add_mask);
+                for row in &rev.tab_bar_items {
+                    add_mask(row.node, MASK_PAINT);
+                }
+            }
             for row in &rev.paints {
                 add_mask(row.node, MASK_PAINT);
             }

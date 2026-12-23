@@ -236,6 +236,12 @@ component App:
             "flex=1 min-height=0",
             "flex=1 min-height=0 margin-bottom=56",
         );
+        let inset = r#"role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0"#;
+        let panels = page.replace(
+            inset,
+            &inset.replace("inset=0", "top=0 left=0 right=0 bottom=56"),
+        );
+        let gap = body.replace("flex=1 min-height=0", "flex=1 min-height=0 margin-bottom=8");
         // Some(true) means that the page already ends where the tabs begin.
         for (name, body, slot) in [
             ("below the page", body.to_owned(), Some(true)),
@@ -249,6 +255,12 @@ component App:
                 short + &over("0"),
                 Some(true),
             ),
+            (
+                "over panels that leave room",
+                panels + &over("0"),
+                Some(true),
+            ),
+            ("below a gap", gap, Some(true)),
             ("over the page", format!("{page}{}", over("0")), Some(false)),
             (
                 "above the system bar",

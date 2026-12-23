@@ -4,6 +4,17 @@ import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import java.nio.ByteBuffer
 
+const val FIT_FILL = 0
+const val FIT_CONTAIN = 1
+const val FIT_COVER = 2
+const val FIT_NONE = 3
+const val FIT_SCALE_DOWN = 4
+
+// Marks on a tab list: platform tabs can replace it, and the page already leaves room for it.
+// Elsewhere only fields use these bits.
+const val FLAG_TAB_BAR = 1 shl 9
+const val FLAG_TAB_SLOT = 1 shl 8
+
 class ReorderSlotMeta(
     val rowNode: Int,
     val logicalIndex: Int,
@@ -311,21 +322,4 @@ internal fun SceneState.takePendingScroll(pending: MutableMap<Int, Pair<Int, Boo
         ) return node
     }
     return null
-}
-
-/** True when any active route entry is a modal or sheet that may escape an inert ancestor. */
-internal fun SceneState.hasActiveModalEntry(): Boolean {
-    for (i in 0 until entries.size) {
-        val e = entries[i]
-        if (e.modalGroup != 0 || e.presentation == PRESENTATION_SHEET) return true
-    }
-    return false
-}
-
-internal fun SceneState.hasEntryVisit(visit: Long): Boolean {
-    if (visit == 0L) return false
-    for (i in 0 until entries.size) {
-        if (entries[i].visit == visit) return true
-    }
-    return false
 }
