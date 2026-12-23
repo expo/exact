@@ -227,8 +227,14 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
     assert_ne!(run("open ios /bad --live").exit_code, 0);
     assert_eq!(run("open ios /").exit_code, 0);
     assert_eq!(run("close ios").exit_code, 0);
-    let live = run("open ios / --live");
-    assert_eq!(live.result["checkpoint"], "live", "{live:?}");
+    let open_handle = |line: &str, before: &str| {
+        let start = run(line);
+        assert_eq!(start.result["checkpoint"], before, "{start:?}");
+        let handle = start.result["handle"]["handle"].as_str().unwrap();
+        let done = run(&format!("wait {handle} --within 2000"));
+        assert_eq!(done.result["checkpoint"], "live", "{done:?}");
+    };
+    open_handle("open ios / --live --handle", "");
     let press = run("press ios start");
     assert_eq!(press.result["through"], "platform", "{press:?}");
     assert_eq!(press.result["checkpoint"], "live");
@@ -250,21 +256,41 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
         );
         assert_eq!(refused.result["checkpoint"], "live");
     }
-    let navigation = run("open ios / --handle");
-    let handle = navigation.result["handle"]["handle"].as_str().unwrap();
-    let done = run(&format!("wait {handle} --within 2000"));
-    assert_eq!(done.result["checkpoint"], "live", "{done:?}");
+    open_handle("open ios / --live --handle", "live");
+    open_handle("open ios / --handle", "live");
     assert_eq!(run("close ios").exit_code, 0);
+    let read = run("requests ios");
+    assert!(read.result["checkpoint"]
+        .as_str()
+        .unwrap()
+        .starts_with("0."));
+    for url in ["/bad", "/"] {
+        let refused = run(&format!("open ios {url} --live"));
+        assert!(
+            refused.findings[0].message.contains("close ios"),
+            "{refused:?}"
+        );
+        assert_eq!(refused.result["checkpoint"], read.result["checkpoint"]);
+    }
     let held = run("open ios /");
     assert!(held.result["checkpoint"]
         .as_str()
         .unwrap()
         .starts_with("1."));
     assert_eq!(run("open ios / --live").findings[0].id, "session.refused");
-    assert_eq!(run("clock ios +1").result["now_ms"], 1.);
     for line in ["open / --live", "open web / --live"] {
         assert_eq!(run(line).findings[0].id, "session.conflicting-arguments");
     }
+    let client = exact_session::client::Client::connect(&dir).unwrap();
+    client
+        .call(exact_session::api::Op::Host {
+            host: "ios#2".into(),
+            record: serde_json::json!({"open_live": "/"}),
+        })
+        .unwrap();
+    assert_eq!(client.checkpoint(), "live");
+    assert_eq!(run("clock ios +1").result["now_ms"], 1.);
+    drop(client);
     exact_session::close(&dir).unwrap();
     if let exact_session::Started::New(handle) = server {
         handle.join();

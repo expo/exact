@@ -64,6 +64,11 @@ impl Resident {
         }
     }
 
+    fn abort(&mut self, session: &mut Session) {
+        unsafe { exact_host_abort((&mut self.listener as *mut Listener).cast()) };
+        assert_eq!(self.end(session).unwrap_err(), "no record; begin one first");
+    }
+
     fn request(&mut self, session: &mut Session, record: Record) -> Answered {
         self.start(session, record);
         self.end(session).unwrap()
@@ -142,6 +147,24 @@ fn live_ios_open_and_interactive_launch_share_device_time() {
         Answered::Opened(Ok(_))
     ));
     shown_at(&mut driven, "reading", "0 | en-US | en-US");
+}
+
+#[test]
+fn refused_live_clock_drops_the_pending_open() {
+    extern "C" fn now() -> f64 {
+        1_000.
+    }
+    let mut session = boot();
+    let mut resident = Resident::default();
+    let action = resident.begin(&mut session, br#"{"open_live":"/"}"#);
+    assert_eq!(action["liveOpen"], true);
+    session.engine().unwrap().engine.retire_step();
+    assert!(!exact_apple_images::captured::lend(
+        &mut session,
+        now,
+        |engine| engine.now_ms()
+    ));
+    resident.abort(&mut session);
 }
 
 #[test]
@@ -684,10 +707,7 @@ fn abort_preserves_the_reply_for_retry() {
     let fresh = resident.issue(&mut session);
     let count = turns(&mut session);
     resident.start(&mut session, delivery(&fresh, "Aborted answer"));
-    unsafe { exact_host_abort((&mut resident.listener as *mut Listener).cast()) };
-    assert!(
-        matches!(resident.end(&mut session), Err(error) if error == "no record; begin one first")
-    );
+    resident.abort(&mut session);
     assert_eq!(turns(&mut session), count);
     assert_eq!(
         resident.requests(&mut session).as_slice(),

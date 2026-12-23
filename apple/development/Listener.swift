@@ -219,6 +219,7 @@ final class HostListener {
             shown = ["offset": at.offset, "maximum": at.maximum]
           }
           func refuseOpening(_ error: String) {
+            exact_host_abort(state)
             host.refuse(error)
             reply(["frameRefusal": error, "editWork": ["open-publication-attempts": 0]])
           }

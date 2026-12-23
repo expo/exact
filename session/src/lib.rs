@@ -940,8 +940,12 @@ fn is_web(name: &str) -> bool {
     name.split('#').next() == Some("web")
 }
 
+fn is_ios(name: &str) -> bool {
+    name.split('#').next() == Some("ios")
+}
+
 fn work_checkpoint(local: &Option<Live>, hosts: &hosts::Running, host: &str) -> String {
-    if is_web(host) {
+    if is_web(host) || is_ios(host) {
         hosts.checkpoint(host)
     } else {
         engine_checkpoint(local)

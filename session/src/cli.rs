@@ -602,7 +602,7 @@ fn target(request: &Request) -> &str {
 
 pub fn open(request: &Request) -> Outcome {
     let live = request.flag("live");
-    if live && request.host != Some("ios") {
+    if live && !request.host.is_some_and(crate::is_ios) {
         return conflicting(
             "Use `exact open ios / --live` or omit --live for a replayable session.",
         );
@@ -1435,6 +1435,7 @@ pub(crate) fn open_host(
     live: bool,
     dir: &Path,
 ) -> crate::api::OpenVerdict {
+    let first_live = live && !hosts.live(host);
     let mut on = |r| -> Result<Hosted, Diagnostic> {
         let answer = hosts.drive(host, r).map_err(|r| {
             let d = refused(r);
@@ -1447,15 +1448,17 @@ pub(crate) fn open_host(
         answer.result.map_err(|d| *d)
     };
     let result = (|| {
-        let Hosted::Requests(before) = on(Record::Requests)? else {
+        // A read launches a held host. A new live host has no prior requests.
+        let before = if first_live {
+            vec![]
+        } else if let Hosted::Requests(work) = on(Record::Requests)? {
+            work
+        } else {
             return Err(internal("no requests"));
         };
         exact_session_host::stage::write(dir, "first scene").map_err(|e| internal(&e))?;
-        match on(if live {
-            Record::OpenLive(url)
-        } else {
-            Record::Open(url)
-        })? {
+        let open = if live { Record::OpenLive } else { Record::Open };
+        match on(open(url))? {
             Hosted::Opened(Ok(_)) => {}
             Hosted::Opened(Err(r)) => return Err(unrouted(r)),
             answer => return Err(other(answer)),

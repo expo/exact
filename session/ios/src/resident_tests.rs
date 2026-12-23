@@ -894,6 +894,16 @@ fn live_ios_open_times_scroll_reports_and_wakes_without_clock_input() {
     )
     .unwrap();
     let mut host = scratch.launch_from("live-pager", &app).unwrap();
+    let bad = host.send(Record::OpenLive("/bad".into()));
+    assert!(
+        matches!(bad.result, Ok(Answered::Opened(Err(_)))),
+        "{bad:?}"
+    );
+    assert!(host.send(Record::Open("/".into())).result.is_err());
+    assert!(matches!(
+        host.send(Record::Relaunch).result,
+        Ok(Answered::Relaunched)
+    ));
     let answer = host.send(Record::OpenLive("/".into()));
     assert!(
         matches!(answer.result, Ok(Answered::Opened(Ok(_)))),
