@@ -143,6 +143,24 @@ impl Ios {
         &mut self,
         mut record: Record,
     ) -> Result<(Answered, JournalDisposition), Box<Diagnostic>> {
+        if matches!(record, Record::OpenLive(_)) {
+            if !self.journal.is_empty() {
+                return Err(refused(
+                    "Close the replayable host before opening on live time.",
+                ));
+            }
+            self.live = true;
+        }
+        if self.live {
+            if let Record::Open(url) = record {
+                record = Record::OpenLive(url);
+            }
+            let answer = self.exchange(&record)?;
+            if matches!(answer, Answered::Opened(Ok(_))) {
+                self.open_reused = Some(self.open_reused.is_some());
+            }
+            return Ok((answer, JournalDisposition::Omit));
+        }
         if matches!(record, Record::Open(_)) {
             let answer = self.open_event(&record)?;
             if matches!(answer, Answered::Opened(Ok(_))) {
@@ -480,6 +498,9 @@ impl HostedCalls for Ios {
     }
 
     fn reopen(&mut self, point: ReplayPoint, check: ReplayCheck<'_>) -> Result<Reopened, String> {
+        if self.live {
+            return Err("The live iOS host has no replay checkpoints.".into());
+        }
         if point.events > self.journal.len() || point.edits > self.edits.len() {
             return Err("the iOS journal no longer holds this checkpoint".into());
         }

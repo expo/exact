@@ -137,3 +137,136 @@ fn help_and_input_schemas_explain_each_optional_host() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn live_ios_open_keeps_input_and_reads_out_of_replay() {
+    use exact_session_host::{About, Answer, Answered, Host, Record, Revisions, Through, Verdict};
+    use std::sync::Arc;
+
+    struct Device {
+        about: About,
+        reads: usize,
+        live: bool,
+    }
+    impl Host for Device {
+        fn about(&self) -> &About {
+            &self.about
+        }
+
+        fn send(&mut self, record: Record) -> Answer {
+            let result = match record {
+                Record::Requests => Answered::Requests(vec![]),
+                Record::Cancelled => Answered::Cancelled(vec![]),
+                Record::Url => Answered::Url("/".into()),
+                Record::OpenLive(url) => {
+                    self.live = true;
+                    if url == "/bad" {
+                        return Answer {
+                            at: Revisions::default(),
+                            result: Err(Box::new(exact_diag::Diagnostic::new(
+                                exact_diag::ids::SESSION_REFUSED,
+                                "The first frame failed after clock setup.",
+                            ))),
+                        };
+                    }
+                    Answered::Opened(Ok(url))
+                }
+                Record::Open(url) if !self.live => Answered::Opened(Ok(url)),
+                Record::Press(_) if self.live => Answered::Input {
+                    verdict: Verdict::Accepted,
+                    through: Through::Platform,
+                },
+                Record::Texts(_) => {
+                    self.reads += 1;
+                    Answered::Texts(vec![self.reads.to_string()])
+                }
+                Record::Clock { .. } if !self.live => Answered::Clocked { now_ms: 1. },
+                Record::Close => Answered::Closed,
+                other => panic!("unexpected {other:?}"),
+            };
+            Answer {
+                at: Revisions::default(),
+                result: Ok(result),
+            }
+        }
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    std::fs::write(
+        app.join("app.contract"),
+        "component App\n  view\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    let dir = exact_session::default_dir(app).unwrap();
+    let hosts = exact_session::Hosts::default().carrier(
+        "ios",
+        Arc::new(|_, _| {
+            Ok(Box::new(Device {
+                reads: 0,
+                live: false,
+                about: About {
+                    host: "ios".into(),
+                    platform: Some("ios".into()),
+                    refuses: vec![],
+                    design: String::new(),
+                },
+            }))
+        }),
+    );
+    let engine = exact_session::core_engine_for(app, &dir);
+    let server = exact_session::start_with(&dir, engine, hosts).unwrap();
+    let run = |line: &str| {
+        let args = line
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        exact_cli::run(&args, app)
+    };
+    assert_ne!(run("open ios /bad --live").exit_code, 0);
+    assert_eq!(run("open ios /").exit_code, 0);
+    assert_eq!(run("close ios").exit_code, 0);
+    let live = run("open ios / --live");
+    assert_eq!(live.result["checkpoint"], "live", "{live:?}");
+    let press = run("press ios start");
+    assert_eq!(press.result["through"], "platform", "{press:?}");
+    assert_eq!(press.result["checkpoint"], "live");
+    // Three observations require the wait to notice changes without another input.
+    let wait = run("wait ios reading --shows 3 --within 2000");
+    assert_eq!(wait.exit_code, 0, "{wait:?}");
+    assert_eq!(run("show ios reading").result["texts"][0], "4");
+    for line in [
+        "clock ios +1",
+        "clock ios settle",
+        "reopen ios live",
+        "set-token ios ink --value red",
+        "set-style ios reading --property gap --value 12",
+    ] {
+        let refused = run(line);
+        assert!(
+            refused.findings[0].message.contains("close ios"),
+            "{refused:?}"
+        );
+        assert_eq!(refused.result["checkpoint"], "live");
+    }
+    let navigation = run("open ios / --handle");
+    let handle = navigation.result["handle"]["handle"].as_str().unwrap();
+    let done = run(&format!("wait {handle} --within 2000"));
+    assert_eq!(done.result["checkpoint"], "live", "{done:?}");
+    assert_eq!(run("close ios").exit_code, 0);
+    let held = run("open ios /");
+    assert!(held.result["checkpoint"]
+        .as_str()
+        .unwrap()
+        .starts_with("1."));
+    assert_eq!(run("open ios / --live").findings[0].id, "session.refused");
+    assert_eq!(run("clock ios +1").result["now_ms"], 1.);
+    for line in ["open / --live", "open web / --live"] {
+        assert_eq!(run(line).findings[0].id, "session.conflicting-arguments");
+    }
+    exact_session::close(&dir).unwrap();
+    if let exact_session::Started::New(handle) = server {
+        handle.join();
+    }
+}

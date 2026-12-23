@@ -601,6 +601,12 @@ fn target(request: &Request) -> &str {
 }
 
 pub fn open(request: &Request) -> Outcome {
+    let live = request.flag("live");
+    if live && request.host != Some("ios") {
+        return conflicting(
+            "Use `exact open ios / --live` or omit --live for a replayable session.",
+        );
+    }
     if request.flag("handle") && request.host.is_none() {
         return conflicting("--handle needs a named host, such as web or ios");
     }
@@ -609,11 +615,13 @@ pub fn open(request: &Request) -> Outcome {
     acted(request, connected, |client| {
         let url = target(request).to_string();
         if let Some(host) = request.host {
-            let op = Op::StartOpen {
-                host: host.into(),
-                url,
+            let host = host.to_owned();
+            let op = if live {
+                Op::StartLiveOpen { host, url }
+            } else {
+                Op::StartOpen { host, url }
             };
-            let info = asked(client, Some(host), op, pick!(Answer::Handle, h => h))?;
+            let info = asked(client, request.host, op, pick!(Answer::Handle, h => h))?;
             if request.flag("handle") {
                 return Ok(handle_outcome(info, client.checkpoint()));
             }
@@ -1424,6 +1432,7 @@ pub(crate) fn open_host(
     hosts: &mut crate::hosts::Running,
     host: &str,
     url: String,
+    live: bool,
     dir: &Path,
 ) -> crate::api::OpenVerdict {
     let mut on = |r| -> Result<Hosted, Diagnostic> {
@@ -1442,8 +1451,14 @@ pub(crate) fn open_host(
             return Err(internal("no requests"));
         };
         exact_session_host::stage::write(dir, "first scene").map_err(|e| internal(&e))?;
-        if let Hosted::Opened(Err(r)) = on(Record::Open(url))? {
-            return Err(unrouted(r));
+        match on(if live {
+            Record::OpenLive(url)
+        } else {
+            Record::Open(url)
+        })? {
+            Hosted::Opened(Ok(_)) => {}
+            Hosted::Opened(Err(r)) => return Err(unrouted(r)),
+            answer => return Err(other(answer)),
         }
         let Hosted::Requests(after) = on(Record::Requests)? else {
             return Err(internal("no requests"));

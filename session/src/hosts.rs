@@ -179,6 +179,7 @@ struct ReplayScope {
 
 pub(crate) struct Held {
     host: Launched,
+    live: bool,
     launch: ReplayLaunch,
     replay_dir: Option<tempfile::TempDir>,
     at: Revisions,
@@ -394,6 +395,9 @@ impl Held {
     }
 
     fn note_answers(&mut self) -> Result<bool, String> {
+        if self.live {
+            return Ok(false);
+        }
         if let Some(scope) = &self.replay {
             let replay = self.host.calls().expect("scoped replay host");
             if scope
@@ -638,6 +642,9 @@ impl Held {
     }
 
     fn checkpoint(&self, n: usize) -> String {
+        if self.live {
+            return "live".into();
+        }
         api::checkpoint(n as u64, self.points[n].0)
     }
 
@@ -650,6 +657,7 @@ impl Held {
         record: Record,
         permit: Option<&crate::paint_requests::Permit>,
     ) -> Result<Said, Refused> {
+        self.require_replay("set-token", Code::EditRefused)?;
         let (Record::SetToken { name, value, range }, None) = (&record, self.refuses(&record))
         else {
             return host_said(self.send(record));
@@ -989,6 +997,7 @@ impl Running {
             };
             let mut held = Held {
                 host,
+                live: false,
                 launch,
                 replay_dir: None,
                 at,
@@ -1157,6 +1166,9 @@ impl Running {
     }
 
     pub(crate) fn drive(&mut self, name: &str, record: Record) -> Result<Answer, Refused> {
+        if matches!(record, Record::OpenLive(_)) || self.live(name) {
+            return self.drive_live(name, record);
+        }
         let held = self.get(name)?;
         let mut read = None;
         let answer = match record {
@@ -1206,6 +1218,7 @@ impl Running {
         }
         let held = self.held.get_mut(name).expect("held");
         let not = |message: String| Refused::new(Code::NotReproduced, message);
+        held.require_replay("reopen", Code::NotReproduced)?;
         let known = |held: &Held| {
             (api::parse_checkpoint(id).map(|c| c.0 as usize))
                 .filter(|&n| n <= held.journal.len() && held.checkpoint(n) == id)

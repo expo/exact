@@ -199,7 +199,8 @@ final class HostListener {
       let action = try JSONSerialization.jsonObject(with: Data(actionText.utf8)) as! [String: Any]
       if let error = action["error"] as? String { throw NSError(domain: error, code: 1) }
       let request = try? JSONSerialization.jsonObject(with: record) as? [String: Any]
-      let opening = request?["open"] != nil
+      let liveOpen = action["liveOpen"] as? Bool == true
+      let opening = liveOpen || request?["open"] != nil
       let wasStarted = host.hostStarted
       let startingRevision = host.snapshot?.header.revision ?? 0
       let startingRefusals = host.refusedChanges
@@ -223,6 +224,13 @@ final class HostListener {
           }
           let covered = opening && !wasStarted && host.viewportCover
           if covered, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
+          // Mount timers need their first deadline in the same time base as the wake.
+          if liveOpen && !host.wake.live {
+            guard exact_session_live_clock(host.session!, { hostNow() }) else {
+              return refuseOpening(host.sessionError())
+            }
+            host.wake.live = true
+          }
           let data = try! JSONSerialization.data(
             withJSONObject: shown, options: [.fragmentsAllowed])
           let answer = data.withUnsafeBytes { b in

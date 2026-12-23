@@ -1,4 +1,5 @@
 use super::{Held, PointReached};
+use crate::api::{Code, Refused};
 use exact_session_host::selection::{Identity, Place};
 use exact_session_host::{
     Answer, Answered, CapabilityInfo, Completion, JournalDisposition, JournalReceipt, Record,
@@ -94,6 +95,18 @@ impl Sent {
 }
 
 impl Held {
+    pub(super) fn require_replay(&self, verb: &str, code: Code) -> Result<(), Refused> {
+        if self.live {
+            return Err(Refused::new(
+                code,
+                format!(
+                    "Live time disables `{verb}`. Run `exact close ios` and open without --live."
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn ensure_replayable(&self, n: usize) -> Result<(), String> {
         if let Some(index) = self.first_secure_type.filter(|&index| index < n) {
             return Err(format!(
@@ -203,6 +216,51 @@ impl Held {
 }
 
 impl super::Running {
+    pub(crate) fn live(&self, name: &str) -> bool {
+        self.held.get(name).is_some_and(|held| held.live)
+    }
+
+    /// A live timer can change the app between any two records. Keep no replay
+    /// inputs or text snapshots for this host.
+    pub(super) fn drive_live(&mut self, name: &str, record: Record) -> Result<Answer, Refused> {
+        if name != "ios" {
+            return Err(Refused::new(Code::NoHost, "Use `exact open ios / --live`."));
+        }
+        let held = self.get(name)?;
+        let first = !held.live;
+        if first && !held.journal.is_empty() {
+            return Err(Refused::new(
+                Code::Busy,
+                "The iOS clock is held. Run `exact close ios` before opening with --live.",
+            ));
+        }
+        let record = match record {
+            Record::Clock { .. } => {
+                held.require_replay("clock", Code::Busy)?;
+                record
+            }
+            Record::Open(url) => Record::OpenLive(url),
+            Record::Close | Record::Relaunch => {
+                return Err(Refused::new(
+                    Code::Malformed,
+                    "the session relaunches hosts",
+                ))
+            }
+            other => other,
+        };
+        let answer = held.send(record);
+        if first {
+            if matches!(answer.result, Ok(Answered::Opened(Ok(_)))) {
+                held.live = true;
+            } else {
+                // The device may already have lent its clock to the failed boot.
+                self.end_host(name);
+            }
+        }
+        self.sent += 1;
+        Ok(answer)
+    }
+
     pub(crate) fn check_host_journal(
         &self,
         host: &str,

@@ -881,6 +881,57 @@ fn seeded_frame_refusal_is_not_an_open_success() {
 }
 
 #[test]
+#[ignore = "uses the simulator's monotonic clock and UIKit scroll reports"]
+fn live_ios_open_times_scroll_reports_and_wakes_without_clock_input() {
+    use exact_session_host::{ScrollMotion, Through};
+    let scratch = caltrain::Scratch::new();
+    let app = scratch.0.join("app");
+    fs::create_dir_all(&app).unwrap();
+    fixture_manifest(&app, "Live pager", "live-pager");
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../apple/development/tests/live.contract"),
+    )
+    .unwrap();
+    let mut host = scratch.launch_from("live-pager", &app).unwrap();
+    let answer = host.send(Record::OpenLive("/".into()));
+    assert!(
+        matches!(answer.result, Ok(Answered::Opened(Ok(_)))),
+        "{answer:?}"
+    );
+    let read = |host: &mut Ios, id: &str| {
+        let reply = host.send(Record::Texts(id.into()));
+        let Ok(Answered::Texts(values)) = reply.result else {
+            panic!("{reply:?}")
+        };
+        values[0].parse::<f64>().unwrap()
+    };
+    let until = Instant::now() + Duration::from_secs(30);
+    while read(&mut host, "fired") == 0. {
+        assert!(Instant::now() < until, "the native timer did not fire");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for _ in 0..2 {
+        let answer = host.send(Record::Scroll {
+            test_id: "s".into(),
+            motion: ScrollMotion::By(300.),
+        });
+        assert!(
+            matches!(
+                answer.result,
+                Ok(Answered::Scrolled {
+                    through: Through::Platform,
+                    ..
+                })
+            ),
+            "{answer:?}"
+        );
+    }
+    assert!(read(&mut host, "took") > 0.);
+    assert!(host.journal.is_empty());
+}
+
+#[test]
 #[ignore = "steps the resident clock on an owned iOS simulator"]
 fn literal_turn_presents_after_a_platform_colour_refusal() {
     let scratch = caltrain::Scratch::new();
