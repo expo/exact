@@ -104,6 +104,9 @@ impl GestureArena {
                 GestureSpec::Tap {
                     max_tap_distance, ..
                 } => {
+                    if rec.state == RecState::PendingRecognition {
+                        continue;
+                    }
                     if rec.bound.is_empty() {
                         let too_far = match &rec.spec_state {
                             SpecState::Tap {

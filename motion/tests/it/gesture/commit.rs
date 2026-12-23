@@ -757,3 +757,48 @@ fn seeded_photo_tap_keeps_the_final_local_point_until_recognition() {
         }
     }
 }
+
+#[test]
+fn pending_double_tap_ignores_a_third_lift_while_waiting_for_four() {
+    use PointerPhase::{Down, Up};
+    let mut engine = Engine::new();
+    let mut rt = GestureRuntime::new();
+    rt.register_dsl(5, "tap(taps=2); tap(taps=4); require-failure(0,1)")
+        .unwrap();
+    for i in 0..3 {
+        let x = 100. + i as f64;
+        let time = i as f64 * 0.1;
+        let down = PointerSample::new(1, Down, x, 20., time);
+        let up = PointerSample::new(1, Up, x, 20., time + 0.03);
+        assert!(commits(&rt.step_down(down, &[5], &mut engine).unwrap()).is_empty());
+        assert!(commits(&rt.step(up, &mut engine).unwrap()).is_empty());
+    }
+    assert_eq!(
+        commits(&rt.advance(1., &mut engine).unwrap()),
+        [GestureCommit {
+            node: 5,
+            kind: GestureCommitKind::DoubleTap { x: 101., y: 20. }
+        }]
+    );
+}
+
+#[test]
+fn mobile_double_tap_still_recognizes_without_lift_rows() {
+    use PointerPhase::{Down, Up};
+    let mut engine = Engine::new();
+    let mut rt = GestureRuntime::new();
+    rt.register_dsl(5, "tap(taps=2)").unwrap();
+    for (time, count) in [(0., 0), (0.1, 1)] {
+        rt.step_down(
+            PointerSample::new(1, Down, 10., 20., time),
+            &[5],
+            &mut engine,
+        )
+        .unwrap();
+        let up = PointerSample::new(1, Up, 10., 20., time + 0.03);
+        assert_eq!(
+            commits(&rt.step_host(up, &[], &mut engine).unwrap()).len(),
+            count
+        );
+    }
+}

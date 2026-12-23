@@ -820,7 +820,7 @@ class GestureController(
                 val pid = event.getPointerId(idx)
                 activePointerIds.remove(pid)
                 val nowS = nowSeconds()
-                stepPointer(pid, PHASE_UP, touchX(event, idx), touchY(event, idx), nowS, EMPTY_LONGS)
+                stepLift(pid, event, idx, nowS)
                 sampleAllNow(nowS)
                 ensureAnimating()
                 return if (gestureRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
@@ -832,7 +832,7 @@ class GestureController(
                 val wasRecognized = gestureRecognized
                 val idx = event.actionIndex
                 val pid = event.getPointerId(idx)
-                stepPointer(pid, PHASE_UP, touchX(event, idx), touchY(event, idx), nowS, EMPTY_LONGS)
+                stepLift(pid, event, idx, nowS)
                 sampleAllNow(nowS)
                 ensureAnimating()
                 resetTouchState()
@@ -981,7 +981,8 @@ class GestureController(
             if (!scrolling) {
                 val lift = handoffMode == HandoffMode.SHEET && index >= 0 &&
                     action != MotionEvent.ACTION_CANCEL && !cancelled
-                stepPointer(pid, if (lift) PHASE_UP else PHASE_CANCEL, x, y, nowS, EMPTY_LONGS)
+                if (lift) stepLift(pid, event, index, nowS)
+                else stepPointer(pid, PHASE_CANCEL, x, y, nowS, EMPTY_LONGS)
                 sampleAllNow(nowS)
                 ensureAnimating()
             }
@@ -1091,6 +1092,11 @@ class GestureController(
         anchorCenterYDp = ay
     }
 
+    private fun stepLift(pid: Int, event: MotionEvent, index: Int, now: Double) {
+        val rows = liftPositions(event, index, activeHitChain) ?: EMPTY_LONGS
+        stepPointer(pid, PHASE_UP, touchX(event, index), touchY(event, index), now, rows)
+    }
+
     private fun stepPointer(
         pointerId: Int,
         phase: Int,
@@ -1111,11 +1117,8 @@ class GestureController(
         val right = (viewWDp - xDp).coerceAtLeast(0.0)
         val leading = if (isRtl) right else left
         val trailing = if (isRtl) left else right
-        val points = if (phase == PHASE_UP && activeHitChain.isNotEmpty()) {
-            scene.tapPositions(activeHitChain, canvasRoot, xDp.toFloat(), yDp.toFloat(), ::transformFor)
-        } else hitNodes
         val state = Native.gestureStepPointer(
-            h, pointerId, phase, relX, relY, timeS, leading, trailing, points,
+            h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes,
         )
         deliverGestures()
         if (phase == PHASE_CANCEL || phase == PHASE_UP) {
@@ -1274,55 +1277,4 @@ class GestureController(
         private const val STATE_BEGAN = 1
         private const val STATE_CHANGED = 2
     }
-}
-
-// Follow the captured path even if the lift is outside the box or over another child.
-internal fun SceneState.tapPositions(
-    chain: LongArray, root: Int, xDp: Float, yDp: Float,
-    transformFor: (Int) -> GestureController.TransformState?,
-): LongArray {
-    // Start at the deepest captured target still connected to this canvas.
-    val path = ArrayList<SceneNode>()
-    for (target in chain) {
-        var id = target.toInt()
-        while (id != 0 && path.size < MAX_SCENE_DEPTH) {
-            val node = nodes[id] ?: break
-            path.add(node)
-            if (id == root) break
-            id = node.parentId
-        }
-        val connected = if (root == 0) id == 0 else path.lastOrNull()?.id == root
-        if (connected) break
-        path.clear()
-    }
-    val positions = LongArray(chain.size * 3)
-    var x = xDp
-    var y = yDp
-    var index = chain.lastIndex
-    for (i in path.indices.reversed()) {
-        val node = path[i]
-        if (node.id != root) {
-            x -= node.shownX + transforms.dx(node) + (columnOf(node.id)?.colX ?: 0f)
-            y -= node.shownY + transforms.dy(node)
-        }
-        val gt = transformFor(node.id)
-        if (gt != null && gt.hasNonIdentity()) {
-            if (gt.scale <= 0f) break
-            gt.localPoint(x, y, node.shownWidth, gt.heightOr(node.shownHeight)) { nx, ny ->
-                x = nx
-                y = ny
-            }
-        }
-        if (node.id.toLong() == chain[index]) {
-            positions[index * 3] = chain[index]
-            positions[index * 3 + 1] = x.toDouble().toBits()
-            positions[index * 3 + 2] = y.toDouble().toBits()
-            if (--index < 0) return positions
-        }
-        if (node.isScrollable) {
-            x += node.scrollX
-            y += shownScrollY(node)
-        }
-    }
-    return positions.copyOfRange((index + 1) * 3, positions.size)
 }

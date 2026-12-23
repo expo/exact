@@ -216,6 +216,9 @@ pub fn encode_program_events_with_status(
                     | GestureCommitKind::SwipeLeft
                     | GestureCommitKind::LongPress
                     | GestureCommitKind::ReorderDrop(_) => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    #[cfg(not(feature = "tap-position"))]
+                    GestureCommitKind::DoubleTap { .. } => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    #[cfg(feature = "tap-position")]
                     GestureCommitKind::DoubleTap { x, y } => (*x, *y, 0.0, 0.0, 0.0, 0.0),
                     GestureCommitKind::DetentRelease { target, velocity } => {
                         (*target, *velocity, 0.0, 0.0, 0.0, 0.0)

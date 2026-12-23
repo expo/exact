@@ -359,3 +359,32 @@ component App:
         );
     }
 }
+
+#[test]
+fn only_position_readers_project_the_lift() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        BuildAction,
+    };
+    let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    for (handler, reads) in [("zoom(1)", false), ("zoom", true)] {
+        let action = if reads { "e: TapEvent" } else { "n: number" };
+        let value = if reads { "e.offsetX" } else { "n" };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state x = 0
+  action zoom({action}):
+    x = {value}
+  view:
+    box gesture="tap(taps=2)" dblclick={handler}
+"#
+        ))
+        .unwrap();
+        let mut hooks = SwiftHooks::default();
+        hooks.select_gestures(&plan, &own, None);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("touch.location(in: target)"), reads);
+        assert!(links.contains("func tapPositions("));
+    }
+}

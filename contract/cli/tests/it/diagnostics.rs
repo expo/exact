@@ -369,7 +369,7 @@ fn unknown_type(name: &str, in_scope: &[&str]) -> String {
         FrameUserPrompt Geometry HistorySwipeEvent InputEvent IntersectionObserverEntry
         KeyboardEvent KeyboardGeometryEvent MIDIMessageEvent MarkdownSelection MediaMetadata
         MediaSessionActionDetails MouseEvent Picked PointerEvent ReorderEvent ScrollDragEvent
-        ScrollEvent Selection TapEvent TextDecorationSpan TextDecorations ToggleEvent WheelEvent";
+        ScrollEvent Selection TextDecorationSpan TextDecorations ToggleEvent WheelEvent";
     let mut names: Vec<_> = builtins.split_whitespace().collect();
     names.extend_from_slice(in_scope);
     names.sort_unstable();

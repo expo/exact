@@ -527,7 +527,7 @@ has_tier2=0
 force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
-printf '%s\n' single_line_inputs=0 child_order=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 child_order=0 tap_positions=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -608,5 +608,37 @@ echo "$stub_gestures $rustflags"
         let out = select("release", root, gestures, "", backdrop);
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains(key));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn only_position_readers_link_the_android_lift_projection() {
+    let script = include_str!("../build.sh");
+    let (_, choices) = script.split_once("case \"$base\" in").unwrap();
+    let choices = choices.split_once("esac").unwrap().0;
+    let select = format!(
+        r#"set -eu
+host_dir=host
+f=$host_dir/TapPositionsStub.kt
+base=TapPositionsStub.kt
+case "$base" in {choices} esac
+echo "$f"
+"#
+    );
+    for (reads, expected) in [
+        ("0", "TapPositionsStub.kt"),
+        ("1", "gestures/TapPositions.kt"),
+    ] {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &select])
+            .env("tap_positions", reads)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            format!("host/{expected}")
+        );
     }
 }

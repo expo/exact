@@ -91,6 +91,7 @@ fn run() -> Result<()> {
                 "gestures={}",
                 u8::from(exact_android_tool::needs_gestures(&plan))
             );
+            println!("tap_positions={}", u8::from(plan.uses_tap_positions()));
             use exact_plan::{input::TEXT_ROOT_TABLES, Plan};
             let fixed = exact_core_plan::plain_text_root(&plan)
                 && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok();

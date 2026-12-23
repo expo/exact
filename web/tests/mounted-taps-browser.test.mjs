@@ -156,13 +156,13 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
           const parent = document.createElement('div'), child = document.createElement('div');
           document.body.append(parent);
           parent.append(child);
-          child.style.cssText = 'width:100px;height:40px';
+          child.style.cssText = 'width:200.5px;height:80.5px';
           const views = new Map([[1,child],[2,parent]]);
           const ids = new Map([[child,1],[parent,2]]);
           const m = await engine({views,viewId:n => ids.get(n)});
           const commits = [];
           child.dataset.exactTap = '';
-          child.$dblclick = (x,y) => labels.push(x+','+y);
+          child.$dblclick = (x,y) => labels.push([x,y]);
           m.gestureProgram.registerDsl(2,'tap(taps=2)');
           const detach = m.gesture(child,'tap(taps=2)',{onCommit:e => commits.push(e.node)});
           twice(child);
@@ -171,7 +171,7 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
           return {labels,commits:commits.sort()};
         });
         expect(results).toEqual({
-          labels:[[25,10],[25,10],[25,30],'c','25,10'], commits:[1,2],
+          labels:[[25,10],[25,10],[25,30],'c',[50.125,20.125]], commits:[1,2],
         });
         await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
         await taps('always',2); await counter(13,'c');
@@ -364,5 +364,46 @@ test('two sandboxed previews deliver readiness only from their current documents
     preview?.stop(true);
     editor?.stop(true);
     rmSync(app, {recursive:true, force:true});
+  }
+}, 60000);
+
+test('the motion guide zooms at the panned centre and keeps the scale on the next drag', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-photo-'));
+  const out = resolve(app, 'out');
+  let browser;
+  try {
+    const guide = readFileSync(resolve(root,'docs/site/pages/motion.md'),'utf8');
+    const [source] = guide.match(/component Photo:\n[^]*?(?=\n```)/);
+    copyFileSync(resolve(root,'apps/hello/app.json'),resolve(app,'app.json'));
+    writeFileSync(resolve(app,'app.contract'), source.replace('component Photo:', 'component App:')+'\n');
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN),'--static-web','build',app,'--out',out,'--json'], {cwd:root});
+    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    browser = await suiteBrowser();
+    const page = await browser.newPage({hasTouch:true});
+    await page.route('http://localhost/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({path:resolve(out,path === '/' ? 'index.html' : path.slice(1))});
+    });
+    await page.goto('http://localhost/');
+    const photo = page.locator('[data-exact-gesture]');
+    await page.waitForFunction(el => !!el.$gestureDetach, await photo.elementHandle(), {timeout:5000});
+    const drag = async () => {
+      await page.mouse.move(70,76);
+      await page.mouse.down();
+      await page.mouse.move(86,76);
+      await page.mouse.move(106,76);
+      await page.mouse.up();
+      await photo.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      const {x,width} = await photo.boundingBox();
+      return [x+width/2,width];
+    };
+    expect(await drag()).toEqual([136,200]);
+    await page.touchscreen.tap(136,76);
+    await page.touchscreen.tap(136,76);
+    const {x,width} = await photo.boundingBox();
+    expect([[x+width/2,width],await drag()]).toEqual([[136,520],[156,520]]);
+  } finally {
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
   }
 }, 60000);

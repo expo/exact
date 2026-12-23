@@ -286,6 +286,7 @@ pub extern "C" fn m_in_f64(len: u32) -> *mut f64 {
 }
 
 /// A lift can supply one local point for every node in the down chain.
+#[cfg(feature = "tap-position")]
 #[no_mangle]
 pub extern "C" fn m_gp_tap_positions(len: u32) -> *mut f64 {
     input_buffer(len as usize, 3 * codec::MAX_F64_IN)
@@ -495,7 +496,7 @@ pub extern "C" fn m_gp_pointer(
         },
     };
     let motion = state();
-    let events = if phase == PointerPhase::Up && hit_len != 0 {
+    let events = if cfg!(feature = "tap-position") && phase == PointerPhase::Up && hit_len != 0 {
         let rows = unsafe {
             if !hit_len.is_multiple_of(3) || hit_len as usize > F64_IN.len() {
                 GP_EVENTS.clear();

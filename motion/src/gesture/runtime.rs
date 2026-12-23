@@ -585,6 +585,10 @@ impl GestureRuntime {
         if sample.phase == super::PointerPhase::Down {
             return self.step_down(sample, input, engine);
         }
+        // A host with no position handlers sends only the down chain.
+        if input.is_empty() {
+            return self.step(sample, engine);
+        }
         let local = |id| {
             input
                 .chunks_exact(3)

@@ -127,11 +127,11 @@ pub(super) fn plan_refusals(
                 r.sites.insert(AdmissionSite::Node(id));
             }
         };
-        if node.handlers.iter().any(|id| {
-            let h = plan.handler(id);
-            h.event == exact_plan::EventKind::Dblclick
-                && plan.action(h.action).params.len > h.args.len
-        }) {
+        if node
+            .handlers
+            .iter()
+            .any(|id| plan.takes_tap_position(&plan.handler(id)))
+        {
             refuse(
                 "handlers.event.dblclick".into(),
                 "AppKit cannot deliver a TapEvent to dblclick.".into(),

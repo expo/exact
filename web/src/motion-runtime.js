@@ -13,8 +13,9 @@ const GP_SAMPLES = GP_PHASES.slice(1);
 function tapPosition(el, e) {
   const box = el.getBoundingClientRect();
   const linear = new DOMMatrix();
+  const style = getComputedStyle(el);
   for (let n = el; n; n = n.parentElement) {
-    const {rotate, scale, transform} = getComputedStyle(n);
+    const {rotate, scale, transform} = n === el ? style : getComputedStyle(n);
     const m = new DOMMatrix();
     if (rotate !== 'none') {
       // Computed angles are degrees, optionally preceded by an axis or a vector.
@@ -30,7 +31,11 @@ function tapPosition(el, e) {
   }
   const v = new DOMPoint(e.clientX-box.left-box.width/2, e.clientY-box.top-box.height/2, 0, 0)
     .matrixTransform(linear.inverse());
-  return [v.x + el.offsetWidth/2, v.y + el.offsetHeight/2];
+  const extra = side => style.boxSizing === 'border-box' ? 0 :
+    parseFloat(style['padding'+side]) + parseFloat(style['border'+side+'Width']);
+  const width = parseFloat(style.width) + extra('Left') + extra('Right');
+  const height = parseFloat(style.height) + extra('Top') + extra('Bottom');
+  return [v.x + width/2, v.y + height/2];
 }
 /*}else{*//*}tap*/
 
@@ -49,6 +54,11 @@ function defaultInertAncestor(el) {
     if (cur.inert || cur.getAttribute?.('inert') != null) return true;
   }
   return false;
+}
+
+function transformValues({style}) {
+  return [style?.translate || '0px 0px', parseFloat(style?.scale) || 1, parseFloat(style?.rotate) || 0,
+    parseFloat(style?.opacity) || 1, style?.transition || null, null];
 }
 
 function translationAxis(px, percent) {
@@ -367,7 +377,13 @@ export async function engine({
                 const receiver = ev.node === id && handleBinding ? handleBinding.receiver() : targetEl;
                 receiver?.$trelease?.(...v);
               }
-              else if (ev.wireKind === 14) targetEl.$dblclick?.(/*tap{*/v[0],v[1]/*}else{*//*}tap*/);
+              else if (ev.wireKind === 14 && targetEl.$dblclick) {
+                targetEl.$dblclick(/*tap{*/v[0],v[1]/*}else{*//*}tap*/);
+                if (targetEl.isConnected && views.get(ev.node) === targetEl) {
+                  targetEl.style.touchAction ||= gestureProgram.touchAction(ev.node);
+                  observe(ev.node, transformValues(targetEl));
+                }
+              }
               else if (ev.wireKind === 15) targetEl.$longpress?.();
               else if (ev.wireKind === 16 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$panrelease?.(v[0], v[1]);
               onCommit?.(ev);
@@ -673,9 +689,6 @@ export async function mountMotion(root, options = {}) {
       records.get(el) === record && el.getAttribute('data-k') === key && el.getAttribute('data-transformdragfor') === target.id &&
       target.contains(el) && target.getAttribute('data-k') === targetKey && clip.getAttribute('data-k') === clipKey);
   }/*}else{*//*}photo*/
-  function observeTransform(el, id) {
-    mo.observe(id, [el.style?.translate || '0px 0px', parseFloat(el.style?.scale) || 1, parseFloat(el.style?.rotate) || 0, parseFloat(el.style?.opacity) || 1, el.style?.transition || null, null]);
-  }
   /*release{*/function photoActions(el, record) {
     const current = () => records.get(el) === record && root.contains(el) &&
       el.getAttribute('data-k') === record.key && el.getAttribute('data-exact-gesture') === record.dsl;
@@ -695,7 +708,7 @@ export async function mountMotion(root, options = {}) {
       onCommit({node, wireKind}) {
         if (node !== record.id || wireKind !== 13 || !current()) return;
         el.style.touchAction ||= mo.gestureProgram.touchAction(node);
-        observeTransform(el, node);
+        mo.observe(node, transformValues(el));
       },
     };
   }/*}else{*//*}release*/
@@ -717,7 +730,7 @@ export async function mountMotion(root, options = {}) {
     if (!record) record = register(el, el, dsl, key);
     const h = parseFloat(el.style?.height);
     if (Number.isFinite(h)) mo.height(record.id, [h, el.style?.transition || null]);
-    observeTransform(el, record.id);
+    mo.observe(record.id, transformValues(el));
     mo.gesture(el, dsl /*release{*/, el.$trelease ? photoActions(el, record) : undefined/*}else{*//*}release*/);
   }
   function sync() {

@@ -449,27 +449,15 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     return pose.active
   }
 
-  // A child can track a touch for an ancestor. Project each lift into the handling view.
-  private func ancestorHitChain(_ lift: UITouch? = nil) -> [UInt64] {
-    var input: [UInt64] = []
-    func append(_ bridge: ExactGestureBridge) {
-      guard let target = bridge.view else { return }
-      input.append(bridge.nodeId)
-      if let lift {
-        let p = lift.location(in: target)
-        input.append(Double(p.x - target.bounds.minX).bitPattern)
-        input.append(Double(p.y - target.bounds.minY).bitPattern)
-      }
-    }
-    append(self)
+  func forEachBridge(_ visit: (ExactGestureBridge) -> Void) {
+    visit(self)
     var parent = view?.superview
     while let ancestor = parent {
       for case let bridge as ExactGestureBridge in ancestor.gestureRecognizers ?? [] {
-        append(bridge)
+        visit(bridge)
       }
       parent = ancestor.superview
     }
-    return input
   }
 
   private func edgeDistances(for point: CGPoint) -> (Double, Double) {
@@ -483,7 +471,8 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private func feed(_ touches: Set<UITouch>, phase: UInt32) {
     guard let raw = hostSession.raw else { return }
     let window = view?.window
-    let hit = phase == 0 ? ancestorHitChain() : []
+    var hit: [UInt64] = []
+    if phase == 0 { forEachBridge { hit.append($0.nodeId) } }
     var latestTime: Double?
     for touch in touches {
       guard let id = hostSession.claimTouch(touch, owner: self) else { continue }
@@ -534,7 +523,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       }
       if phase >= 2 { hostSession.releaseTouch(touch) }
       let (leading, trailing) = phase == 0 ? edgeDistances(for: winPt) : (.infinity, .infinity)
-      let points = phase == 2 ? ancestorHitChain(touch) : hit
+      let points = phase == 2 ? tapPositions(self, touch) : hit
       let nextState = points.withUnsafeBufferPointer {
         exact_gesture_step_pointer(
           raw, id, phase, Double(rawPt.x), feedY, touch.timestamp, leading, trailing,

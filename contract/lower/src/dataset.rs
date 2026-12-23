@@ -706,6 +706,42 @@ mod tests {
     }
 
     #[test]
+    fn tap_event_only_belongs_to_a_position_handler() {
+        let own = r#"type TapEvent = { x: number, y: number }
+component App:
+  state point = TapEvent(x=3, y=7)
+  action zoom:
+    point = TapEvent(x=4, y=9)
+  view:
+    column gesture="tap(taps=2)" dblclick=zoom:
+      text point.x.toString()
+"#;
+        let check = |src: &str| {
+            let file = contract_syntax::parse(src).unwrap();
+            contract_types::check(&file, crate::tags::style).map(|_| ())
+        };
+        check(own).unwrap();
+        check(
+            r#"component App:
+  action zoom(e: TapEvent):
+    let x = e.offsetX
+  view:
+    Photo(onZoom=zoom)
+component Photo(onZoom: action(TapEvent)):
+  view:
+    box gesture="tap(taps=2)" dblclick=onZoom
+"#,
+        )
+        .unwrap();
+        let conflict = own.replace("action zoom:", "action zoom(e: TapEvent):");
+        let error = check(&conflict).unwrap_err();
+        assert_eq!(error.id, "type-handler-payload");
+        assert!(error.message.contains("rename") && error.message.contains("TapEvent"));
+        let unrelated = "component App:\n  state point: TapEvent = 3\n  view:\n    text \"Hi\"\n";
+        assert_eq!(check(unrelated).unwrap_err().id, "type-unknown");
+    }
+
+    #[test]
     fn gesture_commit_pairing_and_refusals() {
         let lower_src = |src: &str| {
             let file = contract_syntax::parse(src).expect("parse");

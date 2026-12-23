@@ -923,7 +923,7 @@ impl<'a> NodeContext<'a> {
                 census.emitted_handlers += 1;
                 continue;
             }
-            if crate::events::tap_record(plan, &h) {
+            if plan.takes_tap_position(&h) {
                 attrs.push("'data-exact-tap':''".into());
             }
             let site = format!("handler:{}", id.0);
