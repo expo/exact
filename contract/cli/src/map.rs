@@ -201,6 +201,15 @@ impl SourceMap {
                 .map(|&span| refusal("share-file-target", span, message.clone()))
                 .collect());
         }
+        if target != "web" && !sites.svg_filters.is_empty() {
+            let errors = sites.svg_filters.iter().map(|(tag, &span)| {
+                let message = format!(
+                    "`{target}` cannot draw SVG `{tag}`. Remove the inline filter and its references or target web."
+                );
+                refusal("lower-svg-content", span, message)
+            });
+            return Err(errors.collect());
+        }
         let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
             (Some(span), _) if target != "web" => (
                 "lower-attr-tag", span,

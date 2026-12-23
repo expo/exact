@@ -208,7 +208,12 @@ impl Site<'_> {
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             return Ok(());
         }
-        if tag == "pattern" && crate::projection::styles::pattern_length(style) {
+        if crate::projection::styles::region_length(style)
+            && exact_kernel_style::NodeType::from_wire(
+                plan.node(exact_plan::NodesId(node_site as u32)).node_type,
+            )
+            .is_some_and(crate::projection::styles::svg_region)
+        {
             let row = style;
             style_scope.svg_length = Some(row);
             let name = crate::projection::styles::css_name(row);
@@ -230,7 +235,7 @@ impl Site<'_> {
                 for other in values {
                     if other? != first {
                         return Err(format!(
-                            "SVG pattern {name} needs the same tile length in each theme mode or an explicit state binding"
+                            "SVG {tag} {name} needs the same length in each theme mode or an explicit state binding"
                         ));
                     }
                 }

@@ -931,12 +931,12 @@ fn open(
     let mut attrs = live_key('n') + if pressable { " type=\"button\"" } else { "" };
     let part = grouped::part(plan, site.0 as usize);
     let part = part.html(plan, runner, node, site.0 as usize, &mut attrs);
-    if tag == "pattern" {
+    if styles::svg_region(node.node_type) {
         for id in node
             .style
             .mask
             .iter()
-            .filter(|&id| styles::pattern_length(id))
+            .filter(|&id| styles::region_length(id))
         {
             let value =
                 styles::value(node.style, id, styles::Printer::Length, plan).map_err(needs)?;
@@ -1113,6 +1113,7 @@ fn open(
                 }
                 id if *split && crate::routes::split::owns_property(plan, site.0 as usize, id) => {}
                 id if crate::routes::split::browser_default(id, || value.as_str()) => {}
+                PropId::Fe => {}
                 PropId::SemanticTag => {
                     if value.as_str() == Some("remote-surface") {
                         attrs.push_str(" data-exact-surface=\"remote\"");

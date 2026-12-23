@@ -112,6 +112,8 @@ pub struct Sites {
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
+    /// First use of each inline SVG filter element for target admission.
+    pub svg_filters: std::collections::BTreeMap<&'static str, Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
@@ -250,6 +252,16 @@ impl Origin {
 }
 
 impl Sites {
+    pub(crate) fn record_filter(&mut self, tag: &crate::tags::Tag, span: Span) {
+        use exact_kernel_style::{NodeType, PropId};
+        let name = match (tag.node_type, tag.fixed_props) {
+            (NodeType::SvgFilter, _) => "filter",
+            (NodeType::SvgFe, [(PropId::Fe, name)]) => *name,
+            _ => return,
+        };
+        self.svg_filters.entry(name).or_insert(span);
+    }
+
     pub(crate) fn record_bindings(
         &mut self,
         node: exact_plan::NodesId,
@@ -414,6 +426,7 @@ impl Sites {
             mouse_detail: None,
             share_paths: Default::default(),
             backdrop: None,
+            svg_filters: Default::default(),
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
