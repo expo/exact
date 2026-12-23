@@ -1005,7 +1005,8 @@ component App:
               input aria-label="Message" value=note input=write
         if entry.name == "sheet":
           column navigationKey=entry.id.toString() navigationPresentation="modal" navigationDetent="large":
-            box testId="sheet" ${edges}
+            column testId="sheet" ${edges}:
+              text "Sheet edges"
       row role="tablist" testId="bar" padding-bottom="var(--exact-safe-area-inset-bottom, 1px)":
         button "Messages" role="tab" aria-controls="messages" aria-selected=true
 `;
@@ -1053,11 +1054,20 @@ component App:
             expect(await field.evaluate(node => node === document.activeElement)).toBe(true);
             await checkComposer(0);
             await page.getByRole('button',{name:'Show sheet'}).click();
-            expect(await padding('sheet')).toEqual([0,right,bottom,left]);
-            await page.setViewportSize({width:951,height:800});
-            expect(await padding('sheet')).toEqual([0,0,0,0]);
-            await page.setViewportSize({width:390,height:800});
-            expect(await padding('sheet')).toEqual([0,right,bottom,left]);
+            const dialog = page.getByRole('dialog');
+            await dialog.waitFor();
+            for (const [width,height] of [[390,520],[951,800],[390,800]]) {
+              await page.setViewportSize({width,height});
+              const rect = await dialog.boundingBox();
+              expect(rect.y).toBeGreaterThanOrEqual(top);
+              if (width === 390) {
+                expect(rect.y+rect.height).toBeCloseTo(height,1);
+                expect(await padding('sheet')).toEqual([0,right,bottom,left]);
+              } else {
+                expect(rect.y+rect.height).toBeLessThan(height-bottom);
+                expect(await padding('sheet')).toEqual([0,0,0,0]);
+              }
+            }
             await page.keyboard.press('Escape');
             await page.getByTestId('sheet').waitFor({state:'detached'});
             await checkComposer(0);
