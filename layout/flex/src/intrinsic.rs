@@ -83,9 +83,11 @@ impl Intrinsic {
                 item.metrics.min[0] = fitted.min_content.max(edges);
                 item.minimum = Some(item.metrics.min[0] - edges);
             }
-            if !s.ratio_can_grow_to_content(0) {
-                contribution = fitted;
-            }
+            contribution = if s.ratio_can_grow_to_content(0) {
+                item.ratio_sizes(s, sizes)
+            } else {
+                fitted
+            };
         }
         if c.main == 0 {
             item.supply_content(s, sizes.min_content, sizes.max_content);
@@ -342,31 +344,16 @@ pub(crate) fn cold_child_intrinsic(
     node: NodeKey,
     display: Display,
     input: IntrinsicInput,
-    provisional: Option<EstimateRevision>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<MinMaxSizes> {
-    if provisional.is_some() {
-        return None;
-    }
     let solver = display.child_solver();
     if !cold.has_builtin(solver) {
         return None;
     }
-    let child_ctx = StepContext {
-        prior: None,
-        tree: ctx.tree,
-        arena: ctx.arena,
-        node,
-        key: None,
-        child: None,
-        child_proof: None,
-        provisional,
-        shaping: &[],
-        inline_cache: None,
-    };
     let q = QuestionKind::Intrinsic(input);
-    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child_ctx, None, budget))?;
+    let child = ctx.cold_child(node);
+    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, budget))?;
     let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
         return None;
     };
@@ -485,7 +472,7 @@ pub(crate) fn simple_min_content_width(
                 ignore_preferred_inline_size: true,
                 ..Default::default()
             };
-            Some(cold_child_intrinsic(ctx, node, s.display, input, None, cold, budget)?.min_content)
+            Some(cold_child_intrinsic(ctx, node, s.display, input, cold, budget)?.min_content)
         }
         _ => None,
     }
@@ -553,7 +540,7 @@ pub(crate) fn simple_max_content_width(
                 max_content_only: true,
                 ..Default::default()
             };
-            Some(cold_child_intrinsic(ctx, node, s.display, input, None, cold, budget)?.max_content)
+            Some(cold_child_intrinsic(ctx, node, s.display, input, cold, budget)?.max_content)
         }
         _ => None,
     }
@@ -585,15 +572,55 @@ fn finds_wrapping_column(
     kids.any(|&ch| in_flow(tree.style(ch)) && finds_wrapping_column(tree, ch, left, counts))
 }
 
-pub(crate) fn holds_wrapping_column(tree: &dyn LayoutTree, node: NodeKey) -> bool {
-    finds_wrapping_column(tree, node, &mut 64, |_, _| true)
+/// Kept for the tree under `slot` of [`FragmentArena::natural_flag`].
+#[inline]
+fn wrapping_column(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+    slot: u8,
+    counts: fn(&dyn LayoutTree, &[NodeKey]) -> bool,
+) -> bool {
+    let find = || finds_wrapping_column(tree, node, &mut 64, counts);
+    tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, slot, find)
+}
+
+pub(crate) fn holds_wrapping_column(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+) -> bool {
+    wrapping_column(tree, arena, node, 6, |_, _| true)
 }
 
 /// Whether a wrapping column in the flow of `node` can break at its own content height once
-/// that is definite: a negative margin takes room back from the items before it.
+/// that is definite.
 #[inline(never)]
-pub(crate) fn breaks_at_content_height(tree: &dyn LayoutTree, node: NodeKey) -> bool {
-    finds_wrapping_column(tree, node, &mut 64, has_negative_margin)
+pub(crate) fn breaks_at_content_height(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+) -> bool {
+    wrapping_column(tree, arena, node, 7, |tree, items| {
+        has_negative_margin(tree, items) || has_percentage_minimum(tree, items)
+    })
+}
+
+/// Whether an item can be taller while its content width is found, which counts a percentage
+/// as nothing, than in its layout, where a percentage minimum widens it or a box inside. A
+/// minimum inside counts only under an item whose own width is a percentage, as in Chromium.
+pub(crate) fn has_percentage_minimum(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
+    fn inside(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        may_read_basis(tree, node, 0)
+            && tree.children(node).iter().any(|&ch| {
+                tree.style(ch).min_size[0].reads_basis(tree.calc_table()) || inside(tree, ch)
+            })
+    }
+    let calc = tree.calc_table();
+    items.iter().any(|&item| {
+        let s = tree.style(item);
+        s.min_size[0].reads_basis(calc) || s.size[0].reads_basis(calc) && inside(tree, item)
+    })
 }
 
 /// Whether a box in the flow of `node` can be taller once `node` has a definite height: one
@@ -750,7 +777,7 @@ fn simple_flex_intrinsic(
             || cs.gutter_extent(0) != ZERO
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
-            || (bounds_height && holds_wrapping_column(tree, ch))
+            || (bounds_height && holds_wrapping_column(tree, ctx.arena, ch))
             || (!is_row
                 && s.flex_wrap != FlexWrap::Nowrap
                 && matches!(
@@ -864,7 +891,7 @@ fn simple_flex_intrinsic(
                 max_content_only: child_max_only,
                 ..Default::default()
             };
-            cold_child_intrinsic(ctx, ch, cs.display, input, None, cold, budget)?
+            cold_child_intrinsic(ctx, ch, cs.display, input, cold, budget)?
         } else {
             return None;
         };
