@@ -11,7 +11,7 @@ component Workout:
   action restart:
     step = 0
   view:
-    column gap=14 padding=6:
+    column gap=18 padding=6:
       text title
       button press=advance disabled=(step >= reps.length) height=44:
         text "Done"

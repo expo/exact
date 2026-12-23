@@ -13,7 +13,7 @@ endef
 driver := -I $(out) -import-objc-header apple/include/Session.h $(out)/Scene.swift $(src)/WatchDriver.swift
 export CARGO_TARGET_DIR := target
 
-.PHONY: test prepare simulator companion run
+.PHONY: test prepare simulator companion observe run
 
 define copy_scene
 import json, pathlib, shutil
@@ -88,6 +88,9 @@ companion: simulator
 		test "$$(plutil -extract CFBundleIdentifier raw $(watch)/Info.plist)" = "$$parent.watchkitapp"
 	codesign --force --sign - $(phone)
 	codesign --verify --deep --strict $(phone)
+
+observe: companion
+	python3 $(src)/observe.py
 
 run: simulator
 	xcrun simctl install "$(device)" $(app)
