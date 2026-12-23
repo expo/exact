@@ -911,12 +911,12 @@ function bindReorder(w, root) {
       const scrollX=!movedX && width<el.scrollWidth, scrollY=!movedY && height<el.scrollHeight;
       if (!scrollX && !scrollY) continue;
       const page=el===document.scrollingElement, box=el.getBoundingClientRect();
-      /*tiles{*/const zoom=el.currentCSSZoom || 1;
-      const x=page ? drag.x : (drag.x-box.left)/zoom-el.clientLeft;
-      const y=page ? drag.y : (drag.y-box.top)/zoom-el.clientTop;
-      /*}else{*/const x=drag.x-(page ? 0 : box.left+el.clientLeft);
-      const y=drag.y-(page ? 0 : box.top+el.clientTop);
-      /*}tiles*/if (x<0 || x>width || y<0 || y>height) continue;
+      /*tiles{*/const zoom=page ? 1 : el.currentCSSZoom || 1;
+      /*}else{*//*}tiles*/const x=/*tiles{*/zoom!==1 ? (drag.x-box.left)/zoom-el.clientLeft :
+        /*}else{*//*}tiles*/drag.x-(page ? 0 : box.left+el.clientLeft);
+      const y=/*tiles{*/zoom!==1 ? (drag.y-box.top)/zoom-el.clientTop :
+        /*}else{*//*}tiles*/drag.y-(page ? 0 : box.top+el.clientTop);
+      if (x<0 || x>width || y<0 || y>height) continue;
       const style=getComputedStyle(el);
       const allowed=overflow=>overflow==='auto' || overflow==='scroll' || page && overflow==='visible';
       let dx=scrollX && allowed(style.overflowX) ? w.m_order_scroll(x,width,dt) : 0;
@@ -1026,7 +1026,7 @@ function bindReorder(w, root) {
     else if (!e.repeat && (e.key===' ' || e.key==='Enter')) sample(9);
   });
   on(root,'focusout',e=>{if (e.target===drag?.grip && drag.pointer==null) stop();});
-  on(/*tiles{*/window/*}else{*/root/*}tiles*/,'scroll',()=>{dirty=true;});
+  on(/*tiles{*/root.ownerDocument?.defaultView || /*}else{*//*}tiles*/root,'scroll',()=>{dirty=true;});
   on(window,'resize',stop);
   on(window,'blur',e=>{if (e.target===window) stop();});
   return ()=>{stop();abort.abort();};
