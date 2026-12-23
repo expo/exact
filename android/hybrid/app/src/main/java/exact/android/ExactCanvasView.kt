@@ -12,7 +12,6 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.OverScroller
 import kotlin.math.abs
@@ -36,7 +35,7 @@ class ExactCanvasView(
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
     private val onLocalScroll: () -> Unit,
-) : ViewGroup(context) {
+) : ControlCanvas(context) {
     private val density = resources.displayMetrics.density
     private val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int) = gestures.releaseSettlement(id, wireKind)
@@ -158,6 +157,7 @@ class ExactCanvasView(
 
     init {
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
+        if (NATIVE_CONTROLS) mountButtons(scene)
         setWillNotDraw(false)
         rippleLayer.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(rippleLayer)
@@ -811,7 +811,8 @@ class ExactCanvasView(
         val hPx = effHeightDp * density
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty()) return
         val colClipWPx = if (colEntry != null) colEntry.colW * density else 0f
-        if (tryDrawSimpleNode(canvas, scene, node, xPx, yPx, wPx, hPx, colClipWPx, gt, isIncomingPreview, isOutgoingPreview, primitives)) return
+        if (!(NATIVE_CONTROLS && node.isPressable) &&
+            tryDrawSimpleNode(canvas, scene, node, xPx, yPx, wPx, hPx, colClipWPx, gt, isIncomingPreview, isOutgoingPreview, primitives)) return
         val hasVideoDescendant = videoAncestorCheck?.invoke(node.id) == true
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
         val hasOverlayDescendant = hasVideoDescendant || hasNativeViewDescendant
@@ -1050,6 +1051,7 @@ class ExactCanvasView(
         if (!nativeViewsEnabled || node.kind != KIND_NATIVE_VIEW) {
             primitives.drawBorders(canvas, node, wPx, hPx, hasRadius)
         }
+        if (NATIVE_CONTROLS) buttons?.draw(canvas, node, wPx, hPx)
 
         if (alphaSave >= 0) canvas.restoreToCount(alphaSave)
     }
