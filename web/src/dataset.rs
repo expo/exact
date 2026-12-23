@@ -385,7 +385,9 @@ pub(crate) fn guard_resource_turn(
     } else {
         js.push_str(turn);
     }
-    let mark_failed = "resource.pending=false;resource.failed=true;resource.failure=['error',turn.error.message,'']";
+    let handled =
+        crate::resource::sources::handle_length(plan, "resources.indexOf(resource)", false);
+    let mark_failed = format!("{handled}resource.pending=false;resource.failed=true;resource.failure=['error',turn.error.message,'']");
     let fail = format!("const fail=()=>{{{mark_failed}}};turn(fail)==='CommitRefused'&&fail()");
     let recover = if plan.resources.is_empty() {
         format!("{{{fail}}}return verdict;")
@@ -395,7 +397,7 @@ pub(crate) fn guard_resource_turn(
         format!("{{{fail};}}return verdict=result;")
     };
     let settle = format!("if(!kind)resource.value=value;}});if(result==='CommitRefused'){recover}");
-    for (anchor, replacement) in [
+    runtime.patch_all(&[
         (
             "entry.status='Consumed';resource.pending=false;",
             "entry.status='Consumed';const result=turn(()=>{resource.pending=false;",
@@ -409,9 +411,7 @@ pub(crate) fn guard_resource_turn(
             "effects.push(()=>{if(resource.enabled)ask(index,before===false);else cancel(resource);});",
         ),
         ("gates();render();", "turn(()=>{});"),
-    ] {
-        runtime.patch(anchor, replacement)?;
-    }
+    ])?;
     Ok(runtime)
 }
 
