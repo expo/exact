@@ -777,6 +777,8 @@ internal fun testKeyboardMotion() {
     offset(152f, "the reveal follows the keyboard")
     close(290f, list.scrollY, "gestures and reports read the final offset")
     close(610f, list.maxScrollY, "gestures are limited by the final viewport")
+    close(500f, motion.settled { root.height }, "a read between frames sees the final layout")
+    shows(162f, "after that read")
     layOut(300f, extra = 20f)
     shows(162f, "an edit while opening")
     layOut(300f)
