@@ -339,8 +339,9 @@ fn call_texts(plan: &Plan, copies: &[Scope], code: Code) -> Option<CallIds> {
 fn declarations<'a>(plan: &'a Plan) -> &'a Declarations {
     plan.facts.id_declarations.get_or_init(|| {
         let proof = plan.unselected();
+        let ids = Scope::proof_scan();
         let mut declarations = Declarations::default();
-        for site in 0..plan.nodes.len() {
+        for (site, node) in plan.nodes.iter().enumerate() {
             let Some(id) = binding(plan, site, PropId::Id) else {
                 continue;
             };
@@ -350,7 +351,8 @@ fn declarations<'a>(plan: &'a Plan) -> &'a Declarations {
             {
                 declarations.dynamic.push(site);
             }
-            match crate::expr::id_text(&proof, id.expr, &id_scope(&proof, site)) {
+            let scope = ids.clone().in_arms(&proof, node.arm);
+            match crate::expr::id_text(&proof, id.expr, &scope) {
                 Some(IdText::Constant(text)) => {
                     declarations.constants.entry(text).or_default().push(site);
                 }
