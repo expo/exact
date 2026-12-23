@@ -651,6 +651,7 @@ grow = [
   [14, "Emit the development or production APS environment for push registration (LLP 1209.003 D1)."],
   [30, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
   [1, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
+  [3, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
 ]
 
 [[piece]]
@@ -2315,6 +2316,7 @@ grow = [
   [1, "The shipping iOS session builds without warnings: the shared spacing reader is compiled only where something reads it."],
   [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
   [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
+  [53, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
 ]
 
 [[piece]]
