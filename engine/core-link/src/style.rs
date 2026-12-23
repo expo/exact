@@ -1198,7 +1198,7 @@ fn names_function(text: &str) -> bool {
 }
 
 /// Whether a text of a length needs a link: a function call or its arguments, a theme length,
-/// or a unit after a live number.
+/// or a unit after a live number. A word after an opening parenthesis makes a label.
 pub(super) fn text_needs_link(
     plan: &Plan,
     binding: &BindingsRow,
@@ -1208,8 +1208,9 @@ pub(super) fn text_needs_link(
 ) -> bool {
     let number = if whole { "" } else { "1" };
     let value = Value::str(&format!("{number}{text}"));
+    let arguments = text.strip_prefix('(').filter(|_| !whole);
     names_function(text)
-        || !whole && text.starts_with('(')
+        || arguments.is_some_and(|rest| !rest.starts_with(char::is_alphabetic))
         || needs_link(plan, binding, &value)
             && if whole {
                 in_column(plan, binding, &value, Column::Web).is_some()

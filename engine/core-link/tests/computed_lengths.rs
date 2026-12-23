@@ -294,6 +294,11 @@ fn a_reader_that_another_node_links_serves_the_same_property() {
             "`min(${n == 0 ? \"8px\" : \"16px\"}, calc(20vw + 3rem))`",
             "`min(${n}px, calc(20vw + 3rem))`",
         ),
+        (
+            "height",
+            "`min(${n}px, ${n == 0 ? \"calc(20vw + 3rem)\" : \"calc(20vw + 3rem)\"})`",
+            "`min(${n}px, calc(20vw + 3rem))`",
+        ),
     ] {
         let derive = format!("  derive late = {value}\n");
         let plan = |value: &str| {
@@ -319,11 +324,11 @@ fn a_reader_that_another_node_links_serves_the_same_property() {
 
 #[test]
 fn a_label_for_an_unmounted_length_is_not_refused() {
-    for label in ["Auto (default)", "(none)"] {
+    for label in ["\"Auto (default)\"", "\"(none)\"", "`(auto ${n}px)`"] {
         let source = format!(
             r#"component App:
   state n = 0
-  derive size = n == 0 ? "{label}" : `${{n}}px`
+  derive size = n == 0 ? {label} : `${{n}}px`
   action more:
     n = n + 1
   view:

@@ -488,7 +488,7 @@ pub(super) fn length_refusals(
                         .iter()
                         .any(|(owner, prefix, suffix)| {
                             text == prefix
-                                || suffix.ends_with(text.as_str())
+                                || suffix.contains(text.as_str())
                                 || *owner != b.expr.offset && prefix.contains(text.trim())
                         })
             })
