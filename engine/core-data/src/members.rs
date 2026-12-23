@@ -62,12 +62,15 @@ impl Positions {
     }
 }
 
+const WRITE_BLOCK: usize = 16;
+
 pub(super) struct Family {
     pub dependent_join: bool,
     pub list: Vec<Step>,
     pub key: Vec<Step>,
     pub initial: Value,
     pub live: Live,
+    pub write_blocks: Box<[String]>,
 }
 
 #[derive(Clone, Default)]
@@ -123,13 +126,6 @@ impl ListChange {
         } else {
             self.get::<Land>().expect("member reply").aggregate(live)
         }
-    }
-}
-
-pub(super) fn install(live: &mut Live, payload: Box<dyn core::any::Any>) {
-    match payload.downcast::<Edit>() {
-        Ok(edit) => *live = edit.live,
-        Err(reply) => live.install_reply(*reply.downcast::<Land>().expect("member reply")),
     }
 }
 
@@ -265,7 +261,7 @@ impl Live {
         }
     }
 
-    pub(super) fn install_reply(&mut self, land: Land) {
+    fn install_reply(&mut self, land: Land, write_blocks: &mut [String]) {
         self.pending = land.pending;
         self.stale = land.stale;
         if land.changed {
@@ -290,6 +286,11 @@ impl Live {
             }
             if let Some(value) = update.value {
                 member.value = value;
+                if !write_blocks.is_empty() {
+                    for &pos in self.positions[id].as_slice() {
+                        write_blocks[pos / WRITE_BLOCK].clear();
+                    }
+                }
             }
             if update.answered {
                 member.asked.answered = member.asked.asked.clone();
@@ -302,6 +303,58 @@ impl Live {
 }
 
 impl Family {
+    pub(super) fn install(&mut self, payload: Box<dyn core::any::Any>) {
+        match payload.downcast::<Edit>() {
+            Ok(edit) => {
+                self.write_blocks = Box::default();
+                self.live = edit.live;
+            }
+            Err(reply) => {
+                let reply = reply.downcast::<Land>().expect("member reply");
+                if reply.failed != 0 {
+                    self.write_blocks = Box::default();
+                }
+                self.live.install_reply(*reply, &mut self.write_blocks);
+            }
+        }
+    }
+
+    /// Each turn owns its full JSON array. Reuse the encoding of unchanged
+    /// positions between calls without materializing the list for the VM.
+    pub(super) fn call_write(&mut self, out: &mut String) -> bool {
+        if self.live.failed() {
+            return false;
+        }
+        let order = &self.live.order;
+        if self.write_blocks.is_empty() {
+            if order.len() <= WRITE_BLOCK || self.live.pending == 0 {
+                out.clear();
+                exact_core_eval::untyped(self.live.aggregate(), out);
+                return true;
+            }
+            self.write_blocks = vec![String::new(); order.len().div_ceil(WRITE_BLOCK)].into();
+        }
+        for (i, block) in self.write_blocks.iter_mut().enumerate() {
+            if !block.is_empty() {
+                continue;
+            }
+            let start = i * WRITE_BLOCK;
+            let end = (start + WRITE_BLOCK).min(order.len());
+            for pos in start..end {
+                block.push(if pos == 0 { '[' } else { ',' });
+                exact_core_eval::untyped(self.live.value(order[pos]), block);
+            }
+            if end == order.len() {
+                block.push(']');
+            }
+        }
+        *out = self.write_blocks.concat();
+        if self.live.pending == 0 {
+            self.write_blocks = Box::default();
+        }
+        true
+    }
+
     fn join_reads<'a>(&self, scope: &'a mut dyn Scope) -> Option<&'a mut BTreeSet<usize>> {
         self.dependent_join.then(|| scope.reads()).flatten()
     }
@@ -350,7 +403,7 @@ impl Family {
             }
             let mut draft = self.live.clone_draft();
             if let Some(reply) = prior {
-                draft.install_reply(reply.clone());
+                draft.install_reply(reply.clone(), &mut []);
             }
             draft
         });

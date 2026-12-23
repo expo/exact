@@ -30,7 +30,7 @@ fn one_member_delivery_touches_only_its_record() {
                 if eager {
                     let _ = reply.aggregate(&live);
                 }
-                live.install_reply(reply);
+                live.install_reply(reply, &mut []);
                 let touched = live.visited.borrow().len();
                 assert_eq!(
                     (touched, live.writes.get()),

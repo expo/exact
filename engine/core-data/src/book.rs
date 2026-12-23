@@ -527,11 +527,11 @@ book! {
         })
     }
 
-    fn failed_family(&self, index: usize) -> bool {
+    fn member_call_write(&mut self, index: usize, out: &mut String) -> bool {
         MEMBERS
             && self.resources[index]
-                .family()
-                .is_some_and(|f| f.live.failed())
+                .family_mut()
+                .is_some_and(|family| family.call_write(out))
     }
 
     fn member_value(&self, family: usize, id: usize) -> Option<&Value> {

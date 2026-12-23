@@ -1009,7 +1009,7 @@ impl<
                 pages::install(resource, change);
             } else if MEMBERS {
                 let family = resource.family_mut().expect("prepared family");
-                members::install(&mut family.live, change);
+                family.install(change);
             }
         }
         for ticket in prepared.cancelled {
@@ -1230,6 +1230,7 @@ fn lower<
                         key: lower(&plan.code_at(key))?,
                         initial,
                         live: Default::default(),
+                        write_blocks: Box::default(),
                     }))
                 })
                 .transpose()?
