@@ -143,10 +143,11 @@ extension ExactMacAppDelegate {
         try! Data(contentsOf: files[0]) == Data("report".utf8)
       else { fatalError("\(label) files \(files)") }
 
-      for name in ["cat", "café"] {
-        let address = "https://example.test/\(name).png"
+      for name in ["cat", "café", "caf%c3%a9"] {
+        let url = URL(string: "https://example.test/\(name).png")!
+        let address = url.absoluteString.removingPercentEncoding!
         put {
-          board.writeObjects([URL(string: address)! as NSURL])
+          board.writeObjects([url as NSURL])
           board.setString(address, forType: .string)
           board.setData(try! Data(contentsOf: chart), forType: .png)
         }
