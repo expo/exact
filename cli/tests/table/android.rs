@@ -583,6 +583,8 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
     };
     let role = "theme:\n  brand = \"AccentColor\"\n\n";
     let fixed = "theme:\n  AccentColor = \"#a92d21\"\n\n";
+    let kept = r#"  let colour = next == "auto" ? "auto" : "AccentColor"
+    ink = colour"#;
     let refused = [
         app("", r#""AccentColor""#),
         app("", r#"(ink == "" ? "auto" : "CanvasText")"#),
@@ -591,6 +593,8 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
         app(role, r#""brand""#),
         app("", "ink").replace("\"#abc\"", "\"AccentColor\""),
         app("", "ink").replace("= next", r#"= next == "auto" ? "auto" : "AccentColor""#),
+        app("", "ink").replace("  ink = next", kept),
+        app(fixed, "ink").replace("#abc", "accentcolor"),
     ];
     for source in refused {
         let out = run_app("exact check android", &source);

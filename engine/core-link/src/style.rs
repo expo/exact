@@ -1177,32 +1177,35 @@ pub(super) fn open_roles(
     Some(())
 }
 
-/// Whether a caret can take a colour that the device chooses and the app's theme leaves open.
+/// Whether a caret can name a colour that the device chooses. A theme can fix it for a value the
+/// linker bakes. The reader of an open value knows no such name.
 pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
     let mut found = false;
-    let mut read = |value: &Value| {
+    let mut read = |value: &Value, baked: bool| {
         let mut patch = StyleProps::default();
         found |= set_binding_style(&mut patch, binding, value, plan).is_ok()
             && match patch.caret_color {
                 Some(ColorValue::Role(id)) => {
-                    roles::role_of(id).is_none_or(|r| fixed_role_pair(plan, r.name).is_none())
+                    let role = roles::role_of(id).filter(|_| baked);
+                    role.is_none_or(|r| fixed_role_pair(plan, r.name).is_none())
                 }
                 Some(ColorValue::Platform(_)) => true,
                 _ => false,
             };
     };
     let closed = exact_core_plan::binding_closed_values(plan, binding, |value| {
-        read(&value);
+        read(&value, true);
         Some(())
     });
     if closed.is_none() {
-        open_words(plan, binding, |word| read(&Value::str(word)));
+        open_words(plan, binding, |word| read(&Value::str(word), false));
     }
     found
 }
 
 /// The words an open value can take from its expression, from the state it reads and from the
-/// actions that set that state. A word that only a predicate reads is not one of them.
+/// actions that set that state. A word that only a predicate reads is not one of them. A word
+/// that an action keeps in a local may reach the state.
 fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
     use exact_plan::{Opcode, StrId};
     let mut bodies = vec![(binding.expr, None)];
@@ -1245,6 +1248,7 @@ fn becomes(code: &[u8], mut at: usize, slot: Option<u32>) -> bool {
         };
         match op {
             Opcode::Return => return slot.is_none(),
+            Opcode::BindLocal => return slot.is_some(),
             Opcode::StoreSlot => return slot.map(u64::from) == Some(args[0]),
             Opcode::DropLocal | Opcode::Some | Opcode::JumpIfNone => at += reader.position(),
             Opcode::Jump if args[0] > at as u64 => at = args[0] as usize,

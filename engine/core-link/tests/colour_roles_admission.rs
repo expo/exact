@@ -409,6 +409,24 @@ fn only_open_colours_link_the_srgb_parser() {
     }
 }
 
+#[test]
+fn an_android_product_links_the_reader_of_an_open_caret() {
+    let plan = contract::compile(
+        r#"component App:
+  state ink = "auto"
+  action change(next: string):
+    ink = next
+  view:
+    input aria-label="Name" caret-color=ink
+"#,
+    )
+    .unwrap();
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    for reader in ["parse_scalar_open_with::<true>", "dynamic_bound_with"] {
+        assert!(links.contains(reader), "{reader}");
+    }
+}
+
 const LIVE_COLOUR: &str = r##"theme:
   brand = "light-dark(#123456, #abcdef)"
 
