@@ -31,28 +31,17 @@ pub(crate) fn collect_native_props(
     code: Code,
     scope: &super::Scope,
 ) -> Checked<String> {
-    if !dataset_reads_runtime(plan, code) {
-        if let Some(value) = crate::bindings::constant_value(plan, code) {
-            if let Some(raw) = value.as_str() {
-                if let Ok(map) =
-                    serde_json::from_str::<std::collections::BTreeMap<String, String>>(raw)
-                {
-                    let fields = crate::resource::comma(
-                        map.into_iter()
-                            .map(|(k, v)| format!("{}:{}", quote(&k), quote(&v))),
-                    );
-                    return Ok(format!("({{{fields}}})"));
-                }
-            }
-        }
+    if let Some(map) = constant_fields(plan, code) {
+        let fields = crate::resource::comma(
+            map.into_iter()
+                .map(|(k, v)| format!("{}:{}", quote(&k), quote(&v))),
+        );
+        return Ok(format!("({{{fields}}})"));
     }
     let mut scope = scope.clone();
     scope.authored_data = Scope::NativeView;
     let (js, errors) = collect(plan, code, &scope);
-    if let Some(first) = errors.into_iter().next() {
-        return Err(first);
-    }
-    Ok(js)
+    errors.into_iter().next().map_or(Ok(js), Err)
 }
 
 pub(crate) fn guarded_dataset_resources(plan: &Plan) -> bool {
@@ -75,13 +64,16 @@ fn dataset_reads_runtime(plan: &Plan, code: Code) -> bool {
     })
 }
 
-fn constant_dataset(plan: &Plan, code: Code) -> Option<Checked<String>> {
+fn constant_fields(plan: &Plan, code: Code) -> Option<std::collections::BTreeMap<String, String>> {
     if dataset_reads_runtime(plan, code) {
         return None;
     }
     let value = crate::bindings::constant_value(plan, code)?;
-    let fields =
-        serde_json::from_str::<std::collections::BTreeMap<String, String>>(value.as_str()?).ok()?;
+    serde_json::from_str(value.as_str()?).ok()
+}
+
+fn constant_dataset(plan: &Plan, code: Code) -> Option<Checked<String>> {
+    let fields = constant_fields(plan, code)?;
     let values = fields.into_iter().flat_map(|(word, value)| {
         [
             known(Value::str(&word)).unwrap(),
