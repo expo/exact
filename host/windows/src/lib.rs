@@ -263,6 +263,11 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Expose visible command buttons outside scrolling content.
     #[cfg(feature = "button-access")]
     const COMMAND_BUTTONS: bool = false;
+    /// Extend the page into the title bar, where space beside its buttons moves
+    /// the window. Needs COMMAND_BUTTONS, which reports where the named buttons
+    /// are. Put no other control there, and leave room for the system buttons.
+    #[cfg(feature = "titlebar")]
+    const TITLE_BAR: bool = false;
     /// With COMMAND_BUTTONS, include visible buttons inside scroll areas.
     #[cfg(feature = "button-access")]
     const SCROLL_BUTTONS: bool = false;
@@ -806,6 +811,8 @@ pub struct Targets {
     dark: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(windows)]
     caption: Option<Arc<std::sync::Mutex<Option<Vec<u16>>>>>,
+    #[cfg(all(windows, feature = "titlebar"))]
+    cutout: titlebar::Cutout,
     #[cfg(all(windows, feature = "fields"))]
     field: Arc<std::sync::Mutex<win32::entry::Pending>>,
     version: Arc<AtomicU64>,

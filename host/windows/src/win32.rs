@@ -333,7 +333,6 @@ unsafe fn initial_size(hwnd: HWND) -> Result<(), String> {
 
 unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String> {
     let dpi = GetDpiForWindow(hwnd);
-    let size = client_size(hwnd)?;
     let handle = hwnd as usize;
     let targets = Targets {
         #[cfg(feature = "picker-result")]
@@ -360,6 +359,17 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         attention: C::POST_ATTENTION.is_some().then(Default::default),
         ..Default::default()
     };
+    #[cfg(feature = "titlebar")]
+    if const {
+        assert!(C::COMMAND_BUTTONS || !C::TITLE_BAR);
+        C::TITLE_BAR && !cfg!(feature = "warp")
+    } {
+        let shown = targets.watch_buttons();
+        crate::titlebar::TitleBar::install(hwnd, targets.cutout.clone(), move |x, y| {
+            !shown.covers(x, y)
+        })?;
+    }
+    let size = client_size(hwnd)?;
     #[cfg(feature = "player")]
     if C::TEXT_EXPORT {
         targets.copies.lock().unwrap().playlist = app.calls.playlist_names().cloned();
@@ -890,6 +900,8 @@ fn engine<C: crate::Sources>(
             }
             playback
         });
+        #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+        let cutout = targets.cutout.clone();
         scope.spawn(move || {
             let aware =
                 unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -904,7 +916,13 @@ fn engine<C: crate::Sources>(
             let mut present = composition::presenter(handle, premultiplied);
             #[cfg(not(feature = "warp"))]
             let present = |frame: &Frame, _: &[Quad], pixels, _: &TextLayer| {
-                blit(handle as HWND, frame, pixels)
+                blit(
+                    handle as HWND,
+                    frame,
+                    pixels,
+                    #[cfg(feature = "titlebar")]
+                    &cutout,
+                )
             };
             for (frame, batch, pixels, text) in incoming {
                 if results
@@ -1107,7 +1125,12 @@ fn engine<C: crate::Sources>(
 // The shared painter stores opaque 0xFFRRGGBB pixels. A negative height
 // selects top-down rows, so the DIB needs no conversion or row reversal.
 #[cfg(not(feature = "warp"))]
-fn blit(hwnd: HWND, frame: &Frame, (w, h): (u32, u32)) -> Result<(), String> {
+fn blit(
+    hwnd: HWND,
+    frame: &Frame,
+    (w, h): (u32, u32),
+    #[cfg(feature = "titlebar")] cutout: &crate::titlebar::Cutout,
+) -> Result<(), String> {
     let mut info = BITMAPINFO::default();
     info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
     info.bmiHeader.biWidth = frame.width as i32;
@@ -1119,6 +1142,8 @@ fn blit(hwnd: HWND, frame: &Frame, (w, h): (u32, u32)) -> Result<(), String> {
         if dc.is_null() {
             return Err(error("GetDC"));
         }
+        #[cfg(feature = "titlebar")]
+        cutout.clear(dc);
         let mode = SetStretchBltMode(dc, COLORONCOLOR);
         let rows = StretchDIBits(
             dc,
@@ -1136,6 +1161,8 @@ fn blit(hwnd: HWND, frame: &Frame, (w, h): (u32, u32)) -> Result<(), String> {
             SRCCOPY,
         );
         ReleaseDC(hwnd, dc);
+        #[cfg(feature = "titlebar")]
+        cutout.tint(hwnd, frame, w);
         if mode == 0 || (rows <= 0 && IsIconic(hwnd) == 0) {
             return Err("could not display the window frame".into());
         }

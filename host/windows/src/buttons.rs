@@ -130,6 +130,13 @@ impl Watch {
         self.shown.lock().unwrap().items.clone()
     }
 
+    /// Whether a displayed control covers this window pixel.
+    #[cfg(all(windows, feature = "titlebar"))]
+    pub(super) fn covers(&self, x: i32, y: i32) -> bool {
+        let shown = self.shown.lock().unwrap();
+        shown.items.controls.iter().any(|b| b.bounds.contains(x, y))
+    }
+
     pub fn current(&self) -> Arc<[Button]> {
         let shown = self.shown.lock().unwrap();
         let items = &shown.items;

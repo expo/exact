@@ -1,13 +1,18 @@
 //! Opt-in caption for a Win32 window presenting CPU frames (LLP 1197 D1).
-use crate::Frame;
-use std::{cell::Cell, mem::size_of, rc::Rc};
+use std::{
+    cell::Cell,
+    mem::size_of,
+    rc::Rc,
+    sync::{
+        atomic::{AtomicU32, AtomicU64, Ordering},
+        Arc,
+    },
+};
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::{Dwm::*, Gdi::*},
     UI::{
-        Controls::{
-            MARGINS, STATE_SYSTEM_INVISIBLE, STATE_SYSTEM_OFFSCREEN, STATE_SYSTEM_UNAVAILABLE,
-        },
+        Controls::{MARGINS, STATE_SYSTEM_INVISIBLE, STATE_SYSTEM_OFFSCREEN},
         HiDpi::*,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -17,7 +22,56 @@ use windows_sys::Win32::{
 /// A right-hand system caption. Coordinates match the client bitmap.
 pub struct TitleBar {
     band: Cell<Band>,
-    draggable: fn(i32, i32) -> bool,
+    cutout: Cutout,
+    draggable: Box<dyn Fn(i32, i32) -> bool>,
+}
+
+/// The client area under the system buttons, shared with the thread that presents frames.
+#[derive(Clone, Default)]
+pub struct Cutout(Arc<(AtomicU64, AtomicU32)>);
+
+impl Cutout {
+    fn place(&self) -> (i32, i32) {
+        let packed = self.0 .0.load(Ordering::Acquire);
+        ((packed >> 32) as i32, packed as u32 as i32)
+    }
+
+    /// Clear the area and keep later drawing out of it. Zero pixels in the
+    /// extended glass let Windows draw its own buttons.
+    ///
+    /// # Safety
+    /// Pass a live device context for the window's client area.
+    pub unsafe fn clear(&self, dc: HDC) {
+        let (left, height) = self.place();
+        let mut clip = RECT::default();
+        GetClipBox(dc, &mut clip);
+        PatBlt(dc, left, 0, clip.right - left, height, BLACKNESS);
+        ExcludeClipRect(dc, left, 0, clip.right, height);
+    }
+
+    /// Continue the page's colour behind the system buttons. Before Windows 11 a window can
+    /// only choose a dark or a light frame.
+    ///
+    /// # Safety
+    /// Pass the window that shows `frame` at `width` pixels.
+    pub unsafe fn tint(&self, hwnd: HWND, frame: &display::Frame, width: u32) {
+        let (left, height) = self.place();
+        let beside = (left - 1).max(0) as u32 * frame.width / width.max(1);
+        let Some(&page) = frame.pixels.get(beside as usize) else {
+            return;
+        };
+        if height == 0 || self.0 .1.swap(page, Ordering::Relaxed) == page {
+            return;
+        }
+        let [_, r, g, b] = page.to_be_bytes();
+        let light = 5 * u32::from(g) + 2 * u32::from(r) + u32::from(b) > 8 * 128;
+        for (attribute, value) in [
+            (DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(!light)),
+            (DWMWA_CAPTION_COLOR, u32::from_le_bytes([r, g, b, 0])),
+        ] {
+            DwmSetWindowAttribute(hwnd, attribute as u32, (&value as *const u32).cast(), 4);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -31,12 +85,17 @@ struct Band {
 
 impl TitleBar {
     /// Install once before showing a left-to-right overlapped window.
-    /// The window holds a reference until destruction. The callback must
-    /// decline hits on controls, including during reentrant window messages.
+    /// The window holds a reference until destruction. `draggable` answers
+    /// from the layout this window last displayed and must decline hits on
+    /// controls, including during reentrant window messages.
     ///
     /// # Safety
     /// Call on the window's owning thread with a live HWND.
-    pub unsafe fn install(hwnd: HWND, draggable: fn(i32, i32) -> bool) -> Result<Rc<Self>, String> {
+    pub unsafe fn install(
+        hwnd: HWND,
+        cutout: Cutout,
+        draggable: impl Fn(i32, i32) -> bool + 'static,
+    ) -> Result<Rc<Self>, String> {
         if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYOUTRTL != 0 {
             return Err("expected a right-hand caption".into());
         }
@@ -45,7 +104,8 @@ impl TitleBar {
         }
         let bar = Rc::new(Self {
             band: Cell::default(),
-            draggable,
+            cutout,
+            draggable: Box::new(draggable),
         });
         let data = Rc::into_raw(bar.clone());
         if SetWindowSubclass(hwnd, Some(message), 0, data as usize) == 0 {
@@ -79,21 +139,6 @@ impl TitleBar {
         (band.width - band.left, band.height)
     }
 
-    /// Black pixels in the extended glass let Windows draw its own buttons.
-    pub fn prepare(&self, frame: &mut Frame) {
-        let b = self.band.get();
-        if frame.width == 0 || frame.width as i32 != b.width {
-            return;
-        }
-        for row in frame
-            .pixels
-            .chunks_exact_mut(frame.width as usize)
-            .take(b.height as usize)
-        {
-            row[b.left as usize..].fill(0);
-        }
-    }
-
     unsafe fn measure(&self, hwnd: HWND) {
         let mut client = RECT::default();
         let mut origin = POINT::default();
@@ -104,7 +149,12 @@ impl TitleBar {
             return;
         }
         let dpi = GetDpiForWindow(hwnd);
-        let edge = if IsZoomed(hwnd) != 0 { 0 } else { border(dpi) };
+        let resizes = GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME != 0;
+        let edge = if resizes && IsZoomed(hwnd) == 0 {
+            border(dpi)
+        } else {
+            0
+        };
         // WM_GETTITLEBARINFOEX and ClientToScreen use the same DPI context.
         // DWM's group bounds can mix physical and logical pixels.
         let buttons = caption_buttons(hwnd, origin);
@@ -119,13 +169,16 @@ impl TitleBar {
                     edge + GetSystemMetricsForDpi(SM_CYCAPTION, dpi),
                 )
             });
-        self.band.set(Band {
+        let band = Band {
             buttons,
             width: client.right,
             left: left.clamp(0, client.right),
             height: bottom.clamp(0, client.bottom),
             edge,
-        });
+        };
+        self.band.set(band);
+        let packed = (band.left as u64) << 32 | band.height as u64;
+        self.cutout.0 .0.store(packed, Ordering::Release);
     }
 
     unsafe fn hit(&self, hwnd: HWND, point: LPARAM) -> LRESULT {
@@ -176,7 +229,8 @@ unsafe fn caption_buttons(hwnd: HWND, origin: POINT) -> [Option<(RECT, u32)>; 3]
     );
     [(2, HTMINBUTTON), (3, HTMAXBUTTON), (5, HTCLOSE)].map(|(i, code)| {
         let mut rect = info.rgrect[i];
-        let hidden = STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN | STATE_SYSTEM_UNAVAILABLE;
+        // Windows still draws a disabled button, so it keeps its place.
+        let hidden = STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN;
         if info.rgstate[i] & hidden != 0 || IsRectEmpty(&rect) != 0 {
             return None;
         }
