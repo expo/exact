@@ -4,9 +4,7 @@ use exact_engine_api::{SafeAreaInsets, DEFAULT_VIEWPORT};
 #[cfg(all(exact_native, exact_select_control))]
 mod wire;
 
-fn boot() -> Result<Session, String> {
-    let plan = contract::compile(
-        r#"component App:
+const SIZES: &str = r#"component App:
   state size = "s"
   state large = "Large"
   state seen = ""
@@ -27,12 +25,16 @@ fn boot() -> Result<Session, String> {
         option "None" value=""
         option "Other"
         option "Sold out" value="x" disabled=true
+        option "Twice" value="w" disabled=true
+        option "Twice" value="w"
+        option "Tall" value="t" text-transform="uppercase"
       button "Rename" press=rename testId="rename"
       button "Lose" press=lose testId="lose"
       text seen testId="seen"
-"#,
-    )
-    .unwrap();
+"#;
+
+fn boot(source: &str) -> Result<Session, String> {
+    let plan = contract::compile(source).unwrap();
     Session::boot(
         &plan.encode(),
         1,
@@ -45,14 +47,14 @@ fn boot() -> Result<Session, String> {
 #[cfg(not(all(exact_native, exact_select_control)))]
 #[test]
 fn an_unlinked_select_is_refused_before_mount() {
-    let error = boot().err().expect("unlinked select");
+    let error = boot(SIZES).err().expect("unlinked select");
     assert!(error.contains("exact_select_control"), "{error}");
 }
 
 #[cfg(all(exact_native, exact_select_control))]
 #[test]
 fn a_select_carries_its_options_and_accepts_only_one_that_is_still_offered() {
-    let mut session = boot().unwrap();
+    let mut session = boot(SIZES).unwrap();
     let mut scene = wire::Mirror::default();
     scene.apply(&session.take_and_acknowledge_delta().unwrap());
     let id = scene.by_test_id("size").unwrap();
@@ -64,6 +66,9 @@ fn a_select_carries_its_options_and_accepts_only_one_that_is_still_offered() {
         row("None", "", true),
         row("Other", "Other", true),
         row("Sold out", "x", false),
+        row("Twice", "w", false),
+        row("Twice", "w", true),
+        row("TALL", "t", true),
     ];
     let shown = |scene: &wire::Mirror| {
         let node = &scene.nodes[&id];
@@ -112,8 +117,44 @@ fn a_select_carries_its_options_and_accepts_only_one_that_is_still_offered() {
             format!("input {value} change {value}")
         );
     }
+    assert!(send(&mut scene, "size", Some(("TALL", "t"))));
+    assert_eq!(shown(&scene), ("TALL".into(), (7, options.clone())));
+    assert!(send(&mut scene, "size", Some(("Twice", "w"))));
+    assert_eq!(scene.nodes[&seen].text, "input w change w");
     // Core names the first enabled option when the value matches none.
     assert!(send(&mut scene, "lose", None));
     assert_eq!(shown(&scene), ("Small".into(), (0, options.clone())));
     assert!(!session.text(scene.revision, id, generation + 1, "Small\0s".into(), 100));
+}
+
+#[cfg(all(exact_native, exact_select_control))]
+#[test]
+fn a_choice_opens_a_window_without_another_input() {
+    let source = r##"routes nav:
+  home "/" Home
+  notfound Missing
+
+component App:
+  view:
+    main:
+      outlet
+
+component Missing:
+  view:
+    text "Missing"
+
+component Home:
+  action go(next: string):
+    openWindow("/")
+  view:
+    select change=go aria-label="Go" testId="go":
+      option "Next" value="n"
+"##;
+    let mut session = boot(source).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let go = scene.by_test_id("go").unwrap();
+    let generation = scene.nodes[&go].generation;
+    assert!(session.text(scene.revision, go, generation, "Next\0n".into(), 1));
+    assert_eq!(session.take_window_intents().len(), 1);
 }

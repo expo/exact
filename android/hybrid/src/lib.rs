@@ -765,7 +765,7 @@ impl Session {
         now_ms: u64,
     ) -> bool {
         let same = |c: &&exact_core_engine::forms::Choice| {
-            shown.split_once('\0') == Some((c.title.as_str(), c.value.as_str()))
+            c.enabled && shown.split_once('\0') == Some((c.title.as_str(), c.value.as_str()))
         };
         let Some(choice) = choices.options.iter().find(same) else {
             return false;

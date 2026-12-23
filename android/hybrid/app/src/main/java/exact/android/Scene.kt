@@ -926,7 +926,7 @@ class SceneState : CanvasPanState() {
                         null
                     }
                     4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
-                    8 -> readSelect(node, buf)
+                    8 -> if (SELECT_MENUS) readSelect(node, buf) else error("unexpected select")
                     else -> error("unexpected field_hints tag $tag")
                 }
             }
