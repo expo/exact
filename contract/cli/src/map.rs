@@ -185,43 +185,62 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 
 impl SourceMap {
     pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
+        if target == "web" {
+            return Ok(());
+        }
         let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
+        let mut errors = Vec::new();
         let refusal = |id, span, message| {
-            self.sources
-                .resolve(contract_lower::LowerError { id, message, span }.into())
+            CompileError::from(contract_lower::LowerError { id, message, span })
         };
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
                 "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
                  Share text with `text=` or a picture with `files=[\"#id\"]`."
             );
-            return Err(sites
-                .share_paths
-                .iter()
-                .map(|&span| refusal("share-file-target", span, message.clone()))
-                .collect());
+            for &span in &sites.share_paths {
+                errors.push(refusal("share-file-target", span, message.clone()));
+            }
         }
-        if target != "web" && !sites.svg_filters.is_empty() {
-            let errors = sites.svg_filters.iter().map(|(tag, &span)| {
-                let message = format!(
-                    "`{target}` cannot draw SVG `{tag}`. Remove the inline filter and its references or target web."
-                );
-                refusal("lower-svg-content", span, message)
-            });
-            return Err(errors.collect());
+        for (tag, uses) in &sites.svg_filters {
+            let mut uses = uses.iter().copied();
+            let Some(span) = uses.next() else { continue };
+            let message = format!(
+                "`{target}` cannot draw SVG `{tag}`. Remove the inline filter and its references or target web."
+            );
+            let mut error = refusal("lower-svg-content", span, message);
+            error.related = uses
+                .map(|span| RelatedLocation {
+                    span,
+                    file: None,
+                    note: format!("Another use of `{tag}`."),
+                })
+                .collect();
+            errors.push(error);
         }
-        let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
-            (Some(span), _) if target != "web" => (
-                "lower-attr-tag", span,
-                format!("`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."),
-            ),
-            (_, Some(span)) if !matches!(target, "web" | "macos") => (
+        if let Some(span) = sites.backdrop {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!(
+                    "`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."
+                ),
+            ));
+        }
+        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
+            errors.push(refusal(
                 "mouse-detail-target", span,
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
-            ),
-            _ => return Ok(()),
-        };
-        Err(vec![refusal(id, span, message)])
+            ));
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors
+                .into_iter()
+                .map(|e| self.sources.resolve(e))
+                .collect())
+        }
     }
 
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {

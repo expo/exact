@@ -430,6 +430,21 @@ pub(crate) fn region_length(id: StyleId) -> bool {
     )
 }
 
+pub(crate) fn region_value(
+    tag: &str,
+    style: &StyleProps,
+    id: StyleId,
+    plan: &crate::plan::Plan,
+) -> Result<String, String> {
+    // A numeric filter binding writes SVG user units on each update.
+    if tag != "pattern" && style.relative.get(id).is_none() {
+        if let RowValue::Dimension(Dimension::Points(n)) = style.get(id) {
+            return Ok(crate::css_sheet::fmt_css_num(n));
+        }
+    }
+    value(style, id, Printer::Length, plan)
+}
+
 pub(crate) fn node_styles(
     node: &exact_core_engine::SsrNode<'_>,
     native_display: bool,

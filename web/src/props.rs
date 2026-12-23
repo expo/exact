@@ -556,12 +556,20 @@ pub(crate) fn fixed_markup(plan: &Plan, binding: &exact_plan::BindingsRow) -> bo
 }
 
 pub(crate) fn live(plan: &Plan) -> bool {
+    use exact_kernel_style::NodeType;
     offsets(plan)
-        || plan.view_nodes().any(|(id, node)| {
-            node.node_type == exact_kernel_style::NodeType::Image as u8
-                && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
-                    .any(|code| crate::active::depends(plan, code))
-        })
+        || plan
+            .view_nodes()
+            .any(|(id, node)| match NodeType::from_wire(node.node_type) {
+                Some(NodeType::Image) => artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
+                    .any(|code| crate::active::depends(plan, code)),
+                Some(NodeType::SvgFilter | NodeType::SvgFe) => crate::plan::bindings(plan, &node)
+                    .any(|b| {
+                        b.kind == exact_plan::BindingKind::Prop
+                            && crate::active::reads_changing_state(plan, b.expr)
+                    }),
+                _ => false,
+            })
         || plan.view_bindings().any(|b| {
             (b.kind == exact_plan::BindingKind::Prop
                 && matches!(

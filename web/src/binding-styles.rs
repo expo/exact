@@ -223,12 +223,7 @@ impl Site<'_> {
                     if !style.mask.has(row) {
                         return Ok(String::from("0"));
                     }
-                    crate::projection::styles::value(
-                        &style,
-                        row,
-                        crate::projection::styles::Printer::Length,
-                        plan,
-                    )
+                    crate::projection::styles::region_value(tag, &style, row, plan)
                 };
                 let mut values = tuples.iter().copied().map(length);
                 let first = values.next().expect("a style has a tuple")?;

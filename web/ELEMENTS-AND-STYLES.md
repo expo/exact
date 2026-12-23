@@ -12,7 +12,7 @@ During the beta, the web publisher accepts `-exact-exit-animation` and `-exact-l
 
 Use values the publisher can check, such as a choice between literal strings. Both `exact check web` and the web build give one notice per app that uses either style. It counts each kind in the source files before shared components expand. Exact still computes the resources, derives and props the expressions read. Passing either style through a prop expands the shared component for each use. In a release build with 500 uses of one row, omitting the exit or writing it literally produced 31,936 bytes. Passing the exit through a prop produced 44,153 bytes.
 
-On the web, define an SVG `filter id="raised"` inside `defs` and apply it with `filter="url(#raised)"`. The browser draws the filter without a script. A horizontal path has a bounding box of zero height. Use `filterUnits="userSpaceOnUse"` and give the filter a region that covers the stroke, such as `x=0 y=0 width=160 height=80` for a `viewBox="0 0 160 80"` drawing.
+On the web, define an SVG `filter id="raised"` inside `defs` and apply it with `filter="url(#raised)"`. A fixed filter needs no script. To move a shadow, bind its offset to numeric state with `feOffset dy=shift`. A horizontal path has a bounding box of zero height. Use `filterUnits="userSpaceOnUse"` and give the filter a region that covers the stroke, such as `x=0 y=0 width=160 height=80` for a `viewBox="0 0 160 80"` drawing.
 
 ## Text, dates, images and lists
 

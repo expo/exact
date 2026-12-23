@@ -29,7 +29,7 @@ beforeAll(async () => {
   recorded.$runtime=data.runtime;recorded.$refused=data.refused;
   server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => {
     const path = new URL(request.url).pathname;
-    if (path === '/filters' || path === '/live_filter') {
+    if (['/filters', '/live_filter', '/live_offset'].includes(path)) {
       return new Response(data[path.slice(1)], {headers: {'Content-Type': 'text/html'}});
     }
     if(path==='/rows')return Response.json([{id:1},{id:2}]);
@@ -157,15 +157,25 @@ test('static vectors, browser-loaded image and live list elements match the plat
   expect(await evaluate(`(()=>{const e=document.querySelector('[data-testid="scroll"]');return [getComputedStyle(e).overflow,e.scrollWidth>e.clientWidth,e.scrollHeight>e.clientHeight]})()`)).toEqual(['auto',true,true]);
 },120000);
 
-test('live SVG updates the filter region and offset attributes', async () => {
-  await navigate(`http://127.0.0.1:${server.port}/live_filter`);
+test('a changing offset alone updates the filter', async () => {
+  await navigate(`http://127.0.0.1:${server.port}/live_offset`);
+  const offset = () => evaluate("document.querySelector('feOffset').dy.baseVal");
+  expect(await offset()).toBe(3);
+  await evaluate("document.querySelector('button').click()");
+  expect(await offset()).toBe(4);
+});
+
+test('filter and primitive regions keep their units on activation and updates', async () => {
   const attributes = () => evaluate(`[
-    document.querySelector('filter').height.baseVal.value,
+    document.querySelector('filter').getAttribute('height'),
+    document.querySelector('feOffset').getAttribute('width'),
     document.querySelector('feOffset').dy.baseVal
   ]`);
-  expect(await attributes()).toEqual([80, 3]);
+  expect(data.live_filter).toMatch(/<filter [^>]*height="60"/);
+  await navigate(`http://127.0.0.1:${server.port}/live_filter`);
+  expect(await attributes()).toEqual(['60', '60%', 3]);
   await evaluate("document.querySelector('button').click()");
-  expect(await attributes()).toEqual([60, 4]);
+  expect(await attributes()).toEqual(['80', '80%', 4]);
 });
 
 const raised = `<svg width="160" height="80" viewBox="0 0 160 80" style="background:#808080">

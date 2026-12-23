@@ -1,6 +1,45 @@
 use super::{finding, finding_sites, run};
 
 #[test]
+fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
+    let source = br#"component App:
+  state clicks = 0
+  action count(event: MouseEvent):
+    clicks = event.detail
+  view:
+    column:
+      button "Count" press=count
+      dialog:
+        ::backdrop:
+          background-color="red"
+        svg:
+          filter id="shadow":
+            feOffset dy=clicks
+            feOffset dy=2
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", source)]);
+    let sites = |name: &str| {
+        let error = out
+            .findings
+            .iter()
+            .find(|f| f.message.contains(name))
+            .unwrap_or_else(|| panic!("missing {name}: {:?}", out.findings));
+        error
+            .range
+            .iter()
+            .chain(error.related.iter().map(|r| &r.range))
+            .map(|r| (r.file.as_str(), r.line))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        sites("`feOffset`"),
+        [("app.contract", 13), ("app.contract", 14)]
+    );
+    assert_eq!(sites("::backdrop"), [("app.contract", 10)]);
+    assert_eq!(sites("MouseEvent.detail"), [("app.contract", 4)]);
+}
+
+#[test]
 fn ios_locates_a_refused_filter_and_accepts_the_suggested_blur() {
     let source = r#"component App:
   state query = " "

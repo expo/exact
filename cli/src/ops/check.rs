@@ -386,6 +386,15 @@ pub(super) fn check_source(
         if let Some(text) = report.files.get(key.as_ref()) {
             diag.range = locate(file, text.as_str(), err.span);
         }
+        for related in &err.related {
+            let path = related.file.as_deref().unwrap_or(file);
+            let Some(text) = report.files.get(path.to_string_lossy().as_ref()) else {
+                continue;
+            };
+            if let Some(range) = locate(path, text, related.span) {
+                diag = diag.related(range, &related.note);
+            }
+        }
 
         if item.fixes.is_empty() && !is_generic {
             diag = diag.fix(Fix::command(

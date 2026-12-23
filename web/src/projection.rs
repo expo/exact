@@ -938,8 +938,7 @@ fn open(
             .iter()
             .filter(|&id| styles::region_length(id))
         {
-            let value =
-                styles::value(node.style, id, styles::Printer::Length, plan).map_err(needs)?;
+            let value = styles::region_value(tag, node.style, id, plan).map_err(needs)?;
             attrs.push_str(&format!(" {}=\"{}\"", styles::css_name(id), escape(&value)));
         }
     }

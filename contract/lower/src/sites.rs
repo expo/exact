@@ -112,8 +112,8 @@ pub struct Sites {
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
-    /// First use of each inline SVG filter element for target admission.
-    pub svg_filters: std::collections::BTreeMap<&'static str, Span>,
+    /// Authored uses of each inline SVG filter element, before component reuse.
+    pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
@@ -259,7 +259,7 @@ impl Sites {
             (NodeType::SvgFe, [(PropId::Fe, name)]) => *name,
             _ => return,
         };
-        self.svg_filters.entry(name).or_insert(span);
+        self.svg_filters.entry(name).or_default().insert(span);
     }
 
     pub(crate) fn record_bindings(

@@ -359,25 +359,29 @@ fn cases() -> Value {
 fn nodes_cases_for_browser() {
     let mut data = cases();
     data["filters"] = filter_page(FILTERS).into();
-    data["live_filter"] = filter_page(
-        r##"component App:
-  state height = 80
+    let live = |region: &str, offset: &str| {
+        filter_page(&format!(
+            r##"component App:
   state shift = 3
   action move:
-    height = 60
     shift = 4
   view:
     column:
-      button press=move:
-        text "Move"
+      button "Move" press=move
       svg width=160 height=80:
         defs:
-          filter id="shadow" filterUnits="userSpaceOnUse" height=height:
-            feOffset dy=shift
+          filter id="shadow" filterUnits="userSpaceOnUse" {region}:
+            feOffset dy=shift {offset}
         rect width=50 height=50 filter="url(#shadow)"
-"##,
+"##
+        ))
+    };
+    data["live_filter"] = live(
+        "height=(shift * 20)",
+        r#"width=(shift == 3 ? "60%" : "80%")"#,
     )
     .into();
+    data["live_offset"] = live("height=80", "").into();
     let temp = std::env::temp_dir().join(format!(
         "exact-node-export-{}-{}",
         std::process::id(),
@@ -843,7 +847,7 @@ fn svg_filters_use_local_definitions_without_script() {
     assert!(!html.contains("<script"));
     for expected in [
         r#"id="raised""#,
-        r#"height="80px""#,
+        r#"height="80""#,
         r#"filterUnits="userSpaceOnUse""#,
         r#"stdDeviation="1.2""#,
         r#"dy="-3.6""#,
