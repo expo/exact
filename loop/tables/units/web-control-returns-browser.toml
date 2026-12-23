@@ -15,4 +15,4 @@ paths = ["web", "apps", "contract", "cli", "kernel", "tools/browser", "package.j
 
 requires = ["command -v bun"]
 
-reason = "Text fields, selects and ranges keep and deliver what a person typed through composition, removal, route changes and history returns in Chromium, in both publication modes. Composition and overwritten drafts also run in Firefox and WebKit."
+reason = "Text fields, selects and ranges keep, deliver or drop an edit as the control session specifies, through composition, removal, route changes and history returns in Chromium, in both publication modes. Composition, overwritten drafts and context menus also run in Firefox and WebKit."
