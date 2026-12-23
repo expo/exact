@@ -711,6 +711,9 @@ object PlainStubParityTest {
             "javap on the listener-free host",
         );
         for helper in [
+            "beginSnap",
+            "forgetSnapDrag",
+            "OverScroller.forceFinished",
             "LayoutPanStubKt",
             "beginLayoutPan",
             "startPanVelocity",
