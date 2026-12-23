@@ -444,7 +444,7 @@ fn presented_wait_waits_for_the_page_web() {
     let app = scratch.path();
     std::fs::write(
         app.join("app.json"),
-        include_str!("../../../apps/hello/app.json"),
+        r#"{"name":"Held","app":{"id":"org.example.held","name":"Held"}}"#,
     )
     .unwrap();
     std::fs::write(
