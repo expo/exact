@@ -229,6 +229,18 @@ fn language_model_tools(plan: &Plan, out: &mut String) {
     out.push_str(concat!(
         "type SchemaInput<S, D = S extends { $defs: infer Defs } ? Defs : {}> =\n",
         "    S extends { $ref: `#/$defs/${infer N}` } ? N extends keyof D ? SchemaInput<D[N], D> : any\n",
+    ));
+    fn nullable(schema: &serde_json::Value) -> bool {
+        schema["type"].is_array()
+            || schema.get("items").is_some_and(nullable)
+            || schema["properties"]
+                .as_object()
+                .is_some_and(|p| p.values().any(nullable))
+    }
+    if tools.iter().any(|tool| nullable(&tool["inputSchema"])) {
+        out.push_str("  : S extends { type: readonly [infer T, 'null'] } ? SchemaInput<{ type: T }, D> | null\n");
+    }
+    out.push_str(concat!(
         "  : S extends { enum: readonly (infer E)[] } ? E\n",
         "  : S extends { type: 'string' } ? string\n",
         "  : S extends { type: 'number' | 'integer' } ? number\n",

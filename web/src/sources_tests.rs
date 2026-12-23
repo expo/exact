@@ -53,21 +53,27 @@ component App:
 "#;
     let compiled = contract::compile(source).unwrap();
     let mut plan = crate::plan::Plan::new(&compiled);
-    plan.facts.app_module.asset_path = "app.mjs".into();
-    let decode = super::decode(&plan, plan.resources[0].ty, "item", None).unwrap();
+    let [module, plain] = ["app.mjs", ""].map(|asset| {
+        plan.facts.app_module.asset_path = asset.into();
+        super::decode(&plan, plan.resources[0].ty, "item", None).unwrap()
+    });
     let script = format!(
         r#"{}
-        let reads=0;
-        const item={{
-          get extra(){{throw Error('unrequested getter')}},
-          get pin(){{if(++reads>1)throw Error('read twice');return false}}
-        }};
-        const first={decode};
-        if(first[0]!=='ok'||first[1]!==false||reads!==1)throw Error(first);
-        Object.defineProperty(item,'__proto__',{{value:'own'}});
-        Object.defineProperty(item,'pin',{{value:undefined}});
-        const second={decode};
-        if(second[0]!=='own'||second[1]!==true)throw Error(second);"#,
+        for (const decode of [item=>{module}, item=>{plain}]) {{
+          let reads=0;
+          const item={{
+            get extra(){{throw Error('unrequested getter')}},
+            get pin(){{if(++reads>1)throw Error('read twice');return false}}
+          }};
+          const first=decode(item);
+          if(first[0]!=='ok'||first[1]!==false||reads!==1)throw Error(first);
+          Object.defineProperty(item,'__proto__',{{value:'own'}});
+          Object.defineProperty(item,'pin',{{value:undefined}});
+          const second=decode(item);
+          if(second[0]!=='own'||second[1]!==true)throw Error(second);
+          const json=decode(JSON.parse('{{"__proto__":"json"}}'));
+          if(json[0]!=='json'||json[1]!==true)throw Error(json);
+        }}"#,
         super::helpers(&plan),
     );
     assert!(std::process::Command::new("bun")

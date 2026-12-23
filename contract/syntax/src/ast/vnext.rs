@@ -31,7 +31,8 @@ pub enum FieldLiteral {
 }
 
 impl FieldDefault {
-    pub(crate) fn expression(&self) -> Expr {
+    /// The value checked at the declaration and supplied to an omitted argument.
+    pub fn expression(&self) -> Expr {
         let scalar = match &self.literal {
             FieldLiteral::Bool(value) => Expr::Bool(*value, self.span),
             FieldLiteral::Number(value, _) => Expr::Number(*value, self.span),

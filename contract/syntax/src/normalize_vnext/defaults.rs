@@ -34,6 +34,11 @@ pub(super) fn fill_shape_field_defaults(file: &mut File) {
     for value in vn.prop_defaults.values_mut() {
         fill(value);
     }
+    for chrome in vn.chrome.values_mut() {
+        for value in chrome.title.iter_mut().chain(&mut chrome.bar) {
+            fill(value);
+        }
+    }
     for data in &mut vn.data_decls {
         if let Some(value) = &mut data.inline_expr {
             fill(value);

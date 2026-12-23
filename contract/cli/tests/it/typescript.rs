@@ -438,3 +438,25 @@ component App:
         assert!(!dts.contains(forbidden), "must not export `{forbidden}`");
     }
 }
+
+#[test]
+fn field_defaults_type_nullable_tool_inputs() {
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let flag = b.primitive(exact_plan::TypeKind::Bool);
+    let source = b.source("prompt", &[], flag);
+    let tool = serde_json::json!({"toolInputs":[{"name":"save","inputSchema":{
+        "type":"object","properties":{"seen":{"type":["boolean","null"]}},"required":[]
+    }}]});
+    b.module(
+        source,
+        ("prompt", "@exact/language-model"),
+        "prompt",
+        true,
+        false,
+        "always",
+        "",
+        &tool.to_string(),
+    );
+    let declared = contract::typescript(&b.finish().unwrap()).unwrap();
+    assert!(declared.contains("readonly [infer T, 'null'] } ? SchemaInput<{ type: T }, D> | null"));
+}

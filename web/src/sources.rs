@@ -218,7 +218,7 @@ fn decode_reply(
                 };
                 if defaults.is_empty() {
                     record
-                } else if crate::app_data::esm::enabled(plan) {
+                } else {
                     // A module reply can have getters. Read each declared own field once.
                     let names = crate::resource::comma(
                         row.fields
@@ -226,8 +226,6 @@ fn decode_reply(
                             .map(|id| quote(plan.str(plan.field(id).name))),
                     );
                     format!("((v,d)=>{{if(v&&typeof v==='object'&&!Array.isArray(v)){{for(const n of [{names}])if(Object.hasOwn(v,n)){{const x=v[n];if(x!==undefined||!Object.hasOwn(d,n))d[n]=x}}v=d}}return {record}}})({input},{{__proto__:null,{defaults}}})")
-                } else {
-                    format!("(v=>{record})((v=>v&&typeof v==='object'&&!Array.isArray(v)?({{{defaults}...v}}):v)({input}))")
                 }
             }
             Form::Refused(why) => return Err(why.into()),

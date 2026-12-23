@@ -385,3 +385,42 @@ fn field_defaults_are_checked_at_the_literal_even_on_unused_shapes() {
         assert!(error.message.contains(reason), "{source}: {error}");
     }
 }
+
+#[test]
+fn field_defaults_check_unused_refinements() {
+    for (ty, value) in [
+        ("number where 0..10", "99"),
+        ("string where !isEmpty", "\"\""),
+    ] {
+        let prefix = format!("type Row = {{ x: {ty} = ");
+        let source = format!("{prefix}{value} }}\ncomponent App:\n  view:\n    text \"ok\"\n");
+        let err = contract::compile(&source).err().expect("invalid default");
+        assert_eq!(err.id, "type-refinement-violated", "{err}");
+        assert_eq!(err.span.col, prefix.len() as u32 + 1);
+    }
+}
+
+#[test]
+fn field_defaults_reach_route_chrome_after_inlining() {
+    let source = r#"type Row = { label: string = "Inbox" }
+routes nav:
+  home "/" Home
+component App:
+  view:
+    column:
+      outlet(nav)
+component Home:
+  chrome:
+    title = Row().label
+  view:
+    column:
+      text "Mail"
+    text "More"
+"#;
+    let explicit = source.replace("Row()", "Row(label=\"Inbox\")");
+    let expected = contract::compile(&explicit).unwrap();
+    assert_eq!(
+        contract::compile(source).unwrap().encode(),
+        expected.encode()
+    );
+}
