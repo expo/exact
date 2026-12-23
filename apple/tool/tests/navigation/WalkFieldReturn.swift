@@ -451,6 +451,48 @@ extension FrameObserver {
       reading["navigation"] = controller(page.navigationController)
       reading["tab"] = controller(page.tabBarController)
     }
+    if steps.first?["check-ancestors"] != nil {
+      var edges: [String: [CGFloat]] = [:]
+      var widths: [String: CGFloat] = [:]
+      func record(_ id: String, _ e: UIEdgeInsets?) {
+        if let e { edges[id] = [e.top, e.right, e.bottom, e.left] }
+      }
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key), id.hasPrefix("sa-anc-") else { continue }
+        if id.hasSuffix("-bar") { widths[id] = view.bounds.width }
+        guard id == "sa-anc-scroll" || id == "sa-anc-sheet-scroll",
+          let owner = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first
+        else { continue }
+        let prefix = String(id.dropLast("scroll".count))
+        let parents = Array(sequence(first: owner, next: { $0.parent }))
+        for (index, controller) in parents.enumerated() {
+          record(prefix + "native-\(index + 1)", controller.viewIfLoaded?.safeAreaInsets)
+        }
+        let column = parents.first { $0.parent is UISplitViewController }
+        let tabs = owner.tabBarController
+        record(prefix + "owner", owner.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "parent", owner.parent?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "navigation", owner.navigationController?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "tab", tabs?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "split", owner.splitViewController?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "column", column?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "presenter", owner.presentingViewController?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "session", h.safeAreaInsets)
+        record(prefix + "root", window.rootViewController?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "window", window.safeAreaInsets)
+        if #available(iOS 26.0, *), let tabs, let b = tabs.viewIfLoaded?.bounds {
+          let f = tabs.contentLayoutGuide.layoutFrame
+          record(
+            prefix + "tab-content",
+            UIEdgeInsets(
+              top: f.minY - b.minY, left: f.minX - b.minX,
+              bottom: b.maxY - f.maxY, right: b.maxX - f.maxX))
+        }
+      }
+      reading["controllerEdges"] = edges
+      reading["controllerBars"] = widths
+    }
     if steps.first?["check-margins"] != nil, #available(iOS 26.0, *) {
       func edges(_ e: UIEdgeInsets) -> [CGFloat] { [e.top, e.right, e.bottom, e.left] }
       var regions: [String: Any] = [:]

@@ -31,12 +31,38 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 21 of the 40 screen URLs. They are
+On 2026-12-22, Duo Lab declares 22 of the 40 screen URLs. They are
 `status-bar`, `nav-inline`, `nav-large`, `nav-search`, `nav-toolbar`, `more`,
-`vertical-bar`, `strip`, `carousel`, `camera`, `segments`, `panes`, `margins`,
+`vertical-bar`, `strip`, `carousel`, `camera`, `segments`, `panes`, `margins`, `ancestors`,
 `moving-edge`, `scroll-policies`, `fullscreen`,
 `sheet-nested`, `sheet-page`, `sheet-form`, `sheet-detents` and `sheet-fitted`.
 A route counts here even when some of its cases still need comparison.
+
+## Ancestors on 2026-12-22 (C41)
+
+In Combinations, open Ancestors and tap Show sheet. Read the page and
+sheet through separate `exactNativeChain` resources. Each row gives
+four raw edges in clockwise order from the top. A bar takes the top
+value as its width. Only a missing measurement uses one point.
+
+| iOS 27.2 simulator | Numbered page controllers | Page top | Sheet top | Presenter top | Sheet right | Presenter right |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Closed Duo | 5 | 82 | 74 | 0 | 76 | 84 |
+| Open Duo | 5 | 82 | 74 | 0 | 0 | 84 |
+| SE | 6 | 126 | 70 | 20 | 0 | 0 |
+
+The sheet has two numbered controllers. Its presenter is a relation
+outside that chain. A live fold changes the sheet’s right inset from
+76 to 0 and back to 76 while its presenter keeps 84. The page has no
+presenter. Its bar for the presenter is one point wide even when the
+sheet’s presenter reads zero. Neither a split nor a column appears.
+
+Add 17 points above and 34 below on the presented navigation controller.
+On the closed Duo its bottom changes from 34 to 68 and back. On the SE
+it changes from 0 to 34 and back. The presenter’s edges stay fixed.
+Compare the mounted bar widths and all four edges with UIKit in
+`check_ancestors`. The app uses bound lengths from the native chain.
+This case does not implement arbitrary custom property capture.
 
 ## View margins on 2026-12-22 (C34)
 

@@ -295,7 +295,8 @@ animation, focus or pixels.
 | C34 | Each view reports its own margins, corners, readable region and guide. | Duo Lab Margins and `view_margins` compare readings and text edges with UIKit within half a point before and after exchanging directional margins and restoring them. |
 | C35, C36 | Logic and reservations follow the reader’s own column. | LLP 1263.000 D5. Change only the column minimum, then withdraw it. |
 | C37, C38, C39 | Edge bars, controller extension and surface reach have distinct effects. | D11–D13. Check adjoining and separated surfaces with opaque and transparent bars. |
-| C41, C42, C43 | Ancestor readings, embedded views and split columns follow native containment. | LLP 1263.000 D6 and LLP 1263.001. Collapse a column and check for stale ancestors. |
+| C41 | Controller numbers stop at the top of the containment chain. Named relationships can cross a presentation. | Duo Lab Ancestors and `check_ancestors` compare the mounted views and layout lengths with UIKit within half a point. Change the sheet container’s extra insets, restore them and dismiss. |
+| C42, C43 | Embedded views and split columns follow native containment. | LLP 1263.000 D6 and LLP 1263.001. Collapse a column and check for stale ancestors. |
 | C44 | Feedback settles or refuses without an intermediate frame. | D6. Retry with an independent input. |
 | C45, C46 | Aspect fit and television overscan leave the document independent. | Measure the standalone guide and focused control on their respective hosts. |
 | C47 | Window chrome and screen exclusions can change independently. | `window_content_and_display_do_not_follow_view_clearance` and the D14 AppKit check. |

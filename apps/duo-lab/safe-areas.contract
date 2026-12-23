@@ -2,7 +2,7 @@ type Frame = { x: number, y: number, width: number, height: number }
 type Insets = { top: number, right: number, bottom: number, left: number }
 type Band = { relation: string?, insets: Insets?, frame: Frame? }
 type Hierarchy = { entries: Band[]? }
-type Controller = { number: number?, kinds: string[], insets: Insets? }
+type Controller = { number: number?, relation: string?, kinds: string[], insets: Insets? }
 type Controllers = { entries: Controller[]? }
 type Size = { width: number, height: number }
 type Reading = { frame: Frame?, ownerSize: Size? }
@@ -936,3 +936,73 @@ component FittedPanes:
           column id="panes-bottom-content" testId="panes-bottom-content" max-height=265 flex-shrink=0:
             column height=target box-sizing="border-box" padding=16 justify-content="center":
               text `Lower pane · ${target} pt` testId="panes-caption"
+
+fn chainRelation(c: Controller, name: string) -> bool = match c.relation { case some(r) => r == name, case none => false }
+fn numbered(c: Controller, index: number) -> bool = match c.number { case some(n) => n == index, case none => false }
+
+component AncestorReading:
+  props:
+    name: string
+    label: string
+    target: Controller?
+  derive edges = rawInsets(target)
+  derive length = match edges { case some(e) => e.top, case none => 1 }
+  view:
+    column gap=5:
+      row gap=8 align-items="center":
+        text label flex=1
+        text reading(edges) font-variant-numeric="tabular-nums" testId=`${name}-insets`
+      row height=4 background-color="-exact-secondary-fill" aria-hidden=true:
+        column width=length height=4 background-color="AccentColor" testId=`${name}-bar`
+
+component AncestorList:
+  props:
+    name: string
+    chain: Controllers
+  derive owners = parentsOf(chain)
+  view:
+    column gap=12:
+      text "Top, right, bottom, left in points. Each bar shows the top inset. A missing controller uses 1 point." color="-exact-secondary-label"
+      AncestorReading(name=`${name}-owner`, label="Owner", target=owners.find(c => numbered(c, 1)))
+      AncestorReading(name=`${name}-parent`, label="Parent", target=owners.find(c => numbered(c, 2)))
+      AncestorReading(name=`${name}-presenter`, label="Presenter", target=owners.find(c => chainRelation(c, "presenter")))
+      AncestorReading(name=`${name}-navigation`, label="Navigation", target=owners.find(c => c.kinds.includes("navigation")))
+      AncestorReading(name=`${name}-tab`, label="Tab", target=owners.find(c => c.kinds.includes("tab")))
+      AncestorReading(name=`${name}-tab-content`, label="Tab content", target=owners.find(c => chainRelation(c, "tab-content")))
+      AncestorReading(name=`${name}-split`, label="Split", target=owners.find(c => c.kinds.includes("split")))
+      AncestorReading(name=`${name}-column`, label="Split column", target=owners.find(c => c.kinds.includes("column")))
+      AncestorReading(name=`${name}-session`, label="Session", target=owners.find(c => chainRelation(c, "session")))
+      AncestorReading(name=`${name}-root`, label="Root", target=owners.find(c => chainRelation(c, "root")))
+      AncestorReading(name=`${name}-window`, label="Window", target=owners.find(c => chainRelation(c, "window")))
+      text "Controller order" font-weight=600
+      for c, i in owners key=i:
+        if numbered(c, i + 1):
+          AncestorReading(name=`${name}-native-${i + 1}`, label=`#${i + 1}  ${c.kinds.join(", ")}`, target=some(c))
+
+component Ancestors:
+  props:
+    routeKey: string
+    open: action
+  resource chain = exactNativeChain("sa-anc-scroll") as shape Controllers
+  view:
+    column navigationKey=routeKey navigationScroll="sa-anc-scroll" class=Surface testId="screen-sa-ancestors":
+      header:
+        text "Ancestors" role="heading" aria-level=1
+      scroll id="sa-anc-scroll" testId="sa-anc-scroll" flex=1 min-height=0:
+        column padding=16 gap=16:
+          button "Show sheet" press=open buttonStyle="filled" testId="sa-anc-open"
+          AncestorList(name="sa-anc", chain=chain)
+
+component AncestorSheet:
+  props:
+    routeKey: string
+    close: action
+  resource chain = exactNativeChain("sa-anc-sheet-scroll") as shape Controllers
+  view:
+    column navigationKey=routeKey navigationPresentation="modal" navigationScroll="sa-anc-sheet-scroll" class=Surface:
+      header:
+        text "Sheet ancestors" role="heading" aria-level=2
+      scroll id="sa-anc-sheet-scroll" testId="sa-anc-sheet-scroll" flex=1 min-height=0:
+        column padding=16 gap=16:
+          button "Close sheet" press=close buttonStyle="bordered" testId="sa-anc-done"
+          AncestorList(name="sa-anc-sheet", chain=chain)

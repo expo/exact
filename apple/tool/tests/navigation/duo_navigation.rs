@@ -365,18 +365,24 @@ pub(super) fn check_regions(s: &Value, name: &str, i: usize, prefix: &str, sourc
 
 pub(super) fn regions_follow_the_controller() -> Result<()> {
     let steps = [
-        json!({"open":"/safe-areas/segments","check-regions":"yes","check-panes":"yes","check-margins":"yes","wait-for-clock":"settle"}),
+        json!({"open":"/safe-areas/segments","check-regions":"yes","check-panes":"yes","check-margins":"yes","check-ancestors":"yes","wait-for-clock":"settle"}),
         json!({"open":"/safe-areas/panes","wait-for-clock":"settle"}),
         json!({"press":"250 pt","wait-for-clock":"settle"}),
         json!({"press":"200 pt","wait-for-clock":"settle"}),
         json!({"open":"/safe-areas/margins","wait-for-clock":"settle"}),
         json!({"press":"Swap margins","wait-for-clock":"settle"}),
         json!({"press":"Swap margins","wait-for-clock":"settle"}),
+        json!({"open":"/safe-areas/ancestors","wait-for-clock":"settle"}),
+        json!({"press":"Show sheet","check-safe-frame":"sa-anc-sheet-scroll","wait-for-clock":"settle"}),
+        json!({"outer-insets":"17","check-safe-frame":"sa-anc-sheet-scroll","wait-for-clock":"settle"}),
+        json!({"outer-insets":"0","check-safe-frame":"sa-anc-sheet-scroll","wait-for-clock":"settle"}),
+        json!({"press":"Close sheet","check-safe-frame":"sa-anc-scroll","wait-for-clock":"settle"}),
     ];
     let states = duo_presentations("Regions", "/safe-areas/camera", &steps)?;
     assert_eq!(states.len(), steps.len() + 1);
     fitted_panes(&states[2..5]);
-    for state in &states[5..] {
+    check_ancestors(&states[8..]);
+    for state in &states[5..8] {
         view_margins(state);
     }
     let guide = |i: usize| frame(&states[i]["viewRegions"]["sa-margins-guide"]);
@@ -550,4 +556,89 @@ fn view_margins(state: &Value) {
             );
         }
     }
+}
+
+fn matches_ancestor(text: &str, width: f64, native: Option<Frame>) -> bool {
+    match native {
+        Some(edges) => matches_edges(text, edges) && close(width, edges[0]),
+        None => text == "Unavailable" && close(width, 1.),
+    }
+}
+
+#[test]
+fn absent_ancestor_uses_fallback_but_measured_zero_does_not() {
+    let edges = [0., 84., 34., 0.];
+    assert!(matches_ancestor("Unavailable", 1., None));
+    assert!(matches_ancestor("0 84 34 0", 0., Some(edges)));
+    assert!(!matches_ancestor("0 84 34 0", 1., Some(edges)));
+    assert!(!matches_ancestor("0 84 34 0", 0., None));
+    assert!(!matches_ancestor("Unavailable", 1., Some(edges)));
+    assert!(!matches_ancestor("82 84 34 0", 82., Some(edges)));
+}
+
+fn check_ancestors(states: &[Value]) {
+    let [page, sheet, raised, reset, returned] = states else {
+        panic!("missing ancestor transitions");
+    };
+    for state in [page, returned] {
+        assert_eq!(state["url"], "/safe-areas/ancestors");
+        ancestors(state, false);
+    }
+    for state in [sheet, raised, reset] {
+        assert_eq!(state["url"], "/safe-areas/ancestors/sheet");
+        ancestors(state, true);
+        assert_eq!(
+            state["controllerEdges"]["sa-anc-sheet-presenter"],
+            sheet["presenterInsets"]
+        );
+    }
+    let parent = |state: &Value| frame(&state["controllerEdges"]["sa-anc-sheet-parent"]);
+    let [top, right, bottom, left] = parent(sheet);
+    assert_eq!(parent(raised), [top + 17., right, bottom + 34., left]);
+    assert_eq!(parent(reset), parent(sheet));
+}
+
+fn ancestors(state: &Value, sheet: bool) {
+    let prefix = if sheet { "sa-anc-sheet-" } else { "sa-anc-" };
+    let native = state["controllerEdges"].as_object().unwrap();
+    assert!(native.contains_key(&format!("{prefix}owner")));
+    assert_eq!(native.contains_key(&format!("{prefix}presenter")), sheet);
+    let check = |id: &str| {
+        let text = label(state, &format!("{id}-insets"))["text"]
+            .as_str()
+            .unwrap();
+        let width = state["controllerBars"][format!("{id}-bar")]
+            .as_f64()
+            .unwrap_or_else(|| panic!("missing {id} bar"));
+        let expected = native.get(id).map(frame);
+        assert!(
+            matches_ancestor(text, width, expected),
+            "{id} {text} width {width} expected {expected:?}"
+        );
+    };
+    for key in [
+        "owner",
+        "parent",
+        "navigation",
+        "tab",
+        "split",
+        "column",
+        "presenter",
+        "session",
+        "root",
+        "window",
+        "tab-content",
+    ] {
+        check(&format!("{prefix}{key}"));
+    }
+    let numbered = format!("{prefix}native-");
+    let count = native
+        .keys()
+        .filter(|key| key.starts_with(&numbered))
+        .count();
+    assert!(count >= 2);
+    for index in 1..=count {
+        check(&format!("{numbered}{index}"));
+    }
+    assert!(state["controllerBars"][format!("{numbered}{}-bar", count + 1)].is_null());
 }

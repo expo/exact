@@ -1,4 +1,4 @@
-use FittedPanes, Camera, Segments, Strip, Carousel, VerticalBar, BottomToolbar, InlineTitle, LargeTitle, PushedTitle, HeaderSearch, More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FittedScreen, FittedSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
+use Ancestors, AncestorSheet, FittedPanes, Camera, Segments, Strip, Carousel, VerticalBar, BottomToolbar, InlineTitle, LargeTitle, PushedTitle, HeaderSearch, More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FittedScreen, FittedSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
 use ScrollPolicies, MovingEdge, Margins from "./scroll-policies.contract"
 use ArrangementScreen from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
@@ -37,6 +37,8 @@ routes nav:
       fitted-cover "/safe-areas/sheet-fitted/sheet" modal detents="fit-content"
     sheet-form "/safe-areas/sheet-form":
       form-cover "/safe-areas/sheet-form/sheet" modal sizing="form"
+    ancestors "/safe-areas/ancestors":
+      ancestor-sheet "/safe-areas/ancestors/sheet" modal
     sheet-nested "/safe-areas/sheet-nested":
       outer "/safe-areas/sheet-nested/outer" modal:
         inner "/safe-areas/sheet-nested/outer/inner" modal
@@ -237,6 +239,10 @@ component DuoLab:
     nav = push(nav, path("sheet-form"))
   action presentForm:
     nav = push(nav, path("form-cover"))
+  action openAncestors:
+    nav = push(nav, path("ancestors"))
+  action showAncestorSheet:
+    nav = push(nav, path("ancestor-sheet"))
   action openNestedSheets:
     nav = push(nav, path("sheet-nested"))
   action openOuter:
@@ -593,6 +599,10 @@ component DuoLab:
                 FormScreen(routeKey=`${entry.id}`, open=presentForm)
               if entry.name == "form-cover":
                 FormSheet(routeKey=`${entry.id}`, close=back)
+              if entry.name == "ancestors":
+                Ancestors(routeKey=`${entry.id}`, open=showAncestorSheet)
+              if entry.name == "ancestor-sheet":
+                AncestorSheet(routeKey=`${entry.id}`, close=back)
               if entry.name == "sheet-nested":
                 NestedSheets(routeKey=`${entry.id}`, open=openOuter)
               if entry.name == "outer":
@@ -649,6 +659,7 @@ component DuoLab:
                         button "Moving Edge" press=openMovingEdge buttonStyle="bordered" testId="open-moving-edge"
                         button "Full Screen" press=openFullScreen buttonStyle="bordered" testId="open-fullscreen"
                         button "Sheet detents" press=openDetentScreen buttonStyle="bordered" testId="open-sheet-detents"
+                        button "Ancestors" press=openAncestors buttonStyle="bordered" testId="open-ancestors"
                         button "Nested sheets" press=openNestedSheets buttonStyle="bordered" testId="open-sheet-nested"
                         button "Fitted sheet" press=openFittedScreen buttonStyle="bordered" testId="open-sheet-fitted"
                         button "Form sheet" press=openFormScreen buttonStyle="bordered" testId="open-sheet-form"
