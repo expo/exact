@@ -21,13 +21,13 @@ internal class ControlFrame(private val scene: SceneState, private val density: 
             placement.left > EDGE || placement.top > EDGE ||
             placement.right < node.width - EDGE || placement.bottom < node.height - EDGE) return null
         val path = generateSequence(node) { scene.nodes[it.parentId] }.toList()
-        if (path.any { !upright(it) || it.canScrollX || it.canScrollY }) return null
+        if (path.any { !plain(it) || it.canScrollX || it.canScrollY }) return null
         var x = placement.x
         var y = placement.y
         box.set(x, y, x + node.width, y + node.height)
         for ((i, child) in path.withIndex()) {
-            x -= child.x + scene.transforms.dx(child) + (scene.columnOf(child.id)?.colX ?: 0f)
-            y -= child.y + scene.transforms.dy(child)
+            x -= child.x + (scene.columnOf(child.id)?.colX ?: 0f)
+            y -= child.y
             val siblings = path.getOrNull(i + 1)?.children ?: scene.roots
             for (at in siblings.indexOf(child.id) + 1 until siblings.size) {
                 if (reaches(siblings[at], x, y, 0)) return null
@@ -36,8 +36,10 @@ internal class ControlFrame(private val scene: SceneState, private val density: 
         return box
     }
 
-    /** Whether the node looks as it would without opacity or a transform of its own. */
-    fun upright(node: SceneNode) = node.opacity == 1f && scene.transforms.visual(node.id, null) == null
+    /** Whether the node has no opacity, transform or gesture of its own. */
+    fun plain(node: SceneNode) = node.opacity == 1f && !node.hasGesture &&
+        scene.transforms.visual(node.id, null) == null &&
+        scene.transforms.dx(node) == 0f && scene.transforms.dy(node) == 0f
 
     private fun reaches(id: Int, x: Float, y: Float, depth: Int): Boolean {
         val node = scene.nodes[id] ?: return false

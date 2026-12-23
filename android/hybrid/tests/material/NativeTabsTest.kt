@@ -108,7 +108,10 @@ class NativeTabsTest {
         check(row.nativeControl && page.bottom == bar.top && bar.bottom == root.height)
         check(bar.selectedItemId == 10 && bar.menu.getItem(0).icon != null)
         val next = bar.findViewById<View>(20)
-        check(next.createAccessibilityNodeInfo().contentDescription == "Week")
+        scene.nodes.getValue(20).testId = "tab-week"
+        val described = next.createAccessibilityNodeInfo()
+        check(described.contentDescription == "Week")
+        check(described.viewIdResourceName == "${activity.packageName}:id/tab-week")
         check(next.requestFocusFromTouch())
         next.performClick()
         posted.removeFirst()()
@@ -278,6 +281,13 @@ class NativeTabsTest {
         check(!page(756f, false) && !page(820f, true))
         layout(0, 820, 393)
         check(page(393f, true)) { "Rotation kept the tabs drawn" }
+        layout(0)
+        repeat(3) {
+            layout(300)
+            check(!page(520f, false))
+            layout(0)
+            check(page(756f, true)) { "The keyboard kept the tabs drawn" }
+        }
     }
 
     @Test fun aRowThatMovesWithThePageHeightStaysDrawn() {
@@ -285,6 +295,7 @@ class NativeTabsTest {
         scene.nodes[window.id] = window
         scene.roots = intArrayOf(window.id)
         row.parentId = window.id
+        row.height = 56f
         scene.tabBar = row.id
         layout(0)
         val native = listOf(820f, 756f, 820f, 756f, 820f).mapIndexed { i, height ->
@@ -294,6 +305,69 @@ class NativeTabsTest {
             row.nativeControl
         }
         check(native == listOf(true, true, false, false, false)) { "The bar moved with the page: $native" }
+        layout(0, 820, 393)
+        val sized = listOf(48f, 56f, 48f, 56f, 48f).map { height ->
+            row.height = height
+            row.flags = FLAG_TAB_BAR or FLAG_TAB_SLOT
+            window.height = 820f - height
+            root.sync()
+            row.nativeControl
+        }
+        check(sized == listOf(true, true, false, false, false)) { "The row resized with the page: $sized" }
+    }
+
+    /** The bar keeps its own place, has no gestures and speaks each tab. */
+    @Test fun aRowWithMoreThanTabsStaysDrawn() {
+        val window = SceneNode(2).apply { width = 393f; height = 820f; children = intArrayOf(row.id) }
+        scene.nodes[2] = window
+        scene.roots = intArrayOf(2)
+        row.apply { parentId = 2; y = 764f; width = 393f; height = 56f }
+        scene.tabBar = row.id
+        val tab = scene.nodes.getValue(20)
+        fun native(node: SceneNode, change: SceneNode.() -> Unit): Boolean {
+            node.change()
+            root.sync()
+            return row.nativeControl
+        }
+        for (node in listOf(window, row, tab)) {
+            check(native(node) {}) { "node ${node.id}" }
+            check(!native(node) { gestureSpec = "press" }) { "The bar dropped the gesture of ${node.id}" }
+            check(native(node) { gestureSpec = "" })
+            check(!native(node) { flags = flags or FLAG_AX_HIDDEN }) { "The bar spoke ${node.id}" }
+            check(native(node) { flags = flags and FLAG_AX_HIDDEN.inv() })
+            check(!native(node) { move(-24f) }) { "The bar left ${node.id} behind" }
+            check(native(node) { move(0f) })
+            check(!native(node) { move(0f, 5f) }) { "The bar ignored the angle of ${node.id}" }
+            check(native(node) { move(0f) })
+        }
+        check(!native(window) { clipEnabled = true; clipW = 393f; clipH = 800f }) { "The bar ignored a clip" }
+        check(native(window) { clipH = 820f })
+        check(!native(window) { flags = FLAG_SCROLLS; contentHeight = 900f }) { "The bar did not scroll" }
+        check(native(window) { contentHeight = 820f })
+        check(!native(tab) { inert = true }) { "The bar offered an inert tab" }
+        check(native(tab) { inert = false })
+
+        // A covered page keeps its look, but takes no input.
+        for (id in listOf(1, 10, 20, 30)) scene.nodes.getValue(id).inert = true
+        root.sync()
+        layout(0)
+        val bar = root.getChildAt(1)
+        val week = bar.findViewById<View>(20)
+        check(row.nativeControl && week.isEnabled && !week.requestFocusFromTouch())
+        check(bar.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
+        week.performClick()
+        check(posted.isEmpty() && sent.isEmpty()) { "An inert tab took a press" }
+        for (id in listOf(1, 10, 20, 30)) scene.nodes.getValue(id).inert = false
+        root.sync()
+        check(week.requestFocusFromTouch() && bar.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_AUTO)
+    }
+
+    private fun SceneNode.move(dy: Float, angle: Float = 0f) {
+        val tail = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+        tail.putInt(0x45585446).put(2).putInt(0).putInt(1).putInt(id)
+        for (n in listOf(0f, dy, 0f, 0f, 0f, angle)) tail.putFloat(n)
+        tail.flip()
+        check(scene.transforms.applyTail(tail, scene))
     }
 
     /** What the scene draws over the tabs cannot show above a view. */
@@ -333,14 +407,20 @@ class NativeTabsTest {
         page.addView(canvas)
         shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
         for (id in row.children) scene.nodes.getValue(id).bgColor = Color.RED
+        row.bgColor = Color.GREEN
+        for (id in listOf(2, 3)) {
+            scene.nodes[id] = SceneNode(id).apply { width = 393f; height = 56f; bgColor = Color.BLUE }
+        }
+        scene.nodes.getValue(2).children = intArrayOf(3, row.id)
+        scene.nodes.getValue(3).parentId = 2
         layout(0)
         val bitmap = Bitmap.createBitmap(393, 820, Bitmap.Config.ARGB_8888)
         for (marked in listOf(false, true, false)) {
             val delta = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
             delta.putLong(scene.revision + 1).putInt(scene.generation).put(0)
-            delta.putInt(1).putInt(row.id).putInt(0).putInt(0).putInt(1)
+            delta.putInt(1).putInt(2).putInt(0).putInt(0).putInt(1)
             delta.putInt(row.id).put(MASK_GEOM.toByte()).putInt(row.generation).put(KIND_BOX.toByte())
-            delta.put(ROLE_TABLIST.toByte()).putInt(if (marked) FLAG_TAB_BAR else 0).putInt(0)
+            delta.put(ROLE_TABLIST.toByte()).putInt(if (marked) FLAG_TAB_BAR else 0).putInt(2)
             for (edge in listOf(0f, 0f, 393f, 56f)) delta.putFloat(edge)
             delta.put(0)
             repeat(4) { delta.putInt(0) }
@@ -355,7 +435,9 @@ class NativeTabsTest {
                 hitTestScene(scene, 0, { null }, 100f, 20f).pressableId == 10,
                 canvas.accessibilityNodeProvider.createAccessibilityNodeInfo(10) != null,
                 CanvasAccessibility.hitVirtualAt(scene, 100f, 20f, 393f, 820f) == 10,
+                scene.coveredByLaterSibling(3, 0f, 0f, 100f, 50f),
             )
+            check(!marked || bitmap.getPixel(100, 50) == Color.BLUE) { "The page behind the bar was not painted" }
             check(drawn.all { it != marked }) { "Paint, touch and accessibility with the bar $marked: $drawn" }
             check((root.childCount == 2) == marked)
         }
@@ -410,9 +492,10 @@ class NativeTabsTest {
         root.sync()
         layout(0)
         val bar = root.getChildAt(1)
+        var left = 40f
         fun touch(action: Int, start: Long, vararg ys: Float) {
             val properties = Array(ys.size) { MotionEvent.PointerProperties().apply { id = it } }
-            val points = Array(ys.size) { i -> MotionEvent.PointerCoords().apply { x = 40f * (i + 1); y = ys[i] } }
+            val points = Array(ys.size) { i -> MotionEvent.PointerCoords().apply { x = left + 40f * i; y = ys[i] } }
             val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, ys.size, properties, points,
                 0, 0, 1f, 1f, 0, 0, 0, 0)
             root.dispatchTouchEvent(event)
@@ -437,6 +520,7 @@ class NativeTabsTest {
         SystemClock.sleep(2)
         val tapped = SystemClock.uptimeMillis()
         val y = bar.top + 20f
+        left = 10f
         SystemClock.sleep(2)
         scene.tabBar = 0
         root.sync()
@@ -444,7 +528,17 @@ class NativeTabsTest {
         seen.clear()
         touch(MotionEvent.ACTION_DOWN, tapped, y)
         check(MotionEvent.ACTION_DOWN !in seen) { "A touch meant for a tab reached the page" }
-        touch(MotionEvent.ACTION_CANCEL, tapped, y)
+        touch(MotionEvent.ACTION_UP, tapped, y)
+        SystemClock.sleep(2)
+        touch(MotionEvent.ACTION_DOWN, SystemClock.uptimeMillis(), y)
+        check(MotionEvent.ACTION_DOWN !in seen) { "The second tap of a double tap reached the page" }
+        touch(MotionEvent.ACTION_UP, SystemClock.uptimeMillis(), y)
+        left += ViewConfiguration.get(activity).scaledDoubleTapSlop + 10f
+        check(left < 131f)
+        touch(MotionEvent.ACTION_DOWN, SystemClock.uptimeMillis(), y)
+        check(seen.last() == MotionEvent.ACTION_DOWN) { "The page lost a tap away from the old one" }
+        touch(MotionEvent.ACTION_CANCEL, SystemClock.uptimeMillis(), y)
+        left = 40f
         SystemClock.sleep(2)
         val held = SystemClock.uptimeMillis()
         touch(MotionEvent.ACTION_DOWN, held, 200f)

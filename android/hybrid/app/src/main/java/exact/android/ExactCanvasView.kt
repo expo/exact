@@ -787,7 +787,7 @@ class ExactCanvasView(
         val allowCovered = ExactPredictiveBack.ENABLED && isIncomingPreview && pb.phase != ExactPredictiveBack.Phase.SETTLING_COMMIT
         val isOutgoingPreview = ExactPredictiveBack.ENABLED && pb != null && node.id == pb.outgoingNodeId
         if (!allowCovered) {
-            if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
+            if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || (NATIVE_CONTROLS && node.nativeControl) || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
         } else if ((NATIVE_CONTROLS && node.nativeControl) || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) {
             return
         }

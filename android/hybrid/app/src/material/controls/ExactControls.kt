@@ -1,9 +1,11 @@
 package exact.android
 
+import android.content.Context
 import android.content.res.Configuration
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 
@@ -13,6 +15,19 @@ internal interface NativeControl {
     fun sync()
     fun interrupt()
     fun clear()
+}
+
+/** Give a node to a platform view or back to the canvas, whose recordings and accessibility tree may hold it. */
+internal fun SceneState.showNatively(node: SceneNode, native: Boolean) {
+    if (node.nativeControl == native) return
+    node.nativeControl = native
+    markEnclosingRowDirty(node.id)
+    axTopologyChanged = true
+}
+
+/** A test finds the platform view by the same id as the drawn node. */
+internal fun AccessibilityNodeInfo.identify(context: Context, node: SceneNode) {
+    if (node.testId.isNotEmpty()) viewIdResourceName = "${context.packageName}:id/${node.testId}"
 }
 
 internal fun mountControls(
@@ -44,6 +59,7 @@ internal class ExactControls(
     }
 
     override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        if (insets != window) tabs.resize()
         window = insets
         delivered = null
         tabs.view?.dispatchApplyWindowInsets(insets)
@@ -58,6 +74,11 @@ internal class ExactControls(
             delivered = local
             page.dispatchApplyWindowInsets(local)
         }
+    }
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+        tabs.resize()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {

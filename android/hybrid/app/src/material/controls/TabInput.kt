@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import kotlin.math.hypot
 
 /**
  * A queued DOWN belongs to the item displayed at downTime. A second tap on that
@@ -19,7 +20,9 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
     private var bar: BottomNavigationView? = null
     private var replaced = false
     private val location = IntArray(2)
-    private val recent = mutableListOf<Rect>()
+    private val slop = ViewConfiguration.get(root.context).scaledDoubleTapSlop
+    private var tapX = 0
+    private var tapY = 0
     private var until = -1L
     private var invalid = -1L
     private var focusChanged = -1L
@@ -95,24 +98,27 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
     fun consume(event: MotionEvent): Boolean {
         val first = event.actionMasked == MotionEvent.ACTION_DOWN
         if (!first && event.actionMasked != MotionEvent.ACTION_POINTER_DOWN) {
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                touching = false
+                until = -1L
+            }
             if (touching) until = SystemClock.uptimeMillis() + ViewConfiguration.getDoubleTapTimeout()
             return false
         }
         root.getLocationOnScreen(location)
         val x = location[0] + event.getX(event.actionIndex).toInt()
         val y = location[1] + event.getY(event.actionIndex).toInt()
-        if (first) {
-            touching = false
-            if (event.eventTime > until) recent.clear()
-        }
+        if (first) touching = false
         val current = bar != null && frames.lastOrNull()?.cells?.any { it.contains(x, y) } == true
-        val repeated = first && !current && recent.any { it.contains(x, y) }
+        val repeated = first && !current && event.eventTime <= until &&
+            hypot((x - tapX).toFloat(), (y - tapY).toFloat()) < slop
         val at = if (first) event.downTime else event.eventTime
         for (frame in frames.asReversed()) {
             if (frame.start > at) continue
-            frame.cells.firstOrNull { it.contains(x, y) }?.let {
+            if (frame.cells.any { it.contains(x, y) }) {
                 touching = true
-                if (it !in recent) recent.add(it)
+                tapX = x
+                tapY = y
             }
             if (frame.start < at) break
         }

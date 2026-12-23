@@ -273,6 +273,11 @@ component App:
                 None,
             ),
             ("below the window", format!("{page}{}", over("-56")), None),
+            (
+                "beside a button",
+                format!("{page}{}", over("0").replace("right=0", "right=64")),
+                None,
+            ),
             ("above the page", format!("{tabs}{page}"), None),
             (
                 "above a footer",
@@ -294,6 +299,42 @@ component App:
                 .then_some(bar.flags & exact_android::FLAG_TAB_SLOT != 0);
             assert_eq!(marked, slot, "tabs {name}: {:?}", bar.frame);
         }
+    }
+
+    #[cfg(feature = "material-tabs")]
+    #[test]
+    fn the_page_on_top_decides_the_room_under_the_tabs() {
+        let entry = r#"navigationBar="none" position="absolute" inset=0:"#;
+        let over = "height=56 position=\"absolute\" left=0 right=0 bottom=0:";
+        let app = NATIVE_TABS_APP
+            .replace("state miniVisible = true", "state miniVisible = false")
+            .replace(
+                r#"display=(current.name == "detail" ? "none" : "flex") height=56:"#,
+                over,
+            )
+            .replace(
+                entry,
+                &entry.replace(
+                    "inset=0",
+                    r#"top=0 left=0 right=0 bottom=(e.name == "detail" ? 56 : 0)"#,
+                ),
+            );
+        assert!(app.contains(over) && !app.contains(entry));
+        let plan = contract::compile(&app).unwrap();
+        let safe = SafeAreaInsets::default();
+        let mut session = Session::boot(&plan.encode(), 1, viewport(), safe, FixedMeasure).unwrap();
+        let mut scene = crate::wire::Mirror::default();
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let slot = |scene: &crate::wire::Mirror| {
+            let flags = scene.nodes[&scene.by_test_id("tabs").unwrap()].flags;
+            assert_ne!(flags & exact_android::FLAG_TAB_BAR, 0);
+            flags & exact_android::FLAG_TAB_SLOT != 0
+        };
+        assert!(!slot(&scene), "the first page lies under the tabs");
+        let (open, generation) = find_by_text(&session, "OpenDetail");
+        assert!(session.press(session.snapshot().header.revision, open, generation, 10));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(slot(&scene), "the detail page ends above the tabs");
     }
 
     fn find_by_text(session: &Session, label: &str) -> (u32, u32) {

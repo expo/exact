@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -49,8 +50,8 @@ internal class NativeTabs(
     var view: BottomNavigationView? = null
         private set
 
-    private fun unpack(node: SceneNode): Face? {
-        if (node.role != ROLE_TAB) return null
+    private fun unpack(row: SceneNode, node: SceneNode): Face? {
+        if (node.role != ROLE_TAB || node.isAxHidden || node.inert != row.inert) return null
         val children = visible(node) ?: return null
         // The menu icon draws symbols. A bundled picture needs the canvas and its image store.
         val image = children.firstOrNull()
@@ -62,12 +63,11 @@ internal class NativeTabs(
         if (children.size > extra + 1) return null
         val badge = children.getOrNull(extra)?.let { box ->
             val value = visible(box)?.singleOrNull()?.takeIf { it.kind == KIND_TEXT } ?: return null
-            Badge(value.text, box.label.ifBlank { value.text }, box.bgColor, value.ink)
+            val spoken = if (box.isAxHidden || value.isAxHidden) "" else box.label.ifBlank { value.text }
+            Badge(value.text, spoken, box.bgColor, value.ink)
         }
-        val enabled = node.isPressable && !node.isDisabled && !node.isAxHidden &&
-            isCanvasTargetLive(scene, node.id, node.generation)
         return Face(name, caption?.text.orEmpty(), image.imageUrl, image.ink, badge,
-            enabled, node.isAxSelected, node.bgColor)
+            node.isPressable && !node.isDisabled, node.isAxSelected, node.bgColor)
     }
 
     private val SceneNode.ink get() = if (hasTextColor) textColor else null
@@ -79,32 +79,41 @@ internal class NativeTabs(
     private fun visible(node: SceneNode): List<SceneNode>? =
         node.readingChildren.map { scene.nodes[it] ?: return null }
             .filter { !it.isCovered && it.opacity > 0f }
-            .takeIf { it.all(frames::upright) }
+            .takeIf { it.all(frames::plain) }
 
-    /** Page and window height with the row's part in them: none, over the page or below it. */
-    private data class Layout(val page: Float, val window: Int, val row: Int)
-    private var last = Layout(0f, 0, 0)
+    // The page's height and the row's own room in it, null without a bar.
+    private var pageHeight = 0f
+    private var room: Float? = null
     private var turns = 0
+    private var resized = true
+
+    /** The window or the keyboard changed. */
+    fun resize() {
+        resized = true
+    }
 
     /**
      * The bar changes the page's height. A row that depends on that height would change back
-     * without the bar, and so on. Count its turns until the app or the window changes it.
+     * without the bar, and so on. Count its turns until the app, the window or the keyboard changes it.
      */
     private fun settles(row: SceneNode?): Boolean {
-        val part = if (row == null) 0 else if (row.flags and FLAG_TAB_SLOT == 0) 1 else 2
-        val next = Layout(scene.roots.firstOrNull()?.let(scene.nodes::get)?.height ?: 0f, parent.height, part)
-        if (next.window != last.window) turns = 0
-        else if (next.row != last.row) turns = if (next.page == last.page) 0 else turns + 1
-        last = next
+        val page = scene.roots.firstOrNull()?.let(scene.nodes::get)?.height ?: 0f
+        if (resized) turns = 0
+        else if (row?.room != room) turns = if (page == pageHeight) 0 else turns + 1
+        resized = false
+        pageHeight = page
+        room = row?.room
         return turns < 2
     }
 
+    private val SceneNode.room get() = if (flags and FLAG_TAB_SLOT != 0) height else 0f
+
     override fun sync() {
         val shown = scene.nodes[scene.tabBar]?.takeIf {
-            it.role == ROLE_TABLIST && !it.isAxHidden && frames.of(it) != null
+            it.role == ROLE_TABLIST && !scene.isEffectivelyAxHidden(it.id) && frames.of(it) != null
         }
         val nodes = shown?.let(::visible)?.takeIf { it.size in 2..5 }.orEmpty()
-        val data = nodes.mapNotNull(::unpack)
+        val data = nodes.mapNotNull { unpack(checkNotNull(shown), it) }
         rtl = nodes.isNotEmpty() && nodes.first().x > nodes.last().x
         // Android ignores a view's direction unless the app supports RTL.
         val directed = !rtl || parent.context.applicationInfo.flags and ApplicationInfo.FLAG_SUPPORTS_RTL != 0
@@ -125,7 +134,7 @@ internal class NativeTabs(
             fontScale = config.fontScale
             night = config.uiMode
             items = next
-            replace(row, true)
+            scene.showNatively(row, true)
             val bar = createBar()
             view = bar
             parent.addView(bar)
@@ -138,13 +147,6 @@ internal class NativeTabs(
         } else {
             update(checkNotNull(view), data, row)
         }
-    }
-
-    /** The canvas may hold a recording and an accessibility tree that contain the row. */
-    private fun replace(row: SceneNode, native: Boolean) {
-        row.nativeControl = native
-        scene.markEnclosingRowDirty(row.id)
-        scene.axTopologyChanged = true
     }
 
     private fun begin(node: SceneNode): () -> Unit {
@@ -162,6 +164,12 @@ internal class NativeTabs(
         for (item in items) {
             bar.setItemOnTouchListener(item.id) { v, event -> track(v, item, event) }
             bar.findViewById<View>(item.id).apply {
+                accessibilityDelegate = object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        scene.nodes[item.id]?.let { info.identify(context, it) }
+                    }
+                }
                 setOnLongClickListener {
                     interrupt()
                     true
@@ -204,8 +212,7 @@ internal class NativeTabs(
 
     private fun update(bar: BottomNavigationView, next: List<Face>, row: SceneNode) {
         // Let the hidden in-flow row occupy the same space as its replacement.
-        val slot = if (row.flags and FLAG_TAB_SLOT != 0) row.height else 0f
-        val margin = -(slot * bar.resources.displayMetrics.density).roundToInt()
+        val margin = -(row.room * bar.resources.displayMetrics.density).roundToInt()
         val layout = bar.layoutParams as LinearLayout.LayoutParams
         if (layout.topMargin != margin) {
             layout.topMargin = margin
@@ -213,6 +220,16 @@ internal class NativeTabs(
         }
         bar.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         if (bar.contentDescription != row.label) bar.contentDescription = row.label
+        // Something else in the window can take over input while the tabs stay in sight.
+        val idle = !isCanvasTargetLive(scene, row.id, row.generation)
+        if (idle != (bar.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS)) {
+            interrupt()
+            if (idle) bar.clearFocus()
+            bar.descendantFocusability =
+                if (idle) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            bar.importantForAccessibility = if (idle) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
         if (next == faces && surface == row.bgColor) return
         val selected = next.indexOfFirst { it.selected }
         val old = faces.indexOfFirst { it.selected }
@@ -222,12 +239,13 @@ internal class NativeTabs(
         val current = next[selected]
         val active = current.ink
         val others = next.filter { !it.selected }
-        val idle = (others.find { it.enabled } ?: others.first()).ink
-        val colors = if (active != null && idle != null) {
-            val disabled = defaults.icon?.getColorForState(intArrayOf(), idle) ?: idle
+        val other = (others.find { it.enabled } ?: others.first()).ink
+        val colors = if (active != null && other != null) {
+            // An empty state set is a disabled item.
+            val disabled = defaults.icon?.getColorForState(intArrayOf(), other) ?: other
             ColorStateList(
                 arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(disabled, active, idle),
+                intArrayOf(disabled, active, other),
             )
         } else null
         bar.itemIconTintList = colors ?: defaults.icon
@@ -325,7 +343,7 @@ internal class NativeTabs(
         rowKey = null
         view = null
         parent.removeView(bar)
-        owner?.let { replace(it, false) }
+        owner?.let { scene.showNatively(it, false) }
         owner = null
         items = emptyList()
         faces = emptyList()
