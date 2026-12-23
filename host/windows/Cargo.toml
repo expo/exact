@@ -53,6 +53,7 @@ test = false
 bench = false
 
 [features]
+screen-capture = ["dep:exact-pkg-screen-capture"]
 hello = ["baked"]
 baked = ["dep:contract", "dep:exact-plan"]
 global-shortcuts = ["button-access", "dep:serde_json", "windows-sys/Win32_System_Registry"]
@@ -64,6 +65,7 @@ local-form = ["fields", "loopback", "display/loopback-post"]
 loopback = ["display/loopback", "dep:serde_json"]
 reads = ["display/web-reads", "dep:exact-linux-api"]
 web-pictures = ["reads", "picture-preview"]
+bitmap-wrap = ["display/bitmap-wrap"]
 system-theme = ["windows/UI_ViewManagement", "windows-sys/Win32_Graphics_Dwm"]
 fields = [
     "clipboard-paste",
@@ -239,6 +241,7 @@ windows = { version = "0.62.2", optional = true, features = ["Win32_Graphics_Dir
 base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
+exact-pkg-screen-capture = { path = "../../modules/packages/screen-capture", optional = true }
 tempfile = { version = "3", optional = true }
 exact-windows-password = { path = "password", optional = true }
 windows-core = { version = "0.62.2", optional = true }
@@ -265,12 +268,15 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
+exact-schema = { path = "../../kernel/schema" }
 png = "0.18"
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 contract = { path = "../../contract/cli" }
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]
+exact-grants = { path = "../../grants" }
 exact-windows-editor = { path = "editor" }
 exact-windows-password = { path = "password" }
 windows-core = "0.62.2"
