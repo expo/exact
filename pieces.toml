@@ -389,6 +389,7 @@ grow = [
   [41, "A menu shown as an automatic popover takes the keyboard focus from its button and closes when Tab leaves it, so that Enter never presses a control the menu covers."],
   [24, "Keep a web context menu open through the release of its press. WebKit and Firefox hide an automatic popover on the release of the right button that opened it, just before they send `pointerup`."],
   [79, "Size sandboxed web previews to the guest document. A message reader can set frame-sizing=\"content-height\" without letting the guest run scripts."],
+  [648, "Anonymous request routes can serve styled HTML with settled data while CoreEngine checks guards and bounds upstream reads without mounting a native scene."],
 ]
 
 [[piece]]
@@ -2331,6 +2332,7 @@ grow = [
   [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
   [87, "A scrolling grid reuses unchanged thumbnail paths between replies while HTTP-only lists omit the array writer."],
   [35, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
+  [169, "Anonymous request routes can serve styled HTML with settled data while CoreEngine checks guards and bounds upstream reads without mounting a native scene."],
 ]
 
 [[piece]]
