@@ -60,7 +60,7 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
     )
     .err()
     .unwrap();
-    assert!(error.message.contains("@exact/maps") && error.message.contains("MapProvider.swift"));
+    assert!(error.message.contains(schema::MAPS) && error.message.contains("MapProvider.swift"));
     placed.views[0].extension = placed.views[0].tag;
     for provider in [local::ios, local::macos] {
         assert!(provider(&placed, &dir).err().unwrap().contains("Recompile"));
