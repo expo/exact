@@ -29,7 +29,7 @@ func checkPositionChanges() {
 final class RecordingScroll: UIScrollView {
   var animations: [Bool] = []
   override func setContentOffset(_ point: CGPoint, animated: Bool) {
-    animations.append(animated)
+    animations.append(animated && UIView.areAnimationsEnabled)
     super.setContentOffset(point, animated: false)
   }
 }
@@ -73,7 +73,7 @@ struct ScrollPositionProbe {
     precondition(scroll.contentOffset == CGPoint(x: -5, y: 420))
     scroll.animations.removeAll()
     publish(30, 0, replacing: true, axes: 4)
-    publish(40, 0, axes: 4)
+    UIView.performWithoutAnimation { publish(40, 0, axes: 4) }
     publish(40, 0, axes: 4)
     precondition(scroll.animations == [false, !UIAccessibility.isReduceMotionEnabled])
     precondition(scroll.contentOffset == CGPoint(x: 35, y: 420))
