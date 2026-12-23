@@ -3,7 +3,8 @@ import WebKit
 /// A passive document never waits for the app to decide whether it can leave.
 @MainActor final class ReaderLinkGate: ExactWebViewNavigationGate {
   var report: ((UInt64, String) -> Bool)?
-  private var waiting: [String] = []
+  private(set) var waiting: [String] = []
+  private var retry: Task<Void, Never>?
   private var sent: UInt64 = 0
 
   override func webView(
@@ -26,13 +27,24 @@ import WebKit
     detach()
   }
 
+  override func detach() {
+    super.detach()
+    retry?.cancel()
+    retry = nil
+    waiting.removeAll()
+    report = nil
+  }
+
   // Retry a full worker queue in order. A replacement has its own gate.
   private func enqueue(_ destination: String) {
+    guard let report else { return }
     waiting.append(destination)
     guard waiting.count == 1 else { return }
-    Task { @MainActor [weak self] in
-      while let self, !self.detached, let next = self.waiting.first, let report = self.report {
+    retry = Task { @MainActor [weak self] in
+      while let self, let next = self.waiting.first {
         if report(self.sent + 1, next) {
+          // Applying the action can replace this document synchronously.
+          guard !self.detached else { return }
           self.sent += 1
           self.waiting.removeFirst()
         } else {

@@ -134,13 +134,18 @@ fn seeded_reader_reports_load_without_granting_guest_messages() {
 #[test]
 fn seeded_reader_links_only_report_passive_frame_activations() {
     let dir = tempfile::tempdir().unwrap();
-    let source = r#"component App
+    let source = r#"routes nav
+  home "/"
+  detail "/detail"
+component App
   state last = ""
   action went(e: FrameNavigation)
     last = e.destination
     preventDefault()
+  action follow(url: string)
+    nav = go(nav, url)
   view
-    column
+    main navigationKey=`${top(nav).id}`
       iframe src="data:text/html,Hello" sandbox="" navigate=went width="100%"
       iframe src="data:text/html,Other" sandbox=""
       text last
@@ -153,6 +158,7 @@ fn seeded_reader_links_only_report_passive_frame_activations() {
         for release in [true, false] {
             let (selected, args) =
                 exact_macos::build::preview_recipe_args(&plan, &cfg, release).unwrap();
+            assert!(selected.router && !selected.nav_chrome);
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("SceneNativeEvent.navigate"), enabled);
             assert_eq!(swift.contains("ReaderLinkGate"), enabled);
@@ -167,6 +173,9 @@ fn seeded_reader_links_only_report_passive_frame_activations() {
             );
         }
     }
+    let root = source.replace("main navigationKey", "main navigate=follow navigationKey");
+    let both = contract::compile(&root).unwrap();
+    assert!(select_for_plan(&both, &cfg, true).nav_chrome);
 }
 
 #[test]
@@ -200,9 +209,23 @@ fn scripted_reader_needs_an_explicit_message_channel_and_a_local_source() {
         true,
     ));
     assert!(!passive.contains("SceneNativeEvent.message"));
-    let linked = source.replace("close=closed", "navigate=closed");
-    let errors = admit_plan(&contract::compile(&linked).unwrap(), dir.path(), false).unwrap_err();
-    assert!(errors[0].message.contains("`navigate=`"));
+    for handlers in [
+        r#"sandbox="allow-scripts" message=receive"#,
+        r#"sandbox="" message=receive"#,
+        r#"sandbox="" close=closed"#,
+    ] {
+        let linked = source.replace(
+            r#"sandbox="allow-scripts" message=receive close=closed"#,
+            &format!("{handlers} navigate=closed"),
+        );
+        let errors =
+            admit_plan(&contract::compile(&linked).unwrap(), dir.path(), false).unwrap_err();
+        let message = &errors[0].message;
+        assert!(
+            message.contains("`navigate=`") && message.contains("passive"),
+            "{message}"
+        );
+    }
     for other in [
         source.replace("allow-scripts", ""),
         source.replace("allow-scripts", "allow-scripts allow-same-origin"),

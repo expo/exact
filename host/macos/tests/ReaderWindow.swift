@@ -128,12 +128,18 @@ extension ExactMacAppDelegate {
     scrollInbox(6_400, to: "row-199")
     precondition(inline.subviews.first === first)
     precondition(macReaderPolicy(host.session!, before.session, &oldBody) != 0)
+    firstGate.report = { _, _ in false }
+    first.evaluateJavaScript(
+      "document.querySelector('a').click()", in: nil, in: .defaultClient
+    ) { _ in }
+    waitFor("link waiting for worker capacity") { !firstGate.waiting.isEmpty }
     press("next")
     waitFor("new body at the same node") {
       host.snapshot?.node(inlineID)?.height == 218 && inline.subviews.first !== first
     }
     waitFor("replacement delivered one load") { host.snapshot?.text(loads) == "2" }
-    precondition(firstGate.detached && opened == ["https://example.com/"])
+    precondition(firstGate.detached && firstGate.waiting.isEmpty)
+    precondition(opened == ["https://example.com/"])
     precondition(host.views[inlineID] === inline && first.superview == nil)
     if macCoreOffMain {
       precondition(

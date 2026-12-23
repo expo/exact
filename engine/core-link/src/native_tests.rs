@@ -215,6 +215,27 @@ fn android_links_the_reader_for_open_vector_paint_and_colour_scheme() {
 }
 
 #[test]
+fn bundled_page_refuses_navigation_without_changing_its_sandbox() {
+    let source = r#"component App
+  state note = ""
+  action receive(data: string)
+    note = data
+  action went(e: FrameNavigation)
+    note = e.destination
+  view
+    iframe "/deck/index.html" sandbox="allow-scripts allow-same-origin" message=receive navigate=went
+"#;
+    let check =
+        |src: &str| crate::reader::bundled_entry(&contract::compile(src).unwrap()).map(|_| ());
+    let error = check(source).unwrap_err();
+    assert!(
+        error.contains("does not support the `navigate=` handler") && !error.contains("sandbox"),
+        "{error}"
+    );
+    check(&source.replace(" navigate=went", "")).unwrap();
+}
+
+#[test]
 fn android_links_refuse_navigation_on_a_passive_frame() {
     let plan = contract::compile(
         r#"component App
