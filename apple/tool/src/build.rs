@@ -1023,9 +1023,10 @@ fn build_at(
             (false, None, true) => "exact_session_create_styled".to_owned(),
             (false, None, false) => "exact_session_create".to_owned(),
         };
-        if account && native_interactions {
-            header.push_str("bool exact_account_view_native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool exact_account_view_native_decision(void *, ExactSceneNativeDecision *);\n");
-            registry.push_str("let exact_session_native = exact_account_view_native\nlet exact_session_native_decision = exact_account_view_native_decision\n");
+        if let Some(view) = origin.as_ref().filter(|_| native_interactions) {
+            let prefix = view.view_prefix();
+            header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));
+            registry.push_str(&format!("let exact_session_native = {prefix}native\nlet exact_session_native_decision = {prefix}native_decision\n"));
         }
         if let Some(mut dialogs) = dialogs {
             if let Some(origin) = &origin {

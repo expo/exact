@@ -155,6 +155,11 @@ fn press_detail_requires_a_pointer_event_on_mobile() {
     let header = "header:\n            button \"Header\" press=pick";
     let toolbar = r#"row role="toolbar" toolbarPlacement="bottom":
             button "Toolbar" press=pick"#;
+    let glass = r#"button "Glass" appearance="none" backgroundMaterial="glass" press=pick"#;
+    let radio = r#"row role="radiogroup" aria-label="Mode":
+            for item in ["A", "B"] key=item:
+              button role="radio" aria-checked=(item == "A") press=pick:
+                text item"#;
     let check = |host, bar, content| {
         let app = format!(
             r#"routes nav:
@@ -179,30 +184,77 @@ component App:
         )
         .0
     };
-    for (host, content) in [
-        ("ios", alert),
-        ("android", alert),
-        ("ios", menu),
-        ("ios", header),
-        ("ios", toolbar),
+    for (host, content, kind) in [
+        ("ios", alert, "alert action"),
+        ("android", alert, "alert action"),
+        ("ios", menu, "menu action"),
+        ("ios", header, "navigation item"),
+        ("ios", toolbar, "toolbar item"),
+        ("ios", glass, "interactive glass button"),
+        ("ios", radio, "segmented radio button"),
     ] {
         let out = check(host, "auto", content);
         assert!(
             out.findings
                 .iter()
                 .any(|f| f.message.contains("mouse-detail-target")
-                    && f.message.contains("button in the page")),
+                    && f.message.contains(kind)
+                    && f.message.contains("ordinary button")),
             "{host} {content}: {:?}",
             out.findings
         );
     }
     for (bar, content) in [
         ("none", header),
+        ("auto", &format!("{glass} glassInteractive=false")),
+        (
+            "auto",
+            &radio.replace("row role", r#"row appearance="none" role"#),
+        ),
         ("auto", &alert.replace("press=pick", "press=coordinate")),
     ] {
         let out = check("ios", bar, content);
         assert_eq!(out.verdict, Verdict::Pass, "{content}: {:?}", out.findings);
     }
+}
+
+#[test]
+fn press_detail_follows_a_forwarded_event_at_each_header() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.detail
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` navigationBar="auto":
+          header:
+            Control(send=pick)
+        column navigationKey=`${entry.name}` navigationBar="none":
+          header:
+            Control(send=pick)
+
+component Control(send: action(MouseEvent)):
+  action forward(e: MouseEvent):
+    send(e)
+  view:
+    button "Select" press=forward
+"#;
+    let check = |app: &str| run("exact check ios", &[("app.contract", app.as_bytes())]).0;
+    let inline = check(&source.replace("\"auto\"", "\"none\""));
+    assert_eq!(inline.verdict, Verdict::Pass, "{:?}", inline.findings);
+    let native = check(source);
+    assert!(
+        native
+            .findings
+            .iter()
+            .any(|f| f.message.contains("mouse-detail-target")
+                && f.message.contains("navigation item")),
+        "{:?}",
+        native.findings
+    );
 }
 
 #[test]

@@ -1850,10 +1850,12 @@ target from the same pointer source within the platform double-tap time
 and distance. An interrupted sequence breaks the count. A release after
 a hold can still be a click. A shortcut without a pointer supplies zero.
 
-Refuse `detail` where the host cannot distinguish these activations.
-Native alert buttons on both mobile hosts and native navigation bar,
-toolbar and menu items on iOS have no touch in their action callback.
-Use an ordinary button on the page when the action needs a count.
+Check each press that reads `detail`, including through a component action
+prop. Refuse the read on native alert buttons on both mobile hosts and
+on native navigation bar, toolbar and menu items on iOS. Their callbacks
+carry no touch. On iOS, interactive glass backgrounds and segmented radio
+groups also forward the action without its touch. Use an ordinary button
+on the page when the action needs a count.
 
 A native pointer activation carries finite client x and y, the four
 integral modifier bits and a positive integer click count, in that order.

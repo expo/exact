@@ -214,7 +214,7 @@ impl SourceMap {
                 press_detail::unsupported(plan, &sites.mouse_detail_actions, target)
             {
                 return Err(vec![refusal("mouse-detail-target", sites.nodes[node].span, format!(
-                    "On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use a button in the page."
+                    "On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page."
                 ))]);
             }
         }
