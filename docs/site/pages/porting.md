@@ -65,7 +65,7 @@ Then move one screen with a list, a detail screen and one write. It covers route
 
 ## Move one screen
 
-This React Native screen loads tasks and marks one as done.
+This React Native screen loads a list of tasks and can hide the ones that are done.
 
 ```tsx
 export function Tasks() {
