@@ -245,6 +245,7 @@ fn small_order_and_keyed_rows_promote_and_preserve_ranks_and_isolation() {
             assert_eq!(rows.get(k).unwrap().fields(), &[Scalar::U32(j as u32)]);
         }
     }
+    assert!(matches!(rows, KeyedRows::Large(_)));
     let rows_copy = rows.clone();
     rows.remove(keys[3]);
     assert!(rows.get(keys[3]).is_none());
@@ -254,6 +255,11 @@ fn small_order_and_keyed_rows_promote_and_preserve_ranks_and_isolation() {
         keys.iter().filter(|&&k| rows_copy.get(k).is_some()).count(),
         10
     );
+    for key in keys {
+        rows.remove(key);
+        assert!(rows_copy.get(key).is_some());
+    }
+    assert!(matches!(rows, KeyedRows::Empty));
 }
 
 #[test]
@@ -358,7 +364,13 @@ fn a_second_insert_at_the_front_keeps_each_binding_with_its_row() {
 }
 
 #[test]
-fn declared_child_uses_its_source_order_until_a_sibling_arrives() {
+fn declared_children_share_source_order_until_a_static_sibling_arrives() {
+    for count in [1, 2] {
+        check_declared_order(count);
+    }
+}
+
+fn check_declared_order(count: usize) {
     let mut s = CoreSession::new(1);
     s.set_layout_driver(Some(Box::new(
         crate::layout_seam::tests::MockDriver::default(),
@@ -395,12 +407,17 @@ fn declared_child_uses_its_source_order_until_a_sibling_arrives() {
                 Constraints::default(),
                 StyleSite::default(),
             )?;
-            put(turn, p, vec![node("a")])?;
+            put(
+                turn,
+                p,
+                ["a", "b"].into_iter().take(count).map(node).collect(),
+            )?;
             Ok(p)
         })
         .unwrap();
     let held = s.reader();
     let a = held.child_order(parent).get(0).unwrap();
+    let b = held.child_order(parent).get(1);
     assert!(s.keyed.parents.get(parent.bits()).is_none());
     // A deletion needs the old rendered rank even after the source changes.
     assert!(s
@@ -430,15 +447,19 @@ fn declared_child_uses_its_source_order_until_a_sibling_arrives() {
     assert!(s.keyed.parents.get(parent.bits()).is_none());
     let tail = s.turn(append).unwrap();
     s.turn(|turn| {
-        put(turn, parent, vec![node("a"), node("b")])?;
-        assert_eq!(turn.document_order(a)?, [0]);
+        put(turn, parent, vec![node("b"), node("a")])?;
+        if let Some(b) = b {
+            assert_eq!(turn.document_order(b)?, [0]);
+        }
+        assert_eq!(turn.document_order(a)?, [1]);
         assert_eq!(turn.document_order(tail)?, [2]);
         Ok(())
     })
     .unwrap();
     assert_eq!(s.reader().child_order(parent).get(2), Some(tail));
-    assert_eq!(held.child_order(parent).len(), 1);
+    assert_eq!(held.child_order(parent).len() as usize, count);
     assert_eq!(held.child_order(parent).get(0), Some(a));
+    assert_eq!(held.child_order(parent).get(1), b);
 }
 
 #[test]
@@ -669,5 +690,115 @@ fn prepared_width_can_be_cleared_on_one_sibling() {
     assert_eq!(
         s.computed_style(ids[1]).unwrap().width,
         StyleValue::Length(768)
+    );
+}
+
+#[test]
+fn place_mixed_batch_skips_unchanged_rows_and_updates_changed_ones() {
+    let mut session = CoreSession::new(17);
+    session.set_layout_driver(Some(Box::new(
+        crate::layout_seam::tests::MockDriver::default(),
+    )));
+    let projections = core::cell::Cell::new(0);
+    let value = |text: &str| (String::from(text), &projections);
+    let make = |key: &str, body: &str, tid: Option<&str>, decl: u32| Node {
+        row: Row {
+            key: key.into(),
+            text: Some(value(body)),
+            test_id: tid.map(value),
+        },
+        declaration: decl,
+        kind: LayoutKind::Text,
+        fields: Vec::new(),
+        children: Vec::new(),
+    };
+    let mut live = Instances::default();
+    let (parent, initial_ids) = session
+        .turn(|turn| {
+            let parent = turn.layout_node(
+                "",
+                None,
+                LayoutKind::Container,
+                Constraints::default(),
+                StyleSite::default(),
+            )?;
+            attach(turn, parent)?;
+            let ids = place(
+                turn,
+                parent,
+                vec![
+                    Placed::Insert {
+                        at: 0,
+                        node: make("a", "alpha", Some("tid-a"), 1),
+                    },
+                    Placed::Insert {
+                        at: 1,
+                        node: make("b", "beta", None, 2),
+                    },
+                    Placed::Insert {
+                        at: 2,
+                        node: make("c", "gamma", Some("tid-c"), 3),
+                    },
+                ],
+                &Instances::default(),
+                &mut live,
+                |v| &v.0,
+                |a, b| a.0 == b.0,
+                |_, _, _, _| Ok(()),
+            )?;
+            Ok((parent, ids))
+        })
+        .unwrap();
+
+    let inserted = session
+        .turn(|turn| {
+            let mut next = Instances::default();
+            let slots = place(
+                turn,
+                parent,
+                vec![
+                    Placed::Update {
+                        id: initial_ids[0],
+                        node: make("a", "alpha", Some("tid-a"), 1),
+                    },
+                    Placed::Update {
+                        id: initial_ids[1],
+                        node: make("b", "beta-2", Some("tid-b"), 2),
+                    },
+                    Placed::Delete(initial_ids[2]),
+                    Placed::Insert {
+                        at: 2,
+                        node: make("d", "delta", None, 4),
+                    },
+                ],
+                &live,
+                &mut next,
+                |v| {
+                    v.1.set(v.1.get() + 1);
+                    &v.0
+                },
+                |a, b| a.0 == b.0,
+                |_, _, _, _| Ok(()),
+            )?;
+            live = next;
+            Ok(slots)
+        })
+        .unwrap();
+
+    // Three labels and two test IDs, each projected once.
+    assert_eq!(projections.get(), 5);
+    assert_eq!(inserted.len(), 1);
+    let order: Vec<_> = session.collection(parent).unwrap().iter().collect();
+    assert_eq!(order, [initial_ids[0], initial_ids[1], inserted[0]]);
+    assert_eq!(session.reader().get(initial_ids[0]).unwrap().text, "alpha");
+    assert_eq!(session.reader().get(initial_ids[1]).unwrap().text, "beta-2");
+    assert_eq!(session.reader().get(inserted[0]).unwrap().text, "delta");
+    assert_eq!(
+        crate::keyed::text::role(&session, parent, initial_ids[0]),
+        Some((true, Some("tid-a")))
+    );
+    assert_eq!(
+        crate::keyed::text::role(&session, parent, initial_ids[1]),
+        Some((true, Some("tid-b")))
     );
 }

@@ -137,7 +137,7 @@ internal class OcclusionSyncCache {
         }
         if (nextClipR < nextClipL || nextClipB < nextClipT) return true
         val childBaseX = if (n.isScrollable) x0 - n.scrollX else x0
-        val childBaseY = if (n.isScrollable) y0 - n.scrollY else y0
+        val childBaseY = if (n.isScrollable) y0 - scene.shownScrollY(n) else y0
         val nextNonInertDepth = if (skipInert) nonInertDepth else nonInertDepth + 1
         for (c in n.children) {
             if (!collectSubtreeSolidBounds(
@@ -359,7 +359,8 @@ internal class OcclusionSyncCache {
         val opaque = scene.hasOpaqueBackground(n, 255)
         val isVideoUnderlay = videoUnderlaysEnabled && n.kind == KIND_VIDEO
         val isUnderlay = n.kind == KIND_NATIVE_VIEW || isVideoUnderlay
-        if ((isUnderlay || opaque || (n.bgColor ushr 24) != 0) && n.shownWidth > 0f && n.shownHeight > 0f) {
+        val painted = (n.bgColor ushr 24) != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.isPainted(n.id))
+        if ((isUnderlay || painted) && n.shownWidth > 0f && n.shownHeight > 0f) {
             val loX = max(x0, clipL)
             val loY = max(y0, clipT)
             val hiX = min(x1, clipR)
@@ -397,7 +398,7 @@ internal class OcclusionSyncCache {
         }
         if (nextClipR <= nextClipL || nextClipB <= nextClipT) return true
         val childBaseX = if (n.isScrollable) x0 - n.scrollX else x0
-        val childBaseY = if (n.isScrollable) y0 - n.scrollY else y0
+        val childBaseY = if (n.isScrollable) y0 - scene.shownScrollY(n) else y0
         val nextOpaque = parentOpaque && effAlpha >= 0.999f
         for (c in n.children) {
             if (!collectBackdropSubtreeBounds(

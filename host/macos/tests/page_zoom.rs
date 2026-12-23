@@ -22,9 +22,8 @@ fn page_zoom_selects_only_the_window_that_can_present_it() {
     assert!(selected.host_commands && selected.window_commands && selected.viewport);
     assert!(!selected.no_std);
     let (_, swift) = emit_links(&selected);
-    assert!(swift.contains(include_str!("../swift/PageZoom.swift")));
-    let projection = include_str!("../swift/ZoomScroll.swift");
-    assert!(!swift.contains(projection));
+    let projection = include_str!("../swift/PageZoom.swift");
+    assert!(swift.contains(projection));
     let routed = contract::compile(include_str!("mail/zoom-scroll.contract")).unwrap();
     for worker in [false, true] {
         let mut options = MacosAppConfig::defaults_for("zoom-list");
@@ -38,7 +37,7 @@ fn page_zoom_selects_only_the_window_that_can_present_it() {
         contract::compile("component App\n  action dim\n    setWindowOpacity(0.75)\n  view\n    button press=dim\n      text \"Dim\"\n").unwrap(),
     ] {
         let (_, swift) = emit_links(&select_for_plan(&plain, &config, true));
-        assert!(!swift.contains(include_str!("../swift/PageZoom.swift")));
+        assert!(!swift.contains(projection));
     }
 }
 
@@ -91,6 +90,10 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
     let native = include_str!("../../../apple/native-views/NativeViewHost.swift");
     let prepare = &native[native.find("  func configure(").unwrap()
         ..native.find("    try mount.configure(").unwrap()];
+    // Exercise the native sample before it is rounded to the wire format.
+    let sheet = include_str!("../swift/SheetChain.swift");
+    let fields = &sheet[..sheet.find("    @MainActor func submit(").unwrap()];
+    let sample = &sheet[sheet.find("  func sample(").unwrap()..];
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("main.swift");
     std::fs::write(&source, [
@@ -100,6 +103,7 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         include_str!("../swift/WindowCommands.swift"),
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/GeometryOnly.swift"),
+        fields, "  }", sample,
         include_str!("PageZoom.swift"),
         grid, document_grid, "extension SessionView {", placement, attach,
         "extension SessionView { func appliedFrame(_ id: UInt32, _ snapshot: Snapshot) -> CGRect {",

@@ -6,14 +6,12 @@ struct AppRouteOwners {
   private struct Allocation: Equatable {
     let size: CGSize
     let safe: NSEdgeInsets
-    let nativeTop: CGFloat
     let cover: Bool
     let hierarchy: SheetSource.Sample
 
     static func == (lhs: Self, rhs: Self) -> Bool {
       lhs.size == rhs.size && NSEdgeInsetsEqual(lhs.safe, rhs.safe)
-        && lhs.nativeTop == rhs.nativeTop && lhs.cover == rhs.cover
-        && lhs.hierarchy == rhs.hierarchy
+        && lhs.cover == rhs.cover && lhs.hierarchy == rhs.hierarchy
     }
 
     var sample: ExactOwnerSample {
@@ -23,11 +21,6 @@ struct AppRouteOwners {
           top: Float(safe.top), right: Float(safe.right),
           bottom: Float(safe.bottom), left: Float(safe.left)), cover: cover ? 1 : 0)
     }
-  }
-
-  private struct Report {
-    let id: ExactContentOwnerId
-    let allocation: Allocation
   }
 
   struct Mount {
@@ -49,13 +42,13 @@ struct AppRouteOwners {
   }
 
   func topInsetChanged(_ id: UInt32) -> Bool {
-    guard let report = admitted[id], let pane = pane(id, report.id.generation) else { return false }
-    return pane.safeAreaInsets.top != report.allocation.nativeTop
+    guard let report = admitted[id], let pane = pane(id, report.generation) else { return false }
+    return pane.safeAreaInsets.top != report.allocation.safe.top
   }
 
   // Before the first sheet sample the scene still carries document coordinates.
   func localOrigin(_ id: UInt32, _ generation: UInt32, _ origin: CGPoint) -> CGPoint {
-    admitted[id]?.id.generation == generation ? origin : .zero
+    admitted[id]?.generation == generation ? origin : .zero
   }
 
   private struct Retry {
@@ -63,19 +56,16 @@ struct AppRouteOwners {
     let source: Mount?
   }
 
-  private var admitted: [UInt32: Report] = [:]
+  private var admitted: [UInt32: (generation: UInt32, allocation: Allocation)] = [:]
   private var pending: [UInt32: Retry] = [:]
   var clearing: Bool { pending.values.contains { $0.source == nil } }
 
   mutating func retainMounted(_ snapshot: Snapshot) {
-    func mounted(_ id: ExactContentOwnerId) -> Bool {
-      snapshot.node(id.node)?.generation == id.generation
-    }
     mounts = mounts.filter { id, mount in
       mount.pane != nil && snapshot.node(id)?.generation == mount.generation
     }
-    admitted = admitted.filter { mounted($0.value.id) }
-    pending = pending.filter { mounted($0.value.id) }
+    admitted = admitted.filter { snapshot.node($0.key)?.generation == $0.value.generation }
+    pending = pending.filter { snapshot.node($0.key)?.generation == $0.value.id.generation }
   }
 
   // A skipped sample has no result. A submitted sample can return zero
@@ -91,19 +81,19 @@ struct AppRouteOwners {
     if let content {
       guard let window = host.window, content.belongs(to: window, owner: id) else { return nil }
       let size = content.bounds.size
-      let native = content.safeAreaInsets
-      let safe = host.pageZoom.localInsets(content, in: host) ?? native
+      let safe = content.safeAreaInsets
       guard size.width > safe.left + safe.right, size.height > safe.top + safe.bottom else {
         return nil
       }
       let cover =
-        (content.dialog ? content.window : window)?.styleMask.contains(.fullSizeContentView) == true
-      guard let hierarchy = content.source.sample(content, host, safe: native) else { return nil }
+        content.dialog
+        ? content.window?.styleMask.contains(.fullSizeContentView) == true : host.viewport.cover
+      guard let hierarchy = content.source.sample(content, host, safe: safe) else { return nil }
       allocation = Allocation(
-        size: size, safe: safe, nativeTop: native.top, cover: cover, hierarchy: hierarchy)
+        size: size, safe: safe, cover: cover, hierarchy: hierarchy)
     }
     let previous = admitted[id.node]
-    let last = previous?.id.generation == id.generation ? previous?.allocation : nil
+    let last = previous?.generation == id.generation ? previous?.allocation : nil
     pending[id.node] = nil
     guard allocation != last else { return nil }
     let result: Int32
@@ -117,7 +107,7 @@ struct AppRouteOwners {
       let source = content.map { Mount(generation: id.generation, pane: $0) }
       pending[id.node] = Retry(id: id, source: source)
     } else if result >= 0 {
-      admitted[id.node] = allocation.map { Report(id: id, allocation: $0) }
+      admitted[id.node] = allocation.map { (id.generation, $0) }
       if let content { content.source.changed(content, host) }
     }
     return result
@@ -151,6 +141,7 @@ struct AppRouteOwners {
 final class AppRoutePane: NSView {
   override var isFlipped: Bool { true }
   fileprivate let source = SheetSource()
+  var routeAdjustment = NSEdgeInsets()
   var onLayout: (() -> Void)?
 
   var dialog = false

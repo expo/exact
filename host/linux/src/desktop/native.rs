@@ -94,49 +94,6 @@ pub(super) fn wheel_step(
     shift == 0 && events.any(|(unit, stop)| unit == gdk::ScrollUnit::Wheel && !stop)
 }
 
-// An input arriving just after paint can miss the next refresh.
-// Advance only the pending clock source. GTK still runs layout and paint.
-pub(super) fn draw_input(widget: &Widget) {
-    use glib::translate::{from_glib_none, ToGlibPtr};
-    let context = glib::MainContext::default();
-    let Some(clock) = widget.frame_clock().filter(|_| context.is_owner()) else {
-        return;
-    };
-    // SAFETY: GTK owns the clock and its sources on this thread. Keep the
-    // clock live and take a source reference before returning to the loop.
-    let source: Option<glib::Source> = unsafe {
-        from_glib_none(glib::ffi::g_main_context_find_source_by_user_data(
-            context.to_glib_none().0,
-            clock.as_ptr().cast(),
-        ))
-    };
-    if let Some(source) = source {
-        let now = glib::monotonic_time();
-        advance_frame(&source, now, clock.refresh_info(now).0);
-    }
-}
-
-fn advance_frame(source: &glib::Source, now: i64, interval: i64) {
-    let remaining = source.ready_time().saturating_sub(now);
-    // After an idle paint GTK can add a 60 Hz period on a faster display.
-    let limit = interval.saturating_add(interval.max(16_667));
-    if interval <= 0 || !(1..=limit).contains(&remaining) {
-        return;
-    }
-    // Source names are implementation details. Leave unknown schedulers alone.
-    let expected = match source.name().as_deref() {
-        Some("[gtk] gdk_frame_clock_flush_idle") => glib::ffi::G_PRIORITY_DEFAULT + 1,
-        Some("[gtk] gdk_frame_clock_paint_idle") => gdk::PRIORITY_REDRAW as i32,
-        _ => return,
-    };
-    if source.priority() == expected {
-        use glib::translate::ToGlibPtr;
-        // SAFETY: the reference keeps the source alive. Zero makes it ready
-        // for normal dispatch without calling GTK reentrantly.
-        unsafe { glib::ffi::g_source_set_ready_time(source.to_glib_none().0, 0) };
-    }
-}
-
 glib::wrapper! {
     struct Pressable(ObjectSubclass<PressableData>)
         @extends Button, Widget,
@@ -175,14 +132,8 @@ impl WidgetImpl for PressableData {
     #[allow(deprecated)]
     fn snapshot(&self, snapshot: &gtk4::Snapshot) {
         let w = self.obj();
-        let rgba = self.fill.get();
-        if rgba & 255 != 0 {
-            let [r, g, b, a] = rgba.to_be_bytes().map(|v| f32::from(v) / 255.);
-            snapshot.append_color(
-                &gdk::RGBA::new(r, g, b, a),
-                &graphene::Rect::new(0., 0., w.width() as f32, w.height() as f32),
-            );
-        }
+        let rect = crate::Rect::new(0, 0, w.width(), w.height());
+        raster::fill(snapshot, rect, self.fill.get());
         self.parent_snapshot(snapshot);
         // Rows can leave the list before GTK draws them. Shape text only here.
         let caption = self.caption.borrow();
@@ -192,33 +143,44 @@ impl WidgetImpl for PressableData {
         let layout = w.create_pango_layout(Some(text));
         layout.set_attributes(Some(attrs));
         layout.set_ellipsize(pango::EllipsizeMode::End);
-        layout.set_width(w.width().saturating_mul(pango::SCALE));
-        let (_, logical) = layout.pixel_extents();
-        // A right-to-left line already has an offset inside its layout.
-        let x = (w.width() - logical.width()).div_euclid(2) - logical.x();
-        let y = (w.height() - logical.height()).div_euclid(2) - logical.y();
-        snapshot.save();
-        snapshot.translate(&graphene::Point::new(x as f32, y as f32));
-        snapshot.append_layout(&layout, &w.style_context().color());
-        snapshot.restore();
+        text::draw_caption(snapshot, rect, &layout, &w.style_context().color());
     }
+}
+
+// Keep a label when its words add to the accessible name.
+pub(super) fn plain_caption(c: &Control) -> bool {
+    c.symbol.is_none()
+        && c.graphic.is_none()
+        && c.photo.is_none()
+        && !c.title.is_empty()
+        && !c.title.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+        && (c.name.is_empty()
+            || c.name == c.title
+            || c.name
+                .split_ascii_whitespace()
+                .eq(c.title.split_ascii_whitespace()))
+}
+
+pub(super) fn solid(c: &Control) -> Option<u32> {
+    c.background
+        .filter(|p| {
+            c.material.is_none()
+                && c.sticky.is_none()
+                && [p.top, p.right, p.bottom, p.left] == [0.; 4]
+                && [
+                    (p.top_left_x, p.top_left_y),
+                    (p.top_right_x, p.top_right_y),
+                    (p.bottom_left_x, p.bottom_left_y),
+                    (p.bottom_right_x, p.bottom_right_y),
+                ] == [(0., 0.); 4]
+        })
+        .map(|p| p.background_light)
 }
 
 impl Pressable {
     fn update_caption(&self, c: &Control, sources: &mut raster::Sources) -> bool {
         let caption = &self.imp().caption;
-        // Keep a label when its words add to the accessible name.
-        if c.symbol.is_some()
-            || c.graphic.is_some()
-            || c.photo.is_some()
-            || c.title.is_empty()
-            || c.title.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
-            || (!c.name.is_empty()
-                && c.name != c.title
-                && c.name
-                    .split_ascii_whitespace()
-                    .ne(c.title.split_ascii_whitespace()))
-        {
+        if !plain_caption(c) {
             if caption.take().is_some() {
                 self.queue_draw();
             }
@@ -240,18 +202,8 @@ impl Pressable {
 
     // A solid face needs only a paint invalidation. Keep shaped faces in CSS.
     fn update_face(&self, c: &Control) -> bool {
-        let fill = c.background.filter(|p| {
-            c.material.is_none()
-                && c.sticky.is_none()
-                && [p.top, p.right, p.bottom, p.left] == [0.; 4]
-                && [
-                    (p.top_left_x, p.top_left_y),
-                    (p.top_right_x, p.top_right_y),
-                    (p.bottom_left_x, p.bottom_left_y),
-                    (p.bottom_right_x, p.bottom_right_y),
-                ] == [(0., 0.); 4]
-        });
-        let rgba = fill.map_or(0, |p| p.background_light);
+        let fill = solid(c);
+        let rgba = fill.unwrap_or(0);
         if self.imp().fill.replace(rgba) != rgba {
             self.queue_draw();
         }
@@ -738,12 +690,12 @@ pub(super) fn restack<'a>(
     }
 }
 
-mod content;
+pub(super) mod content;
 mod hints;
 mod rows;
 use content::replace_entry;
-pub(super) use content::replace_text;
-pub(super) use rows::Mounts;
+pub(super) use content::{draw_input, mark_paint, replace_text};
+pub(super) use rows::{plain as plain_row, Mounts};
 #[cfg(feature = "commands")]
 pub(super) mod history;
 
@@ -968,11 +920,12 @@ impl Native {
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
     }
 
-    pub fn create(
+    pub(super) fn bind(
         c: &Control,
         tx: Sender<Action>,
         serial: Rc<Cell<u64>>,
         mounts: &Mounts,
+        revealed: Option<Widget>,
         #[cfg(feature = "providers")] views: &views::Registry,
     ) -> Result<Self, String> {
         let applying: LazyCell<Rc<Cell<bool>>> = LazyCell::default();
@@ -997,6 +950,7 @@ impl Native {
         let select = (c.kind == Kind::Select).then(|| forms::Select::new(target, tx.clone()));
         #[cfg(feature = "providers")]
         let mut child = None;
+        let fresh = revealed.is_none();
         let widget: Widget = match c.kind {
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas => {
@@ -1091,27 +1045,15 @@ impl Native {
                 spinner.start();
                 spinner.upcast()
             }
-            _ if c.group && !matches!(c.kind, Kind::Pressable | Kind::Button) => mounts.group(c),
+            _ if c.group && !matches!(c.kind, Kind::Pressable | Kind::Button) => {
+                revealed.unwrap_or_else(|| mounts.group(c))
+            }
             _ if c.symbol.is_some() && !matches!(c.kind, Kind::Pressable | Kind::Button) => {
                 gtk4::Image::from_icon_name(c.symbol.unwrap()).upcast()
             }
             _ => {
                 let button = if c.kind == Kind::Pressable && c.role == Role::Button && !c.group {
-                    let button: Button = glib::Object::new::<Pressable>().upcast();
-                    button.set_has_frame(false);
-                    let style = mounts.focus.get_or_init(|| {
-                        let style = gtk4::CssProvider::new();
-                        style.load_from_string(
-                            "* { padding: 0; min-width: 0; min-height: 0; border-width: 0; }\n\
-                             *:focus-visible { outline: 2px solid alpha(@theme_selected_bg_color, 0.5); outline-offset: -2px; }",
-                        );
-                        style
-                    });
-                    #[allow(deprecated)]
-                    button
-                        .style_context()
-                        .add_provider(style, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-                    button
+                    revealed.map_or_else(|| mounts.button(), |w| w.downcast::<Button>().unwrap())
                 } else {
                     Button::builder().has_frame(c.kind == Kind::Button).build()
                 };
@@ -1157,7 +1099,7 @@ impl Native {
             });
             widget.add_controller(controller);
         }
-        if let Some(role) = role(c) {
+        if let Some(role) = role(c).filter(|_| fresh) {
             widget.set_accessible_role(role);
         }
         Ok(Self {
