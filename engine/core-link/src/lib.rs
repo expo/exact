@@ -1168,6 +1168,8 @@ fn style_entries(
                             F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_)
                         )
                     )
+                    || host == AdmissionHost::AndroidCanvas
+                        && matches!(field, Some(F::Fill | F::Stroke))
                 {
                     open_srgb = true;
                     style::open_roles(p, &b, parse_fn, &mut arm)?;
