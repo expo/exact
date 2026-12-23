@@ -1120,6 +1120,8 @@ class ExactActivity : PageActivity() {
                         null
                     }
                 }
+                // Fields, videos and native views ask what covers them, so the controls go first.
+                if (NATIVE_CONTROLS && applied) controls?.sync()
                 if (applied && nvHost != null) {
                     val err = nvHost.publishNativeViewScene(
                         rev = rev,
@@ -1179,7 +1181,6 @@ class ExactActivity : PageActivity() {
                             }
                         },
                         updateCanvas = {
-                            if (NATIVE_CONTROLS) controls?.sync()
                             canvasView.onSceneUpdated()
                             if (::dialogHost.isInitialized) dialogHost.onSceneUpdated()
                         },

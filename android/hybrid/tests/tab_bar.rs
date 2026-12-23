@@ -241,6 +241,7 @@ component App:
             inset,
             &inset.replace("inset=0", "top=0 left=0 right=0 bottom=56"),
         );
+        let apart = panels.replace("bottom=56", "bottom=64");
         let gap = body.replace("flex=1 min-height=0", "flex=1 min-height=0 margin-bottom=8");
         // Some(true) means that the page already ends where the tabs begin.
         for (name, body, slot) in [
@@ -258,6 +259,11 @@ component App:
             (
                 "over panels that leave room",
                 panels + &over("0"),
+                Some(true),
+            ),
+            (
+                "over panels that end higher",
+                apart + &over("0"),
                 Some(true),
             ),
             ("below a gap", gap, Some(true)),

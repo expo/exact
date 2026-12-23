@@ -17,11 +17,11 @@ internal class ControlFrame(private val scene: SceneState, private val density: 
      * The caller must copy a frame it keeps.
      */
     fun of(node: SceneNode): RectF? {
-        if (node.isCovered || !placement.resolve(scene, node, 0, density) ||
+        if (node.isCovered || node.width <= 0f || node.height <= 0f || !placement.resolve(scene, node, 0, density) ||
             placement.left > EDGE || placement.top > EDGE ||
             placement.right < node.width - EDGE || placement.bottom < node.height - EDGE) return null
         val path = generateSequence(node) { scene.nodes[it.parentId] }.toList()
-        if (path.any { !plain(it) || it.canScrollX || it.canScrollY }) return null
+        if (path.any { !plain(it) || it.canScrollX || it.canScrollY || it !== node && it.cutsCorners }) return null
         var x = placement.x
         var y = placement.y
         box.set(x, y, x + node.width, y + node.height)
@@ -38,8 +38,12 @@ internal class ControlFrame(private val scene: SceneState, private val density: 
 
     /** Whether the node has no opacity, transform or gesture of its own. */
     fun plain(node: SceneNode) = node.opacity == 1f && !node.hasGesture &&
+        (node.motion?.let { it.scale == 1f && it.tx == 0f && it.ty == 0f } ?: true) &&
         scene.transforms.visual(node.id, null) == null &&
         scene.transforms.dx(node) == 0f && scene.transforms.dy(node) == 0f
+
+    private val SceneNode.cutsCorners get() =
+        clipEnabled && (radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f)
 
     private fun reaches(id: Int, x: Float, y: Float, depth: Int): Boolean {
         val node = scene.nodes[id] ?: return false
@@ -53,6 +57,10 @@ internal class ControlFrame(private val scene: SceneState, private val density: 
         )
         scene.transforms.visual(id, null)?.let {
             place.preRotate(it.rotateDeg, node.shownWidth * 0.5f, node.shownHeight * 0.5f)
+        }
+        node.motion?.let {
+            if (!scene.transforms.hasTransform(id)) place.preTranslate(it.tx, it.ty)
+            place.preScale(it.scale, it.scale, node.shownWidth * 0.5f, node.shownHeight * 0.5f)
         }
         val inside = place.meets(0f, 0f, node.shownWidth, node.shownHeight)
         if (inside && node.shows()) return true

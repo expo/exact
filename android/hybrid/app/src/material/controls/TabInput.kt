@@ -15,12 +15,14 @@ import kotlin.math.hypot
  * coordinates because the window can move.
  */
 internal class TabInput(private val root: View, private val stop: () -> Unit) {
-    private data class Frame(val start: Long, val cells: List<Rect>)
+    private data class Cell(val tab: Int, val place: Rect)
+    private data class Frame(val start: Long, val cells: List<Cell>)
     private val frames = ArrayDeque<Frame>()
     private var bar: BottomNavigationView? = null
     private var replaced = false
     private val location = IntArray(2)
     private val slop = ViewConfiguration.get(root.context).scaledDoubleTapSlop
+    private var tapped: Cell? = null
     private var tapX = 0
     private var tapY = 0
     private var until = -1L
@@ -65,21 +67,22 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
         if (!replaced && last != null && last.size == view.menu.size() && last.indices.all { i ->
                 val child = view.findViewById<View>(view.menu.getItem(i).itemId)
                 child.getLocationOnScreen(location)
-                val cell = last[i]
+                val cell = last[i].place
                 cell.left == location[0] && cell.top == location[1] &&
                     cell.width() == child.width && cell.height() == child.height
             }) return
         replaced = false
         val cells = List(view.menu.size()) { index ->
-            val child = view.findViewById<View>(view.menu.getItem(index).itemId)
+            val tab = view.menu.getItem(index).itemId
+            val child = view.findViewById<View>(tab)
             child.getLocationOnScreen(location)
-            Rect(location[0], location[1], location[0] + child.width, location[1] + child.height)
+            Cell(tab, Rect(location[0], location[1], location[0] + child.width, location[1] + child.height))
         }
         stop()
         record(cells)
     }
 
-    private fun record(cells: List<Rect>) {
+    private fun record(cells: List<Cell>) {
         frames.addLast(Frame(SystemClock.uptimeMillis(), cells))
         if (frames.size > 64) frames.removeFirst()
     }
@@ -109,14 +112,17 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
         val x = location[0] + event.getX(event.actionIndex).toInt()
         val y = location[1] + event.getY(event.actionIndex).toInt()
         if (first) touching = false
-        val current = bar != null && frames.lastOrNull()?.cells?.any { it.contains(x, y) } == true
-        val repeated = first && !current && event.eventTime <= until &&
+        val current = if (bar == null) null else frames.lastOrNull()?.cells?.find { it.place.contains(x, y) }
+        // The second tap of a double tap belongs to the first one's tab, which may have moved or gone.
+        val repeated = first && event.eventTime <= until && tapped?.tab != current?.tab &&
+            tapped?.place?.contains(x, y) == true &&
             hypot((x - tapX).toFloat(), (y - tapY).toFloat()) < slop
         val at = if (first) event.downTime else event.eventTime
         for (frame in frames.asReversed()) {
             if (frame.start > at) continue
-            if (frame.cells.any { it.contains(x, y) }) {
+            frame.cells.find { it.place.contains(x, y) }?.let {
                 touching = true
+                tapped = it
                 tapX = x
                 tapY = y
             }
@@ -124,6 +130,6 @@ internal class TabInput(private val root: View, private val stop: () -> Unit) {
         }
         if (touching) until = SystemClock.uptimeMillis() + ViewConfiguration.getDoubleTapTimeout()
         // A second finger can join a page gesture, but ends a press on the bar.
-        return repeated || if (current) !first || at <= invalid else touching
+        return repeated || if (current != null) !first || at <= invalid else touching
     }
 }

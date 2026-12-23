@@ -59,7 +59,6 @@ internal class ExactControls(
     }
 
     override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        if (insets != window) tabs.resize()
         window = insets
         delivered = null
         tabs.view?.dispatchApplyWindowInsets(insets)
@@ -74,11 +73,6 @@ internal class ExactControls(
             delivered = local
             page.dispatchApplyWindowInsets(local)
         }
-    }
-
-    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
-        super.onSizeChanged(width, height, oldWidth, oldHeight)
-        tabs.resize()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {

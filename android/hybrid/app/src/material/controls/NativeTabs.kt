@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
+import android.os.SystemClock
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.MenuItem
@@ -27,7 +28,7 @@ internal class NativeTabs(
     private val scene: SceneState,
     private val press: NativePress,
 ) : NativeControl {
-    private data class Item(val id: Int, val generation: Int, val mounted: Long)
+    private data class Item(val id: Int, val generation: Int)
     private data class Badge(val value: String, val label: String, val background: Int, val color: Int?)
     private data class Face(
         val name: String, val title: String, val icon: String, val ink: Int?, val badge: Badge?,
@@ -51,7 +52,7 @@ internal class NativeTabs(
         private set
 
     private fun unpack(row: SceneNode, node: SceneNode): Face? {
-        if (node.role != ROLE_TAB || node.isAxHidden || node.inert != row.inert) return null
+        if (node.role != ROLE_TAB || node.isAxHidden || node.isPointerNone || node.inert != row.inert) return null
         val children = visible(node) ?: return null
         // The menu icon draws symbols. A bundled picture needs the canvas and its image store.
         val image = children.firstOrNull()
@@ -81,28 +82,23 @@ internal class NativeTabs(
             .filter { !it.isCovered && it.opacity > 0f }
             .takeIf { it.all(frames::plain) }
 
-    // The page's height and the row's own room in it, null without a bar.
-    private var pageHeight = 0f
+    // The room the row takes from the page, null without a bar.
     private var room: Float? = null
+    private var changed = 0L
     private var turns = 0
-    private var resized = true
-
-    /** The window or the keyboard changed. */
-    fun resize() {
-        resized = true
-    }
 
     /**
-     * The bar changes the page's height. A row that depends on that height would change back
-     * without the bar, and so on. Count its turns until the app, the window or the keyboard changes it.
+     * The bar shortens the page. A row that depends on the page's height would change back without
+     * the bar, and so on. Such changes follow each other within a few frames, so the third one
+     * leaves the row drawn until a later change.
      */
     private fun settles(row: SceneNode?): Boolean {
-        val page = scene.roots.firstOrNull()?.let(scene.nodes::get)?.height ?: 0f
-        if (resized) turns = 0
-        else if (row?.room != room) turns = if (page == pageHeight) 0 else turns + 1
-        resized = false
-        pageHeight = page
-        room = row?.room
+        if (row?.room != room) {
+            val now = SystemClock.uptimeMillis()
+            turns = if (now - changed > 400) 0 else turns + 1
+            changed = now
+            room = row?.room
+        }
         return turns < 2
     }
 
@@ -119,8 +115,8 @@ internal class NativeTabs(
         val directed = !rtl || parent.context.applicationInfo.flags and ApplicationInfo.FLAG_SUPPORTS_RTL != 0
         val row = shown?.takeIf { directed && data.size == nodes.size && data.count { it.selected } == 1 }
         if (!settles(row) || row == null) return clear()
-        val next = nodes.map { Item(it.id, it.generation, it.mountedAt) }
-        val key = Item(row.id, row.generation, row.mountedAt)
+        val next = nodes.map { Item(it.id, it.generation) }
+        val key = Item(row.id, row.generation)
         val config = parent.resources.configuration
         if (owner !== row || key != rowKey || next != items || config.fontScale != fontScale ||
             config.uiMode != night) {
@@ -298,7 +294,8 @@ internal class NativeTabs(
     private fun track(button: View, item: Item, event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (event.buttonState and MotionEvent.BUTTON_PRIMARY.inv() != 0) {
+                if (event.buttonState and MotionEvent.BUTTON_PRIMARY.inv() != 0 ||
+                    !isCanvasTargetLive(scene, item.id, item.generation)) {
                     interrupt()
                     return true
                 }
