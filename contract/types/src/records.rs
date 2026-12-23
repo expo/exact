@@ -97,8 +97,25 @@ pub const COMPILER_RECORDS: &[&str] = &[
 /// [`COMPILER_RECORDS`], never another compiler shape (`Router`,
 /// `Geometry`) or a `fn`.
 pub fn is_record_call(name: &str, shapes: &Shapes) -> bool {
-    (shapes.declared.contains(name) || COMPILER_RECORDS.contains(&name))
-        && !shapes.fns.contains_key(name)
+    record_name(name, shapes) && !shapes.fns.contains_key(name)
+}
+
+fn record_name(name: &str, shapes: &Shapes) -> bool {
+    shapes.declared.contains(name) || COMPILER_RECORDS.contains(&name)
+}
+
+/// Whether this call resolves to the constructor in its lexical scope.
+pub fn builds_record(
+    name: &str,
+    args: &[Expr],
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> bool {
+    record_name(name, shapes)
+        && contract_syntax::scope::record_call(args, shapes.fns.contains_key(name), || {
+            scope.call_binding(name, span, shapes).is_some()
+        })
 }
 
 /// How each `base with { ... }` resolved its nominal shape, by its span

@@ -23,10 +23,8 @@ use crate::ast::{
 use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet};
 
-mod defaults;
 mod outcome;
 mod view;
-use defaults::fill_shape_field_defaults;
 use outcome::rewrite_component_outcomes;
 use view::normalize_view_nodes;
 
@@ -146,7 +144,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         )?;
     }
 
-    fill_shape_field_defaults(file);
+    crate::scope::fill_shape_field_defaults(file);
     crate::inline::routes::normalize_stack_splits(file);
     Ok(())
 }
@@ -195,7 +193,6 @@ fn stmts_have_match_arms(stmts: &[Stmt]) -> bool {
 }
 
 fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vnext::EnumVocab>) {
-    let expression = |expr: &mut Expr| rewrite_expr_vocabs(expr, vocabs);
     let rewrite = |ty: &mut TypeExpr| rewrite_type_vocabs(ty, vocabs);
     for s in &mut file.shapes {
         for f in &mut s.fields {
@@ -223,7 +220,7 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
             }
         }
         rewrite(&mut f.ret);
-        expression(&mut f.body);
+        rewrite_expr_vocabs(&mut f.body, vocabs);
     }
     for s in &mut file.sources {
         for p in &mut s.params {
@@ -243,7 +240,7 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
             rewrite(&mut r.shape);
             if let Some(pages) = &mut r.pages {
                 rewrite(&mut pages.cursor_ty);
-                expression(&mut pages.next);
+                rewrite_expr_vocabs(&mut pages.next, vocabs);
             }
         }
         for m in &mut c.mutations {
@@ -255,15 +252,15 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
                     rewrite(t);
                 }
             }
-            rewrite_stmts(&mut a.body, &|expr, _| expression(expr));
+            rewrite_stmts_vocabs(&mut a.body, vocabs);
         }
         for st in &mut c.states {
-            expression(&mut st.expr);
+            rewrite_expr_vocabs(&mut st.expr, vocabs);
         }
         for d in &mut c.derives {
-            expression(&mut d.expr);
+            rewrite_expr_vocabs(&mut d.expr, vocabs);
         }
-        rewrite_nodes(&mut c.view, &expression);
+        rewrite_nodes_vocabs(&mut c.view, vocabs);
     }
     if let Some(vn) = file.names.vnext.as_deref_mut() {
         for ty in vn.source_shapes.values_mut() {
@@ -272,7 +269,7 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
         for d in &mut vn.data_decls {
             rewrite(&mut d.ty);
             if let Some(expr) = &mut d.inline_expr {
-                expression(expr);
+                rewrite_expr_vocabs(expr, vocabs);
             }
         }
         for f in vn.fragments.values_mut() {
@@ -281,19 +278,19 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
                     rewrite(t);
                 }
             }
-            rewrite_nodes(&mut f.body, &expression);
+            rewrite_nodes_vocabs(&mut f.body, vocabs);
         }
         for a in &mut vn.asserts {
-            expression(&mut a.lhs);
+            rewrite_expr_vocabs(&mut a.lhs, vocabs);
             if let Some(rhs) = &mut a.rhs {
-                expression(rhs);
+                rewrite_expr_vocabs(rhs, vocabs);
             }
         }
         for p in &mut vn.previews {
             for b in &mut p.provides {
-                expression(&mut b.expr);
+                rewrite_expr_vocabs(&mut b.expr, vocabs);
             }
-            rewrite_nodes(&mut p.body, &expression);
+            rewrite_nodes_vocabs(&mut p.body, vocabs);
         }
     }
 }
@@ -307,26 +304,23 @@ fn rewrite_expr_vocabs(e: &mut Expr, vocabs: &BTreeMap<String, crate::ast::vnext
     }
 }
 
-fn rewrite_stmts(stmts: &mut [Stmt], rewrite: &impl Fn(&mut Expr, Option<crate::Span>)) {
-    let expression = |expr: &mut Expr| rewrite(expr, None);
+fn rewrite_stmts_vocabs(
+    stmts: &mut [Stmt],
+    vocabs: &BTreeMap<String, crate::ast::vnext::EnumVocab>,
+) {
     for st in stmts {
         match st {
-            Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => expression(expr),
-            Stmt::Command { args, span, .. } => {
+            Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => rewrite_expr_vocabs(expr, vocabs),
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
                 for a in args {
-                    rewrite(a, Some(*span));
-                }
-            }
-            Stmt::Send { args, .. } => {
-                for a in args {
-                    expression(a);
+                    rewrite_expr_vocabs(a, vocabs);
                 }
             }
             Stmt::Call { args, body, .. } => {
                 for a in args {
-                    expression(a);
+                    rewrite_expr_vocabs(a, vocabs);
                 }
-                rewrite_stmts(body, rewrite);
+                rewrite_stmts_vocabs(body, vocabs);
             }
             Stmt::If {
                 cond,
@@ -334,9 +328,9 @@ fn rewrite_stmts(stmts: &mut [Stmt], rewrite: &impl Fn(&mut Expr, Option<crate::
                 otherwise,
                 ..
             } => {
-                expression(cond);
-                rewrite_stmts(then, rewrite);
-                rewrite_stmts(otherwise, rewrite);
+                rewrite_expr_vocabs(cond, vocabs);
+                rewrite_stmts_vocabs(then, vocabs);
+                rewrite_stmts_vocabs(otherwise, vocabs);
             }
             Stmt::Match {
                 subject,
@@ -344,14 +338,14 @@ fn rewrite_stmts(stmts: &mut [Stmt], rewrite: &impl Fn(&mut Expr, Option<crate::
                 none,
                 ..
             } => {
-                expression(subject);
-                rewrite_stmts(&mut some.1, rewrite);
-                rewrite_stmts(none, rewrite);
+                rewrite_expr_vocabs(subject, vocabs);
+                rewrite_stmts_vocabs(&mut some.1, vocabs);
+                rewrite_stmts_vocabs(none, vocabs);
             }
             Stmt::MatchArms { subject, arms, .. } => {
-                expression(subject);
+                rewrite_expr_vocabs(subject, vocabs);
                 for arm in arms {
-                    rewrite_stmts(&mut arm.body, rewrite);
+                    rewrite_stmts_vocabs(&mut arm.body, vocabs);
                 }
             }
             Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
@@ -359,7 +353,10 @@ fn rewrite_stmts(stmts: &mut [Stmt], rewrite: &impl Fn(&mut Expr, Option<crate::
     }
 }
 
-fn rewrite_nodes(nodes: &mut [Node], expression: &impl Fn(&mut Expr)) {
+fn rewrite_nodes_vocabs(
+    nodes: &mut [Node],
+    vocabs: &BTreeMap<String, crate::ast::vnext::EnumVocab>,
+) {
     for n in nodes {
         match n {
             Node::Element {
@@ -369,18 +366,18 @@ fn rewrite_nodes(nodes: &mut [Node], expression: &impl Fn(&mut Expr)) {
                 ..
             } => {
                 for p in positional {
-                    expression(p);
+                    rewrite_expr_vocabs(p, vocabs);
                 }
                 for a in attrs {
-                    expression(&mut a.value);
+                    rewrite_expr_vocabs(&mut a.value, vocabs);
                 }
-                rewrite_nodes(children, expression);
+                rewrite_nodes_vocabs(children, vocabs);
             }
             Node::Use { args, children, .. } => {
                 for a in args {
-                    expression(&mut a.value);
+                    rewrite_expr_vocabs(&mut a.value, vocabs);
                 }
-                rewrite_nodes(children, expression);
+                rewrite_nodes_vocabs(children, vocabs);
             }
             Node::When {
                 cond,
@@ -388,16 +385,16 @@ fn rewrite_nodes(nodes: &mut [Node], expression: &impl Fn(&mut Expr)) {
                 otherwise,
                 ..
             } => {
-                expression(cond);
-                rewrite_nodes(then, expression);
-                rewrite_nodes(otherwise, expression);
+                rewrite_expr_vocabs(cond, vocabs);
+                rewrite_nodes_vocabs(then, vocabs);
+                rewrite_nodes_vocabs(otherwise, vocabs);
             }
             Node::Each {
                 list, key, body, ..
             } => {
-                expression(list);
-                expression(key);
-                rewrite_nodes(body, expression);
+                rewrite_expr_vocabs(list, vocabs);
+                rewrite_expr_vocabs(key, vocabs);
+                rewrite_nodes_vocabs(body, vocabs);
             }
             Node::Match {
                 subject,
@@ -405,36 +402,36 @@ fn rewrite_nodes(nodes: &mut [Node], expression: &impl Fn(&mut Expr)) {
                 none,
                 ..
             } => {
-                expression(subject);
-                rewrite_nodes(&mut some.1, expression);
-                rewrite_nodes(none, expression);
+                rewrite_expr_vocabs(subject, vocabs);
+                rewrite_nodes_vocabs(&mut some.1, vocabs);
+                rewrite_nodes_vocabs(none, vocabs);
             }
             Node::MatchArms { subject, arms, .. } => {
-                expression(subject);
+                rewrite_expr_vocabs(subject, vocabs);
                 for arm in arms {
-                    rewrite_nodes(&mut arm.body, expression);
+                    rewrite_nodes_vocabs(&mut arm.body, vocabs);
                 }
             }
             Node::Let { value, body, .. } => {
-                expression(value);
-                rewrite_nodes(body, expression);
+                rewrite_expr_vocabs(value, vocabs);
+                rewrite_nodes_vocabs(body, vocabs);
             }
             Node::WithStyle { attrs, body, .. } => {
                 for a in attrs {
-                    expression(&mut a.value);
+                    rewrite_expr_vocabs(&mut a.value, vocabs);
                 }
-                rewrite_nodes(body, expression);
+                rewrite_nodes_vocabs(body, vocabs);
             }
             Node::Section {
                 attrs, when, body, ..
             } => {
                 for a in attrs {
-                    expression(&mut a.value);
+                    rewrite_expr_vocabs(&mut a.value, vocabs);
                 }
                 if let Some(w) = when {
-                    expression(w);
+                    rewrite_expr_vocabs(w, vocabs);
                 }
-                rewrite_nodes(body, expression);
+                rewrite_nodes_vocabs(body, vocabs);
             }
             Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }

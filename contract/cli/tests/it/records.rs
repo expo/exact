@@ -303,6 +303,83 @@ fn expansion_keeps_a_record_constructors_head() {
 }
 
 #[test]
+fn field_defaults_leave_a_file_function_call_intact() {
+    let source = r#"type Pick = { n: number = 7 }
+fn Pick() -> number = 1
+component App:
+  derive value = Pick()
+  view:
+    text value.toString()
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let call = &file.components[0].derives[0].expr;
+    assert!(
+        matches!(call, contract_syntax::Expr::Call(name, args, _) if name == "Pick" && args.is_empty()),
+        "{call:?}"
+    );
+    assert_eq!(
+        contract::compile(source).unwrap_err().id,
+        "type-fn-shape-name"
+    );
+}
+
+#[test]
+fn field_defaults_leave_a_local_action_call_intact() {
+    let mut runner = boot(
+        r#"type Pick = { n: number = 7 }
+component App:
+  state n = 0
+  action Pick:
+    n = n + 1
+  view:
+    button press=Pick() testId="pick":
+      text n.toString() testId="result"
+"#,
+    );
+    press(&mut runner, "pick");
+    assert_eq!(text(&runner, "result"), "1");
+}
+
+#[test]
+fn field_defaults_leave_an_action_prop_call_intact() {
+    let mut runner = boot(
+        r#"type Pick = { n: number = 7 }
+component App:
+  state n = Pick().n
+  action bump:
+    n = n + 1
+  view:
+    Child(Pick=bump, value=n)
+component Child:
+  props:
+    Pick: action
+    value: number
+  view:
+    button press=Pick() testId="pick":
+      text value.toString() testId="result"
+"#,
+    );
+    press(&mut runner, "pick");
+    assert_eq!(text(&runner, "result"), "8");
+}
+
+#[test]
+fn field_defaults_leave_a_let_bound_call_intact() {
+    let source = r#"type Pick = { n: number = 7 }
+fn read() -> number:
+  let Pick = 1
+  Pick().n
+component App:
+  view:
+    text read().toString()
+"#;
+    assert_eq!(
+        contract::compile(source).unwrap_err().id,
+        "type-unknown-function"
+    );
+}
+
+#[test]
 fn field_defaults_settle_omitted_constructor_arguments() {
     let app = r#"type Row = { pin: bool = true, seen: bool? = false, title: string = "x", count: number? = -12.50 }
 assert Row().pin

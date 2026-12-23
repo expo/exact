@@ -39,7 +39,7 @@ pub(super) fn infer_call(
     if let Some(t) = failure::check(name, args, span, scope, shapes) {
         return t;
     }
-    if records::is_record_call(name, shapes) {
+    if records::builds_record(name, args, span, scope, shapes) {
         return records::infer_record(name, args, span, scope, shapes);
     }
     if let Some((params, ret)) = shapes.fns.get(name) {
