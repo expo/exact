@@ -74,6 +74,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.requestPictureInPicture" | "command.exitPictureInPicture"
         | "handlers.event.enterpictureinpicture" | "handlers.event.leavepictureinpicture"
         | "handlers.event.pictureinpictureerror" => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
+        "handlers.event.compositionend" => "Use submit on a single-line input.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
