@@ -334,6 +334,7 @@ class NativeSwitchesTest {
             kept("A timed transform", { part.motion = CanvasMotion(0, 0, 0, 0f, 0f, 1f, CanvasTiming(0, 300f, 0f, 0f, 0f, 0f, 0f)) },
                 { part.motion = null })
             kept("A gradient", { gradient(part) }, { scene.gradients.clear() })
+            kept("A shadow", { shadow(part, 0x80) }, { shadow(part, 0) })
             kept("A gesture", { part.gestureSpec = "press" }, { part.gestureSpec = "" })
         }
         // The track can be all that the row holds.
@@ -346,6 +347,13 @@ class NativeSwitchesTest {
         track.height = 31f
         update()
         assertEquals(1, switches().size)
+    }
+
+    /** A first byte of 0x80 announces a shadow. */
+    private fun shadow(node: SceneNode, tag: Int) = with(scene) {
+        val wire = ByteBuffer.allocate(21).put(tag.toByte())
+        for (value in listOf(0f, 2f, 4f, 0f)) wire.putFloat(value)
+        readShadow(node, wire.putInt(Color.BLACK).rewind() as ByteBuffer)
     }
 
     private fun gradient(node: SceneNode) {

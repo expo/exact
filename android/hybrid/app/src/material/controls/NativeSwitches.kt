@@ -106,6 +106,7 @@ internal class NativeSwitches(private val canvas: ExactCanvasView, private val s
     /** A box with round ends and one colour. */
     private fun round(id: Int?, slides: Boolean = false) = box(id, slides)?.takeIf {
         it.bgColor ushr 24 != 0 && !(EXACT_GRADIENTS_ENABLED && scene.gradients.isPainted(it.id)) &&
+            !(BOX_SHADOWS && scene.castsShadow(it)) &&
             maxOf(it.borderLeft, it.borderTop, it.borderRight, it.borderBottom) == 0f &&
             minOf(it.radiusTL, it.radiusTR, it.radiusBR, it.radiusBL) >= it.height / 2 - 0.5f
     }
