@@ -56,6 +56,9 @@ fn only_an_app_that_can_hide_its_bar_links_the_rule() {
     for (bar, linked) in [
         (r#"navigationBar="none""#, true),
         (r#"navigationBar=(bare ? "none" : "auto")"#, true),
+        (r#"navigationBar=(bare ? "auto" : "transparent")"#, false),
+        (r#"navigationBar=mode"#, false),
+        (r#"navigationBar=alternate"#, true),
         (r#"navigationBar="auto""#, false),
         (r#"navigationScroll="rows""#, false),
     ] {
@@ -64,7 +67,11 @@ fn only_an_app_that_can_hide_its_bar_links_the_rule() {
   home "/"
 component App:
   state bare = true
+  state mode = "auto"
+  state alternate = "transparent"
   action toggle:
+    mode = bare ? "auto" : "transparent"
+    alternate = bare ? "none" : "transparent"
     bare = !bare
   view:
     main navigationKey=`${{top(nav).id}}`:
