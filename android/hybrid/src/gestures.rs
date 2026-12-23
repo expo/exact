@@ -48,17 +48,6 @@ pub(crate) fn android_transition(
     })
 }
 
-fn style_property(code: u32) -> Option<Property> {
-    match code {
-        0 => Some(Property::Translate),
-        1 => Some(Property::Scale),
-        2 => Some(Property::Rotate),
-        3 => Some(Property::Opacity),
-        4 => Some(Property::Height),
-        _ => None,
-    }
-}
-
 /// Scroll arbitration bitmask constants shared with `GestureController.kt`.
 pub const SCROLL_ALLOW_SIMULTANEOUS: u32 = 1 << 0;
 pub const SCROLL_REQUIRE_FAILURE: u32 = 1 << 1;
@@ -166,12 +155,11 @@ impl HybridGestureSession {
     }
 
     /// An ordinary style occupies a motion slot without a gesture registration.
-    /// `prop_code` is the code [`Self::observe_style`] takes.
     #[allow(clippy::too_many_arguments)]
     pub fn set_style(
         &mut self,
         node: u64,
-        prop_code: u32,
+        property: Property,
         [x, y, z, w]: [f64; 4],
         curve: i32,
         duration: f64,
@@ -179,9 +167,6 @@ impl HybridGestureSession {
         parameters: [f64; 4],
         now: f64,
     ) -> bool {
-        let Some(property) = style_property(prop_code) else {
-            return false;
-        };
         let Some(transition) = android_transition(
             TransitionProperty::Property(property),
             curve,
@@ -201,13 +186,7 @@ impl HybridGestureSession {
                 .observe(Change {
                     node,
                     property,
-                    value: Value {
-                        x,
-                        y,
-                        z,
-                        w,
-                        oklab: false,
-                    },
+                    value: Value::four(x, y, z, w),
                     velocity: None,
                 })
                 .is_ok();
@@ -355,7 +334,7 @@ impl HybridGestureSession {
         if !x.is_finite() || !y.is_finite() {
             return false;
         }
-        let Some(prop) = style_property(prop_code) else {
+        let Some(&prop) = Property::ALL[..5].get(prop_code as usize) else {
             return false;
         };
         if prop == Property::Height && !self.runtime.height_program_nodes().contains(&node) {

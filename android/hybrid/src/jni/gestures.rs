@@ -379,7 +379,7 @@ session_jni!(Java_exact_android_Native_gestureSetStyle(
 ) -> JBoolean, fallback(0) {
     session.set_style(
         node as u64,
-        prop_code as u32,
+        exact_motion::Property::ALL[prop_code as usize],
         [x, y, z, w],
         curve,
         duration,

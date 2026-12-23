@@ -37,7 +37,16 @@ fn named_height_uses_the_last_position_and_returns_on_no_write() {
 fn ordinary_scale_interrupts_without_a_recognizer() {
     let mut s = HybridGestureSession::new(8.0);
     let set = |s: &mut HybridGestureSession, value, curve, now| {
-        assert!(s.set_style(4, 1, [value, 0., 0., 0.], curve, 0.15, 0., [0.; 4], now))
+        assert!(s.set_style(
+            4,
+            Property::Scale,
+            [value, 0., 0., 0.],
+            curve,
+            0.15,
+            0.,
+            [0.; 4],
+            now
+        ))
     };
     set(&mut s, 1., 1, 0.);
     set(&mut s, 1.25, 1, 0.01);
@@ -47,7 +56,16 @@ fn ordinary_scale_interrupts_without_a_recognizer() {
     assert!((s.sample_transform(4, 0.08).0[2] - mid[2]).abs() < 1e-5);
     let (end, active) = s.sample_transform(4, 1.);
     assert!(!active && end[2] == 1.);
-    assert!(s.set_style(4, 1, [2., 0., 0., 0.], 6, 1., 0., [0.25, 0., 0.75, 0.], 1.));
+    assert!(s.set_style(
+        4,
+        Property::Scale,
+        [2., 0., 0., 0.],
+        6,
+        1.,
+        0.,
+        [0.25, 0., 0.75, 0.],
+        1.
+    ));
     let (cubic, active) = s.sample_transform(4, 1.5);
     assert!(active && (cubic[2] - 1.125).abs() < 1e-5);
     set(&mut s, 1.25, -1, 1.5);
@@ -62,10 +80,10 @@ fn opacity_and_translate_run_and_interrupt_independently() {
     let set = |s: &mut HybridGestureSession, prop, value, duration, now| {
         assert!(s.set_style(4, prop, value, 0, duration, 0., [0.; 4], now))
     };
-    set(&mut s, 3, [1., 0., 0., 0.], 0.6, 0.);
-    set(&mut s, 0, [0.; 4], 1.2, 0.);
-    set(&mut s, 3, [0., 0., 0., 0.], 0.6, 0.);
-    set(&mut s, 0, [120., -60., 50., 0.], 1.2, 0.);
+    set(&mut s, Property::Opacity, [1., 0., 0., 0.], 0.6, 0.);
+    set(&mut s, Property::Translate, [0.; 4], 1.2, 0.);
+    set(&mut s, Property::Opacity, [0., 0., 0., 0.], 0.6, 0.);
+    set(&mut s, Property::Translate, [120., -60., 50., 0.], 1.2, 0.);
     let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-5, "{a} != {b}");
     let (mid, active) = s.sample_transform(4, 0.3);
     assert!(active);
@@ -73,7 +91,7 @@ fn opacity_and_translate_run_and_interrupt_independently() {
     near(mid[0], 30.);
     near(mid[1], -15.);
     near(mid[6], 12.5);
-    set(&mut s, 3, [1., 0., 0., 0.], 0.6, 0.3);
+    set(&mut s, Property::Opacity, [1., 0., 0., 0.], 0.6, 0.3);
     let turned = s.sample_transform(4, 0.3).0;
     near(turned[4], 0.5);
     near(turned[0], 30.);
@@ -81,7 +99,7 @@ fn opacity_and_translate_run_and_interrupt_independently() {
     assert!(!active);
     assert_eq!((end[4], end[0], end[1], end[6]), (1., 120., -60., 50.));
     // The host sends a negative curve when system animations are off.
-    assert!(s.set_style(4, 3, [0.; 4], -1, 0.6, 0., [0.; 4], 1.3));
+    assert!(s.set_style(4, Property::Opacity, [0.; 4], -1, 0.6, 0., [0.; 4], 1.3));
     assert_eq!(s.sample_transform(4, 1.3).0[4], 0.);
 }
 
