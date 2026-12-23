@@ -39,7 +39,6 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
   private var requested: (MapCenter, Double)?
   private var last: MapRegion?
   private var pending = false
-  private static let world = MKMapRect.world.size.width
 
   func request(_ center: MapCenter, zoom: Double) {
     if requested?.0 == center && requested?.1 == zoom { return }
@@ -74,7 +73,7 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
     if last?.center == center && last?.zoom == zoom { return }
 
     // MapLibre zoom zero spans the world in 512 logical points.
-    let scale = Self.world / (512 * exp2(zoom))
+    let scale = MKMapRect.world.size.width / (512 * exp2(zoom))
     let width = bounds.width * scale
     let height = bounds.height * scale
     let point = MKMapPoint(
@@ -85,31 +84,47 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
   }
 
   func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-    guard let owner, !pending, !map.bounds.isEmpty else { return }
-    let rect = map.visibleMapRect
-    guard !rect.isEmpty, rect.size.width.isFinite else { return }
-    let center = map.centerCoordinate
-    let zoom = log2(Self.world * map.bounds.width / (512 * rect.size.width))
-    let north = MKMapPoint(x: rect.midX, y: max(0, rect.minY)).coordinate.latitude
-    let south = MKMapPoint(x: rect.midX, y: min(Self.world, rect.maxY)).coordinate.latitude
-    func longitude(_ x: Double) -> Double {
-      let fraction = x / Self.world
-      return (fraction - floor(fraction)) * 360 - 180
-    }
-    let full = rect.size.width >= Self.world
-    let region = MapRegion(
-      center: MapCenter(latitude: center.latitude, longitude: center.longitude),
-      zoom: zoom,
-      bounds: MapBounds(
-        north: north, south: south, east: full ? 180 : longitude(rect.maxX),
-        west: full ? -180 : longitude(rect.minX))
-    )
-    guard region != last else { return }
+    guard let owner, !pending,
+      let region = MapRegion.visible(
+        center: map.centerCoordinate, rect: map.visibleMapRect, size: map.bounds.size),
+      region != last
+    else { return }
     do {
       try owner.emitOnregionchange(region)
       last = region
     } catch {
       NSLog("Cannot encode map region: %@", String(describing: error))
     }
+  }
+}
+
+extension MapRegion {
+  static func visible(center: CLLocationCoordinate2D, rect: MKMapRect, size: CGSize) -> MapRegion? {
+    guard size.width > 0, size.height > 0, !rect.isEmpty,
+      rect.minX.isFinite, rect.maxX.isFinite, rect.minY.isFinite, rect.maxY.isFinite,
+      center.latitude.isFinite, center.longitude.isFinite
+    else { return nil }
+    let world = MKMapRect.world.size.width
+    let zoom = log2(world * size.width / (512 * rect.size.width))
+    guard zoom.isFinite else { return nil }
+    func latitude(_ y: Double) -> Double {
+      MKMapPoint(x: 0, y: min(world, max(0, y))).coordinate.latitude
+    }
+    func longitude(_ x: Double) -> Double {
+      let fraction = x / world
+      return (fraction - floor(fraction)) * 360 - 180
+    }
+    let full = rect.size.width >= world
+    let east = longitude(rect.maxX)
+    return MapRegion(
+      center: MapCenter(
+        latitude: min(90, max(-90, center.latitude)),
+        longitude: min(180, max(-180, center.longitude))),
+      zoom: zoom,
+      bounds: MapBounds(
+        north: latitude(rect.minY), south: latitude(rect.maxY),
+        east: full || east == -180 ? 180 : east,
+        west: full ? -180 : longitude(rect.minX))
+    )
   }
 }

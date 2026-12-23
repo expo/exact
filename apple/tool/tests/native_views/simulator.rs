@@ -48,8 +48,66 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
         assert!(packages.purposes.is_empty());
         assert!(!provider(&hello, &dir).unwrap().selected());
     }
+    use exact_module_schema::{local as schema, Target};
+    let missing = tempfile::tempdir().unwrap();
+    let error = schema::apple_provider(
+        &dir,
+        Target::Ios,
+        &placed,
+        schema::MAPS_PROVIDER,
+        missing.path(),
+        (exact_pkg_media::schema, exact_pkg_notifications::schema),
+    )
+    .err()
+    .unwrap();
+    assert!(error.message.contains("@exact/maps") && error.message.contains("MapProvider.swift"));
     placed.views[0].extension = placed.views[0].tag;
     for provider in [local::ios, local::macos] {
         assert!(provider(&placed, &dir).err().unwrap().contains("Recompile"));
     }
+}
+
+#[test]
+#[ignore = "compiles the MapKit projection against the generated Swift types"]
+fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build::native_views::local, run, run_swift, strings};
+    let package = repo_root().join("modules/packages/maps");
+    let app = package.join("tests/places");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let temp = tempfile::tempdir()?;
+    let out = temp.path();
+    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
+    let ctx = local::Build {
+        out,
+        cache: out,
+        resources: out,
+        sdk: &sdk,
+        sdk_name: "macosx",
+        triple: "arm64-apple-macos14",
+        has_exact_modules: false,
+    };
+    local::macos(&plan, &app)?.attach(&ctx, &mut vec![])?;
+    let bin = out.join("viewport");
+    run_swift(
+        &strings(&[
+            "swiftc",
+            "-parse-as-library",
+            "-swift-version",
+            "6",
+            "-I",
+            out.to_str().unwrap(),
+            "-L",
+            out.to_str().unwrap(),
+            "-lExactAppModules",
+            "-lExactModules",
+            out.join("ExactMapsBindings.swift").to_str().unwrap(),
+            package.join("swift/MapProvider.swift").to_str().unwrap(),
+            package.join("tests/Viewport.swift").to_str().unwrap(),
+            "-o",
+            bin.to_str().unwrap(),
+        ]),
+        out,
+    )?;
+    run(bin.to_str().unwrap(), &[])?;
+    Ok(())
 }

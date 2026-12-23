@@ -235,8 +235,7 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema, maps_schema): (
-        impl FnOnce() -> ModuleSchema,
+    (media_schema, notification_schema): (
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
     ),
@@ -293,7 +292,14 @@ pub fn apple_provider(
             {
                 return Err(format!("Recompile {MAPS} with the installed camera schema").into());
             }
-            (maps_schema(), root.join("modules/packages/maps"))
+            let folder = root.join("modules/packages/maps");
+            let source = fs::read(folder.join("swift/MapProvider.swift"));
+            if source.as_deref().ok() != Some(maps::SWIFT) {
+                return Err(format!(
+                    "{MAPS} needs the matching MapProvider.swift. Reinstall the Apple toolchain with the MapKit provider."
+                ).into());
+            }
+            (maps::schema(), folder)
         } else {
             (load(app, id, target)?, app.join("modules").join(slug(id)?))
         };

@@ -1834,7 +1834,6 @@ dependencies = [
  "exact-partition-writer",
  "exact-pkg-background",
  "exact-pkg-clipboard",
- "exact-pkg-maps",
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-plan",

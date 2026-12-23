@@ -48,7 +48,9 @@ struct Interface {
     push_line: Option<u32>,
 }
 
-pub const MAPS: &str = "@exact/maps";
+#[path = "../../packages/maps/src/schema.rs"]
+pub mod maps;
+pub use maps::PACKAGE_ID as MAPS;
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
 
 /// Both app-owned packages and linked standard providers use this namespace.

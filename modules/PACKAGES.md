@@ -18,7 +18,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
   `unsubscribePush` from [`@exact/notifications`](#exactnotifications).
 - Standalone macOS apps without collections can also call `scheduleLocal`.
 
-Standalone iOS and macOS apps can display a [map](#exactmaps) with MapKit.
+Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target.
@@ -253,6 +253,7 @@ All five targets refuse the listener operations.
 
 Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
 `map` displays a MapKit view. It needs no API key or location permission.
+Other targets refuse any import from `@exact/maps`, including a type alone.
 
 ```contract
 use Map, MapCenter, MapRegion from "@exact/maps"
@@ -274,8 +275,11 @@ limit the range for the current viewport.
 After a pan, pinch or camera update settles, `onregionchange` receives
 the actual `center`, `zoom` and `bounds`. The bounds have `north`,
 `south`, `east` and `west` in degrees. When the map crosses the
-antimeridian, `east` is less than `west`. Changing other state leaves
-the camera where the user put it.
+antimeridian, `east` is less than `west`.
+
+The camera moves only when you change `center` or `zoom`, so filtering
+places preserves a pan. To recenter, bind both values to state, update
+them from each settled region, then set them to the starting values.
 
 ### `@exact/media`
 
