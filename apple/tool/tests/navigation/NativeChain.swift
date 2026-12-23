@@ -1020,7 +1020,6 @@ extension FoldHostProbeMain {
     syncControllerMargins(host, Revision(), true)
     check(controller.viewRespectsSystemMinimumLayoutMargins, "retagged owner kept opt-out")
     let before = controller.additionalSafeAreaInsets
-    defer { controller.additionalSafeAreaInsets = before }
     controller.additionalSafeAreaInsets = UIEdgeInsets(top: 9, left: 1, bottom: 2, right: 3)
     row.additional_top = 20
     row.additional_left = 1.5
@@ -1045,6 +1044,7 @@ extension FoldHostProbeMain {
     check(
       controller.additionalSafeAreaInsets == UIEdgeInsets(top: 13, left: 1, bottom: 2, right: 3),
       "removal lost the presenter contribution")
+    controller.additionalSafeAreaInsets = before
     drainOwnerReports()
   }
 

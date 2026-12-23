@@ -535,7 +535,7 @@ the box and the child. Only the child changes. Its teal line ends
 edge even when the child reads zero.
 
 Under Controller top, add 20, subtract 20 and remove the adjustment.
-The upper line follows the controller’s safe edge once. The lower box
+The upper tick follows the controller’s safe edge once. The lower box
 remains at the screen edge. Check the mounted controller separately.
 Start with an independent 9 points, add 20, then let another
 writer add 4. Replace the 20 with −20, then −200, then zero. The native

@@ -1204,7 +1204,9 @@ fn duo_additional_insets_leave_the_box_on_the_controller_edge() -> Result<()> {
             "native top {top}, expected {}",
             initial + route
         );
-        assert!(close(get("sa-additional-probe")[1], top));
+        let [marker, line, length, _] = get("sa-additional-probe");
+        assert!(close(line, top));
+        assert!(close(length, 32.) && close(marker + length, left + width - 16.));
         if route == 0. {
             assert_eq!(layout["safe"], baseline["safe"]);
         }

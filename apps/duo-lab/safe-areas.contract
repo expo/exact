@@ -1380,7 +1380,7 @@ component AdditionalScreen:
     column navigationKey=routeKey position="absolute" inset=0 class=(routeChange == 20 ? AddTopInset : routeChange == -20 ? TakeTopInset : none) testId="screen-sa-additional":
       header:
         text "Additional Insets" role="heading" aria-level=1
-      column height=4 background-color="-exact-system-teal" testId="sa-additional-probe"
+      column align-self="flex-end" width=32 height=4 margin-right=16 background-color="-exact-system-teal" testId="sa-additional-probe"
       scroll flex=1 min-height=0:
         column padding=16 gap=10:
           text "Controller top" font-weight=600
