@@ -2321,6 +2321,7 @@ grow = [
   [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
   [34, "Android previews use the natural image ratio when a percentage height has no definite basis."],
   [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
+  [19, "A Badge on iOS follows the surrounding colour scheme when the app supplies label ink and restores its default scheme when the app removes the ink."],
 ]
 
 [[piece]]
