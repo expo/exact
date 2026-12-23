@@ -1153,7 +1153,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 ### Popover position-area
 
-`position-area` places a popover beside the button that opens it. The web, iOS, macOS and Android accept it, and Linux refuses it.
+`position-area` says which side of its button a [popover](interactions.md#popovers) opens on. The web follows it. iOS, macOS and Android accept every value and place the popover themselves. Linux accepts only `right span-bottom`, on a menu.
 
 | Side | Values |
 | --- | --- |
@@ -1257,7 +1257,7 @@ These events end a drag that resizes or moves an element:
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five on a virtualized `list`. The web refuses it on a `scroll`. |
+| `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five. On a `scroll`, the web needs a view that chooses between fixed results, such as `opacity=(stuck ? 1 : 0)`. |
 | `scrollend` | `scroll`, `list` | | | All five |
 | `scrolldragstart` | `scroll` | | | iOS |
 | `scrolldragend` | `scroll` | | `ScrollDragEvent` | None yet |
