@@ -1,7 +1,8 @@
+import ExactAppModules
 import MapKit
 
 @main struct Viewport {
-  static func main() {
+  @MainActor static func main() throws {
     let world = MKMapRect.world
     let width = world.size.width
     func visible(
@@ -15,6 +16,17 @@ import MapKit
 
     let full = visible(world)!
     precondition(full.bounds.west == -180 && full.bounds.east == 180 && full.zoom == 0)
+    let phone = visible(world, CGSize(width: 390, height: 320))!
+    let map = MapInstance(events: ExactNativeEvents(emit: { _, _ in }, onIntrinsicSize: { _ in }))
+    defer { map.destroy() }
+    try map.update(.init(center: phone.center, zoom: phone.zoom))
+    precondition(phone.zoom == 0 && phone.bounds == full.bounds)
+    let close = visible(MKMapRect(x: 0, y: 0, width: 1, height: 1))!
+    precondition(close.zoom == 22)
+    for zoom in [-1.0, 23.0] {
+      try map.update(.init(center: phone.center, zoom: zoom))
+    }
+
     let half = MKMapRect(x: width / 2, y: 0, width: width / 2, height: width)
     let edge = visible(half)!
     precondition(edge.bounds.west == 0 && edge.bounds.east == 180)

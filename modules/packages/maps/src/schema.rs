@@ -51,6 +51,7 @@ pub fn schema() -> ModuleSchema {
     let latitude = number(-90., 90.);
     let longitude = number(-180., 180.);
     let center = field("center", named("MapCenter"));
+    let zoom = field("zoom", number(0., 22.));
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -83,13 +84,7 @@ pub fn schema() -> ModuleSchema {
                 name: "MapRegion".into(),
                 fields: vec![
                     center.clone(),
-                    field(
-                        "zoom",
-                        TypeRef::Float {
-                            min: None,
-                            max: None,
-                        },
-                    ),
+                    zoom.clone(),
                     field("bounds", named("MapBounds")),
                 ],
                 doc: "Settled camera and visible bounds.".into(),
@@ -125,7 +120,7 @@ pub fn schema() -> ModuleSchema {
         views: vec![ViewDecl {
             name: "Map".into(),
             slice: "core".into(),
-            props: vec![center, field("zoom", number(0., 22.))],
+            props: vec![center, zoom],
             commands: vec![],
             events: vec![ViewEventDecl {
                 name: EVENT.into(),

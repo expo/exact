@@ -3,6 +3,10 @@ import MapKit
 
 import enum ExactModules.ModuleCallError
 
+private func clampedZoom(_ zoom: Double) -> Double {
+  min(22, max(0, zoom))
+}
+
 final class ExactMapsModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
     [MapInstance.tag: MapInstance.factory { _, events in MapInstance(events: events) }]
@@ -20,11 +24,11 @@ final class MapInstance: ExactMaps_Map {
       throw ModuleCallError.invalidArgument(
         field: "center", detail: "Use degrees within latitude ±90 and longitude ±180.")
     }
-    guard (0...22).contains(props.zoom) else {
-      throw ModuleCallError.invalidArgument(field: "zoom", detail: "Use a zoom from 0 to 22.")
+    guard props.zoom.isFinite else {
+      throw ModuleCallError.invalidArgument(field: "zoom", detail: "Use a finite zoom.")
     }
     surface.owner = self
-    surface.request(center, zoom: props.zoom)
+    surface.request(center, zoom: clampedZoom(props.zoom))
   }
 
   override func destroy() {
@@ -120,7 +124,7 @@ extension MapRegion {
       center: MapCenter(
         latitude: min(90, max(-90, center.latitude)),
         longitude: min(180, max(-180, center.longitude))),
-      zoom: zoom,
+      zoom: clampedZoom(zoom),
       bounds: MapBounds(
         north: latitude(rect.minY), south: latitude(rect.maxY),
         east: full || east == -180 ? 180 : east,

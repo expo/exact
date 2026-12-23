@@ -36,6 +36,7 @@ pub struct Packages {
 }
 
 struct Provider {
+    view_package: Option<String>,
     bindings: String,
     module: String,
     directory: PathBuf,
@@ -340,6 +341,7 @@ fn resolve_packages(
         }
         result.graph.select(&provider.directory)?;
         result.providers.push(Provider {
+            view_package: (!schema.views.is_empty()).then_some(schema.package_id),
             module,
             sources: provider.sources,
             directory: provider.directory,
@@ -568,13 +570,16 @@ impl Packages {
 
     /// The plan orders packages by extension name. Within a package prefer
     /// platform sources over shared Apple sources, then sort by path.
-    pub(in crate::build) fn first_ios_source(&self, app: &Path) -> Option<&Path> {
+    /// Name a toolchain view by package because its sources live outside the app.
+    pub(in crate::build) fn first_ios_provider(&self, app: &Path) -> Option<String> {
         self.providers.iter().find_map(|p| {
             p.sources
                 .iter()
                 .filter(|path| path.starts_with(app))
                 .min_by_key(|path| (!path.starts_with(&p.directory), *path))
                 .and_then(|path| path.strip_prefix(app).ok())
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .or_else(|| p.view_package.clone())
         })
     }
 

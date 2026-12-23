@@ -253,6 +253,8 @@ All five targets refuse the listener operations.
 
 Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
 `map` displays a MapKit view. It needs no API key or location permission.
+For the iOS simulator, build a standalone app with `exact build ios --sdk simulator`.
+The prebuilt host used by `exact dev ios` cannot load the map provider.
 Other targets refuse any import from `@exact/maps`, including a type alone.
 
 ```contract
@@ -269,11 +271,11 @@ component App:
 ```
 
 Give the map a width and height. The center uses degrees. Each increase
-of one in `zoom` doubles the scale. Set it from 0 to 22. MapKit may
-limit the range for the current viewport.
+of one in `zoom` doubles the scale. Both the requested and reported zoom
+are clamped to the range 0 to 22. MapKit may limit the scale further.
 
 After a pan, pinch or camera update settles, `onregionchange` receives
-the actual `center`, `zoom` and `bounds`. The bounds have `north`,
+the visible `center` and `bounds` along with `zoom`. The bounds have `north`,
 `south`, `east` and `west` in degrees. When the map crosses the
 antimeridian, `east` is less than `west`.
 
