@@ -440,7 +440,9 @@ fn attach_span(obj: &mut serde_json::Value, span: Span, prov: Option<&Provenance
     obj["end_col"] = serde_json::json!(span.end_col);
 }
 
-fn providers(c: &Component) -> impl Iterator<Item = (&'static str, &contract_syntax::Binding)> {
+pub(crate) fn providers(
+    c: &Component,
+) -> impl Iterator<Item = (&'static str, &contract_syntax::Binding)> {
     c.provides
         .iter()
         .map(|b| ("provide", b))

@@ -37,17 +37,39 @@ fn constant(cond: &Expr) -> Option<bool> {
 pub(super) struct Provided {
     name: String,
     value: Expr,
-    /// Nested instances may reuse names from the same slot declaration.
-    slot_owner: Option<usize>,
+    origin: Origin,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    View,
+    Slot(usize),
+    Fallback,
 }
 
 impl Provided {
-    pub(super) fn new(b: &Binding, subst: &mut Subst<'_, Expr>, slot_owner: Option<usize>) -> Self {
+    fn new(b: &Binding, subst: &mut Subst<'_, Expr>, origin: Origin) -> Self {
         Self {
             name: b.name.clone(),
             value: subst_expr(&b.expr, subst),
-            slot_owner,
+            origin,
         }
+    }
+}
+
+pub(super) fn root_providers(ctx: &mut Ctx<'_>, subst: &mut Subst<'_, Expr>, app_root: bool) {
+    let fallbacks = ctx
+        .file
+        .vnext()
+        .filter(|_| app_root)
+        .map(|v| &v.preview_fallbacks);
+    for (i, b) in ctx.file.components[0].provides.iter().enumerate() {
+        let origin = if fallbacks.is_some_and(|r| r.contains(&i)) {
+            Origin::Fallback
+        } else {
+            Origin::View
+        };
+        ctx.provides.push(Provided::new(b, subst, origin));
     }
 }
 
@@ -358,7 +380,9 @@ fn prepare_use<'a>(
                     .iter()
                     .rev()
                     .find(|p| p.name == b.name)
-                    .is_some_and(|p| p.slot_owner != Some(index))
+                    .is_some_and(|p| {
+                        p.origin != Origin::Slot(index) && p.origin != Origin::Fallback
+                    })
             })
             .map(|b| format!("`{}`", b.name))
             .collect();
@@ -942,7 +966,7 @@ fn prepare_use<'a>(
             exposes: c
                 .exposes
                 .iter()
-                .map(|b| Provided::new(b, &mut child, Some(index)))
+                .map(|b| Provided::new(b, &mut child, Origin::Slot(index)))
                 .collect(),
             outer: ctx.fill.clone(),
             instance: ctx.instance,
@@ -968,7 +992,7 @@ fn prepare_use<'a>(
     let provides = c
         .provides
         .iter()
-        .map(|b| Provided::new(b, &mut child, None))
+        .map(|b| Provided::new(b, &mut child, Origin::View))
         .collect();
     Some(Prepared {
         view,

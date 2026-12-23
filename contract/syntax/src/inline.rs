@@ -556,9 +556,7 @@ fn expand_prepared(
     };
     let none = BTreeMap::new();
     let mut subst = Subst::new(&none, &records);
-    for b in &source.provides {
-        ctx.provides.push(Provided::new(b, &mut subst, None));
-    }
+    use_node::root_providers(&mut ctx, &mut subst, app_root);
     // The implicit not-found screen wraps the expanded outlet (LLP 1116.009 D2).
     let outlet_view = routes::expand_outlets(file, &source.view);
     let view_after_outlet = outlet_view.as_deref().unwrap_or(&source.view);

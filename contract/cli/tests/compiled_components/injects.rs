@@ -119,6 +119,65 @@ component Icon:
 const GROUPS: &str = include_str!("../../../../semantics/corpus/components/slot-bindings.contract");
 
 #[test]
+fn slot_bindings_supply_preview_actions() {
+    let src = format!(
+        r#"{GROUPS}
+component Standalone:
+  inject:
+    pick: action()
+  view:
+    button "Pick" press=pick
+
+preview "Group":
+  provide:
+    prefix = "preview"
+  column:
+    Group():
+      Item(label="one")
+    Standalone()
+preview "Collision":
+  provide:
+    prefix = "preview"
+    pick = 0
+  Group():
+    Item(label="one")
+"#
+    );
+    let report =
+        contract::verify_previews_path_json("app.contract".as_ref(), None, Some(&src)).unwrap();
+    let group = &report["previews"][0];
+    assert_eq!(group["status"], "ok", "{report}");
+    assert_eq!(group["a11y_tree"][0]["label"], "preview/none");
+    assert_eq!(
+        report["previews"][1]["diagnostics"][0]["id"],
+        "syntax-slot-name-taken"
+    );
+}
+
+#[test]
+fn slot_bindings_trace_action_typos_to_the_group() {
+    let src = GROUPS.replace("pick = select", "pick = selct");
+    let errors = contract::compile_path_source_all("app.contract".as_ref(), &src, false)
+        .err()
+        .unwrap();
+    let handler = errors
+        .iter()
+        .find(|e| e.id == "type-unknown-function")
+        .unwrap();
+    assert!(
+        handler.message.ends_with("did you mean `select`?"),
+        "{handler}"
+    );
+    assert_eq!(handler.related.len(), 1);
+    let span = handler.related[0].span;
+    let line = src.lines().nth(span.line as usize - 1).unwrap();
+    assert_eq!(
+        &line[span.col as usize - 1..span.end_col as usize - 1],
+        "selct"
+    );
+}
+
+#[test]
 fn slot_bindings_follow_the_nearest_group_and_keep_other_caller_providers() {
     use crate::compiled_components::{boot, find_by_test_id, Event, PropId};
     // The accessible button lowers inline. A plain button also exercises
