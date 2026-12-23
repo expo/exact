@@ -228,13 +228,21 @@ export default {
     layers = []
     sources = new Map()
     constructor({container}) { this.container = container; window.metro = this }
-    on(event, handler) { if (event === 'style.load') this.load = handler }
-    setStyle() { queueMicrotask(this.load) }
+    on(event, handler) { this[event] = handler }
+    setStyle(url) {
+      if (url === '/style.json') queueMicrotask(this['style.load'])
+    }
     jumpTo(camera) { this.camera = camera }
-    addSource(id, {data}) { this.sources.set(id, data.geometry) }
+    addSource(id, {data}) {
+      this.sources.set(id, {geometry: data.geometry, setData(next) { this.geometry = next.geometry }})
+    }
+    getSource(id) { return this.sources.get(id) }
     removeSource(id) { this.sources.delete(id) }
     addLayer(layer) { this.layers.push(layer) }
     removeLayer(id) { this.layers = this.layers.filter(layer => layer.id !== id) }
+    moveLayer(id) { this.layers.push(...this.layers.splice(this.layers.findIndex(l => l.id === id), 1)) }
+    setPaintProperty(id, key, value) { this.layers.find(l => l.id === id).paint[key] = value }
+    remove() { this.container.remove() }
   },
   Marker: class {
     constructor({element}) { this.button = element }
@@ -242,6 +250,7 @@ export default {
     getLngLat() { return {toArray: () => this.point} }
     setLngLat(point) { this.point = point; return this }
     addTo(map) { map.container.append(this.button); map.pin = this.button; return this }
+    remove() { this.button.remove() }
   },
 }
 `);
@@ -465,14 +474,58 @@ test('metro overlays update beneath a retained price button', async () => {
     {'fill-color': '#64b5f6'}, {'line-color': '#164985', 'line-width': 2},
     {'line-color': '#d42e12', 'line-width': 6},
   ]);
-  expect(await evaluate('[...metro.sources.values()]')).toEqual([
+  expect(await evaluate('[...metro.sources.values()].map(s => s.geometry)')).toEqual([
     {type: 'Polygon', coordinates: [[[19.99,10],[20,10.01],[20.01,10],[19.99,10]]]},
     {type: 'LineString', coordinates: [[19.99,10],[20,10],[20.01,10]]},
   ]);
-  await evaluate("window.price = metro.pin; window.area = metro.layers[0]; document.querySelector('button').click()");
+  await evaluate(`window.price = metro.pin; window.area = metro.layers[0];
+    window.panned = metro.camera = {center: [21, 11], zoom: 14};
+    document.querySelector('button').click()`);
   await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2 && metro.sources.size === 1');
-  expect(await evaluate('metro.pin === price && metro.layers[0] === area')).toBe(true);
+  expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
+  await evaluate("document.querySelector('button').click()");
+  await fixtureReady({ evaluate }, 'route restored', 'metro.layers.length === 3 && metro.sources.size === 2');
+  expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
+  expect(await evaluate('metro.getSource(metro.layers[2].source).geometry.type')).toBe('LineString');
   expect(await evaluate('price.getAttribute("aria-label")')).toBe('$249');
   await evaluate('price.click()');
   await fixtureReady({ evaluate }, 'price selected', "document.body.innerText.includes('flat')");
+}, 60000);
+
+test('metro overlays change in place and the view retires its price button', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/metro/?edit`, 'window.metro?.layers.length === 3');
+  const result = await evaluate(`(async () => {
+    const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+    const View = (await import(asset.name)).roster['map-view'].view;
+    const center = {latitude: 10, longitude: 20};
+    const east = {...center, longitude: 21};
+    const north = {...center, latitude: 11};
+    const line = {id: 'metro', coordinates: [center, east], color: '#000000', width: 2, zIndex: 1};
+    const props = {styleUrl: '/style.json', center, zoomLevel: 13, polylines: [line],
+      polygons: [{...line, coordinates: [center, east, north], fillColor: '#ffffff', zIndex: 0}],
+      markers: [{id: 'flat', coordinate: center, label: '$249'}]};
+    const emitted = [];
+    const view = new View({element: document.body, props, events: {emit: name => emitted.push(name)}});
+    await Promise.resolve();
+    const {map} = view;
+    const {layers: [fill, stroke, route], pin} = map;
+    const source = map.getSource(route.source);
+    view.setProps({...props, polylines: [{...line, coordinates: [north, east], color: '#ff0000', width: 5, zIndex: -1}]});
+    const retained = map.getSource(route.source) === source && map.layers[0] === route
+      && map.layers[1] === fill && map.layers[2] === stroke;
+    for (const styleUrl of ['/bad.json', '/missing.json']) {
+      view.setProps({...props, styleUrl});
+      map.error();
+      map.error();
+    }
+    view.destroy();
+    pin.click();
+    return {retained, points: source.geometry.coordinates, paint: route.paint, emitted,
+      released: pin.onclick === null && !pin.isConnected && view.markers.size === 0};
+  })()`);
+  expect(result.points).toEqual([[20, 11], [21, 10]]);
+  expect(result.paint).toEqual({'line-color': '#ff0000', 'line-width': 5});
+  expect(result.retained).toBe(true);
+  expect(result.emitted).toEqual(['unavailable', 'unavailable']);
+  expect(result.released).toBe(true);
 }, 60000);

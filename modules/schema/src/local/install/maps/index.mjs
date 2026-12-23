@@ -55,7 +55,6 @@ class MapView {
   constructor({ element, props, events }) {
     this.events = events;
     this.markers = new Map();
-    this.drawn = new Map();
     this.host = element.ownerDocument.createElement('div');
     this.host.style.height = '100%';
     element.append(this.host);
@@ -68,10 +67,12 @@ class MapView {
     try {
       this.map = new maplibre.Map({ container });
       this.map.on('error', () => {
-        if (!this.ready) events.emit('unavailable', 'Check the map style URL and access to its resources');
+        if (this.styleState !== 'loading') return;
+        this.styleState = 'failed';
+        events.emit('unavailable', 'Check the map style URL and access to its resources');
       });
       this.map.on('style.load', () => {
-        this.ready = true;
+        this.styleState = 'ready';
         this.draw();
       });
       this.setProps(props);
@@ -86,13 +87,13 @@ class MapView {
     if (zoomLevel < -2 || zoomLevel > 22) throw Error('Set zoomLevel between -2 and 22');
     const next = position(center);
     const pins = keyed(markers.map(item => ({ ...item, point: position(item.coordinate) })));
-    const overlays = [...polygons, ...polylines].sort((a, b) => a.zIndex - b.zIndex);
-    this.overlays = keyed(overlays.map(overlay));
+    const ordered = [...polygons, ...polylines].sort((a, b) => a.zIndex - b.zIndex);
+    const overlays = keyed(ordered.map(overlay));
     if (this.styleUrl !== styleUrl) {
-      this.styleUrl = styleUrl;
-      this.ready = false;
-      this.drawn.clear();
       this.map.setStyle(styleUrl, { diff: false });
+      this.styleUrl = styleUrl;
+      this.styleState = 'loading';
+      this.drawn = new Map();
     }
     const camera = {};
     if (!same(this.center, next)) camera.center = next;
@@ -100,8 +101,12 @@ class MapView {
     if (Object.keys(camera).length) this.map.jumpTo(camera);
     this.center = next;
     this.zoom = zoomLevel;
-    if (this.ready) this.draw();
+    this.overlays = overlays;
+    if (this.styleState === 'ready') this.draw();
+    this.setMarkers(pins);
+  }
 
+  setMarkers(pins) {
     for (const [id, pin] of this.markers) {
       if (!pins.has(id)) {
         pin.getElement().onclick = null;
@@ -161,7 +166,7 @@ class MapView {
   }
 
   destroy() {
-    for (const pin of this.markers.values()) pin.remove();
+    this.setMarkers(new Map());
     this.map?.remove();
     this.host.remove();
   }
