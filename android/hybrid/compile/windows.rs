@@ -108,10 +108,6 @@ impl Features {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
             sources.push(src.join("fields/InputEditTextStub.kt"));
         }
-        if self.keyboard {
-            sources.retain(|p| !p.ends_with("KeyboardMotionStub.kt"));
-            sources.push(src.join("keyboard/KeyboardMotion.kt"));
-        }
         if self.tier2 {
             sources.retain(|p| !p.ends_with("Tier2HostStub.kt"));
             sources.extend(kotlin_files(&src.join("tier2"))?);
@@ -129,6 +125,7 @@ impl Features {
             (self.inline_controls, "paragraph", "InlineControls"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
+            (self.keyboard, "keyboard", "KeyboardMotion"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
@@ -153,7 +150,12 @@ impl Features {
                 sources.push(src.join("images/ImageSizes.kt"));
             }
             sources.push(src.join("symbols/ExactSymbolRenderer.kt"));
-            for name in ["AppFiles.kt", "ImageDiskCache.kt", "ImageStore.kt"] {
+            for name in [
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageDiskCache.kt",
+                "ImageStore.kt",
+            ] {
                 sources.push(src.join("images").join(name));
             }
             let hybrid = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid");
