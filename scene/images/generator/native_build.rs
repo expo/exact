@@ -101,3 +101,62 @@ pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
         }
     }
 }
+
+pub(super) fn select_extensions(table: &mut Value, geometry: bool, interest: bool) {
+    if geometry {
+        let events = table["geometry_events"].take();
+        table["native_events"].as_array_mut().unwrap().extend(list(&events).iter().cloned());
+    }
+    for row in table["tables"].as_array_mut().unwrap() {
+        if geometry {
+            if let Value::Array(fields) = row["geometry_fields"].take() {
+                row["native_fields"].as_array_mut().unwrap().extend_from_slice(&fields);
+                row["default_fields"] = Value::Array(fields);
+            }
+        }
+        if interest && row.get("interest_fields").is_some() {
+            row["native_fields"] = row["interest_fields"].take();
+            row["default_fields"] = row["native_fields"].clone();
+            let range = row["interest_commands"].take();
+            let command = row["fields"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|f| f[0] == "command")
+                .unwrap();
+            command[2] = range;
+        }
+    }
+}
+
+pub(super) fn optional_record(
+    table: &Value,
+    row: &Value,
+    native: bool,
+    extra: &[Value],
+    rust: &mut String,
+    c: &mut String,
+) {
+    let extension =
+        [("geometry_fields", "EXACT_GEOMETRY_OBSERVERS"), ("interest_fields", "EXACT_INTEREST")]
+            .into_iter()
+            .find_map(|(key, flag)| Some((row[key].as_array()?, flag)))
+            .filter(|_| native);
+    if let Some((fields, flag)) = extension {
+        w!(c, "#ifdef {flag}\n");
+        let expanded = [extra, fields.as_slice()].concat();
+        record(&mut String::new(), c, s(row), list(&row["fields"]), &expanded, &[]);
+        if flag == "EXACT_GEOMETRY_OBSERVERS" {
+            for event in list(&table["geometry_events"]) {
+                let name = s(&event[0]).to_uppercase();
+                w!(c, "#define EXACT_GEOMETRY_{name} {}U\n", event[1]);
+            }
+        }
+        w!(c, "#else\n");
+    }
+    let defaults = row["default_fields"].as_array().map_or(&[][..], Vec::as_slice);
+    record(rust, c, s(row), list(&row["fields"]), extra, defaults);
+    if extension.is_some() {
+        w!(c, "#endif\n");
+    }
+}

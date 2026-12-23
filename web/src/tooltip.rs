@@ -1,4 +1,5 @@
-use crate::{plan::Plan, projection::Page, routes::select_template};
+use crate::{plan::Plan, projection::Page, props, routes::select_template};
+use exact_kernel_style::PropId;
 use serde::Deserialize;
 
 #[derive(Clone, Copy, Default, Deserialize)]
@@ -41,12 +42,29 @@ impl Policy {
     }
 
     pub(crate) fn publish(self, plan: &Plan, page: &mut Page) {
+        let interest = plan
+            .view_nodes()
+            .any(|(site, _)| props::has_prop(plan, site, PropId::Interestfor));
+        if !interest
+            && !plan.view_nodes().any(|(site, _)| {
+                props::literal(plan, site, PropId::AccessibilityRole).as_deref() == Some("tooltip")
+                    && props::literal(plan, site, PropId::Popover).as_deref() == Some("manual")
+            })
+        {
+            return;
+        }
         let rules = &mut *plan.facts.part_rules.borrow_mut();
-        rules.insert("[role=tooltip][popover=manual]:popover-open{position:fixed;inset:auto;margin:0;pointer-events:none;max-height:100vh;box-sizing:border-box}:where([role=tooltip][popover=manual]:popover-open){width:max-content;max-width:100vw;white-space:normal;overflow-wrap:anywhere}".into());
+        let tip = if interest {
+            ":is([role=tooltip][popover=manual],[data-exact-hint])"
+        } else {
+            "[role=tooltip][popover=manual]"
+        };
+        rules.insert(format!("{tip}:popover-open{{position:fixed;inset:auto;margin:0;pointer-events:none;max-height:100vh;box-sizing:border-box}}:where({tip}:popover-open){{width:max-content;max-width:100vw;white-space:normal;overflow-wrap:anywhere}}"));
         if self.show_shortcuts {
             rules.insert("[role=tooltip][data-tooltip-shortcut]::after{content:attr(data-tooltip-shortcut);margin-inline-start:.5em;white-space:nowrap}".into());
         }
-        let source = select_template(include_str!("tooltip.js"), "chord", self.show_shortcuts);
+        let source = select_template(include_str!("tooltip.js"), "interest", interest);
+        let source = select_template(&source, "chord", self.show_shortcuts);
         let source = select_template(&source, "drag", self.ignore_drags);
         let source = select_template(&source, "background", self.dismiss_on_background_move);
         let source = select_template(&source, "keydown", self.dismiss_on_keydown);

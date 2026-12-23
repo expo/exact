@@ -631,6 +631,10 @@ fn lower_body<'a>(
         }
         l.resources.push(id);
     }
+    let interest = menu_rows::interest(&full_ex.root.view)?;
+    if let Some(sites) = &mut l.sites {
+        sites.interest = interest;
+    }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
     for (i, m) in root.mutations.iter().enumerate() {

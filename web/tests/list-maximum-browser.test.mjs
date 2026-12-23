@@ -10,7 +10,7 @@ import { tool } from '../../tools/browser/paths.mjs';
 import { fixtureReady } from './support/browser.mjs';
 import { once } from './support/differential.mjs';
 
-import { intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
+import { interestHints, intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
 import { dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
 import { componentPercent, functionIcons, imageAlternatives, symbolTests } from './support/component-values.mjs';
 import { registerPublications } from './support/publications.mjs';
@@ -1454,4 +1454,15 @@ for (const dev of [false, true]) {
       }
     }
   }, 30000);
+}
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  test(`interestfor opens only the current row's tooltip in ${engine}`, async () => {
+    const host = engine === 'chromium' ? browser : await suiteBrowser(engine);
+    try {
+      await interestHints(build, (html, run) => visit(html, run, undefined, host), engine);
+    } finally {
+      if (host !== browser) await host.close();
+    }
+  }, 15000);
 }

@@ -61,7 +61,21 @@ Bind `beforeunload=leave` on the editor and call `preventDefault()` in `leave` o
 
 ## Show a tooltip
 
-For a delayed hint, give its element `id="hint" role="tooltip" popover="manual"` and reference it from the control with `aria-describedby="hint"`. Inside a dialog, put both elements in that dialog. In a keyed list, give each row its own pair. The browser shows the hint near the pointer after 380 ms or centered on a keyboard-focused control after 180 ms.
+On the web and macOS, put `interestfor` on a button or link. Give its popover a matching literal `id` in the same component, branch and row. The same pair of names works in every keyed row.
+
+```text
+component App:
+  view:
+    column:
+      for label in ["Draft", "Report"] key=label:
+        row:
+          button label interestfor="tip" aria-describedby="tip"
+          text ("Save " + label) id="tip" role="tooltip" popover="hint"
+```
+
+Hovering or focusing the button from the keyboard opens the row’s hint above the scrolling content. Leaving the button, moving focus away or pressing Escape dismisses it. The button keeps its press action. Touch does not start a hover timer. AppKit uses the system tooltip delay unless you supply the delay settings below.
+
+On the web you can also give the hint `id="hint" role="tooltip" popover="manual"` and reference it from the control with `aria-describedby="hint"`. Inside a dialog, put both elements in that dialog. In a keyed list, give each row its own pair. The browser shows the hint near the pointer after 380 ms or centered on a keyboard-focused control after 180 ms.
 
 By default, Escape dismisses a visible hint and keeps focus on the control. During the delay, Escape cancels the hint and can still close a dialog or menu. Opening an automatic popover (`popover="auto"`) cancels a pending hint or dismisses a visible one. Opening another manual popover leaves the hint alone.
 

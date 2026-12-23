@@ -154,3 +154,75 @@ fn walk(nodes: &[Node], in_menu: bool, ids: &BTreeMap<&str, Kind>, out: &mut Vec
         }
     }
 }
+
+/// An interest target must exist whenever its invoker does. Each arm and
+/// keyed row has its own set of ids, even in a shared component body.
+pub(crate) fn interest(view: &[Node]) -> Result<Option<contract_syntax::Span>, LowerError> {
+    if !Node::walk(view)
+        .any(|n| matches!(n, Node::Element { attrs, .. } if has(attrs, "interestfor")))
+    {
+        return Ok(None);
+    }
+    let mut scopes = vec![view];
+    let mut first = None;
+    while let Some(scope) = scopes.pop() {
+        let mut pending: Vec<_> = scope.iter().collect();
+        let mut targets = BTreeMap::new();
+        let mut invokers = Vec::new();
+        while let Some(node) = pending.pop() {
+            if matches!(
+                node,
+                Node::Each { .. } | Node::When { .. } | Node::Match { .. }
+            ) {
+                scopes.extend(node.child_lists());
+                continue;
+            }
+            pending.extend(node.child_lists().flatten());
+            let Node::Element {
+                tag,
+                attrs,
+                instance,
+                ..
+            } = node
+            else {
+                continue;
+            };
+            if let Some(id) = literal(attrs, "id") {
+                let hint = match literal(attrs, "popover") {
+                    Some("hint") => true,
+                    Some("manual") => literal(attrs, "role") == Some("tooltip"),
+                    _ => false,
+                };
+                targets
+                    .entry((instance, id))
+                    .and_modify(|unique| *unique = false)
+                    .or_insert(hint);
+            }
+            if let Some(attr) = attrs.iter().find(|a| a.name == "interestfor") {
+                invokers.push((instance, tag, attr));
+            }
+        }
+        for (instance, tag, attr) in invokers {
+            let name = match &attr.value {
+                Expr::Str(id, _) if !id.is_empty() && !id.contains(char::is_whitespace) => {
+                    Some(id.as_str())
+                }
+                _ => None,
+            };
+            if !matches!(tag.as_str(), "button" | "link")
+                || name.and_then(|id| targets.get(&(instance, id))) != Some(&true)
+            {
+                let name = name.unwrap_or("tip");
+                return crate::err(
+                    "lower-attr-value",
+                    format!(
+                        r#"Write `interestfor="{name}"` on a button or link and give one popover in the same component, branch and row `id="{name}" popover="hint"`. Use matching literal ids."#
+                    ),
+                    attr.span,
+                );
+            }
+            first.get_or_insert(attr.span);
+        }
+    }
+    Ok(first)
+}

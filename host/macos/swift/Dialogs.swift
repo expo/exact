@@ -153,7 +153,9 @@ final class MacDialogHost {
     openSheets[id] != nil || openAlerts[id] != nil || openPopovers[id] != nil
   }
   var inputWindow: NSWindow? {
-    stack.last.flatMap { openAlerts[$0.node]?.window ?? host?.views[$0.node]?.window }
+    stack.last { $0.node != host?.interest.shown }.flatMap {
+      openAlerts[$0.node]?.window ?? host?.views[$0.node]?.window
+    }
   }
   func requestCloseTopmost() {
     if let top = stack.last { requestCloseDialog(top.node) }
@@ -211,7 +213,9 @@ final class MacDialogHost {
     host?.keyViewLoopDirty = true
     guard let host, !host.retired, let session = host.session else { return }
     pendingClose = pendingClose.filter { isOpenDialog($0.key) }
-    if !publishAppDialogStack(session, stack.map(\.node)) {
+    var presented = stack.map(\.node)
+    if let hint = host.interest.shown { presented.removeAll { $0 == hint } }
+    if !publishAppDialogStack(session, presented) {
       // Retry with the current stack if input filled the worker queue.
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self] in
         self?.reportPresentedStack()
@@ -233,7 +237,7 @@ final class MacDialogHost {
         dismissDialog(id, notifyClose: false, retiring: true)
         continue
       }
-      if missingPrompt(id, in: snapshot) {
+      if host?.interest.stale(id, snapshot) == true || missingPrompt(id, in: snapshot) {
         dismissDialog(id, notifyClose: false)
         continue
       }
@@ -287,7 +291,8 @@ final class MacDialogHost {
 
   /// Handle pressing an invoker (`commandfor` / `command`) or a dialog action part (`part == 4`).
   func handleInvokerOrPart(_ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String) -> Bool {
-    let inv: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
+    let row: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
+    let inv = row?.command == 0 ? nil : row
     let part: ExactSceneDialogPart? = snapshot.row(buttonId, .dialogpart)
     let partOwner = part?.part == 4 ? part?.owner : nil
     guard partOwner != nil || inv != nil,
@@ -457,7 +462,7 @@ final class MacDialogHost {
       host.resnapDescendants(dialogId, in: snapshot)
       present(opening)
       notifyToggle(opening, open: true)
-      focusInitialField()
+      if host.interest.shown != dialogId { focusInitialField() }
       return
     }
 
@@ -574,6 +579,7 @@ final class MacDialogHost {
     let alert = openAlerts.removeValue(forKey: dialogId)
     let sheetWin = openSheets.removeValue(forKey: dialogId)
     let popover = openPopovers.removeValue(forKey: dialogId)
+    host?.interest.closed(dialogId)
     if stack.last?.node == dialogId { cancelPointer() }
     guard alert != nil || sheetWin != nil || popover != nil else { return }
     stack.first { $0.node == dialogId }?.detach?()

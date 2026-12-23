@@ -62,6 +62,8 @@ pub fn build_target_origin_archive_with_options(
         (plan.literal_colours, "exact_no_scene_colours"),
         (plan.appkit_host, "exact_host_appkit"),
         (markdown, "exact_apple_markdown"),
+        (plan.interest, "exact_interest"),
+        (plan.interest, "exact_invokers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (plan.button_hints, "exact_advisory"),
     ]));
@@ -73,6 +75,7 @@ pub fn build_target_origin_archive_with_options(
             (plan.images, "-img"),
             (plan.literal_colours, "-lit"),
             (plan.appkit_host, "-mac"),
+            (plan.interest, "-interest"),
             (plan.geometry_observers, "-geometry"),
             (plan.button_hints, "-advisory"),
             (plan.debug_info, "-dbg"),

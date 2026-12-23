@@ -313,6 +313,22 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         @MainActor "macTabFocusNode(_ view: NSView) -> UInt32?" => "(view as? MacTabStrip)?.selectedNode", "nil";
     }
     emit_scroll_and_recycle_links(selected, header, swift);
+    if selected.archive_plan.interest {
+        for (name, delay) in ["Hover", "Focus"].into_iter().zip(selected.tooltip_delays) {
+            let delay = delay.map_or_else(|| "nil".to_string(), |n| n.to_string());
+            swift.push_str(&format!("let mac{name}Delay: Int? = {delay}\n"));
+        }
+    }
+    swift_sources!(swift; selected.archive_plan.interest => [include_str!("../swift/Interest.swift")]
+        else r#"
+struct MacInterest {
+  var shown: UInt32? { nil }
+  @inline(__always) func update(_ host: SessionView, _ hit: NSView?, keyboard: Bool) {}
+  @inline(__always) func stale(_ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
+  @inline(__always) func closed(_ id: UInt32) {}
+  @discardableResult @inline(__always) func dismiss(_ host: SessionView) -> Bool { false }
+}
+"#);
     swift_sources!(swift; selected.hover => [include_str!("../swift/Hover.swift")]
         else "extension SessionView { @inline(__always) func updateHover(_ hit: NSView?) {} }\n");
     emit_router_and_href_links(selected, header, swift);

@@ -108,6 +108,8 @@ pub struct Sites {
     pub modal_detents: Box<[Span]>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
+    /// First tooltip invoker for host admission.
+    pub interest: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First applied dialog backdrop declaration.
@@ -412,6 +414,7 @@ impl Sites {
                 Box::default()
             },
             mouse_detail: None,
+            interest: None,
             share_paths: Default::default(),
             backdrop: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),

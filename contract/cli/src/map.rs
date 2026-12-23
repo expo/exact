@@ -190,6 +190,14 @@ impl SourceMap {
             self.sources
                 .resolve(contract_lower::LowerError { id, message, span }.into())
         };
+        if let Some(span) = sites
+            .interest
+            .filter(|_| !matches!(target, "web" | "macos"))
+        {
+            return Err(vec![refusal("lower-attr-tag", span, format!(
+                "`interestfor` needs hover and keyboard tooltip presentation on `{target}`. Use `aria-describedby` for help text or an explicit `showPopover` on hosts with popovers."
+            ))]);
+        }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
                 "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \

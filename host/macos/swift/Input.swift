@@ -106,6 +106,7 @@ extension SessionView {
     // A list moving under a resting pointer hands hover to its row once it settles.
     if resting, appDefersRestingPointer(hit) { return }
     if let motion { pointerInput.moved(self, motion, hit) }
+    interest.update(self, hit, keyboard: false)
     updateHover(hit)
     if let cursor = pointerInput.cursor(hit) {
       currentCursor = cursor
@@ -142,6 +143,7 @@ extension SessionView {
   }
 
   func leavePointer() {
+    interest.update(self, nil, keyboard: false)
     updateHover(nil)
     currentCursor = pointerInput.cursor(nil) ?? .arrow
   }
@@ -215,6 +217,7 @@ extension SessionView {
     if editorData.delivered === event { return true }
     flushPendingFocusOut()
     guard let session, let snapshot else { return false }
+    if event.keyCode == 53, interest.dismiss(self) { return true }
     let modalOpen = macosHasDialogs && appOpenDialogsCount(self) > 0
     if modalOpen && (event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1B}") {
       requestCloseTopmostAppDialog(self)
@@ -244,6 +247,7 @@ extension SessionView {
     stillEligible: () -> Bool = { true }
   ) -> Bool {
     flushPendingFocusOut()
+    interest.dismiss(self)
     guard let session, let snapshot else { return false }
     // The toolbar owns Back while it covers the header button.
     if !shortcut, queuedGeneration == nil, appToolbarBack(self)?.id == id {
@@ -377,6 +381,9 @@ final class ExactWindow: NSWindow {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if macVideoBlocksFocus(responder) { return false }
     let accepted = super.makeFirstResponder(responder)
+    if accepted, let host = sessionView {
+      host.interest.update(host, firstResponder as? NSView, keyboard: true)
+    }
     syncAppEditorKeys(self)
     return accepted
   }
