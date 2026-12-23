@@ -18,6 +18,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod items;
 
+pub(super) fn modal_target(
+    rows: &exact_scene::Rows<exact_scene::Invocation>,
+    node: u32,
+) -> Option<u32> {
+    let (inv, _) = rows.get(&u64::from(node))?;
+    (inv.command == exact_scene::dialog_command(exact_scene::DialogAction::ShowModal))
+        .then_some(inv.target)
+}
+
 pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {
     (bar.bar != Bar::Hidden as u32 && bar.scroll != 0).then_some(bar.mode == 2)
 }
@@ -381,7 +390,7 @@ impl Navigation {
             if !self.drawn_bars {
                 self.publish_toolbar(sides, r.node);
             }
-            let back = route_back.map_or(0, |name| self.find_back_control(r.node, name));
+            let back = route_back.map_or(0, |name| self.find_back_control(r.node, name, sides));
             let implicit_backgrounds =
                 if r.key
                     .and_then(|key| sides.entries.get(&key))
@@ -508,7 +517,7 @@ impl Navigation {
         (flags, results, watched)
     }
 
-    fn find_back_control(&self, route: u32, back_name: &str) -> u32 {
+    fn find_back_control(&self, route: u32, back_name: &str, sides: &Sides) -> u32 {
         if !self.names.contains_key(back_name) {
             return 0;
         }
@@ -522,7 +531,9 @@ impl Navigation {
             {
                 continue;
             }
-            if node.props.facts & fact::PRESS != 0 && node.props.name.as_deref() == Some(back_name)
+            if node.props.name.as_deref() == Some(back_name)
+                && (node.props.facts & fact::PRESS != 0
+                    || (cfg!(exact_invokers) && modal_target(&sides.invocations, cur).is_some()))
             {
                 return cur;
             }

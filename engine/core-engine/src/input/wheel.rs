@@ -198,7 +198,8 @@ where
             _ => None,
         };
         let record = swipe_record(&swipe);
-        let result = if phase == "ended" {
+        let step = matches!(guard, None | Some(BackGuard::Press(_)));
+        let result = if phase == "ended" && step {
             let url = match back {
                 true => &history.stack[history.stack.len() - 2].1,
                 false => history.ahead.last().unwrap(),
@@ -238,6 +239,11 @@ where
         if let Some(current) = &mut self.view.entries.history {
             if result == Verdict::Accepted && current.visit() == Some(visit) {
                 current.active = active;
+                // The swipe report can change the visit before the prompt opens.
+                #[cfg(exact_invokers)]
+                if let ("ended", Some(BackGuard::Modal(opener))) = (phase, guard) {
+                    self.view.dialogs.openers.push(opener);
+                }
             }
         }
         result

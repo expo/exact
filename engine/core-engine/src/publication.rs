@@ -434,23 +434,22 @@ impl<const SELECT: u32> Sites<SELECT> {
                 tables.sides.entries.insert(visit, (entry, url));
             }
         }
-        if self.back_guards && !tables.sides.entries.is_empty() {
-            structure::apply_back_guards(
-                &reader,
-                |n| numbers.id(n),
-                |slot, allow_pop| self.guards_back(core, slot, allow_pop),
-                &mut tables.sides.entries,
-            );
+        #[cfg(exact_native)]
+        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+            dialogs.publish(&mut tables, native_links, numbers, &rows, &reader, core)?;
         }
+        self.apply_back_guards(
+            core,
+            |n| numbers.id(n),
+            #[cfg(exact_native)]
+            &tables.sides.invocations,
+            &mut tables.sides.entries,
+        );
         #[cfg(exact_native)]
         if let Some(tree) = &mut navigation {
             let sides = &mut tables.sides;
             tree.publish(&reader, numbers, sides, &entries.pushed, &self.plan)?;
             self.publish_tab_bars(&reader, numbers, &mut tables);
-        }
-        #[cfg(exact_native)]
-        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            dialogs.publish(&mut tables, native_links, numbers, &rows, &reader, core)?;
         }
         #[cfg(exact_native)]
         if self.reorder {
@@ -602,14 +601,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             self.keep_paint_order(node, &last.tables.sides, &mut tables.sides);
             core.table_work().count(|c| c.sites_projected += 1);
         }
+        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+            next.dialogs
+                .publish(tables, links, numbers, &next.rows, &reader, core)?;
+        }
         if let Some(nav) = &mut next.nav {
             let sides = &mut tables.sides;
             nav.publish(&reader, numbers, sides, &entries.pushed, &self.plan)?;
             self.publish_tab_bars(&reader, numbers, tables);
-        }
-        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            next.dialogs
-                .publish(tables, links, numbers, &next.rows, &reader, core)?;
         }
         self.publish_scene_wide(core, numbers, Some(&tables.items), &mut tables.sides);
         Ok(next)

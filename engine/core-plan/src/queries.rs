@@ -75,6 +75,29 @@ pub fn dialog_commands_required(plan: &Plan) -> bool {
     {
         return true;
     }
+    // Back can invoke a dialog without a host button press.
+    #[cfg(exact_invokers)]
+    if back_guards_required(plan) {
+        let matches_back = |id: Option<&str>| {
+            plan.bindings.iter().any(|b| {
+                b.is_prop(PropId::NavigationBack)
+                    && b.direct_text(plan)
+                        .zip(id)
+                        .is_none_or(|(name, id)| name == id)
+            })
+        };
+        if plan.nodes.iter().any(|node| {
+            let bindings = || crate::sites::node_bindings(plan, &node);
+            bindings().any(|b| b.is_prop(PropId::Commandfor))
+                && bindings().any(|b| {
+                    b.is_prop(PropId::Command)
+                        && b.direct_text(plan).is_none_or(|s| s == "show-modal")
+                })
+                && bindings().any(|b| b.is_prop(PropId::Id) && matches_back(b.direct_text(plan)))
+        }) {
+            return true;
+        }
+    }
     let candidate =
         |name: &str| matches!(name, "showModal" | "showPopover" | "hidePopover" | "close");
     plan.strings.iter().any(candidate)

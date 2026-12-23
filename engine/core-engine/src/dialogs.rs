@@ -2,12 +2,19 @@
 //! Compiled only under `#[cfg(all(exact_native, not(exact_core_no_std)))]`.
 use super::*;
 
+#[cfg(exact_invokers)]
+pub(super) struct Opener {
+    pub source: (u32, u32),
+    // An idle button may acquire a target on press. Back already has one.
+    pub modal: Option<(u32, u32)>,
+}
+
 #[derive(Default)]
 pub(super) struct DialogState {
     pub(super) selected: bool,
     pending: Vec<DialogCommand>,
     #[cfg(exact_invokers)]
-    pub(super) openers: Vec<(u32, u32)>,
+    pub(super) openers: Vec<Opener>,
     pub(super) in_flight: Option<(Acknowledgement, Vec<DialogCommand>)>,
     pub(super) presented: Vec<Node>,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
@@ -68,7 +75,7 @@ where
 
     // Only a button without an invocation at activation can acquire one on this press.
     #[cfg(exact_invokers)]
-    pub(super) fn idle_invoker(&self, id: exact_core::SlotId) -> Option<(u32, u32)> {
+    pub(super) fn idle_invoker(&self, id: exact_core::SlotId) -> Option<Opener> {
         if !self.view.sites.invokers {
             return None;
         }
@@ -78,7 +85,10 @@ where
         if scene.row::<exact_scene::Invocation>(node).is_some() {
             return None;
         }
-        Some((node, scene.item(node)?.node.generation))
+        Some(Opener {
+            source: (node, scene.item(node)?.node.generation),
+            modal: None,
+        })
     }
 
     pub(super) fn collect_dialog_commands(&mut self) {
@@ -134,7 +144,7 @@ where
             use DialogAction::{ShowModal, Toggle};
             let scene = self.view.scene.snapshot();
             let dialogs = &mut self.view.dialogs;
-            for source in dialogs.openers.drain(..) {
+            for Opener { source, modal } in dialogs.openers.drain(..) {
                 let Some((inv, _)) = scene.row::<exact_scene::Invocation>(source.0) else {
                     continue;
                 };
@@ -148,6 +158,11 @@ where
                 let Some(target) = scene.item(inv.target) else {
                     continue;
                 };
+                if modal.is_some_and(|mount| {
+                    !is(ShowModal) || mount != (inv.target, target.node.generation)
+                }) {
+                    continue;
+                }
                 dialogs.pending.push(DialogCommand {
                     target: inv.target,
                     action: if is(ShowModal) { ShowModal } else { Show },
@@ -205,7 +220,12 @@ where
     }
 
     pub(super) fn has_pending_dialog_commands(&self) -> bool {
-        self.view.dialogs.selected && !self.view.dialogs.pending.is_empty()
+        let dialogs = &self.view.dialogs;
+        #[cfg(exact_invokers)]
+        if !dialogs.openers.is_empty() {
+            return true;
+        }
+        dialogs.selected && !dialogs.pending.is_empty()
     }
 
     pub(super) fn bind_dialog_revision(&mut self, revision: Option<&Revision>) {

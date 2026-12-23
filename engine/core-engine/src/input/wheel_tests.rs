@@ -526,6 +526,26 @@ fn swipe_back_checks_the_named_guard_before_navigate() {
 }
 
 #[test]
+fn swipe_back_opens_the_named_dialog_instead_of_navigating() {
+    let source = STACK.replace(
+        "disabled=editing press=confirm",
+        r#"commandfor="discard" command="show-modal"
+          dialog id="discard":
+            text "Discard?""#,
+    );
+    let mut host = Host::new(&contract::compile(&source).unwrap());
+    assert!(host.engine.select_dialog_commands().unwrap());
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    assert_eq!(host.engine.go("/page", &mut vec![]), Verdict::Accepted);
+    host.apply(&Op::Present);
+    let writes = swipe(&mut host, "back");
+    assert_eq!(host.engine.url(), "/page");
+    assert_eq!(writes.len(), 1);
+    assert!(host.engine.has_in_flight_dialog_commands());
+}
+
+#[test]
 fn disabling_back_during_tracking_blocks_release_and_replay() {
     let source = STACK.replace("state editing = true", "state editing = false");
     let (mut host, target, visit) = mounted(&source);

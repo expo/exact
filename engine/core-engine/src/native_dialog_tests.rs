@@ -369,3 +369,93 @@ fn commands_require_the_right_target_kind_on_mount_and_afterwards() {
         assert!(host.apply(&Op::Press("go")).contains("Accepted"));
     }
 }
+
+#[test]
+fn back_follows_cancel_from_a_press_to_one_discard_invocation() {
+    use exact_engine_api::{DialogAction, DialogCommands, Engine};
+    let mut host = presented(
+        r#"routes nav:
+  home "/":
+    editor "/editor" modal
+component App:
+  state dirty = false
+  state locked = true
+  state mounted = true
+  action toggle:
+    mounted = !mounted
+  action open:
+    nav = push(nav, "/editor")
+  action leave:
+    nav = back(nav)
+  action edit:
+    dirty = true
+  action unlock:
+    locked = false
+  view:
+    main navigationBack="cancel" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}`:
+            button "Open" press=open testId="open"
+        if e.name == "editor":
+          column navigationKey=`${e.id}` navigationBar="auto":
+            header:
+              if dirty:
+                button "Cancel" id="cancel" testId="cancel" commandfor="discard" command="show-modal" disabled=locked
+              else:
+                button "Cancel" id="cancel" testId="cancel" press=leave
+              h1 "Edit"
+              button "Done" press=leave
+            button "Edit" press=edit testId="edit"
+            button "Unlock" press=unlock testId="unlock"
+            button "Toggle" press=toggle testId="toggle"
+            if mounted:
+              dialog id="discard" testId="discard" aria-label="Discard?":
+                text "Discard?"
+"#,
+    );
+    for (step, guards) in [
+        ("open", true),
+        ("edit", true),
+        ("unlock", true),
+        ("toggle", false),
+        ("toggle", true),
+    ] {
+        assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
+        host.apply(&Op::Present);
+        let cancel = if guards { host.node("cancel") } else { 0 };
+        let entry = host
+            .scene
+            .entries()
+            .into_iter()
+            .max_by_key(|(e, _)| e.visit)
+            .unwrap()
+            .0;
+        assert_eq!(entry.back_guarded(), guards, "after {step}");
+        assert_eq!(host.scene.row::<Chrome>(entry.node).unwrap().0.back, cancel);
+        if step == "edit" {
+            assert_eq!(host.apply(&Op::Back), "(Queued, Dropped)");
+        }
+    }
+    // A newly mounted prompt with the same name cannot receive a queued Back.
+    let original = host.node("discard");
+    assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
+    for _ in 0..2 {
+        assert_eq!(host.apply(&Op::Press("toggle")), "(Queued, Accepted)");
+    }
+    assert!(host.apply(&Op::Take).starts_with("taken"));
+    assert_ne!(host.node("discard"), original);
+    assert!(host
+        .engine
+        .acknowledge_dialogs(host.last.take().unwrap())
+        .unwrap()
+        .is_empty());
+    assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
+    assert_eq!(host.engine.url(), "/editor");
+    assert!(host.apply(&Op::Take).starts_with("taken"));
+    let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].target, host.node("discard"));
+    assert_eq!(commands[0].action, DialogAction::ShowModal);
+    assert!(host.engine.take_revision().unwrap().is_none());
+}
