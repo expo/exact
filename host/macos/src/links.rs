@@ -520,7 +520,13 @@ struct MacDocumentMotion {
          @inline(__always) func entryBackWithheld(_ e: ExactSceneEntry) -> Bool { false }\n");
 
     swift_sources!(swift; selected.visual_effects => ["func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneEffect? { snapshot.row(id, .effect) }\n"]
-        else "struct StubEffect { let opacity: Float = 1; let interactive: UInt32 = 1 }\n@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }\n");
+        else r#"struct StubEffect {
+  let opacity: Float = 1
+  let interactive: UInt32 = 1
+  let disabled_styled: UInt32 = 0
+}
+@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }
+"#);
     swift_sources!(swift; selected.text_box => [include_str!("../swift/TextBox.swift")]
         else r#"typealias MacTextBox = MacTextBase
 extension MacTextBox {

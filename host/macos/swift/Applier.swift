@@ -1195,9 +1195,7 @@ extension SessionView {
       box.headerFace = MacHeaderFace()
       configureBoxCommon(box, paint: paint)
       box.listensContextMenu = appContextTarget(snapshot, node)
-      if disabled && opacity == 1 && (pressable || node.kind == SceneKind.button.rawValue) {
-        view.alphaValue = 0.45
-      }
+      var dim = disabled && opacity == 1 && (pressable || node.kind == SceneKind.button.rawValue)
       if !(hadReusable && box.canReusePaint && macPaintMatches(previous, paint)) {
         box.needsDisplay = true
       }
@@ -1244,16 +1242,18 @@ extension SessionView {
           let font = fonts.resolve(size: size, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
           let hasBackdrop =
             macosHasMaterial && control.subviews.first.map(isAppBackdropSubview) == true
-          let borderless = faceSpec?.style == 1 || faceSpec?.style == 5
+          let borderless = faceSpec?.bezel == .borderless
           let face = control.applyNativeButton(
             title: caption.title, font: font, ink: snapshot.row(owner, .textcolour),
             drawBezel: paint == nil && !hasBackdrop && !borderless, bezels: buttonBezels,
             spec: faceSpec, isRtl: (node.flags & SceneFlag.layoutRtl) != 0)
+          if macApplyButtonAccent(face, disabled && effect?.disabled_styled != 1) { dim = false }
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {
           control.clearNativeButton()
         }
       }
+      if dim { view.alphaValue = 0.45 }
     }
     return z
   }

@@ -1,0 +1,13 @@
+component ReviewPrompt:
+  state reviews = 0
+  state paused = false
+  action review:
+    reviews = reviews + 1
+  action later:
+    paused = !paused
+  view:
+    row gap=12:
+      button "Review now" buttonStyle="bordered-prominent" press=review disabled=paused testId="review"
+      row -exact-return-presses="descendants":
+        button "Later" buttonStyle=(paused ? "filled" : "bordered") press=later testId="later"
+      text `${reviews}` testId="reviews"

@@ -919,6 +919,17 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
     assert!(!plain.contains("SceneTable.dialog"));
     assert!(!plain.contains("view is MacMaterialView"));
     assert!(!plain.contains("NSGlassEffectContainerView"));
+    for (attr, accent) in [
+        ("", false),
+        (r#" buttonStyle="filled""#, true),
+        (r#" buttonStyle="bordered-prominent""#, true),
+    ] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    button \"Go\"{attr}\n"
+        ));
+        assert_eq!(links.contains("face.applyAccent("), accent, "{attr}");
+        assert!(!links.contains("NSGlassEffectView"));
+    }
     let dialog = r#"component App:
   action show:
     showModal("sheet")

@@ -54,7 +54,11 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 `destructive=true` marks a button that deletes or discards. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style.
 
-`buttonStyle` names one of iOS's button configurations: `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`. macOS draws only the glass styles, and Android gives them a fill. Both keep their own button for the other eight. The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
+
+On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` uses the system accent color. AppKit keeps the button’s natural size and draws its pressed and disabled states. The style leaves the window’s default action and Return key behavior unchanged. `filled` uses the same accent. `plain` and `borderless` hide the bezel. macOS also draws the four glass styles.
+
+Android gives the glass styles a fill and keeps its usual button for the other eight. The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
 ## Switches, pickers and radio buttons
 

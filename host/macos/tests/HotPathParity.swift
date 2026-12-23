@@ -187,6 +187,7 @@ struct ExactSceneSlop {
 struct ExactSceneEffect {
   var opacity: Float = 1
   var interactive: UInt32 = 1
+  var disabled_styled: UInt32 = 0
 }
 
 struct ExactSceneSite {
@@ -808,7 +809,6 @@ func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { false }
 ) -> Bool { v is SceneScrollView }
 func appContextTarget(_ s: Snapshot, _ n: ExactSceneNode) -> Bool { false }
 func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
-func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec? { nil }
 func applyAppMaterialOnBox(
   _ b: SceneBoxView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, closed: Bool
 ) {}

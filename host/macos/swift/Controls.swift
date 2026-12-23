@@ -397,7 +397,8 @@ final class MacButtonBezels {
 }
 
 struct MacButtonFaceSpec: Equatable {
-  var style: UInt32 = 0
+  enum Bezel { case push, borderless, accent }
+  var bezel = Bezel.push
   var controlSize: UInt32 = 0
   var imagePlacement: UInt32 = 0
   var textAlign: UInt32 = 0
@@ -419,10 +420,30 @@ final class MacButtonFace: SceneBitmapView {
   let cell = NSButtonCell(textCell: "")
   var reported: (UInt32, UInt32, String, NSSize)?
   var selectedBezel = false
+  private var accented = false
   var titleInk: ExactSceneTextColour?
   var faceSpec = MacButtonFaceSpec()
   var isRtl = false
   override var isFlipped: Bool { false }
+
+  func applyAccent(disabled: Bool) -> Bool {
+    let accent = faceSpec.bezel == .accent && cell.isBordered
+    guard accent || accented else { return false }
+    if accent != accented {
+      // Only NSButton exposes bezelColor. Configure the cell off the view tree
+      // so the owning control keeps its action, focus and key equivalents.
+      let button = NSButton()
+      button.cell = cell
+      button.bezelColor = accent ? .controlAccentColor : nil
+      accented = accent
+    }
+    let enabled = !accent || !disabled
+    if cell.isEnabled != enabled {
+      cell.isEnabled = enabled
+      invalidateDisplay()
+    }
+    return accent
+  }
 
   // The push bezel has a fixed height even when the button has ample space.
   // Use the cell's own metrics so a later smaller caption can restore it.
