@@ -1213,9 +1213,7 @@ where
         name: &str,
         value: &str,
     ) -> Result<Vec<String>, Verdict> {
-        let Some(dev) = self.inspect.dev.as_ref() else {
-            return Err(Verdict::AppRefused);
-        };
+        let dev = self.inspect.dev.as_ref().ok_or(Verdict::AppRefused)?;
         let entry = dev.directory.join("app.contract");
         let verification = dev.locations.uses.is_none();
         let target = self.plan.page_platform().map(str::to_owned);

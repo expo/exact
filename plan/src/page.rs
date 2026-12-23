@@ -27,21 +27,25 @@ impl Plan {
         self.page_targets.first().map(|row| self.str(row.platform))
     }
 
-    pub(crate) fn needs_page_target(&self, target: &str) -> Result<bool, &'static str> {
-        match self.page_platform() {
-            Some(known) if known != target => {
-                Err("Rebuild the plan for this target to read exactPage().platform")
-            }
-            Some(_) => Ok(false),
-            None => Ok(self.resources.iter().any(|r| {
-                self.str(r.source) == SOURCE && self.field_index(r.ty, "platform").is_some()
-            })),
+    /// Reject a plan published for a different host. Portable plans have no binding.
+    pub fn check_page_target(&self, target: &str) -> Result<(), &'static str> {
+        if self.page_platform().is_some_and(|known| known != target) {
+            return Err("Rebuild the plan for this target to read exactPage().platform");
         }
+        Ok(())
+    }
+
+    pub(crate) fn needs_page_target(&self) -> bool {
+        self.page_platform().is_none()
+            && self.resources.iter().any(|r| {
+                self.str(r.source) == SOURCE && self.field_index(r.ty, "platform").is_some()
+            })
     }
 
     /// Bind a portable page or refuse a publication for another host.
     pub fn bind_page_target(&mut self, target: &str) -> Result<(), &'static str> {
-        if self.needs_page_target(target)? {
+        self.check_page_target(target)?;
+        if self.needs_page_target() {
             #[cfg(exact_no_page)]
             return Err("This host does not link exactPage()");
             #[cfg(not(exact_no_page))]

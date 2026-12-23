@@ -143,7 +143,7 @@ pub fn check_plan_target(
     map: Option<&SourceMap>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
-    if plan.page_platform().is_some_and(|known| known != target) {
+    if plan.check_page_target(target).is_err() {
         return Err(vec![name_error(
             "page-platform-target",
             format!("Rebuild the plan for {target} to read exactPage().platform"),

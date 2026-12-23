@@ -74,11 +74,7 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
     let p = (links.decoder.validate)(input, links.admits_pages::<SELECT>())
         .map_err(|e| format!("invalid format-7 plan: {e}"))?;
     #[cfg(all(exact_core_product, not(exact_core_no_std)))]
-    if p.page_platform()
-        .is_some_and(|target| target != std::env::consts::OS)
-    {
-        return Err("Rebuild the plan for this host to read exactPage().platform".into());
-    }
+    p.check_page_target(std::env::consts::OS)?;
     if p.kernel_schema_digest != catalog::KERNEL_DIGEST {
         return Err("kernel schema digest differs; recompile the plan".into());
     }
