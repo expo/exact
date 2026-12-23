@@ -16,19 +16,15 @@ pub(super) fn product(
     let required = host_dev || crate::needs_gestures(plan);
     let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
     // Both variants declare native methods. Only the full controller reads eight sample values.
-    let controller = dex.contains("exact.android.GestureController$StyleSlot");
+    let fix = if required { "add" } else { "remove" };
+    if dex.contains("exact.android.GestureController$StyleSlot") != required {
+        return Err(format!("{fix} the DEX gesture controller for this plan"));
+    }
     for name in [
         "Java_exact_android_Native_gestureCreate",
         "Java_exact_android_Native_gestureSetStyle",
     ] {
-        let linked = exports.clone().any(super::exports(name));
-        if linked != controller {
-            return Err(format!(
-                "DEX controller and {name} disagree. Rebuild DEX and library together."
-            ));
-        }
-        if linked != required {
-            let fix = if required { "add" } else { "remove" };
+        if exports.clone().any(super::exports(name)) != required {
             return Err(format!("{fix} JNI export {name}"));
         }
     }
