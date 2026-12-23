@@ -2,6 +2,9 @@
 use super::*;
 use std::process::Command;
 
+#[path = "watch_state.rs"]
+mod watch_state;
+
 /// A product with a session archive of its own: Hello on the incremental core, the same
 /// build with the current engine in the core's place, or the stampable `dev-device` host
 /// linked against `exact_core_link::dynamic(StyleColumn::Web)` (LLP 1242 D2.2).
@@ -47,6 +50,8 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
+    /// The app's id and the states that the watch trial's phone build sends.
+    pub(super) watch_state: Option<(String, Vec<String>)>,
     pub(super) links: Option<String>,
     pub(super) delivery: Option<delivery::LinkedValues>,
 }
@@ -737,6 +742,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
         (plan.localized, "exact_localized"),
+        (plan.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
     ]));
@@ -965,6 +971,7 @@ pub struct CoreArchivePlan {
     pub sheet_return: bool,
     pub modal_blur: bool,
     pub root_settings: bool,
+    pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
