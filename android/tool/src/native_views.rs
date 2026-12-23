@@ -366,12 +366,16 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let base = crate::hybrid_verify::hybrid_manifest(min_sdk);
     let mut manifest =
         exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
+    let launch = r#"android:name="exact.android.ExactActivity""#;
+    let at = manifest
+        .find(launch)
+        .ok_or("missing Android launch activity")?
+        + launch.len();
+    if !routes.is_empty() {
+        manifest.insert_str(at, r#" android:launchMode="singleTop""#);
+    }
     if let Some((name, _)) = orientation {
-        let launch = r#"android:name="exact.android.ExactActivity""#;
-        let (before, after) = manifest
-            .split_once(launch)
-            .ok_or("missing Android launch activity")?;
-        manifest = format!(r#"{before}{launch} android:screenOrientation="{name}"{after}"#);
+        manifest.insert_str(at, &format!(r#" android:screenOrientation="{name}""#));
         if name == "nosensor" {
             write(dir, "natural-orientation", "")?;
         }

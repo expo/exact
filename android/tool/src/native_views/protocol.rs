@@ -53,14 +53,12 @@ pub(super) fn stage(
 
 // The pinned aapt2 emits direct filter children indented by four spaces and
 // platform attributes by another two. Each child must have just one attribute.
-fn child<'a>(row: &[&'a str]) -> Option<(&'a str, &'a str)> {
-    let tag = row
-        .first()?
+fn child<'a>(element: &'a str, attribute: &'a str) -> Option<(&'a str, &'a str)> {
+    let tag = element
         .strip_prefix("                  E: ")?
         .split_once(' ')?
         .0;
-    let attr = row
-        .get(1)?
+    let attr = attribute
         .strip_prefix("                    A: http://schemas.android.com/apk/res/android:")?;
     let field = if tag == "data" {
         "scheme(0x01010027)="
@@ -78,12 +76,15 @@ pub(crate) fn verify(
     const ACTIVITY: &str = "          E: activity ";
     let invalid = "unexpected Android protocol intent filter in packaged manifest";
     if !routes.is_empty() {
-        let name = crate::verify::attribute(tree, ACTIVITY, "name(0x01010003)");
-        let exported = crate::verify::attribute(tree, ACTIVITY, "exported(0x01010010)");
-        if !matches!(name.as_deref(),Some([value]) if quoted(value)==Some(activity))
-            || exported != Some(vec!["true"])
+        let attribute = |key| crate::verify::attribute(tree, ACTIVITY, key);
+        let name = attribute("name(0x01010003)");
+        if !matches!(name.as_deref(), Some([value]) if quoted(value) == Some(activity))
+            || attribute("exported(0x01010010)").as_deref() != Some(&["true"])
         {
-            return Err("Android protocol filters require the exported launch activity".into());
+            bail!("Android protocol filters require the exported launch activity");
+        }
+        if attribute("launchMode(0x0101001d)").as_deref() != Some(&["1"]) {
+            bail!("Set android:launchMode=\"singleTop\" on {activity} for protocol links");
         }
     }
 
@@ -100,15 +101,11 @@ pub(crate) fn verify(
         if !in_activity || !line.starts_with("              E: intent-filter ") {
             return Err(invalid.into());
         }
-        let mut body = Vec::new();
+        let mut tags = Vec::new();
         while let Some(row) = lines.next_if(|row| row.starts_with("               ")) {
-            body.push(row);
+            let attribute = lines.next().ok_or(invalid)?;
+            tags.push(child(row, attribute).ok_or(invalid)?);
         }
-        let tags = body
-            .chunks(2)
-            .map(child)
-            .collect::<Option<Vec<_>>>()
-            .ok_or(invalid)?;
         match tags.as_slice() {
             [("action", "android.intent.action.MAIN"), ("category", "android.intent.category.LAUNCHER")] => {
                 ()

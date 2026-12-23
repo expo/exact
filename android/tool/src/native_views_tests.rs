@@ -745,7 +745,7 @@ component App:
     for s in ["shop", "shop+return"] {
         assert!(xml.contains(&format!("android:scheme=\"{s}\"")));
     }
-    // A link reaches the open activity through onNewIntent, not a second activity over it.
+    // Android delivers a link to onNewIntent when this activity tops its task.
     assert!(xml.contains(r#"android:launchMode="singleTop""#), "{xml}");
     assert!(!xml.contains("archive"));
     let kt = fs::read_to_string(out.join("ExactProtocol.kt")).unwrap();
@@ -800,6 +800,7 @@ fn seeded_packaged_protocol_routes_match_the_exported_activity() {
     let fragment = r#"          E: activity (line=15)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="exact.android.ExactActivity" (Raw: "exact.android.ExactActivity")
             A: http://schemas.android.com/apk/res/android:exported(0x01010010)=true
+            A: http://schemas.android.com/apk/res/android:launchMode(0x0101001d)=1
               E: intent-filter (line=25)
                   E: action (line=26)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.VIEW" (Raw: "android.intent.action.VIEW")
@@ -827,6 +828,9 @@ fn seeded_packaged_protocol_routes_match_the_exported_activity() {
         fragment.replace("category.BROWSABLE", "category.HOME"),
         fragment.replace("ExactActivity", "OtherActivity"),
         fragment.replace("=true", "=false"),
+        fragment.replace("launchMode(0x0101001d)=1", "launchMode(0x0101001d)=2"),
+        fragment.replace("launchMode", "unrelated"),
+        fragment.trim_end().rsplit_once('\n').unwrap().0.to_owned(),
         format!("{fragment}{filters}"),
         format!("{fragment}{}", filters.replace("shop", "other")),
     ] {
@@ -965,6 +969,7 @@ fn orientation_is_staged_on_the_launch_activity_without_any_module() {
             .split_once("android:name=\"exact.android.ExactActivity\"")
             .unwrap();
         let (attrs, _) = activity.split_once('>').unwrap();
+        assert!(!xml.contains("android:launchMode"), "{attrs}");
         assert!(
             attrs.contains(&format!("android:screenOrientation=\"{android}\"")),
             "{word}: {attrs}"
