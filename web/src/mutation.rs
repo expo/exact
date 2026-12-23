@@ -284,7 +284,11 @@ pub(crate) fn script(
         // Split documents share one navigation module and must agree on when to load it.
         let defer_nav =
             plan.facts.tx_split && crate::tx_opt::defer_nav_eligible(cap_plan, census, startup);
-        if !launch && !census.region_template && !defer_nav {
+        if data_module && plan.facts.route_options.client_shell {
+            census.shell_codec = Some(crate::regions::data_split::shell_codec(
+                plan, launch, &mut js,
+            ));
+        } else if !launch && !census.region_template && !defer_nav {
             if census.shared_region_url {
                 page.region_edits.push(Edit::route_url(js.len()));
             } else {

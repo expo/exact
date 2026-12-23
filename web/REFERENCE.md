@@ -353,6 +353,20 @@ creates no replacement DOM and does not rewrite initial text.
 
 ## Routes and URLs
 
+### Loading client routes
+
+Keep the default route documents when each link should show its own markup
+before JavaScript arrives. With `"web_routes": {"client_shell": true}` in
+`app.json`, all client routes share the root page's initial markup.
+
+On eligible release builds, the shell requests the linked view and the
+shared runtime together. A stack can also load views for earlier visits.
+Other large views load on first use, so opening an unvisited screen can
+require a connection. A failed download can be retried on the next press.
+Shells with route guards, declared tabs or no large route views keep their
+single script. To see which modules a build produced, inspect
+`result.regions` in the output of `exact --static-web build APP --out dist --json`.
+
 ### Escaped paths and redirects
 
 The default `location` reader requires each literal to be an identifier.
