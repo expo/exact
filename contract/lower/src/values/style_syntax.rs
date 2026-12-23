@@ -9,13 +9,13 @@ pub(crate) fn safe_area_padding(value: &Expr) -> Result<Expr, super::LowerError>
             Box::new(safe_area_padding(no)?),
             *span,
         )),
-        Expr::Str(words, span) if exact_kernel_style::safe_area::padding(words).is_some() => {
+        Expr::Str(words, span) if exact_kernel_style::safe_area::padding(words, 0.).is_some() => {
             Ok(Expr::Str(format!("padding {words}"), *span))
         }
         Expr::Number(0., span) => Ok(Expr::Str("padding 0".into(), *span)),
         _ => super::err(
             "lower-attr-value",
-            "Use one to four nonnegative px lengths below 1024px or zero for safe-area padding",
+            "Use one to four safe-area padding values (auto, zero or nonnegative px below 1024px)",
             value.span(),
         ),
     }

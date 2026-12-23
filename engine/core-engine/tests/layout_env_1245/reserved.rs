@@ -637,3 +637,57 @@ component App
         sync_snapshot(&mut engine, &mut scene);
     }
 }
+
+#[test]
+fn box_padding_uses_the_session_default_only_on_auto_edges() {
+    use exact_kernel_style::style::metrics::Column;
+    let plan = compile(
+        r#"
+component App
+  state vertical = true
+  action toggle
+    vertical = !vertical
+  view
+    main
+      column -exact-safe-area-padding=(vertical ? "auto 0" : "0 3px 7px auto") testId="box"
+        column height=20 testId="content"
+        column height=10 -exact-safe-area-ignore="container" testId="strip"
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    );
+    for (column, auto) in [(Column::Ios, 16.), (Column::Web, 0.), (Column::Mac, 16.)] {
+        let mut inputs = host(sample_at(402., 874.).viewport());
+        inputs.column = column;
+        let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for (top, right, bottom, left) in [
+            (auto, 0., auto, 0.),
+            (0., 3., 7., auto),
+            (auto, 0., auto, 0.),
+        ] {
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(
+                node_frame(&mut engine, &scene, "content"),
+                (left, top, 402. - right - left, 20.)
+            );
+            assert_eq!(node_frame(&mut engine, &scene, "box").3, 30. + top + bottom);
+            let strip = mounted(&mut engine, &scene, "strip");
+            assert_eq!(
+                engine.local_safe_area(strip),
+                (right + bottom + left > 0.).then_some(SafeAreaInsets {
+                    top: 0.,
+                    right,
+                    bottom,
+                    left
+                })
+            );
+            let node = node_id(&mut engine, "toggle");
+            assert_eq!(
+                engine.post(exact_engine_api::Event::Press { node }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+    }
+}

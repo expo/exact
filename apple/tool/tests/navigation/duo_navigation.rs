@@ -1106,7 +1106,7 @@ fn duo_padding_is_local_and_reversible() -> Result<()> {
     let steps = [
         json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
         json!({"press":"Remove padding","wait-for-clock":"settle"}),
-        json!({"press":"Add 20 points","wait-for-clock":"settle"}),
+        json!({"press":"Restore padding","wait-for-clock":"settle"}),
         json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
     ];
     let states = duo_presentations("Padding", "/safe-areas/padding", &steps)?;
@@ -1125,6 +1125,13 @@ fn duo_padding_is_local_and_reversible() -> Result<()> {
         let row = get("sa-padding-row-text");
         assert!(close(row[0] - x, raw[3].max(16.)));
         assert!(close(x + w - row[0] - row[2], raw[1].max(16.)));
+        let [x0, y0, w0, h0] = get("sa-padding-auto");
+        let [x1, y1, w1, h1] = get("sa-padding-label");
+        let native = get("verticalPadding");
+        assert!(native[0] > 0. && native[2] > 0.);
+        let [above, right, below, left] = if i == 2 { [0.; 4] } else { native };
+        assert!(close(x1 - x0, left) && close(x0 + w0 - x1 - w1, right));
+        assert!(close(y1 - y0, above) && close(y0 + h0 - y1 - h1, below));
         let pad = if i == 2 { 0. } else { 20. };
         let [a, b, c, d] = get("sa-padding-padded");
         let inner = get("sa-padding-inner");

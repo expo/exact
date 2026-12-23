@@ -1319,6 +1319,8 @@ component PaddingScreen:
   resource chain = exactNativeChain("sa-padding-row") as shape Hierarchy
   resource box = exactGeometry("sa-padding-padded") as shape FirstRow
   resource inner = exactGeometry("sa-padding-inner") as shape FirstRow
+  resource outer = exactGeometry("sa-padding-auto") as shape FirstRow
+  resource labelBox = exactGeometry("sa-padding-label") as shape FirstRow
   resource taker = exactGeometry("sa-padding-taker") as shape FirstRow
   view:
     column navigationKey=routeKey position="absolute" inset=0 testId="screen-sa-padding":
@@ -1332,7 +1334,10 @@ component PaddingScreen:
             column id="sa-padding-inner" padding=8 background-color="-exact-tertiary-background" testId="sa-padding-inner":
               text "This label stays inside the safe area."
             column id="sa-padding-taker" height=24 -exact-safe-area-ignore="container" background-color="-exact-system-teal" testId="sa-padding-taker"
-          button (reserve ? "Remove padding" : "Add 20 points") press=toggle buttonStyle="bordered" testId="sa-padding-toggle"
+          button (reserve ? "Remove padding" : "Restore padding") press=toggle buttonStyle="bordered" testId="sa-padding-toggle"
+          column id="sa-padding-auto" -exact-safe-area-padding=(reserve ? "auto 0" : "0") background-color="-exact-secondary-background" testId="sa-padding-auto":
+            text "System padding above and below" id="sa-padding-label" background-color="-exact-tertiary-background" testId="sa-padding-label"
+          EdgeReading(label="System offset (left, top)", value=childOffset(outer, labelBox), name="sa-padding-system-offset")
           EdgeReading(label="Child offset (left, top)", value=childOffset(box, inner), name="sa-padding-offset")
           text "Insets (top, right, bottom, left)" font-weight=600
           EdgeReading(label="Controller", value=reading(insets(entries(chain).at(0))), name="sa-padding-raw")

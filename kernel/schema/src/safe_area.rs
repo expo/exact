@@ -93,9 +93,9 @@ pub enum Policy {
 
 impl Policy {
     /// Decode a validated policy without changing legacy edge lists.
-    pub fn from_plan(value: &str) -> Option<Self> {
+    pub fn from_plan(value: &str, auto: f32) -> Option<Self> {
         match value.strip_prefix("padding ") {
-            Some(lengths) => padding(lengths).map(Self::Padding),
+            Some(lengths) => padding(lengths, auto).map(Self::Padding),
             None => Ignore::from_plan(value).map(Self::Ignore),
         }
     }
@@ -103,9 +103,9 @@ impl Policy {
 
 /// Nonnegative physical lengths in layout units. A reservation cannot
 /// depend on its own observed depth.
-pub fn padding(value: &str) -> Option<[u16; 4]> {
+pub fn padding(value: &str, auto: f32) -> Option<[u16; 4]> {
     let mut edges = [0; 4];
-    for (edge, n) in edges.iter_mut().zip(lengths(value, false)?) {
+    for (edge, n) in edges.iter_mut().zip(lengths(value, false, Some(auto))?) {
         if n < 0. {
             return None;
         }
@@ -171,19 +171,27 @@ pub fn inset_value(prop: crate::PropId, value: &str) -> Option<InsetValue> {
         | ScrollVerticalIndicatorInsets
         | ScrollHorizontalIndicatorInsets => {
             let points = matches!(prop, LayoutMargins | DirectionalLayoutMargins);
-            lengths(value, points).map(InsetValue::Edges)
+            lengths(value, points, None).map(InsetValue::Edges)
         }
         _ => None,
     }
 }
 
-fn lengths(value: &str, points: bool) -> Option<[f32; 4]> {
+fn lengths(value: &str, points: bool, auto: Option<f32>) -> Option<[f32; 4]> {
     let mut edges = [0.; 4];
     let mut count = 0;
     for token in value.split_ascii_whitespace() {
-        let number = token.strip_suffix("px").unwrap_or(token);
-        let length = number.parse::<f32>().ok()?;
-        if !length.is_finite() || (!points && length != 0. && number == token) {
+        let length = if token == "auto" {
+            auto?
+        } else {
+            let number = token.strip_suffix("px").unwrap_or(token);
+            let n = number.parse::<f32>().ok()?;
+            if !points && n != 0. && number == token {
+                return None;
+            }
+            n
+        };
+        if !length.is_finite() {
             return None;
         }
         *edges.get_mut(count)? = length;

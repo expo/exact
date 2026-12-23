@@ -933,7 +933,13 @@ fn safe_area_padding_keeps_reservations_separate_from_owner_clearance() {
             None,
         )
     };
-    for valid in ["0", r#""20px""#, r#""0 1px 2px 3.25px""#] {
+    for valid in [
+        "0",
+        r#""20px""#,
+        r#""0 1px 2px 3.25px""#,
+        r#""auto 0""#,
+        r#""auto 1023.984375px 0 auto""#,
+    ] {
         assert!(lower(valid).is_ok(), "{valid}");
     }
     for invalid in [
@@ -941,6 +947,10 @@ fn safe_area_padding_keeps_reservations_separate_from_owner_clearance() {
         r#""10%""#,
         r#""var(--exact-safe-area-inset-top)""#,
         r#""1px 0 0 0 0""#,
+        r#""auto 1024px""#,
+        r#""auto 1""#,
+        r#""autopx""#,
+        r#""auto 0 auto 0 auto""#,
         r#""20px" navigationKey="route""#,
         r#""20px" -exact-safe-area-ignore="container""#,
     ] {
