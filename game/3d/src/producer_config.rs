@@ -238,6 +238,10 @@ impl $($generic)* Solids<$mode> {
     /// Gives the producer a shape, before it is added to a renderer. Shapes are
     /// numbered from zero in the order given.
     ///
+    /// All shapes of a producer share one vertex buffer and one index buffer,
+    /// which holds each index twice. A device limits the size of each buffer, so
+    /// the total of all shapes must fit, however small each one is.
+    ///
     /// # Panics
     /// When the producer is in a renderer already, the shape has no triangle, an
     /// index is past its vertices, its indices are not whole triangles, a
