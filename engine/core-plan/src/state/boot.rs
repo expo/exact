@@ -91,6 +91,8 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     }
 
     /// A document settles its root graph without publishing a scene revision.
+    /// The caller must validate the view separately. This path skips scene
+    /// checks for nodes, bindings, regions, components and control looks.
     #[cfg(not(exact_core_product))]
     pub fn document_graph(
         p: impl crate::IntoPlan,

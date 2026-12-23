@@ -16,6 +16,7 @@ mod snapshot_tests;
 use super::*;
 use builder::{Builder, SharedFrames, SharedToken};
 use exact_core_eval::{ResourcePart, Scope, Scratch, Step, Trap};
+use exact_core_plan::WorkFailure;
 use exact_core_route::Routes;
 use exact_kernel_style::style_tree::{StyleNodeRef, StyleOp as Op, StyleTree};
 use exact_kernel_style::{NodeType, StyleId, StyleProps};
@@ -28,7 +29,7 @@ use exact_plan_kernel_helpers::bridge;
 pub(crate) use helpers::row_keys_for;
 use helpers::{parse_core_row_keys, static_resources, with_row_address};
 pub use index::{IndexTables, PlanIndex};
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -150,6 +151,14 @@ fn row_or_bound_frame_at(frames: &[Rc<DevFrame>], depth: u16) -> Option<&FrameKi
         .nth(depth as usize)
 }
 
+// Navigation selection needs the finished tree. Keep the mounted reader
+// until projection can tell which visits contribute to the document.
+struct FailureReads {
+    view: Cell<ViewId>,
+    readers: RefCell<BTreeSet<(ViewId, usize)>>,
+    derive_views: Vec<Cell<ViewId>>,
+}
+
 /// Snapshot of committed session values used by [`DevScope`] during projection and `eval_at`.
 pub(super) struct EvalState {
     pub(super) slots: Vec<Value>,
@@ -159,7 +168,7 @@ pub(super) struct EvalState {
     pub(super) pending_resources: Vec<bool>,
     pub(super) current_resources: Vec<bool>,
     pub(super) failed_resources: Vec<Option<Value>>,
-    unhandled: Option<RefCell<BTreeSet<usize>>>,
+    failure_reads: Option<Box<FailureReads>>,
     pub(super) pending_mutations: Vec<bool>,
     pub(super) mutation_failures: Vec<Value>,
     pub(super) routes: Option<Rc<Routes>>,
@@ -181,7 +190,7 @@ impl EvalState {
             current_resources: vec![false; n],
             tail: HashMap::new(),
             failed_resources: vec![None; n],
-            unhandled: None,
+            failure_reads: None,
             pending_mutations: vec![false; plan.mutations.len()],
             mutation_failures: vec![Value::NONE; plan.mutations.len()],
             routes,
@@ -226,6 +235,14 @@ impl EvalState {
             .get(i)?
             .get_or_init(|| Value::from_bytes(plan.bytes(plan.resources[i].initial)).ok())
             .as_ref()
+    }
+
+    fn failure(&self, i: usize) -> Option<&Value> {
+        let failure = self.failed_resources.get(i)?.as_ref()?;
+        if let Some(reads) = &self.failure_reads {
+            reads.readers.borrow_mut().insert((reads.view.get(), i));
+        }
+        Some(failure)
     }
 
     pub(super) fn eval_in(
@@ -376,6 +393,13 @@ impl Scope for DevScope<'_> {
         let cache = if same_plan && self.state.index.is_const_derive.get(idx) == Some(&true) {
             Some(&self.state.index.const_derives)
         } else if same_plan && d_row.owner.is_none() {
+            // A covered view can cache a derive before its visible reader.
+            if let Some(reads) = &self.state.failure_reads {
+                let view = reads.view.get();
+                if reads.derive_views[idx].replace(view) != view {
+                    self.state.cached_derives.borrow_mut()[idx] = None;
+                }
+            }
             Some(&self.state.cached_derives)
         } else {
             None
@@ -421,22 +445,12 @@ impl Scope for DevScope<'_> {
             reads.push((part.opcode(), u64::from(index)));
         }
         let i = index as usize;
-        if matches!(part, ResourcePart::Failed) {
-            if let Some(unhandled) = &self.state.unhandled {
-                unhandled.borrow_mut().remove(&i);
-            }
-        }
         let flag = |v: &[bool]| Ok(Value::Bool(v.get(i).copied().unwrap_or(false)));
         match part {
             ResourcePart::Value => Ok(self.state.resource(i).cloned().unwrap_or(Value::Unit)),
             ResourcePart::Current => flag(&self.state.current_resources),
             ResourcePart::Pending => flag(&self.state.pending_resources),
-            ResourcePart::Failed => Ok(Value::Bool(
-                self.state
-                    .failed_resources
-                    .get(i)
-                    .is_some_and(Option::is_some),
-            )),
+            ResourcePart::Failed => Ok(Value::Bool(self.state.failure(i).is_some())),
             _ => {
                 let cell = part as usize - ResourcePart::HasMore as usize;
                 let default = matches!(part, ResourcePart::FailureMore)
@@ -448,16 +462,7 @@ impl Scope for DevScope<'_> {
     }
 
     fn resource_failure(&mut self, index: usize, _pc: usize) -> Result<Value, Trap> {
-        if let Some(unhandled) = &self.state.unhandled {
-            unhandled.borrow_mut().remove(&index);
-        }
-        Ok(self
-            .state
-            .failed_resources
-            .get(index)
-            .cloned()
-            .flatten()
-            .unwrap_or(Value::NONE))
+        Ok(self.state.failure(index).cloned().unwrap_or(Value::NONE))
     }
 
     fn mutation(&mut self, index: usize, failed: bool, _pc: usize) -> Result<Value, Trap> {
@@ -1088,7 +1093,13 @@ where
             eval.resource_is_placeholder[i] = placeholder;
             eval.pending_resources[i] = pending;
             eval.current_resources[i] = current;
-            eval.failed_resources[i] = failure.map(|_| session.resource_failure(i));
+            eval.failed_resources[i] = failure.map(|message| match session.resource_failure(i) {
+                // A plan without a failure reader keeps only the message.
+                Value::Option(None) => {
+                    WorkFailure::option(Some(&WorkFailure::new("error", &message, "")))
+                }
+                record => record,
+            });
         }
         for (i, m) in authored.mutations.iter().enumerate() {
             if let Some((pending, failure)) = session.mutation_snapshot(authored.str(m.name)) {
@@ -1110,15 +1121,14 @@ where
             if eval.pending_resources.contains(&true) || eval.pending_mutations.contains(&true) {
                 return Err("The request still has pending work".into());
             }
-            // Only reads made by the selected view handle an upstream failure.
-            eval.cached_derives.get_mut().fill(None);
-            let failures = eval
-                .failed_resources
-                .iter()
-                .enumerate()
-                .filter_map(|(i, reason)| reason.as_ref().map(|_| i))
-                .collect();
-            eval.unhandled = Some(RefCell::new(failures));
+            if eval.failed_resources.iter().any(Option::is_some) {
+                eval.cached_derives.get_mut().fill(None);
+                eval.failure_reads = Some(Box::new(FailureReads {
+                    view: Cell::new(0),
+                    readers: RefCell::default(),
+                    derive_views: vec![Cell::new(0); authored.derives.len()],
+                }));
+            }
         }
         build_snapshot(
             authored_arc,
@@ -1275,6 +1285,7 @@ pub struct RequestPlan {
 }
 
 impl RequestPlan {
+    /// The publisher must validate the view before handing it to the request engine.
     pub fn new(
         view: Arc<IndexTables>,
         column: exact_core_plan::StyleColumn,
@@ -1297,15 +1308,25 @@ impl RequestPlan {
             return Err("Project the engine opened for this request plan".into());
         }
         let index = Rc::new(PlanIndex::sharing(self.view.clone()));
-        let snapshot = engine.project_session(index, true)?;
-        let handled = snapshot
-            .eval
-            .unhandled
-            .as_ref()
-            .unwrap()
-            .borrow()
-            .is_empty();
-        Ok(handled.then_some(snapshot))
+        let mut snapshot = engine.project_session(index, true)?;
+        if let Some(reads) = snapshot.eval.failure_reads.take() {
+            let mut unhandled: BTreeSet<_> = snapshot
+                .eval
+                .failed_resources
+                .iter()
+                .enumerate()
+                .filter_map(|(i, failure)| failure.as_ref().map(|_| i))
+                .collect();
+            for (view, resource) in reads.readers.into_inner() {
+                if unhandled.contains(&resource) && (view == 0 || !snapshot.inactive(view)) {
+                    unhandled.remove(&resource);
+                }
+            }
+            if !unhandled.is_empty() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(snapshot))
     }
 }
 

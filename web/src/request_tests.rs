@@ -4,6 +4,7 @@ use std::{io::Cursor, sync::Mutex, time::Duration};
 const FIXTURE: &str = include_str!("../tests/route-requests/app.contract");
 const MANIFEST: &str = include_str!("../tests/route-requests/app.json");
 const DETAIL: &str = "/items/7?q=blue";
+const SESSION: &str = "https://requests.example/api/secret";
 const ITEM: &str = "https://requests.example/api/item/7";
 const EXTRA: &str = "https://requests.example/api/extra/7?q=blue";
 
@@ -339,9 +340,69 @@ fn guarded() -> String {
     .replace("  state count", "  resource session = secret() as shape Reply else empty()\n  state count")
 }
 
+fn assert_guard_allows_detail(server: &Server) {
+    let (answer, asked) = serve(
+        server,
+        DETAIL,
+        Limits {
+            requests: 3,
+            ..LIMITS
+        },
+        |url| {
+            if url == SESSION {
+                ok("open")
+            } else {
+                answers(url)
+            }
+        },
+    );
+    assert_eq!(document(answer).1, "7 first-answer second-answer List");
+    assert_eq!(asked, [EXTRA, ITEM, SESSION]);
+}
+
+#[test]
+fn an_implicit_root_can_hold_the_requested_page() {
+    let source = guarded();
+    let (_, app) = source.split_once("type Reply").unwrap();
+    let source = r#"routes nav:
+  list "/" render=request:
+    when session.value == "open" else redirect login
+  detail "/items/:id" render=request
+  protected "/protected" render=request
+  login "/login" render=client
+
+type Reply"#
+        .to_owned()
+        + app;
+    assert_guard_allows_detail(&server(&source));
+}
+
+#[test]
+fn a_redirect_target_can_hold_the_requested_page() {
+    let source = guarded()
+        .replace(
+            "session.value == \"open\" else redirect login",
+            "signedIn else redirect login",
+        )
+        .replace("  state count", "  state signedIn = false\n  state count")
+        .replace(
+            "render=client\n",
+            "render=client:\n    when session.value == \"open\" else redirect list\n",
+        );
+    let server = server(&source);
+    for (value, target) in [("denied", "/"), ("open", "/login")] {
+        let (answer, asked) = serve(&server, DETAIL, LIMITS, |_| ok(value));
+        assert_eq!(asked, [SESSION], "{answer:?}");
+        assert_eq!(answer.status, 302, "{answer:?}");
+        assert_eq!(
+            answer.location.unwrap(),
+            format!("{target}?next=%2Fitems%2F7%3Fq%3Dblue")
+        );
+    }
+}
+
 #[test]
 fn held_guard_must_decide_before_the_item_is_fetched() {
-    const SESSION: &str = "https://requests.example/api/secret";
     let server = server(&guarded());
     for deny in [true, false] {
         let (answer, asked) = serve(&server, DETAIL, LIMITS, |_| {
@@ -358,23 +419,7 @@ fn held_guard_must_decide_before_the_item_is_fetched() {
             Some("/login?next=%2Fitems%2F7%3Fq%3Dblue")
         );
     }
-    let (answer, asked) = serve(
-        &server,
-        DETAIL,
-        Limits {
-            requests: 3,
-            ..LIMITS
-        },
-        |url| {
-            if url == SESSION {
-                ok("open")
-            } else {
-                answers(url)
-            }
-        },
-    );
-    assert_eq!(document(answer).1, "7 first-answer second-answer List");
-    assert_eq!(asked, [EXTRA, ITEM, SESSION]);
+    assert_guard_allows_detail(&server);
     let mut engine = server
         .request
         .as_ref()
@@ -444,8 +489,7 @@ fn guard_inputs_include_prerequisites_in_the_plan() {
         // Contract admits only ungated guard roots. Seed the prerequisite in the plan.
         raw.resources[session].gate = raw.resources[excluded].gate;
         let routes = Routes::new(&raw).unwrap();
-        let route = routes.table.matches_pattern_index(DETAIL).unwrap();
-        match policy(&Plan::new(&raw), routes.tables(), route, DETAIL) {
+        match policy(&Plan::new(&raw), routes.tables(), DETAIL) {
             Policy::Render(inputs) => {
                 assert_eq!(source, http);
                 assert_eq!(
@@ -842,23 +886,36 @@ fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
     );
     let server = server(&source);
     let start = Instant::now();
-    for timeout in [
-        Limits {
-            fetch_timeout: Duration::from_secs(1),
-            ..LIMITS
-        },
-        Limits {
-            render_timeout: Duration::from_secs(1),
-            ..LIMITS
-        },
+    let second = Duration::from_secs(1);
+    let render_limit = Limits {
+        render_timeout: second,
+        ..LIMITS
+    };
+    for (limits, status) in [
+        (
+            Limits {
+                fetch_timeout: second,
+                ..LIMITS
+            },
+            504,
+        ),
+        (render_limit, 504),
+        // The byte refusal precedes the final clock check.
+        (
+            Limits {
+                reply_bytes: 0,
+                ..render_limit
+            },
+            502,
+        ),
     ] {
         let seconds = AtomicU64::new(0);
         let answer = server
             .respond(
                 DETAIL,
-                timeout,
+                limits,
                 |get| {
-                    assert_eq!(get.deadline, start + Duration::from_secs(1));
+                    assert_eq!(get.deadline, start + second);
                     Ok(Upstream {
                         status: 200,
                         headers: vec![],
@@ -868,7 +925,7 @@ fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
                 || start + Duration::from_secs(seconds.load(Relaxed)),
             )
             .unwrap();
-        assert_eq!(answer.status, 504, "{answer:?}");
+        assert_eq!(answer.status, status, "{answer:?}");
         assert_eq!(seconds.load(Relaxed), 1);
     }
     let answer = render_compiled(
@@ -1032,4 +1089,107 @@ fn allowing_a_guard_drops_deferred_work_whose_gate_closed() {
         "{answer:?}"
     );
     assert_eq!(document(answer).1, "7 first-answer List");
+}
+
+fn retained_visits() -> String {
+    FIXTURE
+        .split_once("  view:")
+        .unwrap()
+        .0
+        .replace("type Reply", "  notfound render=build\n\ntype Reply")
+}
+
+#[test]
+fn covered_visits_do_not_handle_a_failed_read() {
+    let source = retained_visits()
+        + r#"  derive unavailable = failed(first)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${visit.id}`:
+          if visit.name == "list":
+            text unavailable ? "Covered failure" : "List"
+          else:
+            text (query == "blue" && unavailable) ? "Unavailable" : "Detail"
+"#;
+    let server = server(&source);
+    for (url, status) in [(DETAIL, 200), ("/items/7?q=red", 502)] {
+        let (answer, _) = serve(&server, url, LIMITS, |url| match url {
+            ITEM => Err(io::Error::other("offline")),
+            _ => ok("second"),
+        });
+        assert_eq!(answer.status, status, "{answer:?}");
+        if status == 200 {
+            assert_eq!(document(answer).1, "Unavailable");
+        }
+    }
+}
+
+#[test]
+fn an_unselected_panel_does_not_handle_a_failed_read() {
+    let source = retained_visits()
+        .replace("  list \"/\"", "  tab list \"/\"")
+        .replace("    protected", "  tab protected")
+        + r#"  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow:
+      row role="tablist":
+        text "List" role="tab" aria-controls="panel-list"
+        text "Private" role="tab" aria-controls="panel-protected"
+      for tab in nav.tabs key=tab.name:
+        column role="tabpanel" id=`panel-${tab.name}`:
+          for visit in tab.stack key=visit.id:
+            column navigationKey=`${visit.id}`:
+              if visit.name == "protected":
+                head title=(failed(first) ? "Unavailable" : "Private")
+              text visit.name
+"#;
+    let (answer, _) = serve(&server(&source), DETAIL, LIMITS, |url| match url {
+        ITEM => Err(io::Error::other("offline")),
+        _ => ok("second"),
+    });
+    assert_eq!(answer.status, 502, "{answer:?}");
+}
+
+#[test]
+fn development_snapshot_keeps_a_failure_without_a_failure_reader() {
+    let plan = contract::compile(
+        r#"type Reply = { value: string }
+source read() -> Reply:
+  url "https://requests.example/api/read"
+component App:
+  resource first = read() as shape Reply else empty()
+  view:
+    text failed(first) ? "Unavailable" : first.value testId="result"
+"#,
+    )
+    .unwrap();
+    let mut engine = snapshot::open_engine(&plan, "/").unwrap();
+    let work = engine.take_work().remove(0);
+    deliver(
+        &mut engine,
+        &work,
+        Reply::Failed {
+            kind: exact_engine_api::FailureKind::Network,
+            message: "offline".into(),
+        },
+    )
+    .unwrap();
+    let snapshot = engine.style_snapshot().unwrap();
+    // A development tool adds its expression after the app has opened.
+    let mut program = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let mut asm = exact_plan::asm::Asm::new();
+    asm.failure_resource(exact_plan::ResourcesId(0));
+    let code = program.code(asm);
+    let node = snapshot.find_by_test_id("result").unwrap();
+    let record = snapshot
+        .eval_at(node, &program.finish().unwrap(), code)
+        .unwrap();
+    assert_eq!(
+        record,
+        Value::some(Value::Record(exact_plan::Items::from([
+            Value::str("error"),
+            Value::str("offline"),
+            Value::str(""),
+        ])))
+    );
 }

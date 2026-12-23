@@ -148,7 +148,7 @@ impl Server {
         for (sample, _) in shared.routes {
             if let Some(i) = plan.route_pattern(sample) {
                 if plan.routes[i].render == RenderPolicy::Request {
-                    policies.insert(i, policy(plan, &routes, i, sample));
+                    policies.insert(i, policy(plan, &routes, sample));
                 }
             }
         }
@@ -221,13 +221,11 @@ impl Server {
                 .project(&engine)
                 .map_err(Answer::refused)?
                 .ok_or_else(|| Answer::error(502, "The view did not handle a failed resource"))?;
-            self.document(&settled)
+            let document = self.document(&settled)?;
+            budget.check()?;
+            Ok(document)
         })();
-        let answer = match budget.check().and(result) {
-            Ok(document) => document,
-            Err(response) => response,
-        };
-        Some(answer)
+        Some(result.unwrap_or_else(|response| response))
     }
 
     fn document(&self, settled: &exact_core_engine::DevStyleSnapshot) -> Result<Answer, Answer> {
@@ -305,15 +303,34 @@ enum Policy {
 
 // Resolve the guard's dependencies and the route-name branches once, at publication.
 // The request engine alone decides the guard and data-dependent branches.
-fn policy(plan: &Plan, routes: &RouteTables, route: usize, sample: &str) -> Policy {
-    // At launch the engine checks the requested stack and every other tab root.
-    let stack = std::iter::successors(Some(route), |&i| routes.table.routes[i].parent);
-    let predicates = plan.route_guards.iter().filter_map(|guard| {
-        let i = guard.route.0 as usize;
-        (routes.table.routes[i].tab || stack.clone().any(|r| r == i)).then_some(guard.predicate)
-    });
+fn policy(plan: &Plan, routes: &RouteTables, sample: &str) -> Policy {
+    // Launch includes the implicit root and every background tab. A redirect
+    // can hold on its own guard before the engine commits a new URL.
+    let mut pending = Vec::new();
+    if !plan.route_guards.is_empty() {
+        pending.push(sample);
+    }
+    let mut visited = BTreeSet::new();
+    let mut predicates = Vec::new();
+    while let Some(url) = pending.pop() {
+        let (router, refusal) = routes.table.launch(url, false);
+        if let Some(error) = refusal {
+            return Policy::Refuse(error.message);
+        }
+        for entry in router.tabs.into_iter().flat_map(|tab| tab.stack) {
+            if !visited.insert(entry.name.clone()) {
+                continue;
+            }
+            for guard in &plan.route_guards {
+                if plan.str(plan.route(guard.route).name) == entry.name {
+                    predicates.push(guard.predicate);
+                    pending.push(plan.str(plan.route(guard.redirect_to).pattern));
+                }
+            }
+        }
+    }
     let mut inputs = BTreeSet::new();
-    for read in crate::active::walk(plan, predicates.collect()) {
+    for read in crate::active::walk(plan, predicates) {
         let id = read.args[0] as usize;
         if read.op == exact_plan::Opcode::LoadSlot && plan.slots[id].persist {
             return Policy::Shell;
