@@ -104,7 +104,7 @@ import UIKit
       object.accessibilityElements = nil
       setAutomationElements(object, nil)
     }
-    func resetRecycledAccess(_ id: UInt32, _ view: UIView) {
+    func resetRecycledPresentation(_ id: UInt32, _ view: UIView) {
       if let element = accessObjects.removeValue(forKey: id)?.1 {
         containerAccess.remove(ObjectIdentifier(element))
       }
@@ -275,6 +275,7 @@ import UIKit
             let state = accessState(id)
             synthesized.isAccessibilityElement = true
             synthesized.accessibilityLabel = snapshot.name(id)
+            applyViewlessHint(self, synthesized, id, snapshot)
             #if STATUS_ANNOUNCEMENTS
               if (role == .status || role == .alert) && synthesized.accessibilityLabel == "" {
                 synthesized.accessibilityLabel = snapshot.text(id)
@@ -612,6 +613,7 @@ private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { false }
+private func applyViewlessHint(_: some UIView, _: UIAccessibilityElement, _: UInt32, _: Snapshot) {}
 
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 

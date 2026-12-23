@@ -30,19 +30,26 @@ fn a_control_description_links_just_the_hint_reader() {
 }
 
 #[test]
-fn only_native_tabs_with_hints_link_the_tab_hint_reader() {
-    for native_tab_bar in [false, true] {
-        for button_hints in [false, true] {
-            let hooks = super::super::SwiftHooks {
-                native_tab_bar,
-                button_hints,
-                ..Default::default()
-            };
-            let mut source = String::new();
-            hooks.emit(&mut source);
+fn hint_hooks_require_both_descriptions_and_the_corresponding_host() {
+    for mask in 0..16 {
+        let hooks = super::super::SwiftHooks {
+            native_tab_bar: mask & 1 != 0,
+            accessibility: mask & 2 != 0,
+            row_recycle: mask & 4 != 0,
+            button_hints: mask & 8 != 0,
+            ..Default::default()
+        };
+        let mut source = String::new();
+        hooks.emit(&mut source);
+        for (name, selected) in [
+            ("func withTabHints(", hooks.native_tab_bar),
+            ("func applyViewlessHint(", hooks.accessibility),
+            ("view.accessibilityHint = nil", hooks.row_recycle),
+        ] {
             assert_eq!(
-                source.contains("func withTabHints("),
-                native_tab_bar && button_hints
+                source.contains(name),
+                selected && hooks.button_hints,
+                "{name} at {mask}"
             );
         }
     }

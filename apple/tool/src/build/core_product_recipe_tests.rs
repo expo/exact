@@ -74,6 +74,14 @@ fn described_controls_select_the_hint_publisher() {
             true,
         ),
         (
+            r#"column role="img" aria-label="Chart" aria-description="Trend""#,
+            true,
+        ),
+        (
+            r#"column role="link" aria-label="Details" aria-description="Opens guide""#,
+            true,
+        ),
+        (
             r#"input type="checkbox" switch aria-label="Daily reminder" aria-description="Uses the default time""#,
             true,
         ),

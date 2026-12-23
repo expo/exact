@@ -998,6 +998,13 @@ impl SwiftHooks {
         }
         super::motion::emit_effect_hooks(out, self);
         out.when(
+            self.accessibility && self.button_hints,
+            r"@MainActor func applyViewlessHint(_ host: SessionView, _ element: UIAccessibilityElement, _ id: UInt32, _ scene: Snapshot) {
+  element.accessibilityHint = host.controlHint(id, scene)
+}
+",
+        );
+        out.when(
             self.native_tab_bar && self.button_hints,
             r"@MainActor @inline(__always)
 func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) -> String?) -> Void) {
@@ -1234,6 +1241,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         if !self.row_recycle {
             return;
         }
+        out.suite_hook(
+            "resetRecycledAccess(_ id: UInt32, _ view: UIView)",
+            super::selected([
+                (self.accessibility, "resetRecycledPresentation(id, view)"),
+                (self.button_hints, "view.accessibilityHint = nil"),
+            ]),
+        );
         let label = swift(self.typography, "PlainTypographyLabel", "PlatformLabel");
         writeln!(out, "  @inline(__always) func isPoolableView(_ vt: UIView.Type) -> Bool {{ vt == {label}.self || vt == PlatformBox.self || vt == PlatformControl.self }}").unwrap();
         methods! { out, "@inline(__always) ";
@@ -1246,7 +1260,6 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         methods! { out;
             self.hover, "resetRecycledHover(_ view: UIView)";
             self.images, "resetRecycledImage(_ id: UInt32, _ view: UIView)";
-            self.accessibility, "resetRecycledAccess(_ id: UInt32, _ view: UIView)";
             self.test_identifiers, "adoptRecycledTestIdentifier(_ id: UInt32, _ view: UIView)";
             self.colour_scopes, "resetRecycledColourScope(_ id: UInt32, _ view: UIView)";
             self.button, "resetRecycledButton(_ view: UIView)";

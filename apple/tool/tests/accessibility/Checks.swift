@@ -223,14 +223,19 @@ final class AccessibilityChecks {
     }
     guard let toggle = element("reminder") as? UISwitch,
       let field = element("name") as? UITextField,
-      let star = element("star") as? UIImageView
+      let star = element("star") as? UIImageView,
+      let chart = charts.first as? UIAccessibilityElement,
+      let details = objects.first(where: { $0.accessibilityLabel == "Details" })
+        as? UIAccessibilityElement,
+      let metric = element("metric")
     else {
-      failures.append("missing switch, field or image")
+      failures.append("missing switch, field, image, viewless element or list label")
       return finish()
     }
     let description: String? = ["Uses the default time", "Uses your chosen time", nil][step]
     for (control, label) in [
       (guide, "guide"), (toggle, "Daily reminder"), (field, "Name"), (star, "Star"),
+      (chart, "Chart"), (details, "Details"),
     ] {
       if control.accessibilityLabel != label || control.accessibilityHint != description {
         failures.append(
@@ -238,8 +243,11 @@ final class AccessibilityChecks {
         )
       }
     }
+    if metric.accessibilityHint != (step == 0 ? description : nil) {
+      failures.append("wrong hint on recycled label at step \(step)")
+    }
     if !toggle.isOn || field.text != "Draft" { failures.append("switch or editor value changed") }
-    let held = [guide, toggle, field, star].map(ObjectIdentifier.init)
+    let held = [guide, toggle, field, star, chart, details, metric].map(ObjectIdentifier.init)
     if let first = records.first?["identities"] as? [ObjectIdentifier], first != held {
       failures.append("changing a hint replaced its control")
     }
