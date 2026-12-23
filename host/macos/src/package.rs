@@ -104,9 +104,49 @@ pub(super) fn checked(cmd: &mut Command, op: &str) -> Result<Output, String> {
     Ok(output)
 }
 
+fn verification(path: &Path) -> Command {
+    let mut verify = Command::new("/usr/bin/codesign");
+    verify.args(["--verify", "--deep", "--strict"]).arg(path);
+    verify
+}
+
 pub(super) fn verify(path: &Path) -> Result<(), String> {
-    run_tool!("codesign", "--verify", "--deep", "--strict", path =>
-        "verify signature with codesign")?;
+    checked(&mut verification(path), "verify signature with codesign")?;
+    Ok(())
+}
+
+pub(super) fn sign_bundle(
+    bundle: &Path,
+    identifier: &str,
+    helper: Option<&Path>,
+    identity: Option<&str>,
+    entitlements: Option<&Path>,
+    mut run: impl FnMut(&mut Command, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let signer = || {
+        let mut cmd = Command::new("/usr/bin/codesign");
+        cmd.args(["--force", "--sign", identity.unwrap_or("-")]);
+        if identity.is_some() {
+            cmd.args(["--options", "runtime", "--timestamp"]);
+        }
+        cmd
+    };
+    if let Some(path) = helper {
+        let mut child = signer();
+        child
+            .arg("--identifier")
+            .arg(format!("{identifier}.helper"));
+        run(child.arg(path), "sign Mac helper")?;
+    }
+    let mut parent = signer();
+    if let Some(plist) = entitlements {
+        parent.arg("--entitlements").arg(plist);
+    }
+    run(parent.arg(bundle), "codesign failed")?;
+    if let Some(path) = helper {
+        run(&mut verification(path), "verify Mac helper signature")?;
+    }
+    run(&mut verification(bundle), "verify signature with codesign")?;
     Ok(())
 }
 
@@ -219,6 +259,8 @@ pub(super) fn stage_image(
         verify(&staged_app)?;
     }
     if let Some(id) = identity.filter(|_| !product.hardened_runtime) {
+        reject_if!(staged_app.join("Contents/Helpers").try_exists().map_err(|e| e.to_string())? =>
+            "sign the app and helper together with exact build macos --release --profile direct --sign-identity");
         run_tool!("codesign", "--force", "--options", "runtime", "--timestamp",
             "--sign", id, &staged_app =>
             "sign staged app")?;

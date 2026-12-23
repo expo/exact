@@ -968,7 +968,11 @@ fn seeded_macos_apple_sign_in_requires_external_signing_before_staging() {
     let plan = || {
         let mut result = serde_json::json!({});
         let mut blockers = Vec::new();
-        super::record_signing_plan(&mut result, root, true, &mut blockers).unwrap();
+        let options = super::MacosBuildOptions {
+            unsigned: true,
+            ..Default::default()
+        };
+        super::record_signing_plan(&mut result, root, &options, &mut blockers).unwrap();
         assert!(blockers.is_empty());
         result
     };

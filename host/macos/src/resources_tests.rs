@@ -19,6 +19,7 @@ fn only_declared_resources_ship_with_their_layout_and_execute_bits() {
     let contents = app.join("Contents");
     let unused = plan(app).unwrap();
     assert!(unused.is_empty());
+    assert_eq!(unused.helper(), None);
     unused.stage(&contents).unwrap();
     assert!(!contents.exists());
 
@@ -173,4 +174,95 @@ fn staging_refuses_source_substitution_and_existing_destinations() {
     symlink(app.join("app.json"), &file).unwrap();
     assert!(resources.stage(contents).is_err());
     assert!(!destination.exists());
+}
+
+fn executable() -> Vec<u8> {
+    // A thin arm64 MH_EXECUTE with a macOS build version, entry point and system library.
+    let mut words = vec![0xfeed_facfu32, 0x0100_000c, 0, 2, 3, 104, 0, 0];
+    words.extend([0x32, 24, 1, 14 << 16, 0, 0]);
+    words.extend([0x8000_0028, 24, 136, 0, 0, 0]);
+    words.extend([0x0c, 56, 24, 0, 0, 0]);
+    let mut bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+    bytes.extend_from_slice(b"/usr/lib/libSystem.B.dylib\0");
+    bytes.resize(140, 0);
+    bytes
+}
+
+#[test]
+fn seeded_macos_helper_is_one_executable_beside_ordinary_resources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let contents = app.join("Contents");
+    fs::create_dir_all(contents.join("Resources")).unwrap();
+    let file = app.join("runtime");
+    let bytes = executable();
+    fs::write(&file, &bytes).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(app.join("notes"), "data").unwrap();
+    let helper = mapping("Helpers/speech-tool");
+    let rows = json!([helper, {"from":"notes","to":"Resources/speech-tool"}]);
+    let bundle = declare(app, rows.clone()).unwrap();
+    assert_eq!(bundle.helper(), Some(Path::new("Helpers/speech-tool")));
+    bundle.stage(&contents).unwrap();
+    let copy = contents.join("Helpers/speech-tool");
+    assert_eq!(fs::read(&copy).unwrap(), bytes);
+    assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(
+        fs::read(contents.join("Resources/speech-tool")).unwrap(),
+        b"data"
+    );
+    assert!(bundle.stage(&contents).is_err());
+    for to in [
+        "Helpers/",
+        "Helpers/a/b",
+        "Helpers/..",
+        "Helpers/../MacOS/tool",
+        "Helpers/.hidden",
+    ] {
+        assert!(declare(app, json!([mapping(to)])).is_err(), "{to}");
+    }
+    assert!(declare(app, json!([helper, mapping("Helpers/second")])).is_err());
+    let other = app.join("Other");
+    fs::create_dir_all(other.join("Resources")).unwrap();
+    fs::write(&file, "changed").unwrap();
+    assert!(bundle.stage(&other).is_err());
+    assert!(!other.join("Helpers/speech-tool").exists());
+    assert_eq!(fs::read(copy).unwrap(), bytes);
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert!(declare(app, rows).is_err());
+}
+
+#[test]
+fn seeded_macos_helper_refuses_incompatible_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let file = app.join("runtime");
+    let bytes = executable();
+    fs::write(&file, &bytes).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let rows = json!([mapping("Helpers/tool")]);
+    assert!(declare(app, rows.clone()).is_err());
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    declare(app, rows).unwrap();
+    for (offset, value) in [
+        (0, 0),
+        (4, 7),
+        (12, 6),
+        (20, 105),
+        (40, 2),
+        (46, 15),
+        (56, 0),
+        (88, 255),
+        (104, b'@'),
+    ] {
+        let mut bad = bytes.clone();
+        bad[offset] = value;
+        fs::write(&file, bad).unwrap();
+        let err = plan(app).err().expect("bad helper admitted");
+        assert!(
+            err.contains("host.macos.resources[0].from"),
+            "{offset}: {err}"
+        );
+    }
 }

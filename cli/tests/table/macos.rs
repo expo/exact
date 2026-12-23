@@ -382,3 +382,33 @@ fn macos_workspace_refusals_locate_the_authored_declaration() {
         }
     }
 }
+
+#[test]
+fn macos_helper_plans_require_a_signed_direct_release() {
+    let files: Files = &[
+        ("app.json", br#"{"app":{"id":"org.example.client","name":"Client"},"host":{"macos":{"resources":[{"from":"speech","to":"Helpers/speech"}]}}}"#),
+        ("app.contract", b"component App:\n  view:\n    text \"Hello\"\n"),
+    ];
+    for flags in ["", "--release --unsigned", "--release --profile app-store"] {
+        let (plan, _) = run(&format!("exact build macos --plan {flags}"), files);
+        assert_eq!(plan.result["state"], "blocked", "{plan:?}");
+        let why = plan.result["blockers"][0].as_str().unwrap();
+        assert!(
+            why.contains("host.macos.resources") && why.contains("--release --profile direct"),
+            "{why}"
+        );
+    }
+    let (plan, _) = run("exact build macos --plan --release --profile direct", files);
+    assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+    for flags in ["--unsigned", "--release --profile app-store"] {
+        let (check, _) = run(&format!("exact check macos {flags}"), files);
+        assert!(
+            check
+                .findings
+                .iter()
+                .any(|d| d.message.contains("host.macos.resources")
+                    && d.message.contains("--release --profile direct")),
+            "{check:?}"
+        );
+    }
+}

@@ -17,33 +17,36 @@ struct Mapping {
     to: String,
 }
 
+impl Mapping {
+    fn helper(&self) -> Option<&str> {
+        self.to.strip_prefix("Helpers/")
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Resources {
     app: PathBuf,
     rows: Vec<(Mapping, Tree)>,
 }
 
-pub(crate) fn plan(app_dir: &Path) -> Result<Resources, String> {
+fn mappings(app_dir: &Path) -> Result<Vec<Mapping>, String> {
     let path = app_dir.join("app.json");
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Resources::default()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(format!("read {}: {e}", path.display())),
     };
     let manifest: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))?;
     let Some(value) = manifest.pointer("/host/macos/resources") else {
-        return Ok(Resources::default());
+        return Ok(Vec::new());
     };
     let rows = value
         .as_array()
         .ok_or_else(|| format!("{FIELD} must be an array of from/to objects"))?;
-    if rows.is_empty() {
-        return Ok(Resources::default());
-    }
-    let app = crate::build::resolve(app_dir)?;
-    let mut planned = Vec::with_capacity(rows.len());
+    let mut mappings = Vec::with_capacity(rows.len());
     let mut destinations = BTreeMap::new();
+    let mut helper = false;
     for (index, row) in rows.iter().enumerate() {
         let field = format!("{FIELD}[{index}]");
         reject_if!(!row.is_object() => "{field} must be an object with from and to paths");
@@ -52,9 +55,34 @@ pub(crate) fn plan(app_dir: &Path) -> Result<Resources, String> {
         for name in from.split('/') {
             source_name(name).map_err(|e| format!("{field}.from {from:?}: {e}"))?;
         }
-        reserve(&mapping.to, &mut destinations)
-            .map_err(|e| format!("{field}.to {:?}: {e}", mapping.to))?;
-        let tree = inspect(&app, from).map_err(|e| format!("{field}.from {from:?}: {e}"))?;
+        if let Some(name) = mapping.helper() {
+            reject_if!(helper || name.starts_with('.') || name.contains('/') || component(name).is_err() =>
+                "{field}.to {:?}: use one flat Helpers/<name> destination", mapping.to);
+            helper = true;
+        } else {
+            reserve(&mapping.to, &mut destinations)
+                .map_err(|e| format!("{field}.to {:?}: {e}", mapping.to))?;
+        }
+        mappings.push(mapping);
+    }
+    Ok(mappings)
+}
+
+pub(crate) fn declares_helper(app_dir: &Path) -> Result<bool, String> {
+    Ok(mappings(app_dir)?.iter().any(|m| m.helper().is_some()))
+}
+
+pub(crate) fn plan(app_dir: &Path) -> Result<Resources, String> {
+    let rows = mappings(app_dir)?;
+    if rows.is_empty() {
+        return Ok(Resources::default());
+    }
+    let app = crate::build::resolve(app_dir)?;
+    let mut planned = Vec::with_capacity(rows.len());
+    for (index, mapping) in rows.into_iter().enumerate() {
+        let from = &mapping.from;
+        let tree = inspect(&app, from, mapping.helper().is_some())
+            .map_err(|e| format!("{FIELD}[{index}].from {from:?}: {e}"))?;
         planned.push((mapping, tree));
     }
     Ok(Resources { app, rows: planned })
@@ -99,7 +127,7 @@ fn source_name(name: &str) -> Result<(), &'static str> {
 fn reserve(to: &str, names: &mut BTreeMap<String, (String, bool)>) -> Result<(), &'static str> {
     let tail = to
         .strip_prefix("Resources/")
-        .ok_or("choose a path under Resources/")?;
+        .ok_or("choose a path under Resources/ or one executable at Helpers/<name>")?;
     let root = folded(tail.split('/').next().unwrap());
     const RESERVED: &str = "choose a name outside the host's reserved bundle resources";
     reject_if!(root.ends_with(".lproj") || matches!(root.as_ref(),
@@ -122,6 +150,12 @@ fn reserve(to: &str, names: &mut BTreeMap<String, (String, bool)>) -> Result<(),
 }
 
 impl Resources {
+    pub(crate) fn helper(&self) -> Option<&Path> {
+        self.rows
+            .iter()
+            .find_map(|(row, _)| row.helper().map(|_| Path::new(&row.to)))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
@@ -147,7 +181,7 @@ impl Resources {
 type Tree = std::convert::Infallible;
 
 #[cfg(not(unix))]
-fn inspect(_: &Path, _: &str) -> io::Result<Tree> {
+fn inspect(_: &Path, _: &str, _: bool) -> io::Result<Tree> {
     Err(io::Error::other("check bundle resources on a Unix host"))
 }
 
@@ -223,18 +257,43 @@ mod files {
         children: Vec<(String, Tree)>,
     }
 
-    pub(super) fn inspect(app: &Path, from: &str) -> io::Result<Tree> {
-        Tree::inspect(resolve(app, from)?)
+    pub(super) fn inspect(app: &Path, from: &str, helper: bool) -> io::Result<Tree> {
+        use exact_toolchain_api::macho::{verify_slice, MachoPolicy, CPU_TYPE_ARM64};
+        use io::{Error, Read};
+        let mut file = resolve(app, from)?;
+        let tree = Tree::inspect(&file, helper)?;
+        if helper {
+            let config = crate::MacosAppConfig::load(app).map_err(Error::other)?;
+            let mut minimum_os = [0; 3];
+            let invalid = || Error::other("set host.macos.minimumOS to a version such as 14.0");
+            for (i, part) in config.minimum_os.split('.').enumerate() {
+                *minimum_os.get_mut(i).ok_or_else(invalid)? =
+                    part.parse().map_err(|_| invalid())?;
+            }
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            let policy = MachoPolicy::MacHelper { minimum_os };
+            verify_slice(CPU_TYPE_ARM64, &bytes, from, policy).map_err(|e| {
+                Error::other(format!(
+                    "{}. Use a self-contained arm64 macOS executable. {}",
+                    e.reason,
+                    e.remedy.unwrap_or_default()
+                ))
+            })?;
+        }
+        Ok(tree)
     }
 
     impl Tree {
-        fn inspect(file: File) -> io::Result<Self> {
+        fn inspect(file: &File, helper: bool) -> io::Result<Self> {
             let metadata = file.metadata()?;
+            reject_if!(helper && (!metadata.is_file() || metadata.mode() & 0o100 == 0) =>
+                io::Error::other("supply one executable file for Helpers/<name>"));
             let mut children = Vec::new();
             if metadata.is_dir() {
-                for name in names(&file)?.into_values() {
+                for name in names(file)?.into_values() {
                     source_name(&name).map_err(|e| io::Error::other(format!("{name:?}: {e}")))?;
-                    let child = Self::inspect(source(&file, &name)?)?;
+                    let child = Self::inspect(&source(file, &name)?, false)?;
                     children.push((name, child));
                 }
             } else if !metadata.is_file() || metadata.nlink() != 1 {
@@ -295,7 +354,7 @@ mod files {
             let contents = File::from(open(contents, DIR, Mode::empty())?);
             let resources = directory(&contents, "Resources", false)?;
             let existing = names(&resources)?;
-            for (row, _) in &self.rows {
+            for (row, _) in self.rows.iter().filter(|(row, _)| row.helper().is_none()) {
                 let root = row.to.split('/').nth(1).unwrap();
                 reject_if!(existing.contains_key(folded(root).as_ref()) => io::Error::other(
                     format!("choose a new destination, Resources/{root} already exists")));
@@ -303,7 +362,11 @@ mod files {
             let mut parents = BTreeSet::new();
             for (row, tree) in &self.rows {
                 let (prefix, name) = row.to.rsplit_once('/').unwrap();
-                let mut parent = resources.try_clone()?;
+                let mut parent = if row.helper().is_some() {
+                    directory(&contents, "Helpers", true)?
+                } else {
+                    resources.try_clone()?
+                };
                 let mut path = PathBuf::new();
                 for dir in prefix.split('/').skip(1) {
                     path.push(dir);

@@ -24,21 +24,26 @@ fn check_standalone(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<(), String> {
+    let arg = |name| request.args.get(name).and_then(|_| request.string(name));
+    let flag = |name| request.flags.get(name) == Some(&true);
+    let direct = arg("profile")
+        .unwrap_or("direct")
+        .eq_ignore_ascii_case("direct");
+    if host == "macos" && (!direct || flag("unsigned")) {
+        exact_macos::build::require_no_helper(map.compiled_app_root())?;
+    }
     let Some((manifest, _)) = map
         .admitted_manifest()
         .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
     else {
         return Ok(());
     };
-    let arg = |name| request.args.get(name).and_then(|_| request.string(name));
-    let flag = |name| request.flags.get(name) == Some(&true);
     let standalone = matches!(host, "ios" | "macos" | "preview")
         && arg("host-pack").is_none()
         && !flag("export-host-pack")
         && !flag("allow-unpinned-host-pack")
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
-    let direct = arg("profile").unwrap_or("direct") == "direct";
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
         host == "ios" && standalone && direct && arg("sign-identity").is_none(),

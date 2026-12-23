@@ -32,7 +32,6 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 /// Swift files linked into every app, development host and signed window exercise.
@@ -503,12 +502,7 @@ impl PresentedApp {
     }
 
     // Both builders write into a private bundle before signing and publication.
-    fn stage(
-        &self,
-        app: &Path,
-        contents: &Path,
-        config: &MacosAppConfig,
-    ) -> Result<(), String> {
+    fn stage(&self, app: &Path, contents: &Path, config: &MacosAppConfig) -> Result<(), String> {
         let dir = contents.join("Resources");
         let write = |name: &str, bytes: &[u8]| {
             fs::write(dir.join(name), bytes).map_err(|e| format!("write {name}: {e}"))
@@ -542,13 +536,29 @@ impl PresentedApp {
     }
 }
 
+const HELPER_SIGNING: &str = "host.macos.resources with a helper requires exact build macos --release --profile direct without --unsigned";
+
+fn permits_helper(options: &MacosBuildOptions) -> bool {
+    use exact_toolchain_api::DistributionProfile::Direct;
+    options.release && !options.unsigned && matches!(options.profile, None | Some(Direct))
+}
+
+/// Check a distribution mode that cannot sign a nested executable.
+pub fn require_no_helper(app_dir: &Path) -> Result<(), String> {
+    reject_if!(crate::resources::declares_helper(app_dir)? => HELPER_SIGNING.into());
+    Ok(())
+}
+
 pub fn record_signing_plan(
     result: &mut serde_json::Value,
     app_dir: &Path,
-    unsigned: bool,
+    options: &MacosBuildOptions,
     blockers: &mut Vec<String>,
 ) -> Result<Option<&'static str>, String> {
-    // A plan checks signing inputs without staging or validating bundle resources.
+    // Plans inspect destinations without opening any resource files.
+    if crate::resources::declares_helper(app_dir)? && !permits_helper(options) {
+        blockers.push(HELPER_SIGNING.into());
+    }
     if !app_dir.join("modules").is_dir() || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)? {
         return Ok(None);
     }
@@ -556,7 +566,7 @@ pub fn record_signing_plan(
     let packages = local::macos(&plan, app_dir)?;
     if packages.apple_sign_in {
         result["entitlements"] = crate::plist::module_entitlements(&packages).into();
-        if unsigned {
+        if options.unsigned {
             result["steps"] = serde_json::json!([APPLE_SIGN_IN_PROFILE]);
             return Ok(Some(APPLE_SIGN_IN_PROFILE));
         }
@@ -651,6 +661,9 @@ fn build_compiled(
     mut decision: Option<(&Path, serde_json::Value)>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     let plan = &compiled.plan;
+    let helper = compiled.resources.helper();
+    reject_if!(helper.is_some() && !permits_helper(options) =>
+        BuildError::Admission(HELPER_SIGNING.into()));
     let origin = compiled.origin_envelope.as_deref();
     let documents =
         crate::reader::documents(plan, app_dir, origin.is_some()).map_err(BuildError::Admission)?;
@@ -954,18 +967,16 @@ fn build_compiled(
             .map_err(|e| e.to_string())?;
     }
     if signed {
-        let identity = identity.unwrap_or("-");
-        sign_frameworks(&contents_dir, identity, hardened_runtime)?;
-        let mut sign_cmd = Command::new("/usr/bin/codesign");
-        sign_cmd.args(["--force", "--sign", identity]);
-        if hardened_runtime {
-            sign_cmd.args(["--options", "runtime", "--timestamp"]);
-            if capture {
-                sign_cmd.arg("--entitlements").arg(&entitlements);
-            }
-        }
-        package::checked(sign_cmd.arg(&stage_bundle), "codesign failed")?;
-        package::verify(&stage_bundle)?;
+        sign_frameworks(&contents_dir, identity.unwrap_or("-"), hardened_runtime)?;
+        let child = helper.map(|path| contents_dir.join(path));
+        package::sign_bundle(
+            &stage_bundle,
+            &config.bundle_id,
+            child.as_deref(),
+            identity,
+            capture.then_some(entitlements.as_path()),
+            |cmd, op| package::checked(cmd, op).map(|_| ()),
+        )?;
     }
     if let Some(profile) = release.notary_profile {
         package::notarize(&stage_bundle, profile)?;
