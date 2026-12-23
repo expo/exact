@@ -225,6 +225,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListPlacementTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/WallClockTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/SupabaseTest.kt"));
+    collect_files(
+        &root.join("android/hybrid/tests/fixtures/supabase/modules/supabase/android"),
+        "kt",
+        None,
+        &mut full_kt,
+    );
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoControlsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DialogSheetTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GradientCanvasTest.kt"));
@@ -855,12 +862,13 @@ object PlainStubParityTest {
         stdout.contains("AndroidHybridRegressionTest passed"),
         "unexpected JVM output: {stdout}"
     );
-    for suite in ["HttpTransportTest", "ListPlacementTest"] {
+    for suite in [
+        "exact.android.HttpTransportTest",
+        "exact.android.ListPlacementTest",
+        "exact.local.supabase.SupabaseTest",
+    ] {
         run_checked(
-            jdk.command("java")
-                .arg("-cp")
-                .arg(&run_cp)
-                .arg(format!("exact.android.{suite}")),
+            jdk.command("java").arg("-cp").arg(&run_cp).arg(suite),
             suite,
         );
     }
