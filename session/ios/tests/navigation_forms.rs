@@ -282,21 +282,33 @@ fn app_and_dialog_seeds_match_and_compile() -> Result<()> {
     products::counted_source(&root().join("apps/navigation-forms"), &counted)?;
     products::seeded_source(&counted, &seeded)?;
     products::without_submit_source(&counted, &without_submit)?;
-    let guarded = products::guarded_source(&scratch.0, 8)?;
-    let mut sources = vec![guarded];
-    sources.extend([counted, seeded, without_submit].map(|app| app.join("app.contract")));
-    for (companion, clock) in [(false, false), (true, false), (true, true)] {
-        for retained in [8, 64] {
-            let source = scratch
-                .0
-                .join(format!("dialogs-{companion}-{clock}-{retained}.contract"));
-            let dialogs = commands::dialog_source(companion, clock, retained)?;
-            std::fs::write(&source, dialogs).map_err(|error| error.to_string())?;
-            sources.push(source);
-        }
+    for app in [counted, seeded, without_submit] {
+        contract::compile_path(&app.join("app.contract")).map_err(|error| error.to_string())?;
     }
-    for source in &sources {
-        contract::compile_path(source).map_err(|error| format!("{}: {error}", source.display()))?;
+
+    let compile = |name: &str, source: &str| {
+        contract::compile_path_source(&scratch.0.join(name), source)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    };
+    let (ordinary, image, stock) = commands::guard_only_sources()?;
+    compile("ordinary.contract", ordinary)?;
+    compile("image.contract", &image)?;
+    compile("stock.contract", &stock)?;
+    for retained in [8, 64] {
+        let guarded = products::guarded_source(&scratch.0, retained)?;
+        contract::compile_path(&guarded).map_err(|error| error.to_string())?;
+        compile(
+            &format!("unselected-{retained}.contract"),
+            &commands::unselected_source(retained)?,
+        )?;
+        for (companion, clock) in [(false, false), (true, false), (true, true)] {
+            let dialogs = commands::dialog_source(companion, clock, retained)?;
+            compile(
+                &format!("dialogs-{companion}-{clock}-{retained}.contract"),
+                &dialogs,
+            )?;
+        }
     }
     Ok(())
 }
