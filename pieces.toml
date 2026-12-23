@@ -3619,6 +3619,7 @@ grow = [
   [123, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
   [5, "The Android library links on a Mac again: the thread affinity call is compiled only where the system has it."],
   [50, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
+  [8, "Android follows the visible page's status bar style and draws a box's outer shadow, each linked only into an app that declares it."],
 ]
 
 [[piece]]
