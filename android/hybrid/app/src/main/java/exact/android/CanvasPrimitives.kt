@@ -173,10 +173,10 @@ internal class CanvasPrimitives(
         canvas.restoreToCount(save)
     }
 
-    fun drawBackground(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
-        if (!EXACT_GRADIENTS_ENABLED || (node.bgColor != 0 && !scene.gradients.isOpaque(node.id))) {
+    fun drawBackground(canvas: Canvas, scene: SceneState, node: SceneNode, fill: Int, wPx: Float, hPx: Float, hasRadius: Boolean) {
+        if (!EXACT_GRADIENTS_ENABLED || (fill != 0 && !scene.gradients.isOpaque(node.id))) {
             val paint = if (hasRadius) fillPaint else rectFillPaint
-            paint.color = node.bgColor
+            paint.color = fill
             drawFill(canvas, paint, node, wPx, hPx, hasRadius)
         }
         if (EXACT_GRADIENTS_ENABLED) {

@@ -46,6 +46,8 @@ mod measure;
 pub mod native_views;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(all(exact_native, exact_press_feedback))]
+mod press_feedback;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -212,6 +214,8 @@ pub struct Session {
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
     #[cfg(all(exact_native, exact_backdrop_blur))]
     pub(crate) sent_backdrops: Vec<(u32, f32)>,
+    #[cfg(all(exact_native, exact_press_feedback))]
+    pub(crate) sent_presses: Vec<press_feedback::PressRow>,
     #[cfg(all(exact_native, exact_hrefs))]
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
@@ -484,6 +488,8 @@ impl Session {
             gradient_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_backdrop_blur))]
             sent_backdrops: Vec::new(),
+            #[cfg(all(exact_native, exact_press_feedback))]
+            sent_presses: Vec::new(),
             #[cfg(all(exact_native, exact_hrefs))]
             snapshot_auth_epoch,
             #[cfg(any(exact_list_reveals, exact_field_commands))]
