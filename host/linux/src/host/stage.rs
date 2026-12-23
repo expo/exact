@@ -149,6 +149,16 @@ where
         self.engine.inactive_panes().is_some() && self.snapshot.inactive_panes().any(owns)
     }
 
+    /// Take the dialogs that are open now.
+    pub(super) fn show_dialogs(&mut self) {
+        let open = self.engine.open_modals();
+        if self.companion.open_modals != open {
+            self.companion.open_modals = open;
+            self.project_panes();
+            self.stale = true;
+        }
+    }
+
     pub(super) fn project_panes(&mut self) {
         if let Some(panes) = self.engine.inactive_panes() {
             self.snapshot.restore_panes();
@@ -314,7 +324,10 @@ where
             }
             match name {
                 Aimed::Focus => {
+                    #[cfg(feature = "dialogs")]
+                    self.enter_dialog(node);
                     self.set_focus(Some(node));
+                    #[cfg(feature = "pointing")]
                     self.reveal(node);
                 }
                 Aimed::Reveal => self.reveal(node),
@@ -699,7 +712,7 @@ where
             menus: Some(&self.menus),
             scroll: &self.scroll,
             #[cfg(feature = "pointing")]
-            across: &self.across,
+            across: Some(&self.across),
             focus,
             caret,
             typed: &self.typed,

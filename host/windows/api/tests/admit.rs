@@ -98,6 +98,45 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
 }
 
 #[test]
+fn seeded_the_title_comes_from_one_permanent_head() {
+    let page = |head: &str| {
+        let source = "component App:\n  state on = true\n  action turn:\n    on = !on\n  view:\n    column:\n      HEAD\n      button press=turn:\n        text \"Go\"\n";
+        refused(&plan(&source.replace("HEAD", head)))
+    };
+    assert_eq!(page("head title=`Mail ${on}`"), "");
+    for head in [
+        "head title=\"A\"\n      head title=\"B\"",
+        "if on:\n        head title=\"A\"",
+        "row:\n        head title=\"A\"",
+        "head title=\"A\" description=\"B\"",
+    ] {
+        assert!(page(head).contains("one `head`"), "{head}");
+    }
+}
+
+#[test]
+fn seeded_an_app_name_is_always_a_safe_file_name() {
+    for (name, file) in [
+        ("Notes", "Notes"),
+        ("a/b: c?", "a-b- c-"),
+        ("Notes. ", "Notes"),
+        ("...", "app"),
+        ("-", "app"),
+        ("--exclude=x", "exclude=x"),
+        ("@list", "list"),
+        ("CON", "CON-app"),
+        ("aux.Tools", "aux-app.Tools"),
+        ("Console", "Console"),
+    ] {
+        let app = App {
+            name: name.into(),
+            ..App::default()
+        };
+        assert_eq!(app.file_name(), file, "{name}");
+    }
+}
+
+#[test]
 fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
     let using = |call: &str| {
         refused(&plan(&format!(
@@ -105,6 +144,13 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         )))
     };
     assert_eq!(using("scrollIntoView(\"a\")"), "");
+    // The smallest program has no commands that reach past the page.
+    let runner = |call: &str| {
+        let page = format!("component App:\n  action go:\n    {call}\n  view:\n    button press=go id=\"a\":\n      text \"Go\"\n");
+        admit(&plan(&page), &App::default()).unwrap()
+    };
+    assert_eq!(runner("focus(\"a\")"), Runner::Plain);
+    assert_eq!(runner("blur()"), Runner::Standard);
     let row = using("scrollIntoView(\"rows\", 4, block=\"nearest\")");
     assert_eq!(
         row,
@@ -229,6 +275,16 @@ component App:
     let read = source("  resource found = search(\"a\")\n  view:\n    text found");
     let refusals = admit(&read, &app).unwrap_err();
     assert!(refusals[0].message.contains("send"), "{refusals:?}");
+    // The carrier sends only a GraphQL document that reads.
+    let query = |argument: &str| {
+        let app_reads = format!("  state typed = \"{{ me }}\"\n  resource found = search({argument})\n  view:\n    text found");
+        let text = format!("source search(query: string) -> string:\n  url \"https://example.com/search\"\n  method \"POST\"\n  body json\n\ncomponent App:\n{app_reads}\n");
+        admit(&plan(&text), &app).is_ok()
+    };
+    assert!(query("\"query { me }\""));
+    for argument in ["\"cats\"", "\"mutation { like }\"", "typed"] {
+        assert!(!query(argument), "{argument}");
+    }
     let write = source("  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"");
     assert_eq!(admit(&write, &app).unwrap(), Runner::Standard);
 }

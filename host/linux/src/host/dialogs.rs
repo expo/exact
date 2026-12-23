@@ -47,6 +47,22 @@ where
         }
         if focus != self.focus {
             self.set_focus(focus.filter(|&id| self.snapshot.item(id).is_some()));
+            if let Some(node) = self.focus {
+                self.reveal(node);
+            }
+        }
+    }
+
+    /// An action can open or close a dialog and then move the focus to `node`. The
+    /// dialog must first keep the focus that it returns, or return it.
+    pub(super) fn enter_dialog(&mut self, node: u32) {
+        self.show_dialogs();
+        let reaches = self.companion.open_modals.last().is_none_or(|id| {
+            let dialog = self.find(id);
+            dialog.is_some_and(|dialog| self.inside(node, dialog))
+        });
+        if reaches {
+            self.follow_dialogs();
         }
     }
 
@@ -115,6 +131,7 @@ where
     fn outside(&self, x: f32, y: f32) -> Option<String> {
         let card = self.presented.as_ref()?.card?;
         let top = self.companion.open_modals.last()?;
-        (!card.contains(x as i32, y as i32) && self.dismissible(top, "any")).then(|| top.clone())
+        let inside = card.contains(x.floor() as i32, y.floor() as i32);
+        (!inside && self.dismissible(top, "any")).then(|| top.clone())
     }
 }

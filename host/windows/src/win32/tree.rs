@@ -574,7 +574,22 @@ impl ISelectionItemProvider_Impl for Node_Impl {
 }
 
 impl Node_Impl {
+    /// Whether this select's menu is open.
+    fn lists(&self) -> bool {
+        #[cfg(feature = "controls")]
+        return self.root.targets.options.lock().unwrap().open == Some(self.id);
+        #[cfg(not(feature = "controls"))]
+        false
+    }
+
     fn fold(&self, open: bool) -> Result<()> {
+        if self.lists() {
+            // This thread owns the menu.
+            if !open {
+                unsafe { EndMenu() };
+            }
+            return Ok(());
+        }
         match self.state(state::EXPANDED)? == open {
             true => Ok(()),
             false => self.act(Action::Press),
@@ -592,7 +607,7 @@ impl IExpandCollapseProvider_Impl for Node_Impl {
     }
 
     fn ExpandCollapseState(&self) -> Result<ExpandCollapseState> {
-        Ok(match self.state(state::EXPANDED)? {
+        Ok(match self.lists() || self.state(state::EXPANDED)? {
             true => ExpandCollapseState_Expanded,
             false => ExpandCollapseState_Collapsed,
         })

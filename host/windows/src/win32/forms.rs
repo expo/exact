@@ -173,7 +173,8 @@ impl Editor {
             self.busy.set(false);
         }
         Some(result.and_then(|v| {
-            if outer {
+            // A menu over the field can outlast it. Settle the field there now.
+            if let Some(open) = self.current().filter(|_| outer) {
                 self.settle(port, &open)?;
             }
             Ok(v.0)
@@ -273,6 +274,11 @@ impl Editor {
             Some(open) => open,
             None => self.open(port, active.clone())?,
         };
+        // The page is laid out for the person's text size, so the editor draws at it.
+        #[cfg(feature = "appearance")]
+        open.control
+            .store()
+            .set_text_scale(port.targets.look.text_scale())?;
         open.place(&active, same)?;
         open.control.set_limit(active.face.max_length);
         open.held.replace(Some(active.published.clone()));
@@ -379,6 +385,7 @@ impl Editor {
         };
         if let Some(written) = written {
             open.control.rewrite(&written.text, written.caret)?;
+            open.control.set_limit(limit);
             if let Some(sent) = written.sent {
                 port.post_field(port.targets.draft(sent))?;
             }

@@ -57,7 +57,9 @@ pub(super) fn build(request: &Request, profile: DistributionProfile) -> Outcome 
     } else {
         None
     };
+    // This build compiles its program. Every other app copies an installed one.
     let mode = plan_host(ReleasePlatform::Windows, None, None)
+        .map(|_| HostBuildMode::LocalNoPlatformSdk)
         .map_err(|e| blockers.push(e.reason))
         .ok();
     let mut outcome = Outcome::new(

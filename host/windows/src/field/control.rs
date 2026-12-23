@@ -81,6 +81,7 @@ const HORIZONTAL_PADDING: i32 = 10;
 struct Private {
     password: RefCell<Password>,
     access: Element,
+    read_only: bool,
 }
 
 enum Active {
@@ -224,6 +225,7 @@ impl Control {
             Some(Private {
                 password: RefCell::new(password),
                 access: Element::new(hwnd, face.label.clone()),
+                read_only: face.read_only,
             })
         } else {
             None
@@ -377,6 +379,9 @@ impl Control {
         private: &Private,
         apply: impl FnOnce(&mut Password) -> std::result::Result<Option<Edit>, Refused>,
     ) -> Result<()> {
+        if private.read_only {
+            return Ok(());
+        }
         let edit = match apply(&mut private.password.borrow_mut()) {
             Err(Refused::TooLong) => return Ok(()),
             other => other.map_err(|_| E_INVALIDARG)?,

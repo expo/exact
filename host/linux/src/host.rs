@@ -696,12 +696,7 @@ where
             self.take()?;
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {
-                    let open = self.engine.open_modals();
-                    if self.companion.open_modals != open {
-                        self.companion.open_modals = open;
-                        self.project_panes();
-                        self.stale = true;
-                    }
+                    self.show_dialogs();
                 }
                 #[cfg(feature = "dialogs")]
                 {
@@ -964,7 +959,8 @@ where
     pub fn submit(&mut self, node: u32) -> Result<(), String> {
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
-            self.settle_from(true)?;
+            // Enter sends a form as a press on its button does.
+            self.settle_from(cfg!(feature = "native-fields"))?;
         }
         Ok(())
     }
