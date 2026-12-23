@@ -327,6 +327,8 @@ internal class ExactFieldHost(
         ) return false
         val cv = canvasView
         if (!placement.resolve(scene, node, root, density) { cv?.gestureTransform(it) }) return false
+        // A box passing over a field while the keyboard moves must not dismiss the keyboard.
+        if (scene.keyboardMotion.isMoving && node.id in bindings) return true
         return cv == null || !scene.coveredByLaterSibling(
             node.id, placement.x, placement.y,
             placement.x + node.width * placement.scale, placement.y + node.height * placement.scale,
