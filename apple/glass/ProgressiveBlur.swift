@@ -24,6 +24,8 @@ final class ProgressiveBlur {
     }
     let blur = current ?? ProgressiveBlur(view)
     blur.radius = radius
+    // The host clears the background before it calls this.
+    blur.opaque = false
     if current == nil {
       objc_setAssociatedObject(view, key, blur, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       blur.observe()
@@ -270,7 +272,8 @@ private struct RowBlur {
     (blurred, fresh) = (source, true)
     pixels = Array(repeating: .zero, count: width * height)
     sums = Array(repeating: .zero, count: (height + 1) * width + 1)
-    let rows = (0..<height).map { top * (1 - (Float($0) + 0.5) / Float(height)) }
+    let last = Float(max(1, height - 1))
+    let rows = (0..<height).map { top * (1 - Float($0) / last) }
     // Three boxes of half-width r have the variance ((2r + 1)^2 - 1) / 4.
     reach = rows.map { (($0 * $0 * 4 + 1).squareRoot() - 1) / 2 }
     // The sharp content itself shows where the blur is too small to see.
@@ -333,7 +336,7 @@ private struct RowBlur {
         let output = bytes.bindMemory(to: SIMD4<UInt8>.self)
         for y in 0..<height {
           for i in y * width..<(y + 1) * width {
-            output[i] = SIMD4(truncatingIfNeeded: SIMD4<Int32>(pixels[i] * alpha[y] + 0.5))
+            output[i] = SIMD4(clamping: SIMD4<Int32>(pixels[i] * alpha[y] + 0.5))
           }
         }
       }

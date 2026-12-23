@@ -1,10 +1,11 @@
 package exact.android
 
+import android.graphics.Canvas
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 
-/** Which canvas records each `progressive-blur` box, where it lies there, and how strong it is. */
+/** Which canvas records each `progressive-blur` box, in which order, and how strong it is. */
 object BackdropBlurTest {
     private fun requireEquals(expected: Any?, actual: Any?, label: String) {
         if (expected != actual) throw AssertionError("$label: expected <$expected>, got <$actual>")
@@ -44,8 +45,21 @@ object BackdropBlurTest {
         fun ids(surface: Int) = blur.boxes(scene, surface).map { it.id }
         requireEquals(listOf(2), ids(0), "the page's boxes")
         requireEquals(listOf(5), ids(3), "the sheet's boxes")
-        requireEquals(5f to 40f, blur.origin(scene, scene.nodes[2]!!, 0), "a box on the page")
-        requireEquals(4f to 8f, blur.origin(scene, scene.nodes[5]!!, 3), "a box in the sheet")
+
+        // The page paints 7 and then 2 over it, though the plan lists 2 first.
+        scene.add(7, 1, 0f, 0f)
+        blur.applyTail(tail(2 to 16f, 5 to 16f, 7 to 16f), whole = true)
+        blur.await(scene, 0)
+        val passes = List(3) {
+            val painted = mutableListOf<Int>()
+            blur.pass(400, 800) { canvas ->
+                for (id in listOf(1, 7, 2, 6)) {
+                    if (!blur.stopped && !blur.reaches(canvas, id, 100f, 50f)) painted += id
+                }
+            } to painted
+        }
+        requireEquals(listOf(7 to listOf(1), 2 to listOf(1, 7), 0 to listOf(1, 7, 2, 6)), passes, "passes")
+        requireEquals(false, blur.reaches(Canvas(), 2, 100f, 50f), "a box outside a pass")
 
         for (deviation in listOf(4f, 16f, 100f)) {
             val drawn = 0.57735f * blur.platformRadius(deviation) + 0.5f

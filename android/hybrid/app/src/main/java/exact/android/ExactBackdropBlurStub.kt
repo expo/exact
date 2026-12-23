@@ -9,6 +9,7 @@ internal const val EXACT_BACKDROP_BLUR_ENABLED: Boolean = false
 
 internal class ExactBackdropBlur {
     inline val recording: Boolean get() = false
+    inline val stopped: Boolean get() = false
     inline fun clear() {}
     inline fun applyTail(buf: ByteBuffer, whole: Boolean): Boolean = false
     inline fun blocksCache(id: Int): Boolean = false
@@ -16,7 +17,7 @@ internal class ExactBackdropBlur {
         scene: SceneState, surface: Int, viewW: Int, viewH: Int, density: Float, live: Boolean,
         drawBehind: (Canvas) -> Unit,
     ) {}
-    inline fun stopsAt(id: Int): Boolean = false
+    inline fun reaches(canvas: Canvas, id: Int, wPx: Float, hPx: Float): Boolean = false
     inline fun drawn(id: Int): Boolean = false
     inline fun draw(canvas: Canvas, id: Int) {}
 }

@@ -147,6 +147,14 @@ struct ProgressiveBlurProbe {
     let solid = [2, box / 2, box - 1].map { contrast(pixel, $0) }
     check(solid == [0, 0, 0], "Reduce Transparency left the backdrop visible: \(solid)")
     check(pixel(48, 16) == SIMD3(255, 0, 0), "the opaque box covered its foreground")
+    func radius(_ value: Float) {
+      host.snapshot!.materials[2]?.blur_radius = value
+      host.syncMaterialFace(2)
+      pixel = draw()
+    }
+    radius(16)
+    check(contrast(pixel, 2) == 0, "a new radius made the opaque box clear")
+    radius(8)
     system.reduced = false
     header.subviews[0].setNeedsLayout()
     pixel = draw()
@@ -171,9 +179,9 @@ struct ProgressiveBlurProbe {
     check(green.y > 150 && green.z < 120, "the blur lost the glass under it: \(green)")
     card.removeFromSuperview()
 
-    host.snapshot!.materials[2]?.blur_radius = 0
-    host.syncMaterialFace(2)
-    pixel = draw()
+    radius(400)
+    check(contrast(pixel, box - 1) == 255, "a strong blur reached the bottom row")
+    radius(0)
     check(contrast(pixel, 2) == 255, "a zero radius is not clear")
     print("PROGRESSIVE_BLUR_PASSED")
   }

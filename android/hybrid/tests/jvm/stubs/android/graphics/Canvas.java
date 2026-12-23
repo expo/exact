@@ -84,6 +84,10 @@ public class Canvas {
         }
     }
 
+    public void getMatrix(Matrix out) {
+        out.set(matrix);
+    }
+
     public void translate(float dx, float dy) {
         matrix.preTranslate(dx, dy);
     }

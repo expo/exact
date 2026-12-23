@@ -186,6 +186,15 @@ fn macos_refuses_a_progressive_blur_and_keeps_the_other_materials() {
     for material in ["\"thin\"", "\"none\"", "(on ? \"glass\" : \"sidebar\")"] {
         admit(material).unwrap();
     }
+    // The compiler cannot list the words a conditional write leaves in a state.
+    let written = "component App:\n  state bar = \"thin\"\n  action flip:\n    bar = bar == \"thin\" ? \"regular\" : \"thin\"\n  view:\n    column:\n      button \"Flip\" press=flip\n      row backgroundMaterial=bar:\n        text \"Bar\"\n";
+    let admit_state = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        exact_macos::admit::admit_plan(&plan, std::path::Path::new("."), false)
+    };
+    admit_state(written).unwrap();
+    let blurs = written.replace("\"regular\"", "\"progressive-blur\"");
+    assert_eq!(admit_state(&blurs).unwrap_err().len(), 1);
     for material in [
         "\"progressive-blur\"",
         "(on ? \"progressive-blur\" : \"thin\")",

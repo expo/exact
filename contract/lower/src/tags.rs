@@ -649,7 +649,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "backgroundMaterial" => Prop(BackgroundMaterial),
         "glassGroup" => Prop(GlassGroup),
         "glassInteractive" => Prop(GlassInteractive),
-        "progressiveBlurRadius" | "-exact-blur-radius" => Prop(ProgressiveBlurRadius),
+        "progressiveBlurRadius" => Prop(ProgressiveBlurRadius),
         // The order a trigger's menu shows its rows in (LLP 1115 §2).
         "menuOrder" => Prop(MenuOrder),
         "buttonStyle" => Prop(ButtonStyle),

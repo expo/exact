@@ -124,7 +124,16 @@ pub(super) fn material(plan: Option<&Plan>, name: Option<&str>, tag: &str) -> Re
     if name == "progressive-blur" {
         if matches!(
             tag,
-            "input" | "textarea" | "select" | "progress" | "img" | "video" | "iframe" | "canvas"
+            "input"
+                | "textarea"
+                | "select"
+                | "progress"
+                | "img"
+                | "svg"
+                | "audio"
+                | "video"
+                | "iframe"
+                | "canvas"
         ) {
             return Err(format!(
                 "a {tag} cannot show progressive-blur; put it on a box around it"

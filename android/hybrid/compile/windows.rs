@@ -21,6 +21,7 @@ pub(crate) struct Features {
     decoration: bool,
     rounded_clips: bool,
     gradients: bool,
+    backdrop_blur: bool,
     child_order: bool,
     tier2: bool,
     colours: bool,
@@ -75,6 +76,7 @@ impl Features {
             image_sizes,
             tier2,
             gradients: link::plan_uses_gradient(plan),
+            backdrop_blur: link::plan_uses_progressive_blur(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
@@ -121,6 +123,10 @@ impl Features {
         if self.gradients {
             sources.retain(|p| !p.ends_with("ExactGradientsStub.kt"));
             sources.push(src.join("gradients/ExactGradients.kt"));
+        }
+        if self.backdrop_blur {
+            sources.retain(|p| !p.ends_with("ExactBackdropBlurStub.kt"));
+            sources.push(src.join("backdrop/ExactBackdropBlur.kt"));
         }
         if self.colours {
             sources.retain(|p| !p.ends_with("ExactDynamicPaletteStub.kt"));
@@ -349,6 +355,9 @@ pub(crate) fn compile_rust(
     }
     if features.gradients {
         flags.push("--cfg=exact_gradients");
+    }
+    if features.backdrop_blur {
+        flags.push("--cfg=exact_backdrop_blur");
     }
     if features.material.is_some() {
         flags.push("--cfg=exact_material_type");

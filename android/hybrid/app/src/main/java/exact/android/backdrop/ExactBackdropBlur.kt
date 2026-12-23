@@ -4,6 +4,7 @@ import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -26,7 +27,7 @@ private const val BANDS = 4
  */
 internal class ExactBackdropBlur {
     private class Entry(val radiusDp: Float) {
-        val backdrop = RenderNode("backdrop")
+        var backdrop = RenderNode("backdrop")
         val bands = Array(BANDS) { RenderNode("backdrop-band") }
         var w = 0
         var h = 0
@@ -40,10 +41,19 @@ internal class ExactBackdropBlur {
     // before the box.
     private val blocked = HashSet<Int>()
 
-    // While a box's backdrop is recorded, the pass stops at that box in paint order.
-    private var stop = 0
-    private var reached = false
-    val recording: Boolean get() = stop != 0
+    // The boxes no pass has come to yet. Each pass stops at the first of them in paint order, so a
+    // backdrop holds every blur beneath its box and nothing above.
+    private val pending = HashSet<Int>()
+    private var spare = RenderNode("backdrop")
+    private var reached = 0
+    private val place = Matrix()
+    private var boxW = 0
+    private var boxH = 0
+    var recording = false
+        private set
+
+    /** Whether the pass being recorded has come to its box, so all that follows stays out. */
+    val stopped: Boolean get() = reached != 0
 
     fun clear() {
         entries.clear()
@@ -90,60 +100,69 @@ internal class ExactBackdropBlur {
         drawBehind: (Canvas) -> Unit,
     ) {
         blocked.clear()
-        val boxes = boxes(scene, surface)
-        for (box in boxes) entries.getValue(box.id).recorded = false
+        for (entry in entries.values) entry.recorded = false
         if (Build.VERSION.SDK_INT < 31 || !live || viewW < 1 || viewH < 1) return
-        for (box in boxes) {
+        await(scene, surface)
+        while (pending.isNotEmpty()) {
+            val entry = entries[pass(viewW, viewH, drawBehind)] ?: break
+            if (boxW > 0 && boxH > 0 && place.invert(place)) record(entry, density)
+        }
+        pending.clear()
+    }
+
+    fun await(scene: SceneState, surface: Int) {
+        for (box in boxes(scene, surface)) {
+            pending.add(box.id)
             var node: SceneNode? = box
             while (node != null && blocked.add(node.id)) node = scene.nodes[node.parentId]
         }
-        for (box in boxes) {
-            record(scene, surface, box, entries.getValue(box.id), viewW, viewH, density, drawBehind)
+    }
+
+    /** Record in [spare] what [drawBehind] draws before the next box. Its id, or 0 when none is drawn. */
+    fun pass(viewW: Int, viewH: Int, drawBehind: (Canvas) -> Unit): Int {
+        spare.setPosition(0, 0, viewW, viewH)
+        val canvas = spare.beginRecording(viewW, viewH)
+        recording = true
+        try {
+            drawBehind(canvas)
+            return reached
+        } finally {
+            recording = false
+            reached = 0
+            spare.endRecording()
         }
     }
 
-    private fun record(
-        scene: SceneState, surface: Int, node: SceneNode, entry: Entry, viewW: Int, viewH: Int,
-        density: Float, drawBehind: (Canvas) -> Unit,
-    ) {
-        val w = ceil(node.shownWidth * density).toInt()
-        val h = ceil(node.shownHeight * density).toInt()
-        if (w < 1 || h < 1) return
-        entry.backdrop.setPosition(0, 0, viewW, viewH)
-        val behind = entry.backdrop.beginRecording(viewW, viewH)
-        stop = node.id
-        reached = false
-        try {
-            drawBehind(behind)
-        } finally {
-            stop = 0
-            entry.backdrop.endRecording()
-        }
-        val resized = entry.w != w || entry.h != h || entry.density != density
-        val (x, y) = origin(scene, node, surface)
+    /** Whether [id] is the box this pass stops at. [canvas] is in the box's own coordinates. */
+    @Suppress("DEPRECATION")
+    fun reaches(canvas: Canvas, id: Int, wPx: Float, hPx: Float): Boolean {
+        if (!recording || !pending.remove(id)) return false
+        reached = id
+        canvas.getMatrix(place)
+        boxW = ceil(wPx).toInt()
+        boxH = ceil(hPx).toInt()
+        return true
+    }
+
+    private fun record(entry: Entry, density: Float) {
+        entry.backdrop = spare.also { spare = entry.backdrop }
+        val resized = entry.w != boxW || entry.h != boxH || entry.density != density
         for ((k, band) in entry.bands.withIndex()) {
-            band.setPosition(0, 0, w, h)
-            if (resized) band.setRenderEffect(bandEffect(k, entry.radiusDp * density, h))
-            val canvas = band.beginRecording(w, h)
-            canvas.translate(-x * density, -y * density)
+            band.setPosition(0, 0, boxW, boxH)
+            if (resized) band.setRenderEffect(bandEffect(k, entry.radiusDp * density, boxH))
+            val canvas = band.beginRecording(boxW, boxH)
+            canvas.concat(place)
             canvas.drawRenderNode(entry.backdrop)
             band.endRecording()
         }
-        entry.w = w
-        entry.h = h
+        entry.w = boxW
+        entry.h = boxH
         entry.density = density
         entry.recorded = true
     }
 
-    /** Whether the pass being recorded has come to its box, so [id] and all after it stay out. */
-    fun stopsAt(id: Int): Boolean {
-        if (stop == 0) return false
-        if (id == stop) reached = true
-        return reached
-    }
-
     /** Whether this frame draws a blur under [id], even when the box itself paints nothing. */
-    fun drawn(id: Int): Boolean = stop == 0 && entries[id]?.recorded == true
+    fun drawn(id: Int): Boolean = id in pending || entries[id]?.recorded == true
 
     /** Draw the box's blurred backdrop at its origin, under its own paint. */
     fun draw(canvas: Canvas, id: Int) {
@@ -168,22 +187,4 @@ internal class ExactBackdropBlur {
      * its own radius as 0.57735 * r + 0.5.
      */
     fun platformRadius(deviation: Float): Float = ((deviation - 0.5f) / 0.57735f).coerceAtLeast(0.5f)
-
-    /** The box's origin on the canvas of [surface], in dp, as drawNode translates to it. */
-    fun origin(scene: SceneState, node: SceneNode, surface: Int): Pair<Float, Float> {
-        var x = 0f
-        var y = 0f
-        var n: SceneNode = node
-        while (n.id != surface) {
-            x += n.shownX + scene.transforms.dx(n) + (scene.columnOf(n.id)?.colX ?: 0f)
-            y += n.shownY + scene.transforms.dy(n)
-            val parent = scene.nodes[n.parentId] ?: break
-            if (parent.isScrollable) {
-                x -= parent.scrollX
-                y -= scene.shownScrollY(parent)
-            }
-            n = parent
-        }
-        return x to y
-    }
 }

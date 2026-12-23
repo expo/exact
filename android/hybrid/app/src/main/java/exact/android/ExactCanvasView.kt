@@ -793,7 +793,7 @@ class ExactCanvasView(
         allowDialogRoot: Boolean = false,
         suppressVideoPunch: Boolean = false,
     ) {
-        if (EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.stopsAt(node.id)) return
+        if (EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.stopped) return
         val pbFrame = if (ExactPredictiveBack.ENABLED) drawPbFrame else null
         val pb = if (ExactPredictiveBack.ENABLED && pbFrame != null) predictiveBack else null
         val isIncomingPreview = ExactPredictiveBack.ENABLED && pb != null && pb.isIncomingNode(node.id)
@@ -957,6 +957,7 @@ class ExactCanvasView(
         hasVideoDescendant: Boolean = videoAncestorCheck?.invoke(node.id) == true,
         suppressVideoPunch: Boolean = false,
     ) {
+        if (EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.reaches(canvas, node.id, wPx, hPx)) return
         // Avoid isolating KIND_VIDEO inside saveLayerAlpha; TextureView applies effective opacity
         // directly. When an ancestor opens saveLayerAlpha around a video descendant, punch the
         // video hole on the enclosing canvas first so restoring the alpha layer does not leave

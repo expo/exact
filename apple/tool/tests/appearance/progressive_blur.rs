@@ -50,9 +50,19 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
 
     for (find, replace, expected) in [
         (
-            "top * (1 - (Float($0) + 0.5) / Float(height))",
+            "top * (1 - Float($0) / last)",
             "top + 0 * Float($0)",
             "the bottom row is not clear",
+        ),
+        (
+            "top * (1 - Float($0) / last)",
+            "top * (1 - (Float($0) + 0.5) / Float(height))",
+            "a strong blur reached the bottom row",
+        ),
+        (
+            "blur.opaque = false",
+            "blur.rechecking = false",
+            "a new radius made the opaque box clear",
         ),
         (
             "if child === target { return true }",
