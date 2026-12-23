@@ -311,6 +311,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     #[cfg(not(exact_core_product))]
+    pub fn watch_sends(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            state.sent.get_or_insert_default();
+        }
+    }
+
+    #[cfg(not(exact_core_product))]
     pub fn sent(&self, source: StrId) -> Option<(u64, &[Value])> {
         let (count, args) = self.state.as_ref()?.sent.as_ref()?.get(&source.0)?;
         Some((*count, args))

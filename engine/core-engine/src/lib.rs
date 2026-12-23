@@ -903,6 +903,10 @@ where
         self.wake.open();
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.orientation.open();
+        #[cfg(exact_engine_development)]
+        if self.authored_test() && !self.plan.mutations.is_empty() {
+            session.watch_sends();
+        }
         self.session = Some(session);
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
