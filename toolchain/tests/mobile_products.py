@@ -1,4 +1,5 @@
 """Worker and publisher invariants. Run with python3 toolchain/tests/mobile_products.py."""
+import functools
 import hashlib
 import json
 import os
@@ -21,7 +22,13 @@ import expo_handoff as expo
 
 
 class Products(unittest.TestCase):
+    # Before Python 3.11 each parse starts bun, and the tests read the same manifests repeatedly.
+    parse_toml = staticmethod(functools.lru_cache(maxsize=None)(expo.parse_toml))
+
     def setUp(self):
+        parser = patch.object(expo, "parse_toml", self.parse_toml)
+        parser.start()
+        self.addCleanup(parser.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)

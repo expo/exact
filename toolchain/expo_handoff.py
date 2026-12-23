@@ -236,21 +236,24 @@ def source_bytes(root, name, files):
 VENDOR_CRATE = r"(?:gpu/)?vendor/[A-Za-z0-9_][A-Za-z0-9_.-]*"
 
 
+def parse_toml(text):
+    if sys.version_info >= (3, 11):
+        import tomllib
+        return tomllib.loads(text)
+    # Read only the manifest bytes. The app's bunfig.toml can preload code.
+    with tempfile.TemporaryDirectory() as cwd:
+        result = subprocess.run(
+            ["bun", "--no-install", "-p", "JSON.stringify(Bun.TOML.parse(await Bun.stdin.text()))"],
+            input=text, encoding="utf-8", capture_output=True, cwd=cwd)
+    check(result.returncode == 0, "invalid TOML")
+    return json.loads(result.stdout)
+
+
 def gpu_manifest(root, name, files):
     check(name in files, f"restore {name} or correct the GPU dependency path")
     data = source_bytes(root, name, files)
     try:
-        text = data.decode()
-        if sys.version_info >= (3, 11):
-            import tomllib
-            return tomllib.loads(text)
-        # Read only the manifest bytes. The app's bunfig.toml can preload code.
-        with tempfile.TemporaryDirectory() as cwd:
-            result = subprocess.run(
-                ["bun", "--no-install", "-p", "JSON.stringify(Bun.TOML.parse(await Bun.stdin.text()))"],
-                input=text, encoding="utf-8", capture_output=True, cwd=cwd)
-        check(result.returncode == 0, "invalid TOML")
-        return json.loads(result.stdout)
+        return parse_toml(data.decode())
     except FileNotFoundError as error:
         raise ValueError("put bun on PATH or use Python 3.11 or newer to read GPU manifests") from error
     except ValueError as error:
