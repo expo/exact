@@ -478,13 +478,15 @@ test('metro overlays update beneath a retained price button', async () => {
     {type: 'Polygon', coordinates: [[[19.99,10],[20,10.01],[20.01,10],[19.99,10]]]},
     {type: 'LineString', coordinates: [[19.99,10],[20,10],[20.01,10]]},
   ]);
-  await evaluate(`window.price = metro.pin; window.area = metro.layers[0];
+  await evaluate(`window.price = metro.pin; price.focus(); window.area = metro.layers[0];
     window.panned = metro.camera = {center: [21, 11], zoom: 14};
     document.querySelector('button').click()`);
   await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2 && metro.sources.size === 1');
+  expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
   expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
   await evaluate("document.querySelector('button').click()");
   await fixtureReady({ evaluate }, 'route restored', 'metro.layers.length === 3 && metro.sources.size === 2');
+  expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
   expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
   expect(await evaluate('metro.getSource(metro.layers[2].source).geometry.type')).toBe('LineString');
   expect(await evaluate('price.getAttribute("aria-label")')).toBe('$249');
@@ -505,14 +507,19 @@ test('metro overlays change in place and the view retires its price button', asy
       polygons: [{...line, coordinates: [center, east, north], fillColor: '#ffffff', zIndex: 0}],
       markers: [{id: 'flat', coordinate: center, label: '$249'}]};
     const emitted = [];
-    const view = new View({element: document.body, props, events: {emit: name => emitted.push(name)}});
+    const view = new View({element: document.body, props, events: {emit: (...args) => emitted.push(args)}});
     await Promise.resolve();
     const {map} = view;
     const {layers: [fill, stroke, route], pin} = map;
     const source = map.getSource(route.source);
+    pin.focus();
+    const camera = map.camera;
+    view.setProps({...props, zoomLevel: 14, markers: [], polylines: [{...line, coordinates: [center]}]});
+    const rejected = emitted.shift();
+    const unchanged = map.camera === camera && map.layers[2] === route && pin.getRootNode().activeElement === pin;
     view.setProps({...props, polylines: [{...line, coordinates: [north, east], color: '#ff0000', width: 5, zIndex: -1}]});
     const retained = map.getSource(route.source) === source && map.layers[0] === route
-      && map.layers[1] === fill && map.layers[2] === stroke;
+      && map.layers[1] === fill && map.layers[2] === stroke && pin.getRootNode().activeElement === pin;
     for (const styleUrl of ['/bad.json', '/missing.json']) {
       view.setProps({...props, styleUrl});
       map.error();
@@ -520,9 +527,12 @@ test('metro overlays change in place and the view retires its price button', asy
     }
     view.destroy();
     pin.click();
-    return {retained, points: source.geometry.coordinates, paint: route.paint, emitted,
+    return {rejected, unchanged, retained, points: source.geometry.coordinates, paint: route.paint,
+      emitted: emitted.map(([name]) => name),
       released: pin.onclick === null && !pin.isConnected && view.markers.size === 0};
   })()`);
+  expect(result.rejected).toEqual(['unavailable', 'Give MapPolyline two distinct points']);
+  expect(result.unchanged).toBe(true);
   expect(result.points).toEqual([[20, 11], [21, 10]]);
   expect(result.paint).toEqual({'line-color': '#ff0000', 'line-width': 5});
   expect(result.retained).toBe(true);

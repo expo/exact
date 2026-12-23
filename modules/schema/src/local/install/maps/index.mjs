@@ -83,12 +83,20 @@ class MapView {
   }
 
   setProps({ styleUrl, center, zoomLevel, polygons = [], polylines = [], markers = [] }) {
-    if (!styleUrl.trim()) throw Error('Set styleUrl to a MapLibre style URL');
-    if (zoomLevel < -2 || zoomLevel > 22) throw Error('Set zoomLevel between -2 and 22');
-    const next = position(center);
-    const pins = keyed(markers.map(item => ({ ...item, point: position(item.coordinate) })));
-    const ordered = [...polygons, ...polylines].sort((a, b) => a.zIndex - b.zIndex);
-    const overlays = keyed(ordered.map(overlay));
+    let next, pins, overlays;
+    try {
+      if (!styleUrl.trim()) throw Error('Set styleUrl to a MapLibre style URL');
+      if (zoomLevel < -2 || zoomLevel > 22) throw Error('Set zoomLevel between -2 and 22');
+      next = position(center);
+      pins = keyed(markers.map(item => ({ ...item, point: position(item.coordinate) })));
+      const ordered = [...polygons, ...polylines].sort((a, b) => a.zIndex - b.zIndex);
+      overlays = keyed(ordered.map(overlay));
+    } catch (error) {
+      // Throwing retires the view. Only the first mount has no valid map to keep.
+      if (!this.styleUrl) throw error;
+      this.events.emit('unavailable', error.message);
+      return;
+    }
     if (this.styleUrl !== styleUrl) {
       this.map.setStyle(styleUrl, { diff: false });
       this.styleUrl = styleUrl;

@@ -133,8 +133,10 @@ component App:
 ```
 
 Serve the style at `/style.json` or change `styleUrl`. Bind `markerpress`
-to an action taking the marker ID as a string. Bind `unavailable` to an
-action that receives one message per failed style load.
+to an action taking the marker ID as a string. Bind `unavailable` to
+receive one message per failed style load or rejected edit. If an edit
+leaves a route with only one point, for example, the map keeps the
+previous route and camera until you supply a valid update.
 
 The [metro example](schema/src/local/install/maps/metro.contract) toggles
 a route over a search area. Pass `polygons=[area]` with a `MapPolygon`
