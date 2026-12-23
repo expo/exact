@@ -95,6 +95,7 @@ fn preview_and_product_select_layout_pan_listeners() {
                 .env("has_markdown", "0")
                 .env("text_root", "0")
                 .env("gestures", "0")
+                .env("field_length", "0")
                 .env("installed", "1")
                 .env("export_kit", "")
                 .env("rustflags", "")
@@ -576,6 +577,8 @@ object PlainStubParityTest {
             "GrowingEditText.class",
             "OpenUrlNative.class",
             "PageNative.class",
+            "MotionNative.class",
+            "MotionActivity.class",
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
         }
@@ -591,9 +594,19 @@ object PlainStubParityTest {
         );
         assert_eq!(activity.contains("OpenUrlKt.drainOpenUrls:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
-        assert_eq!(activity.contains("exact.android.PageActivity"), selected);
+        assert_eq!(activity.contains("exact.android.MotionActivity"), selected);
+        assert_eq!(activity.contains("Method bindMotion"), selected);
+        assert!(!activity.contains("java.lang.Object motion;"));
+        if selected {
+            let motion = run_checked(
+                jdk.command("javap").arg(host.join("MotionActivity.class")),
+                "javap MotionActivity",
+            );
+            assert!(motion.contains("extends exact.android.PageActivity"));
+        }
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
+        assert!(!activity.contains("MotionPreferenceStubKt."));
         assert!(!activity.contains("java.lang.Object page;"));
         let app = fs::read(host.join("ExactApplication.class")).unwrap();
         for name in ["SettingsKt", "createApp", "getSharedPreferences"] {
@@ -607,6 +620,7 @@ object PlainStubParityTest {
         "exact/android/VirtualHitTestStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
         "exact/android/ExactPageStubKt.class",
+        "exact/android/MotionPreferenceStubKt.class",
         "exact/android/GrowingFieldStubKt.class",
     ] {
         let path = stub_classes.join(facade);
