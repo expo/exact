@@ -219,7 +219,7 @@ fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
     literal_pair(patch.text_color)
 }
 
-fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
+pub(super) fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
     fixed_or_pair(colour, |c| [c; 2], core::convert::identity)
 }
 

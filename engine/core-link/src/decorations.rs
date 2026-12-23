@@ -1,4 +1,5 @@
 //! Compile the scoped declarations once. The editor never parses CSS.
+use super::style;
 use exact_core_plan::{handles, node_bindings, BindingKey};
 use exact_kernel_style::{ColorValue, PropId, StyleId, StyleTable};
 use exact_plan::{EventKind, Plan};
@@ -12,7 +13,9 @@ pub(super) fn columns(plan: &Plan, panels: bool) -> Result<String, String> {
             continue;
         }
         if prop(PropId::Value).is_none() || !handles(plan, &node, EventKind::Input) {
-            return Err("Use `decorations` on a plain textarea with `value` and an `input` handler that updates it.".into());
+            return Err(
+                "Use `decorations` on a plain textarea with `value` and an `input` handler.".into(),
+            );
         }
         tables.insert(
             prop(PropId::DecorationStyles)
@@ -20,11 +23,15 @@ pub(super) fn columns(plan: &Plan, panels: bool) -> Result<String, String> {
                 .ok_or("Recompile the field to include its decorations table.")?,
         );
     }
-    let pair = |colour: ColorValue| match colour {
-        ColorValue::Role(id) => super::style::resolve_role_pair(plan, id)
-            .ok_or("Use a literal colour or light-dark pair for decorations."),
-        other => Ok([other.resolve(false).0, other.resolve(true).0]),
+    let pair = |colour: ColorValue| {
+        match colour {
+            ColorValue::Role(id) => style::resolve_role_pair(plan, id),
+            ColorValue::Wide(_) | ColorValue::Platform(_) => style::literal_pair(colour.fallback()),
+            other => style::literal_pair(other),
+        }
+        .ok_or("Use a literal colour or light-dark pair for decorations.")
     };
+    let _theme = style::theme_batch::bind(plan);
     let mut rows = String::new();
     for table in tables {
         let styles = StyleTable::decode(table).map_err(|e| format!("decorations: {e}"))?;

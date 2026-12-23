@@ -181,6 +181,7 @@ fn only_decorated_fields_link_the_span_reader_and_scene_rows() {
         .join("\n");
     for (text, decorated) in [(plain.as_str(), false), (source, true)] {
         let plan = contract::compile(text).unwrap();
+        assert_eq!(!plan.theme.is_empty(), decorated);
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();

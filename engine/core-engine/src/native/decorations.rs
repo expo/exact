@@ -14,16 +14,13 @@ pub(crate) fn publish(
         return Ok(());
     };
     let table = owned_text(props, PropId::DecorationStyles).ok_or("missing decoration styles")?;
-    let (value, spans): (String, Vec<(String, f64, f64)>) =
+    let (value, spans): (String, Vec<(String, u32, u32)>) =
         serde_json::from_str(&record).map_err(|e| format!("invalid decorations: {e}"))?;
     let spans = spans
         .into_iter()
         .map(|(name, start, end)| Span {
             name,
-            range: Range {
-                start: start as u32,
-                end: end as u32,
-            },
+            range: Range { start, end },
         })
         .collect();
     let record = Decorations { value, spans };

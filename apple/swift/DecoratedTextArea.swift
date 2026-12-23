@@ -15,6 +15,21 @@ class DecoratedTextArea: DecoratedTextAreaBase {
     applyDecorations()
   }
 
+  override func textInputResetRecycled() {
+    if let layout = textLayoutManager { clearDecorations(layout) }
+    super.textInputResetRecycled()
+  }
+
+  private func clearDecorations(_ layout: NSTextLayoutManager) {
+    let previous = spans
+    spans = []
+    for span in previous {
+      if let range = range(span, layout) {
+        layout.invalidateRenderingAttributes(for: range)
+      }
+    }
+  }
+
   func applyDecorations() {
     guard markedTextRange == nil, let layout = textLayoutManager,
       let host = textInputHost, let scene = host.snapshot, let id = UInt32(exactly: tag),
@@ -29,7 +44,7 @@ class DecoratedTextArea: DecoratedTextAreaBase {
       host.refuse("Invalid field decoration spans")
       return
     }
-    let previous = spans
+    clearDecorations(layout)
     spans = data.withUnsafeBytes { bytes in
       stride(from: 0, to: bytes.count, by: width).map {
         bytes.loadUnaligned(fromByteOffset: $0, as: ExactSceneFieldSpan.self)
@@ -41,11 +56,6 @@ class DecoratedTextArea: DecoratedTextAreaBase {
       layout.renderingAttributesValidator = { [weak self] manager, fragment in
         validate?(manager, fragment)
         self?.paint(manager, in: fragment.rangeInElement)
-      }
-    }
-    for span in previous {
-      if let range = range(span, layout) {
-        layout.invalidateRenderingAttributes(for: range)
       }
     }
     paint(layout, in: nil)
@@ -76,10 +86,13 @@ class DecoratedTextArea: DecoratedTextAreaBase {
         let background = controlColour(span.background_light, span.background_dark)
         layout.addRenderingAttribute(.backgroundColor, value: background, for: range)
       }
-      if span.flags & 4 != 0 {
-        layout.addRenderingAttribute(.underlineStyle, value: Int(span.flags >> 3 & 1), for: range)
+      if span.flags & 8 != 0 {
         layout.addRenderingAttribute(
-          .strikethroughStyle, value: Int(span.flags >> 4 & 1), for: range)
+          .underlineStyle, value: NSUnderlineStyle.single.rawValue, for: range)
+      }
+      if span.flags & 16 != 0 {
+        layout.addRenderingAttribute(
+          .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, for: range)
       }
     }
   }

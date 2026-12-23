@@ -60,6 +60,42 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     publish,
 };
 
+// Validate before JSON encoding can turn a non-finite offset into null.
+// A bad record unsets just this column and leaves the editor's value intact.
+#[cfg(exact_field_decorations)]
+fn decoration_json(record: &exact_plan::Value) -> Option<String> {
+    use core::fmt::Write;
+    use exact_plan::{value::quote_json, Value};
+    use exact_schema::decorations::offset;
+    let Value::Record(fields) = record else {
+        return None;
+    };
+    let [text, Value::List(spans)] = fields.as_slice() else {
+        return None;
+    };
+    let mut json = String::from("[");
+    quote_json(text.as_str()?, &mut json);
+    json.push_str(",[");
+    for (i, span) in spans.iter().enumerate() {
+        let Value::Record(fields) = span else {
+            return None;
+        };
+        let [name, start, end] = fields.as_slice() else {
+            return None;
+        };
+        let start = offset(start.as_number()?)?;
+        let end = offset(end.as_number()?)?;
+        if i != 0 {
+            json.push(',');
+        }
+        json.push('[');
+        quote_json(name.as_str()?, &mut json);
+        write!(json, ",{start},{end}]").unwrap();
+    }
+    json.push_str("]]");
+    Some(json)
+}
+
 /// A binding's value as the operand a column's rule reads: a boolean, a number, a
 /// string, or a value that is none of them and so of no column's kind.
 fn publish(
@@ -79,11 +115,8 @@ fn publish(
     };
     #[cfg(exact_field_decorations)]
     if column == crate::vocab::PropId::Decorations as u16 {
-        let mut json = String::new();
-        let paint = value.map(|record| {
-            exact_plan::value::untyped_json(record, &mut json);
-            Operand::Text(&json)
-        });
+        let json = value.and_then(decoration_json);
+        let paint = value.map(|_| json.as_deref().map_or(Operand::Other, Operand::Text));
         return turn.set_column(store, id, column, kind, paint);
     }
     let operand = value.map(|value| match value {

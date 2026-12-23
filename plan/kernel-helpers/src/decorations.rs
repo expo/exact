@@ -2,7 +2,7 @@
 //! The kernel owns range reconciliation; this module only reads and writes
 //! the named JSON fields the hosts receive, and the declaration table.
 
-use exact_kernel_style::decorations::{Decorations, Range, Span};
+use exact_kernel_style::decorations::{offset as finite_offset, Decorations, Range, Span};
 pub use exact_kernel_style::StyleTable;
 use exact_plan::Value;
 use serde_json::{json, Value as Json};
@@ -24,8 +24,7 @@ pub fn decode(text: &str) -> Result<Decorations, String> {
             let offset = |name| {
                 item.get(name)
                     .and_then(Json::as_f64)
-                    .filter(|n| n.is_finite())
-                    .map(|n| n.trunc().clamp(0., f64::from(u32::MAX)) as u32)
+                    .and_then(finite_offset)
                     .ok_or_else(|| format!("decorations: {name} must be a finite offset"))
             };
             Ok(Span {
@@ -70,8 +69,7 @@ pub fn from_value(value: &Value) -> Result<String, String> {
     fn offset(value: &Value) -> Result<u32, String> {
         value
             .as_number()
-            .filter(|n| n.is_finite())
-            .map(|n| n.trunc().clamp(0., f64::from(u32::MAX)) as u32)
+            .and_then(finite_offset)
             .ok_or_else(|| "decorations: offset must be finite".into())
     }
     fn text(value: &Value) -> Result<&str, String> {

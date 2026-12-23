@@ -356,7 +356,7 @@ color-profile = "color-profile" "--" NAME row ;
 
 ### decorations
 
-In a standalone iOS app, give a plain `textarea` a `value` and an `input` handler that updates it. A `decoration` names the paint. Pass `decorations` the text you used to find the ranges and a list of spans. Here the first mention grows as you type, up to the next space.
+In a standalone iOS app, a plain `textarea` needs both `value` and an `input` handler to use `decorations`. A `decoration` names the paint. Pass `decorations` the text you used to find the ranges and a list of spans. Here the handler saves each edit so the first mention grows as you type, up to the next space.
 
 ```contract
 decoration mention color="light-dark(#d52052, #ff85ad)"
@@ -372,7 +372,9 @@ component App:
     textarea value=note input=typed aria-label="Note" decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=start, end=end)])
 ```
 
-Offsets count UTF-16 code units from zero. The span includes `start` and stops before `end`. Exact clips ranges to the text and skips empty spans and unknown names. Later spans win where they set the same property. Use `color`, `background-color` or `text-decoration-line` for an underline or a line through the text. The paint stays out of the value, selection and undo history.
+Offsets count UTF-16 code units from zero. The span includes `start` and stops before `end`. Exact truncates fractions, clips ranges to the text and skips empty spans and unknown names. If any offset is infinite or `NaN`, the field shows the new text without decorations until the offsets are valid again.
+
+Use `color` and `background-color` for the text and its background. Later spans win for each colour they set. Use `text-decoration-line="underline"`, `"line-through"` or `"underline line-through"` to add lines. Overlapping lines combine. A span with `"none"` adds no line and leaves the others in place. The paint stays out of the value, selection and undo history.
 
 Other targets require you to omit `decorations`. A single-line `input` and a Markdown editor also require plain values without `decorations`.
 

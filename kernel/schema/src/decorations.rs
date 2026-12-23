@@ -4,6 +4,11 @@
 
 use alloc::{string::String, vec::Vec};
 
+/// The saturating cast truncates fractions and clips finite offsets to the UTF-16 index range.
+pub fn offset(value: f64) -> Option<u32> {
+    value.is_finite().then_some(value as u32)
+}
+
 /// A half-open source range in UTF-16 code units.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Range {
