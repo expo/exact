@@ -17,6 +17,14 @@ pub(super) struct HeightReads {
     remaining: usize,
 }
 
+// Locals can reuse an index after DropLocal. Identify them by their binding
+// instruction. A write separates reads of a mutable slot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Guard {
+    Local(usize),
+    Slot(u32, usize),
+}
+
 // Guards, unused locals and unrelated stores can discard a load without
 // visiting any of its writers. Resolve it only when a value is needed.
 #[derive(Clone, Default)]
@@ -24,12 +32,13 @@ enum Operand {
     #[default]
     Unknown,
     Ready(Candidates),
+    Pair(Guard, Candidates),
     Load(bool, u32),
 }
 
 #[derive(Default)]
 struct Template {
-    locals: Rc<Vec<Operand>>,
+    locals: Rc<Vec<(usize, Operand)>>,
     stack: Vec<Operand>,
     joined: bool,
 }
@@ -73,7 +82,7 @@ impl HeightReads {
 
     fn pop(&mut self, p: &Plan, t: &mut Template) -> Candidates {
         let key @ (slot, id) = match t.stack.pop().unwrap_or_default() {
-            Operand::Ready(values) => return values,
+            Operand::Ready(values) | Operand::Pair(_, values) => return values,
             Operand::Load(slot, id) => (slot, id),
             Operand::Unknown => return Candidates::default(),
         };
@@ -148,27 +157,42 @@ impl HeightReads {
         self.charge(body.len as usize)?;
         let code = p.code_at(body);
         let mut reader = exact_plan::bytes::Reader::new(&code);
-        let mut joins = BTreeMap::<usize, Candidates>::new();
-        let mut scopes = BTreeMap::<_, (_, usize)>::new();
+        let mut joins = BTreeMap::<usize, (Option<Guard>, Candidates)>::new();
+        let mut scopes = BTreeMap::<_, (_, usize, Option<Guard>)>::new();
+        let mut load = None;
+        let mut written = 0;
         let mut t = Template::default();
         let mut fixed = true;
         while !reader.is_empty() {
-            if let Some((locals, depth)) = scopes.remove(&reader.position()) {
+            if let Some((locals, depth, _)) = scopes.remove(&reader.position()) {
+                load = None;
                 t.locals = locals;
                 self.charge(depth.saturating_sub(t.stack.len()))?;
                 t.stack.resize_with(depth, Operand::default);
             }
-            if let Some(mut choices) = joins.remove(&reader.position()) {
+            if let Some((guard, mut choices)) = joins.remove(&reader.position()) {
+                load = None;
                 let other = self.pop(p, &mut t);
+                let pair = guard.filter(|_| choices.len() == 1 && other.len() == 1);
                 self.merge(&mut choices, other)?;
-                t.stack.push(Operand::Ready(choices));
+                t.stack.push(match pair {
+                    Some(key) if choices.len() == 2 => Operand::Pair(key, choices),
+                    _ => Operand::Ready(choices),
+                });
             }
             let (op, [arg, ..]) = exact_core_eval::instruction(&mut reader).ok()?;
+            let previous = load.take();
+            match op {
+                LoadLocal => load = t.locals.get(arg as usize).map(|(pc, _)| Guard::Local(*pc)),
+                LoadSlot => load = Some(Guard::Slot(arg as u32, written)),
+                StoreSlot => written = reader.position(),
+                _ => {}
+            }
             if matches!(op, BindLocal | DropLocal) && Rc::strong_count(&t.locals) > 1 {
                 self.charge(t.locals.len())?;
             }
             let depth = t.stack.len();
-            if self.step(&mut t, p, op, arg).is_some() {
+            if self.step(&mut t, p, op, arg, reader.position()).is_some() {
                 continue;
             }
             if FIXED && op != Return {
@@ -177,14 +201,23 @@ impl HeightReads {
             let operand = arg as usize;
             match op {
                 JumpIfFalse | JumpIfNone => {
-                    if op == JumpIfFalse {
+                    let guard = if op == JumpIfFalse {
                         t.stack.pop();
-                    }
-                    scopes.insert(operand, (t.locals.clone(), t.stack.len()));
+                        previous
+                    } else {
+                        None
+                    };
+                    scopes.insert(operand, (t.locals.clone(), t.stack.len(), guard));
                 }
                 Jump => {
                     let top = self.pop(p, &mut t);
-                    self.merge(joins.entry(operand).or_default(), top)?;
+                    let guard = scopes.get(&reader.position()).and_then(|s| s.2);
+                    if let Some((key, values)) = joins.get_mut(&operand) {
+                        *key = None;
+                        self.merge(values, top)?;
+                    } else {
+                        joins.insert(operand, (guard, top));
+                    }
                 }
                 LoadSlot | LoadDerive => t.stack.push(Operand::Load(op == LoadSlot, arg as u32)),
                 // Keep the scalar payload. A match pops it on the absent arm.
@@ -276,18 +309,25 @@ impl HeightReads {
         Some(Operand::Ready(Rc::new(mapped)))
     }
 
-    fn step(&mut self, t: &mut Template, p: &Plan, op: exact_plan::Opcode, arg: u64) -> Option<()> {
+    fn step(
+        &mut self,
+        t: &mut Template,
+        p: &Plan,
+        op: exact_plan::Opcode,
+        arg: u64,
+        pc: usize,
+    ) -> Option<()> {
         use exact_plan::Opcode::{BindLocal, Call, Concat, DropLocal, LoadLocal, Neg, Number, Str};
         let value = match op {
             BindLocal => {
-                Rc::make_mut(&mut t.locals).push(t.stack.pop().unwrap_or_default());
+                Rc::make_mut(&mut t.locals).push((pc, t.stack.pop().unwrap_or_default()));
                 return Some(());
             }
             DropLocal => {
                 Rc::make_mut(&mut t.locals).pop()?;
                 return Some(());
             }
-            LoadLocal => t.locals.get(arg as usize)?.clone(),
+            LoadLocal => t.locals.get(arg as usize)?.1.clone(),
             Str => {
                 let text = p.strings.get(arg as usize)?;
                 self.charge(text.len() / 32)?;
@@ -304,10 +344,22 @@ impl HeightReads {
             }
             Concat => {
                 t.joined = true;
+                // Only the two like arms can meet. Unrelated guards stay open.
+                let pair = match t.stack.as_slice() {
+                    [.., Operand::Pair(a, _), Operand::Pair(b, _)] if a == b => Some(*a),
+                    _ => None,
+                };
                 let right = self.pop(p, t);
                 let left = self.pop(p, t);
                 use exact_core_eval::strings::join_text;
-                if let [(prefix, init)] = left.as_slice() {
+                if let Some(key) = pair {
+                    let mut joined = Vec::new();
+                    for ((a, x), (b, y)) in left.iter().zip(right.iter()) {
+                        self.charge(1 + (a.text_len() + b.text_len()) / 32)?;
+                        joined.push((join_text(a.as_str()?, b.as_str()?)?, *x && *y));
+                    }
+                    Operand::Pair(key, Rc::new(joined))
+                } else if let [(prefix, init)] = left.as_slice() {
                     let text = prefix.as_str()?;
                     self.map(right, text.len(), *init, |v| join_text(text, v.as_str()?))?
                 } else if let [(suffix, init)] = right.as_slice() {

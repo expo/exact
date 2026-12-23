@@ -1216,3 +1216,8 @@ fn optional_height_keeps_the_selected_metric_after_unwrapping() {
 fn rotating_an_optional_guard_keeps_the_height_writer() {
     metric_height!("rotate-guard-leading", base, &[26., base]);
 }
+
+#[test]
+fn a_shared_condition_chooses_both_height_fragments() {
+    metric_height!("two-fragments-leading", base, &[26., base, 8., base]);
+}

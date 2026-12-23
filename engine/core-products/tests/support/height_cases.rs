@@ -444,4 +444,16 @@ component App:
         "md",
         "sm",
     ),
+    metric_pair!(
+        "two-fragments-leading",
+        r#"component App:
+  state height = "26px" persist
+  state mode = "large"
+  action change:
+    let big = mode == "large"
+    height = (big ? "space." : "space.s") + (big ? "md" : "m")
+    mode = mode == "large" ? "small" : "large"
+"#,
+        "height",
+    ),
 ];

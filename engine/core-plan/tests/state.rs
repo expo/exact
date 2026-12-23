@@ -335,6 +335,8 @@ component App:
     let values = choices(r#"named(a ? "space" : "radius")"#);
     assert!(values.contains(&Value::str("space.md")));
     assert!(values.contains(&Value::str("radius.md")));
+    let pair = choices(r#"((a ? "space." : "space.s") + (a ? "md" : "m"))"#);
+    assert_eq!(pair, [Value::str("space.md"), Value::str("space.sm")]);
     assert!(choices(r#"((a ? "space." : "radius.") + (b ? "md" : "sm"))"#).is_empty());
 }
 
