@@ -25,6 +25,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod follow;
+#[cfg(feature = "headless")]
+pub mod headless;
 pub mod height;
 mod mount;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
