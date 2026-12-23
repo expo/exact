@@ -546,40 +546,46 @@ pub(crate) fn offsets(plan: &Plan) -> bool {
     })
 }
 
+fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {
+    use exact_kernel_style::NodeType;
+    binding.kind == exact_plan::BindingKind::Prop
+        && (binding.id == PropId::BackgroundMaterial as u16
+            || matches!(
+                NodeType::from_wire(node.node_type),
+                Some(NodeType::SvgFilter | NodeType::SvgFe)
+            ))
+}
+
 /// The document's markup already holds everything this binding can show.
-pub(crate) fn fixed_markup(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
+pub(crate) fn fixed_markup(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    binding: &exact_plan::BindingsRow,
+) -> bool {
     inert_binding(binding)
         || dataset(binding)
         || crate::bindings::fixed_style(plan, binding)
-        || crate::grouped::is_prop(binding, PropId::BackgroundMaterial)
+        || state_attribute(node, binding)
             && !crate::active::reads_changing_state(plan, binding.expr)
 }
 
 pub(crate) fn live(plan: &Plan) -> bool {
-    use exact_kernel_style::NodeType;
     offsets(plan)
-        || plan
-            .view_nodes()
-            .any(|(id, node)| match NodeType::from_wire(node.node_type) {
-                Some(NodeType::Image) => artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
-                    .any(|code| crate::active::depends(plan, code)),
-                Some(NodeType::SvgFilter | NodeType::SvgFe) => crate::plan::bindings(plan, &node)
-                    .any(|b| {
-                        b.kind == exact_plan::BindingKind::Prop
+        || plan.view_nodes().any(|(id, node)| {
+            node.node_type == exact_kernel_style::NodeType::Image as u8
+                && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
+                    .any(|code| crate::active::depends(plan, code))
+                || crate::plan::bindings(plan, &node).any(|b| {
+                    (b.kind == exact_plan::BindingKind::Prop
+                        && matches!(
+                            PropId::from_wire(b.id),
+                            Some(PropId::Editable | PropId::RetainFocus)
+                        )
+                        && crate::active::reads_state(plan, b.expr))
+                        || state_attribute(&node, &b)
                             && crate::active::reads_changing_state(plan, b.expr)
-                    }),
-                _ => false,
-            })
-        || plan.view_bindings().any(|b| {
-            (b.kind == exact_plan::BindingKind::Prop
-                && matches!(
-                    PropId::from_wire(b.id),
-                    Some(PropId::Editable | PropId::RetainFocus)
-                )
-                && crate::active::reads_state(plan, b.expr))
-                || crate::grouped::is_prop(&b, PropId::BackgroundMaterial)
-                    && crate::active::reads_changing_state(plan, b.expr)
-                || (dataset(&b) && crate::active::depends(plan, b.expr))
+                        || (dataset(&b) && crate::active::depends(plan, b.expr))
+                })
         })
 }
 

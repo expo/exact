@@ -856,6 +856,10 @@ fn svg_filters_use_local_definitions_without_script() {
     ] {
         assert!(html.contains(expected), "{expected} in {html}");
     }
+    let fixed = FILTERS
+        .replace("  view:", "  state shift = 3\n  view:")
+        .replace("dy=3", "dy=shift");
+    assert_eq!(filter_page(&fixed), html);
 }
 
 #[test]
