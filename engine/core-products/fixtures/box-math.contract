@@ -3,6 +3,19 @@ type Row = { gap: number }
 fn choose(n: number, msg: string) -> string:
   let x = n + 2
   msg == "calc(2% - 2px)" ? "100px" : `calc(50% - ${x}px)`
+fn guarded(a: bool, b: bool, x: number) -> string = a && b ? `calc(51% - ${x}px)` : `calc(52% - ${x}px)`
+fn localGuard(n: number, a: bool, b: bool) -> string:
+  let x = n + 1
+  a && b ? `calc(53% - ${x}px)` : `calc(54% - ${x}px)`
+fn matched(n: number, opt: number?) -> string:
+  let x = n + 1
+  match opt { case some(v) => v > 0 && x > 0 ? `calc(55% - ${v}px)` : "12px", case none => `calc(56% - ${x}px)` }
+fn second(n: number, size: string) -> string = size
+fn nested(x: number) -> string:
+  let first = "10px"
+  let size = `calc(57% - ${x}px)`
+  size
+fn selected(size: string, a: bool, b: bool) -> string = a && b ? size : "10px"
 component App:
   state rows = [Row(gap=2)]
   state opt: number? = some(2)
@@ -38,6 +51,12 @@ component App:
       view testId="local" width=choose(gap, `calc(${gap}% - ${gap}px)`) height=10
       view testId="option" width=(match opt { case some(v) => `calc(50% - ${v}px)`, case none => "10px" }) height=10
       view testId="scale" width=(gap == 2 ? "calc(100% - space.md)" : `max(0px, ${gap}px)`) height=10
+      view testId="guard" width=guarded(gap < 10, gap > 0, gap) height=10
+      view testId="local-guard" width=localGuard(gap, gap > 0, gap < 10) height=10
+      view testId="matched" width=matched(gap, opt) height=10
+      view testId="second" width=second(gap, `calc(58% - ${gap}px)`) height=10
+      view testId="nested" width=nested(gap) height=10
+      view testId="selected" width=selected(`calc(59% - ${gap}px)`, gap < 10, gap > 0) height=10
       for item in rows key=item.gap:
         view testId="field" width=`calc(50% - ${item.gap}px)` height=10
       match opt:

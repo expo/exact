@@ -59,3 +59,49 @@ fn account_collections_report_each_bad_length_at_its_binding() {
         }
     }
 }
+
+#[test]
+fn invalid_returned_calculations_point_to_each_binding() {
+    let source = r#"fn guarded(a: bool, b: bool, x: number) -> string = a && b ? `calc(50% - ${a}px)` : `calc(25% - ${x}px)`
+fn localGuard(x: number, a: bool, b: bool) -> string:
+  let y = x == 1
+  a && b ? `calc(50% - ${x}px)` : `calc(25% - ${y}px)`
+fn matched(x: number, opt: number?) -> string:
+  let y = x + 1
+  match opt { case some(v) => v > 0 && y > 0 ? `calc(50% - ${v == 1}px)` : "12px", case none => `calc(25% - ${y}px)` }
+fn second(n: number, size: string) -> string = size
+fn nested(x: number) -> string:
+  let first = "10px"
+  let size = `calc(50% - ${x == 1}px)`
+  size
+fn selected(size: string, a: bool, b: bool) -> string = a && b ? size : "10px"
+component App:
+  state n = 2
+  state opt: number? = some(4)
+  view:
+    column:
+      view width=guarded(n > 0, n < 10, n)
+      view width=localGuard(n, n > 0, n < 10)
+      view width=matched(n, opt)
+      view width=second(n, `calc(50% - ${n == 1}px)`)
+      view width=nested(n)
+      view width=selected(`calc(50% - ${n == 1}px)`, n > 0, n < 10)
+"#;
+    for host in ["ios", "macos", "android"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        );
+        let sites: Vec<_> = out
+            .findings
+            .iter()
+            .filter(|f| f.actual.as_deref() == Some("style.width") && f.message.contains("calc()"))
+            .map(|f| {
+                let r = f.range.as_ref().unwrap();
+                assert_eq!(&source[r.start..r.end], "width");
+                r.line
+            })
+            .collect();
+        assert_eq!(sites, [19, 20, 21, 22, 23, 24], "{host}");
+    }
+}
