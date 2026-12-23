@@ -70,7 +70,6 @@ pub(super) struct Family {
     pub key: Vec<Step>,
     pub initial: Value,
     pub live: Live,
-    pub write_blocks: Box<[String]>,
 }
 
 #[derive(Clone, Default)]
@@ -126,6 +125,13 @@ impl ListChange {
         } else {
             self.get::<Land>().expect("member reply").aggregate(live)
         }
+    }
+}
+
+pub(super) fn install(live: &mut Live, payload: Box<dyn core::any::Any>) {
+    match payload.downcast::<Edit>() {
+        Ok(edit) => *live = edit.live,
+        Err(reply) => live.install_reply(*reply.downcast::<Land>().expect("member reply")),
     }
 }
 
@@ -261,7 +267,7 @@ impl Live {
         }
     }
 
-    fn install_reply(&mut self, land: Land, write_blocks: &mut [String]) {
+    pub(super) fn install_reply(&mut self, land: Land) {
         self.pending = land.pending;
         self.stale = land.stale;
         if land.changed {
@@ -286,11 +292,6 @@ impl Live {
             }
             if let Some(value) = update.value {
                 member.value = value;
-                if !write_blocks.is_empty() {
-                    for &pos in self.positions[id].as_slice() {
-                        write_blocks[pos / WRITE_BLOCK].clear();
-                    }
-                }
             }
             if update.answered {
                 member.asked.answered = member.asked.asked.clone();
@@ -302,39 +303,54 @@ impl Live {
     }
 }
 
-impl Family {
-    pub(super) fn install(&mut self, payload: Box<dyn core::any::Any>) {
-        match payload.downcast::<Edit>() {
-            Ok(edit) => {
-                self.write_blocks = Box::default();
-                self.live = edit.live;
-            }
-            Err(reply) => {
-                let reply = reply.downcast::<Land>().expect("member reply");
-                if reply.failed != 0 {
-                    self.write_blocks = Box::default();
+/// Only books with keyed app calls keep encodings, indexed by resource.
+pub(super) struct Writes<const W: usize>([BTreeMap<usize, Box<[String]>>; W]);
+
+impl<const W: usize> Default for Writes<W> {
+    fn default() -> Self {
+        Self(core::array::from_fn(|_| BTreeMap::new()))
+    }
+}
+
+impl<const W: usize> Writes<W> {
+    pub(super) fn install(
+        &mut self,
+        index: usize,
+        live: &mut Live,
+        payload: Box<dyn core::any::Any>,
+    ) {
+        if let Some(writes) = self.0.first_mut() {
+            match payload.downcast_ref::<Land>() {
+                Some(reply) if reply.failed == 0 => {
+                    if let Some(blocks) = writes.get_mut(&index) {
+                        reply.invalidate(live, blocks);
+                    }
                 }
-                self.live.install_reply(*reply, &mut self.write_blocks);
+                _ => {
+                    writes.remove(&index);
+                }
             }
         }
+        install(live, payload);
     }
 
-    /// Each turn owns its full JSON array. Reuse the encoding of unchanged
-    /// positions between calls without materializing the list for the VM.
-    pub(super) fn call_write(&mut self, out: &mut String) -> bool {
-        if self.live.failed() {
+    /// A small list or a lone answer uses the VM aggregate. Between answers
+    /// the blocks let the log reuse unchanged positions without building it.
+    pub(super) fn call_write(&mut self, index: usize, live: &Live, out: &mut String) -> bool {
+        if live.failed() {
             return false;
         }
-        let order = &self.live.order;
-        if self.write_blocks.is_empty() {
-            if order.len() <= WRITE_BLOCK || self.live.pending == 0 {
-                out.clear();
-                exact_core_eval::untyped(self.live.aggregate(), out);
-                return true;
-            }
-            self.write_blocks = vec![String::new(); order.len().div_ceil(WRITE_BLOCK)].into();
+        let writes = &mut self.0[0];
+        let order = &live.order;
+        if order.len() <= WRITE_BLOCK || live.pending == 0 && !writes.contains_key(&index) {
+            out.clear();
+            exact_core_eval::untyped(live.aggregate(), out);
+            return true;
         }
-        for (i, block) in self.write_blocks.iter_mut().enumerate() {
+        let blocks = writes
+            .entry(index)
+            .or_insert_with(|| vec![String::new(); order.len().div_ceil(WRITE_BLOCK)].into());
+        for (i, block) in blocks.iter_mut().enumerate() {
             if !block.is_empty() {
                 continue;
             }
@@ -342,19 +358,21 @@ impl Family {
             let end = (start + WRITE_BLOCK).min(order.len());
             for pos in start..end {
                 block.push(if pos == 0 { '[' } else { ',' });
-                exact_core_eval::untyped(self.live.value(order[pos]), block);
+                exact_core_eval::untyped(live.value(order[pos]), block);
             }
             if end == order.len() {
                 block.push(']');
             }
         }
-        *out = self.write_blocks.concat();
-        if self.live.pending == 0 {
-            self.write_blocks = Box::default();
+        *out = blocks.concat();
+        if live.pending == 0 {
+            writes.remove(&index);
         }
         true
     }
+}
 
+impl Family {
     fn join_reads<'a>(&self, scope: &'a mut dyn Scope) -> Option<&'a mut BTreeSet<usize>> {
         self.dependent_join.then(|| scope.reads()).flatten()
     }
@@ -403,7 +421,7 @@ impl Family {
             }
             let mut draft = self.live.clone_draft();
             if let Some(reply) = prior {
-                draft.install_reply(reply.clone(), &mut []);
+                draft.install_reply(reply.clone());
             }
             draft
         });
@@ -618,8 +636,9 @@ impl Edit {
         const MEMBERS: bool,
         const PAGINATED: bool,
         const F: usize,
+        const W: usize,
     >(
-        data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F>,
+        data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W>,
         plan: &Plan,
         changes: Vec<(usize, Box<dyn core::any::Any>)>,
         turn: &mut Turn<'_>,
@@ -691,6 +710,16 @@ pub(super) fn indexed_family(plan: &Plan, region: u32) -> Option<usize> {
 }
 
 impl Land {
+    fn invalidate(&self, live: &Live, blocks: &mut [String]) {
+        for (&id, update) in &self.updates {
+            if update.value.is_some() {
+                for &pos in live.positions[id].as_slice() {
+                    blocks[pos / WRITE_BLOCK].clear();
+                }
+            }
+        }
+    }
+
     pub(super) fn positions(&self, live: &Live) -> BTreeMap<usize, Value> {
         let mut items = BTreeMap::new();
         for (&id, update) in &self.updates {

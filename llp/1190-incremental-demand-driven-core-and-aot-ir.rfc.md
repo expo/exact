@@ -1773,19 +1773,22 @@ A delivery updates one member and the family’s pending and failure indices. A 
 
 A successful app call records the full family in list order unless a
 member has failed. Each turn owns its JSON array. For more than 16
-positions, the family keeps the encoded array in blocks of 16 while
+positions, the book keeps the encoded array in blocks of 16 while
 other calls are pending. A committed change invalidates every block
-that contains the key. A family edit, a failure or the last answer
-releases the blocks. HTTP replies allocate none. A scalar source product
-links no member reconciliation or member destruction.
+that contains the key. An edit, a failure or the last answer releases
+the blocks. Small families and a lone answer after an edit use the
+ordinary list projection. A product with only HTTP families links no
+member array writer and reserves no storage for blocks.
 
-With 10,000 members and only a pending reader, the first app answer
-reads 10,001 records. The next answer for a key at one position reads
-at most 17, including the answering member. Both turns still copy the
-full array into the log
+With 10,000 positions and only a pending reader, the first app answer
+reads 10,001 records. With no intervening family edit or failure, the
+next answer for a key at one position reads at most 17, including the
+answering member. Both turns still copy the full array into the log
 (`a_member_reply_counts_the_aggregate_at_the_engine_boundary`).
 `member_turns_keep_each_path_in_order_across_a_window_change` checks
 duplicate positions, failures and the paths retained across a move.
+`only_pending_calls_in_large_families_retain_blocks` checks release
+and `only_app_members_select_the_array_writer` checks link selection.
 
 The region link owns subtree attachment, reconciliation and public generation ordering. A viewport resource projects each destination’s declared fields in order at open and resize. Width and height use the host sample before layout rounds it. The basic engine host supplies a continuous posture, one segment on each axis, a fine pointer and hover. Other viewport fields need their host input. The projection, dependent requests and layout commit together. A reader refusal restores the old dimensions and leaves its outgoing requests live. A mutation publishes the winning conclusion’s optional code, message and reason with its result. A new send or assignment clears the record. A declared source with failure readers selects the diagnostic projection for a refused reply. A reader of a resource’s failure subscribes to its cause separately from its pending and failed flags. A family exposes the first failed member in the current list order. Reasking clears the failure and preserves the last value. A request-rendered route opens in the current engine while the resource is pending. Its answer supplies the content at the same URL. The arrival page withholds the document through a delayed success or failure. The core’s engine entry supplies revisions but has no request-time document or resumable checkpoint, so admission refuses `routes.render.request`.
 

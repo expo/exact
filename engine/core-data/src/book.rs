@@ -135,6 +135,7 @@ book! {
     const MEMBERS: bool,
     const PAGINATED: bool,
     const F: usize,
+    const W: usize,
 
     #[cfg(debug_assertions)]
     fn retained_work(&self) -> String {
@@ -528,10 +529,10 @@ book! {
     }
 
     fn member_call_write(&mut self, index: usize, out: &mut String) -> bool {
-        MEMBERS
+        W != 0
             && self.resources[index]
-                .family_mut()
-                .is_some_and(|family| family.call_write(out))
+                .family()
+                .is_some_and(|family| self.writes.call_write(index, &family.live, out))
     }
 
     fn member_value(&self, family: usize, id: usize) -> Option<&Value> {
