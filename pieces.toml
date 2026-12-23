@@ -1474,6 +1474,7 @@ grow = [
   [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
   [147, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
   [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
+  [31, "Move a docked field and its list with the iOS keyboard, in routed pages and after a focus action, by taking the new layout inside the keyboard's animation (LLP 1172.012 E10)."],
 ]
 
 [[piece]]
