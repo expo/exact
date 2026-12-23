@@ -742,9 +742,7 @@ if [ "$profile" != host-dev ] && [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
 fi
-if [ "$profile" = host-dev ]; then
-    field_length=1
-fi
+[ "$profile" != host-dev ] || field_length=1
 if [ "$field_length" = 1 ]; then
     rustflags="--cfg exact_field_length $rustflags"
 fi
@@ -1236,6 +1234,7 @@ compile_host() {
         "$stage/classes/exact/android/MotionPreferenceStubKt.class" \
         "$stage/classes/exact/android/MaterialBackdropStubKt.class" \
         "$stage/classes/exact/android/ChildOrderStubKt.class" \
+        "$stage/classes/exact/android/ExactControlsStubKt.class" \
         "$stage/classes/exact/android/InputEditTextStubKt.class" \
         "$stage/classes/exact/android/GrowingFieldStubKt.class"
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
