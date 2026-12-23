@@ -57,6 +57,7 @@ internal class CanvasPrimitives(
     val themeState: ExactThemeState,
 ) : BackdropCanvas() {
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private var clearVideoPaint: Paint? = null
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -278,8 +279,11 @@ internal class CanvasPrimitives(
         return false
     }
 
-    fun punchClearShape(canvas: Canvas, clear: Paint, node: SceneNode, wPx: Float, hPx: Float) {
+    fun punchClearShape(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
         if (wPx <= 0f || hPx <= 0f) return
+        val clear = clearVideoPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        }.also { clearVideoPaint = it }
         val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
         drawFill(canvas, clear, node, wPx, hPx, hasRadius)
     }
