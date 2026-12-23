@@ -6,9 +6,8 @@
 //! real call site through a prop) and lowering run on the same expansion.
 //!
 //! LLP 1017 P4a/P4b live here too: an `inject` is filled from the nearest
-//! enclosing component's `provide` section on the way down (the compiler's
-//! context — no runtime lookup, a missing provider a refusal; LLP
-//! 1035.005.000 D9), and a `slot` component's
+//! enclosing component's `provide` section or its own default at expansion
+//! time (LLP 1035.005.000 D9, LLP 1218.000 D1). A `slot` component's
 //! `children` node is replaced by the nodes indented under its use, inlined
 //! in the *use site's* scope — afresh at each `children` node, under the
 //! region arms around it, so each place a fill renders is its own instance
@@ -557,8 +556,8 @@ fn expand_prepared(
             span: None,
         }],
     };
-    let none = BTreeMap::new();
-    let mut subst = Subst::new(&none, &records);
+    let defaults = vnext::root_defaults(app_root, &mut root, &mut ctx);
+    let mut subst = Subst::values(&defaults, &records);
     for b in &source.provides {
         ctx.provides
             .push((b.name.clone(), subst_expr(&b.expr, &mut subst)));

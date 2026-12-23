@@ -375,6 +375,8 @@ fn check_inject_use<'a>(
     let target_t = &types.components[target];
     for (j, inject) in target_c.injects.iter().enumerate() {
         let Some(provider) = provides.get(&inject.name) else {
+            // Defaults are checked once at their declarations. Expansion
+            // reports missing required providers across all paths to a use.
             continue;
         };
         let Provider {

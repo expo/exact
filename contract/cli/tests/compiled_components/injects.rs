@@ -1,4 +1,89 @@
-use crate::compiled_components::accepted;
+use crate::compiled_components::{accepted, boot, Event};
+use exact_kernel_style::Dimension;
+
+#[test]
+fn root_inject_default_reads_file_data_and_respects_action_parameters() {
+    let src = r#"data initial: number = 12
+component Word:
+  inject:
+    inset: number = initial
+  state initial = 4
+  state pad = inset
+  action set(inset: number):
+    pad = inset
+  view:
+    button "Word" press=set(initial) appearance="none" padding=pad
+"#;
+    let mut r = boot(contract::compile(src).unwrap()).unwrap();
+    let id = r.roots()[0];
+    assert_eq!(
+        r.kernel().node(id).unwrap().style.padding_top,
+        Dimension::Points(12.)
+    );
+    r.dispatch(id, Event::Press).unwrap();
+    assert_eq!(
+        r.kernel().node(id).unwrap().style.padding_top,
+        Dimension::Points(4.)
+    );
+}
+
+#[test]
+fn inject_defaults_and_nearer_false_and_none_match_inline() {
+    let src = r#"component App:
+  provide:
+    compact = false
+  view:
+    column:
+      Word()
+      CompactPane()
+component CompactPane:
+  provide:
+    compact = true
+    inset = some(20)
+  view:
+    Word()
+    Inner()
+component Inner:
+  provide:
+    compact = false
+    inset = none
+  view:
+    Word()
+component Word:
+  inject:
+    compact: bool = true
+    inset: number? = some(12)
+  state label = compact ? "Short" : "Word"
+  view:
+    text label padding=(compact ? 4 : ((inset ?? 0) > 0 ? 12 : 8))
+preview "Standalone":
+  Word()
+"#;
+    let (shared, inline) = accepted(src);
+    assert_eq!(shared.component_def_frames.len(), 1);
+    assert_eq!(shared.component_uses.len(), 3);
+    for plan in [shared, inline] {
+        let r = boot(plan).unwrap();
+        let k = r.kernel();
+        let words = k.node(k.roots()[0]).unwrap().children();
+        assert_eq!(words.len(), 3);
+        for (word, points) in words.into_iter().zip([12., 4., 8.]) {
+            let s = k.node(word).unwrap().style;
+            for side in [
+                &s.padding_top,
+                &s.padding_right,
+                &s.padding_bottom,
+                &s.padding_left,
+            ] {
+                assert_eq!(*side, Dimension::Points(points));
+            }
+        }
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("app.contract");
+    let report = contract::verify_previews_path_json(&path, None, Some(src)).unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(report["previews"][0]["a11y_tree"][0]["label"], "Short");
+}
 
 pub(super) const BADGES: &str = r#"component App:
   state dark = false

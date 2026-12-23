@@ -10,6 +10,67 @@ use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// An app root has no call site. A shared body temporarily expanded as a
+/// root still receives its inputs from its callers.
+pub(super) fn root_defaults(
+    app_root: bool,
+    root: &mut crate::Component,
+    ctx: &mut Ctx<'_>,
+) -> BTreeMap<String, Expr> {
+    let mut defaults = BTreeMap::new();
+    if !app_root || root.injects.is_empty() {
+        return defaults;
+    }
+    let typed = matches!(ctx.mode, super::Expansion::Typed);
+    super::use_node::bind_injects(
+        &ctx.file.components[0],
+        root.span,
+        ctx,
+        typed,
+        |name, value| {
+            defaults.insert(name, value);
+        },
+    );
+    let replace = |e: &mut Expr| *e = super::subst_values(e, &defaults);
+    for b in root.states.iter_mut().chain(&mut root.derives) {
+        replace(&mut b.expr);
+    }
+    for action in &mut root.actions {
+        let mut subst = Subst::values(&defaults, ctx.records).into_calls(&defaults);
+        for p in &action.params {
+            subst.shadow(&p.name);
+        }
+        action.body = super::subst_stmts(&action.body, &mut subst, &BTreeMap::new());
+    }
+    for r in &mut root.resources {
+        r.gate.iter_mut().for_each(replace);
+        let mut subst = Subst::values(&defaults, ctx.records);
+        if let Some(each) = &mut r.each {
+            replace(&mut each.list);
+            subst.shadow(&each.item);
+            if let Some(key) = &mut each.key {
+                *key = subst_expr(key, &mut subst);
+            }
+        }
+        (r.args, r.pages) = super::subst::subst_request(r, &mut subst);
+    }
+    for t in &mut root.tasks {
+        t.gate.iter_mut().chain(&mut t.key).for_each(replace);
+        replace(&mut t.timer.0);
+        for (_, value, _) in &mut t.options {
+            replace(value);
+        }
+    }
+    for s in &mut root.sequences {
+        s.gate.iter_mut().chain(&mut s.key).for_each(replace);
+        replace(&mut s.tracks);
+        for (_, value, _) in &mut s.options {
+            replace(value);
+        }
+    }
+    defaults
+}
+
 /// Expand any non-compiled `Node::Use` inside compiled component bodies (e.g., an inline
 /// conditional `<svg>` icon like `Icon` inside `ErrorState`) while preserving nested uses of
 /// other compiled components and `Node::Children` (`slot`) yields untouched.
