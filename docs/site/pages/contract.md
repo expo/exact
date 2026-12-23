@@ -1027,7 +1027,7 @@ When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app sho
 
 In a macOS action, call `setLocale("de")` to choose German for this session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together. An explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
 
-For iOS, Android, Linux and the web, omit `setLocale` and let the host choose the language.
+For iOS, Android, Linux, Windows and the web, omit `setLocale` and let the host choose the language.
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
