@@ -500,6 +500,11 @@ sides and bottom of the outer box in each state. Its height goes from
 44 to 24 and back to 44. The outer box and label box both report zero.
 Only the strip reads 20 on the sides and bottom when padding is active.
 
+On the SE, check the first box before touching the screen. The
+scroll view shrinks from 610 to 401 points as the bars appear.
+The 470.5-point document should still start at the top. The first
+box begins 16 points below the clip on opening and after both taps.
+
 Compare the layout against `duo_padding_is_local_and_reversible`.
 The scroll view consumes the controller band. Nested boxes can still
 reserve their own edges. The second box uses `auto 0`. Its label

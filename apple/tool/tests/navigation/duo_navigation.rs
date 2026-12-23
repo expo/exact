@@ -1134,6 +1134,8 @@ fn duo_padding_is_local_and_reversible() -> Result<()> {
         assert!(close(y1 - y0, above) && close(y0 + h0 - y1 - h1, below));
         let pad = if i == 2 { 0. } else { 20. };
         let [a, b, c, d] = get("sa-padding-padded");
+        let port = get("sa-padding-scroll");
+        assert!(close(b - port[1], 16.), "first box {b} in {port:?}");
         let inner = get("sa-padding-inner");
         let strip = get("sa-padding-taker");
         assert!(close(inner[0] - a, pad) && close(inner[1] - b, pad));

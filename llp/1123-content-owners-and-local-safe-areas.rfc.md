@@ -239,6 +239,11 @@ credit matching padding once. Preserve refresh space, the current
 reader position and the host’s edge effects. Do not copy content
 padding into the indicator tracks.
 
+When a fitting document first gains vertical travel as its frame
+shrinks, the old top and bottom were both visible. Preserve the top
+if automatic adjustment chose the new bottom during that frame
+write. Leave active motion and interior positions alone.
+
 A window can narrow before its content owner during a fold. For each
 overhanging side, limit the automatic indicator contribution from the
 owner’s native band to the current window band at the scroll view. Deduct
