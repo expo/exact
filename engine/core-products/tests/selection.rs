@@ -2,17 +2,25 @@
 //! admission when omitted.
 use exact_core_engine::{edits, routes, CoreEngine, HostInputs};
 use exact_core_plan::{
-    Links, StyleColumn, BORDERS, BOUND_STYLE, CARRIED, CONTROLS, HIDDEN_TEXT, LISTS, MOUNTED_STYLE,
-    PROPERTY_WORDS, ROOT_FONT, SCHEDULED, STATEFUL, STYLED, TABS,
+    Links, StyleColumn, BORDERS, BOUND_STYLE, CARRIED, CONTROLS, GUARD_CALLS, HIDDEN_TEXT, LISTS,
+    MOUNTED_STYLE, PROPERTY_WORDS, ROOT_FONT, SCHEDULED, STATEFUL, STYLED, TABS,
 };
 use exact_engine_api::*;
 use exact_plan::Plan;
 use exact_scene::Snapshot;
 
+#[path = "support/borders.rs"]
+mod borders;
 #[path = "support/indexed.rs"]
 mod indexed;
 #[path = "support/line_clamp.rs"]
 mod line_clamp;
+#[path = "support/line_height.rs"]
+mod line_height;
+#[path = "support/live_font.rs"]
+mod live_font;
+#[path = "support/width.rs"]
+mod width;
 
 const VIEWPORT: Viewport = Viewport {
     width: 390.,
@@ -160,6 +168,10 @@ fn fractional_percent_meter_beside_conditional_width_loop_works_in_generated_pro
     }
 }
 
+#[cfg(exact_native)]
+#[path = "support/text_selection.rs"]
+mod text_selection;
+
 #[test]
 fn route_text_colour_tracks_the_selected_tab() {
     const WITH: Links = include!(concat!(env!("OUT_DIR"), "/route-colour.with.rs"));
@@ -198,10 +210,7 @@ fn route_text_colour_tracks_the_selected_tab() {
         >::product(&plan, 7, measured(), WITH)
         .unwrap(),
     );
-    assert_eq!(
-        WITH.selection() ^ WITHOUT.selection(),
-        exact_core_plan::GUARD_CALLS
-    );
+    assert_eq!(WITH.selection() ^ WITHOUT.selection(), GUARD_CALLS);
     let missing = WITHOUT
         .in_column(StyleColumn::Web)
         .admit_linked::<{ WITHOUT.data.is_some() }, { WITHOUT.selection() }>(&plan)
@@ -305,7 +314,7 @@ fn display_nested_rows_keep_component_arguments_and_slot_fills() {
 }
 
 #[test]
-fn only_a_bound_display_links_the_scope_check() {
+fn a_bound_display_needs_the_scope_check_and_a_colour_does_not() {
     const WITH: Links = include!(concat!(env!("OUT_DIR"), "/display-length.with.rs"));
     const COLOUR: Links = include!(concat!(env!("OUT_DIR"), "/colour.links.rs"));
     const NO_SCOPE: Links = Links {
@@ -452,10 +461,7 @@ fn route_font_size_tracks_the_selected_tab_and_the_host_body() {
         >::product(&plan, 7, measured(), WITH)
         .unwrap(),
     );
-    assert_eq!(
-        WITH.selection() ^ WITHOUT.selection(),
-        exact_core_plan::GUARD_CALLS
-    );
+    assert_eq!(WITH.selection() ^ WITHOUT.selection(), GUARD_CALLS);
     let missing = WITHOUT
         .in_column(StyleColumn::Web)
         .admit_linked::<{ WITHOUT.data.is_some() }, { WITHOUT.selection() }>(&plan)
@@ -521,7 +527,7 @@ fn adaptive_grid_uses_available_width_and_centers_capped_cards() {
 }
 
 #[test]
-fn mounted_notice_keeps_both_position_calculations_after_a_window_change() {
+fn mounted_notice_keeps_its_position_and_size_calculations_after_a_window_change() {
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/notice-inset.with.rs"));
     let plan = Plan::decode(include_bytes!(concat!(
         env!("OUT_DIR"),
@@ -535,13 +541,13 @@ fn mounted_notice_keeps_both_position_calculations_after_a_window_change() {
         let mut sample = ViewportSample::from_viewport(VIEWPORT);
         sample.safe_area.top = 47.;
         sample.safe_area.left = 9.;
-        for (action, x, y) in [
-            ("show", -16., 16.),
-            ("insets", -7., 63.),
-            ("switch", -7., 47.),
-            ("resize", -7., 16.),
-            ("shift", 16.375, 12.),
-            ("switch", 16.375, 4.625),
+        for (action, frame) in [
+            ("show", [-16., 16., 171., 12., 370., 807.703125]),
+            ("insets", [-7., 63., 171., 12., 370., 807.703125]),
+            ("switch", [-7., 47., 171., 12., 199., 807.703125]),
+            ("resize", [-7., 16., 171., 12., 199., 807.703125]),
+            ("shift", [16.375, 12., 194.375, 0., 187.625, 831.078125]),
+            ("switch", [16.375, 4.625, 194.375, 0., 397.375, 831.078125]),
         ] {
             if matches!(action, "insets" | "resize") {
                 if action == "resize" {
@@ -554,8 +560,8 @@ fn mounted_notice_keeps_both_position_calculations_after_a_window_change() {
                 assert_eq!(engine.run(), Verdict::Accepted, "{action}");
             }
             drain_scene(&mut engine, &mut scene);
-            let notice = scene.item(find(&mut engine, "notice")).unwrap().node;
-            assert_eq!((notice.x, notice.y), (x, y), "{action}");
+            let [n, e] = ["notice", "end"].map(|t| scene.item(find(&mut engine, t)).unwrap().node);
+            assert_eq!([n.x, n.y, n.width, n.height, e.x, e.y], frame, "{action}");
         }
     }
     check(CoreEngine::new(&plan, 7, measured()).unwrap());
@@ -651,13 +657,7 @@ fn a_calculated_line_height_inherits_and_tracks_the_root_and_viewport() {
         report.missing
     );
 
-    struct Leading;
-    impl exact_scene::text::StyledPlatform for Leading {
-        fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
-            let run = &request.runs[0];
-            Metrics::new(24., run.style.line_height.unwrap_or(0.), 9.)
-        }
-    }
+    use line_height::host;
     fn check(mut engine: impl EnvViewport) {
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
@@ -697,10 +697,6 @@ fn a_calculated_line_height_inherits_and_tracks_the_root_and_viewport() {
             assert_eq!(scene.item(bound).unwrap().node.height, expected);
         }
     }
-    let host = || HostInputs {
-        platform: Box::new(Leading),
-        ..measured()
-    };
     check(CoreEngine::new(&plan, 7, host()).unwrap());
     check(
         CoreEngine::<
@@ -1118,24 +1114,24 @@ fn delivered_tab_descriptions_keep_their_indent() {
     );
 }
 
+#[path = "support/outline.rs"]
+mod outline;
+#[path = "support/visibility.rs"]
+mod visibility;
+
 #[test]
 fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     let mut failures = vec![];
     let mut bits = 0u32;
     macro_rules! pair {
-        ($name:literal, $bit:expr, $($key:literal),+ $(; $positions:expr)?) => {{
+        ($name:literal, $bit:expr, $($key:literal),+ $(; $positions:expr)? $(=> $inspect:path)?) => {{
             #[inline(never)]
             fn compare(bits: &mut u32, failures: &mut Vec<String>) {
                 const WITH: Links = include!(concat!(env!("OUT_DIR"), "/", $name, ".with.rs"));
                 const WITHOUT: Links =
                     include!(concat!(env!("OUT_DIR"), "/", $name, ".without.rs"));
-                let p = Plan::decode(include_bytes!(concat!(
-                    env!("OUT_DIR"),
-                    "/",
-                    $name,
-                    ".plan"
-                )))
-                .unwrap();
+                let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".plan"));
+                let p = Plan::decode(bytes).unwrap();
                 let bit = $bit;
                 assert_eq!(WITH.selection() ^ WITHOUT.selection(), bit, "{}", $name);
                 assert_eq!(WITH.selection() & bit, bit);
@@ -1154,10 +1150,8 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
                 >::product(&p, 7, measured(), WITHOUT)
                 .err();
                 if bit == LISTS {
-                    assert!(refusal
-                        .as_deref()
-                        .unwrap()
-                        .contains("Regenerate the product links with the list entry"));
+                    let advice = "Regenerate the product links with the list entry";
+                    assert!(refusal.as_deref().unwrap().contains(advice));
                 }
                 let mut selected = CoreEngine::<
                     { WITH.data.is_some() },
@@ -1170,34 +1164,34 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
                 selected.open("/").unwrap();
                 full.open("/").unwrap();
                 let (mut s_snap, mut f_snap) = (Snapshot::default(), Snapshot::default());
-                drain_scene(&mut selected, &mut s_snap);
-                drain_scene(&mut full, &mut f_snap);
-                let mut ok = s_snap.tables() == f_snap.tables();
-                $(
-                    let button = find(&mut selected, "apply");
-                    assert_eq!(s_snap.item(button).unwrap().node.y, ($positions)[0], "{}", $name);
-                )?
-                if p.bindings.iter().any(|b| {
+                let toggle = p.bindings.iter().any(|b| {
                     b.kind == exact_plan::BindingKind::Prop
                         && b.id == exact_kernel_style::PropId::TestId as u16
                         && exact_core_plan::literal_value(&p, &b)
                             .is_some_and(|v| v.as_str() == Some("apply"))
-                }) {
-                    for press in 0..2 {
+                });
+                let mut ok = true;
+                let presses = if toggle { 2 } else { 0 };
+                for turn in 0..=presses {
+                    if turn != 0 {
                         let node = find(&mut selected, "apply");
                         assert_eq!(selected.post(Event::Press { node }), Verdict::Queued);
-                        assert_eq!(selected.run(), Verdict::Accepted, "{} press {}", $name, press + 1);
+                        assert_eq!(selected.run(), Verdict::Accepted, "{} press {turn}", $name);
                         let node = find(&mut full, "apply");
                         assert_eq!(full.post(Event::Press { node }), Verdict::Queued);
                         assert_eq!(full.run(), Verdict::Accepted);
-                        drain_scene(&mut selected, &mut s_snap);
-                        drain_scene(&mut full, &mut f_snap);
-                        $(
-                            let button = find(&mut selected, "apply");
-                            assert_eq!(s_snap.item(button).unwrap().node.y, ($positions)[press + 1], "{}", $name);
-                        )?
-                        ok &= s_snap.tables() == f_snap.tables();
                     }
+                    drain_scene(&mut selected, &mut s_snap);
+                    drain_scene(&mut full, &mut f_snap);
+                    ok &= s_snap.tables() == f_snap.tables();
+                    $(
+                        let button = find(&mut selected, "apply");
+                        assert_eq!(s_snap.item(button).unwrap().node.y, ($positions)[turn], "{}", $name);
+                    )?
+                    $(
+                        $inspect(&mut selected, &s_snap, turn);
+                        $inspect(&mut full, &f_snap, turn);
+                    )?
                 }
                 let keys = [$($key),+];
                 if missing.len() != keys.len()
@@ -1214,10 +1208,16 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
             compare(&mut bits, &mut failures);
         }};
     }
+    pair!(
+        "outline",
+        outline::ROW,
+        "style.outline_style",
+        "regions.arm-bindings"
+    );
     pair!("columns", CARRIED, "prop.disabled");
     pair!("schedule", SCHEDULED, "send.schedule-unlinked");
-    pair!("state", STATEFUL, "evaluator.unlinked");
-    pair!("styles", STYLED, "style.unlinked");
+    pair!("state", STATEFUL, "evaluator.unlinked", "layout.text-root");
+    pair!("styles", STYLED, "style.unlinked", "layout.text-root");
     pair!("binding", BOUND_STYLE, "style-binding.computed");
     pair!("root-font", ROOT_FONT, "command.setRootFontSize");
     pair!("paint", MOUNTED_STYLE, "paint.unlinked");
@@ -1236,21 +1236,18 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
         "layout.button-text-direction"
     );
     pair!("hidden-text", HIDDEN_TEXT, "style.visibility");
-    pair!(
-        "display-length",
-        exact_core_plan::GUARD_CALLS,
-        "style-binding.computed"
-    );
+    pair!("display-length", GUARD_CALLS, "style-binding.computed");
     assert_eq!(
         bits,
         u32::from(u8::MAX)
+            | outline::ROW
             | HIDDEN_TEXT
             | ROOT_FONT
             | LISTS
             | TABS
             | exact_core_plan::VIEWPORT_MINIMA
             | exact_core_plan::CENTERED_CAPTION
-            | exact_core_plan::GUARD_CALLS
+            | GUARD_CALLS
     );
     // The same bit selects the regional reader in a product with keyed rows.
     bits = 0;
@@ -1261,6 +1258,12 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
         "regions.arm-bindings"; [48., 0., 48.]
     );
     assert_eq!(bits, HIDDEN_TEXT);
+    bits = 0;
+    pair!(
+        "hidden-slot-text", HIDDEN_TEXT, "style.visibility", "regions.arm-bindings";
+        [48., 0., 48.] => visibility::check_fill
+    );
+    pair!("silent-cue", GUARD_CALLS, "value.style.press_haptic");
     pair!("bound-block", 0, "style.value-unlinked"; [28., 0., 28.]);
     pair!("block-slot", 0, "style.value-unlinked"; [0., 24., 0.]);
     pair!("block-option", 0, "style.value-unlinked"; [24., 0., 24.]);
@@ -1299,6 +1302,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     pair!("bound-box", 0, "style.binding-unlinked");
     pair!("display-empty", 0, "evaluator.body-unlinked");
     pair!("display-first", 0, "evaluator.body-unlinked");
+    pair!("display-at", 0, "evaluator.body-unlinked"; [24., 36., 24.]);
     pair!("bound-value", 0, "style.value-unlinked");
     pair!("metric", 0, "style.metric-unlinked");
     pair!("edge-binding", 0, "style.border-binding-unlinked");
@@ -1360,10 +1364,7 @@ fn prefix_row_background_moves_between_retained_rows() {
         >::product(&plan, 7, measured(), WITH)
         .unwrap(),
     );
-    assert_eq!(
-        WITH.selection() ^ WITHOUT.selection(),
-        exact_core_plan::GUARD_CALLS
-    );
+    assert_eq!(WITH.selection() ^ WITHOUT.selection(), GUARD_CALLS);
     let missing = WITHOUT
         .in_column(StyleColumn::Web)
         .admit_linked::<{ WITHOUT.data.is_some() }, { WITHOUT.selection() }>(&plan)

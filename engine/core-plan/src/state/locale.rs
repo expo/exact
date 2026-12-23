@@ -11,35 +11,26 @@ pub(super) struct Device {
 }
 
 impl Device {
-    pub(super) fn launch(plan: &Plan, facts: &mut Option<HostFacts>) -> Option<Box<Self>> {
+    pub(super) fn sample(
+        plan: &Plan,
+        facts: Option<&HostFacts>,
+        old: Option<&Self>,
+    ) -> Option<Box<Self>> {
         plan.locale?;
-        let language = facts.as_ref().map_or("", |f| f.locale.as_str());
-        let system = plan.resolve_locale(language)?.to_owned();
-        let facts = facts.get_or_insert_with(HostFacts::default);
-        facts.resolved_locale.clone_from(&system);
+        let system = facts.map_or("", |f| f.locale.as_str());
+        let regional = facts.map_or("", regional);
+        if old.is_some_and(|d| d.system == system && d.regional == regional) {
+            return None;
+        }
         Some(Box::new(Self {
-            system,
-            regional: regional(facts).to_owned(),
-            overridden: false,
+            system: system.to_owned(),
+            regional: regional.to_owned(),
+            overridden: old.is_some_and(|d| d.overridden),
         }))
     }
 
-    pub(super) fn values(
-        &self,
-        plan: &Plan,
-        table: &str,
-    ) -> impl Iterator<Item = (SlotsId, Value)> {
-        let locale = plan.locale.map(|id| (id, Value::str(table)));
-        let format = plan
-            .format
-            .map(|id| (id, Value::str(&format_tag(table, &self.regional))));
-        locale.into_iter().chain(format)
-    }
-
-    pub(super) fn initial(&self, plan: &Plan) -> BTreeMap<usize, Value> {
-        self.values(plan, &self.system)
-            .map(|(id, v)| (id.0 as usize, v))
-            .collect()
+    pub(super) fn format(&self, plan: &Plan, table: &str) -> Option<(SlotsId, Value)> {
+        Some((plan.format?, Value::str(&format_tag(table, &self.regional))))
     }
 
     pub(super) fn command(
@@ -52,17 +43,26 @@ impl Device {
         let [arg] = args else {
             return Err(Trap::Malformed { pc });
         };
-        let preference = arg.as_str().ok_or(Trap::TypeMismatch {
-            pc,
-            op: Opcode::Command,
-        })?;
-        let table = if preference.is_empty() {
+        let preference = arg
+            .as_str()
+            .filter(|tag| exact_plan::strings::valid_preference(tag))
+            .ok_or(Trap::TypeMismatch {
+                pc,
+                op: Opcode::Command,
+            })?;
+        let requested = if preference.is_empty() {
             self.system.as_str()
         } else {
-            plan.resolve_locale(preference)
-                .ok_or(Trap::Malformed { pc })?
+            preference
         };
-        writes.extend(self.values(plan, table));
+        let table = plan
+            .resolve_locale(requested)
+            .ok_or(Trap::Malformed { pc })?;
+        writes.push((
+            plan.locale.ok_or(Trap::Malformed { pc })?,
+            Value::str(table),
+        ));
+        writes.extend(self.format(plan, table));
         Ok(!preference.is_empty())
     }
 }
@@ -75,34 +75,21 @@ fn regional(facts: &HostFacts) -> &str {
     }
 }
 
-impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
-    pub(super) fn place(&self, facts: &mut HostFacts) -> Option<Device> {
-        let old = self.state.as_ref()?.locale.as_ref()?;
-        let system = self.plan.resolve_locale(&facts.locale)?;
-        let table = if old.overridden {
-            self.slot(self.plan.locale?)?.as_str()?
-        } else {
-            system
-        };
-        table.clone_into(&mut facts.resolved_locale);
-        let regional = regional(facts);
-        (old.system != system || old.regional != regional).then(|| Device {
-            system: system.to_owned(),
-            regional: regional.to_owned(),
-            overridden: old.overridden,
-        })
-    }
-}
-
 /// Refresh only the exactTime readers of the resolved table. The caller restores
 /// the previous projection if any later part of this turn refuses.
 pub(super) fn project(
     plan: &Plan,
     state: &mut State,
-    writes: &BTreeMap<SlotsId, Value>,
+    writes: &[(SlotsId, Value)],
     demands: &mut BTreeMap<usize, Demand>,
 ) -> Option<String> {
-    let tag = writes.get(&plan.locale?)?.as_str()?;
+    let id = plan.locale?;
+    let tag = writes
+        .iter()
+        .rev()
+        .find(|(slot, _)| *slot == id)?
+        .1
+        .as_str()?;
     let data = state.data.as_mut()?;
     if data.host_facts()?.resolved_locale == tag {
         return None;

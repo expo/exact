@@ -1,5 +1,8 @@
-use crate::{boot, compare, compile_both_source, find_by_test_id, snap_tree, Outcome};
+use crate::compiled_components::{
+    boot, compare, compile_both_source, find_by_test_id, snap_tree, Outcome, Runner, StubData,
+};
 use contract_lower::style_names::STYLE_NAMES;
+use exact_core_plan::native_tables::NativeTables;
 use exact_kernel_style::StyleCodec;
 
 fn authored(property: &str) -> String {
@@ -36,7 +39,14 @@ fn authored(property: &str) -> String {
             format!("svg width=32 height=32\n      rect width=16 height=16 testId=id {property}=value"),
         "cx" | "cy" => format!("svg width=32 height=32\n      circle r=4 testId=id {property}=value"),
         "r" => "svg width=32 height=32\n      circle cx=8 cy=8 testId=id r=value".into(),
-        "mix-blend-mode" | "isolation" | "transform" | "transform-origin" | "transform-box" | "vector-effect" | "clip-rule" | "fill" | "stroke" | "stroke-width" |
+        "transform-origin" => "view width=32 height=32 scale=2 testId=id transform-origin=value".into(),
+        // Only a literal hidden label has a visibility row. Visible is the default.
+        "visibility" => r#"column
+      if value == "hidden"
+        text "Label" testId=id visibility="hidden"
+      else
+        text "Label" testId=id"#.into(),
+        "mix-blend-mode" | "isolation" | "transform" | "transform-box" | "vector-effect" | "clip-rule" | "fill" | "stroke" | "stroke-width" |
         "stroke-linecap" | "stroke-linejoin" | "stroke-miterlimit" | "stroke-dasharray" |
         "stroke-dashoffset" | "fill-opacity" | "stroke-opacity" | "fill-rule" | "paint-order" =>
             format!("svg width=32 height=32\n      path d=\"M0 0 L15 15 L30 10 Z\" testId=id {property}=value"),
@@ -46,6 +56,7 @@ fn authored(property: &str) -> String {
             format!("view overflow=\"auto\" width=32 height=32 testId=id {property}=value\n      view width=64 height=64"),
         "zoom" => "iframe \"https://fixture.example/\" testId=id zoom=value".into(),
         "-exact-glass-tint" => format!(r#"box backgroundMaterial="glass" testId=id {property}=value"#),
+        "-exact-safe-area-padding" => "column testId=id -exact-safe-area-padding=value\n      column height=10".into(),
         "-exact-safe-area" => "view role=\"tabpanel\" testId=id -exact-safe-area=value".into(),
         "-exact-mode" => "text \"Label\" testId=id color=\"ink\" -exact-mode=value".into(),
         "vertical-align" => "text\n      image \"app:/picture.png\" testId=id vertical-align=value".into(),
@@ -66,6 +77,8 @@ fn examples(property: &str) -> Option<(&'static str, &'static str)> {
         "padding" | "margin" => ("4px 8px", "2px 6px"),
         "-exact-scroll-edge-effect" | "-exact-scroll-edge-effect-style" => ("soft", "hard"),
         "content-visibility" => ("visible", "auto"),
+        "rotate" => ("x 20deg", "y 30deg"),
+        "user-select" => ("none", "text"),
         "contain-intrinsic-height" => ("auto 32px", "auto 48px"),
         "resize" => ("none", "vertical"),
         "-exact-mode" => ("density=compact", "density=roomy"),
@@ -102,6 +115,8 @@ fn examples(property: &str) -> Option<(&'static str, &'static str)> {
         "font-stretch" => ("75%", "125%"),
         "-exact-drag-timeline" => ("--first x", "--second y"),
         "-exact-safe-area" => ("top", "bottom"),
+        "-exact-safe-area-padding" => ("20px", "2px 1px"),
+        "-exact-additional-safe-area" => ("20px", "-2px 1px"),
         "-exact-safe-area-ignore" => ("container top", "keyboard bottom"),
         "-exact-translate-velocity" => ("2 4", "4 8"),
         "mask" => ("none", "url(#mask)"),
@@ -129,7 +144,6 @@ fn codec_examples(codec: StyleCodec) -> Option<(&'static str, &'static str)> {
         FontVariations => ("'wght' 400", "'wght' 700"),
         FontFeatures => ("'liga' 0", "'liga' 1"),
         CornerShape => ("round", "bevel"),
-        RotateAxis => ("x 20deg", "y 30deg"),
         SymbolPalette => ("red blue", "blue red"),
         DragTimeline => ("x", "y"),
         AnimationTimeline => ("auto", "scroll()"),
@@ -139,6 +153,30 @@ fn codec_examples(codec: StyleCodec) -> Option<(&'static str, &'static str)> {
         PositionTryFallbacks => ("flip-block", "flip-inline"),
         _ => return None,
     })
+}
+
+#[test]
+fn portable_runner_preserves_style_refusals() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    column
+      view scale=2 transform-origin="left top"
+      text "Label" rotate="x 20deg"
+      text "Label" visibility="visible"
+      text "Label" user-select="text"
+"#,
+    )
+    .unwrap();
+    let error = boot(plan).err().expect("portable admission must refuse");
+    for key in [
+        "value.style.transform_origin",
+        "style.rotate_axis",
+        "value.style.visibility",
+        "value.style.user_select",
+    ] {
+        assert!(error.contains(key), "{key} missing from {error}");
+    }
 }
 
 #[test]
@@ -200,7 +238,7 @@ fn generated_prop_fed_styles_have_inline_plan_and_scene_semantics() {
                     root: None,
                 });
                 let checked = contract_types::check(&file, contract_lower::is_module_tag).unwrap();
-                crate::lower_both(&checked, None)
+                crate::compiled_components::lower_both(&checked, None)
             } else {
                 compile_both_source(&source)
             };
@@ -212,15 +250,35 @@ fn generated_prop_fed_styles_have_inline_plan_and_scene_semantics() {
                 }
             };
             if let (Outcome::Refused(id), _) | (_, Outcome::Refused(id)) = &pair {
-                last_refusal = Some((*id).into());
+                last_refusal = Some(id.clone());
             }
             if let (Outcome::Accepted(compiled), Outcome::Accepted(inline)) = &pair {
                 let settled = |plan: &exact_plan::Plan| -> Result<_, String> {
-                    let runner = boot(plan.redecode().unwrap())?;
+                    let plan = plan.redecode().unwrap();
+                    let runner =
+                        if matches!(property, "transform-origin" | "rotate" | "user-select") {
+                            Runner::boot_native(
+                                plan,
+                                StubData,
+                                Default::default(),
+                                "/",
+                                &NativeTables::UIKIT_TEST,
+                            )?
+                        } else {
+                            boot(plan)?
+                        };
                     let rows = ["a", "b"]
                         .map(|id| {
                             let view = find_by_test_id(&runner, id)?;
                             let node = runner.kernel().node(view)?;
+                            if property == "-exact-additional-safe-area" {
+                                let edges = runner.snapshot().additional.get(&view)?;
+                                return Some(vec![format!("{edges:?}")]);
+                            }
+                            if property == "-exact-safe-area-padding" {
+                                let edges = runner.snapshot().safe_padding.get(&view)?;
+                                return Some(vec![format!("{edges:?}")]);
+                            }
                             if property == "-exact-mode" {
                                 return Some(vec![format!(
                                     "{:?}",

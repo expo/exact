@@ -54,7 +54,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::Command;
 
-fn run(dir: &Path, name: &str, args: &[&str]) {
+pub(super) fn run(dir: &Path, name: &str, args: &[&str]) -> Vec<u8> {
     let out = Command::new(name)
         .args(args)
         .current_dir(dir)
@@ -65,6 +65,7 @@ fn run(dir: &Path, name: &str, args: &[&str]) {
         "{name}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    out.stdout
 }
 
 fn repository(dir: &Path) {
@@ -196,7 +197,7 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
     assert!(!dir.join("bad").exists());
 }
 
-fn resource_app() -> (tempfile::TempDir, exact_plan::Plan) {
+pub(super) fn resource_app() -> (tempfile::TempDir, exact_plan::Plan) {
     let (tmp, plan) = app();
     for slug in ["one", "two"] {
         fs::remove_file(
@@ -231,6 +232,39 @@ with zipfile.ZipFile("widgets.aar","w") as z:
 }
 
 #[test]
+fn seeded_aar_minimum_cannot_raise_the_app_minimum() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let out = tmp.path().join("stage");
+    aar(
+        &root,
+        "one",
+        "example.widgets",
+        "R.txt",
+        "",
+        r#"<uses-sdk xmlns:android="http://schemas.android.com/apk/res/android" android:minSdkVersion="30"/>"#,
+    );
+    let error = stage_android_native_views(&plan, &root, &out).unwrap_err();
+    assert!(!out.exists());
+    let path = root.join("app.json");
+    let mut app: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    app["host"]["android"]["minSdkVersion"] = 30.into();
+    fs::write(path, app.to_string()).unwrap();
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let xml = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(xml.contains(r#"android:minSdkVersion="30""#));
+    assert!(xml.contains(r#"android:targetSdkVersion="36""#));
+    for text in [
+        "local/one -> widgets.aar!/AndroidManifest.xml",
+        "API 30",
+        "API 29",
+        "host.android.minSdkVersion",
+    ] {
+        assert!(error.contains(text), "{error}");
+    }
+}
+
+#[test]
 fn seeded_resource_archives_reject_unsafe_paths_and_conflicting_namespaces() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
@@ -238,11 +272,6 @@ fn seeded_resource_archives_reject_unsafe_paths_and_conflicting_namespaces() {
     for (file, extra, expected) in [
         ("res/../classes.dex", "", "resource path"),
         ("res/raw/classes.dex", "", "resource path"),
-        (
-            "res/values/strings.xml",
-            r#"<uses-sdk xmlns:android="http://schemas.android.com/apk/res/android" android:minSdkVersion="30"/>"#,
-            "unsupported Android contribution",
-        ),
         (
             "res/values/one.xml",
             "<application><provider/></application>",
@@ -382,4 +411,80 @@ assert "example/first/R$string.class" in entries and "example/third/R$layout.cla
         files,
         fs::read_to_string(shifted.join("ExactResources.json")).unwrap()
     );
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn seeded_aapt2_packs_one_view_filter_per_custom_scheme() {
+    use super::protocol::verify;
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("app.json"),r#"{
+        "app":{"id":"dev.exact.orders","name":"Orders"},
+        "protocol_handlers":[{"protocol":"orders","url":"/details?url=%s"},{"protocol":"orders+payment","url":"/pay?url=%s"}]
+    }"#).unwrap();
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/":
+    order "/details"
+    payment "/pay"
+
+component App:
+  derive link = searchParam(top(nav), "url")
+  view:
+    column width="env(viewport-segment-width 0 0)":
+      text link
+"#,
+    )
+    .unwrap();
+    let out = temp.path().join("staged");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    let file = out.join("AndroidManifest.xml");
+    let xml = fs::read_to_string(&file).unwrap();
+    fs::write(file, xml.replace("EXACT_PACKAGE", "dev.exact.orders")).unwrap();
+
+    let aapt = std::env::var("EXACT_AAPT2").unwrap();
+    let jar = std::env::var("EXACT_ANDROID_JAR").unwrap();
+    run(
+        &out,
+        &aapt,
+        &[
+            "link",
+            "-I",
+            &jar,
+            "--manifest",
+            "AndroidManifest.xml",
+            "-o",
+            "app.apk",
+        ],
+    );
+    let dump = run(
+        &out,
+        &aapt,
+        &[
+            "dump",
+            "xmltree",
+            "app.apk",
+            "--file",
+            "AndroidManifest.xml",
+        ],
+    );
+    let tree = String::from_utf8(dump).unwrap();
+    let library = "          E: uses-library ";
+    let name = crate::verify::attribute(&tree, library, "name(0x01010003)").unwrap();
+    assert!(
+        matches!(name.as_slice(), [value] if value.starts_with(r#""androidx.window.extensions""#))
+    );
+    let required = crate::verify::attribute(&tree, library, "required(0x0101028e)").unwrap();
+    assert_eq!(required, ["false"]);
+
+    let expected = exact_module_schema::local::protocol_routes(&app).unwrap();
+    verify(&tree, "exact.android.ExactActivity", expected.clone()).unwrap();
+    assert!(verify(
+        &tree.replace("orders+payment", "undeclared"),
+        "exact.android.ExactActivity",
+        expected
+    )
+    .is_err());
 }

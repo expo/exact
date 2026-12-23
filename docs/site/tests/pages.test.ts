@@ -4,11 +4,13 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { marked } from 'marked';
+import { nonPageRules } from '../constants/redirects.ts';
 import { site as siteConfig } from '../constants/site.ts';
-import { archivedVersions, LATEST_VERSION } from '../constants/versions.ts';
+import { archivedVersions, CURRENT_DOCS_VERSION, LATEST_VERSION } from '../constants/versions.ts';
 import pages from '../content/pages.json';
-import { bySection } from '../tools/page-lists.ts';
+import { bySection, checkSitemapSectionTypes, SITEMAP_SECTION_TYPES } from '../tools/page-lists.ts';
 import { promptOf } from '../tools/prompts.ts';
+import { defaultVersionLabel } from '../tools/snapshot-version.ts';
 
 const latestPages = pages.filter(page => (page.version ?? LATEST_VERSION) === LATEST_VERSION);
 
@@ -61,8 +63,9 @@ function groupAlive(group: number) {
 async function get(path: string, headers: Record<string, string> = {}) {
   const response = await fetch(origin + path, { headers, redirect: 'manual' });
   await response.arrayBuffer();
-  const location = response.headers.get('Location');
-  return { status: response.status, type: response.headers.get('Content-Type')?.split(';')[0] ?? null, location: location && new URL(location, origin).pathname };
+  const header = response.headers.get('Location');
+  const location = header && new URL(header, origin);
+  return { status: response.status, type: response.headers.get('Content-Type')?.split(';')[0] ?? null, location: location && location.pathname + location.hash };
 }
 
 test('a page answers at its path, and every other spelling of it redirects there once', async () => {
@@ -72,8 +75,16 @@ test('a page answers at its path, and every other spelling of it redirects there
   expect(await get('/docs/')).toMatchObject({ status: 301, location: '/docs' });
   expect(await get('/docs/start')).toEqual(page);
   expect(await get('/docs/learn/contract-for-humans')).toEqual(page);
+  expect(await get('/docs/learn/contract-for-humans/values-and-types')).toEqual(page);
+  expect(await get('/learn/contract-for-humans/navigation-and-documents')).toMatchObject({ status: 301, location: '/docs/learn/contract-for-humans/routes-and-overlays' });
   expect(await get('/docs/learn/contract-for-humans/run-an-app')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/docs/exact2/learn/contract-for-humans/run-an-app')).toEqual(page);
+  for (const guide of ['forma', 'styles', 'motion', 'studio']) {
+    expect(await get(`/docs/learn/${guide}`)).toEqual(page);
+  }
+  expect(await get('/docs/reference/controls')).toEqual(page);
+  expect(await get('/docs/reference/contract-grammar')).toEqual(page);
+  expect(await get('/docs/exact2/reference/controls')).toEqual(page);
   expect(await get('/docs/start/')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/docs/start.html')).toMatchObject({ status: 308, location: '/docs/start' });
   expect(await get('/start')).toMatchObject({ status: 301, location: '/docs/start' });
@@ -88,6 +99,49 @@ test('a page answers at its path, and every other spelling of it redirects there
   expect(await get('/nope')).toEqual({ status: 404, type: 'text/html', location: null });
 });
 
+test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its archived copy', async () => {
+  for (const [oldPath, target] of [
+    ['/docs/recipes/tools', '/docs/agents#declare-tools-in-your-app'],
+    ['/recipes/tools', '/docs/agents#declare-tools-in-your-app'],
+    ['/reference/controls', '/docs/reference/controls'],
+    ['/reference/contract-grammar/events', '/docs/reference/contract-grammar/events'],
+    ['/docs/reference/contract-grammar/keys', '/docs/reference/contract-grammar/events#keys'],
+    ['/docs/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
+    ['/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
+    ['/docs/recipes/game', '/docs/learn/games'],
+    ['/recipes/game', '/docs/learn/games'],
+    ['/docs/recipes/over-the-air-updates', '/docs/updates'],
+    ['/recipes/over-the-air-updates', '/docs/updates'],
+    ['/docs/recipes/forma', '/docs/learn/forma'],
+    ['/recipes/forma', '/docs/learn/forma'],
+    ['/recipes/eas-android', '/docs/store'],
+    ['/docs/recipes/timers', '/docs/learn/contract-for-humans/time-and-localization#timers'],
+    ['/recipes/timers', '/docs/learn/contract-for-humans/time-and-localization#timers'],
+    ['/recipes/tabs', '/docs/recipes/tabs'],
+    ['/docs/recipes/foldables', '/docs/learn/styles#foldables'],
+    ['/docs/recipes/foldables/', '/docs/learn/styles#foldables'],
+    ['/docs/recipes/foldables.md', '/docs/learn/styles.md#foldables'],
+    ['/docs/reference/developer/contract-evaluation-limits', '/docs/learn/contract-for-humans/state-derives-and-actions#evaluation-limits'],
+    ['/docs/learn/contract-for-agents/the-drivers-operations', '/docs/agents#drive-the-app'],
+    ['/docs/recipes/nfc', '/docs/exact2/recipes/nfc'],
+    ['/recipes/nfc', '/docs/exact2/recipes/nfc'],
+  ]) {
+    expect([oldPath, await get(oldPath)]).toMatchObject([oldPath, { status: 301, location: target }]);
+  }
+});
+
+test('Exact 3 recipes serve HTML and Markdown, redirect legacy aliases, and rewrite redirected recipe links', async () => {
+  expect(await get('/docs/recipes')).toEqual({ status: 200, type: 'text/html', location: null });
+  expect(await get('/docs/recipes.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/docs/recipes/tabs')).toEqual({ status: 200, type: 'text/html', location: null });
+  expect(await get('/docs/recipes/tabs.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/recipes')).toMatchObject({ status: 301, location: '/docs/recipes' });
+  expect(await get('/recipes/corner-overlay')).toMatchObject({ status: 301, location: '/docs/recipes/corner-overlay' });
+  const listRowsMd = await Bun.file(resolve(site, 'dist.pages/docs/recipes/list-rows.md')).text();
+  expect(listRowsMd).toContain(`${siteConfig.origin}/docs/learn/data.md#save-a-small-value`);
+  expect(listRowsMd).not.toContain('github.com/expo/exact/blob/');
+});
+
 test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect to /docs/...md, while /docs serves Markdown', async () => {
   const asksMarkdown = { Accept: 'text/markdown, text/html;q=0.8' };
   expect(await get('/docs', asksMarkdown)).toEqual({ status: 200, type: 'text/markdown', location: null });
@@ -100,6 +154,7 @@ test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect
     ['/start-here', '/docs/start.md'],
     ['/recipes/website', '/docs/start-site.md'],
     ['/agents', '/docs/agents.md'],
+    ['/docs/recipes/foldables', '/docs/learn/styles.md#foldables'],
     ['/docs/latest', '/docs.md'],
     ['/docs/latest/', '/docs.md'],
     ['/docs/latest/start-site', '/docs/start-site.md'],
@@ -107,9 +162,11 @@ test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect
     expect([oldPath, await get(oldPath, asksMarkdown)]).toMatchObject([oldPath, { status: 301, location: targetMd }]);
   }
   for (const [oldMd, targetMd] of [
+    ['/reference/controls.md', '/docs/reference/controls.md'],
     ['/start.md', '/docs/start.md'],
     ['/start-here.md', '/docs/start.md'],
     ['/recipes/website.md', '/docs/start-site.md'],
+    ['/learn/contract-for-humans/values-and-types.md', '/docs/learn/contract-for-humans/values-and-types.md'],
     ['/agents.md', '/docs/agents.md'],
     ['/docs/latest.md', '/docs.md'],
     ['/docs/latest/start-site.md', '/docs/start-site.md'],
@@ -124,10 +181,13 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
     expect(html).toContain(`<link rel="canonical" href="${siteConfig.origin}${targetPath}">`);
     expect(html).toContain('<meta name="robots" content="noindex">');
   }
+  const foldablesFallback = await Bun.file(resolve(site, 'dist', 'docs/recipes/foldables', 'index.html')).text();
+  expect(foldablesFallback).toContain(`<link rel="canonical" href="${siteConfig.origin}/docs/learn/styles">`);
+  expect(foldablesFallback).toContain('<meta name="robots" content="noindex">');
+  expect(foldablesFallback).toContain('content="0; url=/docs/learn/styles?from=%2Fdocs%2Frecipes%2Ffoldables#foldables"');
   const redirectsText = await Bun.file(resolve(site, 'dist.pages/_redirects')).text();
   const redirectCount = redirectsText.split('\n').filter(line => line.trim() && !line.startsWith('#')).length;
-  expect(redirectCount).toBeGreaterThan(0);
-  expect(redirectCount).toBeLessThanOrEqual(2000);
+  expect(redirectCount).toBe(3 * archivedVersions.length + nonPageRules.length);
   const sitemapXml = await Bun.file(resolve(site, 'dist.pages/sitemap.xml')).text();
   const locs = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
   expect(locs).toContain(`${siteConfig.origin}/`);
@@ -139,6 +199,40 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
 test('a path that is not a page redirects by its rule in constants/redirects.ts', async () => {
   expect(await get('/llms-full.txt')).toMatchObject({ status: 301, location: '/llms.txt' });
   expect(await get('/llms.txt')).toEqual({ status: 200, type: 'text/plain', location: null });
+});
+
+test('a redirect the worker answers is the one Pages gives for a rule in _redirects', async () => {
+  const localHeaders = ['date', 'x-server-env'];
+  const answered = async (path: string, init: RequestInit) => {
+    const response = await fetch(origin + path, { ...init, redirect: 'manual' });
+    const headers = Object.fromEntries([...response.headers].filter(([name]) => !localHeaders.includes(name)));
+    return { status: response.status, headers, body: await response.text() };
+  };
+  for (const init of [{}, { method: 'HEAD' }, { method: 'POST' }, { headers: { Accept: 'application/json' } }]) {
+    const byPages = await answered('/developers?utm=1', init);
+    expect(byPages).toMatchObject({ status: 301, headers: { location: '/docs/start?utm=1', 'x-llms-txt': '/llms.txt' } });
+    expect(await answered('/start?utm=1', init)).toEqual(byPages);
+    expect(await answered('/docs/start/?utm=1', init)).toEqual(byPages);
+  }
+});
+
+test('contract vocab DOC_LINKS point to live docs sections matching contract-functions.md', async () => {
+  const functionsRs = await Bun.file(resolve(site, '../../contract/cli/src/functions.rs')).text();
+  const block = /const DOC_LINKS:\s*&\[\(&str,\s*&str\)\]\s*=\s*&\[([\s\S]*?)\];/.exec(functionsRs)?.[1];
+  expect(block).toBeTruthy();
+  const entries = [...block!.matchAll(/\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,?\s*\)/g)].map(([, from, to]) => [from, to] as const);
+  expect(entries.length).toBeGreaterThan(0);
+  const functionsMd = await Bun.file(resolve(site, 'dist.pages/docs/reference/contract-functions.md')).text();
+  for (const [from, to] of entries) {
+    expect(to.startsWith(`${siteConfig.origin}/`)).toBe(true);
+    const url = new URL(to);
+    expect(latestPages.some(page => page.path === url.pathname), `${from} -> ${to}`).toBe(true);
+    expect(functionsMd, `${from} -> ${to}`).toContain(`${url.pathname}.md${url.hash}`);
+    if (url.hash) {
+      const html = await Bun.file(resolve(site, 'dist.pages', `${url.pathname.slice(1)}.html`)).text();
+      expect(html, `${from} -> ${to}`).toContain(`id="${url.hash.slice(1)}"`);
+    }
+  }
 });
 
 test('The Exact 2 archive lists every recipe in name order', () => {
@@ -168,6 +262,21 @@ test('a page nests below a guide only when it is one of the pages the guide was 
   const page = (path: string, source: string, section = 'Learn') => ({ path, title: path, source, section });
   const listed = [page('/', 'home.md', 'Home'), page('/docs', 'home.md', 'Home'), page('/guide', 'guide.md'), page('/guide/install', 'guide.md'), page('/guide/faq', 'faq.md')];
   expect(bySection(listed, p => p.path, () => '')).toBe('## Home\n\n- [/](/)'.concat('\n- [/docs](/docs)\n\n## Learn\n\n- [/guide](/guide)\n    - [/guide/install](/guide/install)\n- [/guide/faq](/guide/faq)'));
+});
+
+test('every Latest guide has a link from another Latest page in Markdown', async () => {
+  const guides = latestPages.filter(page => page.path.startsWith('/docs/'));
+  const unlinked = new Set(guides.map(page => `${siteConfig.origin}${page.path}.md`));
+  for (const { path } of latestPages) {
+    const file = path === '/' ? 'index.md' : `${path.slice(1)}.md`;
+    const markdown = await Bun.file(resolve(site, 'dist.pages', file)).text();
+    marked.walkTokens(marked.lexer(markdown), token => {
+      if (token.type !== 'link') return;
+      const target = token.href.split('#')[0];
+      if (target !== `${siteConfig.origin}/${file}`) unlinked.delete(target);
+    });
+  }
+  expect([...unlinked]).toEqual([]);
 });
 
 test('every recipe has a Markdown prompt that names its source', async () => {
@@ -258,12 +367,13 @@ test('Markdown, the worker and the files it does not see', async () => {
   const response = await fetch(`${origin}/docs/start`, { headers: { Accept: 'text/markdown' } });
   // The build writes sitemap.xml only with an origin, and names it only then.
   const link = existsSync(resolve(site, 'dist.pages/sitemap.xml')) ? '</llms.txt>; rel="llms-txt", </sitemap.xml>; rel="sitemap"' : '</llms.txt>; rel="llms-txt"';
+  const startLink = siteConfig.origin ? `${link}, <${siteConfig.origin}/docs/start>; rel="canonical"` : link;
   expect([response.status, response.headers.get('Content-Type'), response.headers.get('Vary'), response.headers.get('Link'), response.headers.get('X-Llms-Txt'), response.headers.get('X-Robots-Tag')])
-    .toEqual([200, 'text/markdown; charset=utf-8', 'Accept, User-Agent', link, '/llms.txt', 'noindex']);
+    .toEqual([200, 'text/markdown; charset=utf-8', 'Accept, User-Agent', startLink, '/llms.txt', 'noindex']);
   expect((await response.text()).startsWith('---\ntitle: ')).toBe(true);
   expect(await get('/docs/start.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
   const copy = await fetch(`${origin}/docs/start.md`);
-  expect(copy.headers.get('Link')).toBe(siteConfig.origin ? `${link}, <${siteConfig.origin}/docs/start>; rel="canonical"` : link);
+  expect(copy.headers.get('Link')).toBe(startLink);
   expect(await get('/nope.md')).toEqual({ status: 404, type: 'text/markdown', location: null });
 
   const file = await fetch(`${origin}/assets/content/site-data.json`);
@@ -303,19 +413,22 @@ test('root serves exact.expo.dev OG tags while /docs and /docs/* serve Exact Doc
     metaOf(rootHtml, 'property="og:site_name"'),
     metaOf(rootHtml, 'property="og:title"'),
     metaOf(rootHtml, 'name="twitter:title"'),
-  ]).toEqual(['Exact', 'exact.expo.dev', 'exact.expo.dev', 'exact.expo.dev']);
+    metaOf(rootHtml, 'property="og:type"'),
+  ]).toEqual(['Exact', 'exact.expo.dev', 'exact.expo.dev', 'exact.expo.dev', 'website']);
   expect([
     titleOf(docsHtml),
     metaOf(docsHtml, 'property="og:site_name"'),
     metaOf(docsHtml, 'property="og:title"'),
     metaOf(docsHtml, 'name="twitter:title"'),
-  ]).toEqual([siteConfig.homeTitle, 'Exact Documentation', 'Exact Documentation', 'Exact Documentation']);
+    metaOf(docsHtml, 'property="og:type"'),
+  ]).toEqual([siteConfig.homeTitle, 'Exact Documentation', 'Exact Documentation', 'Exact Documentation', 'website']);
   expect([
     titleOf(startHtml),
     metaOf(startHtml, 'property="og:site_name"'),
     metaOf(startHtml, 'property="og:title"'),
     metaOf(startHtml, 'name="twitter:title"'),
-  ]).toEqual(['Run your first Exact app - Exact Docs', 'Exact Documentation', 'Run your first Exact app', 'Run your first Exact app']);
+    metaOf(startHtml, 'property="og:type"'),
+  ]).toEqual(['Run your first Exact app - Exact Docs', 'Exact Documentation', 'Run your first Exact app', 'Run your first Exact app', 'article']);
 });
 
 test("content-named scripts and fonts are cached for a year, and unhashed files under /assets/ get the host's default", async () => {
@@ -343,12 +456,16 @@ test.if(existsSync(resolve(site, 'dist.pages/sitemap.xml')))('the agent catalog 
   const body = await ard.json();
   expect(await catalog.json()).toEqual(body);
   expect(body.specVersion).toBe('1.0');
-  expect(body.entries.map((entry: { identifier: string }) => entry.identifier.split(':').slice(-2).join(':'))).toEqual(['docs:llms-txt', 'docs:sitemap', 'docs:agents', 'mcp:docs']);
+  expect(body.entries.map((entry: { identifier: string }) => entry.identifier.split(':').slice(-2).join(':'))).toEqual(['docs:llms-txt', 'docs:sitemap', 'docs:agents', 'docs:contract-card', 'docs:ask', 'mcp:docs']);
+  expect(body.entries[1].representativeQueries).toContainEqual(expect.stringContaining('app-owned module'));
   for (const entry of body.entries) {
     expect(entry.identifier).toMatch(/^urn:air:[a-z0-9.-]+:(docs|mcp):[a-z0-9-]+$/);
     expect([typeof entry.displayName, typeof entry.type, typeof entry.description, entry.representativeQueries.length >= 2]).toEqual(['string', 'string', 'string', true]);
-    expect((await fetch(origin + new URL(entry.url).pathname)).status).toBe(200);
+    const { pathname } = new URL(entry.url);
+    expect([pathname, (await fetch(origin + pathname)).status]).toEqual([pathname, pathname === '/ask' ? 400 : 200]);
   }
+  expect(body.entries[3]).toMatchObject({ type: 'text/markdown', url: `${siteConfig.origin}/docs/agents/contract-card.md` });
+  expect(body.entries[4]).toMatchObject({ type: 'application/json', url: `${siteConfig.origin}/ask`, description: expect.stringContaining('stop words') });
   expect(body.entries.at(-1)).toMatchObject({ type: 'application/mcp-server-card+json', url: `${siteConfig.origin}/mcp/server-card` });
 });
 
@@ -363,22 +480,118 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(await textOf(2, 'get_page_markdown', { path: '/docs/start' })).toBe(await (await fetch(`${origin}/docs/start.md`)).text());
   expect(await textOf(3, 'get_page_markdown', { path: '/start' })).toBe(await (await fetch(`${origin}/docs/start.md`)).text());
   expect(await textOf(4, 'get_page_markdown', { path: '/docs' })).toBe(await (await fetch(`${origin}/docs.md`)).text());
-  expect(await textOf(5, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
+  expect(await textOf(5, 'get_page_markdown', { path: '/docs/recipes/foldables' })).toBe(await (await fetch(`${origin}/docs/learn/styles.md`)).text());
+  expect(await textOf(6, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
+  const info = JSON.parse(await textOf(9, 'get_page_info', { path: '/docs/reference/web/lengths-and-paint' }));
+  expect(info.headings.map((heading: { section?: string }) => heading.section)).toEqual([undefined, 'lengths-and-insets', 'repeating-tiles', 'box-shadows', 'browser-layout-and-style-defaults']);
+  const shadows = await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' });
+  expect(shadows).toStartWith('# Lengths and paint\n## Box shadows\n');
+  expect(await textOf(12, 'get_page_markdown', { path: '/docs/reference/web', section: 'box-shadows' })).toBe(shadows);
+  expect(await textOf(13, 'get_page_markdown', { path: '/docs/learn/games', section: '14-a-page' })).toStartWith('# A page\n');
+  expect(JSON.parse(await textOf(11, 'list_sections', { area: 'learn', section: 'Games' }))).toContainEqual({ section: 'Games', group: 'Write a game', title: 'A page', path: '/docs/learn/games/a-page' });
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
   expect([card.status, card.headers.get('Content-Type'), (await card.json()).remotes[0].url]).toEqual([200, 'application/mcp-server-card+json', `${origin}/mcp`]);
+  const [, listed] = await post(6, 'tools/list', {});
+  const refusals = await Promise.all(['start', ''].map((path, i) => textOf(7 + i, 'get_page_markdown', { path })));
+  const named = [...JSON.stringify([handshake.instructions, listed.tools, refusals]).matchAll(/\/docs\/[\w/-]+/g)].map(([path]) => path);
+  expect(named.length).toBeGreaterThan(0);
+  expect(named.filter(path => !latestPages.some(page => page.path === path))).toEqual([]);
 });
 
-test.if(archivedVersions.length > 0)('archived versions serve noindex HTML, archived Markdown frontmatter, per-version llms.txt, and stay out of sitemap.xml', async () => {
-  const archived = archivedVersions[0];
+test('a bookmark that moved from a split guide opens a page with its heading', async () => {
+  const forwarded = pages.flatMap(({ path, movedHeadings = [] }: { path: string; movedHeadings?: [string, { path: string; fragment: string }][] }) =>
+    movedHeadings.map(([anchor, target]) => ({ bookmark: `${path}#${anchor}`, ...target })));
+  expect(forwarded.map(({ bookmark }: { bookmark: string }) => bookmark)).toContain('/docs/learn/games#14-a-page');
+  for (const { bookmark, path, fragment } of forwarded) {
+    const file = Bun.file(resolve(site, 'dist.pages', `${path.slice(1)}.html`));
+    expect([bookmark, await file.exists() && (!fragment || (await file.text()).includes(` id="${fragment}"`))]).toEqual([bookmark, true]);
+  }
+});
+
+test("an article's section slugs are the IDs of its headings, in order", async () => {
+  const articles = pages.filter(({ path }: { path: string }) => path !== '/' && path !== '/docs');
+  for (const { path, route } of articles) {
+    const { headings } = await Bun.file(resolve(site, `dist.pages/assets/markdown/tools/${route}.json`)).json();
+    const html = await Bun.file(resolve(site, 'dist.pages', path === '/' ? 'index.html' : `${path.slice(1)}.html`)).text();
+    let at = 0;
+    const missing = headings.filter(({ id }: { id: string }) => {
+      const next = id ? html.indexOf(` id="${id}"`, at) : at;
+      if (next < 0) return true;
+      at = next;
+      return false;
+    });
+    expect([path, missing]).toEqual([path, []]);
+  }
+});
+
+test("sitemap.md gives each page its section's type and names what to read first", async () => {
+  const sitemap = await Bun.file(resolve(site, 'dist.pages/sitemap.md')).text();
+  const entry = (path: string) => sitemap.split('\n').find(line => line.includes(`](${siteConfig.origin}${path}.md) |`));
+  const start = latestPages.find(page => page.path === '/docs/start')!;
+  const startSite = latestPages.find(page => page.path === '/docs/start-site')!;
+  const game = latestPages.find(page => page.path === '/docs/learn/games')!;
+  expect(entry('/docs/examples/notes')).toContain(' | Type: Example | ');
+  expect(entry('/docs/updates')).toContain(' | Type: How-to | ');
+  expect(entry('/docs/platforms')).toContain(' | Type: Guide | ');
+  for (const platform of ['ios', 'android', 'macos', 'linux', 'windows', 'terminal']) {
+    expect(entry(`/docs/platforms/${platform}`)).toContain(`](${siteConfig.origin}/docs/platforms.md)`);
+  }
+  for (const path of ['/docs/learn/data', '/docs/learn/interactions', '/docs/platforms', '/docs/learn/games']) {
+    expect(entry(path)).toContain(` | Prerequisites: [${start.title}](${siteConfig.origin}/docs/start.md)`);
+  }
+  for (const path of ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web', '/docs/reference/game-input']) {
+    expect(entry(path)).toContain(` | Prerequisites: [${startSite.title}](${siteConfig.origin}/docs/start-site.md)`);
+  }
+  for (const path of [
+    '/docs/learn/games-3d',
+    '/docs/learn/aseprite',
+    '/docs/learn/two-finger-input',
+    '/docs/learn/games-web',
+    '/docs/learn/games-playtest',
+    '/docs/learn/games-appkit',
+    '/docs/reference/replay',
+    '/docs/reference/game-effects',
+    '/docs/reference/game-crates',
+  ]) {
+    expect(entry(path)).toContain(` | Prerequisites: [${game.title}](${siteConfig.origin}/docs/learn/games.md)`);
+  }
+  for (const [path, before] of [
+    ['/docs/learn/ios-haptics', '/docs/platforms/ios'],
+    ['/docs/examples/terminal-harness', '/docs/platforms/terminal'],
+  ]) {
+    expect([path, entry(path)?.split(' | Prerequisites: ')[1]]).toEqual([path, expect.stringContaining(`](${siteConfig.origin}${before}.md)`)]);
+  }
+  expect(() => checkSitemapSectionTypes(['Core', 'Modules', 'Games', 'CLI & config', 'Language & UI', 'Web & games'])).not.toThrow();
+  expect([
+    SITEMAP_SECTION_TYPES.Core,
+    SITEMAP_SECTION_TYPES.Modules,
+    SITEMAP_SECTION_TYPES.Games,
+    SITEMAP_SECTION_TYPES['CLI & config'],
+    SITEMAP_SECTION_TYPES['Language & UI'],
+    SITEMAP_SECTION_TYPES['Web & games'],
+  ]).toEqual(['Guide', 'Guide', 'Guide', 'Reference', 'Reference', 'Reference']);
+  expect(() => checkSitemapSectionTypes(['Core', 'Learn', 'Reference'])).toThrow('Learn, Reference');
+  const missingHtml = await (await fetch(`${origin}/nope`)).text();
+  expect(missingHtml).toContain('Build a website');
+  expect(missingHtml).not.toContain('Website recipe');
+});
+
+for (const archived of archivedVersions) test(`${archived.label} serves the archive banner, noindex HTML, Markdown and llms.txt, and stays out of sitemap.xml`, async () => {
   const prefix = `/docs/${archived.id}`;
   expect(await get(prefix)).toMatchObject({ status: 301, location: `${prefix}/start` });
   expect(await get(`${prefix}/`)).toMatchObject({ status: 301, location: `${prefix}/start` });
+  expect(await get(`${prefix}.md`)).toMatchObject({ status: 301, location: `${prefix}/start.md` });
+  for (const path of [prefix, `${prefix}/`]) {
+    expect([path, await get(path, { Accept: 'text/markdown' })]).toMatchObject([path, { status: 301, location: `${prefix}/start.md` }]);
+  }
 
   const htmlRes = await fetch(`${origin}${prefix}/start`);
   const html = await htmlRes.text();
   expect([htmlRes.status, htmlRes.headers.get('X-Robots-Tag')]).toEqual([200, 'noindex']);
   expect(html).toContain('<meta name="robots" content="noindex, follow">');
+  expect(html).toContain(`You are viewing archived ${archived.label} docs.`);
+  expect(html).toContain(`Switch to ${defaultVersionLabel(CURRENT_DOCS_VERSION)}`);
 
   const mdRes = await fetch(`${origin}${prefix}/start.md`);
   const md = await mdRes.text();

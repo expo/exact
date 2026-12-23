@@ -1,4 +1,5 @@
-use exact_plan::Value;
+use super::*;
+use exact_scene::NativeEvent;
 
 /// Recheck the mounted branch at action delivery. A queued release can outlive an id or style change.
 pub(super) fn height_release_allowed<const DATA: bool, const SELECT: u32>(
@@ -38,34 +39,35 @@ fn parse_n(s: &str, expected: usize) -> Option<Vec<f64>> {
 }
 
 pub(super) fn mouse(value: &str) -> Option<Value> {
-    let nums = parse_n(value, 3)?;
-    let [x, y, flags] = nums[..] else { return None };
+    let [x, y, flags, detail] = parse_n(value, 4)?[..] else {
+        return None;
+    };
     if !(x as f32).is_finite()
         || !(y as f32).is_finite()
         || !(0.0..=15.0).contains(&flags)
         || flags.fract() != 0.0
+        || detail < 1.0
+        || detail != detail as u32 as f64
     {
         return None;
     }
-    Some(exact_core_plan::mouse_record(flags as u8, x, y))
+    Some(exact_core_plan::mouse_record(flags as u8, x, y, detail))
 }
 
 pub(super) fn parse_core_gesture_commit(
     kind: exact_scene::NativeEvent,
     value: &str,
-) -> Option<(exact_plan::EventKind, Vec<Value>)> {
-    use exact_plan::EventKind;
-    use exact_scene::NativeEvent;
-    let pixel = |v: f64| v.is_finite() && (v as f32).is_finite();
-    match kind {
-        NativeEvent::SwipeRight => value
-            .is_empty()
-            .then(|| (EventKind::Swiperight, Vec::new())),
-        NativeEvent::SwipeLeft => value.is_empty().then(|| (EventKind::Swipeleft, Vec::new())),
-        NativeEvent::DoubleTap => value.is_empty().then(|| (EventKind::Dblclick, Vec::new())),
-        NativeEvent::LongPress => value.is_empty().then(|| (EventKind::Longpress, Vec::new())),
+) -> Option<Vec<Value>> {
+    use exact_scene::NativeEvent::*;
+    let pixel = |v: f64| (v as f32).is_finite();
+    let args = match kind {
         #[cfg(exact_host_appkit)]
-        NativeEvent::PointerDown | NativeEvent::PointerMove | NativeEvent::PointerUp => {
+        Wheel => vec![super::wheel::wheel_record(value)?],
+        SwipeRight | SwipeLeft | DoubleTap | LongPress | PanCancel if value.is_empty() => {
+            Vec::new()
+        }
+        #[cfg(exact_host_appkit)]
+        PointerDown | PointerMove | PointerUp => {
             let nums = parse_n(value, 7)?;
             let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..] else {
                 return None;
@@ -78,180 +80,180 @@ pub(super) fn parse_core_gesture_commit(
             {
                 return None;
             }
-            let (event, button) = match kind {
-                NativeEvent::PointerDown if buttons == 1.0 => (EventKind::Pointerdown, 0.0),
-                NativeEvent::PointerMove => (EventKind::Pointermove, -1.0),
-                NativeEvent::PointerUp if buttons == 0.0 => (EventKind::Pointerup, 0.0),
+            let button = match kind {
+                PointerDown if buttons == 1.0 => 0.0,
+                PointerMove => -1.0,
+                PointerUp if buttons == 0.0 => 0.0,
                 _ => return None,
             };
-            let modifier = |mask: u8| Value::Bool(flags as u8 & mask != 0);
-            let record = Value::record(vec![
-                Value::Number(x),
-                Value::Number(y),
-                Value::Number(button),
-                Value::Number(buttons),
-                Value::Number(pressure),
-                Value::str("mouse"),
-                Value::Number(1.0),
-                Value::Number(client_x),
-                Value::Number(client_y),
-                modifier(1),
-                modifier(2),
-                modifier(4),
-                modifier(8),
-            ]);
-            Some((event, vec![record]))
+            let record = super::pointer_record(
+                "mouse",
+                [x, y],
+                [client_x, client_y],
+                button,
+                buttons,
+                pressure,
+                flags as u8,
+            );
+            vec![record]
         }
-        NativeEvent::PanCancel => value.is_empty().then(|| (EventKind::Pancancel, Vec::new())),
-        NativeEvent::Pan | NativeEvent::PanRelease => {
-            let nums = parse_n(value, 2)?;
-            let event = if kind == NativeEvent::Pan {
-                if !nums.iter().copied().all(pixel) {
-                    return None;
-                }
-                EventKind::Pan
-            } else {
-                EventKind::Panrelease
+        _ => {
+            let count = match kind {
+                Pan | PanRelease | DetentRelease | HeightRelease => 2,
+                TransformGeometry => 4,
+                TransformRelease => 6,
+                _ => return None,
             };
-            Some((event, vec![Value::Number(nums[0]), Value::Number(nums[1])]))
+            let nums = parse_n(value, count)?;
+            let valid = match kind {
+                Pan => nums.iter().copied().all(pixel),
+                PanRelease => true,
+                DetentRelease => pixel(nums[0]),
+                HeightRelease => (0.0..=f32::MAX as f64).contains(&nums[0]),
+                TransformGeometry => nums.iter().all(|&n| pixel(n) && n >= 0.0),
+                TransformRelease => nums[..3].iter().copied().all(pixel) && nums[2] as f32 > 0.0,
+                _ => unreachable!(),
+            };
+            if !valid {
+                return None;
+            }
+            nums.into_iter().map(Value::Number).collect()
         }
-        NativeEvent::DetentRelease => {
-            let nums = parse_n(value, 2)?;
-            pixel(nums[0]).then(|| {
-                (
-                    EventKind::Detentrelease,
-                    vec![Value::Number(nums[0]), Value::Number(nums[1])],
-                )
-            })
-        }
-        NativeEvent::HeightRelease => {
-            let nums = parse_n(value, 2)?;
-            (pixel(nums[0]) && nums[0] >= 0.0 && nums[0] <= f32::MAX as f64).then(|| {
-                (
-                    EventKind::Heightrelease,
-                    vec![Value::Number(nums[0]), Value::Number(nums[1])],
-                )
-            })
-        }
-        NativeEvent::TransformGeometry => {
-            let nums = parse_n(value, 4)?;
-            nums.iter().all(|&n| pixel(n) && n >= 0.0).then(|| {
-                (
-                    EventKind::Transformgeometry,
-                    nums.into_iter().map(Value::Number).collect(),
-                )
-            })
-        }
-        NativeEvent::TransformRelease => {
-            let nums = parse_n(value, 6)?;
-            (pixel(nums[0])
-                && pixel(nums[1])
-                && pixel(nums[2])
-                && nums[2] > 0.0
-                && (nums[2] as f32) > 0.0)
-                .then(|| {
-                    (
-                        EventKind::Transformrelease,
-                        nums.into_iter().map(Value::Number).collect(),
-                    )
-                })
-        }
-        _ => None,
-    }
+    };
+    Some(args)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use exact_scene::NativeEvent;
+#[path = "gesture_commit_tests.rs"]
+mod tests;
 
-    #[test]
-    fn press_records_preserve_coordinates_and_only_four_modifier_bits() {
-        for value in [
-            "", "1,2", "1,2,3,4", "1,2,-1", "1,2,16", "1,2,1.5", "1,NaN,0", "1e80,2,1",
-        ] {
-            assert!(mouse(value).is_none(), "{value}");
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    /// A release can follow a movement which covered or disabled its own target
+    /// before the canvas received the resulting scene.
+    #[cfg(all(exact_native, exact_canvas_pans))]
+    pub(crate) fn finishing_pan(
+        &self,
+        target: Target,
+        kind: exact_scene::NativeEvent,
+    ) -> Option<exact_core::SlotId> {
+        use exact_scene::NativeEvent as E;
+        let (start, slot) = self.receiver.pan?;
+        if !matches!(kind, E::PanCancel | E::PanRelease)
+            || (start.node, start.generation) != (target.node, target.generation)
+            || target.revision < start.revision
+        {
+            return None;
         }
-        assert_eq!(
-            mouse("-17,2.5,6"),
-            Some(Value::record(vec![
-                Value::Bool(false),
-                Value::Bool(true),
-                Value::Bool(true),
-                Value::Bool(false),
-                Value::Number(-17.),
-                Value::Number(2.5),
-            ]))
-        );
+        self.displayed(target, |scene, t| Self::mounted_item(scene, t).is_some())
+            .filter(|id| *id == slot)
     }
 
-    #[test]
-    #[cfg(exact_host_appkit)]
-    fn pointer_records_refuse_invalid_edges_and_coordinates() {
-        use NativeEvent::{PointerDown, PointerMove, PointerUp};
-        for (kind, payload) in [
-            (PointerDown, "3,4,5,6,0,0,0"),
-            (PointerUp, "3,4,5,6,0,1,0"),
-            (PointerMove, "NaN,4,5,6,0,1,0"),
-            (PointerMove, "3,4,5,6,1.5,1,0"),
-            (PointerMove, "3,4,5,6,0,1,16"),
-        ] {
-            assert!(parse_core_gesture_commit(kind, payload).is_none());
+    /// Before resolving deferred dialog commands, reject malformed or stale pan input.
+    /// Only the original captured lift can become a cancellation when the stack changes.
+    #[cfg(all(exact_native, exact_canvas_pans, exact_dialogs))]
+    pub fn pan_before_dialog(
+        &self,
+        target: Target,
+        kind: exact_scene::NativeEvent,
+        value: &str,
+    ) -> Option<bool> {
+        use exact_scene::NativeEvent::{Pan, PanRelease};
+        parse_core_gesture_commit(kind, value)?;
+        if kind == PanRelease && self.finishing_pan(target, kind).is_some() {
+            return Some(true);
         }
-        assert!(parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3").is_some());
+        let session = self.session.as_ref()?;
+        let id = self.live_native_slot(target, true)?;
+        if !matches!(kind, Pan | PanRelease)
+            || self.navigable(target, kind) != Some(id)
+            || session
+                .reader()
+                .extended(id)
+                .and_then(|ext| ext.interactive)
+                == Some(false)
+            || (kind == PanRelease && session.handler(id, EventKind::Pan).is_some())
+        {
+            return None;
+        }
+        session.handler(id, native_kind(kind)?).map(|_| false)
     }
 
-    #[test]
-    fn gesture_commit_core_parser_validates_domains_and_bounds() {
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::TransformGeometry, "320,480,600,800"),
-            Some((
-                exact_plan::EventKind::Transformgeometry,
-                [320., 480., 600., 800.].map(Value::Number).to_vec()
-            ))
-        );
-        for invalid in ["0,-1,2,3", "1,2,3", "1,2,3,NaN", "1,2,3,4,5"] {
-            assert_eq!(
-                parse_core_gesture_commit(NativeEvent::TransformGeometry, invalid),
-                None
-            );
+    pub(super) fn dispatch_gesture(
+        &mut self,
+        target: Target,
+        kind: NativeEvent,
+        event_kind: EventKind,
+        value: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let session = self.session.as_ref().expect("mounted target");
+        let Some(args) = parse_core_gesture_commit(kind, value) else {
+            return Verdict::AppRefused;
+        };
+        let slot = self.live_native_slot(target, true);
+        #[cfg(exact_canvas_pans)]
+        let slot = slot.filter(|&id| {
+            use exact_scene::NativeEvent::{Pan, PanCancel, PanRelease};
+            if !matches!(kind, Pan | PanCancel | PanRelease) {
+                return true;
+            }
+            let reader = session.reader();
+            // Host checks precede due work. A timer or the last move can open or
+            // close a surface before the corresponding dialog tail is acknowledged.
+            #[cfg(all(exact_dialogs, not(exact_core_no_std)))]
+            if self.dialog_interrupts_pan(target) {
+                return false;
+            }
+            reader.extended(id).and_then(|ext| ext.interactive) != Some(false)
+                && self.navigable(target, kind) == Some(id)
+        });
+        #[cfg(exact_canvas_pans)]
+        if let Some(id) = self.finishing_pan(target, kind) {
+            use exact_plan::EventKind::{Pancancel, Panrelease};
+            self.receiver.pan = None;
+            let (event, values) = if slot.is_some() && event_kind != Pancancel {
+                (event_kind, args)
+            } else if session.handler(id, Pancancel).is_some() {
+                (Pancancel, Vec::new())
+            } else {
+                (Panrelease, vec![Value::Number(0.); 2])
+            };
+            return if session.handler(id, event).is_some() {
+                self.deliver_action_args(id, event, &values, writes)
+            } else {
+                Verdict::Accepted
+            };
         }
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::SwipeRight, ""),
-            Some((exact_plan::EventKind::Swiperight, vec![]))
-        );
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::SwipeLeft, "extra"),
-            None
-        );
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::DetentRelease, "-220,-12.5"),
-            Some((
-                exact_plan::EventKind::Detentrelease,
-                vec![Value::Number(-220.0), Value::Number(-12.5)]
-            ))
-        );
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::HeightRelease, "-1,0"),
-            None
-        );
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::TransformRelease, "10,20,1.5,1,2,0.1"),
-            Some((
-                exact_plan::EventKind::Transformrelease,
-                vec![
-                    Value::Number(10.0),
-                    Value::Number(20.0),
-                    Value::Number(1.5),
-                    Value::Number(1.0),
-                    Value::Number(2.0),
-                    Value::Number(0.1),
-                ]
-            ))
-        );
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::TransformRelease, "10,20,0,1,2,0.1"),
-            None
-        );
+        let Some(id) = slot else {
+            return Verdict::Dropped;
+        };
+        // A gesture program can commit a release on its own. A layout
+        // listener can only finish a contact whose movement was accepted.
+        #[cfg(exact_canvas_pans)]
+        if kind == NativeEvent::PanCancel
+            || (kind == NativeEvent::PanRelease
+                && session.handler(id, exact_plan::EventKind::Pan).is_some())
+        {
+            return Verdict::Dropped;
+        }
+        if session.handler(id, event_kind).is_none()
+            || (kind == NativeEvent::HeightRelease && !height_release_allowed(session, id))
+        {
+            return Verdict::Dropped;
+        }
+        let result = self.deliver_action_args(id, event_kind, &args, writes);
+        #[cfg(exact_canvas_pans)]
+        if kind == NativeEvent::Pan && result == Verdict::Accepted {
+            self.receiver.pan = Some((target, id));
+            #[cfg(all(exact_dialogs, not(exact_core_no_std)))]
+            {
+                self.view.dialogs.pan_interrupted = false;
+            }
+        }
+        result
     }
 }

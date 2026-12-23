@@ -1,9 +1,13 @@
-//! Device settings for the first standalone exactTime answer (LLP 1027.000.000).
+//! Device settings for standalone exactTime answers (LLP 1027.000.000).
 #[cfg(target_vendor = "apple")]
 use alloc::string::String;
-use exact_core_plan::host_facts::HostFacts;
 
-pub(crate) fn apply(facts: &mut HostFacts, zone: &str, identifier: &str) {
+#[cfg(any(exact_wall_clock, test))]
+pub(crate) fn apply(
+    facts: &mut exact_core_plan::host_facts::HostFacts,
+    zone: &str,
+    identifier: &str,
+) {
     // Match the length and character limits of the origin's Place. Only locale
     // identifiers use underscores as separators. A zone like St_Johns keeps its name.
     if !zone.is_empty()
@@ -30,7 +34,7 @@ pub(crate) fn apply(facts: &mut HostFacts, zone: &str, identifier: &str) {
 }
 
 #[cfg(target_vendor = "apple")]
-pub(crate) fn device() -> (String, String) {
+pub fn device() -> (String, String) {
     use core::ffi::{c_char, c_void, CStr};
 
     type Ref = *const c_void;
@@ -77,7 +81,7 @@ pub(crate) fn device() -> (String, String) {
 }
 
 #[cfg(all(exact_host_appkit, exact_localized))]
-pub(crate) fn mac_locale(facts: &mut HostFacts) {
+pub(crate) fn mac_locale(facts: &mut exact_core_plan::host_facts::HostFacts) {
     use core::ffi::{c_char, CStr};
     unsafe extern "C" {
         fn exact_mac_locale(language: *mut c_char, format: *mut c_char, size: usize) -> bool;

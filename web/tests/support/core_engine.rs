@@ -61,12 +61,24 @@ pub fn from_plan_viewport(
     session: u64,
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
+    engine_for(plan, session, viewport, false)
+}
+
+fn engine_for(
+    plan: Plan,
+    session: u64,
+    viewport: Viewport,
+    inspect_styles: bool,
+) -> Result<CoreEngine, String> {
     let column = exact_kernel_style::style::metrics::column();
     let mut links = exact_core_link::dynamic(column);
     links.property_mask = (links.property_mask & !exact_core_plan::TABS)
         | exact_core_plan::tabs(&plan)
         | exact_core_plan::IMAGES
         | exact_core_plan::CONTROLS;
+    if inspect_styles {
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::STYLE_SNAPSHOT);
+    }
     if let Some(routes) = links.routes {
         links.routes = Some(exact_core_engine::session_routes(routes));
     }
@@ -271,7 +283,7 @@ impl<D: DataSource> TestRunner<D> {
             height: viewport.height as f32,
             font: 17.0,
         };
-        let mut engine = from_plan_viewport(plan, 1, vp)?;
+        let mut engine = engine_for(plan, 1, vp, true)?;
         engine.open(url).map_err(|e| format!("{e:?}"))?;
         if let Some(router) = carried_router {
             let v = engine.set_committed_router(router);
@@ -624,6 +636,22 @@ impl<D: DataSource> TestRunner<D> {
         total.saturating_sub(bound)
     }
 
+    /// A checkbox refuses a payload of its own, so a checked state travels as an argument,
+    /// as the engine sends it for a native toggle.
+    fn dispatch_control(
+        &mut self,
+        view: ViewId,
+        kind: EventKind,
+        v: ControlValue,
+    ) -> Result<(), String> {
+        let node = self.snapshot.map_back(view);
+        let val = self.control_payload(view, v)?;
+        if matches!(val, Value::Bool(_)) && self.handler_extra_arity(view, kind) == 1 {
+            return self.engine.dispatch_node_event_args(node, kind, &[val]);
+        }
+        self.engine.dispatch_node_event(node, kind, Some(val))
+    }
+
     pub fn dispatch(&mut self, view: ViewId, event: TestEvent) -> Result<(), String> {
         let node = self.snapshot.map_back(view);
         let result = match event {
@@ -644,24 +672,8 @@ impl<D: DataSource> TestRunner<D> {
             TestEvent::Reachend => self
                 .engine
                 .dispatch_node_event(node, EventKind::Reachend, None),
-            TestEvent::Input(v) => match self.control_payload(view, v) {
-                Ok(val) => self
-                    .engine
-                    .dispatch_node_event(node, EventKind::Input, Some(val)),
-                Err(e) => Err(e),
-            },
-            TestEvent::Change(v) => match self.control_payload(view, v) {
-                Ok(val @ Value::Bool(_))
-                    if self.handler_extra_arity(view, EventKind::Change) == 1 =>
-                {
-                    self.engine
-                        .dispatch_node_event_args(node, EventKind::Change, &[val])
-                }
-                Ok(val) => self
-                    .engine
-                    .dispatch_node_event(node, EventKind::Change, Some(val)),
-                Err(e) => Err(e),
-            },
+            TestEvent::Input(v) => self.dispatch_control(view, EventKind::Input, v),
+            TestEvent::Change(v) => self.dispatch_control(view, EventKind::Change, v),
             TestEvent::Hover(over) => {
                 self.engine
                     .dispatch_node_event(node, EventKind::Hover, Some(Value::Bool(over)))

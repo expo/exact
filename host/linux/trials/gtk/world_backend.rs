@@ -446,9 +446,9 @@ pub fn show<C: Canvas>(
                 return Ok(());
             };
             let row = font.row;
-            let host: Host = Host::open_measured(
+            let host: Host = Host::start_measured(
                 plan,
-                "/",
+                (1, "/", |_| {}),
                 (),
                 (),
                 worker::dimensions(w, h)?,
@@ -553,6 +553,10 @@ impl<C: Canvas> Backend for Mounted<C> {
 
     fn surface(&self) -> Surface<'_> {
         Backend::surface(&self.host)
+    }
+    #[cfg(feature = "commands")]
+    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String> {
+        Backend::pick_files(&mut self.host, target, wire)
     }
     fn provider(&self) -> &impl Http {
         self.host.provider()

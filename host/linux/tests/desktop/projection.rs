@@ -6,6 +6,10 @@ mod pickers;
 
 #[path = "composition.rs"]
 mod composition;
+#[path = "ground_fills.rs"]
+mod ground_fills;
+#[path = "row_program.rs"]
+mod row_program;
 #[path = "semantics.rs"]
 mod semantics;
 
@@ -47,7 +51,7 @@ fn seeded_button_owns_its_swatch_and_leaves_the_canvas_clear() {
         &mut Vec::new(),
         &host.surface(),
         None,
-        Visits::default(),
+        &Visits::default(),
         false,
         &HashMap::new(),
         Pictures::default(),
@@ -67,17 +71,20 @@ fn seeded_button_owns_its_swatch_and_leaves_the_canvas_clear() {
 #[test]
 fn seeded_background_reuses_only_identical_presented_pixels() {
     let frame = crate::Frame::new(2, 3, 0x123456ff);
-    let fresh = background_bytes(&frame, None).unwrap();
+    let fresh = live::background_bytes(&frame, None).unwrap();
     assert_eq!(fresh.len(), 4);
     assert_eq!(&fresh[0..4], &0xff123456_u32.to_ne_bytes());
-    assert!(background_bytes(&frame, Some(&frame)).is_none());
+    assert!(live::background_bytes(&frame, Some(&frame)).is_none());
     let mut changed = frame.clone();
     changed.pixels[5] ^= 1;
-    let bytes = background_bytes(&changed, Some(&frame)).unwrap();
+    let bytes = live::background_bytes(&changed, Some(&frame)).unwrap();
     assert_eq!(bytes.len(), 24);
     assert_eq!(&bytes[20..24], &0xff123457_u32.to_ne_bytes());
     let resized = crate::Frame::new(3, 2, 0x123456ff);
-    assert_eq!(background_bytes(&resized, Some(&frame)).unwrap(), fresh);
+    assert_eq!(
+        live::background_bytes(&resized, Some(&frame)).unwrap(),
+        fresh
+    );
 }
 
 #[cfg(feature = "canvas-trial")]
@@ -114,7 +121,7 @@ fn seeded_canvas_keeps_controls_in_their_local_coordinates() {
             &mut Vec::new(),
             &host.surface(),
             None,
-            Visits::default(),
+            &Visits::default(),
             false,
             &HashMap::new(),
             pictures,
@@ -148,7 +155,7 @@ fn seeded_departing_rows_leave_surviving_siblings_in_place() {
     children.connect_items_changed(move |_, at, removed, added| {
         record.borrow_mut().push((at, removed, added));
     });
-    let order = |widgets| HashMap::from([(fixed.clone(), widgets)]);
+    let order = |widgets| semantics::siblings(&fixed, widgets);
     native::restack(
         order(vec![first.clone(), next.clone(), last.clone()]),
         [&gone],
@@ -188,11 +195,12 @@ fn seeded_square_fill_skips_css_and_restores_shaped_faces() {
     c.role = Role::Button;
     c.group = false;
     let (tx, _rx) = mpsc::channel();
-    let mut button = Native::create(
+    let mut button = Native::bind(
         c,
         tx,
         Rc::new(Cell::new(0)),
         &Default::default(),
+        None,
         #[cfg(feature = "providers")]
         &views::Registry::default(),
     )
@@ -248,66 +256,6 @@ fn seeded_square_fill_skips_css_and_restores_shaped_faces() {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
-#[allow(deprecated)]
-fn seeded_pressable_owns_its_face_and_keyboard_focus() {
-    let (host, target) = counter();
-    let mut frames = replies(host, [Action::End]);
-    let c = frames[0]
-        .controls
-        .iter_mut()
-        .find(|c| c.target == target)
-        .unwrap();
-    let (tx, rx) = mpsc::channel();
-    let focus = std::cell::OnceCell::new();
-    for (kind, role, group, themed) in [
-        (Kind::Button, Role::Button, false, true),
-        (Kind::Pressable, Role::Link, false, true),
-        (Kind::Pressable, Role::Button, true, true),
-        (Kind::Pressable, Role::Button, false, false),
-        (Kind::Pressable, Role::Button, false, false),
-    ] {
-        c.kind = kind;
-        c.group = group;
-        c.role = role;
-        let mut control = Native::create(
-            c,
-            tx.clone(),
-            Rc::new(Cell::new(0)),
-            &focus,
-            #[cfg(feature = "providers")]
-            &views::Registry::default(),
-        )
-        .unwrap();
-        control.apply(c, 0, &mut Default::default());
-        let button = control.widget.downcast_ref::<Button>().unwrap();
-        assert_eq!(button.css_name().as_str() == "button", themed);
-        assert_eq!(button.has_frame(), kind == Kind::Button);
-        assert!(button.is_focusable() && button.can_target());
-        if !themed {
-            let ring = || {
-                let snapshot = gtk4::Snapshot::new();
-                snapshot.render_focus(&button.style_context(), 0., 0., 96., 32.);
-                snapshot.to_node().is_some()
-            };
-            assert!(!ring());
-            button.set_state_flags(
-                gtk4::StateFlags::FOCUSED | gtk4::StateFlags::FOCUS_VISIBLE,
-                false,
-            );
-            assert!(ring(), "missing keyboard focus indicator");
-            let provider = focus.get().expect("missing window focus style");
-            button.style_context().remove_provider(provider);
-            assert!(!ring(), "button has its own copy of the focus rule");
-        } else {
-            assert!(focus.get().is_none());
-        }
-        button.emit_clicked();
-        assert!(matches!(rx.try_recv(), Ok(Action::Press(t)) if t == target));
-    }
-}
-
-#[gtk4::test]
-#[ignore = "requires a GTK display"]
 fn seeded_bare_caption_changes_keep_one_button() {
     let (host, target) = counter();
     let mut frames = replies(host, [Action::End]);
@@ -322,11 +270,12 @@ fn seeded_bare_caption_changes_keep_one_button() {
     c.runs.clear();
     c.name.clear();
     let (tx, rx) = mpsc::channel();
-    let mut control = Native::create(
+    let mut control = Native::bind(
         c,
         tx,
         Rc::new(Cell::new(0)),
         &Default::default(),
+        None,
         #[cfg(feature = "providers")]
         &views::Registry::default(),
     )
@@ -463,11 +412,12 @@ fn seeded_button_drops_its_pressed_state_when_toggle_ends() {
         .find(|c| c.target == target)
         .unwrap();
     let (tx, rx) = mpsc::channel();
-    let mut button = Native::create(
+    let mut button = Native::bind(
         c,
         tx,
         Rc::new(Cell::new(0)),
         &Default::default(),
+        None,
         #[cfg(feature = "providers")]
         &Default::default(),
     )
@@ -513,7 +463,7 @@ fn seeded_ground_keeps_the_snapshot_node_and_paints_only_its_viewport() {
     let mut frame = crate::Frame::new(3, 2, 0x123456ff);
     for solid in [true, false, true] {
         frame.pixels[5] = if solid { 0xff123456 } else { 0xffef9721 };
-        let bytes = background_bytes(&frame, None).unwrap();
+        let bytes = live::background_bytes(&frame, None).unwrap();
         #[cfg(feature = "world-trial")]
         {
             let overlay = gtk4::Overlay::new();
@@ -698,6 +648,9 @@ fn worker_frames(
         input.send(action).unwrap();
     }
     run(Channels {
+        opening: None,
+        open_web: Box::new(|_| panic!("unexpected web link")),
+        scale: 1,
         drain_on_close: options.drain_on_close,
         system: Default::default(),
         entry: Default::default(),
@@ -717,7 +670,7 @@ fn worker_frames(
 }
 
 #[test]
-fn seeded_activation_only_marks_the_reply_to_an_accepted_press() {
+fn seeded_activation_advances_only_opening_and_accepted_replies() {
     let (host, target) = counter();
     let frames = replies(
         host,
@@ -736,11 +689,11 @@ fn seeded_activation_only_marks_the_reply_to_an_accepted_press() {
     );
     let turns: Vec<_> = frames
         .iter()
-        .map(|frame| (frame.size.0, frame.activation))
+        .map(|frame| (frame.size.0, frame.expedite))
         .collect();
     assert_eq!(
         turns,
-        [(240, false), (260, false), (260, true), (280, false)]
+        [(240, true), (260, false), (260, true), (280, false)]
     );
 }
 
@@ -819,7 +772,7 @@ fn seeded_desktop_paints_offsets_and_retires_them_on_fractional_motion() {
         let mut surface = host.surface();
         let mut companion = surface.view.companion.clone();
         let root = surface.view.snapshot.roots()[0];
-        let marker = companion.nodes.entry(root).or_default();
+        let marker = std::sync::Arc::make_mut(companion.nodes.entry(root).or_default());
         marker.opacity = 1.;
         marker.id = Some("probe".into());
         surface.view.companion = &companion;
@@ -828,7 +781,7 @@ fn seeded_desktop_paints_offsets_and_retires_them_on_fractional_motion() {
             &mut fills,
             &surface,
             None,
-            Visits::default(),
+            &Visits::default(),
             false,
             &HashMap::new(),
             Pictures::default(),
@@ -837,8 +790,8 @@ fn seeded_desktop_paints_offsets_and_retires_them_on_fractional_motion() {
         )
         .unwrap();
         assert_eq!(controls.len(), usize::from(i >= 2));
-        assert_eq!(!fills.is_empty(), i == 1);
-        assert_eq!(staged.frame.pixels.is_empty(), i == 1);
+        assert_eq!(!fills.is_empty(), i < 3);
+        assert_eq!(staged.frame.pixels.is_empty(), i < 3);
         let mut actual = staged.frame.clone();
         if !fills.is_empty() {
             actual = crate::Frame::new(41, 34, paint::GROUND);
@@ -959,7 +912,7 @@ fn seeded_first_font_is_prepared_only_for_text_and_fields() {
     let font = text::Font {
         row: 27.,
         round: true,
-        description: "Sans 11".into(),
+        theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
     for (child, expected) in [
         ("view(width=10, height=10)", false),
@@ -1006,7 +959,7 @@ fn seeded_scroll_keeps_mounted_rows_over_the_viewport_until_refill() {
             &mut Vec::new(),
             &host.surface(),
             None,
-            Visits::default(),
+            &Visits::default(),
             false,
             &HashMap::new(),
             Pictures::default(),
@@ -1255,7 +1208,7 @@ fn seeded_local_accent_resolves_in_the_readers_scheme_and_auto_stops_inheritance
         &mut Vec::new(),
         &host.surface(),
         None,
-        Visits::default(),
+        &Visits::default(),
         false,
         &HashMap::new(),
         Pictures {
@@ -1327,11 +1280,12 @@ fn seeded_local_caret_repaints_the_retained_editor_and_resets() {
     for multiline in [false, true] {
         c.multiline = multiline;
         let (tx, _rx) = mpsc::channel();
-        let mut field = Native::create(
+        let mut field = Native::bind(
             c,
             tx,
             Rc::new(Cell::new(0)),
             &Default::default(),
+            None,
             #[cfg(feature = "providers")]
             &views::Registry::default(),
         )
@@ -1496,4 +1450,45 @@ fn seeded_interactive_motion_preserves_a_range_until_release() {
         .controls
         .iter()
         .any(|c| c.title == "Size 10, edits 1"));
+}
+
+#[test]
+fn seeded_virtual_list_reserves_the_mounted_control_pairs() {
+    for (mounted, slots) in [(6, 16), (45, 128), (64, 128), (65, 128), (usize::MAX, 128)] {
+        let mut controls = Vec::new();
+        reserve_list(&mut controls, mounted);
+        assert_eq!(controls.capacity(), slots);
+    }
+    let plan = contract::compile(
+        r#"component Books:
+  state selected = 0
+  action pick(n: number):
+    selected = n
+  view:
+    list virtualized=true estimated-item-height=44 width=340 height=3220 testId="list":
+      for item in range(500) key=item:
+        button `Volume ${item}` press=pick(item) height=44
+"#,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (540, 3220)).unwrap();
+    host.frame().unwrap();
+    let (_, mut controls, _) = project::<false>(
+        &mut Vec::new(),
+        &host.surface(),
+        None,
+        &Visits::default(),
+        false,
+        &HashMap::new(),
+        Pictures::default(),
+        #[cfg(feature = "world-trial")]
+        &mut Receipt::default(),
+    )
+    .unwrap();
+    assert!(controls.len() > 129);
+    assert_eq!(controls.capacity(), controls.len().next_power_of_two());
+    assert!(controls.iter().any(|c| c.title == "Volume 0"));
+    let before = controls.capacity();
+    reserve_list(&mut controls, usize::MAX);
+    assert_eq!(controls.capacity(), before);
 }

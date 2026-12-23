@@ -29,7 +29,7 @@ function windowRows(node,row){
       }
       queue();
     };
-    state={rail,node,port,pitch,slots:new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.recycle-selection*//*control.padding-selection*/
+    state={rail,node,port,pitch,slots:new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.image-selection*//*control.recycle-selection*//*control.padding-selection*/
       /*control.make-extent*//*control.scroll-record*//*control.edge-margin*/
       close(){/*control.keep-leading*//*control.close-scopes*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*control.fragment-close*/}
     };
@@ -74,10 +74,16 @@ function windowRemoveSlot(state,i,slot){
   for(let i=end-1;i>=Math.max(first,keepEnd);i--)visit(i);
   for(let i=Math.min(end,keepFirst)-1;i>=first;i--)visit(i);
 }
+// The patcher compares style text. CSSOM writes reformat the whole attribute.
+function windowSlotStyle(top,slot){
+  const style='position:absolute;inset-inline:0;top:'+top+'px';
+  if(slot&&slot.getAttribute('style')!==style)slot.setAttribute('style',style);
+  return style;
+}
 function windowSlot(state,i){
   const row=state.next[i];
   return {tag:'div',key:'w:'+row.key,attrs:{role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length,
-    style:'position:absolute;inset-inline:0;top:'+state.offsetAt(i)+'px'},/*control.slot-item*/};
+    style:windowSlotStyle(state.offsetAt(i))},/*control.slot-item*/};
 }
 function windowBand(node,state/*control.fragment-argument*//*control.placement-argument*/){
   const {rail,port,slots,next:rows,rowAt,offsetAt}=state;
@@ -88,6 +94,7 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
   if(!height/*control.hidden-pins*//*control.hidden-document-rail*/)return;
   /*control.observe-approach*/const previous=state.rows;
   let offset=actual,changed=previous!==rows;
+  /*control.saved-pixel*/
   const at=rowAt(actual),key=previous?.[at]?.key;
   const top=offsetAt(at);
   /*control.revise-extent*/
@@ -159,7 +166,7 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
   }
   state.first=first;
   state.end=end;
-  /*control.save-pins*/
+  /*control.fetch-images*//*control.save-pins*/
   if(/*control.fragment-write*/offset!==actual)/*control.scroll-owner*/
 }
 function windowDropTree(node){/*control.disconnect-intersection*//*control.drop-node-scope*/

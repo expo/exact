@@ -843,7 +843,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     var touchClipRect: Rect? = null
     internal var syncedWidthPx: Int = 0
     internal var syncedHeightPx: Int = 0
-    var ancestorScrollAxes: (() -> Int)? = null
+    var handoff: NativeHandoff? = null
     var forwardTouchToCanvas: ((MotionEvent) -> Boolean)? = null
     var onAccessibilityReconcile: (() -> Unit)? = null
     private var clipQuadPx: FloatArray? = null
@@ -858,7 +858,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     }
     private val bgRect = RectF()
-    private val bgPath = Path()
+    private val bgPath = BoxPath()
     private val layerMatrix = Matrix()
     private val childInvMatrix = Matrix()
     private val clearClipScratch = BackdropClipOutScratch()
@@ -872,7 +872,6 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     private var borderColorRight: Int = 0
     private var borderColorBottom: Int = 0
     private var borderColorLeft: Int = 0
-    private var borderUniformRadiusPx: Float = -1f
     var bgColor: Int = 0
         set(value) {
             if (field != value) {
@@ -895,11 +894,10 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         cRight: Int,
         cBottom: Int,
         cLeft: Int,
-        uniformRadiusPx: Float,
     ) {
         if (borderTopPx != btPx || borderRightPx != brPx || borderBottomPx != bbPx || borderLeftPx != blPx ||
             borderColorTop != cTop || borderColorRight != cRight || borderColorBottom != cBottom ||
-            borderColorLeft != cLeft || borderUniformRadiusPx != uniformRadiusPx
+            borderColorLeft != cLeft
         ) {
             borderTopPx = btPx
             borderRightPx = brPx
@@ -909,7 +907,6 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             borderColorRight = cRight
             borderColorBottom = cBottom
             borderColorLeft = cLeft
-            borderUniformRadiusPx = uniformRadiusPx
             invalidate()
         }
     }
@@ -942,7 +939,11 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
                 invalidate()
             }
         }
-    private var touchInProgress: Boolean = false
+    private var childDown: MotionEvent? = null
+        set(value) {
+            field?.recycle()
+            field = value
+        }
     private var childDisallowedIntercept: Boolean = false
     private var handedOffToCanvas: Boolean = false
     private var downRawX: Float = 0f
@@ -1047,7 +1048,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         return try {
             child.dispatchTouchEvent(targetEv)
         } catch (t: Throwable) {
-            touchInProgress = false
+            childDown = null
             childDisallowedIntercept = false
             android.util.Log.w(
                 "Exact",
@@ -1060,12 +1061,11 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     }
 
     fun cancelActiveTouch() {
-        if (!touchInProgress) return
-        touchInProgress = false
+        val cancel = MotionEvent.obtain(childDown ?: return)
+        childDown = null
         childDisallowedIntercept = false
-        val now = SystemClock.uptimeMillis()
-        val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
         try {
+            cancel.action = MotionEvent.ACTION_CANCEL
             dispatchToMountedChild(cancel, "cancelTouch")
         } finally {
             cancel.recycle()
@@ -1087,6 +1087,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     }
 
     override fun onDetachedFromWindow() {
+        cancelActiveTouch()
         cancelHandedOffTouch()
         super.onDetachedFromWindow()
     }
@@ -1133,7 +1134,6 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         canvas: Canvas,
         layer: NativeViewProjection.BackdropLayer,
         paint: Paint,
-        applyColor: Boolean = true,
     ) {
         val clipOutSave = if (layer.clipOut.isNotEmpty()) {
             clearClipScratch.clipOutAll(canvas, layer.clipOut, backdropDensity, width.toFloat(), height.toFloat())
@@ -1142,7 +1142,6 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         }
         try {
             if (layer.fullCoverage) {
-                if (applyColor) paint.color = layer.color
                 bgRect.set(0f, 0f, width.toFloat(), height.toFloat())
                 val radii = cornerRadiiPx
                 if (radii != null) {
@@ -1180,7 +1179,6 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
                 layerMatrix.setValues(layerMatrixVals)
                 canvas.concat(layerMatrix)
             }
-            if (applyColor) paint.color = layer.color
             bgRect.set(layer.leftDp * d, layer.topDp * d, layer.rightDp * d, layer.bottomDp * d)
             val lRadii = layer.radiiDp
             if (lRadii != null && lRadii.size == 8) {
@@ -1210,10 +1208,15 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             cRight = borderColorRight,
             cBottom = borderColorBottom,
             cLeft = borderColorLeft,
-            uniformRadiusPx = borderUniformRadiusPx,
+            radii = cornerRadiiPx?.copyInto(layerRadiiPx),
+            path = bgPath,
             strokePaint = borderStrokePaint,
             fillPaint = bgPaint,
         )
+    }
+
+    private fun drawBackdropFill(canvas: Canvas, layer: NativeViewProjection.BackdropLayer) {
+        layer.drawFills(bgPaint, backdropDensity) { drawLayerShape(canvas, layer, bgPaint) }
     }
 
     private fun drawBackdropGroupChildren(
@@ -1230,9 +1233,9 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
                 drawBackdropGroupChildren(canvas, child.groupChildren)
                 canvas.restoreToCount(gs)
             } else if (child.isClear) {
-                drawLayerShape(canvas, child, cutoutPaint, applyColor = false)
-            } else if ((child.color ushr 24) != 0) {
-                drawLayerShape(canvas, child, bgPaint)
+                drawLayerShape(canvas, child, cutoutPaint)
+            } else {
+                drawBackdropFill(canvas, child)
             }
         }
     }
@@ -1268,7 +1271,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
                     drawBackdropGroupChildren(canvas, layer.groupChildren)
                     canvas.restoreToCount(gs)
                 } else if (layer.isClear) {
-                    drawLayerShape(canvas, layer, cutoutPaint, applyColor = false)
+                    drawLayerShape(canvas, layer, cutoutPaint)
                 } else {
                     if (layer.alpha < 0.999f) {
                         @Suppress("DEPRECATION")
@@ -1278,7 +1281,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
                         )
                         openedLayers++
                     }
-                    if ((layer.color ushr 24) != 0) drawLayerShape(canvas, layer, bgPaint)
+                    drawBackdropFill(canvas, layer)
                 }
             }
         }
@@ -1300,7 +1303,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         }
         if (hasSize && backdropFinalCutouts.isNotEmpty()) {
             for (c in backdropFinalCutouts) {
-                drawLayerShape(canvas, c, cutoutPaint, applyColor = false)
+                drawLayerShape(canvas, c, cutoutPaint)
             }
         }
         if (rootSave >= 0) canvas.restoreToCount(rootSave)
@@ -1308,11 +1311,15 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (!onFilterTouchEventForSecurity(ev)) return false
+        if (!onFilterTouchEventForSecurity(ev)) {
+            cancelActiveTouch()
+            cancelHandedOffTouch()
+            return false
+        }
         val action = ev.actionMasked
         if (action == MotionEvent.ACTION_CANCEL) {
-            val wasActive = touchInProgress
-            touchInProgress = false
+            val wasActive = childDown != null
+            childDown = null
             childDisallowedIntercept = false
             if (handedOffToCanvas) {
                 handedOffToCanvas = false
@@ -1338,21 +1345,20 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             return false
         }
         if (action == MotionEvent.ACTION_DOWN) {
+            cancelActiveTouch()
             if (pointOutsideClip(ev.x, ev.y)) return false
-            if (touchInProgress) cancelActiveTouch()
             childDisallowedIntercept = false
             handedOffToCanvas = false
             downRawX = ev.rawX
             downRawY = ev.rawY
             downTimeMs = ev.downTime
-            val handled = dispatchToMountedChild(ev, "touch", requireVisible = true)
-            if (handled) {
-                touchInProgress = true
-                return true
-            }
-            touchInProgress = false
+            handoff?.begin()
+            // A split DOWN can have a nonzero pointer id and start after downTime.
+            childDown = MotionEvent.obtain(ev)
+            if (dispatchToMountedChild(ev, "touch", requireVisible = true)) return true
+            childDown = null
             val forward = forwardTouchToCanvas
-            if (forward != null) {
+            if (forward != null && handoff?.current() != false) {
                 handedOffToCanvas = true
                 val accepted = forward(ev)
                 if (!accepted) handedOffToCanvas = false
@@ -1360,33 +1366,35 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             }
             return false
         }
-        if (!touchInProgress) return false
+        val down = childDown ?: return false
+        if (action == MotionEvent.ACTION_POINTER_DOWN) handoff?.cancel()
         if (action == MotionEvent.ACTION_MOVE && !childDisallowedIntercept) {
-            val axes = ancestorScrollAxes?.invoke() ?: 0
+            val dx = ev.rawX - down.rawX
+            val dy = ev.rawY - down.rawY
+            if (!ExactCanvasView.exceededTouchSlop(dx, dy, touchSlopPx)) return dispatchToMountedChild(ev, "touch")
+            val axes = handoff?.axes(dx, dy) ?: 0
             val forward = forwardTouchToCanvas
-            if (forward != null && shouldHandoffToAncestorScroll(
-                    axes = axes,
-                    dxPx = ev.rawX - downRawX,
-                    dyPx = ev.rawY - downRawY,
-                    touchSlopPx = touchSlopPx,
-                    childDisallowedIntercept = false,
-                )
-            ) {
-                val down = MotionEvent.obtain(downTimeMs, downTimeMs, MotionEvent.ACTION_DOWN, downRawX, downRawY, 0)
+            val pan = LAYOUT_PANS && axes == HANDOFF_PAN
+            if (forward != null && (pan || shouldHandoffToAncestorScroll(axes, dx, dy, touchSlopPx, false))) {
+                // A native drag can claim the deciding MOVE by disallowing interception.
+                val handled = pan && dispatchToMountedChild(ev, "touch")
+                if (pan && (childDisallowedIntercept || childDown !== down || handoff?.axes(dx, dy) != axes)) return handled
                 val accepted = try {
                     forward(down)
-                } finally {
-                    down.recycle()
+                } catch (error: Throwable) {
+                    cancelActiveTouch()
+                    throw error
                 }
                 if (accepted) {
                     handedOffToCanvas = true
                     cancelActiveTouch()
                     return forward(ev)
                 }
+                if (pan) return handled
             }
         }
         if (action == MotionEvent.ACTION_UP) {
-            touchInProgress = false
+            childDown = null
             childDisallowedIntercept = false
         }
         return dispatchToMountedChild(ev, "touch")

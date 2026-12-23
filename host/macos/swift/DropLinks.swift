@@ -20,7 +20,7 @@ extension SessionView {
       if commit {
         item.end()?.finish()
       } else {
-        item.exit(root)
+        item.preview?.finish()
       }
     }
     // The last clip movement can still be waiting for the run loop. Its action
@@ -35,10 +35,10 @@ extension SessionView {
     }
     let point = sender.draggingLocation
     let client = root.convert(point, from: nil)
-    var path = DropPath()
     var hit = LocalLinkTransfer.hitOwner.withValue(ObjectIdentifier(self)) {
       contentHit(at: point)
     }
+    var path = DropPath(hitRoot: hit != nil)
     while let current = hit, current !== root {
       if macFieldNodeId(current) != nil {
         leave()
@@ -47,16 +47,11 @@ extension SessionView {
       let owner =
         (current as? SceneBoxView)?.nodeId
         ?? macScrollDocumentContainer(current).flatMap(macScrollDocumentNode)
-      if let id = owner, views[id] === current,
-        scene.row(id, .droptarget) as ExactSceneDropTarget? != nil
-      {
-        let local = current.convert(point, from: nil)
-        let bounds = current.bounds
-        let offset = NSPoint(
-          x: local.x - bounds.minX,
-          y: current.isFlipped ? local.y - bounds.minY : bounds.maxY - local.y)
-        path.include(
-          id, scene, item, client: client, offset: offset, inside: bounds.contains(local))
+      if let id = owner, views[id] === current {
+        path.include(id, scene, item, client: client) {
+          DropPath.offset(
+            current.convert(point, from: nil), in: current.bounds, flipped: current.isFlipped)
+        }
       }
       hit = current.superview
     }

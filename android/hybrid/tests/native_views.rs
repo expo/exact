@@ -3,6 +3,12 @@
 //! including `Key`/`HoverEnter`/`HoverLeave`, fail-closed unlinked refusal, and JVM host suite;
 //! `LLP 1024`).
 
+#[cfg(all(exact_native, exact_native_views))]
+#[path = "jvm/tools.rs"]
+mod tools;
+#[cfg(all(exact_native, exact_native_views))]
+#[path = "jvm/video_playback.rs"]
+mod video_playback;
 mod wire;
 
 fn compile_module_app(manifest_json: &str, source: &str) -> Vec<u8> {
@@ -39,6 +45,86 @@ mod native_call_tests {
     use exact_engine_api::SafeAreaInsets;
     use std::path::PathBuf;
 
+    #[test]
+    fn android_account_refreshes_after_sign_in_and_sign_out() {
+        use exact_plan::Value;
+        let source =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/account/app.contract");
+        let plan = contract::compile_path(&source).unwrap();
+        let mut session = Session::boot(
+            &plan.encode(),
+            71,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let mut tick = 0;
+        for (press, operation, subject) in [
+            ("", "", ""),
+            ("login", "exactSignIn", "reader"),
+            ("logout", "exactSignOut", ""),
+        ] {
+            let mut answer = |session: &mut Session, operation: &str, subject: &str| {
+                let (ticket, activation) = super::wire::local_call(
+                    &session.take_local_calls(),
+                    "exact/account",
+                    operation,
+                    Value::list(vec![]),
+                );
+                assert_eq!(activation != 0, operation != "exactAccount");
+                let row = plan
+                    .sources
+                    .iter()
+                    .find(|r| plan.str(r.name) == operation)
+                    .unwrap();
+                let value = Value::record(
+                    plan.type_(row.ty)
+                        .fields
+                        .iter()
+                        .map(|field| match plan.str(plan.field(field).name) {
+                            "state" => Value::str(if subject.is_empty() {
+                                "signed-out"
+                            } else {
+                                "signed-in"
+                            }),
+                            "subject" => Value::str(subject),
+                            "ok" => Value::Bool(true),
+                            "code" => Value::str("ok"),
+                            _ => panic!(),
+                        })
+                        .collect(),
+                );
+                tick += 10;
+                assert!(session.complete_local_call(ticket, Some(value.to_bytes()), tick));
+                assert!(!session.complete_local_call(ticket, None, tick));
+            };
+            if !press.is_empty() {
+                let node = mirror.by_test_id(press).unwrap();
+                assert!(session.press(
+                    mirror.revision,
+                    node,
+                    mirror.nodes[&node].generation,
+                    if press == "login" { 12 } else { 32 }
+                ));
+                answer(&mut session, operation, "");
+            }
+            answer(&mut session, "exactAccount", subject);
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            let state = mirror.by_test_id("state").unwrap();
+            assert_eq!(
+                mirror.nodes[&state].text,
+                if subject.is_empty() {
+                    "signed-out"
+                } else {
+                    "signed-in"
+                }
+            );
+        }
+    }
+
     #[cfg(feature = "app-modules")]
     #[test]
     fn local_stream_preserves_one_lease_until_resource_stop_and_rejects_stale_samples() {
@@ -71,14 +157,14 @@ mod native_call_tests {
             "a resource remains unactivated when a press reveals it"
         );
         let first = Value::from("First").to_bytes();
-        assert!(!session.publish_local_sample(ticket, 1, &Value::Bool(true).to_bytes()));
-        assert!(!session.publish_local_sample(ticket, 2, &first));
-        assert!(session.publish_local_sample(ticket, 1, &first));
+        assert!(!session.publish_local_sample(ticket, 1, &Value::Bool(true).to_bytes(), 11));
+        assert!(!session.publish_local_sample(ticket, 2, &first, 12));
+        assert!(session.publish_local_sample(ticket, 1, &first, 13));
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         let node = mirror.by_test_id("sample").unwrap();
         assert_eq!(mirror.nodes[&node].text, "First");
-        assert!(!session.publish_local_sample(ticket, 1, &first));
-        assert!(session.publish_local_sample(ticket, 2, &Value::from("Second").to_bytes()));
+        assert!(!session.publish_local_sample(ticket, 1, &first, 14));
+        assert!(session.publish_local_sample(ticket, 2, &Value::from("Second").to_bytes(), 15));
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         assert_eq!(mirror.nodes[&node].text, "Second");
         assert!(session.press(
@@ -92,7 +178,7 @@ mod native_call_tests {
             i64::from_le_bytes(revoke[4..12].try_into().unwrap()),
             -(ticket as i64)
         );
-        assert!(!session.publish_local_sample(ticket, 3, &first));
+        assert!(!session.publish_local_sample(ticket, 3, &first, 21));
         assert!(!session.complete_local_call(ticket, Some(first), 30));
     }
 
@@ -131,13 +217,12 @@ mod native_call_tests {
 #[cfg(all(exact_native, exact_native_views))]
 mod native_view_tests {
     use super::wire::Mirror;
-    use super::{compile_module_app, viewport};
+    use super::{compile_module_app, tools, viewport};
     use exact_android::native_views::{decode_native_views_tail, NATIVE_VIEW_TAIL_MAGIC};
     use exact_android::{FixedMeasure, Session};
     use exact_engine_api::SafeAreaInsets;
     use exact_scene::NativeEvent;
     use std::path::PathBuf;
-    use std::process::Command;
 
     const MANIFEST: &str = r#"{"name":"MapDemo","app":{"id":"dev.exact.mapdemo","name":"MapDemo"},"modules":["map-box"]}"#;
 
@@ -930,94 +1015,6 @@ component NotFound:
         assert!(decode_native_views_tail(&overlap).is_none());
     }
 
-    fn resolve_android_jar() -> Option<PathBuf> {
-        let mut roots = Vec::new();
-        for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
-            if let Ok(v) = std::env::var(key) {
-                roots.push(PathBuf::from(v));
-            }
-        }
-        if let Ok(home) = std::env::var("HOME") {
-            roots.push(PathBuf::from(&home).join("Library/Android/sdk"));
-            roots.push(PathBuf::from(&home).join("Android/Sdk"));
-        }
-        for root in roots {
-            let platforms = root.join("platforms");
-            let Ok(entries) = std::fs::read_dir(&platforms) else {
-                continue;
-            };
-            let mut jars: Vec<(u32, PathBuf)> = entries
-                .flatten()
-                .filter_map(|e| {
-                    let name = e.file_name();
-                    let s = name.to_str()?;
-                    let api: u32 = s
-                        .strip_prefix("android-")?
-                        .split(|c| c == '.' || c == '-')
-                        .next()?
-                        .parse()
-                        .ok()?;
-                    let jar = e.path().join("android.jar");
-                    (api >= 36 && jar.is_file()).then_some((api, jar))
-                })
-                .collect();
-            jars.sort_by_key(|(api, _)| *api);
-            if let Some((_, jar)) = jars.pop() {
-                return Some(jar);
-            }
-        }
-        None
-    }
-
-    fn resolve_kotlinc_and_stdlib() -> Option<(PathBuf, PathBuf)> {
-        let mut candidates: Vec<PathBuf> = [
-            std::env::var("KOTLINC").ok().map(PathBuf::from),
-            Some(PathBuf::from(
-                "/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc",
-            )),
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/kotlinc/bin/kotlinc")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        if let Ok(out) = Command::new("sh")
-            .args(["-c", "command -v kotlinc"])
-            .output()
-        {
-            if out.status.success() {
-                let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-                if !s.is_empty() {
-                    candidates.push(PathBuf::from(s));
-                }
-            }
-        }
-        for cand in candidates {
-            if !cand.is_file() {
-                continue;
-            }
-            let resolved = std::fs::canonicalize(&cand).unwrap_or(cand);
-            let stdlib = std::env::var("KOTLIN_STDLIB")
-                .ok()
-                .map(PathBuf::from)
-                .filter(|p| p.is_file())
-                .or_else(|| {
-                    let prefix = resolved.parent()?.parent()?;
-                    [
-                        prefix.join("lib/kotlin-stdlib.jar"),
-                        prefix.join("libexec/lib/kotlin-stdlib.jar"),
-                    ]
-                    .into_iter()
-                    .find(|p| p.is_file())
-                });
-            if let Some(stdlib) = stdlib {
-                return Some((resolved, stdlib));
-            }
-        }
-        None
-    }
-
     struct ScratchDir(PathBuf);
     impl Drop for ScratchDir {
         fn drop(&mut self) {
@@ -1025,32 +1022,16 @@ component NotFound:
         }
     }
 
-    fn resolve_java_home() -> Option<PathBuf> {
-        if let Ok(v) = std::env::var("JAVA_HOME") {
-            let p = PathBuf::from(v);
-            if p.join("bin/java").is_file() {
-                return Some(p);
-            }
-        }
-        let jbr = PathBuf::from("/Applications/Android Studio.app/Contents/jbr/Contents/Home");
-        if jbr.join("bin/java").is_file() {
-            return Some(jbr);
-        }
-        None
-    }
-
     /// Compiles `ExactNativeViewHost.kt`, `Scene.kt`, `CanvasAccessibility.kt`, and
-    /// `tests/jvm/NativeViewHost*.kt` against `android.jar` and runs all 10 Kotlin JVM suites
+    /// `tests/jvm/NativeViewHost*.kt` against `android.jar` and runs the Kotlin JVM suites
     /// with wire ordinals derived directly from `exact_scene::NativeEvent`.
     #[test]
-    #[ignore]
+    #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
     fn jvm_native_view_host_suite_runs() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let android_jar =
-            resolve_android_jar().expect("set ANDROID_HOME or ANDROID_SDK_ROOT for android.jar");
-        let (kotlinc, kotlin_stdlib) = resolve_kotlinc_and_stdlib()
-            .expect("set KOTLINC and KOTLIN_STDLIB for Android native-view JVM tests");
-        let java_home = resolve_java_home();
+        let jdk = tools::Jdk::resolve(&["java", "javac"]);
+        let android_jar = tools::android_jar(36, true);
+        let (kotlinc, kotlin_stdlib) = tools::kotlin(&jdk);
 
         let scratch = ScratchDir(
             std::env::temp_dir().join(format!("exact-android-nv-jvm-{}", std::process::id())),
@@ -1068,6 +1049,15 @@ component NotFound:
             &stub_kt,
             r#"package exact.android
 class TextMeasurer
+class ExactFieldHost {
+    class ExactEditText(context: android.content.Context) : android.widget.EditText(context) {
+        var port = 0
+        var portX = 0f
+        var portY = 0f
+        val drawInPort get() = port != 0
+        var viewportClip: android.graphics.Rect? = null
+    }
+}
 class CanvasPrimitives
 class Tier2Host {
     fun clear() {}
@@ -1076,7 +1066,11 @@ class Tier2Host {
     fun render(canvas: android.graphics.Canvas, node: SceneNode, l: Float, t: Float, r: Float, b: Float) {}
     fun invalidate(id: Int) {}
 }
-class GestureController {
+class GestureController : CanvasGestureState() {
+    var scene = SceneState()
+    var canvasRoot = 0
+    var density = 1f
+    var onCommit: (Int, Int, String) -> Unit = { _, _, _ -> }
     class TransformState {
         var tx: Float = 0f
         var ty: Float = 0f
@@ -1101,9 +1095,17 @@ internal fun GestureController.TransformState?.heightOr(layoutHeight: Float): Fl
     return if (sampled.isFinite() && sampled >= 0f) sampled else layoutHeight
 }
 class ExactCanvasView(context: android.content.Context) : android.view.View(context) {
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.isFocusable = true
+    }
     class ScrollAxisLock(val nodeId: Int, val axis: Int)
     class ScrollStepResult(val nextX: Float, val nextY: Float)
     var renderRootOverride: Int = 0
+    val touchSlop = 16
+    internal var fieldTouch: (android.view.MotionEvent, CanvasHitResult?) -> Boolean = { _, _ -> false }
+    internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?) = fieldTouch(event, hit)
+    override fun onTouchEvent(event: android.view.MotionEvent) = fieldTouch(event, null)
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
     var videoLiveSpecCheck: ((Int) -> Boolean)? = null
     var nativeViewAncestorCheck: ((Int) -> Boolean)? = null
@@ -1122,7 +1124,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     fun acquireHardwareLayer() { hardwareLayerAcquireCount++ }
     fun releaseHardwareLayer() { if (hardwareLayerAcquireCount > 0) hardwareLayerAcquireCount-- }
     fun exposedAccessibilityIds(): Set<Int> = exposedIdsForTest
-    fun dispatchNativeViewHandoffTouch(event: android.view.MotionEvent): Boolean = false
+    var nativeTouch: (Int, android.view.MotionEvent) -> Boolean = { _, _ -> false }
+    fun dispatchNativeViewHandoffTouch(origin: Int, event: android.view.MotionEvent) = nativeTouch(origin, event)
     internal fun handleNativeGenericMotion(event: android.view.MotionEvent): Boolean = false
     companion object {
         const val PUNCH_SKIP_HIDDEN = -2
@@ -1144,31 +1147,44 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
         .unwrap();
 
         // 1. Compile production Kotlin sources strictly against the real Android SDK android.jar.
-        let mut compile = Command::new(&kotlinc);
-        if let Some(ref jh) = java_home {
-            compile.env("JAVA_HOME", jh);
-        }
-        let status = compile
-            .args(["-jvm-target", "17", "-no-reflect", "-classpath"])
-            .arg(&android_jar)
+        let status = kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths([&android_jar, &kotlin_stdlib]).unwrap())
             .arg("-d")
             .arg(&prod_classes)
             .arg(&stub_kt)
             .arg(root.join("app/src/main/java/exact/android/Scene.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ScenePositions.kt"))
+            .arg(root.join("app/src/main/java/exact/android/order/ChildOrder.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
+            .arg(root.join("app/src/main/java/exact/android/CaretStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/MaterialBackdropStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FieldScrollLayout.kt"))
+            .arg(root.join("app/src/main/java/exact/android/pan/LayoutPan.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasHitTest.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasMotion.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExactGradientsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/PlacementStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FieldCommandsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ParagraphStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/InlineControlsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/geometry/VirtualHitTest.kt"))
             .arg(root.join("app/src/main/java/exact/android/LiveRegionTracker.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasAccessibility.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeViewWire.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativePlacement.kt"))
+            .arg(root.join("app/src/main/java/exact/android/scroll/SceneOverflow.kt"))
+            .arg(root.join("app/src/main/java/exact/android/scroll/RoundedClips.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewGeometry.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewBackdrop.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/OcclusionSyncCache.kt"))
@@ -1178,15 +1194,11 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
         assert!(
             status.status.success(),
             "kotlinc prod failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&status.stdout),
-            String::from_utf8_lossy(&status.stderr)
+            tools::diagnostic(&status.stdout),
+            tools::diagnostic(&status.stderr)
         );
 
         // 2. Compile JVM framework shims (Matrix + View/FrameLayout/Canvas/Accessibility stubs).
-        let javac_bin = java_home
-            .as_ref()
-            .map(|h| h.join("bin/javac"))
-            .unwrap_or_else(|| PathBuf::from("javac"));
         let mut java_stubs = vec![root.join("tests/jvm/stubs/android/graphics/Matrix.java")];
         fn collect_java_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
             for entry in std::fs::read_dir(dir).unwrap() {
@@ -1200,7 +1212,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
         }
         collect_java_files(&root.join("tests/jvm/nv_stubs"), &mut java_stubs);
         java_stubs.sort();
-        let mut javac = Command::new(&javac_bin);
+        let mut javac = jdk.command("javac");
         javac
             .args(["--release", "17", "-cp"])
             .arg(&android_jar)
@@ -1213,23 +1225,16 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
         assert!(
             stub_out.status.success(),
             "javac JVM stubs failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&stub_out.stdout),
-            String::from_utf8_lossy(&stub_out.stderr)
+            tools::diagnostic(&stub_out.stdout),
+            tools::diagnostic(&stub_out.stderr)
         );
 
         // 3. Compile JVM test suites against stubs + compiled production classes + android.jar.
-        let test_cp = format!(
-            "{}:{}:{}",
-            stub_classes.display(),
-            prod_classes.display(),
-            android_jar.display()
-        );
-        let mut test_compile = Command::new(&kotlinc);
-        if let Some(ref jh) = java_home {
-            test_compile.env("JAVA_HOME", jh);
-        }
-        let test_status = test_compile
-            .args(["-jvm-target", "17", "-no-reflect", "-classpath"])
+        let test_cp =
+            std::env::join_paths([&stub_classes, &prod_classes, &android_jar, &kotlin_stdlib])
+                .unwrap();
+        let test_status = kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
             .arg(&test_cp)
             .arg(format!("-Xfriend-paths={}", prod_classes.display()))
             .arg("-d")
@@ -1237,28 +1242,41 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/NativeViewHostTest.kt"))
             .arg(root.join("tests/jvm/NativeViewOcclusionAndLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
+            .arg(root.join("tests/jvm/NativeHandoffTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHardeningTest.kt"))
             .output()
             .expect("invoke kotlinc for JVM tests");
         assert!(
             test_status.status.success(),
             "kotlinc tests failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&test_status.stdout),
-            String::from_utf8_lossy(&test_status.stderr)
+            tools::diagnostic(&test_status.stdout),
+            tools::diagnostic(&test_status.stderr)
         );
 
-        let java_bin = java_home
-            .as_ref()
-            .map(|h| h.join("bin/java"))
-            .unwrap_or_else(|| PathBuf::from("java"));
-        let cp = format!(
-            "{}:{}:{}:{}:{}",
-            test_classes.display(),
-            prod_classes.display(),
-            stub_classes.display(),
-            kotlin_stdlib.display(),
-            android_jar.display()
+        std::fs::remove_file(prod_classes.join("exact/android/ExactGradientsStubKt.class"))
+            .unwrap();
+        // D8 keeps field reads even when every backdrop has a null gradient.
+        let plan = jdk
+            .command("javap")
+            .args(["-p", "-c"])
+            .arg(prod_classes.join("exact/android/NativeViewBackdropKt.class"))
+            .output()
+            .expect("inspect the native backdrop without gradients");
+        assert!(plan.status.success(), "{}", tools::diagnostic(&plan.stderr));
+        let code = tools::diagnostic(&plan.stdout);
+        assert!(
+            !code.contains("BackdropLayer.getGradient:")
+                && !code.contains("BackdropLayer.gradient:"),
+            "the solid backdrop must not read a gradient"
         );
+        let cp = std::env::join_paths([
+            &test_classes,
+            &prod_classes,
+            &stub_classes,
+            &kotlin_stdlib,
+            &android_jar,
+        ])
+        .unwrap();
         let ordinals = [
             NativeEvent::Activate as u32,
             NativeEvent::Focus as u32,
@@ -1271,19 +1289,46 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             NativeEvent::Message as u32,
             NativeEvent::Submit as u32,
         ];
-        let run = Command::new(&java_bin)
-            .arg("-cp")
-            .arg(&cp)
-            .arg("exact.android.NativeViewHostTest")
-            .args(ordinals.iter().map(u32::to_string))
-            .output()
-            .expect("invoke java");
-        assert!(
-            run.status.success(),
-            "NativeViewHostTest failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&run.stdout),
-            String::from_utf8_lossy(&run.stderr)
+        let invoke = |values: &[u32]| {
+            jdk.command("java")
+                .arg("-cp")
+                .arg(&cp)
+                .arg("exact.android.NativeViewHostTest")
+                .args(values.iter().map(u32::to_string))
+                .output()
+                .expect("invoke java")
+        };
+        let refuse = |values: &[u32], reason: &str| {
+            let out = invoke(values);
+            let stderr = tools::diagnostic(&out.stderr);
+            assert!(
+                out.status.code() == Some(1) && stderr.contains(reason),
+                "NativeViewHostTest expected {reason}, got {}\nstdout: {}\nstderr: {stderr}",
+                out.status,
+                tools::diagnostic(&out.stdout)
+            );
+        };
+        refuse(
+            &[],
+            "IllegalArgumentException: Expected ten NativeEvent ordinals from Rust",
         );
+        let mut wrong = ordinals;
+        wrong[0] = wrong[0].wrapping_add(1);
+        refuse(
+            &wrong,
+            "AssertionError: wire ordinals match exact_scene::NativeEvent",
+        );
+        let run = invoke(&ordinals);
+        let stdout = tools::diagnostic(&run.stdout);
+        assert!(
+            run.status.success()
+                && stdout
+                    .lines()
+                    .any(|line| line == "NativeViewHostTest: all suites passed"),
+            "NativeViewHostTest did not finish all suites:\nstdout: {stdout}\nstderr: {}",
+            tools::diagnostic(&run.stderr)
+        );
+        super::video_playback::check(&kotlinc, &jdk, &scratch.0, &test_cp, &prod_classes);
     }
 }
 
@@ -1417,6 +1462,7 @@ fn build_script_uses_positional_args_for_all_optional_kotlin_sources_and_stub_om
     for required in [
         "ibex/ExactIbexBoot.kt",
         "transforms/ExactTransforms.kt",
+        "gradients/ExactGradients.kt",
         "links/ExactExternalLink.kt",
         "colours/ExactDynamicPalette.kt",
         "vectors/ExactVectorRenderer.kt",

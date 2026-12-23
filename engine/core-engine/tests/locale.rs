@@ -29,6 +29,8 @@ component App:
     setLocale("ar")
   action restore:
     setLocale("")
+  action choose(tag: string):
+    setLocale(tag)
   action refuse:
     setLocale("ar")
     divisor = 0
@@ -144,21 +146,30 @@ fn resolved_place_rolls_back_with_the_turn_and_follows_device_changes() {
     };
     present(&mut session);
     place(&session, "de-DE", "de-DE", "de");
-    assert!(session.action(ActionsId(3), &[]).is_err());
+    for bad in ["de--AT", "-en", "ar_", "fr-", "ä", &"a".repeat(65)] {
+        assert!(
+            session.action(ActionsId(3), &[Value::str(bad)]).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(session.action(ActionsId(4), &[]).is_err());
     assert!(session.take_revision().is_none());
     place(&session, "de-DE", "de-DE", "de");
     check(&session, "de", "de", "Anzahl 3", "01.01.1970", "13:00");
-    session.action(ActionsId(0), &[]).unwrap();
+    session
+        .action(ActionsId(3), &[Value::str("EN-gb")])
+        .unwrap();
     present(&mut session);
     place(&session, "de-DE", "de-DE", "en");
     let mut facts = session.host_facts().unwrap().clone();
+    facts.locale = "ar-EG".into();
     facts.format_locale = "de-DE-u-hc-h23".into();
     session.update_host_facts(facts).unwrap();
     present(&mut session);
     check(&session, "en", "en h23", "Count 3", "Jan 1, 1970", "13:00");
     session.action(ActionsId(2), &[]).unwrap();
     present(&mut session);
-    place(&session, "de-DE", "de-DE-u-hc-h23", "de");
+    place(&session, "ar-EG", "de-DE-u-hc-h23", "ar");
     let mut facts = session.host_facts().unwrap().clone();
     facts.locale = "en-GB".into();
     session.update_host_facts(facts).unwrap();

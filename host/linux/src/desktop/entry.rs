@@ -16,13 +16,7 @@ impl LaunchUrl {
             return Err(usage.into());
         };
         let path = raw.to_str().ok_or(usage)?;
-        if flag != "--url"
-            || path.len() > 8192
-            || !path.starts_with('/')
-            || path.starts_with("//")
-            || path.contains(['#', '\\'])
-            || path.chars().any(|c| c.is_control() || c.is_whitespace())
-        {
+        if flag != "--url" || !api::origin::local_path(path) {
             return Err(usage.into());
         }
         Ok((Self(Some(path.into())), &[]))
@@ -69,29 +63,41 @@ impl<B: AsRef<[u8]>> Package<B> {
 }
 
 impl Package {
+    // Keep one decoder for verification and launch, including threaded preparation.
+    #[inline(never)]
+    fn read<const MOTION: bool>(
+        bytes: &[u8],
+        provider: api::Provider,
+        dev: bool,
+        entry: &LaunchUrl,
+    ) -> Result<(api::App, exact_plan::Plan), String> {
+        const DATA: bool = cfg!(any(feature = "reads", feature = "local"));
+        let (app, plan) = api::open_window::<MOTION, DATA>(bytes)?;
+        if provider != app.provider(&plan) || (dev && !app.dev) {
+            return Err("wrong Linux host or launch mode".into());
+        }
+        entry.check(&plan)?;
+        Ok((app, plan))
+    }
+
     pub(super) fn open<const MOTION: bool>(
         self,
         provider: api::Provider,
         dev: bool,
         entry: &LaunchUrl,
     ) -> Result<(api::App, exact_plan::Plan), String> {
-        self.prepare(
-            |bytes| {
-                const DATA: bool = cfg!(any(feature = "reads", feature = "local"));
-                let (app, plan) = api::open_window::<MOTION, DATA>(bytes)?;
-                if provider != app.provider(&plan) || (dev && !app.dev) {
-                    return Err("wrong Linux host or launch mode".into());
-                }
-                entry.check(&plan)?;
-                Ok((app, plan))
-            },
-            || {
-                gtk4::init().map_err(|e| e.to_string())?;
-                // The first widget would otherwise wait for GTK to load the theme.
-                let _ = gtk4::Settings::default();
-                Ok(())
-            },
-        )
+        let read = |bytes: &[u8]| Self::read::<MOTION>(bytes, provider, dev, entry);
+        #[cfg(feature = "wayland-desktop")]
+        if super::direct::try_root::<MOTION>(entry, dev) {
+            // Only the fallback needs a GTK display. Decide after validation.
+            return self.decode(read);
+        }
+        self.prepare(read, || {
+            gtk4::init().map_err(|e| e.to_string())?;
+            // The first widget would otherwise wait for GTK to load the theme.
+            let _ = gtk4::Settings::default();
+            Ok(())
+        })
     }
 
     // Only the caller touches GTK. Leave small packages on the ordinary
@@ -101,7 +107,11 @@ impl Package {
         read: impl Fn(&[u8]) -> Result<T, String> + Sync,
         init: impl FnOnce() -> Result<(), String>,
     ) -> Result<T, String> {
-        if self.0.len() < 1024 * 1024 {
+        // Compressed galleries can be small on disk. PNG signatures only
+        // guide scheduling. A stray match cannot bypass package validation.
+        let mut images = self.0.windows(8).filter(|w| *w == b"\x89PNG\r\n\x1a\n");
+        let size = self.0.len();
+        if size < 128 * 1024 || (size < 1024 * 1024 && images.nth(1).is_none()) {
             return self.decode(read);
         }
         std::thread::scope(|scope| {
@@ -114,12 +124,6 @@ impl Package {
             display.map(|()| app)
         })
     }
-}
-
-pub(super) fn package(
-    provider: api::Provider,
-) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
-    package_for::<false>(provider)
 }
 
 pub(super) fn package_for<const MOTION: bool>(
@@ -136,51 +140,35 @@ pub(super) fn package_for<const MOTION: bool>(
         .map_err(|e| e.to_string())?
         .with_file_name("app.exact");
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    #[cfg(feature = "origin")]
-    if provider.base() == api::Provider::Origin && args.len() == 1 && args[0] == "--verify" {
-        super::origin::decode(&bytes, provider)?;
+    if args.len() == 1 && args[0] == "--verify" {
+        #[cfg(feature = "queries")]
+        let queries =
+            || api::live::decode(&bytes, &path.with_file_name(api::live::FILE), provider).map(drop);
+        match provider {
+            #[cfg(feature = "origin")]
+            p if p.base() == api::Provider::Origin => super::origin::decode(&bytes, p).map(drop)?,
+            #[cfg(feature = "activities")]
+            api::Provider::Activities => api::activity::decode(&bytes).map(drop)?,
+            #[cfg(feature = "activity-queries")]
+            api::Provider::ActivityQueries => {
+                api::activity::decode_queries(&bytes, &path.with_file_name(api::live::FILE))
+                    .map(drop)?
+            }
+            #[cfg(feature = "facts")]
+            p if p.is_facts() => api::delivery::decode_for(&bytes, p).map(drop)?,
+            #[cfg(feature = "queries")]
+            api::Provider::Queries => queries()?,
+            #[cfg(feature = "query-clock")]
+            api::Provider::TimedQueries => queries()?,
+            #[cfg(feature = "script")]
+            p if matches!(p.base(), api::Provider::Script | api::Provider::Documents) => {
+                api::script::decode_window::<MOTION>(&bytes, p).map(drop)?
+            }
+            #[cfg(feature = "providers")]
+            api::Provider::Providers => return Ok(Some((Package(bytes), false, entry))),
+            _ => Package::read::<MOTION>(&bytes, provider, false, &entry).map(drop)?,
+        }
         return Ok(None);
-    }
-    #[cfg(feature = "activities")]
-    if provider == api::Provider::Activities && args.len() == 1 && args[0] == "--verify" {
-        api::activity::decode(&bytes)?;
-        return Ok(None);
-    }
-    #[cfg(feature = "activity-queries")]
-    if provider == api::Provider::ActivityQueries && args.len() == 1 && args[0] == "--verify" {
-        api::activity::decode_queries(&bytes, &path.with_file_name(api::live::FILE))?;
-        return Ok(None);
-    }
-    #[cfg(feature = "facts")]
-    if provider.is_facts() && args.len() == 1 && args[0] == "--verify" {
-        api::delivery::decode_for(&bytes, provider)?;
-        return Ok(None);
-    }
-    #[cfg(feature = "queries")]
-    let queries = match provider {
-        api::Provider::Queries => true,
-        #[cfg(feature = "query-clock")]
-        api::Provider::TimedQueries => true,
-        _ => false,
-    };
-    #[cfg(feature = "queries")]
-    if queries && args.len() == 1 && args[0] == "--verify" {
-        api::live::decode(&bytes, &path.with_file_name(api::live::FILE), provider)?;
-        return Ok(None);
-    }
-    #[cfg(feature = "script")]
-    if matches!(
-        provider.base(),
-        api::Provider::Script | api::Provider::Documents
-    ) && args.len() == 1
-        && args[0] == "--verify"
-    {
-        api::script::decode_window::<MOTION>(&bytes, provider)?;
-        return Ok(None);
-    }
-    #[cfg(feature = "providers")]
-    if provider == api::Provider::Providers && args.len() == 1 && args[0] == "--verify" {
-        return Ok(Some((Package(bytes), false, entry)));
     }
     if !args.is_empty() && !dev {
         return Err("unexpected Linux host arguments".into());
@@ -203,15 +191,18 @@ pub(super) fn new_window(name: &str) -> gtk4::Window {
 // GTK needs the title bar before the window is realized. A later route
 // or dialog can need Back even if the first frame does not.
 pub(super) fn system_titlebar(plan: &exact_plan::Plan) -> bool {
-    plan.router.is_none()
-        && !plan.bindings.iter().any(|binding| {
-            binding.kind == exact_plan::BindingKind::Prop
-                && binding.id == exact_core_plan::vocab::PropId::SemanticTag as u16
-                && exact_core_plan::literal_value(plan, &binding)
-                    .as_ref()
-                    .and_then(|value| value.as_str())
-                    .is_none_or(|tag| tag == "dialog")
-        })
+    plan.router.is_none() && !may_show_dialog(plan)
+}
+
+pub(super) fn may_show_dialog(plan: &exact_plan::Plan) -> bool {
+    plan.bindings.iter().any(|binding| {
+        binding.kind == exact_plan::BindingKind::Prop
+            && binding.id == exact_core_plan::vocab::PropId::SemanticTag as u16
+            && exact_core_plan::literal_value(plan, &binding)
+                .as_ref()
+                .and_then(|value| value.as_str())
+                .is_none_or(|tag| tag == "dialog")
+    })
 }
 
 pub(super) fn back_button(
@@ -234,4 +225,12 @@ pub(super) fn back_button(
         }
     });
     Some(back)
+}
+
+pub(super) fn launch(url: &str, parent: Option<&gtk4::Window>) {
+    gtk4::UriLauncher::new(url).launch(parent, None::<&gtk4::gio::Cancellable>, |result| {
+        if let Err(error) = result {
+            eprintln!("Could not open link: {error}");
+        }
+    });
 }

@@ -44,6 +44,7 @@ enum SceneRole: UInt32 {
   case button = 3
   case alert = 4
   case separator = 5
+  case image = 6
   var control: Bool { self == .button }
   func traits(for kind: @autoclosure () -> UInt32?) -> UIAccessibilityTraits {
     self == .button ? .button : .staticText
@@ -237,7 +238,7 @@ struct AccessObsMain {
     scene.nodes[7]?.flags = flags
     scene.authoredRows[7]?.state = valued
     host.presentAccess(view, 7)
-    host.resetRecycledAccess(7, view)
+    host.resetRecycledPresentation(7, view)
     host.keys.removeAll()
     up()
     down()

@@ -9,11 +9,72 @@ use crate::{
 };
 
 mod alignment;
+pub(crate) mod auto_placement;
 mod baselines;
+pub(crate) mod block_in_inline;
+mod buttons;
+pub(crate) mod containment;
+pub(crate) mod containment_copies;
+pub(crate) mod first_line;
+pub(crate) mod flex_basis;
+pub(crate) mod flex_lines;
+pub(crate) mod flex_percentages;
+pub(crate) mod flex_relayout;
+pub(crate) mod flex_text_fields;
+pub(crate) mod grid_position;
+pub(crate) mod image_load;
+mod margins;
+pub(crate) mod overflow;
+mod replaced;
 mod sizing;
+mod stretch;
+mod subgrid;
+mod tables;
+mod track_pairs;
+pub(crate) mod track_resizing;
 
 const AHEM: &str = r#"<link rel="stylesheet" href="/fonts/ahem.css">"#;
 const READY: &str = "<script>document.fonts.ready.then(()=>checkLayout('#t'))</script>";
+
+pub(crate) const STRETCHED_CAPTION: &str = r#"<style>table {border-spacing:0} td {padding:0}
+            caption {block-size:stretch}</style>
+        <div style="height:80px"><table id="t" data-expected-height="26">
+            <caption data-expected-width="65" data-expected-height="12">
+                <div style="width:55px;height:12px"></div>
+            </caption>
+            <tr data-expected-height="14">
+                <td><div style="width:25px;height:14px"></div></td>
+                <td><div style="width:40px;height:10px"></div></td>
+            </tr>
+        </table></div>"#;
+
+pub(crate) const TABLE_CAPTION: &str = r#"<style>
+        #t {display:flex;position:relative;align-items:baseline}
+        table {border-spacing:0}
+        #t > div,td {font-size:20px;line-height:0}
+        td {padding:4px}
+        span {display:inline-block;width:1em;height:1em}
+        </style><div id="t"><div data-offset-y="4"><span></span></div>
+        <table data-offset-y="0">
+          <caption style="block-size:24px;caption-side:bottom">Bottom</caption>
+          <tr style="vertical-align:baseline"><td><span></span><br><span></span></td></tr>
+        </table></div>"#;
+
+pub(crate) const INLINE_IMAGES: &str = r#"<div id="t">
+    <div style="position:relative" data-expected-height="18">
+        <img width="12" height="1" data-offset-y="13"></div>
+    <div style="position:relative" data-expected-height="24">
+        <img width="12" height="20" data-offset-y="0"></div>
+    <div style="position:relative;line-height:17px" data-expected-height="17">
+        <img width="12" height="1" style="font-size:0;margin-bottom:2px" data-offset-y="11"></div>
+    <div style="position:relative;font:16px Ahem" data-expected-height="16">
+        <img width="12" height="1" data-offset-y="12"></div>
+    </div>"#;
+
+#[test]
+fn inline_images_share_the_parent_font_baseline_without_text() {
+    admit(&format!("{AHEM}{INLINE_IMAGES}"), READY);
+}
 
 pub(crate) const VERTICAL_SCROLLPORT: &str = r#"<div id="t" style="overflow:auto;width:200px;height:180px;border:3px solid"
         data-expected-client-width="200" data-expected-client-height="180">
@@ -441,11 +502,10 @@ fn grid_template_changes_recompute_names_and_clear_areas() {
     ] {
         refuse(&page.replace(from, to), "", "script");
     }
-    refuse(
-        &page.replace("</style>", "[data-offset-x]{height:5px}</style>"),
-        "",
-        "script",
-    );
+    for selector in ["[data-offset-x]", "body > div:last-child #probe"] {
+        let unstable = page.replace("</style>", &format!("{selector}{{height:5px}}</style>"));
+        refuse(&unstable, "", "script");
+    }
     refuse(
         &page.replace("display:grid", "display:grid;grid-template-areas:'x y'"),
         "",
@@ -531,6 +591,7 @@ fn grid_template_auto_repeat_rechecks_each_item_after_collapsing_tracks() {
     let run = fixture(page, script, crate::seeds::HARNESS);
     assert!(matches!(run.outcome, Outcome::Matched), "{:?}", run.outcome);
     assert_eq!((run.reading.calls, run.reading.expectations), (2, 4));
+    admit(&format!(r#"<div id="log"></div>{page}"#), script);
     let stale = fixture(
         page,
         &script.replace("auto-fit", "auto-fill"),
@@ -549,6 +610,7 @@ fn grid_template_auto_repeat_rechecks_each_item_after_collapsing_tracks() {
         ("item.x);", "item.x); box.style.width = item.x;"),
         ("gridColumn =", "opacity ="),
         ("function tracks", "function done"),
+        ("tracks(", "Math("),
         ("move('b', '3');", "move('b');"),
         ("'repeat(auto-fit, 20px)'", "getTracks()"),
         ("checkLayout('#board', false)", "checkLayout('#board')"),
@@ -654,7 +716,7 @@ fn seeded_calc_cancels_before_it_narrows() {
     );
     // Every additive calculation over these terms is exact in f64.
     let units = Units {
-        em: 16.,
+        em: Some(16.),
         rem: 16.,
         ahem: false,
     };
@@ -872,6 +934,33 @@ fn redundant_body_start_must_leave_the_parsed_document_unchanged() {
 }
 
 #[test]
+fn a_late_body_start_is_read_as_the_explicit_body_it_parses_to() {
+    let page = LATE_BODY;
+    admit(page, "");
+    let run = fixture(
+        &page.replace("=\"20\"", "=\"21\""),
+        "",
+        crate::seeds::HARNESS,
+    );
+    assert!(
+        matches!(&run.outcome, Outcome::Differs(d) if d.got == "20"),
+        "{:?}",
+        run.outcome
+    );
+    for (from, to) in [
+        ("<body onload", "<body style='margin:0' onload"),
+        ("<body onload", "</span><body onload"),
+        ("<div ", "<body><div "),
+    ] {
+        refuse(&page.replace(from, to), "", "HTML parse error");
+    }
+}
+
+/// The body start tag follows a paragraph that has already implied the body.
+pub(crate) const LATE_BODY: &str = r#"<p>Label</p><body onload="checkLayout('#t')">
+    <div id="t" style="width:20px" data-expected-width="20"></div>"#;
+
+#[test]
 fn seeded_aspect_ratio_requires_a_ratio_after_auto() {
     let tokens = ["auto", "1", "2/1", "2 / 1", "0", "1/0", "-1", "x"];
     let mut values: Vec<String> = tokens.iter().map(|t| (*t).to_owned()).collect();
@@ -1007,10 +1096,12 @@ fn floated_grid_checks_use_local_offsets_after_a_paragraph() {
         matches!(wrong.outcome, Outcome::Differs(d) if d.attribute == "data-offset-y" && d.got == "30")
     );
 
+    admit(&page.replace("float:left", "float:none"), CHECK);
     for bad in [
         page.replace("position:relative", "position:static"),
         page.replace("grid-row:3", "grid-row:3;position:absolute"),
-        page.replace("float:left", "float:none"),
+        page.replace("float:left", "float:none;position:sticky;top:60px")
+            .replace("position:relative;", ""),
         page.replace("width:40px", "width:auto"),
         page.replace("<p>", r#"<p style="margin:0">"#),
         page.replace("</p>", "</p><div></div>"),

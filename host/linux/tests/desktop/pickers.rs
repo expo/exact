@@ -38,7 +38,7 @@ fn controls(host: &Host<(), impl Http>) -> Vec<Control> {
         &mut Vec::new(),
         &host.surface(),
         None,
-        Visits::default(),
+        &Visits::default(),
         false,
         &HashMap::new(),
         Pictures::default(),
@@ -256,9 +256,17 @@ fn seeded_picker_discards_unmapped_drafts_and_sends_the_visible_time_once() {
     entry.set_text("1:");
     apply.emit_clicked();
     assert!(dialog.is_visible());
+    assert_eq!((hours.selected(), minutes.selected()), (24, 60));
     hours.set_selected(1);
     assert!(!apply.is_sensitive());
     minutes.set_selected(59);
+    assert_eq!(entry.text(), "01:59");
+    assert!(apply.is_sensitive());
+    hours.set_selected(24);
+    assert!(entry.text().is_empty());
+    assert!(!apply.is_sensitive());
+    assert!(rx.try_recv().is_err());
+    hours.set_selected(1);
     assert_eq!(entry.text(), "01:59");
     assert!(apply.is_sensitive());
     apply.emit_clicked();
@@ -318,26 +326,67 @@ fn seeded_file_input_delivers_one_ordered_list_to_the_current_field() {
     let a = ["app:/tmp/picked/a/0", "one", "text/plain", "3"];
     let b = ["app:/tmp/picked/a/1", "two", "image/png", "77"];
     let both = [a, b].concat().join("\0");
-    assert!(host.pick_files(plain.node, &a.join("\0")).unwrap());
-    assert!(!host.pick_files(plain.node, &both).unwrap());
-    assert!(!host.pick_files(single.node, &both).unwrap());
-    assert!(!host
-        .pick_files(t.node, &both.replace("/a/", "/../"))
-        .unwrap());
-    assert!(host.pick_files(t.node, &both).unwrap());
+    assert!(host.pick_files(plain, &a.join("\0")).unwrap());
+    assert!(!host.pick_files(plain, &both).unwrap());
+    assert!(!host.pick_files(single, &both).unwrap());
+    assert!(!host.pick_files(t, &both.replace("/a/", "/../")).unwrap());
+    assert!(host.pick_files(t, &both).unwrap());
     host.frame().unwrap();
     let next = staged.stage(controls(&host), 0);
     assert!(next.iter().any(|c| c.title
         == "Input one,two then app:/tmp/picked/a/0 text/plain 3,app:/tmp/picked/a/1 image/png 77"));
     assert!(staged.current(t, &field));
     assert!(host
-        .pick_files(t.node, &a.join("\0").replace("one", "lock"))
+        .pick_files(t, &a.join("\0").replace("one", "lock"))
         .unwrap());
     host.frame().unwrap();
     let last = staged.stage(controls(&host), 0);
     assert!(last.iter().any(|c| c.title == "Input lock"));
-    assert!(!host.pick_files(t.node, &both).unwrap());
+    assert!(!host.pick_files(t, &both).unwrap());
     staged.stage(Vec::new(), 0);
     staged.stage(controls(&host), 0);
     assert!(!staged.current(t, &field));
+}
+
+#[test]
+fn seeded_collection_files_recheck_the_displayed_filter_before_dispatch() {
+    use exact_engine_api::{Engine, Event, FieldAction, FileSelection, ShownInputs, Verdict};
+    let mut host = attach();
+    let (target, _) = selected(&controls(&host), "Attach");
+    let identity = host.engine.shown_identity();
+    let revision = host.snapshot().header.revision;
+    let mut deliver = |accept: &str, multiple, generation| {
+        let selection = FileSelection {
+            accept: accept.into(),
+            multiple,
+            wire: ["app:/tmp/picked/key/0", "lock", "text/plain", "4"].join("\0"),
+        };
+        let field = Event::Field {
+            node: target.node,
+            action: FieldAction::Files(Box::new(selection)),
+        };
+        assert_eq!(
+            host.engine
+                .post_shown(identity, revision, generation, field),
+            Verdict::Queued
+        );
+        host.engine.run()
+    };
+    assert_eq!(deliver("", true, target.generation), Verdict::Dropped);
+    assert_eq!(
+        deliver("image/*", false, target.generation),
+        Verdict::Dropped
+    );
+    assert_eq!(
+        deliver("image/*", true, target.generation + 1),
+        Verdict::Dropped
+    );
+    // The filter is advisory. Input disables the field before change.
+    assert_eq!(
+        deliver("image/*", true, target.generation),
+        Verdict::Accepted
+    );
+    host.settle().unwrap();
+    host.frame().unwrap();
+    assert!(controls(&host).iter().any(|c| c.title == "Input lock"));
 }

@@ -2,13 +2,15 @@ import { site } from '../constants/site.ts';
 import { type AnalyticsEnv, collect, EVENT_PATH } from './analytics.ts';
 import { ask, ASK_PATH } from './ask.ts';
 import { MCP_PATH, SERVER_CARD_PATH, serveMcp, serveServerCard } from './mcp.ts';
+import { type Assets, pageRedirects, withRedirects } from './redirects.ts';
 
 // The Pages worker (dist.pages/_worker.js, which tools/pages.ts bundles from this file with the build's page
 // paths). It serves a page's Markdown when requested, and also offers it at the page's own path to a chat
-// fetcher. A missing page or file can return 404.md or a JSON 404. It forwards the events assets/analytics.js
-// posts (analytics.ts). _routes.json keeps the site's other files away from it.
+// fetcher. A missing page or file can return 404.md or a JSON 404. It redirects a moved page and a page's path with
+// a trailing slash (redirects.ts), and forwards the events assets/analytics.js posts (analytics.ts). _routes.json
+// keeps the site's other files away from it.
 
-export type Env = AnalyticsEnv & { ASSETS: { fetch(request: Request): Promise<Response> } };
+export type Env = AnalyticsEnv & { ASSETS: Assets };
 
 const HOST = site.origin && new URL(site.origin).host;
 const MARKDOWN = 'text/markdown; charset=utf-8';
@@ -71,7 +73,7 @@ async function withBody(page: Response, request: Request, status: number, type: 
   return new Response(request.method === 'HEAD' ? null : body, { status, headers });
 }
 
-async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<string>): Promise<Response> {
+async function answer(request: Request, env: Pick<Env, 'ASSETS'>, url: URL, paths: ReadonlySet<string>): Promise<Response> {
   const canonical = paths.has(url.pathname);
   const asset = (pathname: string) => {
     const next = new URL(url);
@@ -82,7 +84,15 @@ async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<s
   const missing = async (headers: Record<string, string>) =>
     withHeaders(await env.ASSETS.fetch(new Request(new URL('/404.md', url), { method: request.method })), 404, { 'Content-Type': MARKDOWN, ...headers });
 
-  // Only a GET or a HEAD has an answer to choose; any other request may carry a body, which is sent once.
+  const markdownResponse = (response: Response, path: string, vary?: string): Response => {
+    const page = path === '/index.md' ? '/' : path.slice(0, -'.md'.length);
+    const link = response.ok && site.origin && paths.has(page);
+    if (!link && !vary) return response;
+    const copy = new Response(response.body, response);
+    if (link) copy.headers.append('Link', `<${site.origin}${page}>; rel="canonical"`);
+    if (vary) copy.headers.append('Vary', vary);
+    return copy;
+  };
   if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
   if (url.pathname.endsWith('.md')) {
     const file = await env.ASSETS.fetch(request);
@@ -90,11 +100,7 @@ async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<s
       await file.body?.cancel().catch(() => {});
       return missing({});
     }
-    const page = url.pathname === '/index.md' ? '/' : url.pathname.slice(0, -'.md'.length);
-    if (!file.ok || !site.origin || !paths.has(page)) return file;
-    const copy = new Response(file.body, file);
-    copy.headers.append('Link', `<${site.origin}${page}>; rel="canonical"`);
-    return copy;
+    return markdownResponse(file, url.pathname);
   }
   // A page's path has no extension. A file's answer does not depend on Accept, but a missing file is answered
   // as a missing page is, and a missing .json path with JSON when Accept names no type.
@@ -107,9 +113,8 @@ async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<s
   const markdownPath = `${url.pathname.replace(/\/+$/, '') || '/index'}.md`;
   if (!file && (asked || offered)) {
     const markdown = await asset(markdownPath);
-    // 304 answers a conditional request for the Markdown, and 3xx redirects a moved page to its new Markdown URL.
     if (markdown.ok || markdown.status === 304 || (markdown.status >= 300 && markdown.status < 400 && markdown.headers.has('Location'))) {
-      return withHeaders(markdown, markdown.status, vary);
+      return markdownResponse(markdown, markdownPath, vary.Vary);
     }
     await markdown.body?.cancel().catch(() => {});
   }
@@ -137,8 +142,9 @@ async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<s
 
 export default function createWorker(pagePaths: readonly string[], archivedIds: readonly string[] = []) {
   const paths = new Set(pagePaths);
+  const targets = pageRedirects(pagePaths);
   const isArchived = (pathname: string) =>
-    archivedIds.some(id => pathname === `/docs/${id}` || pathname.startsWith(`/docs/${id}/`));
+    archivedIds.some(id => pathname === `/docs/${id}` || pathname === `/docs/${id}.md` || pathname.startsWith(`/docs/${id}/`));
   return {
     async fetch(request: Request, env: Env, ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> {
       const url = new URL(request.url);
@@ -146,7 +152,7 @@ export default function createWorker(pagePaths: readonly string[], archivedIds: 
         : url.pathname === ASK_PATH ? await ask(request, url, ctx)
         : url.pathname === MCP_PATH ? await serveMcp(request, url, env.ASSETS, paths, ctx)
         : url.pathname === SERVER_CARD_PATH ? await serveServerCard(request, url)
-        : await answer(request, env, url, paths);
+        : await answer(request, { ASSETS: withRedirects(env.ASSETS, targets) }, url, paths);
       const noindex = url.host !== HOST || isArchived(url.pathname);
       return noindex ? withHeaders(response, response.status, { 'X-Robots-Tag': 'noindex' }) : response;
     },

@@ -53,12 +53,12 @@ final class AccessibilityChecks {
     }
     return nil
   }
-  private func hittable(_ control: UIControl) -> Bool {
-    guard control.isEnabled, let window = control.window else { return false }
+  private func hitControl(_ control: UIControl) -> UIControl? {
+    guard control.isEnabled, let window = control.window else { return nil }
     window.layoutIfNeeded()
     let frame = control.convert(control.bounds, to: window)
     let hit = window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
-    return enclosingControl(hit) === control
+    return enclosingControl(hit)
   }
   func tick() {
     guard let host = host, let snapshot = host.snapshot else { return }
@@ -71,6 +71,7 @@ final class AccessibilityChecks {
     else { return poll() }
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
+    if CommandLine.arguments.contains("--tab-hints") { return checkTabHints(host, snapshot) }
     if reference == nil, let parent = host.superview {
       let screen = ReferenceScreen(frame: host.frame)
       parent.insertSubview(screen, belowSubview: host)
@@ -91,6 +92,20 @@ final class AccessibilityChecks {
         failures.append("identity \(name): node \(node) was replaced")
       }
     }
+    if step <= 2 {
+      let radios = ["All", "Open"].compactMap { title in
+        host.views.values.first { $0 is UIButton && $0.accessibilityLabel == title } as? UIButton
+      }
+      guard radios.count == 2, let segments = hitControl(radios[0]) as? UISegmentedControl,
+        hitControl(radios[1]) === segments, segments.numberOfSegments == 2,
+        segments.titleForSegment(at: 0) == "All", segments.titleForSegment(at: 1) == "Open",
+        segments.selectedSegmentIndex == (step == 2 ? 1 : 0),
+        segments.accessibilityElementsHidden, radios.allSatisfy({ $0.layer.mask != nil })
+      else {
+        failures.append("Filter needs one native track with the displayed choice \(name)")
+        return finish()
+      }
+    }
     records.append(["step": name, "actual": actual, "expected": expected, "identities": held])
     guard step < presses.count else { return finish() }
     let press = presses[step]
@@ -103,19 +118,90 @@ final class AccessibilityChecks {
       failures.append("no control named \(press)")
       return finish()
     }
-    guard hittable(control) else {
+    waitingFor = snapshot.header.revision
+    if press == "Open", let segments = hitControl(control) as? UISegmentedControl {
+      segments.selectedSegmentIndex = 1
+      segments.sendActions(for: .valueChanged)
+    } else if hitControl(control) === control {
+      control.sendActions(for: .touchUpInside)
+    } else {
       failures.append("control \(press) is not hittable")
       return finish()
     }
-    waitingFor = snapshot.header.revision
-    control.sendActions(for: .touchUpInside)
     reference.press(press)
     poll()
   }
+  private func checkTabHints(_ host: SessionView, _ snapshot: Snapshot) {
+    guard
+      let controller = host.window?.rootViewController?.children.compactMap({
+        $0 as? UITabBarController
+      }).first,
+      let items = controller.tabBar.items, items.count == 3
+    else {
+      failures.append("missing native tab bar")
+      return finish()
+    }
+    let item = items[0]
+    let hint: String? = ["Resumes your last session", "Starts a new session", nil][step]
+    var matches = item.accessibilityHint == hint
+    if #available(iOS 18.0, *) {
+      let tab = controller.tabs[0]
+      matches = matches && tab.accessibilityHint == hint
+      if tab.title != "Review" || tab.accessibilityLabel != "Review" || tab.badgeValue != "12"
+        || controller.selectedTab !== tab || controller.tabs[1].accessibilityHint != nil
+      {
+        failures.append("wrong selected tab, name, badge or sibling hint")
+      }
+    }
+    if !matches { failures.append("wrong tab hint at step \(step)") }
+    if item.title != "Review" || item.accessibilityLabel != "Review" || item.badgeValue != "12"
+      || controller.tabBar.selectedItem !== item || items[1].accessibilityHint != nil
+    {
+      failures.append("wrong selected item, name, badge or sibling hint")
+    }
+    let identity = ObjectIdentifier(item)
+    if let first = records.first?["identities"] as? ObjectIdentifier, first != identity {
+      failures.append("hint change replaced the selected item")
+    }
+    records.append([
+      "step": step, "hint": item.accessibilityHint ?? "", "badge": item.badgeValue ?? "",
+      "title": item.title ?? "", "identities": identity,
+    ])
+    guard failures.isEmpty, step < 2 else { return finish() }
+    let id = step == 0 ? "filter-2" : "filter-3"
+    guard
+      let button = host.views.values.first(where: { $0.accessibilityIdentifier == id })
+        as? UIControl
+    else {
+      failures.append("missing \(id)")
+      return finish()
+    }
+    waitingFor = snapshot.header.revision
+    step += 1
+    button.sendActions(for: .touchUpInside)
+    poll()
+  }
+  private var plot: UIAccessibilityElement?
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {
     guard let window = host.window else { return poll() }
     window.layoutIfNeeded()
-    let elements = (host.accessibilityElements ?? []).compactMap { $0 as? UIView }
+    let description: String? = ["Uses the default time", "Uses your chosen time", nil][step]
+    let first = records.first?["identities"] as? [NSObject] ?? []
+    for case let element as UIAccessibilityElement in first
+    where element.accessibilityHint != (element.accessibilityLabel == "Report" ? nil : description)
+    {
+      failures.append("stale hint on \(element.accessibilityLabel ?? "-") at step \(step)")
+    }
+    if step == 2 && plot?.accessibilityHint != nil { failures.append("held plot has stale hint") }
+    let objects = (host.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+    let charts = objects.filter { $0.accessibilityLabel == "Chart" }
+    if charts.count != 1 || !charts[0].isAccessibilityElement
+      || !charts[0].accessibilityTraits.contains(.image)
+      || objects.contains(where: { $0.accessibilityLabel == "Example" })
+    {
+      failures.append("Chart must be a single image with no separate text stop")
+    }
+    let elements = objects.compactMap { $0 as? UIView }
     func element(_ id: String) -> UIView? {
       let matches = elements.filter {
         $0.accessibilityIdentifier == id && $0.isAccessibilityElement
@@ -123,6 +209,7 @@ final class AccessibilityChecks {
       return matches.count == 1 ? matches.first : nil
     }
     guard let line = element("line"), let guide = element("guide"),
+      let filter = element("standalone"), let advance = element("advance"),
       let button = element("inline"), let counter = element("counter") as? UILabel,
       let wrapped = element("wrapped"), let link = element("map"),
       let actions = element("actions"), let more = element("more"),
@@ -134,6 +221,58 @@ final class AccessibilityChecks {
     else {
       failures.append("missing or duplicate inline element")
       return finish()
+    }
+    let hint = step == 0 ? "Shows only favorites" : "Shows all items"
+    if filter.accessibilityLabel != "Favorites" || filter.accessibilityHint != hint {
+      failures.append("Expected Favorites with hint ‘\(hint)’ at step \(step)")
+    }
+    if advance.accessibilityHint != (step == 0 ? "Adds one" : nil) {
+      failures.append("Wrong Advance hint at step \(step)")
+    }
+    guard let toggle = element("reminder") as? UISwitch,
+      let field = element("name") as? UITextField,
+      let star = element("star") as? UIImageView,
+      let chart = charts.first as? UIAccessibilityElement,
+      let details = objects.first(where: { $0.accessibilityLabel == "Details" })
+        as? UIAccessibilityElement,
+      let metric = element("metric"), let forecast = element("forecast"),
+      let group = objects.first(where: { $0.accessibilityLabel == "Report" })
+        as? UIAccessibilityElement,
+      let graph = objects.first(where: { $0.accessibilityLabel == "Plot" })
+    else {
+      failures.append("missing switch, field, image, viewless element or list label")
+      return finish()
+    }
+    for (control, label) in [
+      (guide, "guide"), (toggle, "Daily reminder"), (field, "Name"), (star, "Star"),
+      (chart, "Chart"), (details, "Details"),
+    ] {
+      if control.accessibilityLabel != label || control.accessibilityHint != description {
+        failures.append(
+          "\(label) at step \(step): label \(control.accessibilityLabel ?? "-"), hint \(control.accessibilityHint ?? "-")"
+        )
+      }
+    }
+    if metric.accessibilityHint != (step == 0 ? description : nil) {
+      failures.append("wrong hint on recycled label at step \(step)")
+    }
+    if !toggle.isOn || field.text != "Draft" { failures.append("switch or editor value changed") }
+    if step == 0 { plot = graph as? UIAccessibilityElement }
+    if forecast.accessibilityHint != (step == 0 ? "Details" : nil) {
+      failures.append("wrong hint on retained forecast at step \(step)")
+    }
+    if group.isAccessibilityElement != (step == 0)
+      || group.accessibilityHint != (step == 0 ? "Read" : nil)
+    {
+      failures.append("wrong retained container at step \(step)")
+    }
+    if graph.accessibilityHint != description || (step == 1 ? !(graph is UIView) : graph !== plot) {
+      failures.append(
+        "wrong plot at step \(step), \(type(of: graph)), hint \(graph.accessibilityHint ?? "-")")
+    }
+    let held: [NSObject] = [guide, toggle, field, star, chart, details, metric, forecast, group]
+    for (original, current) in zip(first, held) where original !== current {
+      failures.append("replaced \(current.accessibilityLabel ?? "-") at step \(step)")
     }
     func checkHit(_ point: CGPoint, _ expected: UIView, _ name: String) {
       let selector = NSSelectorFromString("_accessibilityHitTest:withEvent:")
@@ -150,7 +289,7 @@ final class AccessibilityChecks {
           "accessibility missed \(name): \((hit as? UIView)?.accessibilityIdentifier ?? "nil")")
       }
     }
-    for paragraph in [line, plain, wrapped] {
+    for paragraph in [line, plain, wrapped, actions] {
       let point = paragraph.convert(CGPoint(x: 4, y: 9), to: window)
       checkHit(point, paragraph, paragraph.accessibilityIdentifier!)
       if window.hitTest(point, with: nil) === paragraph {
@@ -211,6 +350,24 @@ final class AccessibilityChecks {
     if step == 0 {
       let prefix = wrapped.convert(CGPoint(x: 4, y: 9), to: window)
       if window.hitTest(prefix, with: nil) === link { failures.append("link stole the prefix") }
+      let path = link.accessibilityPath ?? UIBezierPath(rect: link.accessibilityFrame)
+      let screen = window.screen.coordinateSpace
+      let second = wrapped.convert(CGPoint(x: 4, y: 30), to: window)
+      checkHit(second, link, "directions")
+      if #available(iOS 18.0, *) {
+        for (point, target) in [(prefix, wrapped), (second, link)] {
+          let local = wrapped.convert(point, from: window)
+          if wrapped.accessibilityHitTest(local, event: nil) as? UIView !== target {
+            failures.append("paragraph missed \(target.accessibilityIdentifier!)")
+          }
+        }
+      }
+      if path.contains(window.convert(prefix, to: screen))
+        || !path.contains(link.accessibilityActivationPoint)
+        || !path.contains(window.convert(second, to: screen))
+      {
+        failures.append("wrapped link must include both words and exclude See")
+      }
     }
     if counter.text != "Count: \(step)" { failures.append("wrong count after activation") }
     var frames: [String: String] = [:]
@@ -218,8 +375,8 @@ final class AccessibilityChecks {
     for view in [line, guide, button, wrapped, link, actions, more, route] {
       frames[view.accessibilityIdentifier!] = NSCoder.string(for: view.accessibilityFrame)
     }
-    records.append(["step": step, "frames": frames])
-    guard failures.isEmpty, step == 0 else { return finish() }
+    records.append(["step": step, "frames": frames, "identities": held])
+    guard failures.isEmpty, step < 2 else { return finish() }
     waitingFor = snapshot.header.revision
     step += 1
     guard button.accessibilityActivate() else {
@@ -272,7 +429,7 @@ final class AccessibilityChecks {
       failures.append("visibility work needs the control \(name)")
       return finish()
     }
-    guard hittable(control) else {
+    guard hitControl(control) === control else {
       failures.append("visibility control \(name) is not hittable")
       return finish()
     }

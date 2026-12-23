@@ -62,6 +62,64 @@ fn painted(source: &str, size: (u32, u32)) -> Frame {
     host.frame().unwrap().clone()
 }
 
+#[test]
+fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
+    let width = exact_linux::font::width("wwwww");
+    let render = |text, space, policy| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      text "{text}" width={width} white-space="{space}" overflow-wrap="{policy}"
+      text "Next"
+"#
+        );
+        painted(&source, (160, 96))
+    };
+    let word = "wwwwwwwwwwww";
+    let single = render(word, "normal", "normal");
+    let wrapped = render("wwwww\\nwwwww\\nww", "pre-wrap", "normal");
+    assert!(single != wrapped);
+    for policy in ["break-word", "anywhere"] {
+        for space in ["nowrap", "pre"] {
+            assert!(render(word, space, policy) == single, "{policy}, {space}");
+        }
+        for space in ["normal", "pre-wrap", "pre-line"] {
+            assert!(render(word, space, policy) == wrapped, "{policy}, {space}");
+        }
+    }
+}
+
+#[test]
+fn seeded_fractional_boxes_break_where_layout_measured() {
+    let five = exact_linux::font::width("wwwww") as f32;
+    // Between snapped edges, the first box is a pixel narrower than the width layout
+    // offers and the second a pixel wider. The last one reaches five letters only with the
+    // sixty-fourth of a pixel that layout adds.
+    for (left, width, lines) in [
+        (0.5, five - 0.5, "wwwww\\nwwwww"),
+        (0.4, five - 0.6, "wwww\\nwwww\\nww"),
+        (0.25, five - 0.515625, "wwwww\\nwwwww"),
+    ] {
+        let render = |text, space, policy| {
+            let source = format!(
+                r#"component App:
+  view:
+    column padding="0px 0px 0px {left}px":
+      text "{text}" width={width} white-space="{space}" overflow-wrap="{policy}"
+      text "Next"
+"#
+            );
+            painted(&source, (160, 96))
+        };
+        let explicit = render(lines, "pre-wrap", "normal");
+        for policy in ["break-word", "anywhere"] {
+            let broken = render("wwwwwwwwww", "normal", policy);
+            assert!(broken == explicit, "{policy} from {left}");
+        }
+    }
+}
+
 fn close(a: u32, b: u32) -> bool {
     (0..3).all(|c| ((a >> (8 * c) & 0xff) as i32 - (b >> (8 * c) & 0xff) as i32).abs() <= ROUNDING)
 }
@@ -245,6 +303,51 @@ fn seeded_opaque_text_agrees_with_individual_clipped_dots() {
 }
 
 #[test]
+fn seeded_corner_cuts_match_pixel_centres() {
+    use exact_linux::frame::{Clip, Rect};
+
+    for (rx, ry) in [
+        (1, 1),
+        (17, 17),
+        (35, 12),
+        (12, 35),
+        (128, 128),
+        (129, 129),
+        (129, 13),
+        (13, 129),
+        (13, 65536),
+        (65536, 65536),
+        (65536, 48000),
+    ] {
+        let rect = Rect {
+            x: -rx,
+            y: 0,
+            w: 2 * rx,
+            h: 2 * ry,
+        };
+        let clip = Clip {
+            rect,
+            round: Some((rect, [(rx, ry); 4])),
+        };
+        let mut above = clip;
+        above.rect.y = -1;
+        assert_eq!(above.columns(-1, -rx, rx), (0, 0));
+        for y in 0..2 * ry {
+            let (left, right) = clip.columns(y, -rx, rx);
+            let inside = |x: i32| {
+                let dx = i128::from(2 * x + 1) * i128::from(ry);
+                let dy = i128::from(2 * (y - ry) + 1) * i128::from(rx);
+                dx * dx + dy * dy <= (2 * i128::from(rx) * i128::from(ry)).pow(2)
+            };
+            assert!((0..=rx).contains(&right));
+            assert_eq!(left, -right);
+            assert!(!inside(right));
+            assert!(right == 0 || inside(right - 1));
+        }
+    }
+}
+
+#[test]
 fn seeded_fill_and_inversion_cover_the_same_centres() {
     use exact_linux::frame::{Clip, Rect, SQUARE};
 
@@ -301,7 +404,7 @@ fn seeded_sibling_ranks_change_order_but_leave_ties_in_source_order() {
         let plan = contract::compile(&source).unwrap();
         let host: Host = Host::boot(plan, "/", (), (), (64, 48)).unwrap();
         let mut quads = Vec::new();
-        host.stage_quads(Vec::new(), &mut quads);
+        host.stage_layers::<false>(Vec::new(), &mut quads, |_| Default::default());
         quads.into_iter().map(|q| q.rgba).collect::<Vec<_>>()
     };
     let high = "position=\"relative\" z-index=2";
@@ -428,9 +531,11 @@ fn seeded_pixel_snap_preserves_half_steps_and_saturates() {
     let below = f32::from_bits(0.5_f32.to_bits() - 1);
     // Adding half a pixel in single precision puts this value on the wrong side.
     assert_eq!((below + 0.5) as i32, 1);
+    // On Windows GNU, roundf can also round this neighbour up. Widen each finished edge.
+    let nearest = |n: f32| f64::from(n).round() as i32;
+    assert_eq!([below, -below, 0.5, -0.5].map(nearest), [0, 0, 1, -1]);
     let check = |x: f32, y: f32, w: f32, h: f32| {
-        let (left, top) = (x.round() as i32, y.round() as i32);
-        let (right, bottom) = ((x + w).round() as i32, (y + h).round() as i32);
+        let [left, top, right, bottom] = [x, y, x + w, y + h].map(nearest);
         assert_eq!(
             Rect::snap(x, y, w, h),
             Rect {

@@ -4,6 +4,32 @@ use super::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 
+impl GridBaselines {
+    /// The shared baselines of the first and last rows, or an item's where none is shared
+    /// and in lanes.
+    fn export(&self, rows: &AxisSizing, start: LayoutUnit, lanes: bool) -> Baselines {
+        let line = |row, last, fallback| {
+            if lanes {
+                return fallback;
+            }
+            let first = self.shared[1][0].get(&row);
+            let end = self.shared[1][1].get(&(row + 1));
+            if first.is_none() && end.is_none() {
+                return fallback;
+            }
+            let (origin, size) = rows.area(row..row + 1);
+            let row_start = i64::from(start.raw()) + origin;
+            let first = first.map(|distance| unit(row_start + distance));
+            let end = end.map(|distance| unit(row_start + i64::from(size.raw()) - distance));
+            if last { end.or(first) } else { first.or(end) }.unwrap_or(fallback)
+        };
+        Baselines {
+            first: self.first.map(|((row, _), b)| line(row, false, b)),
+            last: self.last.map(|((end, _), b)| line(end - 1, true, b)),
+        }
+    }
+}
+
 impl GridFrame {
     #[cold]
     #[inline(never)]
@@ -11,13 +37,8 @@ impl GridFrame {
         &mut self,
         ctx: &StepContext<'_>,
     ) -> Result<Option<FrameStep>, UnitDiagnostic> {
-        let direct = self
-            .placement
-            .as_ref()
-            .unwrap()
-            .out_of_flow
-            .get(self.index)
-            .copied();
+        let placement = self.placement.as_ref().unwrap();
+        let direct = placement.out_of_flow.get(self.index).copied();
         let (node, inherited) = if let Some(node) = direct {
             self.index += 1;
             (node, None)
@@ -50,8 +71,10 @@ impl GridFrame {
             && style.position == Position::Absolute
             && inherited.is_none_or(|entry| entry.containing_block.is_none())
         {
-            let placement = self.placement.as_ref().unwrap();
             edges = core::array::from_fn(|axis| {
+                if self.stack_axis() == Some(axis) {
+                    return [None; 2];
+                }
                 let sizing = self.axes[axis].as_ref().unwrap();
                 let lines = placement.positioned_lines(axis, style.grid_item.placement[axis]);
                 core::array::from_fn(|side| {
@@ -66,24 +89,6 @@ impl GridFrame {
             self.out_of_flow.push(position.static_entry());
             return Ok(None);
         }
-        if position.needs_intrinsic(style) {
-            let sp = &position.space;
-            let step = Self::child_question(
-                ctx,
-                node,
-                QuestionKind::Intrinsic(IntrinsicInput {
-                    writing: sp.writing,
-                    epoch: ctx.tree.epoch(node),
-                    env: sp.env,
-                    percent_basis: sp.percent_basis,
-                    definite_block: sp.fixed[1].map(|(size, _)| size),
-                    ignore_preferred_inline_size: false,
-                    ignore_inline_bounds: false,
-                }),
-            );
-            self.pending = Some(Pending::PositionedIntrinsic(position));
-            return Ok(Some(step));
-        }
         Ok(Some(self.ask_positioned(ctx, position)))
     }
 
@@ -94,13 +99,12 @@ impl GridFrame {
         ctx: &StepContext<'_>,
         position: Positioned,
     ) -> FrameStep {
-        let kind = if matches!(self.kind, QuestionKind::Measure(_)) {
-            QuestionKind::Measure(position.space.clone())
-        } else {
-            QuestionKind::Layout(position.space.clone())
-        };
+        let kind = position.fit.question(
+            ctx.tree.epoch(position.node),
+            matches!(self.kind, QuestionKind::Measure(_)),
+        );
         let step = Self::child_question(ctx, position.node, kind);
-        self.pending = Some(Pending::PositionedLayout(position));
+        self.pending = Some(Pending::Positioned(position));
         step
     }
 
@@ -122,97 +126,169 @@ impl GridFrame {
                 !f.out_of_flow.is_empty(),
             )
         });
-        let writing = self.geometry.as_ref().unwrap().writing;
-        let orthogonal = writing.mode.is_vertical() != style.writing.mode.is_vertical();
+        let parent = self.geometry.as_ref().unwrap();
+        let writing = parent.writing;
         let size = logical_size(writing, f_size);
         let row = self.range(item, 1);
         let column = self.range(item, 0).start;
         let mut offset = core::array::from_fn(|axis| geometry.offset(axis, size[axis]));
+        let mut area = geometry.size.map(Some);
+        let stack = self.stack_axis();
+        if let Some(stack) = stack {
+            offset[stack] += self.axes[stack].as_ref().unwrap().tracks[0].start;
+            area[stack] = parent.definite(stack);
+        }
         for axis in 0..2 {
-            let Some((b, use_end)) = geometry.baseline(writing, axis, size[axis], f_baselines)
+            let Some((b, use_end)) = geometry.baseline(parent, axis, size[axis], f_baselines)
             else {
                 continue;
             };
-            let track = self.range(item, axis);
-            if !use_end {
-                if let Some(&shared) = self.baselines.shared[axis].get(&track.start) {
-                    offset[axis] = geometry.origin[axis] + shared - i64::from(b.raw());
-                }
+            let (side, line) = sharing_edge(self.range(item, axis), use_end);
+            let Some(&distance) = self.baselines.shared[axis][side].get(&line) else {
+                continue;
+            };
+            let shared = if use_end {
+                i64::from(geometry.size[axis].raw()) - distance
             } else {
-                let key = track.end.saturating_sub(1);
-                if let Some(&shared_descent) = self.baselines.shared_last[axis].get(&key) {
-                    offset[axis] = geometry.origin[axis] + i64::from(geometry.size[axis].raw())
-                        - shared_descent
-                        - i64::from(b.raw());
-                }
-            }
+                distance
+            };
+            offset[axis] = geometry.origin[axis] + shared - i64::from(b.raw());
         }
+        let lines = &mut self.baselines;
         let first = (row.start, column);
         let last = (row.end, column);
-        let own_baseline = |child: Option<LayoutUnit>| {
-            let b = if orthogonal {
-                size[1]
-            } else {
-                child.unwrap_or(size[1])
-            };
-            unit(offset[1] + i64::from(b.raw()))
-        };
-        if self.baselines.first.is_none_or(|(key, _)| first < key) {
-            self.baselines.first = Some((first, own_baseline(f_baselines.first)));
-        }
-        if self.baselines.last.is_none_or(|(key, _)| last >= key) {
-            self.baselines.last =
-                Some((last, own_baseline(f_baselines.last.or(f_baselines.first))));
-        }
-        let flow = physical_offset(writing, self.logical_size(), size, offset);
-        let mut offset = flow;
-        if style.position == Position::Relative {
-            let delta = relative_offset(
-                style.inset,
-                geometry.size.map(Some),
-                writing,
-                ctx.tree.calc_table(),
-            )?;
-            offset.x = offset.x + delta.x;
-            offset.y = offset.y + delta.y;
-        }
-        if let Some(scroll) = &mut self.scroll_content {
-            let axes = logical_edges(writing, [0, 1, 2, 3]);
-            let mut margin = [LayoutUnit::ZERO; 4];
-            for axis in 0..2 {
-                for side in 0..2 {
-                    margin[axes[axis][side]] = geometry.margin[axis][side].unwrap_or_default();
+        if self.placement.as_ref().unwrap().has_table_parts {
+            // A row without a shared baseline uses the furthest content edge of the cells
+            // that start in it, within the row, or else its top (CSS Tables 3 §3.10).
+            let cell =
+                style.display == Display::TableCell || style.part == Some(BoxPart::TableCell);
+            if cell || style.part == Some(BoxPart::TableRow) {
+                let mut height = LayoutUnit::ZERO;
+                if cell {
+                    let edges = ctx.arena.with(id, |f| {
+                        logical_sides(writing, f.padding)[1][1]
+                            + logical_sides(writing, f.border)[1][1]
+                    });
+                    let rows = self.axes[1].as_ref().unwrap();
+                    let (_, room) = rows.area(row.start..row.start + 1);
+                    height = (size[1].min(room) - edges).max(LayoutUnit::ZERO);
+                }
+                let edge = unit(offset[1] + i64::from(height.raw()));
+                let key = (row.start, 0);
+                if lines
+                    .first
+                    .is_none_or(|(k, b)| key < k || key == k && edge > b)
+                {
+                    lines.first = Some((key, edge));
+                }
+                let key = (row.start + 1, 0);
+                if lines.last.is_none_or(|last| (key, edge) > last) {
+                    lines.last = Some((key, edge));
                 }
             }
-            scroll.include_flow(
-                flow,
-                f_size,
-                sides(margin),
-                self.geometry.as_ref().unwrap().padding,
-                writing.reversed_physical_axes(),
-            );
+        } else if !style.grid_container.projected_subgrid && stack != Some(1) {
+            let [start, end] = f_baselines
+                .for_export(
+                    writing.mode,
+                    parent.text_orientation,
+                    style.writing.mode,
+                    size[1],
+                )
+                .map(|b| unit(offset[1] + i64::from(b.raw())));
+            if lines.first.is_none_or(|(key, _)| first < key) {
+                lines.first = Some((first, start));
+            }
+            // Row lanes export the first item of their last row, and a grid the last one.
+            if lines
+                .last
+                .is_none_or(|(key, _)| last > key || last == key && stack.is_none())
+            {
+                lines.last = Some((last, end));
+            }
         }
-        self.place_fragment_with(ctx, id, offset, f_overflow, f_size, has_oof, true, true);
+        let flow = physical_offset(writing, self.logical_size(), size, offset);
+        let mut relative = LayoutPoint::default();
+        if style.position == Position::Relative {
+            relative = relative_offset(style.inset, area, writing, ctx.tree.calc_table())?;
+        }
+        let offset = LayoutPoint {
+            x: flow.x + relative.x,
+            y: flow.y + relative.y,
+        };
+        if self.lanes.is_some() {
+            self.note_placed(index, f_size, f_overflow, offset, relative);
+            self.note_lines(ctx, index, f_baselines);
+        }
+        let placed = PlacedChild {
+            offset,
+            fragment: id,
+        };
+        self.place_fragment(ctx, placed, f_overflow, has_oof, true);
         self.laid_out_held_from = index + 1;
         Ok(())
+    }
+
+    /// A grid scroll container's reversed physical axes; content alignment
+    /// opens no start side (the pinned browser's `scroll-content-alignment`
+    /// controls).
+    pub(crate) fn scroll_axes(style: &BoxStyle) -> [bool; 2] {
+        style.writing.reversed_physical_axes()
+    }
+
+    pub(crate) fn place_fragment(
+        &mut self,
+        ctx: &StepContext<'_>,
+        placed: PlacedChild,
+        overflow: LayoutRect,
+        has_oof: bool,
+        in_flow: bool,
+    ) {
+        let offset = placed.offset;
+        // One accumulator a contribution: a scroll container publishes its
+        // scroll bounds; any other grid its overflow rectangle, which a
+        // child's contribution already unites with its border box.
+        if self.scroll_content.is_some() {
+            let style = ctx.tree.style(ctx.node);
+            let port = style.scrollport(physical_size(style.writing, self.logical_size()));
+            let axes = Self::scroll_axes(style);
+            let scroll = self.scroll_content.as_mut().unwrap();
+            scroll.include_reachable(overflow, offset, port, axes);
+        } else {
+            self.overflow = union(self.overflow, overflow, offset);
+        }
+        // In-flow fragments are held from layout through placement.
+        if in_flow {
+            self.children.push_retained(ctx.arena, placed);
+        } else {
+            self.children.push(ctx.arena, placed);
+        }
+        if has_oof {
+            self.phase = Phase::Forward(0, in_flow);
+        }
+    }
+
+    pub(crate) fn finish_layout(&mut self) -> FrameStep {
+        FrameStep::Finish(FrameAnswer::Layout(self.refs.root.take().unwrap()))
     }
 
     #[inline(never)]
     pub(crate) fn publish(&mut self, ctx: &StepContext<'_>) {
         let geometry = self.geometry.as_ref().unwrap();
-        let proof = if geometry.definite_block
-            && geometry.basis[1] == Some(self.axes[1].as_ref().unwrap().inner)
-        {
-            HeightProof::Definite
-        } else if self.measured_block {
-            HeightProof::Measured
-        } else {
-            HeightProof::Unproved
-        };
+        let inner = self.axes[1].as_ref().unwrap().fit.inner;
+        let proof = geometry.height_proof(inner, self.measured_block, self.lanes.is_some());
         let style = ctx.tree.style(ctx.node);
         let size = physical_size(geometry.writing, self.logical_size());
         let reverse = Self::scroll_axes(style);
-        let spans = [0, 1].map(|axis| self.axes[axis].as_ref().and_then(AxisSizing::track_span));
+        // The tracks hold the items' margins and end before the padding (CSS Grid 2 §7.1);
+        // an item itself adds visual overflow only. Chromium counts a stack from the start
+        // of its container, wherever it is aligned.
+        let spans = [0, 1].map(|axis| {
+            let [start, end] = self.axes[axis].as_ref()?.track_span();
+            Some(match self.stack_axis() == Some(axis) {
+                true => [0, end - start],
+                false => [start, end],
+            })
+        });
         let container = self.logical_size();
         if let (Some(scroll), [Some(inline), Some(block)]) = (&mut self.scroll_content, spans) {
             let span = [inline, block];
@@ -230,28 +306,35 @@ impl GridFrame {
         let scroll = self
             .scroll_content
             .and_then(|content| content.finish(style, size, reverse));
-        self.refs.root = Some(
-            ctx.arena.insert(Fragment {
-                node: ctx.node,
-                key: ctx.key.expect("grid layout has a space key"),
-                size,
-                children: core::mem::take(&mut self.children),
-                out_of_flow: core::mem::take(&mut self.out_of_flow).into_boxed_slice(),
-                baselines: Baselines {
-                    first: self.baselines.first.map(|(_, value)| value),
-                    last: self.baselines.last.map(|(_, value)| value),
-                },
-                padding: geometry.padding,
-                border: style.border,
-                overflow: scroll
-                    .as_deref()
-                    .map_or(self.overflow, |scroll| scroll.border_overflow(size)),
-                scroll,
-                proof,
-                provisional: ctx.provisional,
-                ..Default::default()
-            }),
-        );
+        let rows = self.axes[1].as_ref().unwrap();
+        let lanes = self.lanes.as_ref();
+        let baselines = lanes
+            .and_then(|lanes| lanes.baselines())
+            .unwrap_or_else(|| {
+                self.baselines
+                    .export(rows, geometry.start[1], lanes.is_some())
+            });
+        let root = ctx.arena.insert(Fragment {
+            node: ctx.node,
+            key: ctx.key.expect("grid layout has a space key"),
+            size,
+            children: core::mem::take(&mut self.children),
+            out_of_flow: core::mem::take(&mut self.out_of_flow).into_boxed_slice(),
+            baselines,
+            padding: geometry.padding,
+            border: style.border,
+            overflow: scroll
+                .as_deref()
+                .map_or(self.overflow, |scroll| scroll.border_overflow(size)),
+            scroll,
+            proof,
+            provisional: ctx.provisional,
+            ..Default::default()
+        });
+        if self.lanes.is_some() {
+            self.record_lanes(ctx, root);
+        }
+        self.refs.root = Some(root);
         self.phase = Phase::Release;
     }
 }

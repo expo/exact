@@ -243,6 +243,77 @@ extension ExactMacAppDelegate {
       guard let snapshot = host.snapshot, let bar = find("bar"), let title = find("title-0"),
         macCoreOffMain == expectsWorker
       else { fatalError("missing labels or worker") }
+      for name in ["heading", "default-heading"] {
+        let font = (host.views[find(name)!] as! SceneTextView).label!.font
+        let bold = name == "heading" && heavy
+        let expected = NSFont.systemFont(ofSize: 31, weight: bold ? .bold : .regular)
+        if font != expected { fatalError("\(name) drew \(font) instead of \(expected)") }
+      }
+      guard let readerID = find("reader"), let reader = host.views[readerID] as? SceneTextView,
+        let paragraph = MacParagraph.reader(reader)
+      else { fatalError("missing selectable label") }
+      let expectedFrame =
+        heavy
+        ? CGRect(x: 2, y: 2, width: 206, height: 32)
+        : CGRect(x: 52, y: 9, width: 143, height: 22)
+      guard paragraph.frame == expectedFrame else {
+        fatalError("selectable text at \(scale)x got \(paragraph.frame), expected \(expectedFrame)")
+      }
+      guard let clippedID = find("clipped"), let clipped = host.views[clippedID] as? SceneTextView,
+        let linkID = find("message"), let link = host.views[linkID] as? SceneLinkTextView
+      else { fatalError("missing inline link") }
+      func hit(_ x: CGFloat) -> NSView? {
+        clipped.hitTest(clipped.convert(NSPoint(x: x, y: 8), to: clipped.superview))
+      }
+      guard hit(20) === link && hit(5) !== link else {
+        fatalError("inline link missed the left inset")
+      }
+      guard hit(80) !== link else {
+        fatalError("inline link accepted a click in the right padding")
+      }
+      guard let size = find("size"), let sized = host.views[size] as? SceneTextView,
+        let sizeLabel = sized.label, sizeLabel.text == "Size",
+        let face = sized.readerText(sizeLabel).attribute(.font, at: 0, effectiveRange: nil)
+          as? NSFont,
+        face.pointSize == (heavy ? 1 : 13)
+      else {
+        fatalError("Markdown lost its text across a zero font size")
+      }
+      for (name, prefix) in [("reply", ""), ("nested", "Prefix ")] {
+        guard let reply = find(name), let view = host.views[reply] as? SceneTextView,
+          let paragraph = view.label, paragraph.text == prefix + "Updated and Today"
+        else { fatalError("Markdown reply lost its displayed text") }
+        let attributed = view.readerText(paragraph)
+        if !prefix.isEmpty {
+          let ink =
+            attributed.attribute(.foregroundColor, at: prefix.utf16.count, effectiveRange: nil)
+            as? NSColor
+          guard ink == packedNSColor(0xFF00_00FF) else {
+            fatalError("Nested Markdown lost the leaf color")
+          }
+        }
+        let bold =
+          attributed.attribute(
+            .font, at: prefix.utf16.count + (heavy ? 0 : 12), effectiveRange: nil) as! NSFont
+        let code =
+          attributed.attribute(
+            .font, at: prefix.utf16.count + (heavy ? 12 : 0), effectiveRange: nil) as! NSFont
+        guard bold.fontDescriptor.symbolicTraits.contains(.bold), code.isFixedPitch,
+          abs(view.frame.width - attributed.size().width) < 2
+        else {
+          fatalError(
+            "Markdown fonts or width differ: \(bold), \(code), \(view.frame.width), \(attributed.size().width)"
+          )
+        }
+      }
+      guard let format = find("format"), let changed = host.views[format] as? SceneTextView,
+        let line = changed.label, line.text == (heavy ? "📌 **Up**" : "📌 Up")
+      else { fatalError("Changing markup lost the source or ignored nowrap") }
+      let styled = changed.readerText(line)
+      let word = styled.attribute(.font, at: 3, effectiveRange: nil) as! NSFont
+      guard word.fontDescriptor.symbolicTraits.contains(.bold) == !heavy,
+        abs(changed.frame.width - styled.size().width) < 2
+      else { fatalError("Changing markup left stale font runs or width") }
       guard let summary = find("summary"),
         let text = host.views[summary] as? SceneTextView, let label = text.label
       else { fatalError("missing inline paragraph") }
@@ -327,7 +398,9 @@ extension ExactMacAppDelegate {
           "nested button at \(scale)x moved=\(heavy) has frame \(button) with divider at \(divider.minX), offset \(top)"
         )
       }
-      guard let icon = host.views[find("plus")!] as? SceneVectorView,
+      let icon = host.views[find("plus")!] as! SceneVectorView
+      icon.displayIfNeeded()
+      guard
         let shape = icon.layer?.sublayers?.first?.sublayers?.compactMap({ $0 as? CAShapeLayer })
           .first
       else { fatalError("missing vector shape") }

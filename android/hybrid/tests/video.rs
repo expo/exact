@@ -4,9 +4,50 @@
 
 mod wire;
 
+/// Runs the source selection of `build.sh` for an app with a video, with images, both or neither.
+#[cfg(unix)]
+#[test]
+fn a_video_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
+    let hybrid = env!("CARGO_MANIFEST_DIR");
+    let recipe = std::fs::read_to_string(format!("{hybrid}/build.sh")).unwrap();
+    let block = |feature: &str| {
+        let start = format!("if [ \"$has_{feature}\" = \"1\" ]; then\n    set -- ");
+        assert_eq!(recipe.matches(&start).count(), 1, "{feature}");
+        let (_, rest) = recipe.split_once(&start).unwrap();
+        format!("{start}{}\nfi\n", rest.split_once("\nfi\n").unwrap().0)
+    };
+    let script = format!(
+        "root=$1 has_video=$2 has_images=$3 has_video_controls=0 has_image_events=0\n\
+         has_image_sizes=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+         set --\n{}{}printf '%s\\n' \"$@\"",
+        block("video"),
+        block("images")
+    );
+    for (video, images, expected) in [
+        ("1", "0", &["AppFiles.kt"][..]),
+        ("0", "1", &["AppFiles.kt", "AppImages.kt"]),
+        ("1", "1", &["AppFiles.kt", "AppImages.kt"]),
+        ("0", "0", &[]),
+    ] {
+        let run = std::process::Command::new("sh")
+            .args(["-euc", &script, "sh"])
+            .arg(format!("{hybrid}/../.."))
+            .args([video, images])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        let sources = String::from_utf8(run.stdout).unwrap();
+        let names: Vec<_> = sources
+            .lines()
+            .filter_map(|path| path.rsplit('/').next())
+            .filter(|name| name.starts_with("App"))
+            .collect();
+        assert_eq!(names, expected, "video {video}, images {images}");
+    }
+}
+
 #[cfg(all(exact_native, exact_video))]
 mod video_tests {
-    use exact_android::video::{decode_video_tail, VIDEO_TAIL_MAGIC};
     use exact_android::{FixedMeasure, Session};
     use exact_engine_api::{SafeAreaInsets, Viewport};
 
@@ -30,6 +71,9 @@ component App
   state isPaused = false
   state isMuted = true
   state showHero = true
+  state speed = 1
+  state loudness = 1
+  state time = 0
   action swapClip
     clip = "assets/videos/demo-b.m4v"
   action togglePause
@@ -38,25 +82,25 @@ component App
     isMuted = !isMuted
   action toggleHero
     showHero = !showHero
+  action skipAhead
+    speed = 2
+    loudness = 0.25
+    time = 12.5
   view
     column width="100%" height="100%"
       if showHero
-        video clip paused=isPaused loop=true muted=isMuted playsinline=true object-fit="cover" width="100%" height=320 border-radius=16 testId="hero-video"
+        video clip paused=isPaused loop=true muted=isMuted playbackRate=speed volume=loudness currentTime=time playsinline=true object-fit="cover" width="100%" height=320 border-radius=16 testId="hero-video"
       button press=swapClip testId="swap"
         text "Swap"
       button press=togglePause testId="pause"
         text "Pause"
       button press=toggleMute testId="mute"
         text "Mute"
+      button press=skipAhead testId="skip"
+        text "Skip"
       button press=toggleHero testId="toggle-hero"
         text "Toggle"
 "##;
-
-    fn extract_exvd(delta: &[u8]) -> Option<exact_android::video::VideoTail> {
-        let magic = VIDEO_TAIL_MAGIC.to_le_bytes();
-        let pos = delta.windows(4).rposition(|w| w == magic)?;
-        decode_video_tail(&delta[pos..])
-    }
 
     fn find_button(session: &Session, test_id: &str) -> (u32, u32) {
         let rev = session.snapshot().header.revision;
@@ -95,10 +139,11 @@ component App
         .unwrap();
 
         // 1. Initial whole delta includes VideoMedia row in snapshot and EXVD tail.
+        let mut mirror = crate::wire::Mirror::default();
         let d1 = session
             .take_and_acknowledge_delta()
             .expect("initial whole delta");
-        let tail1 = extract_exvd(&d1).expect("initial EXVD video tail");
+        let tail1 = mirror.apply(&d1).video.expect("initial EXVD video tail");
         assert!(tail1.whole);
         assert_eq!(tail1.upserts.len(), 1);
         let v1 = &tail1.upserts[0];
@@ -109,6 +154,7 @@ component App
         assert_ne!(v1.flags & (1 << 2), 0, "muted=true");
         assert_ne!(v1.flags & (1 << 3), 0, "playsinline=true");
         assert_ne!(v1.flags & (1 << 4), 0, "local asset marked bundled");
+        assert_eq!(v1.playback, [1., 1., 0.]);
         let video_id = v1.node;
         let video_node = session
             .snapshot()
@@ -123,7 +169,10 @@ component App
         let d2 = session
             .take_and_acknowledge_delta()
             .expect("delta after pause");
-        let tail2 = extract_exvd(&d2).expect("incremental EXVD tail after pause");
+        let tail2 = mirror
+            .apply(&d2)
+            .video
+            .expect("incremental EXVD tail after pause");
         assert!(!tail2.whole);
         assert_eq!(tail2.upserts.len(), 1);
         assert_ne!(tail2.upserts[0].flags & (1 << 0), 0, "paused=true");
@@ -135,7 +184,10 @@ component App
         let d3 = session
             .take_and_acknowledge_delta()
             .expect("delta after src swap");
-        let tail3 = extract_exvd(&d3).expect("incremental EXVD tail after src swap");
+        let tail3 = mirror
+            .apply(&d3)
+            .video
+            .expect("incremental EXVD tail after src swap");
         assert_eq!(tail3.upserts[0].src, "assets/videos/demo-b.m4v");
 
         // 4. Dynamic `muted` toggle clears muted bit.
@@ -144,10 +196,26 @@ component App
         let d4 = session
             .take_and_acknowledge_delta()
             .expect("delta after unmute");
-        let tail4 = extract_exvd(&d4).expect("incremental EXVD tail after unmute");
+        let tail4 = mirror
+            .apply(&d4)
+            .video
+            .expect("incremental EXVD tail after unmute");
         assert_eq!(tail4.upserts[0].flags & (1 << 2), 0, "muted=false");
 
-        // 5. Conditional unmount retires video node and emits removal in EXVD tail.
+        // 5. Volume, speed and time reach the player without another change.
+        let (skip_id, skip_gen) = find_button(&session, "Skip");
+        assert!(session.press(session.snapshot().header.revision, skip_id, skip_gen, 35));
+        let d5 = session
+            .take_and_acknowledge_delta()
+            .expect("delta after skip");
+        let tail5 = mirror
+            .apply(&d5)
+            .video
+            .expect("incremental EXVD tail after skip");
+        assert_eq!(tail5.upserts[0].playback, [0.25, 2., 12.5]);
+        assert_eq!(tail5.upserts[0].flags, tail4.upserts[0].flags);
+
+        // 6. Conditional unmount retires video node and emits removal in EXVD tail.
         let (toggle_id, toggle_gen) = find_button(&session, "Toggle");
         assert!(session.press(
             session.snapshot().header.revision,
@@ -155,12 +223,15 @@ component App
             toggle_gen,
             40
         ));
-        let d5 = session
+        let d6 = session
             .take_and_acknowledge_delta()
             .expect("delta after conditional unmount");
-        let tail5 = extract_exvd(&d5).expect("EXVD removal tail after unmount");
-        assert_eq!(tail5.removals, vec![video_id]);
-        assert!(tail5.upserts.is_empty());
+        let tail6 = mirror
+            .apply(&d6)
+            .video
+            .expect("EXVD removal tail after unmount");
+        assert_eq!(tail6.removals, vec![video_id]);
+        assert!(tail6.upserts.is_empty());
     }
 
     #[test]
@@ -182,7 +253,10 @@ component App
         )
         .unwrap();
         let delta = session.take_and_acknowledge_delta().unwrap();
-        let tail = extract_exvd(&delta).expect("EXVD tail");
+        let tail = crate::wire::Mirror::default()
+            .apply(&delta)
+            .video
+            .expect("EXVD tail");
         assert_eq!(tail.upserts.len(), 1);
         assert_ne!(
             tail.upserts[0].flags & (1 << 0),
@@ -210,7 +284,10 @@ component App
         )
         .unwrap();
         let delta = session.take_and_acknowledge_delta().unwrap();
-        let tail = extract_exvd(&delta).expect("EXVD tail");
+        let tail = crate::wire::Mirror::default()
+            .apply(&delta)
+            .video
+            .expect("EXVD tail");
         assert_eq!(tail.upserts.len(), 1);
         assert_eq!(tail.upserts[0].flags & (1 << 0), 0, "autoplay=true plays");
         assert_eq!(
@@ -219,43 +296,209 @@ component App
             "file:// URI must never be classified as bundled"
         );
     }
+
+    #[cfg(exact_android_canvas)]
+    #[test]
+    fn video_controls_projects_bit5_and_toggles_dynamically_in_exvd() {
+        const CONTROLS_APP: &str = r##"
+component App
+  state showControls = false
+  state showVideo = true
+  action toggleControls
+    showControls = !showControls
+  action toggleVideo
+    showVideo = !showVideo
+  view
+    column width="100%" height="100%"
+      video "assets/videos/static.mp4" controls=true muted=true width=320 height=180
+      if showVideo
+        video "assets/videos/dynamic.mp4" controls=showControls paused=false loop=true muted=true playsinline=true width=320 height=180
+      button press=toggleControls
+        text "Controls"
+      button press=toggleVideo
+        text "Video"
+"##;
+        let plan_bytes = compile_plan(CONTROLS_APP);
+        let decoded = exact_plan::Plan::decode(&plan_bytes).unwrap();
+        assert!(exact_core_link::plan_uses_video(&decoded));
+        assert!(exact_core_link::plan_uses_video_controls(&decoded));
+
+        let mut session = Session::boot(
+            &plan_bytes,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+
+        let d1 = session
+            .take_and_acknowledge_delta()
+            .expect("initial whole delta");
+        let mut mirror = crate::wire::Mirror::default();
+        let tail1 = mirror.apply(&d1).video.expect("initial EXVD video tail");
+        assert!(tail1.whole);
+        assert_eq!(tail1.upserts.len(), 2);
+        let static_row = tail1
+            .upserts
+            .iter()
+            .find(|r| r.src == "assets/videos/static.mp4")
+            .expect("static controls video");
+        let dynamic_row = tail1
+            .upserts
+            .iter()
+            .find(|r| r.src == "assets/videos/dynamic.mp4")
+            .expect("dynamic controls video");
+        assert_ne!(static_row.flags & (1 << 5), 0, "controls=true sets bit 5");
+        assert_eq!(
+            dynamic_row.flags & (1 << 5),
+            0,
+            "controls=false clears bit 5"
+        );
+        let base_dynamic_flags = dynamic_row.flags;
+        let dynamic_id = dynamic_row.node;
+
+        // Flip dynamic controls=false -> true: bit 5 sets without altering bits 0..4.
+        let (ctrl_id, ctrl_gen) = find_button(&session, "Controls");
+        assert!(session.press(session.snapshot().header.revision, ctrl_id, ctrl_gen, 10));
+        let d2 = session
+            .take_and_acknowledge_delta()
+            .expect("delta after enabling controls");
+        let tail2 = mirror
+            .apply(&d2)
+            .video
+            .expect("incremental EXVD tail after enabling controls");
+        assert!(!tail2.whole);
+        let up2 = tail2
+            .upserts
+            .iter()
+            .find(|r| r.node == dynamic_id)
+            .expect("updated dynamic video");
+        assert_eq!(
+            up2.flags,
+            base_dynamic_flags | (1 << 5),
+            "enabling controls sets only bit 5"
+        );
+
+        // Flip dynamic controls=true -> false: bit 5 clears without altering bits 0..4.
+        assert!(session.press(session.snapshot().header.revision, ctrl_id, ctrl_gen, 20));
+        let d3 = session
+            .take_and_acknowledge_delta()
+            .expect("delta after disabling controls");
+        let tail3 = mirror
+            .apply(&d3)
+            .video
+            .expect("incremental EXVD tail after disabling controls");
+        let up3 = tail3
+            .upserts
+            .iter()
+            .find(|r| r.node == dynamic_id)
+            .expect("updated dynamic video");
+        assert_eq!(
+            up3.flags, base_dynamic_flags,
+            "disabling controls clears only bit 5"
+        );
+
+        // Unmount controlled video: emitted in EXVD removals.
+        let (vid_id, vid_gen) = find_button(&session, "Video");
+        assert!(session.press(session.snapshot().header.revision, vid_id, vid_gen, 30));
+        let d4 = session
+            .take_and_acknowledge_delta()
+            .expect("delta after unmount");
+        let tail4 = mirror.apply(&d4).video.expect("EXVD removal tail");
+        assert_eq!(tail4.removals, vec![dynamic_id]);
+    }
 }
 
 #[test]
-fn audio_and_video_controls_are_refused_by_core_plan_admission() {
+fn video_controls_admission_matches_host_and_keeps_audio_and_events_refused() {
+    use exact_core_plan::{AdmissionHost, StyleColumn};
+    let links = exact_core_link::dynamic(StyleColumn::Web);
+
+    // 1. `<video controls=...>` is admitted on AndroidCanvas & UIKit, refused on Portable & GTK.
+    for (props, wants_controls) in [
+        ("", false),
+        ("controls=false", false),
+        ("controls=true", true),
+        ("controls=shown", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  state shown = false\n  view\n    column width=\"100%\" height=\"100%\"\n      video \"assets/videos/demo.mp4\" {props} width=320 height=180\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            exact_core_link::plan_uses_video_controls(&plan),
+            wants_controls,
+            "{props}"
+        );
+        for (host_name, host) in [
+            ("Portable", AdmissionHost::Portable),
+            ("Gtk", AdmissionHost::Gtk),
+            ("UIKit", AdmissionHost::UIKit),
+            ("AndroidCanvas", AdmissionHost::AndroidCanvas),
+        ] {
+            let adm = links.admit_on(host, &plan, |_, _| {}).unwrap();
+            let supported_host =
+                matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas);
+            assert_eq!(
+                adm.missing.contains_key("value.prop.controls"),
+                wants_controls && !supported_host,
+                "{props} on {host_name}: {:?}",
+                adm.missing
+            );
+        }
+    }
+
+    // 2. `<audio controls=true>` stays refused on AndroidCanvas (`node.Audio`).
     let audio_plan = contract::compile(
         r#"component App
   view
     column width="100%" height="100%"
-      audio "https://example.com/clip.mp3"
+      audio "https://example.com/clip.mp3" controls=true
 "#,
     )
     .unwrap();
-    let audio_admit = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web)
-        .admit(&audio_plan)
+    assert!(!exact_core_link::plan_uses_video(&audio_plan));
+    assert!(!exact_core_link::plan_uses_video_controls(&audio_plan));
+    let audio_admit = links
+        .admit_on(AdmissionHost::AndroidCanvas, &audio_plan, |_, _| {})
         .unwrap();
     assert!(
         audio_admit.missing.contains_key("node.Audio"),
-        "audio must fail closed at admission: {:?}",
+        "audio must fail closed on AndroidCanvas: {:?}",
         audio_admit.missing
     );
 
-    let controls_plan = contract::compile(
+    // 3. Video playback events (`play`, `pause`, `ended`, `timeupdate`) stay refused on AndroidCanvas.
+    let events_plan = contract::compile(
         r#"component App
+  state count = 0
+  state pos = 0
+  action onEvent
+    count = count + 1
+  action onTime(t: number)
+    pos = t
   view
     column width="100%" height="100%"
-      video "assets/videos/demo.mp4" controls=true width=320 height=180
+      video "assets/videos/demo.mp4" controls=true play=onEvent pause=onEvent ended=onEvent timeupdate=onTime width=320 height=180
 "#,
     )
     .unwrap();
-    let controls_admit = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web)
-        .admit(&controls_plan)
+    let events_admit = links
+        .admit_on(AdmissionHost::AndroidCanvas, &events_plan, |_, _| {})
         .unwrap();
-    assert!(
-        controls_admit.missing.contains_key("value.prop.controls"),
-        "video controls=true must fail closed at admission: {:?}",
-        controls_admit.missing
-    );
+    for key in [
+        "handlers.event.play",
+        "handlers.event.pause",
+        "handlers.event.ended",
+        "handlers.event.timeupdate",
+    ] {
+        assert!(
+            events_admit.missing.contains_key(key),
+            "AndroidCanvas must keep `{key}` refused: {:?}",
+            events_admit.missing
+        );
+    }
 }
 
 #[test]
@@ -269,6 +512,7 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
     )
     .unwrap();
     assert!(!exact_core_link::plan_uses_video(&plain));
+    assert!(!exact_core_link::plan_uses_video_controls(&plain));
 
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let stub =
@@ -278,6 +522,14 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         root.join("app/src/main/java/exact/android/video/ExactVideoHost.kt"),
     )
     .unwrap();
+    let controls_stub = std::fs::read_to_string(
+        root.join("app/src/main/java/exact/android/video/ExactVideoControlsStub.kt"),
+    )
+    .unwrap();
+    let controls_real = std::fs::read_to_string(
+        root.join("app/src/main/java/exact/android/video/ExactVideoControls.kt"),
+    )
+    .unwrap();
     let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
     let canvas_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactCanvasView.kt"))
@@ -285,6 +537,26 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
 
     assert!(!stub.contains("MediaPlayer"));
     assert!(!stub.contains("TextureView"));
+    assert!(!stub.contains("SeekBar"));
+    assert!(!stub.contains("ExactVideoControls"));
+    assert!(controls_stub.contains("const val ENABLED: Boolean = false"));
+    assert!(!controls_stub.contains("SeekBar"));
+    assert!(!controls_stub.contains("GradientDrawable"));
+    for needle in [
+        "const val ENABLED: Boolean = true",
+        "VideoControlsController",
+        "SeekBar",
+        "AUTO_HIDE_MS",
+        "fun detach()",
+        "rootLayout.removeView(overlay)",
+        "handler.removeCallbacks(pollRunnable)",
+        "handler.removeCallbacks(autoHideRunnable)",
+    ] {
+        assert!(
+            controls_real.contains(needle),
+            "video/ExactVideoControls.kt missing `{needle}`"
+        );
+    }
     for needle in [
         "MediaPlayer",
         "TextureView",
@@ -342,11 +614,14 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         "ExactVideoHost.clear() must preserve savedPositions across whole deltas"
     );
     assert!(build_sh.contains("--has-video"));
+    assert!(build_sh.contains("--has-video-controls"));
     assert!(build_sh.contains("--cfg exact_video"));
     assert!(build_sh.contains("-0 .mp4"));
     assert!(build_sh.contains("-0 .m4v"));
     assert!(build_sh.contains("ExactVideoHostStub.kt"));
     assert!(build_sh.contains("video/ExactVideoHost.kt"));
+    assert!(build_sh.contains("video/ExactVideoControls.kt"));
+    assert!(build_sh.contains("video/ExactVideoControlsStub.kt"));
 
     // Line-count guard on edited Kotlin & Rust sources.
     let scene_kt =
@@ -355,9 +630,16 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactActivity.kt"))
             .unwrap();
     let lib_rs = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
+    let video_geom = std::fs::read_to_string(
+        root.join("app/src/main/java/exact/android/video/VideoGeometry.kt"),
+    )
+    .unwrap();
     for (name, text) in [
         ("ExactCanvasView.kt", &canvas_kt),
+        ("VideoGeometry.kt", &video_geom),
         ("ExactVideoHost.kt", &real),
+        ("ExactVideoControls.kt", &controls_real),
+        ("ExactVideoControlsStub.kt", &controls_stub),
         ("Scene.kt", &scene_kt),
         ("ExactActivity.kt", &activity_kt),
         ("lib.rs", &lib_rs),
@@ -369,10 +651,14 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         );
     }
 
-    // JVM regression suite for video & canvas behaviors exists outside app/src/main.
+    // JVM regression suites for video & playback controls exist outside app/src/main.
     assert!(
         root.join("tests/jvm/VideoCanvasTest.kt").is_file(),
         "expected JVM regression suite at android/hybrid/tests/jvm/VideoCanvasTest.kt"
+    );
+    assert!(
+        root.join("tests/jvm/VideoControlsTest.kt").is_file(),
+        "expected JVM regression suite at android/hybrid/tests/jvm/VideoControlsTest.kt"
     );
 }
 
@@ -534,7 +820,6 @@ component NotFound
 #[cfg(all(exact_native, exact_video))]
 #[test]
 fn video_nested_below_depth_64_mounts_and_emits_exvd() {
-    use exact_android::video::{decode_video_tail, VIDEO_TAIL_MAGIC};
     use exact_android::{FixedMeasure, Session};
     use exact_engine_api::{SafeAreaInsets, Viewport};
 
@@ -565,12 +850,10 @@ fn video_nested_below_depth_64_mounts_and_emits_exvd() {
     )
     .unwrap();
     let delta = session.take_and_acknowledge_delta().expect("initial delta");
-    let magic = VIDEO_TAIL_MAGIC.to_le_bytes();
-    let pos = delta
-        .windows(4)
-        .rposition(|w| w == magic)
-        .expect("EXVD tail");
-    let tail = decode_video_tail(&delta[pos..]).expect("decoded EXVD tail");
+    let tail = wire::Mirror::default()
+        .apply(&delta)
+        .video
+        .expect("decoded EXVD tail");
     assert_eq!(tail.upserts.len(), 1);
     let vid = tail.upserts[0].node;
     let mut depth = 0usize;
@@ -585,27 +868,25 @@ fn video_nested_below_depth_64_mounts_and_emits_exvd() {
 #[cfg(all(not(exact_core_product), not(exact_video)))]
 #[test]
 fn unlinked_video_plan_fails_closed_without_exact_video_cfg() {
-    let plan = contract::compile(
-        r#"component App
-  view
-    column width="100%" height="100%"
-      video "assets/videos/demo.mp4" muted=true loop=true width=320 height=180
-"#,
-    )
-    .unwrap()
-    .encode();
-    let err = exact_android::Session::boot(
-        &plan,
-        1,
-        exact_engine_api::Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        },
-        exact_engine_api::SafeAreaInsets::default(),
-        exact_android::FixedMeasure,
-    )
-    .err()
-    .expect("plan with <video> must fail closed without --cfg exact_video");
-    assert!(err.contains("exact_video"), "{err}");
+    for props in ["muted=true loop=true", "controls=true"] {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    column width=\"100%\" height=\"100%\"\n      video \"assets/videos/demo.mp4\" {props} width=320 height=180\n"
+        ))
+        .unwrap()
+        .encode();
+        let err = exact_android::Session::boot(
+            &plan,
+            1,
+            exact_engine_api::Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 16.0,
+            },
+            exact_engine_api::SafeAreaInsets::default(),
+            exact_android::FixedMeasure,
+        )
+        .err()
+        .expect("plan with <video> must fail closed without --cfg exact_video");
+        assert!(err.contains("exact_video"), "{props}: {err}");
+    }
 }

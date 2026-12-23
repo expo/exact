@@ -278,7 +278,7 @@ fn press_supplies_the_mouse_record_after_resolving_the_component_action() {
     let source = r#"component App:
   state chosen = "no"
   action pick(id: string, e: MouseEvent):
-    chosen = id + (e.metaKey ? "M" : "") + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + e.clientX.toString() + "/" + e.clientY.toString()
+    chosen = id + (e.metaKey ? "M" : "") + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + e.clientX.toString() + "/" + e.clientY.toString() + "/" + e.detail.toString()
   action plain(id: string):
     chosen = id
   view:
@@ -298,25 +298,45 @@ component Choice(id: string, choose: action):
         let mut live = boot_components(&plan);
         let one = live.target("one").unwrap();
         let two = live.target("two").unwrap();
-        let record = Value::record(vec![
-            Value::Bool(true),
-            Value::Bool(false),
-            Value::Bool(false),
-            Value::Bool(true),
-            Value::Number(17.5),
-            Value::Number(9.),
-        ]);
-        live.dispatch(one, EventKind::Press, Some(record.clone()))
-            .unwrap();
-        assert_eq!(
-            live.slot_by_name("chosen"),
-            Some(&Value::str("oneMS17.5/9"))
-        );
-        live.dispatch(two, EventKind::Press, Some(record)).unwrap();
-        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
+        for (flags, expected) in [(9, "oneMS17.5/9/2"), (6, "oneCA17.5/9/2")] {
+            live.dispatch_press_at(one, None, &|| mouse_record(flags, 17.5, 9., 2.))
+                .unwrap();
+            assert_eq!(live.slot_by_name("chosen"), Some(&Value::str(expected)));
+            live.dispatch_press_at(two, None, &|| panic!("plain action built a record"))
+                .unwrap();
+            assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
+        }
         live.dispatch(one, EventKind::Press, None).unwrap();
-        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0")));
+        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0/0")));
     }
+}
+
+#[test]
+#[cfg(not(exact_core_no_std))]
+fn a_bound_chord_only_action_skips_the_keyboard_record() {
+    let source = r#"component App:
+  state last = ""
+  action hear(prefix: string, k: string):
+    last = prefix + k
+  view:
+    column:
+      Pad(id="one", listen=hear("first "))
+      Pad(id="two", listen=hear("second "))
+      text last
+component Pad(id: string, listen: action(string)):
+  view:
+    button "Key" keydown=listen testId=id
+"#;
+    let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+    let mut live = boot_components(&plan);
+    let target = live.target("two").unwrap();
+    live.dispatch_terminal_key(target, "Control+c", || panic!("unused keyboard record"))
+        .unwrap();
+    assert_eq!(
+        live.slot_by_name("last"),
+        Some(&Value::str("second Control+c"))
+    );
 }
 
 #[test]
@@ -467,4 +487,114 @@ component Meter:
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn a_curried_event_argument_uses_the_selected_body() {
+    let plan = contract::compile_at_tier(
+        r#"component App:
+  state chosen = 0
+  action pick(id: number):
+    chosen = id
+  view:
+    column:
+      Choice(id="one", choose=pick(41))
+      Choice(id="two", choose=pick(44))
+      text chosen.toString()
+component Choice(id: string, choose: action()):
+  view:
+    button "Pick" press=choose testId=id
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    assert_eq!(
+        plan.component_use_action(exact_plan::ComponentUseActionsId(0))
+            .curried
+            .len,
+        1
+    );
+    let mut links = crate::DYNAMIC;
+    links.property_mask |= crate::COMPONENTS;
+    links.body.lower = |wire| {
+        let mut steps = exact_core_eval::lower(wire)?;
+        if let [load, _] = steps.as_mut_slice() {
+            if load.operand == 41f64.to_bits() {
+                load.operand = 73f64.to_bits();
+            }
+        }
+        Ok(steps)
+    };
+    let mut live = crate::boot_selected(&plan, 1, Default::default(), "/", 0., links).unwrap();
+    live.dispatch(live.target("one").unwrap(), EventKind::Press, None)
+        .unwrap();
+    assert_eq!(live.slot_by_name("chosen"), Some(&Value::Number(73.)));
+}
+
+#[test]
+#[cfg(not(exact_core_no_std))]
+fn nested_action_props_preserve_each_writers_frame_and_source() {
+    let source = r#"component App:
+  state chosen = ""
+  action pick(id: string, value: number):
+    chosen = `${id}:${value}`
+  view:
+    column:
+      Panel(id="a", select=pick("one"))
+      Panel(id="b", select=pick("two"))
+      text chosen
+component Panel(id: string, select: action(number)):
+  state count = 0
+  action add(n: number):
+    count = n
+    select(id == "a" ? 0 / 0 : n)
+  view:
+    column:
+      text count.toString() testId=`${id}-count`
+      Key(id=id, hit=add)
+component Key(id: string, hit: action(number)):
+  state taps = 0
+  state seen = ""
+  action tap:
+    let next = taps + 1
+    taps = next
+    hit(next)
+    seen = id
+  view:
+    button "Tap" press=tap testId=id
+"#;
+    let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+    assert_eq!(plan.component_defs.len(), 2);
+    let mut live = boot_components(&plan);
+    let before = live.core().outcomes().len();
+    let refused = live.dispatch(live.target("a").unwrap(), EventKind::Press, None);
+    assert!(matches!(refused, Err(ActionError::Trap(_))));
+    assert_eq!(live.core().outcomes().len(), before + 1);
+    assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("")));
+    for expected in ["two:1", "two:2"] {
+        live.dispatch(live.target("b").unwrap(), EventKind::Press, None)
+            .unwrap();
+        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str(expected)));
+    }
+    let text = |id| {
+        live.reader()
+            .get(live.target(id).unwrap())
+            .unwrap()
+            .text
+            .clone()
+    };
+    assert_eq!(text("a-count"), "0");
+    assert_eq!(text("b-count"), "2");
+    for (i, action) in plan.actions.iter().enumerate() {
+        for op in exact_plan::bytecode::instructions_of(plan.code_at(action.body)).flatten() {
+            if op.op == Opcode::StoreSlot {
+                assert_eq!(
+                    live.last_write_pc(SlotsId(op.args[0] as u32)),
+                    Some(((i as u64) << 32) | op.pc as u64),
+                    "write in {}",
+                    plan.str(action.name)
+                );
+            }
+        }
+    }
 }

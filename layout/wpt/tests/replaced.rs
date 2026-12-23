@@ -1,38 +1,164 @@
 use crate::input::{related, Files};
-use exact_layout::{AspectRatio, LeafMetrics, LeafSizing, LengthValue};
+use exact_layout::{
+    AspectRatio, BoxStyle, Display, FlexDirection, FloatSide, LayoutSession, LayoutTree,
+    LayoutUnit, LeafFailure, LeafMetrics, LeafSizing, LengthValue, MeasureLeaf, NodeKey, Position,
+    Rounding, Writing,
+};
+use std::rc::Rc;
 
-/// Parsed intrinsic geometry for a replaced element (`<img>`, `<canvas>`, `<svg>`).
+#[derive(Clone, Copy, Debug)]
+enum Dimensions {
+    Natural([f32; 2]),
+    DefaultObject,
+    Pending,
+    CssOnly { missing_src: bool },
+}
+
+/// Without a source or dimension hints, the image has no natural
+/// size. The solver must supply both dimensions for measurement.
+struct EmptyImage;
+
+impl MeasureLeaf for EmptyImage {
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let [Some(inline), Some(block)] = known else {
+            return Err(LeafFailure::Unavailable);
+        };
+        let mut metrics = LeafMetrics::fixed([inline, block]);
+        metrics.has_natural_size = false;
+        Ok(metrics)
+    }
+}
+
+fn definite_image<'a>(
+    style: &BoxStyle,
+    mut ancestors: impl Iterator<Item = &'a BoxStyle>,
+    missing_src: bool,
+) -> bool {
+    let Some(parent) = ancestors.next() else {
+        return false;
+    };
+    let definite = |v: LengthValue| v.is_nonneg_finite_px() || !missing_src && v.is_percentage();
+    if !matches!(parent.display, Display::Block | Display::FlowRoot)
+        || parent.writing != Writing::default()
+        || !parent.size[0].is_nonneg_finite_px()
+        || style.writing != parent.writing
+        || style.position != Position::Static
+        || style.float != FloatSide::None
+        || style.aspect_ratio.is_some()
+        || !style.size.into_iter().all(definite)
+        || !style
+            .min_size
+            .into_iter()
+            .chain(style.max_size)
+            .all(|v| v == LengthValue::Auto || definite(v))
+    {
+        return false;
+    }
+    if missing_src {
+        return style.display == Display::Inline
+            && !parent.has_intrinsic_bounds(0)
+            && (parent.size[1] == LengthValue::Auto || parent.size[1].is_nonneg_finite_px());
+    }
+    // Intrinsic bounds and flex sizing can measure the image before
+    // its containing block has a content box on the requested axis.
+    let main_sides = ancestors
+        .find(|s| s.display != Display::Contents)
+        .filter(|s| crate::model_names::flex(s.display))
+        .filter(|_| !matches!(parent.position, Position::Absolute | Position::Fixed))
+        .map(|s| {
+            let column = matches!(
+                s.flex_direction,
+                FlexDirection::Column | FlexDirection::ColumnReverse
+            );
+            s.writing.axis_sides(usize::from(column))
+        });
+    parent.size[1].is_nonneg_finite_px()
+        && matches!(
+            style.display,
+            Display::Inline | Display::Block | Display::InlineBlock
+        )
+        && (0..2).all(|axis| {
+            [style.size[axis], style.min_size[axis], style.max_size[axis]]
+                .into_iter()
+                .all(|v| !v.is_percentage())
+                || !parent.has_intrinsic_bounds(axis)
+                    && Some(parent.writing.axis_sides(axis)) != main_sides
+        })
+}
+
+/// Intrinsic geometry of a replaced element.
 #[derive(Clone, Debug)]
 pub struct ReplacedInfo {
-    /// Natural/default content-box width and height in CSS px.
-    pub size: [f32; 2],
-    /// Whether the element has an intrinsic natural size (false for ratio-only SVG).
-    pub has_natural_size: bool,
+    dimensions: Dimensions,
     /// Natural intrinsic aspect ratio (`w / h`) when present.
-    pub ratio: Option<(f64, f64)>,
+    ratio: Option<(f64, f64)>,
     /// Presentational HTML/SVG `width`/`height` mapped to CSS `width`/`height` when not overridden by CSS.
     pub presentational_size: [Option<String>; 2],
     /// Presentational `aspect-ratio` hint (HTML `img[width][height]` maps to `auto w / h` at UA hint priority).
-    pub presentational_ratio: Option<(f64, f64)>,
+    presentational_ratio: Option<(f64, f64)>,
+}
+
+// The load check excludes authored ratios and dimension hints. The leaf and
+// its containing flex row must see the same natural ratio in this transaction.
+pub fn load_png(
+    job: &mut LayoutSession,
+    key: NodeKey,
+    src: &str,
+    path: &str,
+    files: &Files,
+) -> Result<(), String> {
+    let (dimensions, ratio) = related(files, path, src)
+        .and_then(parse_png_size)
+        .map(raster)
+        .ok_or("img png")??;
+    let image = ReplacedInfo {
+        dimensions,
+        ratio,
+        presentational_size: [None, None],
+        presentational_ratio: None,
+    };
+    let mut style = job.tree().style(key).clone();
+    let leaf = image.measurement(&mut style, std::iter::empty(), None)?;
+    job.txn_set_style(key, style);
+    job.txn_set_leaf(key, Some(leaf));
+    Ok(())
 }
 
 impl ReplacedInfo {
-    pub fn into_leaf(
+    pub fn css_sized_without_src(&self) -> bool {
+        matches!(self.dimensions, Dimensions::CssOnly { missing_src: true })
+    }
+
+    pub fn measurement<'a>(
         &self,
-        style: &mut exact_layout::BoxStyle,
+        style: &mut BoxStyle,
+        ancestors: impl Iterator<Item = &'a BoxStyle>,
         authored_aspect_ratio: Option<&str>,
-    ) -> LeafMetrics {
-        let vertical = style.writing.mode.is_vertical();
-        let [inline_px, block_px] = if vertical {
-            [self.size[1], self.size[0]]
-        } else {
-            self.size
+    ) -> Result<Rc<dyn MeasureLeaf>, String> {
+        let mut size = match self.dimensions {
+            Dimensions::Natural(size) => size,
+            Dimensions::DefaultObject => [300., 150.],
+            Dimensions::Pending => [0., 0.],
+            Dimensions::CssOnly { missing_src } => {
+                if missing_src && authored_aspect_ratio.is_some()
+                    || !definite_image(style, ancestors, missing_src)
+                {
+                    return Err("img src".into());
+                }
+                style.leaf_sizing = LeafSizing::Replaced {
+                    ratio_from_host: false,
+                };
+                return Ok(Rc::new(EmptyImage));
+            }
         };
-        let mut leaf = LeafMetrics::fixed([
-            crate::parity::unit(inline_px),
-            crate::parity::unit(block_px),
-        ]);
-        leaf.has_natural_size = self.has_natural_size;
+        let vertical = style.writing.mode.is_vertical();
+        if vertical {
+            size.swap(0, 1);
+        }
+        let [inline, block] = size
+            .map(|v| LayoutUnit::from_f32(v, Rounding::Trunc).map_err(|_| "length out of range"));
+        let mut leaf = LeafMetrics::fixed([inline?, block?]);
+        leaf.has_natural_size = matches!(self.dimensions, Dimensions::Natural(_));
         let natural = self.ratio.filter(|&(w, h)| w > 0. && h > 0.);
         // `LeafMetrics.ratio` is logical inline / logical block.
         leaf.ratio = natural.map(|(w, h)| if vertical { h / w } else { w / h });
@@ -53,12 +179,12 @@ impl ReplacedInfo {
             }
         }
         style.leaf_sizing = LeafSizing::Replaced { ratio_from_host };
-        leaf
+        Ok(Rc::new(leaf))
     }
 }
 
 pub fn is_replaced_tag(name: &str) -> bool {
-    matches!(name, "img" | "canvas" | "svg")
+    matches!(name, "img" | "canvas" | "svg" | "video" | "iframe")
 }
 
 /// Parse non-negative integer attribute (HTML unsigned integer rules for canvas width/height).
@@ -206,7 +332,7 @@ fn svg_ratio(size: Option<[f32; 2]>, view_box: Option<(f64, f64)>) -> Option<(f6
 }
 
 /// Extract natural size/ratio from an SVG document (root `<svg ...>` tag).
-fn parse_svg_image(bytes: &[u8]) -> Result<(Option<[f32; 2]>, Option<(f64, f64)>), String> {
+fn parse_svg_image(bytes: &[u8]) -> Result<(Dimensions, Option<(f64, f64)>), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "svg encoding".to_owned())?;
     let start = text.find("<svg").ok_or_else(|| "svg image".to_owned())?;
     let rest = &text[start..];
@@ -241,14 +367,27 @@ fn parse_svg_image(bytes: &[u8]) -> Result<(Option<[f32; 2]>, Option<(f64, f64)>
         (Some((w, false)), Some((h, false))) => Some([w, h]),
         _ => None,
     };
-    Ok((size, svg_ratio(size, vb)))
+    Ok((
+        size.map_or(Dimensions::DefaultObject, Dimensions::Natural),
+        svg_ratio(size, vb),
+    ))
+}
+
+/// Refuse a side that `f32` rounds: the leaf and its ratio would disagree.
+fn raster(sides: (u32, u32)) -> Result<(Dimensions, Option<(f64, f64)>), String> {
+    let ratio = (f64::from(sides.0), f64::from(sides.1));
+    let size = [sides.0 as f32, sides.1 as f32];
+    if size.map(f64::from) != [ratio.0, ratio.1] {
+        return Err("length out of range".into());
+    }
+    Ok((Dimensions::Natural(size), Some(ratio)))
 }
 
 fn resolve_img_data(
     src: &str,
     doc_path: &str,
     files: &Files,
-) -> Result<([f32; 2], bool, Option<(f64, f64)>), String> {
+) -> Result<(Dimensions, Option<(f64, f64)>), String> {
     if let Some(rest) = src.strip_prefix("data:") {
         let (meta, payload) = rest.split_once(',').ok_or_else(|| "img src".to_owned())?;
         let is_b64 = meta.ends_with(";base64");
@@ -259,65 +398,51 @@ fn resolve_img_data(
             decode_percent(payload).ok_or_else(|| "img data".to_owned())?
         };
         return match mime.as_str() {
-            "image/png" => {
-                let (w, h) = parse_png_size(&bytes).ok_or_else(|| "img png".to_owned())?;
-                Ok((
-                    [w as f32, h as f32],
-                    true,
-                    Some((f64::from(w), f64::from(h))),
-                ))
-            }
-            "image/gif" => {
-                let (w, h) = parse_gif_size(&bytes).ok_or_else(|| "img gif".to_owned())?;
-                Ok((
-                    [w as f32, h as f32],
-                    true,
-                    Some((f64::from(w), f64::from(h))),
-                ))
-            }
-            "image/svg+xml" => {
-                let (size, ratio) = parse_svg_image(&bytes)?;
-                match size {
-                    Some(sz) => Ok((sz, true, ratio)),
-                    None if ratio.is_some() => Ok(([300., 150.], false, ratio)),
-                    None => Ok(([300., 150.], false, None)),
-                }
-            }
+            "image/png" => parse_png_size(&bytes).ok_or("img png").map(raster)?,
+            "image/gif" => parse_gif_size(&bytes).ok_or("img gif").map(raster)?,
+            "image/svg+xml" => parse_svg_image(&bytes),
             _ => Err("img data mime".into()),
         };
     }
     let bytes = related(files, doc_path, src).ok_or_else(|| "img src".to_owned())?;
-    if let Some((w, h)) = parse_png_size(bytes) {
-        return Ok((
-            [w as f32, h as f32],
-            true,
-            Some((f64::from(w), f64::from(h))),
-        ));
-    }
-    if let Some((w, h)) = parse_gif_size(bytes) {
-        return Ok((
-            [w as f32, h as f32],
-            true,
-            Some((f64::from(w), f64::from(h))),
-        ));
+    if let Some(size) = parse_png_size(bytes).or_else(|| parse_gif_size(bytes)) {
+        return raster(size);
     }
     if src.ends_with(".svg") {
-        let (size, ratio) = parse_svg_image(bytes)?;
-        return match size {
-            Some(sz) => Ok((sz, true, ratio)),
-            None => Ok(([300., 150.], false, ratio)),
-        };
+        return parse_svg_image(bytes);
     }
     Err("img format".into())
 }
 
 pub fn resolve_replaced(
-    name: &str,
-    attrs: &std::collections::BTreeMap<String, String>,
+    doc: &crate::Document<'_>,
+    index: usize,
     doc_path: &str,
     files: &Files,
 ) -> Result<ReplacedInfo, String> {
+    let name = doc.elements[index].name.as_str();
+    let attrs = &doc.elements[index].attrs;
+    let dimension = |name: &str| {
+        attrs
+            .get(name)
+            .map_or(Ok(None), |v| parse_dimension_attr(v))
+    };
+    let css = |dimension: Option<(f32, bool)>| {
+        dimension.map(|(n, percent)| {
+            if percent {
+                format!("{n}%")
+            } else {
+                format!("{n}px")
+            }
+        })
+    };
     match name {
+        "video" | "iframe" => Ok(ReplacedInfo {
+            dimensions: Dimensions::DefaultObject,
+            ratio: None,
+            presentational_size: [None, None],
+            presentational_ratio: None,
+        }),
         "canvas" => {
             let w = match attrs.get("width") {
                 Some(v) => parse_canvas_dim(v, 300.)?,
@@ -329,8 +454,7 @@ pub fn resolve_replaced(
             };
             let ratio = (w > 0. && h > 0.).then_some((f64::from(w), f64::from(h)));
             Ok(ReplacedInfo {
-                size: [w, h],
-                has_natural_size: true,
+                dimensions: Dimensions::Natural([w, h]),
                 ratio,
                 presentational_size: [None, None],
                 presentational_ratio: None,
@@ -341,114 +465,63 @@ pub fn resolve_replaced(
                 .get("src")
                 .map(String::as_str)
                 .filter(|s| !s.is_empty());
-            let attr_w = attrs
-                .get("width")
-                .map(|v| parse_dimension_attr(v))
-                .transpose()?
-                .flatten();
-            let attr_h = attrs
-                .get("height")
-                .map(|v| parse_dimension_attr(v))
-                .transpose()?
-                .flatten();
-            let presentational_size = [
-                attr_w.map(|(n, pct)| {
-                    if pct {
-                        format!("{n}%")
-                    } else {
-                        format!("{n}px")
-                    }
-                }),
-                attr_h.map(|(n, pct)| {
-                    if pct {
-                        format!("{n}%")
-                    } else {
-                        format!("{n}px")
-                    }
-                }),
-            ];
+            let attr_w = dimension("width")?;
+            let attr_h = dimension("height")?;
+            let presentational_size = [attr_w, attr_h].map(css);
             let presentational_ratio = match (attr_w, attr_h) {
                 (Some((w, false)), Some((h, false))) if w > 0. && h > 0. => {
                     Some((f64::from(w), f64::from(h)))
                 }
                 _ => None,
             };
-            if let Some(src) = src {
-                let (size, has_natural_size, ratio) = resolve_img_data(src, doc_path, files)?;
-                Ok(ReplacedInfo {
-                    size,
-                    has_natural_size,
-                    ratio,
-                    presentational_size,
-                    presentational_ratio,
-                })
+            let (dimensions, ratio) = if let Some(src) = src {
+                resolve_img_data(src, doc_path, files)?
+            } else if doc.loading_image() == Some(index) {
+                (Dimensions::Pending, None)
+            } else if let (Some((w, false)), Some((h, false))) = (attr_w, attr_h) {
+                (Dimensions::Natural([w, h]), presentational_ratio)
+            } else if !["alt", "width", "height"]
+                .iter()
+                .any(|&key| attrs.contains_key(key))
+            {
+                let missing_src = !attrs.contains_key("src");
+                (Dimensions::CssOnly { missing_src }, None)
             } else {
-                // Broken/sourceless `<img>` only admitted if explicit non-percentage width and height attrs exist.
-                match (attr_w, attr_h) {
-                    (Some((w, false)), Some((h, false))) => Ok(ReplacedInfo {
-                        size: [w, h],
-                        has_natural_size: true,
-                        ratio: (w > 0. && h > 0.).then_some((f64::from(w), f64::from(h))),
-                        presentational_size,
-                        presentational_ratio,
-                    }),
-                    _ => Err("img src".into()),
-                }
-            }
+                return Err("img src".into());
+            };
+            Ok(ReplacedInfo {
+                dimensions,
+                ratio,
+                presentational_size,
+                presentational_ratio,
+            })
         }
         "svg" => {
-            let attr_w = attrs
-                .get("width")
-                .map(|v| parse_dimension_attr(v))
-                .transpose()?
-                .flatten();
-            let attr_h = attrs
-                .get("height")
-                .map(|v| parse_dimension_attr(v))
-                .transpose()?
-                .flatten();
+            let attr_w = dimension("width")?;
+            let attr_h = dimension("height")?;
             let vb = attrs
                 .get("viewbox")
                 .or_else(|| attrs.get("viewBox"))
                 .map(|v| parse_viewbox(v).ok_or_else(|| "svg viewBox".to_owned()))
                 .transpose()?;
-            let presentational_size = [
-                attr_w.map(|(n, pct)| {
-                    if pct {
-                        format!("{n}%")
-                    } else {
-                        format!("{n}px")
-                    }
-                }),
-                attr_h.map(|(n, pct)| {
-                    if pct {
-                        format!("{n}%")
-                    } else {
-                        format!("{n}px")
-                    }
-                }),
-            ];
-            // Inline `<svg>` intrinsic sizing (CSS Images 3 §5.3 / SVG 2):
-            // - width & height attributes are presentation attributes mapped to CSS width/height.
-            // - An SVG with viewBox and no px intrinsic dimensions has an intrinsic ratio and NO intrinsic size.
-            // - An SVG with no viewBox and no px dimensions has default object size 300x150 and no intrinsic ratio.
-            let (size, has_natural_size, ratio) = match (attr_w, attr_h, vb) {
+            let presentational_size = [attr_w, attr_h].map(css);
+            let (dimensions, ratio) = match (attr_w, attr_h, vb) {
                 (Some((w, false)), Some((h, false)), _) => {
-                    ([w, h], true, svg_ratio(Some([w, h]), vb))
+                    (Dimensions::Natural([w, h]), svg_ratio(Some([w, h]), vb))
                 }
-                (Some((w, false)), None, Some((vw, vh))) => {
-                    ([w, (f64::from(w) * vh / vw) as f32], true, Some((vw, vh)))
-                }
-                (None, Some((h, false)), Some((vw, vh))) => {
-                    ([(f64::from(h) * vw / vh) as f32, h], true, Some((vw, vh)))
-                }
-                (None, None, Some((vw, vh))) => ([300., 150.], false, Some((vw, vh))),
-                (None, None, None) => ([300., 150.], false, None),
+                (Some((w, false)), None, Some((vw, vh))) => (
+                    Dimensions::Natural([w, (f64::from(w) * vh / vw) as f32]),
+                    Some((vw, vh)),
+                ),
+                (None, Some((h, false)), Some((vw, vh))) => (
+                    Dimensions::Natural([(f64::from(h) * vw / vh) as f32, h]),
+                    Some((vw, vh)),
+                ),
+                (None, None, ratio) => (Dimensions::DefaultObject, ratio),
                 _ => return Err("svg sizing".into()),
             };
             Ok(ReplacedInfo {
-                size,
-                has_natural_size,
+                dimensions,
                 ratio,
                 presentational_size,
                 presentational_ratio: None,
@@ -458,14 +531,6 @@ pub fn resolve_replaced(
     }
 }
 
-/// Whether `size` has any explicit CSS declaration overriding the presentational attribute.
-pub fn has_authored_size(rules: &std::collections::BTreeMap<String, String>, prop: &str) -> bool {
-    rules.contains_key(prop)
-}
-
-/// Check if an inline SVG contains unsupported inner children.
-/// Empty SVGs and SVGs with simple paint-only shape children (`rect`, `circle`, etc.)
-/// don't affect the outer replaced box size.
 pub fn allowed_svg_child(name: &str) -> bool {
     matches!(
         name,
@@ -482,6 +547,3 @@ pub fn allowed_svg_child(name: &str) -> bool {
             | "desc"
     )
 }
-
-#[allow(dead_code)]
-fn _check_imports(_: LengthValue) {}
