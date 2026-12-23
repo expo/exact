@@ -74,22 +74,24 @@ pub(super) fn solve_simple_flex(
     }
     if let Some(pf) = cold.prev {
         if kids.len() >= 16 && s.aspect_ratio.is_none() {
-            if let Some(id) = try_patch_prev_flex(
+            let mark = cold.obs_mark();
+            let patched = try_patch_prev_flex(
                 node,
                 s,
                 space,
                 key,
                 &info,
-                kids,
                 pf,
                 provisional,
                 ctx,
                 cold,
                 budget,
                 depth,
-            ) {
-                return Some(id);
+            );
+            if patched.is_some() {
+                return patched;
             }
+            cold.truncate_obs(mark);
         }
     }
     let needed = (kids.len() as u32).saturating_mul(3).saturating_add(4);
@@ -97,7 +99,7 @@ pub(super) fn solve_simple_flex(
         cold.mark_transient_decline();
         return None;
     }
-    let a = usize::from(s.flex_direction == FlexDirection::Column);
+    let a = usize::from(s.flex_direction.is_column());
     let b = 1 - a;
 
     let allowed = if validated {
@@ -384,7 +386,11 @@ fn height_sets_lines(
         // At its content's height it keeps the lines it had, though a negative margin can
         // make them overflow it on the way.
         Some(_) => !crate::intrinsic::has_negative_margin(tree, info.children),
-        // Without a maximum there is a single line.
-        None => own.is_none() && info.style.max_size[1] == LengthValue::Auto,
+        // Without a maximum there is a single line, but the height it finds can break it.
+        None => {
+            own.is_none()
+                && info.style.max_size[1] == LengthValue::Auto
+                && !crate::intrinsic::has_percentage_minimum(tree, info.children)
+        }
     }
 }
