@@ -141,12 +141,15 @@ extension FoldHostProbeMain {
     check(SearchListOrigin(list) == nil, "header search captured the top")
     list.contentOffset.y = 220
     check(SearchListOrigin(list) == nil, "header search captured a middle row")
-    focusAtEnd()
-    check(takeSearchOrigin(host, 11, UIScrollView()) == nil, "another scroller took the origin")
-    apply(347)
-    check(list.contentInset.bottom == 413, "search lost keyboard clearance")
-    check(list.contentOffset.y == 1350, "expanding search moved the list to the keyboard")
-    check(search.events.origin == nil, "search reused a consumed origin")
+    for hides in [false, true] {
+      page.navigationItem.hidesSearchBarWhenScrolling = hides
+      focusAtEnd()
+      check(takeSearchOrigin(host, 11, UIScrollView()) == nil, "another scroller took the origin")
+      apply(347)
+      check(list.contentInset.bottom == 413, "search lost keyboard clearance")
+      check(list.contentOffset.y == 1350, "expanding search moved the list to the keyboard")
+      check(search.events.origin == nil, "search reused a consumed origin")
+    }
     list.contentOffset.y = 1677
     apply(367)
     check(list.contentOffset.y == 1697, "later resizes stopped following the bottom")

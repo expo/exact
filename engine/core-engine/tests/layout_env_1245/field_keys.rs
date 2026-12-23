@@ -26,7 +26,7 @@ fn multiline_fields_offer_a_newline_unless_the_author_selects_another_key() {
 }
 
 #[test]
-fn header_search_distinguishes_native_defaults_from_authored_keyboard_traits() {
+fn header_search_carries_keyboard_overrides_and_the_resolved_sticky_edge() {
     let source = r#"
 routes nav:
   home "/"
@@ -42,6 +42,10 @@ component App:
 "#;
     for (attrs, flags) in [
         ("", 0),
+        (r#"position="sticky" top=0"#, 256),
+        (r#"position="sticky""#, 0),
+        (r#"position="sticky" top=12"#, 0),
+        (r#"position="static" top=0"#, 0),
         (r#"inputmode="search""#, 8),
         (r#"autocorrect="on""#, 16),
         (r#"autocorrect="off" inputmode="text""#, 24),
@@ -56,7 +60,7 @@ component App:
             .iter()
             .find(|row| row.node == id)
             .unwrap();
-        assert_eq!(item.flags & 24, flags, "{attrs}");
+        assert_eq!(item.flags, flags, "{attrs}");
         let hints = revision.fields.iter().find(|row| row.node == id).unwrap();
         assert_eq!(
             hints.returnkey,
