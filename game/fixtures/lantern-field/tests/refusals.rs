@@ -1114,9 +1114,9 @@ fn delivery_refusals_render_identically_to_bb9d1e53_via_sidecar() {
         .unwrap();
     let script = r#"
 import { readFile } from 'node:fs/promises';
-import { refusalSources, refusalTable } from './game/web/build.mjs';
+import { games, refusalSources, refusalTable } from './game/web/build.mjs';
 import { decodeRefusal } from './game/web/refusal.mjs';
-const tables = await Promise.all(refusalSources.map(async ([p, n]) => refusalTable(await readFile(p, 'utf8'), n)));
+const tables = await Promise.all(refusalSources(games['lantern-field']).map(async ([p, n]) => refusalTable(await readFile(p, 'utf8'), n)));
 const table = Object.assign({}, ...tables);
 const items = JSON.parse(await Bun.stdin.text());
 for (const { name, bytes } of items) {
