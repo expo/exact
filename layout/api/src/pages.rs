@@ -95,8 +95,6 @@ pub struct Pages<V> {
     /// The primary page number and page index a lookup last resolved: a box's tables
     /// are read many times in a row on one page. `remove_page` forgets it.
     recent: core::cell::Cell<(u32, u32)>,
-    /// Initial slot capacity for the first page pushed into this table.
-    first_cap: u16,
 }
 
 /// No primary page number: they are below `PRIMARY_LIMIT`.
@@ -104,12 +102,6 @@ const NO_RECENT: (u32, u32) = (u32::MAX, 0);
 
 impl<V> Default for Pages<V> {
     fn default() -> Self {
-        Self::with_first_page_capacity(0)
-    }
-}
-
-impl<V> Pages<V> {
-    pub(crate) fn with_first_page_capacity(cap: usize) -> Self {
         Self {
             index: PageIndex::default(),
             chunks: Vec::new(),
@@ -117,7 +109,6 @@ impl<V> Pages<V> {
             live: 0,
             overflow: 0,
             recent: core::cell::Cell::new(NO_RECENT),
-            first_cap: cap.min(PAGES_PER_CHUNK) as u16,
         }
     }
 }
@@ -766,9 +757,7 @@ impl<V> Pages<V> {
             let cap = if index == 0 { 4 } else { PAGES_PER_CHUNK };
             self.chunks.push(Vec::with_capacity(cap));
         }
-        let cap = if self.pages == 0 {
-            usize::from(self.first_cap)
-        } else if self
+        let cap = if self
             .chunks
             .last()
             .and_then(|c| c.last())
