@@ -77,7 +77,25 @@ component App:
       text `Plan: ${plan}`
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. A `select` holds only `option`s, directly or through `for`, `if` and `match`, and an `option` belongs in a `select` (`lower-option-parent`).
+This app passes `exact check` on the web, iOS, Android, macOS and Linux. A `select` holds only `option` elements, and each `option` belongs in a `select` (`lower-option-parent`).
+
+On the web and iOS, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. If the bound value has no matching option, the picker stays blank until the option arrives.
+
+```contract
+component App:
+  state plan = "team"
+  state plans = ["free", "team"]
+  action add:
+    plans = ["business", "team", "free"]
+  view:
+    column gap=8 padding=16:
+      select bind=plan aria-label="Plan":
+        for id in plans key=id:
+          option id value=id
+      button "Show business plan" press=add
+```
+
+On macOS and Linux, keep the options fixed. Android accepts fixed options but does not draw a picker yet. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
 
 ### State-bound attributes on the web
 

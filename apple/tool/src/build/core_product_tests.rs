@@ -1093,6 +1093,16 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
     let app =
         |view: &str| contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
     let select = app("select aria-label=\"Mood\":\n      option \"Calm\" value=\"c\"");
+    let live = app(
+        "select aria-label=\"Mood\":\n      for mood in [\"Calm\"] key=mood:\n        option mood",
+    );
+    for (plan, expected) in [(&select, false), (&live, true)] {
+        let args = native_archive_args(plan, true);
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_live_options")),
+            expected
+        );
+    }
     let toggle = app(r#"input type="checkbox" switch aria-label="On""#);
     let list = app(
         "list listStyle=\"inset-grouped\":\n      section:\n        row:\n          text \"Map\"",

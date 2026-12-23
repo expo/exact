@@ -71,6 +71,8 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
+        "select.options" => "For a changing list, put a button for each choice in a column.",
+        "select.child" => "Return only option elements inside a select.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",

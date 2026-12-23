@@ -69,7 +69,7 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
     host: AdmissionHost,
     scan: &mut code::Scan,
     links: Links,
-    site: impl FnMut(AdmissionSite, &str),
+    mut site: impl FnMut(AdmissionSite, &str),
 ) -> Result<Admission, String> {
     let p = (links.decoder.validate)(input, links.admits_pages::<SELECT>())
         .map_err(|e| format!("invalid format-7 plan: {e}"))?;
@@ -77,7 +77,12 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         return Err("kernel schema digest differs; recompile the plan".into());
     }
     theme::in_batch(&links, p, || {
-        inspection::inspect_rows::<DATA, SELECT>(p, lookup, host, scan, links, site)
+        let mut admission =
+            inspection::inspect_rows::<DATA, SELECT>(p, lookup, host, scan, links, &mut site)?;
+        if cfg!(any(not(exact_core_product), exact_live_options)) {
+            regions::check_options(p, host, &mut admission, &mut site);
+        }
+        Ok(admission)
     })
 }
 

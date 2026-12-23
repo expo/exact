@@ -1281,6 +1281,12 @@ pub(super) fn display_fields(
                 any(not(exact_core_product), exact_date_input)
             )) && matches!(kind, Kind::Date | Kind::Time)),
     )?;
+    // An empty bound value can match an option. Only an unbound select defaults
+    // to its first enabled option.
+    #[cfg(any(not(exact_core_product), exact_live_options))]
+    if kind == Kind::Select && fields.text.is_none() {
+        fields.text = row.properties.owned(StringProperty::Value)?;
+    }
     // The heading row carries the weight of a system face. Hosts resolve any other family
     // from the text style row.
     #[cfg(all(exact_typography, exact_family_headings))]

@@ -199,6 +199,7 @@ selection_flags! {
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         date_picker: true from selection::date_picker(plan, false, false),
         select_control: true from exact_core_link::plan_uses_select(plan),
+        live_options: false,
         switch_control: false,
         grouped_rows: false,
         wall_clock: true from selection::reads_wall_clock(plan),

@@ -235,8 +235,8 @@ fn receipt(h: exact_scene::Header) -> Acknowledgement {
     Acknowledgement::new(h.session, h.revision, h.generation)
 }
 
-#[path = "contract/conditional_layout.rs"]
 mod conditional_layout;
+mod select;
 
 #[test]
 fn host_acknowledges_the_taken_image_and_gets_the_suffix_afterward() {

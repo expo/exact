@@ -4,6 +4,19 @@ use super::live;
 use super::services;
 use super::{interactions, App, Interactions, Payload, Plan, Provider};
 
+pub(super) fn check_support(missing: &exact_core_plan::Counts) -> Result<(), String> {
+    if missing.contains_key("select.options") {
+        return Err("Linux does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into());
+    }
+    if missing.contains_key("handlers.event.compositionend") {
+        return Err("Linux cannot report compositionend. Use submit instead.".into());
+    }
+    if !missing.is_empty() {
+        return Err(format!("Linux engine does not admit {missing:?}"));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct Commands {
     pub editor: bool,
