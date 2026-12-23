@@ -206,18 +206,23 @@ where
     }
 
     /// Only explicit pointer bindings admit a synthetic touch. A press needs host recognition.
-    pub fn pointer_mount(&self, node: u32) -> Option<u32> {
-        let session = self.session.as_ref().filter(|_| self.authored_test())?;
-        let id = session.reader().resolve(node)?;
-        [TouchPhase::Down, TouchPhase::Move, TouchPhase::Up]
-            .iter()
-            .find_map(|&phase| session.handler(id, pointer_kind(phase)))?;
-        self.focusable_mount(id)
+    pub fn pointer_mount(&self, node: u32) -> Result<Option<u32>, Verdict> {
+        let session = self
+            .session
+            .as_ref()
+            .filter(|_| self.authored_test())
+            .ok_or(Verdict::AppRefused)?;
+        let id = session.reader().resolve(node).ok_or(Verdict::Dropped)?;
+        let mount = self.focusable_mount(id).ok_or(Verdict::Dropped)?;
+        let bound = [TouchPhase::Down, TouchPhase::Move, TouchPhase::Up]
+            .into_iter()
+            .any(|phase| session.handler(id, pointer_kind(phase)).is_some());
+        Ok(bound.then_some(mount))
     }
 
     pub(crate) fn authored_touch(&mut self, touch: Touch, writes: &mut Vec<Write>) -> Verdict {
         let (phase, local, client) = (touch.phase, touch.offset, touch.client);
-        if self.pointer_mount(touch.node) != Some(touch.mount)
+        if self.pointer_mount(touch.node) != Ok(Some(touch.mount))
             || !local.iter().chain(&client).all(|x| (*x as f32).is_finite())
         {
             return Verdict::Dropped;

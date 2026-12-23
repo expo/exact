@@ -506,10 +506,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .and_then(|()| self.engine.test_matches(&path, &comparison)),
                 ));
             }
+            Op::TestPointerMount(_) | Op::TestDismissBrowser if self.require_test().is_err() => {
+                return Ok(Answer::Verdict(Verdict::AppRefused));
+            }
             Op::TestPointerMount(node) => {
-                return Ok(Answer::TestPointerMount(
-                    self.engine.read_engine().pointer_mount(node),
-                ))
+                return Ok(self
+                    .engine
+                    .read_engine()
+                    .pointer_mount(node)
+                    .map_or_else(Answer::Verdict, Answer::TestPointerMount));
             }
             Op::TestDismissBrowser => Answer::Verdict(self.dismiss_browser()),
             Op::TestFailures => return Ok(Answer::TestFailures(self.test_failures())),
@@ -1131,6 +1136,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         self.dispatched_calls
             .retain(|ticket| books.held.contains_key(ticket));
+        self.browsers
+            .retain(|ticket| books.outstanding.contains(ticket));
         self.asked = books
             .outstanding
             .iter()

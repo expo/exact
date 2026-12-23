@@ -124,3 +124,30 @@ fn seeded_committed_state_paths_require_two_present_scalars() {
     assert!(errors[1].contains("outside list"));
     assert!(errors[2].contains("scalar"));
 }
+
+#[test]
+fn seeded_committed_state_path_ignores_data_in_an_imported_file() {
+    let dir = Dir::fresh().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.0.join(name), text).unwrap();
+    write("data.json", "3");
+    write(
+        "helper.contract",
+        r#"data foo: number from "./data.json"
+fn label() -> string = "Sample"
+"#,
+    );
+    write(
+        "app.contract",
+        r#"use label from "./helper.contract"
+component App:
+  state foo = 1
+  state a = 1
+  view:
+    text label()
+test "compare":
+  expect state a == state foo
+"#,
+    );
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}

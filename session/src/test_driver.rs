@@ -19,6 +19,7 @@ pub use crate::startup::SuitePlan;
 pub use crate::test_faults::offline_account;
 pub use crate::test_faults::{Failure, Hit};
 
+mod drag;
 mod request;
 mod unarranged;
 
@@ -748,70 +749,12 @@ fn run_lines(
                     _ => return Err(format!("could not read focus for {target:?}")),
                 }
             }
-            Step::Drag {
-                target,
-                dx,
-                dy,
-                from,
-                press,
-                over,
-                hold,
-                span,
-                ..
-            } => {
-                use exact_engine_api::{Touch, TouchPhase};
-                let node =
-                    find(client, target)?.ok_or_else(|| format!("no drag target {target:?}"))?;
-                let Answer::TestPointerMount(mount) = call(client, Op::TestPointerMount(node))?
-                else {
-                    return Err("could not inspect the drag target".into());
-                };
-                let Some(mount) = mount else {
+            Step::Drag { target, span, .. } => {
+                if !drag::run(client, step, has_request_assertions)? {
                     let reason =
                         format!("drag on {target:?} needs a host or explicit pointer handlers");
                     result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
                     break;
-                };
-                let measures =
-                    ["left", "top", "width", "height"].map(|key| (target.clone(), key.into()));
-                let Answer::Layout(frame) = call(client, Op::Layout(measures.into()))? else {
-                    return Err("could not read the drag frame".into());
-                };
-                let [left, top, width, height]: [f64; 4] =
-                    frame?.try_into().map_err(|_| "missing drag frame")?;
-                let (x, y) = from.unwrap_or((width / 2., height / 2.));
-                for &ms in [press, over, hold].into_iter().flatten() {
-                    if ms < 0. || !ms.is_finite() {
-                        return Err("drag durations must be finite and nonnegative".into());
-                    }
-                }
-                if has_request_assertions {
-                    take_requests(client)?;
-                }
-                let end = (x + dx, y + dy);
-                for (phase, (x, y), delays) in [
-                    (TouchPhase::Down, (x, y), [None, None]),
-                    (TouchPhase::Move, end, [*press, *over]),
-                    (TouchPhase::Up, end, [*hold, None]),
-                ] {
-                    for ms in delays.into_iter().flatten() {
-                        advance(client, TestClock::Advance(ms))?;
-                        settle(client)?;
-                    }
-                    let event = Event::Touch(Touch {
-                        node,
-                        mount,
-                        phase,
-                        offset: [x, y],
-                        client: [x + left, y + top],
-                    });
-                    if !matches!(
-                        call(client, Op::Input(event))?,
-                        Answer::Verdict(Verdict::Accepted)
-                    ) {
-                        return Err(format!("touch {phase:?} refused on {target:?}"));
-                    }
-                    settle(client)?;
                 }
             }
             Step::DismissBrowser { .. } => {

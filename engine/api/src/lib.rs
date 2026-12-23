@@ -229,16 +229,16 @@ pub enum Event {
         modifiers: u8,
     },
     /// Reveal a mounted target in an authored test without activating it.
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Reveal {
         node: Node,
     },
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
 }
 
 /// A single pointer edge addressed to the mount where the test started the drag.
-#[cfg(not(exact_core_no_std))]
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Touch {
     pub node: Node,
@@ -248,6 +248,7 @@ pub struct Touch {
     pub client: [f64; 2],
 }
 
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TouchPhase {
     Down,

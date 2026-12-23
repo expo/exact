@@ -480,10 +480,15 @@ fn seeded_committed_browser_dismissal_spends_one_live_call() {
         r#"type BrowserResult = { action: string }
 component App:
   mutation browser as shape BrowserResult
+  mutation other as shape BrowserResult
+  action second:
+    send other = openBrowser("https://example.org/other")
   action launch:
     send browser = openBrowser("https://example.org")
   view:
-    button "Open" press=launch testId="open"
+    column:
+      button "Open" press=launch testId="open"
+      button "Second" press=second testId="second"
 "#,
     );
     write(
@@ -501,14 +506,27 @@ test "ordinary":
   expect state browser.action == "opened"
 test "closed":
   tap "@browser" dismissed
+test "two pending":
+  tap "open"
+  tap "second"
+  tap "@browser" dismissed
+  expect state browser == none
+  expect state other == none
+test "answer wins":
+  answer call "openBrowser" with {"action":"arranged"}
+  tap "open"
+  expect state browser.action == "arranged"
+  tap "@browser" dismissed
 "#,
     );
     let out = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), ITEMS);
     let rows = failures(&out);
-    assert_eq!(rows.len(), 3, "{:?}", out.findings);
+    assert_eq!(rows.len(), 5, "{:?}", out.findings);
     assert_eq!(rows[0].1, ["no open browser to dismiss"]);
     assert!(rows[1].1.is_empty(), "{rows:?}");
     assert_eq!(rows[2].1, rows[0].1);
+    assert_eq!(rows[3].1, ["dismissal needs exactly one open browser"]);
+    assert_eq!(rows[4].1, rows[0].1);
 
     let app = std::fs::read_to_string(dir.0.join("app.contract")).unwrap();
     write("app.contract", &app.replace("BrowserResult", "OtherResult"));
