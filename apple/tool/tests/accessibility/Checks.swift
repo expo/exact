@@ -184,6 +184,12 @@ final class AccessibilityChecks {
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {
     guard let window = host.window else { return poll() }
     window.layoutIfNeeded()
+    let description: String? = ["Uses the default time", "Uses your chosen time", nil][step]
+    let first = records.first?["identities"] as? [NSObject] ?? []
+    for case let element as UIAccessibilityElement in first
+    where element.accessibilityHint != description {
+      failures.append("stale hint on \(element.accessibilityLabel ?? "-") at step \(step)")
+    }
     let objects = (host.accessibilityElements ?? []).compactMap { $0 as? NSObject }
     let charts = objects.filter { $0.accessibilityLabel == "Chart" }
     if charts.count != 1 || !charts[0].isAccessibilityElement
@@ -231,7 +237,6 @@ final class AccessibilityChecks {
       failures.append("missing switch, field, image, viewless element or list label")
       return finish()
     }
-    let description: String? = ["Uses the default time", "Uses your chosen time", nil][step]
     for (control, label) in [
       (guide, "guide"), (toggle, "Daily reminder"), (field, "Name"), (star, "Star"),
       (chart, "Chart"), (details, "Details"),
@@ -246,9 +251,9 @@ final class AccessibilityChecks {
       failures.append("wrong hint on recycled label at step \(step)")
     }
     if !toggle.isOn || field.text != "Draft" { failures.append("switch or editor value changed") }
-    let held = [guide, toggle, field, star, chart, details, metric].map(ObjectIdentifier.init)
-    if let first = records.first?["identities"] as? [ObjectIdentifier], first != held {
-      failures.append("changing a hint replaced its control")
+    let held: [NSObject] = [guide, toggle, field, star, chart, details, metric]
+    for (original, current) in zip(first, held) where original !== current {
+      failures.append("replaced \(current.accessibilityLabel ?? "-") at step \(step)")
     }
     func checkHit(_ point: CGPoint, _ expected: UIView, _ name: String) {
       let selector = NSSelectorFromString("_accessibilityHitTest:withEvent:")

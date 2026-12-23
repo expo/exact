@@ -999,8 +999,8 @@ impl SwiftHooks {
         super::motion::emit_effect_hooks(out, self);
         out.when(
             self.accessibility && self.button_hints,
-            r"@MainActor func applyViewlessHint(_ host: SessionView, _ element: UIAccessibilityElement, _ id: UInt32, _ scene: Snapshot) {
-  element.accessibilityHint = host.controlHint(id, scene)
+            r"@MainActor func applyViewlessHint(_ host: SessionView, _ id: UInt32, _ scene: Snapshot) {
+  host.accessObjects[id]?.1.accessibilityHint = host.controlHint(id, scene)
 }
 ",
         );

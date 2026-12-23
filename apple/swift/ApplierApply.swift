@@ -825,7 +825,7 @@ extension SessionView {
   #if !APPEARANCE
     func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
   #endif
-  func remove(_ id: UInt32) {
+  func remove(_ id: UInt32, keepingAccess: Bool = false) {
     prepareExitMotionHook(self, id)
     #if IMAGES
       #if !(NAVIGATION || ALERTS)
@@ -840,11 +840,7 @@ extension SessionView {
       if let input = views[id] as? TextInputView { retireField(id, input) }
     #endif
     #if ACCESSIBILITY
-      if let element = accessObjects.removeValue(forKey: id)?.1 {
-        containerAccess.remove(ObjectIdentifier(element))
-      }
-      presentedStates.removeValue(forKey: id)
-      liveRegionCadence.removeValue(forKey: id)
+      retireAccess(id, keepingElement: keepingAccess)
     #endif
     accessCustom.remove(id)
     #if NAVIGATION || ALERTS
@@ -956,10 +952,12 @@ extension SessionView {
     worked("updated", id)
     switch presentationTier(n, snapshot) {
     case .nothing:
-      remove(id)
+      remove(id, keepingAccess: true)
+      applyViewlessHint(self, id, snapshot)
     case .layer:
       #if APPEARANCE
         if views[id] != nil { remove(id) }
+        applyViewlessHint(self, id, snapshot)
         let item = layers[id] ?? takePooledLayer() ?? CALayer()
         suppressLayerActions(item)
         layers[id] = item
@@ -1477,3 +1475,4 @@ private func applyFoldLayout<T: UIView>(
 private func resizingWindowOwner(_: some UIView) -> Bool { false }
 private func animatingKeyboardResize(_: some UIView) -> Bool { false }
 private func fixedTextRoot(_: some UIView) -> Bool { false }
+private func applyViewlessHint(_: some UIView, _: UInt32, _: Snapshot) {}
