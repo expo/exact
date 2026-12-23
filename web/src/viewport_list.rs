@@ -170,8 +170,9 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         &format!("cursor=viewportCursor(parent,{placed}.nextSibling)"),
     );
     // Only a range directly inside a repeated row can change places with another.
-    let moved = focused
-        && (0..plan.regions.len()).any(|id| nested_each(plan, id) && retained_region(plan, id));
+    let nested =
+        (0..plan.regions.len()).any(|id| nested_each(plan, id) && retained_region(plan, id));
+    let moved = focused && nested;
     if moved {
         source.patch(
             "unit.start!==cursor)",
@@ -183,10 +184,19 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     } else {
         RUNTIME.to_owned()
     };
-    if crate::active::adoption(plan).page {
-        // The transfer follows live key order. Anchor the range around its
-        // survivors in document order before patching the children.
-        runtime.patch("const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);","const first=slots.size?cursor:null;let last=first;while(last&&slots.has(last.nextElementSibling?.dataset.k))last=last.nextElementSibling;")?;
+    let cold = crate::active::adoption(plan);
+    if cold.page || cold.persisted || !cold.current.is_empty() || !cold.pending.is_empty() {
+        // A newly marked range can already have siblings on both sides.
+        // Find its physical ends before placing the rows in live key order.
+        runtime.patch("const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);",concat!(
+            "let first=slots.values().next().value,last=first;",
+            "while(first&&slots.has(first.previousElementSibling?.dataset.k))first=first.previousElementSibling;",
+            "while(last&&slots.has(last.nextElementSibling?.dataset.k))last=last.nextElementSibling;"
+        ))?;
+        if nested {
+            source.before("next.set(row.key,unit);","if(fresh&&(unit.start.nextSibling===cursor||unit.start.nextSibling===unit.end))cursor=unit.start;")?;
+            source.patch("if(!fresh&&unit.start!==cursor", "if(unit.start!==cursor")?;
+        }
     }
     runtime.push_if(moved, "function viewportHolds(unit,node){return node&&unit.start.compareDocumentPosition(node)&4&&unit.end.compareDocumentPosition(node)&2;}\n");
     if !plan.facts.compared_rows.borrow().is_empty() {

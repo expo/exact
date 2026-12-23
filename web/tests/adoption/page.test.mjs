@@ -150,6 +150,7 @@ pages.platform = pages.branch.replace('onLine: bool', 'platform: string, onLine:
 pages.restored = pages.branch.replace('  state count', '  state ready = false persist\n  state mirror = ready\n  state count')
   .replace('current(vp) && !page.onLine', 'ready != mirror');
 pages.nested = pages.reverse.replace('        input', '        for j in [1] key=j:\n          input');
+pages.triple = pages.nested.replace('[2,1] : [1,2]', '[3,2,1] : [1,2,3]');
 pages.retryRows = pages.reverse.replace('  action increment:', `  derive value = 10 / ((page.onLine && count == 0) ? 0 : 1)
   action increment:`).replace('text `${count}`', 'button "Accept" press=increment\n      text `${value}`');
 
@@ -187,10 +188,13 @@ for (const mode of ['release', 'development']) {
         }
         await page.getByLabel('Note 1').fill('first draft');
         await page.getByLabel('Note 2').fill('second draft');
-        await page.evaluate(() => {
+        const focused = kind === 'triple' ? 0 : 1;
+        await page.getByLabel('Note ' + (focused + 1)).focus();
+        await page.evaluate(i => {
           window.notes = [...document.querySelectorAll('input')];
-          notes[1].setSelectionRange(1, 4, 'backward');
-        });
+          window.selected = notes[i];
+          selected.setSelectionRange(1, 4, 'backward');
+        }, focused);
       }
       server.release();
       await loaded;
@@ -217,13 +221,13 @@ for (const mode of ['release', 'development']) {
       if (kind === 'window') expect(await text()).toBe('Online\nOnline');
       const reverse = ['reverse', 'persist', 'nested', 'retryRows'].includes(kind);
       expect(await page.evaluate(() => {
-        const note = notes[1];
+        const note = selected;
         return [
           [...document.querySelectorAll('input')].map(node => notes.indexOf(node)),
           ...notes.slice(0, 2).map(node => [node.ariaLabel, node.value]),
           note === document.activeElement, note.selectionStart, note.selectionEnd, note.selectionDirection,
         ];
-      })).toEqual([reverse ? [1, 0, 2] : [0, 1], ['Note 1', 'first draft'], ['Note 2', 'second draft'],
+      })).toEqual([kind === 'triple' ? [2, 1, 0, 3] : reverse ? [1, 0, 2] : [0, 1], ['Note 1', 'first draft'], ['Note 2', 'second draft'],
         true, 1, 4, 'backward']);
     } finally {
       server.close();
