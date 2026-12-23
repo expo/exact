@@ -17,16 +17,44 @@ import android.text.TextUtils
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+internal inline fun Canvas.drawLabel(
+    node: SceneNode,
+    density: Float,
+    wPx: Float,
+    hPx: Float,
+    drawGlyphs: () -> Boolean,
+    drawText: (Float) -> Unit,
+) {
+    var saved = -1
+    if (node.animatingLayout || (node.singleLine && !node.ellipsize)) {
+        saved = save()
+        clipRect(0f, 0f, wPx, hPx)
+    }
+    // Glyph positions already include the insets. The fallback wraps at the
+    // committed content width even while the visible bounds animate.
+    if (!drawGlyphs()) {
+        var width = node.width
+        val edges = node.fieldHints
+        if (edges != null) {
+            if (saved < 0) saved = save()
+            translate(edges.left * density, edges.top * density)
+            width = node.width - edges.left - edges.right
+        }
+        drawText(width.coerceAtLeast(0f) * density)
+    }
+    if (saved >= 0) restoreToCount(saved)
+}
+
 /**
  * Reusable HWUI drawing primitives and scratch buffers owned per [ExactCanvasView] instance:
  * fills, borders, video cutout shapes, rounded hardware `BitmapShader` images, and single-line /
  * `StaticLayout` Tier-1 text.
  */
 internal class CanvasPrimitives(
-    private val density: Float,
+    val density: Float,
     val measurer: TextMeasurer,
     private val vectors: ExactVectorRenderer,
-    private val themeState: ExactThemeState,
+    val themeState: ExactThemeState,
 ) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
@@ -36,21 +64,20 @@ internal class CanvasPrimitives(
     private var lastTintColor: Int = 0
     private var lastTintFilter: PorterDuffColorFilter? = null
     private val shaderMatrix = Matrix()
-    private val tmpRectF = RectF()
     private val tmpSrcRect = Rect()
     private val tmpDstRect = RectF()
-    private val tmpPath = Path()
+    private val tmpPath = BoxPath()
     private val tmpRadii = FloatArray(8)
+
+    private fun hasBorder(node: SceneNode): Boolean =
+        node.borderLeft > 0f || node.borderTop > 0f || node.borderRight > 0f || node.borderBottom > 0f
 
     fun isInvisibleLeaf(node: SceneNode, scene: SceneState): Boolean =
         node.kind == KIND_BOX &&
             node.children.isEmpty() &&
             node.bgColor == 0 &&
             (!EXACT_GRADIENTS_ENABLED || !scene.gradients.hasGradient(node.id)) &&
-            node.borderTop == 0f &&
-            node.borderRight == 0f &&
-            node.borderBottom == 0f &&
-            node.borderLeft == 0f
+            !hasBorder(node)
 
     /**
      * The colour a press ripples in: the pressed node's content colour, the colour of the first
@@ -59,6 +86,14 @@ internal class CanvasPrimitives(
      * text or symbol, the scheme's ink.
      */
     fun contentColour(scene: SceneState, node: SceneNode, fallbackInk: Int, depth: Int = 0): Int {
+        if (depth == 0 && node.kind == KIND_BUTTON && node.width > 0f && node.height > 0f) {
+            val caption = scene.buttonCaption(node)
+            val part = caption.face ?: caption.symbol
+            if (part != null) {
+                if (!part.hasTextColor) return fallbackInk
+                if ((part.textColor ushr 24) != 0) return part.textColor
+            }
+        }
         if (node.kind == KIND_TEXT && node.text.isNotEmpty() && node.width > 0f && node.height > 0f) {
             if (!node.hasTextColor) return fallbackInk
             if ((node.textColor ushr 24) != 0) return node.textColor
@@ -71,7 +106,7 @@ internal class CanvasPrimitives(
             return vectors.currentColorOf(node.id, fallbackInk, themeState.onSurfaceArgb(false), themeState.onSurfaceArgb(true))
         }
         if (depth < MAX_SCENE_DEPTH) {
-            for (id in node.children) {
+            for (id in if (PAINT_ORDER) node.readingChildren else node.children) {
                 val child = scene.nodes[id] ?: continue
                 if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || (child.bgColor ushr 24) != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.isPainted(child.id))) continue
                 val colour = contentColour(scene, child, fallbackInk, depth + 1)
@@ -187,6 +222,50 @@ internal class CanvasPrimitives(
         }
     }
 
+    internal fun canUseBelowPage(scene: SceneState, page: SceneNode, width: Int, hasGesture: Boolean): Boolean =
+        page.kind == KIND_BOX && !page.isCovered && !page.isDialogRoot &&
+            page.opacity >= 1f && page.bgColor ushr 24 == 255 &&
+            page.shownX == 0f && page.shownY == 0f && (page.shownWidth * density).roundToInt() == width &&
+            page.radiusTL <= 0f && page.radiusTR <= 0f && page.radiusBL <= 0f && page.radiusBR <= 0f &&
+            !page.animatingLayout && scene.columnOf(page.id) == null && !scene.transforms.hasTransform(page.id) &&
+            !hasGesture && !(EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(page.id))
+
+    /**
+     * Draw a simple solid-fill leaf box directly at `(xPx, yPx)` without `canvas.save` / `translate`
+     * / `restoreToCount` overhead. Returns `false` if the node needs the general path (children,
+     * borders, gradients, non-uniform radius, opacity, column clip, or non-BOX kind).
+     */
+    fun tryDrawSimpleLeaf(
+        canvas: Canvas,
+        scene: SceneState,
+        node: SceneNode,
+        xPx: Float,
+        yPx: Float,
+        wPx: Float,
+        hPx: Float,
+    ): Boolean {
+        if (node.kind != KIND_BOX || node.children.isNotEmpty() || node.opacity < 0.999f ||
+            hasBorder(node) || (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))
+        ) {
+            return false
+        }
+        val bg = node.bgColor
+        if (bg == 0 || wPx <= 0f || hPx <= 0f) return true
+        val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
+        if (!hasRadius) {
+            rectFillPaint.color = bg
+            canvas.drawRect(xPx, yPx, xPx + wPx, yPx + hPx, rectFillPaint)
+            return true
+        }
+        if (uniformRadius(node)) {
+            fillPaint.color = bg
+            val r = node.radiusTL * density
+            canvas.drawRoundRect(xPx, yPx, xPx + wPx, yPx + hPx, r, r, fillPaint)
+            return true
+        }
+        return false
+    }
+
     fun punchClearShape(canvas: Canvas, clear: Paint, node: SceneNode, wPx: Float, hPx: Float) {
         if (wPx <= 0f || hPx <= 0f) return
         val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
@@ -213,11 +292,24 @@ internal class CanvasPrimitives(
             canvas.clipRect(left, top, right, bottom)
             return
         }
-        tmpRectF.set(left, top, right, bottom)
-        canvas.clipPath(roundPath(node, wPx, hPx, tmpRectF))
+        val radii = outerRadii(node)
+        val inset = hasBorder(node)
+        if (inset) {
+            insetRadii(
+                radii, wPx, hPx,
+                node.borderTop * density, node.borderRight * density, node.borderBottom * density, node.borderLeft * density,
+            )
+        }
+        tmpPath.rewind()
+        tmpPath.addRoundRect(left, top, right, bottom, radii, Path.Direction.CW)
+        canvas.clipPath(tmpPath)
+        if (inset && !radiiFit(radii, right - left, bottom - top)) {
+            canvas.clipPath(roundPath(node, wPx, hPx))
+        }
     }
 
     fun drawBorders(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
+        if (!hasBorder(node)) return
         drawBoxBorders(
             canvas = canvas,
             wPx = wPx,
@@ -230,7 +322,8 @@ internal class CanvasPrimitives(
             cRight = node.borderColorRight,
             cBottom = node.borderColorBottom,
             cLeft = node.borderColorLeft,
-            uniformRadiusPx = if (hasRadius && uniformRadius(node)) node.radiusTL * density else 0f,
+            radii = if (hasRadius) outerRadii(node) else null,
+            path = tmpPath,
             strokePaint = strokePaint,
             fillPaint = fillPaint,
         )
@@ -436,8 +529,8 @@ internal class CanvasPrimitives(
         }
         val source = content()
         val text = if (source is String) node.layoutText(source) else source
-        // Without ellipsis, setMaxLines alone still lays out wrapped lines. Give an
-        // unclamped nowrap label its natural advance and let the canvas clip its ink.
+        if (INLINE_CONTROLS) drawPaint.density = density
+        // Without an ellipsis, setMaxLines still wraps. Give nowrap text its natural width and clip the ink.
         val lineWidth = if (node.singleLine && !node.ellipsize) {
             maxOf(widthInt, ceil(Layout.getDesiredWidth(text, drawPaint)).toInt())
         } else widthInt
@@ -450,26 +543,20 @@ internal class CanvasPrimitives(
     private fun uniformRadius(n: SceneNode): Boolean =
         n.radiusTL == n.radiusTR && n.radiusTR == n.radiusBR && n.radiusBR == n.radiusBL
 
-    private fun roundPath(n: SceneNode, wPx: Float, hPx: Float, clip: RectF? = null): Path {
-        val inset = clip != null && (n.borderLeft > 0f || n.borderTop > 0f || n.borderRight > 0f || n.borderBottom > 0f)
-        val scale = if (inset) {
-            // Fit the outer corners before insetting each axis at the padding edge.
-            val horizontal = maxOf(n.radiusTL + n.radiusTR, n.radiusBL + n.radiusBR)
-            val vertical = maxOf(n.radiusTL + n.radiusBL, n.radiusTR + n.radiusBR)
-            minOf(density, wPx / horizontal, hPx / vertical)
-        } else density
-        fun corner(index: Int, radius: Float, x: Float, y: Float) {
-            val r = radius * scale
-            tmpRadii[index] = if (inset) (r - x * density).coerceAtLeast(0f) else r
-            tmpRadii[index + 1] = if (inset) (r - y * density).coerceAtLeast(0f) else r
-        }
-        corner(0, n.radiusTL, n.borderLeft, n.borderTop)
-        corner(2, n.radiusTR, n.borderRight, n.borderTop)
-        corner(4, n.radiusBR, n.borderRight, n.borderBottom)
-        corner(6, n.radiusBL, n.borderLeft, n.borderBottom)
+    private fun outerRadii(n: SceneNode): FloatArray {
+        // Android squares every corner when one radius is infinite.
+        fun corner(index: Int, radius: Float) =
+            tmpRadii.fill(minOf(radius * density, Float.MAX_VALUE), index, index + 2)
+        corner(0, n.radiusTL)
+        corner(2, n.radiusTR)
+        corner(4, n.radiusBR)
+        corner(6, n.radiusBL)
+        return tmpRadii
+    }
+
+    private fun roundPath(n: SceneNode, wPx: Float, hPx: Float): Path {
         tmpPath.rewind()
-        val bounds = clip ?: tmpRectF.apply { set(0f, 0f, wPx, hPx) }
-        tmpPath.addRoundRect(bounds, tmpRadii, Path.Direction.CW)
+        tmpPath.addRoundRect(0f, 0f, wPx, hPx, outerRadii(n), Path.Direction.CW)
         return tmpPath
     }
 }

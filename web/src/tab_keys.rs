@@ -33,7 +33,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     }
     let mut guarded = plan.unselected();
     guarded.facts.route_arms = (!arms.is_empty()).then_some(arms);
-    let mut failures = vec![None; guarded.regions.len()];
     for (id, node) in plan.nodes.iter().enumerate() {
         let role = props::binding(plan, id, PropId::AccessibilityRole);
         let button = node.node_type == NodeType::Control as u8
@@ -44,7 +43,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
         let mut roles = BTreeSet::new();
         if let Some(binding) = role {
-            let mut scope = crate::expr::Scope::with_arm_cache(&guarded, node.arm, &mut failures);
+            let mut scope = crate::expr::Scope::at_arm(&guarded, node.arm);
             scope.finite_items = true;
             scope.budget = Some(Default::default());
             let _ = expr::finite(&guarded, binding.expr, &scope, &mut |value| {
@@ -153,12 +152,8 @@ fn rules() -> String {
     for row in ROLE_KEYS {
         let mut selectors = row.member_tags.join(",");
         if selectors.is_empty() {
-            selectors = row
-                .member_roles
-                .iter()
-                .map(|r| format!("[role={r}]"))
-                .collect::<Vec<_>>()
-                .join(",");
+            selectors =
+                crate::resource::comma(row.member_roles.iter().map(|r| format!("[role={r}]")));
         }
         let axis = match row.axis {
             RoleAxis::Both => "both",

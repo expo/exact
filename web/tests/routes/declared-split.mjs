@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { once } from '../support/differential.mjs';
+import { routeScripts } from '../support/route-scripts.mjs';
 import { apply, facts, run, world, stackOf, topOf } from './model/session.mjs';
 
 const engines = ['chromium', 'firefox', 'webkit'];
@@ -14,17 +15,23 @@ export function declaredSplitTests({ test, afterAll }) {
   const publications = new Map();
   const servers = new Map();
   function serve(name, directory, mutate) {
-    if (!servers.has(name)) servers.set(name, Bun.serve({
+    if (servers.has(name)) return servers.get(name);
+    const scripts = routeScripts();
+    const server = Bun.serve({
       hostname: '127.0.0.1', port: 0,
       async fetch(req) {
         const url = new URL(req.url);
+        if (url.pathname.startsWith('/regions/')) return scripts.region(directory, url.pathname);
         const file = Bun.file(join(directory, url.pathname, 'index.html'));
+        if (!await file.exists()) return new Response('', { status: 404 });
         const headers = { 'content-type': 'text/html' };
         if (url.searchParams.has('cold')) headers['content-security-policy'] = "script-src 'none'";
-        return await file.exists() ? new Response(mutate ? mutate(await file.text()) : file, { headers }) : new Response('', { status: 404 });
+        const body = mutate ? scripts.edit(directory, await file.text(), mutate) : file;
+        return new Response(body, { headers });
       },
-    }));
-    return servers.get(name);
+    });
+    servers.set(name, server);
+    return server;
   }
 
   function fixtures(variant = '') {
@@ -104,7 +111,7 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await page.locator('[data-route-top=true][data-testid=detail]').textContent(), 'next');
   });
 
-  regressionTest('root-replace', 899, `resets the arriving root on a fresh replacement`, async (page, url) => {
+  regressionTest('root-replace', 899, `keeps the root position on a query replacement`, async (page, url) => {
     await page.goto(url.href);
     const list = page.getByTestId('list-scroll');
     assert.equal(await list.evaluate(node => (node.scrollTop = 127, node.scrollTop)), 127);
@@ -112,8 +119,8 @@ export function declaredSplitTests({ test, afterAll }) {
     await frames(page);
     assert.equal(new URL(page.url()).search, '?q=new', 'the real root replacement committed');
     assert.equal(await page.getByTestId('root-query').textContent(), 'new');
-    assert.equal(await list.evaluate(node => node.scrollTop), 0, 'the arriving root resets its own position');
-  });
+    assert.equal(await list.evaluate(node => node.scrollTop), 127, 'the root keeps its position');
+  }, engines);
 
   regressionTest('modal-tabs', 900, `ignores modals in another stack`, async (page, url) => {
     const listInteractive = () => page.getByTestId('other-list').evaluate(node => !node.closest('[inert]'));
@@ -507,7 +514,8 @@ export function declaredSplitTests({ test, afterAll }) {
       await resizeAndPaint(page, 900);
       assert.deepEqual(await page.evaluate(() => window.detailScrollWork), before,
         'widening the list leaves the waiting detail alone');
-      await page.getByTestId('grow').click();
+      // Simulate arriving content. A pointer press cancels the pending restore (LLP 1172.007.000 I32).
+      await page.getByTestId('grow').evaluate(node => node.click());
       await frames(page);
       assert.equal(await detail.evaluate(node => node.scrollTop), 320,
         'real detail content wakes its saved scroll restore');

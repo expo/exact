@@ -9,16 +9,29 @@ const REDO: u32 = 1;
 const SELECT_ALL: u32 = 2;
 const RECONVERT: u32 = 3;
 #[cfg(feature = "field-markdown")]
-const STYLES: [(Format, PCWSTR); 6] = [
-    (Format::Bold, w!("&Bold\tCtrl+B")),
-    (Format::Italic, w!("&Italic\tCtrl+I")),
-    (Format::Code, w!("Inline c&ode")),
-    (Format::Strike, w!("&Strikethrough")),
-    (Format::Task, w!("Task &list\tCtrl+Shift+T")),
+const STYLES: [(Format, PCWSTR, &str); 7] = [
+    (Format::Bold, w!("&Bold\tCtrl+B"), "Bold"),
+    (Format::Italic, w!("&Italic\tCtrl+I"), "Italic"),
+    (Format::Code, w!("Inline c&ode"), "Code"),
+    (Format::Strike, w!("&Strikethrough"), "Strike"),
+    (Format::Task, w!("Task &list\tCtrl+Shift+T"), "Tasks"),
     (
         Format::ToggleTask,
         w!("Chec&k or uncheck task\tCtrl+Shift+Enter"),
+        "Check",
     ),
+    (Format::Link, w!("&Add or remove link\tCtrl+K"), "Link"),
+];
+#[cfg(feature = "field-markdown")]
+const PARAGRAPHS: [(Format, PCWSTR); 8] = [
+    (Format::Heading(1), w!("Heading &1")),
+    (Format::Heading(2), w!("Heading &2")),
+    (Format::Heading(3), w!("Heading &3")),
+    (Format::Bullet, w!("B&ulleted list")),
+    (Format::Ordered, w!("&Numbered list")),
+    (Format::Quote, w!("Block &quote")),
+    (Format::Indent, w!("In&crease indent")),
+    (Format::Outdent, w!("&Decrease indent")),
 ];
 #[cfg(feature = "field-markdown")]
 const FORMAT: u32 = 4;
@@ -115,14 +128,59 @@ unsafe fn build(
     #[cfg(feature = "field-markdown")]
     if !private && writable && store.markdown()?.is_some() {
         separator()?;
-        for (index, (_, label)) in STYLES.iter().enumerate() {
-            add(FORMAT + index as u32, *label, !store.is_composing())?;
+        for (id, label) in Control::markdown_commands().take(STYLES.len()) {
+            add(id, label, !store.is_composing())?;
         }
     }
     Ok(menu)
 }
 
+#[cfg(feature = "field-markdown")]
+fn formats() -> impl Iterator<Item = (Format, PCWSTR)> {
+    STYLES
+        .into_iter()
+        .map(|(style, menu, _)| (style, menu))
+        .chain(PARAGRAPHS)
+}
+
 impl Control {
+    /// Reuse the editor's command IDs and captions in a document menu.
+    #[cfg(feature = "field-markdown")]
+    pub fn markdown_commands() -> impl Iterator<Item = (u32, PCWSTR)> {
+        formats()
+            .enumerate()
+            .map(|(i, (_, label))| (FORMAT + i as u32, label))
+    }
+
+    /// Frequent commands with short, literal captions for native buttons.
+    #[cfg(feature = "field-markdown")]
+    pub fn markdown_buttons() -> impl Iterator<Item = (u32, &'static str)> {
+        STYLES
+            .into_iter()
+            .enumerate()
+            .map(|(i, (_, _, label))| (FORMAT + i as u32, label))
+    }
+
+    #[cfg(feature = "field-markdown")]
+    pub unsafe fn format_selection(
+        &self,
+        window: &dyn FieldHost,
+        id: u32,
+        target: EditTarget,
+    ) -> Result<()> {
+        if id < FORMAT
+            || window.closing()
+            || GetFocus() != self.hwnd
+            || self.store().edit_target() != Some(target)
+        {
+            return Ok(());
+        }
+        if let Some((style, _)) = formats().nth((id - FORMAT) as usize) {
+            self.edit_key(window, EditKey::Format(style), 1)?;
+        }
+        Ok(())
+    }
+
     unsafe fn menu_anchor(&self, store: &Store, param: LPARAM) -> Result<POINT> {
         if param.0 as u32 != u32::MAX {
             let point = POINT {
@@ -250,11 +308,7 @@ impl Control {
                 }
             }
             #[cfg(feature = "field-markdown")]
-            FORMAT.. => {
-                if let Some(&(style, _)) = STYLES.get((command - FORMAT) as usize) {
-                    self.edit_key(window, EditKey::Format(style), 1)?;
-                }
-            }
+            FORMAT.. => self.format_selection(window, command, target)?,
             _ => (),
         }
         Ok(())

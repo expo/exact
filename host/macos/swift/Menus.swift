@@ -18,25 +18,25 @@ struct MacKeyChord: Hashable {
   }()
 
   private init(key: String, modifiers: NSEvent.ModifierFlags) {
-    if modifiers.contains(.shift), key.utf8.count == 1, let b = key.utf8.first,
-      (33...126).contains(b)
-    {
+    let shifted = modifiers.contains(.shift)
+    if shifted, key.utf8.count == 1, let b = key.utf8.first, (33...126).contains(b) {
       self.key = (97...122).contains(b) ? String(UnicodeScalar(b - 32)) : key
-      self.modifiers = modifiers.subtracting(.shift)
-    } else if modifiers.contains(.shift), key.first?.isLowercase == true,
+    } else if shifted, key.first?.isLowercase == true,
       case let upper = key.uppercased(), upper.count == 1
     {
       self.key = upper
-      self.modifiers = modifiers.subtracting(.shift)
     } else {
       self.key = key
       self.modifiers = modifiers
+      return
     }
+    self.modifiers = modifiers.subtracting(.shift)
   }
 
   var belongsToEditor: Bool {
     modifiers.intersection([.command, .control]).isEmpty
       || (modifiers == [.command, .option] && key == "V")
+      || macEditorArrow(self)
       || (modifiers == .command
         && (key == "a" || key == "c" || key == "v" || key == "x" || key == "z" || key == "Z"))
   }
@@ -57,6 +57,8 @@ struct MacKeyChord: Hashable {
       ?? event.characters(byApplyingModifiers: modifiers.contains(.shift) ? [.shift] : []) ?? ""
     // AppKit gives keypad Enter a different character from Return.
     if event.keyCode == 76 && raw == "\u{3}" { return MacKeyChord(key: "\r", modifiers: modifiers) }
+    // And Shift+Tab the back-tab character (`NSBackTabCharacter`) in place of Tab.
+    if raw == "\u{19}" { return MacKeyChord(key: "\t", modifiers: modifiers) }
     guard !raw.isEmpty else { return nil }
     if raw.utf8.count == 1, let b = raw.utf8.first, b < 128 {
       let lower = (65...90).contains(b) && !modifiers.contains(.shift)
@@ -467,11 +469,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard refresh || native != editorOwnsKeys || markdown != markdownOwnsKeys else { return }
     editorOwnsKeys = native
     markdownOwnsKeys = markdown
-    if refresh {
-      for chord in keyItems.keys { syncKey(chord) }
-    } else {
-      for chord in editorKeys { syncKey(chord) }
-    }
+    if refresh { return keyItems.keys.forEach(syncKey) }
+    editorKeys.forEach(syncKey)
   }
 
   @MainActor
@@ -535,21 +534,19 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   func dispatchShortcut(_ chord: MacKeyChord) -> Bool {
-    guard let nodes = shortcutIndex[chord], let host, let snapshot = host.snapshot else {
-      return false
-    }
+    guard let nodes = shortcutIndex[chord], let host, let snapshot = host.snapshot
+    else { return false }
     if let editor = macInputWindow(host)?.firstResponder as? NSTextView,
       chord.belongsToEditor || (chord.formatsMarkdown && macEditsMarkdown(editor))
     {
       return false
     }
-    for id in nodes {
-      guard let node = snapshot.node(id), !snapshot.inert(id),
+    return nodes.contains { id in
+      guard let node = snapshot.node(id), !snapshot.inert(id) || macBarShortcut(snapshot, node),
         (node.flags & SceneFlag.disabled) == 0
-      else { continue }
-      if host.performAccessiblePress(id, shortcut: host.isWindowKey) { return true }
+      else { return false }
+      return host.performAccessiblePress(id, shortcut: host.isWindowKey)
     }
-    return false
   }
 
   func requestMenu(for id: UInt32, at point: NSPoint) -> Bool {
@@ -650,6 +647,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       guard let main = NSApp.mainMenu, item.menu?.supermenu === main,
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
+      if macBarShortcut(snapshot, node) { return true }
     }
     return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
   }
@@ -673,7 +671,10 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
   private var active: [UInt32: (popover: NSPopover, onClose: (UInt32) -> Void)] = [:]
 
   typealias Anchor = (view: NSView, rect: NSRect)
-  func show(_ id: UInt32, content: NSView, anchor: Anchor, onClose: @escaping (UInt32) -> Void)
+  func show(
+    _ id: UInt32, content: NSView, anchor: Anchor, transient: Bool,
+    onClose: @escaping (UInt32) -> Void
+  )
     -> Bool
   {
     close(id)
@@ -681,7 +682,7 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     let vc = NSViewController()
     vc.view = content
     let pop = NSPopover()
-    pop.behavior = .transient
+    pop.behavior = transient ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
     pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: .maxY)

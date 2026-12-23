@@ -94,7 +94,7 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
             .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
         {
             let constants = Plan::new(plan);
-            let scope = Scope::default();
+            let scope = Scope::guards();
             for region in &plan.regions {
                 let selected = match (
                     region.kind,
@@ -189,6 +189,7 @@ pub(crate) fn scoped(plan: &Plan) -> bool {
         && *plan.facts.binding_instances.get_or_init(|| {
             plan.slots.iter().any(|s| s.owner.is_some())
                 || retained_each(plan)
+                || plan.facts.tx_split && crate::list_window::enabled(plan)
                 || crate::leaf_updates::flat_controls(plan)
                     && !crate::leaf_updates::slots(plan).is_empty()
         })
@@ -542,6 +543,7 @@ pub(crate) fn node_inputs<'a>(
         .filter(|b| !crate::mode::pin(b) && !crate::projection::props::inert_binding(b))
         .map(|b| b.expr)
         .chain(crate::mode::inputs(plan, site))
+        .chain(crate::projection::props::artwork::role_inputs(plan, site))
         .chain(crate::drawing::codes(plan, &plan.node(site)))
         .chain(crate::resource::pane_inputs(plan, site.0 as usize))
 }
@@ -1005,6 +1007,11 @@ pub(crate) fn cache_runtime(
                 .ok_or("Expected cache rollback after region")?;
             runtime.replace_range(start..start + length, "");
         }
+        if !scopes {
+            runtime = runtime
+                .replace(",regionCache=new Map()", "")
+                .replace("regionCache.clear();", "");
+        }
     }
     if !plan.facts.cache_journal.get() {
         return Ok(runtime);
@@ -1081,7 +1088,7 @@ pub(crate) fn dom(
 }
 #[cfg(test)]
 #[path = "binding_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) fn runtime(scoped: bool) -> Result<String, String> {
     if !scoped {

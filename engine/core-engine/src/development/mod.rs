@@ -5,7 +5,9 @@
 use super::*;
 use contract::resolved_use::{EnclosingArm, ResolvedNode, UseViews};
 use contract::{ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap};
-use exact_core::scene_delta::StringProperty;
+use exact_core::scene_delta::{StringProperty, TextNode};
+use exact_core::SlotId;
+use exact_core_plan::paint::Reader;
 use exact_plan::{ComponentUsesId, EventKind, Opcode, Plan, RegionKind, SlotsId};
 use exact_plan_observe as persist;
 use serde_json::Value as Json;
@@ -19,6 +21,13 @@ mod menus;
 mod named;
 mod offline_images;
 mod viewport;
+
+type Mount = (SlotId, u32);
+
+fn mount(row: &TextNode, style: &Reader<'_>) -> Mount {
+    let list_generation = style.list_generation(row.id);
+    (row.id, list_generation.unwrap_or(row.mount_generation))
+}
 
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -167,6 +176,11 @@ impl Compiled {
         &self.plan
     }
 
+    /// Keep the walk and its engines on the same grant if the manifest changes.
+    pub fn clipboard_writer(&self) -> Result<bool, String> {
+        self.clipboard_writer.clone()
+    }
+
     /// Whether portable admission failed before boot, without authored list simulation.
     pub fn preview_refused(&self) -> bool {
         self.portable[0].get().is_some_and(Result::is_err)
@@ -203,7 +217,7 @@ impl Compiled {
 #[derive(Clone)]
 pub(super) struct DevState {
     pub(super) authored: bool,
-    focused: Option<focus::Mount>,
+    focused: Option<Mount>,
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
@@ -470,7 +484,7 @@ impl CoreEngine {
     ) -> Result<Self, String> {
         use exact_core_plan::{native_tables::NativeTables, StyleColumn};
         let plan = &app.plan;
-        let writer = app.clipboard_writer.clone()?;
+        let writer = app.clipboard_writer()?;
         let test = matches!(mode, Mode::Authored);
         let hostless = test && exact_core_plan::lists::uses_window(plan);
         let index = usize::from(hostless);
@@ -686,7 +700,7 @@ where
             Event::Field { node, action } => (*node, crate::input::field_kind(action)),
             Event::Enter { node } => (*node, EventKind::Submit),
             Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
-            Event::Press { node } => (*node, EventKind::Press),
+            Event::Press { node } | Event::MousePress { node, .. } => (*node, EventKind::Press),
             Event::Pick { node, wire: None } => (*node, EventKind::Cancel),
             Event::Text { node, .. } | Event::Paste { node, .. } | Event::Pick { node, .. } => {
                 (*node, EventKind::Input)
@@ -709,7 +723,7 @@ where
             Event::Paste { .. } | Event::Pick { wire: Some(_), .. } => {
                 self.edit_kind(id).unwrap_or(kind)
             }
-            Event::Press { .. } => self.authored_kind(id, kind),
+            Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
             _ => kind,
         };
         let handler = session
@@ -1274,16 +1288,7 @@ fn subject_reads(
                 Opcode::LoadSlot => {
                     out.extend(plan.slots.get(at).map(|s| plan.str(s.name).to_string()))
                 }
-                Opcode::LoadResource
-                | Opcode::PendingResource
-                | Opcode::FailedResource
-                | Opcode::FailureResource
-                | Opcode::CurrentResource
-                | Opcode::HasMoreResource
-                | Opcode::CappedResource
-                | Opcode::PendingMoreResource
-                | Opcode::FailedMoreResource
-                | Opcode::FailureMoreResource => {
+                op if exact_core_eval::reads_resource(op) => {
                     out.extend(plan.resources.get(at).map(|r| plan.str(r.name).to_string()))
                 }
                 Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {

@@ -4,6 +4,12 @@ use super::*;
 use crate::no_std_prelude::*;
 
 impl BoxStyle {
+    /// `flex-basis` applies only to a flex item (CSS Flexbox 1 §7.2.3), so any
+    /// other box may carry a keyword there unread.
+    pub(super) fn has_flex_item_keywords(&self) -> bool {
+        (0..2).any(|axis| self.flex_item_keywords.preferred(axis).is_some())
+    }
+
     /// A refusal contributed by this box to a visible subtree.
     pub fn layout_refusal(&self, text: &str, text_style: &TextStyle) -> Option<LayoutRefusal> {
         let visible = self.display == Display::Contents
@@ -55,7 +61,9 @@ impl BoxStyle {
             }
         }
         if let LengthValue::Keyword(k) = self.flex_basis {
-            if k != SizeKeyword::Stretch || self.flex_item_keywords.basis().is_some() {
+            if !matches!(k, SizeKeyword::Stretch | SizeKeyword::Content)
+                || self.flex_item_keywords.basis().is_some()
+            {
                 return Some(LayoutRefusal::UnlinkedSolver(k.name()));
             }
         }
@@ -149,10 +157,7 @@ impl TreeNode {
     #[inline(never)]
     pub(super) fn keyword_uses(&self) -> KeywordUses {
         let mut uses = self.keyword_children;
-        let authored = u32::from(
-            self.style.flex_item_keywords != FlexItemKeywords::default()
-                || self.style.flex_basis.is_stretch(),
-        );
+        let authored = u32::from(self.style.has_flex_item_keywords());
         match self.style.display {
             Display::Contents => {
                 uses.unread += authored;

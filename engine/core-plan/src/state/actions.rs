@@ -54,13 +54,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn press_invocation(
         &self,
         target: SlotId,
-        mouse: Option<Value>,
+        mouse: impl FnOnce() -> Option<Value>,
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
         if args.len() < self.plan.action(action).params.len as usize {
-            args.push(mouse.unwrap_or_else(|| mouse_record(0, 0., 0., 0.)));
+            args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0.)));
         }
         Ok((action, args, context))
+    }
+
+    /// Resolve component bindings before allocating a mouse record.
+    pub fn dispatch_press_at(
+        &mut self,
+        target: SlotId,
+        now: Option<f64>,
+        record: &dyn Fn() -> Value,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.dispatch_input(target, EventKind::Press, None, now, Some(record))
     }
 
     /// Only the resolved action can tell us whether to build a keyboard record.
@@ -85,6 +95,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn action(&mut self, id: ActionsId, params: &[Value]) -> Result<(), ActionError> {
         self.invoke(id, params, Context::default(), |_, _| Ok(()))
             .map(drop)
+    }
+
+    pub fn action_at(
+        &mut self,
+        id: ActionsId,
+        params: &[Value],
+        now: Option<f64>,
+    ) -> Result<(), ActionError> {
+        self.sampled(now, ActionError::UnknownAction(id), |s| {
+            s.action(id, params)
+        })
     }
 
     /// Sample live time for a multi-argument event delivery (`LLP 1215.003` D3).
@@ -260,7 +281,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 HistoryStep::Navigate(ref url) => {
                     Some(s.invocation(root, EventKind::Navigate, Some(url.clone()))?)
                 }
-                HistoryStep::Guard(id) => Some(s.press_invocation(id, None)?),
+                HistoryStep::Guard(id) => Some(s.press_invocation(id, || None)?),
                 HistoryStep::Route(_) => None,
             };
             let owner = next.as_ref().map_or(&context, |n| &n.2);

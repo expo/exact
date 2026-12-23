@@ -749,7 +749,9 @@ final class HostListener {
         let tint = colourHex(view.tintColor.resolvedColor(with: view.traitCollection))
         let ink =
           dot
-          ? (host.layers[child]?.backgroundColor).flatMap { colourHex(UIColor(cgColor: $0)) }
+          ? (host.layers[child]?.backgroundColor ?? view.layer.backgroundColor).flatMap {
+            colourHex(UIColor(cgColor: $0))
+          }
           : platformColour(view)
         if let tint, let ink { return ["tint": tint, "paint": ink] }
       }
@@ -785,7 +787,8 @@ final class HostListener {
     }
 
     private func homeBoard(_ id: UInt32) -> [String: Any] {
-      guard let snapshot = host.snapshot, let board = host.views[id], let layer = host.layers[id]
+      guard let snapshot = host.snapshot, let board = host.views[id],
+        let layer = host.layers[id] ?? (board.layer.backgroundColor != nil ? board.layer : nil)
       else { return [:] }
       let breaksMask = seed == "measure-caltrain-home-broken-board-mask"
       let originalMask = layer.mask
@@ -866,13 +869,7 @@ final class HostListener {
               return nil
             }
             var row = view.readback()
-            #if CANVAS
-              row["sceneSource"] = host.imageSource(snapshot, id)
-            #else
-              row["sceneSource"] = stringBytes {
-                exact_images_snapshot_source(snapshot.raw, id, $0)
-              }
-            #endif
+            row["sceneSource"] = host.currentImageSource(snapshot, id)
             row["node"] = id
             row["sceneSize"] = [node.width, node.height]
             return row
@@ -1014,7 +1011,13 @@ func platformTextStyle(_ host: SessionView, _ node: UInt32, _ reference: [String
     answer["expectedNumberOfLines"] = expected.numberOfLines
     answer["lineBreakMode"] = label.lineBreakMode.rawValue
     answer["expectedLineBreakMode"] = expected.lineBreakMode.rawValue
-    if reference["width"] != nil { answer["expectedFrameWidth"] = expected.bounds.width }
+    if reference["width"] != nil {
+      answer["expectedFrameWidth"] = expected.bounds.width
+    } else if reference["intrinsicLine"] as? Bool == true {
+      // A single line keeps its advance to 1/64 pt. UILabel rounds its own size to pixels.
+      let line = CTLineCreateWithAttributedString(expected.attributedText!)
+      answer["expectedFrameWidth"] = ceil(CTLineGetTypographicBounds(line, nil, nil, nil) * 64) / 64
+    }
     answer["expectedGeometry"] = textGeometry(expected).filter { $0.key != "pixels" }
     func attribute(_ key: NSAttributedString.Key) -> Int {
       guard let content = label.attributedText, content.length > 0 else { return 0 }
