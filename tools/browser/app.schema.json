@@ -6,6 +6,21 @@
   "required": [
     "app"
   ],
+  "if": {
+    "required": ["worlds"],
+    "properties": { "worlds": { "required": ["world"] } }
+  },
+  "then": {
+    "properties": {
+      "host": {
+        "properties": {
+          "android": {
+            "properties": { "minSdkVersion": { "const": 33 } }
+          }
+        }
+      }
+    }
+  },
   "properties": {
     "toolchain": {
       "type": "string",
@@ -30,7 +45,7 @@
     },
     "frame_health": {
       "type": "object",
-      "description": "Frame callback timing: core collects bounded counters on existing app clocks from launch, off never collects. Without a mode, a development build collects from launch and a production build only while the frame-health card shows. Presentation remains unobserved.",
+      "description": "The core mode counts late UIKit updates without drawing an overlay. It requires a standalone iOS app without collections, the direct profile and host.ios.minimumOS of 18.0 or later. Tap with four fingers to read, copy or clear the counts. Omit the mode or use off to leave the observer out.",
       "additionalProperties": false,
       "properties": {
         "mode": {
@@ -430,6 +445,25 @@
         "in_editors": {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
         "repeat": {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
         "when_hidden": {"description":"Button IDs eligible for their own shortcuts while hidden in the active scope.","type":"array","items":{"type":"string","minLength":1},"uniqueItems":true}
+      },
+      "x-ios-impact": "metadata-only"
+    },
+    "ndjson_posts": {
+      "type": "object",
+      "description": "One declared JSON POST with ordered replies on Windows (LLP 1016.000 D5).",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["gate", "when_body", "on_open", "on_record", "idle_ms"],
+        "additionalProperties": false,
+        "properties": {
+          "gate": {"type":"string","minLength":1},
+          "when_body": {"type":"string","minLength":1},
+          "on_open": {"type":"string","minLength":1},
+          "on_record": {"type":"string","minLength":1},
+          "idle_ms": {"type":"integer","minimum":100,"maximum":3600000}
+        }
       },
       "x-ios-impact": "metadata-only"
     },
@@ -1945,6 +1979,12 @@
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
               "description": "The Android package name for APKs and Play. Defaults to app.id with hyphens replaced by underscores."
+            },
+            "minSdkVersion": {
+              "type": "integer",
+              "minimum": 29,
+              "maximum": 36,
+              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. Embedded worlds require exactly 33."
             },
             "id": {
               "deprecated": true,

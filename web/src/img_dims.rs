@@ -1,5 +1,5 @@
 //! Build-time intrinsic `<img>` dimension decoding and geometry-preserving axis policy.
-use crate::plan::Plan;
+use crate::{control_emission::pick, list_window::block_row, plan::Plan};
 use exact_kernel_style::{PropId, StyleId};
 use exact_plan::{BindingKind, NodesId};
 
@@ -26,28 +26,24 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn decode_png(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() < 24 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
-        return None;
-    }
+    let bytes = bytes.first_chunk::<24>()?;
+    (bytes.starts_with(b"\x89PNG\r\n\x1a\n") && &bytes[12..16] == b"IHDR").then_some(())?;
     let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
     let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
     valid(w, h)
 }
 
 fn decode_gif(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() < 10 || (&bytes[0..6] != b"GIF87a" && &bytes[0..6] != b"GIF89a") {
-        return None;
-    }
+    let bytes = bytes.first_chunk::<10>()?;
+    matches!(&bytes[..6], b"GIF87a" | b"GIF89a").then_some(())?;
     let w = u16::from_le_bytes([bytes[6], bytes[7]]) as u32;
     let h = u16::from_le_bytes([bytes[8], bytes[9]]) as u32;
     valid(w, h)
 }
 
 fn decode_webp(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() < 25 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
-        return None;
-    }
-    let payload = &bytes[20..];
+    let payload = bytes.get(20..).filter(|p| p.len() >= 5)?;
+    (bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP").then_some(())?;
     match &bytes[12..16] {
         b"VP8 " if payload[0] & 1 == 0 && payload.get(3..6)? == [0x9d, 0x01, 0x2a] => {
             let [wl, wh, hl, hh] = *payload.get(6..)?.first_chunk::<4>()?;
@@ -70,9 +66,7 @@ fn decode_webp(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn decode_jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
-    if !bytes.starts_with(&[0xff, 0xd8]) {
-        return None;
-    }
+    bytes.starts_with(&[0xff, 0xd8]).then_some(())?;
     let mut i = 2;
     let mut frame = None;
     let mut exif = None;
@@ -120,20 +114,10 @@ fn decode_jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
 /// With `image-orientation: from-image` (CSS Images 3), orientations 5 to 8
 /// exchange the axes. The main image's Exif tag 0x0112 holds one inline SHORT.
 fn exif_orientation(tiff: &[u8]) -> Option<u16> {
-    let little = match tiff.get(..4)? {
-        b"II*\0" => true,
-        b"MM\0*" => false,
+    let (short, long): (fn([u8; 2]) -> u16, fn([u8; 4]) -> u32) = match tiff.get(..4)? {
+        b"II*\0" => (u16::from_le_bytes, u32::from_le_bytes),
+        b"MM\0*" => (u16::from_be_bytes, u32::from_be_bytes),
         _ => return None,
-    };
-    let short = if little {
-        u16::from_le_bytes
-    } else {
-        u16::from_be_bytes
-    };
-    let long = if little {
-        u32::from_le_bytes
-    } else {
-        u32::from_be_bytes
     };
     let offset = long(tiff.get(4..8)?.try_into().ok()?);
     let (count, entries) = tiff.get(offset as usize..)?.split_first_chunk::<2>()?;
@@ -141,9 +125,7 @@ fn exif_orientation(tiff: &[u8]) -> Option<u16> {
         .chunks_exact(12)
         .take(short(*count) as usize)
         .find(|entry| short([entry[0], entry[1]]) == 0x0112)?;
-    if short([entry[2], entry[3]]) != 3 || long(entry[4..8].try_into().ok()?) != 1 {
-        return None;
-    }
+    (short([entry[2], entry[3]]) == 3 && long(entry[4..8].try_into().ok()?) == 1).then_some(())?;
     Some(short([entry[8], entry[9]]))
 }
 
@@ -201,11 +183,9 @@ fn find_svg_open_tag(mut text: &str) -> Option<&str> {
         } else if tag.starts_with("<!") {
             ">"
         } else {
-            if !tag.get(1..4)?.eq_ignore_ascii_case("svg")
-                || !tag.as_bytes().get(4)?.is_ascii_whitespace()
-            {
-                return None;
-            }
+            (tag.get(1..4)?.eq_ignore_ascii_case("svg")
+                && tag.as_bytes().get(4)?.is_ascii_whitespace())
+            .then_some(())?;
             let body = &tag[5..];
             return Some(&body[..crate::sanitize::tag_end(body)?]);
         };
@@ -215,15 +195,14 @@ fn find_svg_open_tag(mut text: &str) -> Option<&str> {
 
 fn parse_svg_px(raw: &str) -> Option<u32> {
     let s = raw.trim();
-    let number = match s.as_bytes() {
-        [value @ .., b'p' | b'P', b'x' | b'X'] => &s[..value.len()],
+    let num = match s.as_bytes() {
+        [value @ .., b'p' | b'P', b'x' | b'X'] => s[..value.len()].trim_end(),
         _ => s,
-    }
-    .trim_end();
-    if !number.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        return None;
-    }
-    let v: f64 = number.parse().ok()?;
+    };
+    num.bytes()
+        .all(|b| b.is_ascii_digit() || b == b'.')
+        .then_some(())?;
+    let v: f64 = num.parse().ok()?;
     let rounded = v.round();
     ((1.0..=MAX_DIM as f64).contains(&rounded) && (v - rounded).abs() <= 1e-6)
         .then_some(rounded as u32)
@@ -233,38 +212,33 @@ fn parse_svg_px(raw: &str) -> Option<u32> {
 /// for a static local `assets/*` image node. Returns `None` when the image is non-`<img>`,
 /// dynamic, lacks decoded dimensions, or has dynamic sizing styles.
 pub(crate) fn resolve(plan: &Plan, site: usize, tag: &str) -> Option<ImgPolicy> {
-    if tag != "img" || plan.facts.asset_dims.is_empty() {
-        return None;
-    }
+    (tag == "img" && !plan.facts.asset_dims.is_empty()).then_some(())?;
     let node = plan.node(NodesId(site as u32));
     let src_binding = crate::plan::first_prop(plan, &node, PropId::ImageSource)?;
-    let source = crate::mode::literal(plan, src_binding.expr)?;
-    let (name, _) = crate::assets::local_asset(&source)?;
+    let source = crate::lowering::text(plan, src_binding.expr).ok()??;
+    (!source.starts_with("//")).then_some(())?;
+    let name = source
+        .trim_start_matches('/')
+        .split(['?', '#'])
+        .next()
+        .unwrap();
     let dims = *plan.facts.asset_dims.get(name)?;
 
-    let (mut has_w, mut has_h, mut has_w_bound, mut has_h_bound, mut has_ratio) =
-        (false, false, false, false, false);
-    for b in crate::plan::bindings(plan, &node) {
-        if b.kind != BindingKind::Style {
-            continue;
-        }
-        let Some(sid) = StyleId::from_bit(b.id as u32) else {
-            continue;
-        };
-        match sid {
-            StyleId::Width => has_w = true,
-            StyleId::Height => has_h = true,
-            StyleId::MinWidth | StyleId::MaxWidth => has_w_bound = true,
-            StyleId::MinHeight | StyleId::MaxHeight => has_h_bound = true,
-            StyleId::AspectRatio => has_ratio = true,
+    use StyleId::*;
+    let (mut has_w, mut has_h, mut width_bound_or_ratio, mut height_bound) =
+        (false, false, false, false);
+    for b in crate::plan::bindings(plan, &node).filter(|b| b.kind == BindingKind::Style) {
+        match StyleId::from_bit(b.id as u32) {
+            Some(Width) => has_w = true,
+            Some(Height) => has_h = true,
+            Some(MinWidth | MaxWidth | AspectRatio) => width_bound_or_ratio = true,
+            Some(MinHeight | MaxHeight) => height_bound = true,
             _ => continue,
         }
-        if !exact_plan::bytecode::is_literal(plan, plan.code(b.expr)) {
-            return None;
-        }
+        exact_plan::bytecode::is_literal(plan, plan.code(b.expr)).then_some(())?;
     }
-    let need_h_auto = (has_w || has_w_bound || has_ratio) && !has_h;
-    let need_w_auto = (has_h || has_h_bound) && !has_w;
+    let need_h_auto = (has_w || width_bound_or_ratio) && !has_h;
+    let need_w_auto = (has_h || height_bound) && !has_w;
     let auto_css = match (need_w_auto, need_h_auto) {
         (true, true) => "width:auto;height:auto;",
         (false, true) => "height:auto;",
@@ -274,20 +248,10 @@ pub(crate) fn resolve(plan: &Plan, site: usize, tag: &str) -> Option<ImgPolicy> 
     Some(ImgPolicy { dims, auto_css })
 }
 
-pub(crate) fn auto_css(plan: &Plan, site: usize, tag: &str) -> &'static str {
-    resolve(plan, site, tag).map_or("", |p| p.auto_css)
-}
-
-pub(crate) fn html_attrs(plan: &Plan, site: usize, tag: &str) -> String {
-    resolve(plan, site, tag).map_or_else(String::new, |p| {
-        format!(" width=\"{}\" height=\"{}\"", p.dims.0, p.dims.1)
-    })
-}
-
-pub(crate) fn js_attrs(plan: &Plan, site: usize, tag: &str) -> String {
-    resolve(plan, site, tag).map_or_else(String::new, |p| {
-        format!("width:'{}',height:'{}',", p.dims.0, p.dims.1)
-    })
+/// Defaults that make an inline element a row or give its image one automatic side.
+pub(crate) fn auto_css(plan: &Plan, site: usize, tag: &str) -> String {
+    let row = matches!(tag, "a" | "button" | "img" | "svg") && block_row(plan, site);
+    pick(row, "display:block;").to_owned() + resolve(plan, site, tag).map_or("", |p| p.auto_css)
 }
 
 #[cfg(test)]
@@ -378,6 +342,15 @@ mod tests {
 
     #[test]
     fn seeded_tx_img_geometry_preservation_and_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let assets_dir = dir.path().join("assets");
+        std::fs::create_dir_all(&assets_dir).unwrap();
+        std::fs::write(assets_dir.join("photo.png"), minimal_png(1200, 800)).unwrap();
+        std::fs::write(
+            assets_dir.join("diagram.svg"),
+            b"<svg viewBox=\"0 0 800 450\"></svg>",
+        )
+        .unwrap();
         let src = concat!(
             "component App\n",
             "  state wide: bool = false\n",
@@ -395,25 +368,38 @@ mod tests {
             "      image \"/assets/photo.png\" alt=\"Dyn\" testId=\"img-dyn\" width=(wide ? \"100%\" : \"200px\")\n",
             "      image \"/assets/diagram.svg\" alt=\"Svg\" testId=\"img-svg\" width=\"100%\" aspect-ratio=\"16 / 9\"\n",
         );
-        let (_dir, request) = crate::regressions_tests::fixture(src);
-        let assets_dir = request.app.join("assets");
-        std::fs::create_dir_all(&assets_dir).unwrap();
-        std::fs::write(assets_dir.join("photo.png"), minimal_png(1200, 800)).unwrap();
         std::fs::write(
-            assets_dir.join("diagram.svg"),
-            b"<svg viewBox=\"0 0 800 450\"></svg>",
+            dir.path().join("app.json"),
+            r#"{"name":"Imgs","app":{"id":"test.imgs","name":"Imgs"}}"#,
         )
         .unwrap();
-        let html = crate::tests::publish(&request.app, &request.out);
-        // Only the five static PNGs have intrinsic geometry in both projections.
-        assert_eq!(html.matches(r#"width="1200" height="800""#).count(), 5);
-        assert!(html.contains("height:auto"));
-        assert!(html.contains("width:auto"));
-        assert!(html.contains("width:'1200',height:'800',"));
-
+        std::fs::write(dir.path().join("app.contract"), src).unwrap();
+        let out = dir.path().join("out");
+        let html = crate::tests::publish(dir.path(), &out);
+        // Five static sized/unsized raster images receive width="1200" height="800"; dynamic & viewBox-SVG omit it.
+        assert_eq!(
+            html.matches("width=\"1200\" height=\"800\"").count(),
+            5,
+            "expected exactly 5 static raster <img> elements to carry intrinsic width/height"
+        );
+        // Single-axis width/height CSS images receive author `height:auto` / `width:auto` rules.
+        assert!(
+            html.contains("height:auto"),
+            "single-axis width images must emit height:auto"
+        );
+        assert!(
+            html.contains("width:auto"),
+            "single-axis height images must emit width:auto"
+        );
+        // VDOM JS also emits width:'1200',height:'800' for static raster <img> nodes.
+        assert!(
+            html.contains("width:'1200',height:'800',"),
+            "VDOM JS must match SSR intrinsic width/height attributes"
+        );
+        // Incremental cache soundness: stamp-hit entry with `dims: None` reads once and populates `dims`.
         let compiled = contract::compile(src).unwrap();
         let plan = Plan::new(&compiled);
-        let app_canon = request.app.canonicalize().unwrap();
+        let app_canon = dir.path().canonicalize().unwrap();
         let collect = |cached| {
             crate::assets::collect(
                 &plan,
@@ -429,12 +415,18 @@ mod tests {
         assert_eq!(first.reads, 2);
         assert_eq!(first.dims().get("assets/photo.png"), Some(&(1200, 800)));
         assert_eq!(first.dims().get("assets/diagram.svg"), None);
-        let cached = collect(Some(&first.fingerprints));
-        assert_eq!(cached.reads, 0);
-        let mut stale = cached.fingerprints;
+        let second = collect(Some(&first.fingerprints));
+        assert_eq!(
+            second.reads, 0,
+            "populated dims cache must hit with zero reads"
+        );
+        let mut stale = first.fingerprints.clone();
         stale.get_mut("assets/photo.png").unwrap().dims = None;
         let third = collect(Some(&stale));
-        assert_eq!(third.reads, 1, "only the stale size needs a read");
+        assert_eq!(
+            third.reads, 1,
+            "stale cache entry missing dims must re-read once"
+        );
         assert_eq!(third.dims().get("assets/photo.png"), Some(&(1200, 800)));
     }
 

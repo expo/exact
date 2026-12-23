@@ -6,6 +6,8 @@
 mod android;
 #[path = "process/android_host_pack.rs"]
 mod android_host_pack;
+#[path = "process/windows.rs"]
+mod windows;
 
 use std::process::Command;
 
@@ -127,7 +129,7 @@ fn explain_names_the_reference_for_compiler_and_web_ids() {
             "type-unknown-name",
             Some("contract/reference/DIAGNOSTICS.md"),
         ),
-        ("web.static-required", Some("web/README.md#refusals")),
+        ("web.static-required", Some("web/REFERENCE.md#refusals")),
         ("cli.unknown-verbb", None),
     ] {
         let (status, stdout, _) = exact(&["explain", id, "--json"]);
@@ -632,7 +634,7 @@ test "Fail one query":
         "title: string, summary: string",
         "summary: string, title: string",
     );
-    refuse(&swapped, "field order");
+    refuse(&swapped, "Rust inputs changed");
     fs::write(app.join("rust/src/lib.rs"), "").unwrap();
     refuse(source, "Rust inputs changed");
 }
@@ -810,6 +812,7 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
             .current_dir(scratch.path())
             .env_remove("EXACT_TOOLCHAIN_ROOT")
             .env("ANDROID_HOME", &sdk)
+            .env("KOTLIN_HOME", scratch.path().join("kotlinc"))
             .args(args);
         android::configure(&mut command, scratch.path());
         command
@@ -881,13 +884,9 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     assert_eq!(empty_path["ready"], false);
     let remedy = empty_path["remedy"].as_str().unwrap();
     if cfg!(windows) {
-        assert!(remedy.contains("--host-pack"), "{remedy}");
+        assert!(remedy.contains("android-builder"), "{remedy}");
         assert_eq!(installed("bin"), empty_path);
-        assert_eq!(
-            run(&["setup", "--check"]).1["result"]["targets"]["android"],
-            empty_path
-        );
-        assert_android_blocked(&run, remedy);
+        android_host_pack::check_source_build(scratch.path(), &sdk, &run);
         let (status, plan) = run(&["build", "android", "--host-pack", "missing", "--plan"]);
         assert_eq!(status, 0, "{plan}");
         assert_eq!(plan["result"]["state"], "blocked");
@@ -1159,8 +1158,8 @@ fn web_check_uses_the_entire_unsaved_buffer_set() {
     )
     .unwrap();
     let root = "use Reader from \"./reader.contract\"\ncomponent Workspace:\n  state opened = false\n  action select:\n    opened = true\n  action display:\n    showModal(\"reader\")\n  task reveal when opened:\n    after(1, display)\n  view:\n    column:\n      button \"Open\" press=select\n      Reader()\n";
-    let child = "component Reader:\n  view:\n    dialog id=\"reader\":\n      text \"Hello\"\n";
-    let guarded = "\ncomponent Reader:\n  view:\n    column:\n      if true:\n        dialog id=\"reader\":\n          text \"A page\"\n";
+    let child = "component Reader:\n  view:\n    dialog id=\"reader\" aria-label=\"Reader\":\n      text \"Hello\"\n";
+    let guarded = "\ncomponent Reader:\n  view:\n    column:\n      if true:\n        dialog id=\"reader\" aria-label=\"Reader\":\n          text \"A page\"\n";
     fs::write(
         dir.path().join("app.contract"),
         "component App:\n  view:\n    text \"disk\"\n",
@@ -1415,14 +1414,16 @@ fn native_checks_and_authored_tests_bundle_single_file_settings() {
 
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn macos_refusal_names_the_developer_directory_without_the_sdk() {
-    let scratch = tempfile::tempdir().unwrap();
+fn apple_refusals_name_the_developer_directory_without_the_sdk() {
+    let scratch = tempfile::Builder::new().prefix("Hello").tempdir().unwrap();
     let tools = scratch.path().join("CommandLineTools");
     std::fs::create_dir(&tools).unwrap();
     let run = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_exact"))
             .current_dir(scratch.path())
             .env("DEVELOPER_DIR", &tools)
+            .env_remove("EXACT_REMOTE_IOS_HOST")
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
             .args(args)
             .arg("--json")
             .output()
@@ -1434,18 +1435,43 @@ fn macos_refusal_names_the_developer_directory_without_the_sdk() {
     };
     let (status, setup) = run(&["setup", "--check"]);
     assert_eq!(status, 0);
-    let remedy = setup["result"]["targets"]["macos"]["remedy"]
-        .as_str()
-        .unwrap();
+    let targets = &setup["result"]["targets"];
     let selected = format!("DEVELOPER_DIR selects {tools:?}.");
-    assert!(remedy.contains(&selected), "{remedy}");
+    for platform in ["ios", "macos"] {
+        let target = &targets[platform];
+        assert_eq!(target["ready"], false, "{target}");
+        let remedy = target["remedy"].as_str().unwrap();
+        assert!(remedy.contains(&selected), "{remedy}");
+    }
     let (status, build) = run(&["build", "macos", "--release", "--unsigned"]);
     assert_eq!(status, 3);
     assert_eq!(build["findings"][0]["actual"], "setup.xcode-not-selected");
-    assert_eq!(build["findings"][0]["message"], remedy);
+    assert_eq!(build["findings"][0]["message"], targets["macos"]["remedy"]);
 
-    let sdk = tools.join("Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk");
-    std::fs::create_dir_all(sdk).unwrap();
-    let (_, setup) = run(&["setup", "--check"]);
-    assert_eq!(setup["result"]["targets"]["macos"]["ready"], true);
+    std::fs::write(
+        scratch.path().join("app.contract"),
+        "component Hello\n  view\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    let (status, plan) = run(&["build", "ios", "--release", "--plan"]);
+    assert_eq!(status, 0, "{plan}");
+    let release = &plan["result"];
+    assert_eq!(release.get("build_mode"), Some(&serde_json::Value::Null));
+    assert!(release["blockers"]
+        .as_array()
+        .unwrap()
+        .contains(&targets["ios"]["remedy"]));
+    let (status, plan) = run(&["build", "ios", "--plan"]);
+    assert_eq!(status, 0, "{plan}");
+    assert_eq!(plan["result"]["build_mode"], "local-stamp");
+
+    // Each SDK makes only its own platform ready.
+    for (sdk, ios) in [("MacOSX", false), ("iPhoneOS", true)] {
+        let sdks = format!("Platforms/{sdk}.platform/Developer/SDKs/{sdk}.sdk");
+        std::fs::create_dir_all(tools.join(sdks)).unwrap();
+        let (_, setup) = run(&["setup", "--check"]);
+        let targets = &setup["result"]["targets"];
+        assert_eq!(targets["macos"]["ready"], true);
+        assert_eq!(targets["ios"]["ready"], ios);
+    }
 }
