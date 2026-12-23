@@ -1,5 +1,7 @@
 routes nav:
   tab home "/":
+    compose "/compose" modal:
+      step "/compose/step"
     folder "/folder" split width=280 minWidth=600:
       bare "/folder/bare"
       auto "/folder/auto"
@@ -18,6 +20,7 @@ component App:
       for e in stack(nav) key=e.id:
         if e.name == "home" || e.name == "other":
           column navigationKey=`${e.id}` position="absolute" inset=0:
+            button "Compose" press=open("/compose") testId="compose"
             button "Folder" press=open("/folder") testId="folder"
         if e.name == "folder":
           column navigationKey=`${e.id}` navigationBar=(quiet ? "none" : "auto") position="absolute" inset=0:
@@ -33,3 +36,9 @@ component App:
         if e.name == "auto":
           column navigationKey=`${e.id}` position="absolute" inset=0:
             text "Auto"
+        if e.name == "compose":
+          column navigationKey=`${e.id}` width=300 height=200:
+            button "Next" press=open("/compose/step") testId="step"
+        if e.name == "step":
+          column navigationKey=`${e.id}` navigationBar=(quiet ? "none" : "auto") width=300 height=200:
+            button "Bar" press=toggle testId="sheet-bar"

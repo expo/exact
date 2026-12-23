@@ -18,7 +18,7 @@ extension ExactMacAppDelegate {
       }
     }
     func labels() -> [String]? {
-      window.toolbar?.items.map { $0 is NSSearchToolbarItem ? "Search" : $0.label }
+      (host.routeSheets.front ?? window).toolbar?.items.map { $0 is NSSearchToolbarItem ? "Search" : $0.label }
     }
     window.setContentSize(NSSize(width: 900, height: 600))
     window.becomeKey()
@@ -32,7 +32,12 @@ extension ExactMacAppDelegate {
           fatalError("\(label) was refused")
         }
       }
-      until("\(label) expects \(String(describing: items))") { labels() == items }
+      until("\(label) expects \(String(describing: items))") {
+        guard !host.routeSheets.transitioning, labels() == items else { return false }
+        if control == "compose" { return host.routeSheets.front?.sheetParent === window }
+        if control == "step" { return find("sheet-bar") != nil }
+        return true
+      }
     }
   }
 }

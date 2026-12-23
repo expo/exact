@@ -36,6 +36,12 @@ fn every_page_hides_back_in_a_tabbed_split() {
           ("bare", nil),
           ("back", nil),
           ("auto", ["Back"]),
+          ("back", nil),
+          ("back", nil),
+          ("compose", nil),
+          ("step", nil),
+          ("sheet-bar", ["Back"]),
+          ("sheet-bar", nil),
         ]"#,
     );
 }
