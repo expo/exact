@@ -2497,7 +2497,7 @@ component A:
 ```
 
 ```text
-7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep padding, border widths and sizing fixed. Set each handle's `reorderFor` to the list's `id`.
+7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
 ```
 
 ### `lower-media-session`

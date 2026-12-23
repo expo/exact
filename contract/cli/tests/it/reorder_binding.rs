@@ -177,6 +177,11 @@ fn mounted_tile_bounds_include_styles_and_respect_inline_overrides() {
     let grid = tile_grid().replace("width=100 height=100", "class=Tile");
     let styled = format!("style Tile\n  width=100\n  height=100\n{grid}");
     contract::compile(&styled).unwrap();
+    contract::compile(&styled.replace(
+        "class=Tile",
+        r#"class=Tile border="3px solid blue" border-color=(x == "a" ? "blue" : "gray")"#,
+    ))
+    .unwrap();
     let absolute = styled.replace("height=100", "height=100\n  position=\"absolute\"");
     let inline = absolute.replace("class=Tile", "class=Tile width=100 height=100");
     assert_eq!(
@@ -184,11 +189,19 @@ fn mounted_tile_bounds_include_styles_and_respect_inline_overrides() {
         "lower-reorder-collection"
     );
     contract::compile(&inline.replace("class=Tile", "class=Tile position=\"relative\"")).unwrap();
-    for attr in ["display=\"none\"", "padding=(x == \"a\" ? 1 : 0)"] {
+    for attr in [
+        r#"display="none""#,
+        r#"padding=(x == "a" ? 1 : 0)"#,
+        r#"border=(x == "a" ? "4px solid blue" : "1px solid gray")"#,
+        r#"border-left=(x == "a" ? "4px solid blue" : "1px solid gray")"#,
+        r#"border-width=4 border-style=(x == "a" ? "solid" : "none")"#,
+        r#"border-top-width=4 border-top-style=(x == "a" ? "solid" : "none")"#,
+    ] {
         let invalid = styled.replace("class=Tile", &format!("class=Tile {attr}"));
         assert_eq!(
-            contract::compile(&invalid).unwrap_err().id,
-            "lower-reorder-collection"
+            contract::compile(&invalid).err().map(|e| e.id),
+            Some("lower-reorder-collection".into()),
+            "{attr}"
         );
     }
 }

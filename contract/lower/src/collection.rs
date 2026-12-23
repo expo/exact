@@ -1,7 +1,7 @@
 //! Conservative initial flow shape for opt-in variable-size collections: a
 //! block list scrolls vertically; a flex row scrolls horizontally, CSS's
 //! carousel (LLP 1070 H2).
-use super::{err, values::numeric_literal, LowerError, Lowerer};
+use super::{err, tags, values::numeric_literal, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::style::{
@@ -245,7 +245,10 @@ fn tile_grid(lower: &Lowerer<'_>, attrs: &[Attr], children: &[Node]) -> bool {
         && rows().all(|a| {
             let name = a.name.as_str();
             let sizes_box = name.starts_with("padding")
-                || name.starts_with("border") && name.ends_with("width")
+                || name.starts_with("border")
+                    && (name.ends_with("-width")
+                        || name.ends_with("-style")
+                        || matches!(tags::attr(name), Some(tags::AttrTarget::Shorthand)))
                 || matches!(
                     name,
                     "box-sizing"
@@ -476,7 +479,8 @@ impl Lowerer<'_> {
                 return err("lower-reorder-collection",
                     "Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. \
                      Give the list an `id` and one direct `for` keyed by a string. \
-                     Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep padding, border widths and sizing fixed. \
+                     Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. \
+                     Put borders with varying widths or styles on a child. \
                      Set each handle's `reorderFor` to the list's `id`.", reorder.span);
             }
             if let Some(sites) = &mut self.sites {

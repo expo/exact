@@ -823,6 +823,22 @@ component App:
 `;
       const {result,out} = build(`tile-order-${dev}`,source,dev);
       expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+      if (!dev) {
+        const embed = join(out,'..','embed');
+        const built = Bun.spawnSync([cli,'--static-web','build',join(out,'..'),'--embed','--out',embed]);
+        expect(built.exitCode, built.stdout.toString()).toBe(0);
+        const host = '<div id="host"></div><script type="module">import {mount} from "/index.js"; mount(document.getElementById("host"))</script>';
+        await visit(host, async (page,url) => {
+          await page.goto(url.href);
+          await page.locator('#tiles').evaluate(el=>Object.assign(el.style,{height:'128px',overflow:'auto'}));
+          await page.getByTestId('b').locator('[tabindex="0"]').hover();
+          await page.mouse.down();
+          await page.mouse.move(130,56);
+          await page.mouse.wheel(0,80);
+          await page.waitForFunction(el=>el.getBoundingClientRect().y<0, await page.getByTestId('d').elementHandle(), {timeout:3000});
+          await page.mouse.up();
+        }, path=>path!=='/' ? new Response(Bun.file(join(embed,path))) : undefined);
+      }
       await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
         await page.goto(url.href);
         const tile = name => page.getByTestId(name);
@@ -897,6 +913,18 @@ component App:
         await mouse('mouseMoved',27,140);
         await at('d',162,-100);
         await at('b',27,140);
+        // Once the last scroll event has landed, holding the edge needs no new boxes.
+        expect(await tile('b').evaluate(async el => {
+          await new Promise(requestAnimationFrame);
+          let reads = 0;
+          el.getBoundingClientRect = () => {
+            reads++;
+            return Element.prototype.getBoundingClientRect.call(el);
+          };
+          await new Promise(requestAnimationFrame);
+          delete el.getBoundingClientRect;
+          return reads;
+        })).toBe(0);
         await page.keyboard.press('Escape');
         await mouse('mouseReleased',27,140);
         await rail.evaluate(node=>node.remove());

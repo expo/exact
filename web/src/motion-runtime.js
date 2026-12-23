@@ -780,6 +780,7 @@ function bindReorder(w, root) {
     const keys = tiles.map(key);
     const index = new Map(tiles.map((el,i)=>[el,i]));
     const source = index.get(row);
+    const ranges = new Map();
     let current = source, boxes, moved;
     // A flex line can divide its spare pixel unevenly among equal tiles.
     const near = (a,b)=>Math.abs(a-b)<1;
@@ -787,6 +788,13 @@ function bindReorder(w, root) {
     function measure(list, rows) {
       if (source===undefined || !list.clientWidth || !list.clientHeight || rows.length!==tiles.length) return false;
       boxes = rows.map(el=>el.getBoundingClientRect());
+      // The preview can extend a scroller past its last resting tile.
+      if (drag.pointer!=null) {
+        for (let el=list; el; el=el.parentElement) {
+          ranges.set(el,[el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight]);
+          if (el===root && root!==document.body) break;
+        }
+      }
       moved = true;
       const extent = pitch*rows.length;
       w.m_order_list(intern(list), 0, rows.length, 0, 0, start.width, extent, 0, extent);
@@ -867,7 +875,7 @@ function bindReorder(w, root) {
         paint(sibling,{translate:translate((there.x-here.x)*Math.abs(progress),(there.y-here.y)*Math.abs(progress))});
       }
     }
-    return {measure,step,draw};
+    return {measure,step,draw,ranges};
   }
   /*}else{*//*}tiles*/function measure() {
     clear();
@@ -923,13 +931,16 @@ function bindReorder(w, root) {
       let dy=scrollY && allowed(style.overflowY) ? w.m_order_scroll(y,height,dt) : 0;
       if (dx*drag.directionX<0) dx=0;
       if (dy*drag.directionY<0) dy=0;
-      if (!dx && !dy) continue;
       /*tiles{*/if (drag.grid) {
-        // A translated tile can extend the scroll range past the last row.
-        clear();
-        dirty=true;
+        const [maxX,maxY] = drag.grid.ranges.get(el) || [0,0];
+        const sign = style.direction==='rtl' ? -1 : 1;
+        const clamp = (delta,offset,max) => delta>0 ? Math.min(delta,Math.max(0,max-offset)) :
+          Math.max(delta,Math.min(0,-offset));
+        dx = sign*clamp(sign*dx,sign*el.scrollLeft,maxX);
+        dy = clamp(dy,el.scrollTop,maxY);
       }
-      /*}else{*//*}tiles*/const {scrollLeft,scrollTop}=el;
+      /*}else{*//*}tiles*/if (!dx && !dy) continue;
+      const {scrollLeft,scrollTop}=el;
       el.scrollBy({left:dx,top:dy,behavior:'instant'});
       movedX ||= scrollLeft!==el.scrollLeft;
       movedY ||= scrollTop!==el.scrollTop;
@@ -1026,8 +1037,10 @@ function bindReorder(w, root) {
     else if (!e.repeat && (e.key===' ' || e.key==='Enter')) sample(9);
   });
   on(root,'focusout',e=>{if (e.target===drag?.grip && drag.pointer==null) stop();});
-  on(/*tiles{*/root.ownerDocument?.defaultView || /*}else{*//*}tiles*/root,'scroll',()=>{dirty=true;});
-  on(window,'resize',stop);
+  on(root,'scroll',()=>{dirty=true;});
+  /*tiles{*/const view = root.ownerDocument?.defaultView;
+  if (view && view!==root) on(view,'scroll',()=>{dirty=true;});
+  /*}else{*//*}tiles*/on(window,'resize',stop);
   on(window,'blur',e=>{if (e.target===window) stop();});
   return ()=>{stop();abort.abort();};
 }
