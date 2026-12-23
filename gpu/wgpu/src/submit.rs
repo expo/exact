@@ -30,13 +30,13 @@ fn resolve(
     });
     scopes.is_empty()
 }
-/// What a buffer holds, by its usage, as a refusal names it.
 fn buffer_kind(usage: BufferUsage) -> &'static str {
     [
         (BufferUsage::VERTEX, "vertex buffer"),
         (BufferUsage::INDEX, "index buffer"),
         (BufferUsage::STORAGE, "storage buffer"),
         (BufferUsage::UNIFORM, "uniform buffer"),
+        (BufferUsage::INDIRECT, "indirect buffer"),
     ]
     .into_iter()
     .find_map(|(flag, kind)| usage.contains(flag).then_some(kind))
@@ -52,20 +52,20 @@ impl WgpuDevice {
         self.windows.contains_key(surface)
     }
     pub(crate) fn check_limits(&self, frame: &Frame, limits: &wgpu::Limits) -> Result<(), Refusal> {
-        let most = limits.max_buffer_size;
+        let max_bytes = limits.max_buffer_size;
         let mut textures = BTreeMap::new();
         for (index, c) in frame.commands.iter().enumerate() {
             let refused = match c {
-                Command::CreateBuffer(_, d) => (d.size > most).then(|| {
+                Command::CreateBuffer(_, d) => (d.size > max_bytes).then(|| {
                     format!(
-                        "{} of {} bytes exceeds the device's limit of {most} bytes; fix: put at most {most} bytes in one buffer, counting everything that shares it",
+                        "{} of {} bytes exceeds the device's limit of {max_bytes} bytes; fix: put at most {max_bytes} bytes in one buffer, counting everything that shares it",
                         buffer_kind(d.usage),
                         d.size
                     )
                 }),
-                Command::ReadBuffer { size, .. } => (*size > most).then(|| {
+                Command::ReadBuffer { size, .. } => (*size > max_bytes).then(|| {
                     format!(
-                        "buffer readback of {size} bytes exceeds the device's limit of {most} bytes; fix: read at most {most} bytes at a time"
+                        "buffer readback of {size} bytes exceeds the device's limit of {max_bytes} bytes; fix: read at most {max_bytes} bytes at a time"
                     )
                 }),
                 Command::CreateTexture(h, d) | Command::CreateMipTexture(h, d, _) => {
@@ -108,14 +108,17 @@ impl WgpuDevice {
                         .or_else(|| self.resources.textures.get(&texture.index).map(|(_, d)| d))
                         .expect("validated texture");
                     let Size { width, height } = d.size;
-                    let bytes = (u64::from(width) * u64::from(d.format.bytes_per_pixel()))
-                        .next_multiple_of(256)
-                        .saturating_mul(u64::from(height));
-                    (bytes > most).then(|| {
-                        format!(
-                            "readback of a {width}x{height} texture needs {bytes} bytes, its rows padded to 256, and exceeds the device's limit of {most} bytes; fix: read a smaller texture"
-                        )
-                    })
+                    let pitch = (u64::from(width) * u64::from(d.format.bytes_per_pixel()))
+                        .next_multiple_of(256);
+                    match pitch.checked_mul(u64::from(height)) {
+                        Some(bytes) if bytes <= max_bytes => None,
+                        Some(bytes) => Some(format!(
+                            "readback of a {width}x{height} texture needs {bytes} bytes ({pitch} per row with 256-byte alignment), above the device's limit of {max_bytes} bytes; fix: read a smaller texture"
+                        )),
+                        None => Some(format!(
+                            "readback of a {width}x{height} texture at {pitch} bytes per row exceeds the device's limit of {max_bytes} bytes; fix: read a smaller texture"
+                        )),
+                    }
                 }
                 #[cfg(target_arch = "wasm32")]
                 Command::Present {
@@ -137,7 +140,7 @@ impl WgpuDevice {
                         && d.format == Format::Rgba8Unorm
                         && d.usage.contains(TextureUsage::COPY_SRC);
                     (!copies).then(|| {
-                        "canvas copy contract; fix: present a canvas-sized RGBA8 texture with COPY_SRC"
+                        "cannot copy texture to canvas; fix: present a canvas-sized RGBA8 texture with COPY_SRC"
                             .into()
                     })
                 }
