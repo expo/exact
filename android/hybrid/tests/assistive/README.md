@@ -56,7 +56,7 @@ kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/te
     "$host/fields/GrowingField.kt" "$host/layout/LayoutMotion.kt" \
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \
     "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" "$host/scroll/RoundedClips.kt" \
-    "$host/glass/MaterialBackdrop.kt" "$host/pickers/SelectMenu.kt" "$host/dialogs/SheetDetentState.kt" "$probe/CanvasProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
+    "$host/glass/MaterialBackdrop.kt" "$host/pickers/SelectMenu.kt" "$host/dialogs/SheetDetentState.kt" "$probe/CanvasProbe.kt" "$probe/SelectMenuProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
 java -cp "$out/test.jar:$sdk:$std" exact.android.AccessibilityScrollTest
 d8 --lib "$sdk" --min-api 29 --output "$out" "$out/test.jar" "$std"
 aapt2 link -I "$sdk" --manifest "$probe/AndroidManifest.xml" -o "$out/probe.apk"
