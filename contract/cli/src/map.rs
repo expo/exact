@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::Path;
 
+#[path = "admission_sites.rs"]
+mod admission_sites;
 #[path = "component_costs.rs"]
 mod component_costs;
 #[path = "component_locations.rs"]
@@ -21,6 +23,7 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
+pub use admission_sites::binding_declarations;
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
@@ -184,65 +187,6 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 }
 
 impl SourceMap {
-    pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
-        if target == "web" {
-            return Ok(());
-        }
-        let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
-        let mut errors = Vec::new();
-        let refusal = |id, span, message| {
-            CompileError::from(contract_lower::LowerError { id, message, span })
-        };
-        if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
-            let message = format!(
-                "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
-                 Share text with `text=` or a picture with `files=[\"#id\"]`."
-            );
-            for &span in &sites.share_paths {
-                errors.push(refusal("share-file-target", span, message.clone()));
-            }
-        }
-        for (tag, uses) in &sites.svg_filters {
-            let mut uses = uses.iter().copied();
-            let Some(span) = uses.next() else { continue };
-            let message = format!(
-                "`{target}` cannot draw SVG `{tag}`. Remove the inline filter and its references or target web."
-            );
-            let mut error = refusal("lower-svg-content", span, message);
-            error.related = uses
-                .map(|span| RelatedLocation {
-                    span,
-                    file: None,
-                    note: format!("Another use of `{tag}`."),
-                })
-                .collect();
-            errors.push(error);
-        }
-        if let Some(span) = sites.backdrop {
-            errors.push(refusal(
-                "lower-attr-tag",
-                span,
-                format!(
-                    "`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."
-                ),
-            ));
-        }
-        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
-            errors.push(refusal(
-                "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
-            ));
-        }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors
-                .into_iter()
-                .map(|e| self.sources.resolve(e))
-                .collect())
-        }
-    }
-
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
         (&self.sites, &self.sources)
     }
@@ -750,6 +694,33 @@ impl SourceMap {
             .events
             .get(&(node as u32, event as u32))?;
         Some((self.sources.path(span), span))
+    }
+
+    /// Resolve one admission site, falling back to the declaring node when
+    /// the attribute span is absent. Callers expand shared bindings and calls.
+    fn admission_source(
+        &self,
+        plan: &exact_plan::Plan,
+        site: exact_core_plan::AdmissionSite,
+    ) -> Option<(&Path, Span)> {
+        use exact_core_plan::AdmissionSite::*;
+        let (node, source) = match site {
+            NodeBinding(node, id) => {
+                let b = plan.binding(id);
+                (node, self.binding_source(node.0 as usize, b.kind, b.id))
+            }
+            Handler(node, id) => (
+                node,
+                self.handler_source(node.0 as usize, plan.handler(id).event),
+            ),
+            Node(node) => (node, None),
+            Resource(id) => return self.resource_source(id),
+            Binding(_) | ModuleSource(_) | Send(_) => return None,
+        };
+        source.or_else(|| {
+            self.node(node.0 as usize)
+                .map(|(file, (start, _))| (file, start))
+        })
     }
 
     /// Calls of a node's enclosing components, including uses of a shared body.
