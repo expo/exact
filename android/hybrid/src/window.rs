@@ -118,19 +118,25 @@ macro_rules! window_constructor {
 }
 
 impl Session {
-    /// Report a changed motion preference. After a refusal the next report tries again.
+    /// Report a changed motion preference. The engine keeps the old one when it refuses the turn,
+    /// so the next report tries again. Returns whether the owner must drain.
     #[cfg(any(test, exact_reduced_motion))]
     pub(crate) fn set_reduced_motion(&mut self, reduced: bool, now_ms: u64) -> bool {
         let preferences = self.engine.viewport_sample().preferences;
         if (preferences & 1 != 0) == reduced {
             return false;
         }
-        let verdict = self.engine.resize_preferences(preferences ^ 1);
-        if verdict != exact_engine_api::Verdict::Accepted {
-            self.error = format!("reduced motion refused: {verdict:?}");
-            return false;
+        // A change can start a timer without changing the scene.
+        match self.engine.resize_preferences(preferences ^ 1) {
+            exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle => {
+                self.pump_loader(now_ms);
+            }
+            verdict => {
+                let why = self.engine.resize_refusal().map(|r| r.detail);
+                let why = why.unwrap_or_default();
+                self.error = format!("reduced motion refused: {verdict:?} {why}");
+            }
         }
-        self.pump_loader(now_ms);
         true
     }
 

@@ -63,6 +63,55 @@ component Intro(still: bool):
 }
 
 #[test]
+fn a_motion_change_starts_a_timer_and_a_refused_change_is_tried_again() {
+    let plan = contract::compile(
+        r#"type Media = { prefersReducedMotion: bool }
+component App:
+  resource media = exactViewport() as shape Media
+  state beat = 0
+  state played = 0
+  action play:
+    played = played + 1
+  action wait:
+    beat = 100
+  task autoplay when !media.prefersReducedMotion key=(100 / beat):
+    every(100, play)
+  view:
+    button press=wait:
+      text "Wait"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let mut session = Session::boot_with_inputs(
+        &plan,
+        1,
+        Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        },
+        Default::default(),
+        crate::FixedMeasure,
+        crate::BootInputs {
+            reduced_motion: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(session.set_reduced_motion(false, 0));
+    let refused = session.last_error().to_owned();
+    assert!(refused.contains("reduced motion refused"), "{refused}");
+    assert_eq!(session.engine().viewport_sample().preferences & 1, 1);
+    assert_eq!(session.next_deadline(), None);
+    press(&mut session, 10);
+    assert!(session.set_reduced_motion(false, 20));
+    assert_eq!(session.engine().viewport_sample().preferences & 1, 0);
+    assert_eq!(session.last_error(), refused);
+    assert!(session.next_deadline().is_some());
+}
+
+#[test]
 fn reduced_motion_reaches_the_first_frame_and_changes_without_a_resize() {
     let plan = contract::compile(
         r#"type Media = { prefersReducedMotion: bool }
