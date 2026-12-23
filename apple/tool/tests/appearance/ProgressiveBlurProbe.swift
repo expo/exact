@@ -82,6 +82,10 @@ struct ProgressiveBlurProbe {
     check(zip(rows, rows.dropFirst()).allSatisfy { $0 <= $1 + 2 }, "the fade has a step: \(rows)")
     check(contrast(pixel, box - 1) > 240, "the bottom row is not clear")
     check(contrast(pixel, box) == 255, "the blur drew past its box")
+    // The radius is a standard deviation, as in CSS `blur()`. It is 2.95 in this row, which leaves
+    // 65% of the contrast of stripes 16 points apart.
+    let strength = contrast(pixel, 50)
+    check((150...182).contains(strength), "the blur is not as strong as its radius: \(strength)")
     check((100...155).contains(pixel(24, 2).y), "the blur is tinted: \(pixel(24, 2))")
 
     check(pixel(48, 16) == SIMD3(255, 0, 0), "the foreground lost its left edge")
@@ -91,12 +95,13 @@ struct ProgressiveBlurProbe {
       check(beside.x == beside.y, "the foreground leaked into its backdrop: \(beside)")
     }
 
-    // The columns move by one: near the bottom, black and white trade places in the same frame.
-    let before = pixel(4, box - 6).y
+    // The columns move by one: black and white trade places in the same frame. The blur is slight in
+    // this row, and still covers what is behind it.
+    let before = pixel(4, box - 16).y
     scroll.contentOffset.x = 8
     ProgressiveBlur.scrolled(host)
     pixel = draw()
-    check(abs(before - pixel(4, box - 6).y) > 150, "the blur kept the frame before the scroll")
+    check(abs(before - pixel(4, box - 16).y) > 150, "the blur kept the frame before the scroll")
 
     // With Reduce Transparency the box is opaque, as the system's own materials are.
     reduced = true

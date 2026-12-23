@@ -1292,8 +1292,8 @@ component App
   paint it in place of the material's tint.
 - `backgroundMaterial="progressive-blur"` blurs what is behind the box most at its top edge and
   not at all at its bottom, with no tint: a header that floats over a scrolling list.
-  `progressiveBlurRadius` is the blur at the top in points, from 0 (none) to 100, and 16 when
-  unset. iOS, Android 12 and later, and the web draw it; macOS and Linux refuse it, so choose a
+  `progressiveBlurRadius` is the blur at the top, a length as in `blur(16px)`, from 0 (none) to
+  100, and 16 when unset. iOS, Android 12 and later, and the web draw it; macOS and Linux refuse it, so choose a
   uniform material there. System glass behind the box shows through it as a flat tint on iOS.
   On the web the radius is a number or a choice between numbers, and the material goes on a box
   around a control or image, not on the element itself.

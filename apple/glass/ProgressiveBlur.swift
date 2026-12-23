@@ -85,7 +85,7 @@ final class ProgressiveBlur {
     guard let view, view.bounds.width >= 1, view.bounds.height >= 1 else { return }
     let size = view.bounds.size
     let (width, height) = (size.width.rounded(.up), size.height.rounded(.up))
-    kernel.resize(Int(width), Int(height), sigma: 2 * radius)
+    kernel.resize(Int(width), Int(height), sigma: radius)
     // `render(in:)` outside a transaction opens one, which wakes the run loop again forever.
     CATransaction.begin()
     CATransaction.setDisableActions(true)

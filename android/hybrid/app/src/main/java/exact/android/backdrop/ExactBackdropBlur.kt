@@ -148,7 +148,9 @@ internal class ExactBackdropBlur {
     }
 
     private fun bandEffect(k: Int, radiusPx: Float, h: Int): RenderEffect {
-        val r = (radiusPx * (k + 1) / BANDS).coerceAtLeast(0.5f)
+        // The radius is a standard deviation, as in CSS `blur()`. The platform derives one from its
+        // own radius as 0.57735 * r + 0.5.
+        val r = ((radiusPx * (k + 1) / BANDS - 0.5f) / 0.57735f).coerceAtLeast(0.5f)
         val blur = RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
         val mask = LinearGradient(
             0f, h * (1f - (k + 1f) / BANDS),
