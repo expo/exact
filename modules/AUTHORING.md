@@ -805,6 +805,14 @@ The pinned release determines available native features. If the required
 host is missing, select a release that includes it. A build plan inspects
 the pin without downloading a host. A build checks the actual native links.
 
+On iOS, `exact build ios` refuses a development app that uses a local
+module together with gestures, layout pans, images or custom fonts,
+including fonts bundled under `assets/fonts`. A module that is only listed
+in `packages` does not cause this refusal. To run such an app in the
+Simulator, [build it from a clone of Exact](../docs/site/pages/platforms/ios.md#run-the-app-in-the-simulator)
+with `exact-apple-tool`. Run `exact build ios --plan --json` to list the
+blockers.
+
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
 The builder compiles the native host and verifies `dist/app.apk`.
