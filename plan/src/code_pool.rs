@@ -26,6 +26,14 @@ pub(crate) const PAGE_SIZE: usize = 1 << PAGE_SHIFT;
 #[cfg(not(exact_flat_code))]
 pub(crate) const CACHE_SLOTS: usize = 16;
 
+/// The most bytes of short bodies kept beside those pages.
+#[cfg(not(exact_flat_code))]
+const SHORT_BYTES: usize = 64 * 1024;
+
+/// The longest body kept apart from its page: a literal, a field of an item or a single load.
+#[cfg(not(exact_flat_code))]
+pub(crate) const SHORT_BODY: usize = 11;
+
 const HASH4_BITS: u32 = 11;
 const HASH4_SIZE: usize = 1 << HASH4_BITS;
 const HASH8_BITS: u32 = 12;
@@ -286,8 +294,8 @@ const _: () = {
 ///
 /// For borrowed or small owned pools this holds a zero-cost slice reference.
 /// For paged compressed pools a single-page body holds a reference-counted
-/// cached page without copying, and a rare multi-page span owns its assembled
-/// bytes.
+/// cached page without copying, or a copy of its few bytes when it was kept
+/// apart from the page. A rare multi-page span owns its assembled bytes.
 #[derive(Clone)]
 pub struct CodeSlice<'a> {
     inner: SliceInner<'a>,
@@ -301,6 +309,11 @@ enum SliceInner<'a> {
         page: SharedPage,
         start: usize,
         end: usize,
+    },
+    #[cfg(not(exact_flat_code))]
+    Short {
+        len: u8,
+        bytes: [u8; SHORT_BODY],
     },
     #[cfg(not(exact_flat_code))]
     Owned(Vec<u8>),
@@ -339,6 +352,8 @@ impl<'a> CodeSlice<'a> {
             #[cfg(not(exact_flat_code))]
             SliceInner::Page { page, start, end } => &page[*start..*end],
             #[cfg(not(exact_flat_code))]
+            SliceInner::Short { len, bytes } => &bytes[..*len as usize],
+            #[cfg(not(exact_flat_code))]
             SliceInner::Owned(bytes) => bytes,
         }
     }
@@ -360,16 +375,14 @@ impl<'a> CodeSlice<'a> {
     }
 }
 
+const EMPTY_BUCKET: u32 = u32::MAX;
+
 /// Deduplicates identical bytecode bodies across a [`crate::Plan`] by content
 /// without holding decompressed pages pinned in memory.
 pub struct CodeInterner<'a, V> {
     plan: &'a Plan,
-    buckets: alloc::collections::BTreeMap<(u64, u32), InternBucket<V>>,
-}
-
-enum InternBucket<V> {
-    One(crate::Code, V),
-    Many(Vec<(crate::Code, V)>),
+    index: Vec<u32>,
+    entries: Vec<(u64, crate::Code, V)>,
 }
 
 impl<'a, V: Clone> CodeInterner<'a, V> {
@@ -377,8 +390,28 @@ impl<'a, V: Clone> CodeInterner<'a, V> {
     pub fn new(plan: &'a Plan) -> Self {
         Self {
             plan,
-            buckets: alloc::collections::BTreeMap::new(),
+            index: Vec::new(),
+            entries: Vec::new(),
         }
+    }
+
+    fn vacant(index: &[u32], digest: u64) -> usize {
+        let mask = index.len() - 1;
+        let mut slot = (digest as usize) & mask;
+        while index[slot] != EMPTY_BUCKET {
+            slot = (slot + 1) & mask;
+        }
+        slot
+    }
+
+    fn grow(&mut self) {
+        let cap = (self.index.len() * 2).max(16);
+        let mut index = alloc::vec![EMPTY_BUCKET; cap];
+        for (idx, &(digest, _, _)) in self.entries.iter().enumerate() {
+            let slot = Self::vacant(&index, digest);
+            index[slot] = idx as u32;
+        }
+        self.index = index;
     }
 
     /// Return the value for a previously seen identical body, or compute and store one.
@@ -387,41 +420,36 @@ impl<'a, V: Clone> CodeInterner<'a, V> {
         code: crate::Code,
         build: impl FnOnce(&[u8]) -> Result<V, E>,
     ) -> Result<V, E> {
-        use alloc::collections::btree_map::Entry;
         let bytes = self.plan.code_at(code);
-        match self.buckets.entry((bytes.digest(), code.len)) {
-            Entry::Vacant(slot) => {
-                let value = build(&bytes)?;
-                slot.insert(InternBucket::One(code, value.clone()));
-                Ok(value)
+        let digest = bytes.digest();
+        let mut slot = 0usize;
+        if !self.index.is_empty() {
+            let mask = self.index.len() - 1;
+            slot = (digest as usize) & mask;
+            loop {
+                let entry_idx = self.index[slot];
+                if entry_idx == EMPTY_BUCKET {
+                    break;
+                }
+                let (prev_digest, prev, ref value) = self.entries[entry_idx as usize];
+                if prev_digest == digest
+                    && prev.len == code.len
+                    && (prev == code || self.plan.code_at(prev) == bytes)
+                {
+                    return Ok(value.clone());
+                }
+                slot = (slot + 1) & mask;
             }
-            Entry::Occupied(mut slot) => match slot.get_mut() {
-                InternBucket::One(prev, value) => {
-                    if *prev == code || self.plan.code_at(*prev) == bytes {
-                        return Ok(value.clone());
-                    }
-                    let next = build(&bytes)?;
-                    let prev_code = *prev;
-                    let prev_val = value.clone();
-                    *slot.get_mut() = InternBucket::Many(alloc::vec![
-                        (prev_code, prev_val),
-                        (code, next.clone())
-                    ]);
-                    Ok(next)
-                }
-                InternBucket::Many(items) => {
-                    if let Some((_, value)) = items
-                        .iter()
-                        .find(|&&(prev, _)| prev == code || self.plan.code_at(prev) == bytes)
-                    {
-                        return Ok(value.clone());
-                    }
-                    let value = build(&bytes)?;
-                    items.push((code, value.clone()));
-                    Ok(value)
-                }
-            },
         }
+        let value = build(&bytes)?;
+        if self.entries.len() >= self.index.len() / 2 {
+            self.grow();
+            slot = Self::vacant(&self.index, digest);
+        }
+        let idx = self.entries.len() as u32;
+        self.entries.push((digest, code, value.clone()));
+        self.index[slot] = idx;
+        Ok(value)
     }
 }
 
@@ -539,8 +567,8 @@ fn compress(raw: &[u8]) -> Option<(Vec<u32>, Vec<u8>, usize)> {
         return None;
     }
 
-    let capacity = ((budget - payload.len()) / PAGE_SIZE).min(CACHE_SLOTS);
-    Some((offsets, payload, capacity))
+    let hot = (budget - payload.len()).min(CACHE_SLOTS * PAGE_SIZE + SHORT_BYTES);
+    Some((offsets, payload, hot))
 }
 
 #[inline]
@@ -766,6 +794,11 @@ mod tests {
     use super::*;
     use alloc::{sync::Arc, vec};
 
+    thread_local! {
+        /// Pages decompressed on this thread.
+        pub(super) static DECOMPRESSED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    }
+
     fn prng(seed: u64, len: usize) -> Vec<u8> {
         let mut s = seed;
         let mut out = Vec::with_capacity(len);
@@ -877,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn code_interner_deduplicates_and_promotes_buckets_cleanly() {
+    fn code_interner_compares_bytes_on_a_digest_collision() {
         let mut plan = Plan::default();
         let mut code = Vec::new();
         let a = Code { offset: 0, len: 4 };
@@ -912,16 +945,17 @@ mod tests {
             .unwrap();
         assert_eq!((va, vb, vc), (10, 10, 30));
         assert_eq!(calls, 2);
-        // Seed a synthetic collision into the same bucket key to exercise `InternBucket::Many`.
-        let key = (plan.code_at(a).digest(), a.len);
-        interner.buckets.insert(key, InternBucket::One(c, 99));
-        let va2 = interner
+        // Give a different body the same digest, then rebuild the index.
+        let mut collided = CodeInterner::new(&plan);
+        collided.entries.push((plan.code_at(a).digest(), c, 99));
+        collided.grow();
+        let va2 = collided
             .get_or_try_insert(a, |_| {
                 calls += 1;
                 Ok::<u32, ()>(42)
             })
             .unwrap();
-        let vb2 = interner
+        let vb2 = collided
             .get_or_try_insert(b, |_| {
                 calls += 1;
                 Ok::<u32, ()>(77)
@@ -929,7 +963,7 @@ mod tests {
             .unwrap();
         assert_eq!((va2, vb2), (42, 42));
         assert_eq!(calls, 3);
-        assert!(matches!(interner.buckets.get(&key), Some(InternBucket::Many(v)) if v.len() == 2));
+        assert_eq!(collided.entries.len(), 2);
     }
 
     #[test]
@@ -988,6 +1022,114 @@ mod tests {
         );
     }
 
+    /// The pages decompressed to read `len` bytes at each offset.
+    fn sweep(
+        paged: &PagedCode,
+        raw: &[u8],
+        offsets: impl Iterator<Item = usize>,
+        len: usize,
+    ) -> usize {
+        let before = DECOMPRESSED.get();
+        for at in offsets {
+            assert_eq!(&*paged.get(at, len).unwrap(), &raw[at..at + len], "{at}");
+        }
+        DECOMPRESSED.get() - before
+    }
+
+    fn held(paged: &PagedCode) -> usize {
+        paged.owned_bytes() - paged.compressed_bytes()
+    }
+
+    #[test]
+    fn short_bodies_on_more_pages_than_the_cache_holds_are_read_again_without_decompressing() {
+        let raw = synthetic_bytecode(PAGE_SIZE * 64);
+        let paged = PagedCode::try_compress(&raw).unwrap();
+        // Eight literals on each of 64 pages, in the order a turn meets them.
+        let turn = || {
+            let offsets = (0..64 * 8).map(|i| i * PAGE_SIZE / 8 + 5);
+            sweep(&paged, &raw, offsets, SHORT_BODY)
+        };
+        assert_eq!(turn(), 64);
+        // The cache first evicts at the 17th page, so the pages before it are loaded once more.
+        assert_eq!(turn(), CACHE_SLOTS);
+        assert_eq!(turn(), 0);
+        assert_eq!(held(&paged), CACHE_SLOTS * PAGE_SIZE + 1024 * 16);
+    }
+
+    #[test]
+    fn short_bodies_answer_as_the_pool_beyond_what_the_table_holds() {
+        let raw = synthetic_bytecode(PAGE_SIZE * 64);
+        let paged = PagedCode::try_compress(&raw).unwrap();
+        // Lengths grow and shrink at each offset, and the offsets outnumber the slots.
+        for at in (0..raw.len() - SHORT_BODY).step_by(97) {
+            for len in [3, SHORT_BODY, 1, SHORT_BODY + 1, 10] {
+                sweep(&paged, &raw, core::iter::once(at), len);
+            }
+        }
+        assert!(paged.get(raw.len() - 2, 3).is_none());
+        assert_eq!(paged.cached_pages(), CACHE_SLOTS);
+        assert_eq!(held(&paged), CACHE_SLOTS * PAGE_SIZE + SHORT_BYTES);
+    }
+
+    #[test]
+    fn pages_that_fit_the_cache_stay_whatever_short_bodies_they_hold() {
+        let raw = synthetic_bytecode(PAGE_SIZE * 64);
+        let paged = PagedCode::try_compress(&raw).unwrap();
+        // More bodies than the table holds, on as many pages as the cache holds.
+        let turn = || sweep(&paged, &raw, (0..CACHE_SLOTS * PAGE_SIZE).step_by(64), 5);
+        assert_eq!((turn(), turn()), (CACHE_SLOTS, 0));
+        assert_eq!(held(&paged), CACHE_SLOTS * PAGE_SIZE, "no table");
+        // Another screen evicts the pages, and the table fills beside them.
+        sweep(&paged, &raw, (0..raw.len()).step_by(PAGE_SIZE), 32);
+        (turn(), turn());
+        assert_eq!(turn(), 0);
+    }
+
+    #[test]
+    fn a_small_pool_gives_short_bodies_only_what_no_page_can_use() {
+        let mut tables = 0;
+        for kib in 80..=160 {
+            let raw = synthetic_bytecode(kib * 1024);
+            let paged = PagedCode::try_compress(&raw).unwrap();
+            let room = raw.len() * 7 / 8 - paged.compressed_bytes();
+            // Each page once, then more bodies than any table holds.
+            sweep(&paged, &raw, (0..raw.len() - 32).step_by(PAGE_SIZE), 32);
+            sweep(&paged, &raw, (0..raw.len() - 5).step_by(16), 5);
+            assert_eq!(paged.cached_pages(), room / PAGE_SIZE, "{kib} KiB");
+            assert!(held(&paged) <= room, "{kib} KiB");
+            tables += usize::from(held(&paged) > paged.cached_pages() * PAGE_SIZE);
+        }
+        assert_ne!(tables, 0);
+    }
+
+    #[test]
+    fn no_order_of_reads_decompresses_more_than_whole_pages_alone_would() {
+        for seed in 0..60 {
+            let raw = synthetic_bytecode((80 + seed) * 1024);
+            let paged = PagedCode::try_compress(&raw).unwrap();
+            let slots = (raw.len() * 7 / 8 - paged.compressed_bytes()) / PAGE_SIZE;
+            let pages = raw.len() / PAGE_SIZE;
+            // The pages of a cache that holds nothing else, the one read last at the end.
+            let mut held = Vec::new();
+            let (mut alone, mut with_table) = (0, 0);
+            for read in prng(seed as u64, 8 * 4000).chunks_exact(8) {
+                let page = read[0] as usize % pages;
+                let body = page * PAGE_SIZE + read[1] as usize % 24 * 40;
+                let len = if read[2] < 16 { 32 } else { 5 };
+                with_table += sweep(&paged, &raw, core::iter::once(body), len);
+                match held.iter().position(|&held| held == page) {
+                    Some(at) => drop(held.remove(at)),
+                    None => alone += 1,
+                }
+                held.push(page);
+                if held.len() > slots {
+                    held.remove(0);
+                }
+                assert!(with_table <= alone, "seed {seed}: {with_table} > {alone}");
+            }
+        }
+    }
+
     #[test]
     fn bounded_lru_cache_eviction_and_concurrent_reads() {
         let raw = synthetic_bytecode(PAGE_SIZE * 64 + 123);
@@ -1024,6 +1166,8 @@ mod tests {
                         let off = page * PAGE_SIZE + (step * 31) % (PAGE_SIZE - 16);
                         let len = if step % 9 == 0 {
                             (raw.len() - off).min(PAGE_SIZE + 97)
+                        } else if step % 5 == 0 {
+                            7
                         } else {
                             (raw.len() - off).min(97)
                         };

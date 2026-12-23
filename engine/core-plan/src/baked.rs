@@ -1,10 +1,8 @@
 //! Row mounts reuse the plan's parsed constants. The table only contains wire values
 //! that the scalar parser cannot represent on its own.
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 use crate::{translate, Declaration, Links, PlanRef};
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::{boxed::Box, string::String};
 use exact_core::style_ir::{
     literal::{Baked, Literal},
     StylePropId, StyleValue,
@@ -102,7 +100,7 @@ impl Mounted {
             // metric table. Publishing a row only needs its chosen value.
             || (check_product
                 && !(prop == StylePropId::LINE_HEIGHT && unit.line_height.is_some())
-                && unit.prepare(&self.plan, &binding, false, column, crate::computed::StyleSite::Product).is_none())
+                && unit.prepare(&self.plan, &binding, false, None, column, crate::computed::StyleSite::Product).is_none())
         {
             return None;
         }
@@ -243,6 +241,15 @@ impl Baked for Values {
 /// The named styles' link a product's style unit holds.
 type Names = Option<exact_core::style_ir::named::NamedStyles>;
 
+pub(crate) const fn row_literals<const SELECT: u32>(
+) -> Option<exact_core::keyed::tree::StyleOf<Value>> {
+    if SELECT & crate::STYLE_MASK != 0 {
+        Some(scalar)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn scalar(p: StylePropId, v: &Value, names: Names) -> Option<StyleValue> {
     let literal = match v {
         Value::Number(n) => Literal::Number(*n),
@@ -260,7 +267,7 @@ fn table_clear(v: &Value) -> Option<&str> {
 #[inline]
 pub fn scalar_clear(p: &Plan, word: Option<&str>) -> bool {
     let Some(s) = word else { return false };
-    exact_core::style_ir::literal::clears(s) && crate::theme::any_token(p, s).is_none()
+    exact_core::style_ir::literal::clears(s) && crate::theme::entry(p, s).is_none()
 }
 
 /// Only the keyed forest publishes raw computed values. Static boxes select their
@@ -304,13 +311,12 @@ pub(crate) fn region_value(
     b: &BindingsRow,
     prop: StylePropId,
     v: &Value,
-    styles: crate::regions::Styles<'_>,
+    styles: Option<crate::regions::RegionStyles<'_>>,
 ) -> Option<()> {
-    let names = styles.and_then(|(unit, _)| unit.named);
-    if scalar(prop, v, names).is_some() {
+    let (unit, read, column) = styles?;
+    if read(prop, v, unit.named).is_some() {
         return Some(());
     }
-    let (unit, column) = styles?;
     match unit.reader(column)(p, b, v)? {
         Declaration::Set(value) if unit.missing_environment(prop, value).is_some() => None,
         Declaration::Clear if table_clear(v).is_none() => Some(()),
@@ -384,7 +390,7 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                 let mut store = |v: &Value| table.store((prop, b.written), v, typed);
                 if let Some(theme) = links.theme {
                     let field = exact_core::scene_delta::Field::Style(prop, b.written);
-                    let themed = (theme.themed)(p, field, raw.clone());
+                    let themed = (theme.themed)(p, &[], field, raw.clone());
                     if themed != raw {
                         store(&themed)?;
                     }
@@ -401,8 +407,9 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                 {
                     continue;
                 }
-                let parse = unit.reader(links.style_column);
-                if let Some(forms) = crate::guarded_forms::<SELECT>(p, &b, parse) {
+                if let Some(forms) =
+                    crate::guarded_forms::<SELECT>(p, &b, unit.reader(links.style_column))
+                {
                     for (v, d) in forms {
                         let value = match d {
                             Declaration::Clear if table_clear(&v).is_some() => None,
@@ -415,7 +422,7 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                     }
                 } else if (links.product.is_some()
                     && unit
-                        .prepare(p, &b, false, links.style_column, links.direct_site())
+                        .prepare(p, &b, false, None, links.style_column, links.direct_site())
                         .is_none())
                     || !crate::computed::open_style_supported(prop)
                     || crate::code::guarded_values::<SELECT>(p, &b, |_| Some(())).is_some()

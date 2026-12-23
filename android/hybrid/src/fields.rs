@@ -17,6 +17,7 @@ use exact_scene::Snapshot;
 /// - bit  `17`     (1 bit):  `secure` (`0..=1`)
 /// - bit  `18`     (1 bit):  `placeholder_coloured` (`0..=1`)
 /// - bit  `19`     (1 bit):  `content_sizing` (`0..=1`)
+/// - bit  `20`     (1 bit):  resolved caret colour follows the placeholder
 pub const CAP_MASK: u32 = 0x7;
 pub const KEYBOARD_SHIFT: u32 = 3;
 pub const KEYBOARD_MASK: u32 = 0x7;
@@ -29,6 +30,7 @@ pub const SPELLING_OFF_BIT: u32 = 1 << 16;
 pub const SECURE_BIT: u32 = 1 << 17;
 pub const PLACEHOLDER_COLOURED_BIT: u32 = 1 << 18;
 pub const CONTENT_SIZING_BIT: u32 = 1 << 19;
+pub const CARET_COLOURED_BIT: u32 = 1 << 20;
 
 /// Unpacked editor traits carried over `delta_buf` (`MASK_META_STR`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,23 +65,11 @@ pub const fn pack_traits(
         | ((keyboard & KEYBOARD_MASK) << KEYBOARD_SHIFT)
         | ((returnkey & RETURNKEY_MASK) << RETURNKEY_SHIFT)
         | ((content & CONTENT_MASK) << CONTENT_SHIFT)
-        | if correction_off {
-            CORRECTION_OFF_BIT
-        } else {
-            0
-        }
-        | if spelling_off { SPELLING_OFF_BIT } else { 0 }
-        | if secure { SECURE_BIT } else { 0 }
-        | if placeholder_coloured {
-            PLACEHOLDER_COLOURED_BIT
-        } else {
-            0
-        }
-        | if content_sizing {
-            CONTENT_SIZING_BIT
-        } else {
-            0
-        }
+        | (correction_off as u32 * CORRECTION_OFF_BIT)
+        | (spelling_off as u32 * SPELLING_OFF_BIT)
+        | (secure as u32 * SECURE_BIT)
+        | (placeholder_coloured as u32 * PLACEHOLDER_COLOURED_BIT)
+        | (content_sizing as u32 * CONTENT_SIZING_BIT)
 }
 
 /// Unpack a `packed_traits` word and resolved ARGB placeholder colour.
@@ -114,6 +104,25 @@ pub(crate) fn uses_insets(snapshot: &Snapshot, id: u32) -> bool {
     snapshot.item(id).is_some_and(|item| {
         item.node.kind == exact_scene::Kind::Text as u32
             || item.node.flags & exact_scene::flag::FIELDMULTILINE != 0
+            || cfg!(any(exact_single_line_inputs, not(exact_core_product)))
+                && item.node.kind == exact_scene::Kind::Field as u32
+    })
+}
+
+#[cfg(all(exact_native, exact_scene_admission, exact_caret_color))]
+fn caret_color(snapshot: &Snapshot, node: u32, dark: bool) -> Option<u32> {
+    use exact_scene::{ColourScope, ScopeAccent};
+    let scope = std::iter::successors(Some(node), |&id| snapshot.parent(id))
+        .take(crate::MAX_SCENE_DEPTH)
+        .filter_map(|id| snapshot.row::<ColourScope>(id))
+        .map(|(scope, _)| scope)
+        .find(|scope| scope.caret != ScopeAccent::Inherit as u32)?;
+    (scope.caret == ScopeAccent::Rgba as u32).then(|| {
+        rgba_to_argb(if dark {
+            scope.caret_dark
+        } else {
+            scope.caret_light
+        })
     })
 }
 
@@ -121,11 +130,11 @@ pub(crate) fn uses_insets(snapshot: &Snapshot, id: u32) -> bool {
 /// - tag 2 carries the minimum and maximum in epoch days. An absent bound uses i32::MIN.
 /// - `0u8` when both hints and insets are absent (or under `not(exact_native)` / seeded drop).
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
-/// - Tag 3 adds the textarea's nonzero `FieldInsets` row after the two words.
+/// - Bit 20 adds a caret ARGB word before margins and insets.
+/// - Tag 3 adds the field's nonzero `FieldInsets` row after the colour words.
 /// - Tag 4 carries just the insets for a text label.
-/// When `h.coloured == 0`, `placeholder_color_argb` carries `dynamic_placeholder_argb` (when
-/// provided) or the node's effective-scheme fallback hint colour so `ExactFieldHost` honours
-/// local `color-scheme` scopes even when the host OS theme differs.
+/// - Tags 5 and 6 add top and bottom scroll margins after the words of tags 1 and 3.
+/// Uncoloured hints use the dynamic placeholder or the node's local colour scheme.
 pub fn encode_field_hints(
     buf: &mut Vec<u8>,
     snapshot: &Snapshot,
@@ -152,6 +161,31 @@ pub fn encode_field_hints(
             return;
         }
         if !seed_drop {
+            if snapshot
+                .item(node)
+                .is_some_and(|i| i.node.kind == exact_scene::Kind::Button as u32)
+            {
+                if let Some((face, _)) = snapshot.row::<exact_scene::ButtonFace>(node) {
+                    let packed = (face.image_placement & 7)
+                        | ((face.flags & 0x7F) << 3)
+                        | ((face.text_align & 7) << 10)
+                        | ((face.line_break & 3) << 13)
+                        | ((face.control_size & 7) << 15)
+                        | ((face.style & 0xF) << 18);
+                    buf.push(7);
+                    buf.extend_from_slice(&packed.to_le_bytes());
+                    for value in [
+                        face.image_padding,
+                        face.inset_top,
+                        face.inset_right,
+                        face.inset_bottom,
+                        face.inset_left,
+                    ] {
+                        buf.extend_from_slice(&value.to_le_bytes());
+                    }
+                    return;
+                }
+            }
             let edges = snapshot
                 .row::<exact_scene::FieldInsets>(node)
                 .filter(|_| uses_insets(snapshot, node));
@@ -168,14 +202,32 @@ pub fn encode_field_hints(
                     coloured,
                     cfg!(exact_field_sizing) && h.content_sizing != 0,
                 );
+                #[cfg(all(exact_scene_admission, exact_caret_color))]
+                let caret = caret_color(snapshot, node, dark);
+                #[cfg(not(all(exact_scene_admission, exact_caret_color)))]
+                let caret: Option<u32> = None;
+                let packed = packed | (u32::from(caret.is_some()) * CARET_COLOURED_BIT);
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })
                 } else {
                     dynamic_placeholder_argb.unwrap_or(if dark { 0xFF94_A3B8 } else { 0xFF64_748B })
                 };
-                buf.push(if edges.is_some() { 3 } else { 1 });
+                let margins = h.scroll_margin_top != 0. || h.scroll_margin_bottom != 0.;
+                buf.push(match (margins, edges.is_some()) {
+                    (false, false) => 1,
+                    (false, true) => 3,
+                    (true, false) => 5,
+                    (true, true) => 6,
+                });
                 buf.extend_from_slice(&packed.to_le_bytes());
                 buf.extend_from_slice(&argb.to_le_bytes());
+                if let Some(color) = caret {
+                    buf.extend_from_slice(&color.to_le_bytes());
+                }
+                if margins {
+                    buf.extend_from_slice(&h.scroll_margin_top.to_le_bytes());
+                    buf.extend_from_slice(&h.scroll_margin_bottom.to_le_bytes());
+                }
             } else {
                 buf.push(if edges.is_some() { 4 } else { 0 });
             }
@@ -213,9 +265,7 @@ pub fn decode_utf16_strict(units: &[u16]) -> Option<String> {
     String::from_utf16(units).ok()
 }
 
-/// Reference E9 focused-field reconciliation state machine mirrored verbatim in `ExactFieldHost.kt`.
-/// Kept in Rust so hostless gate tests verify delayed-echo, held-text superseding, and
-/// composition-end transitions directly (`LLP 1246.000` D4).
+/// Hostless model of a field with both a value and an input action (LLP 1246.000 D4).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldReconcileState {
     pub live_text: String,
@@ -245,12 +295,8 @@ impl FieldReconcileState {
             self.pending_engine_text = None;
             return false;
         }
-        if self.pending_text_posts == 0 && !self.composing && !self.engine_edit_queued {
-            self.apply_engine(engine_text);
-            return true;
-        }
         self.pending_engine_text = Some(engine_text.to_owned());
-        false
+        self.maybe_release_held()
     }
 
     pub fn on_post_complete(&mut self, engine_edit_queued: bool) -> bool {
@@ -268,21 +314,15 @@ impl FieldReconcileState {
         if self.pending_text_posts > 0 || self.composing || self.engine_edit_queued {
             return false;
         }
-        let Some(held) = self.pending_engine_text.take() else {
-            return false;
+        let value = match self.pending_engine_text.take() {
+            Some(held) => held,
+            None if self.last_dispatched_text == self.last_applied_engine_text => return false,
+            None => self.last_applied_engine_text.clone(),
         };
-        if held == self.last_applied_engine_text {
-            return false;
-        }
-        self.apply_engine(&held);
+        self.live_text.clone_from(&value);
+        self.last_dispatched_text.clone_from(&value);
+        self.last_applied_engine_text = value;
         true
-    }
-
-    fn apply_engine(&mut self, value: &str) {
-        self.live_text = value.to_owned();
-        self.last_dispatched_text = value.to_owned();
-        self.last_applied_engine_text = value.to_owned();
-        self.pending_engine_text = None;
     }
 }
 
@@ -402,6 +442,8 @@ mod field_unit_tests {
         assert_eq!(exact_scene::field_content("url").unwrap(), 38);
         assert_eq!(exact_scene::flag::FIELDSUBMIT, 1 << 16);
         assert_eq!(exact_scene::flag::FIELDPOLICY, 1 << 5);
+        assert_eq!(exact_scene::flag::FIELDLITERAL, 1 << 6);
+        assert_eq!(exact_scene::flag::FIELDCOMPUTED, 1 << 7);
         assert_eq!(exact_scene::flag::FIELDREADONLY, 1 << 9);
         assert_eq!(exact_scene::flag::FIELDINPUT, 1 << 10);
         assert_eq!(exact_scene::flag::FIELDCHANGE, 1 << 11);

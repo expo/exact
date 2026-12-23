@@ -2,9 +2,6 @@
 //! `clamp()`, `env()`). Unlinked products (such as `#![no_std]` `hello`) carry
 //! `math: None` and link zero bytes of comparison-tree evaluation.
 use super::*;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use exact_core::{
     layout_seam::{FontCalculation, LayoutEnv},
     style_ir::{BodyFont, ComputedStyle, StyleValue},
@@ -791,6 +788,9 @@ impl CoreLayoutDriver {
         }
         if sources.local_edges != 0 || sources.region_edges != 0 {
             let slot = slot.ok_or(CoreFault::InvalidPlan)?;
+            exact_core::layout_diagnostics! {
+                self.inset_changes.reads |= sources.local_edges;
+            }
             self.observe_reader(slot, sources.region_edges != 0, sources.view_edges);
         }
         let mut limit = 0;

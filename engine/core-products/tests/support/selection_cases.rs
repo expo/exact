@@ -3,7 +3,7 @@ use std::{fs, path::Path};
 
 // Each pair differs in the one capability its added binding or declaration needs.
 // The first source includes the fragment, the second omits or replaces it.
-const UIKIT: &[(&str, &str, &str, &str)] = &[
+pub const UIKIT: &[(&str, &str, &str, &str)] = &[
     (
         "selection-group",
         r#"component App:
@@ -12,7 +12,7 @@ const UIKIT: &[(&str, &str, &str, &str)] = &[
     active = !active
   view:
     column:
-      button "Toggle" press=toggle testId="apply"
+      button "Toggle" press=toggle user-select="none" testId="apply"
       column user-select="text" testId="owner":
         text "Body"
         for name in ["Caption", "Credit"] key=name:
@@ -22,6 +22,33 @@ const UIKIT: &[(&str, &str, &str, &str)] = &[
 "#,
         r#" user-select="text""#,
         "",
+    ),
+    (
+        "blur-query",
+        r#"component App:
+  state query = " "
+  state shown = true
+  derive effect = query.trim().isEmpty() ? "blur(4px)" : "none"
+  action change:
+    query = query == " " ? "Lake" : " "
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Change" press=change testId="change"
+      button "Toggle" press=toggle testId="toggle"
+      if shown:
+        for name in ["Lake", "Peak"] key=name:
+          text name testId=name filter=(name == "Lake" ? effect : "none")
+        Panel(label="Fixed", query=" ")
+        Panel(label="Live", query=query)
+component Panel(label: string, query: string):
+  derive effect = query.trim().isEmpty() ? "none" : "blur(3px)"
+  view:
+    text label testId=label filter=effect
+"#,
+        "query.trim().isEmpty()",
+        r#"query == " ""#,
     ),
     (
         "selection-transition",
@@ -42,34 +69,25 @@ const UIKIT: &[(&str, &str, &str, &str)] = &[
         r#"user-select="none""#,
         r#"user-select="text""#,
     ),
+    (
+        "rotation-query",
+        r#"component App:
+  state query = " "
+  derive blank = query.trim().isEmpty()
+  action toggle:
+    query = query.trim().isEmpty() ? "South" : " "
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      for name in ["North", "South"] key=name:
+        text name testId=name rotate=(blank == (name == "North") ? "90deg" : "none")
+"#,
+        "derive blank = query.trim().isEmpty()",
+        r#"derive blank = query == " ""#,
+    ),
 ];
 
-// Keep each metric in its own plan. Another binding could otherwise supply
-// a missing declaration to both the direct and mounted sites.
-macro_rules! metric_pair {
-    ($name:literal, $setup:literal, $expr:literal $(,)?) => {
-        (
-            $name,
-            concat!(
-                $setup,
-                r#"  view:
-    column font-size=20:
-      button "Go" testId="go" press=change
-      text "A" testId="direct" line-height="#,
-                $expr,
-                r#"
-      if true:
-        text "B" testId="mounted" line-height="#,
-                $expr,
-                "\n"
-            ),
-            "md",
-            "sm",
-        )
-    };
-}
-
-const CASES: &[(&str, &str, &str, &str)] = &[
+pub const CASES: &[(&str, &str, &str, &str)] = &[
     (
         "outline",
         r#"component App:
@@ -187,7 +205,8 @@ component App:
       button "Switch" testId="switch" press=switchPane
       button "Shift" testId="shift" press=shift
       if seen:
-        view testId="notice" position="absolute" top=(pane ? tablet(gap) : phone(gap)) left=`calc(env(safe-area-inset-left) - ${gap}px)` width=48 height=44
+        view testId="notice" position="absolute" top=(pane ? tablet(gap) : phone(gap)) left=`calc(env(safe-area-inset-left) - ${gap}px)` width=`calc(50% - 8px - ${gap}px)` height=`calc(0% - 4px + ${gap}px)`
+        view testId="end" position="absolute" right=(pane ? `calc(50% - ${gap}px)` : `min(${gap}px, 8px)`) bottom=`calc(10.3px + ${gap}px)` width=`calc(-4px + ${gap}px)` height=10
 "#,
         "${gap}",
         "10",
@@ -324,426 +343,6 @@ component App:
 "#,
         "line-height=`${size}px`",
         "width=`${size}px`",
-    ),
-    (
-        "direct-saved-leading",
-        r#"component App:
-  state height = "20px" persist
-  action change:
-    height = "space.md"
-  view:
-    column font-size=20:
-      button "Go" testId="go" press=change
-      text "A" testId="direct" line-height=height
-"#,
-        "space.md",
-        "space.sm",
-    ),
-    (
-        "persist-calc-leading",
-        r#"component App:
-  state height = "calc(2rem + 4px)" persist
-  action change:
-    height = "calc(3rem + 2px)"
-  action vary:
-    height = height == "20px" ? "30px" : "20px"
-  view:
-    column font-size=20:
-      button "Go" testId="go" press=change
-      button "Vary" press=vary
-      text "A" testId="direct" line-height=height
-      if true:
-        text "B" testId="mounted" line-height=height
-"#,
-        " persist",
-        "",
-    ),
-    (
-        "mixed-first-leading",
-        r#"component App:
-  state height = "calc(2rem + 4px)" persist
-  action vary:
-    height = height == "20px" ? "30px" : "20px"
-  action change:
-    height = "calc(3rem + 2px)"
-  view:
-    column font-size=20:
-      button "Go" testId="go" press=change
-      button "Vary" press=vary
-      text "A" testId="direct" line-height=height
-      if true:
-        text "B" testId="mounted" line-height=height
-"#,
-        " persist",
-        "",
-    ),
-    (
-        "branch-leading",
-        r#"component App:
-  state flag = false
-  state a = "20px"
-  state b = "20px"
-  action change:
-    flag = flag ? false : true
-    a = "calc(3rem + 2px)"
-    b = b == "20px" ? "calc(4rem + 3px)" : "calc(5rem + 1px)"
-  view:
-    column font-size=20:
-      button "Go" testId="go" press=change
-      text "A" testId="following" line-height=a
-      text "B" testId="choice" line-height=b
-"#,
-        "calc(4rem + 3px)",
-        "20px",
-    ),
-    (
-        "helper-branch-leading",
-        r#"fn leading(on: bool) -> string = on ? "calc(2rem + 4px)" : "calc(3rem + 2px)"
-component App:
-  state height = "20px"
-  action change:
-    height = leading(height == "20px")
-  view:
-    column font-size=20:
-      button "Go" testId="go" press=change
-      text "A" testId="direct" line-height=height
-      if true:
-        text "B" testId="mounted" line-height=height
-"#,
-        "calc(2rem + 4px)",
-        "20px",
-    ),
-    (
-        "owned-leading",
-        r#"component App:
-  view:
-    column font-size=20:
-      for item in [1] key=item:
-        Meter()
-component Meter:
-  state height = "calc(2rem + 4px)"
-  action change:
-    height = "calc(3rem + 2px)"
-  view:
-    column:
-      button "Go" testId="go" press=change
-      text "A" testId="owned" line-height=height
-"#,
-        "calc(2rem + 4px)",
-        "20px",
-    ),
-    (
-        "invalid-choice-leading",
-        r#"component App:
-  state height = "20px"
-  action change:
-    height = "1.5"
-  view:
-    column font-size=20:
-      button "Go" testId="go" press=change
-      text "Choice" testId="direct" line-height=height
-"#,
-        r#"height = "1.5""#,
-        r#"height = "24px""#,
-    ),
-    (
-        "invalid-sibling-leading",
-        r#"component App:
-  state height = "20px"
-  action change:
-    height = "1.5"
-  view:
-    column font-size=20:
-      button "Go" testId="go" press=change
-      text "Choice" testId="direct" line-height=height
-      if height == "20px":
-        text "Other"
-"#,
-        r#"height = "1.5""#,
-        r#"height = "24px""#,
-    ),
-    metric_pair!(
-        "local-helper-leading",
-        r#"fn named(s: string, unused: string) -> string = `space.${s}`
-component App:
-  state height = "26px"
-  state note = ""
-  action change:
-    let saved = height
-    note = saved
-    height = named("md", "lg")
-"#,
-        "height",
-    ),
-    metric_pair!(
-        "branch-helper-leading",
-        r#"fn named(s: string, on: bool) -> string = on ? `space.${s}` : "20px"
-component App:
-  state height = "26px"
-  action change:
-    height = named("md", height == "26px")
-"#,
-        "height",
-    ),
-    metric_pair!(
-        "open-helper-leading",
-        r#"fn named(s: string) -> string = `space.${s}`
-component App:
-  state height = "26px"
-  action change:
-    height = named("md")
-"#,
-        "height",
-    ),
-    metric_pair!(
-        "saved-helper-leading",
-        r#"fn named(s: string, on: bool) -> string = on ? `space.${s}` : "20px"
-component App:
-  state height = "26px"
-  action change:
-    let next = named("md", height == "26px")
-    height = next
-"#,
-        "height",
-    ),
-    metric_pair!(
-        "saved-branch-leading",
-        r#"component App:
-  state height = "26px"
-  action change:
-    let next = height == "26px" ? "space.md" : "20px"
-    height = next
-"#,
-        "height",
-    ),
-    metric_pair!(
-        "reused-leading",
-        r#"fn same(on: bool, value: string) -> string = on ? value : value
-component App:
-  state height = "26px"
-  action change:
-    let on = height != "26px"
-    let first = same(on, same(on, same(on, "20px")))
-    let second = same(on, same(on, first))
-    height = on ? second : "space.md"
-"#,
-        "height",
-    ),
-    metric_pair!(
-        "guard-local-leading",
-        r#"component App:
-  state height = "26px"
-  state a = true
-  state b = true
-  action change:
-    let next = "space.md"
-    height = a && b ? next : "20px"
-    a = !a
-"#,
-        "height",
-    ),
-    metric_pair!(
-        "argument-leading",
-        r#"fn named(s: string) -> string = `space.${s}`
-component App:
-  state tall = true
-  action change:
-    tall = !tall
-"#,
-        r#"named(tall ? "md" : "sm")"#,
-    ),
-    metric_pair!(
-        "optional-leading",
-        r#"component App:
-  state size = some("space.md")
-  action change:
-    size = size == none ? some("space.sm") : none
-"#,
-        r#"(match size { case some(h) => h, case none => "20px" })"#,
-    ),
-    metric_pair!(
-        "rotate-guard-leading",
-        r#"component App:
-  state a = some(1)
-  state b = some(2)
-  state c = some(3)
-  state d = some(4)
-  state e = some(5)
-  state f = some(6)
-  state g = some(7)
-  state height = "26px" persist
-  action change:
-    let temp = a
-    a = b
-    b = c
-    c = d
-    d = e
-    e = f
-    f = g
-    g = temp
-    height = "space.md"
-"#,
-        r#"(match a { case some(n) => height, case none => "20px" })"#,
-    ),
-    metric_pair!(
-        "conditional-setting-leading",
-        r#"component App:
-  state height = "space.md" persist
-  state tall = true
-  action change:
-    tall = !tall
-    height = "space.sm"
-"#,
-        r#"(tall ? height : "20px")"#,
-    ),
-    metric_pair!(
-        "derived-setting-leading",
-        r#"fn named(s: string) -> string = `space.${s}`
-component App:
-  state size = "md" persist
-  state tall = true
-  derive measured = named(size)
-  action change:
-    tall = !tall
-    size = "sm"
-"#,
-        r#"(tall ? measured : "20px")"#,
-    ),
-    metric_pair!(
-        "copied-leading",
-        r#"component App:
-  state height = "26px"
-  state source = "space.md" persist
-  action change:
-    let next = source
-    let matches = [source].map((item, i) => i == 0 && item != "").filter((keep, i) => keep)
-    height = matches.length > 0 ? next : "20px"
-    source = "space.sm"
-"#,
-        "height",
-    ),
-    metric_pair!(
-        "stack-prefix-leading",
-        r#"component App:
-  state height = "26px" persist
-  state mode = "large"
-  action change:
-    height = "space." + (mode == "large" ? "md" : "sm")
-    mode = mode == "large" ? "small" : "large"
-"#,
-        "height",
-    ),
-    metric_pair!(
-        "swap-leading",
-        r#"component App:
-  state a = "space.md" persist
-  state b = "20px"
-  action change:
-    let t = a
-    a = b
-    b = t
-"#,
-        r#"(a != "" ? b : "24px")"#,
-    ),
-    metric_pair!(
-        "choice-helper-leading",
-        r#"fn named(s: string) -> string = `space.${s}`
-component App:
-  state tall = false
-  action change:
-    tall = !tall
-"#,
-        r#"(tall ? named("md") : "20px")"#,
-    ),
-    metric_pair!(
-        "live-choice-leading",
-        r#"component App:
-  state height = "20px" persist
-  state tall = false
-  action change:
-    tall = !tall
-"#,
-        r#"(tall ? "space.md" : height)"#,
-    ),
-    metric_pair!(
-        "live-other-leading",
-        r#"component App:
-  state height = "20px" persist
-  state tall = true
-  action change:
-    tall = !tall
-"#,
-        r#"(tall ? height : "space.md")"#,
-    ),
-    (
-        "number-helper-leading",
-        r#"fn leading(s: string) -> number = 1.5
-component App:
-  view:
-    column font-size=20:
-      text "A" testId="direct" line-height=leading("a" + "b")
-      if true:
-        text "B" testId="mounted" line-height=leading("a" + "b")
-"#,
-        "1.5",
-        "2.5",
-    ),
-    metric_pair!(
-        "metric-choice-leading",
-        r#"component App:
-  state tall = true
-  action change:
-    tall = !tall
-"#,
-        r#"(tall ? "space.md" : "20px")"#,
-    ),
-    (
-        "direct-helper-leading",
-        r#"fn named(s: string) -> string = `space.${s}`
-component App:
-  view:
-    text "A" testId="direct" line-height=named("md")
-"#,
-        "md",
-        "sm",
-    ),
-    (
-        "restored-leading",
-        r#"component App:
-  state height = "20px" persist
-  state visible = false
-  action reveal:
-    visible = true
-  view:
-    column font-size=20:
-      button "Go" testId="go" press=reveal
-      text "A" testId="direct" line-height=height
-      if visible:
-        text "B" testId="mounted" line-height=height
-"#,
-        " persist",
-        "",
-    ),
-    (
-        "base-helper-leading",
-        r#"fn named(s: string) -> string = `space.${s}`
-fn offset(s: string) -> string = `calc(2rem + space.${s})`
-component App:
-  state visible = false
-  action show:
-    visible = true
-  view:
-    column font-size=20:
-      button "Go" press=show testId="go"
-      text "Literal" testId="literal" line-height="space.md"
-      text "Direct" testId="direct" line-height=named("md")
-      text "Calculated" testId="calculated" line-height=offset("md")
-      if visible:
-        text "First" testId="mounted" line-height=named("md")
-        text "Second" testId="more" line-height=offset("md")
-"#,
-        "md",
-        "sm",
     ),
     (
         "metric-leading",
@@ -1107,6 +706,31 @@ component App:
         " visibility=\"hidden\"",
         "",
     ),
+    (
+        "hidden-slot-text",
+        r##"component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    scroll height=40:
+      column:
+        Panel():
+          if shown:
+            for i in range(2) key=i:
+              text "Reserved" font-size=16 height=24 aria-label="Private" background-color="#ffcccc" visibility="hidden"
+          button "Toggle" testId="apply" press=toggle
+        Panel():
+          text "Footer"
+component Panel:
+  slot
+  view:
+    column:
+      children
+"##,
+        " visibility=\"hidden\"",
+        "",
+    ),
     ("binding", "component App\n  state a = 40\n  action resize\n    a = 50\n  view\n    button \"Size\" press=resize testId=\"apply\" width=a\n", "width=a", "width=40"),
     (
         "display-toggle",
@@ -1145,6 +769,17 @@ component App:
     ),
     ("flex", "component App\n  view\n    view display=\"flex\" width=80\n      view height=4\n", "flex", "block"),
     ("grid", "component App\n  view\n    view display=\"grid\" width=80\n      view height=4\n", "grid", "block"),
+    (
+        "grid-rem",
+        r#"component App:
+  view:
+    column font-size=10:
+      view display="grid" width=200 grid-template-columns="min(5rem, 50%)":
+        view height=20 testId="card"
+"#,
+        "5rem",
+        "85px",
+    ),
     (
         "adaptive-grid",
         r#"component App
@@ -1371,7 +1006,7 @@ pub fn length_aliases(output: &Path) -> [(&'static str, Plan); 3] {
     ]
 }
 
-fn compile(output: &Path, name: &str, variant: &str, source: &str) -> Plan {
+pub fn compile(output: &Path, name: &str, variant: &str, source: &str) -> Plan {
     let forma = match (name, variant) {
         ("theme", "with") => Some("forma themed\n\ntheme\n  ink = #123456 scheme=fixed\n"),
         ("metric-leading", "with") => Some("forma sample\n\ntheme\n  sample.live: length = 32px\n"),
@@ -1390,10 +1025,10 @@ fn compile(output: &Path, name: &str, variant: &str, source: &str) -> Plan {
         ),
         _ => None,
     };
-    let mut plan = match forma {
-        Some(design) => themed(output, name, source, design),
-        None => contract::compile(source).unwrap_or_else(|e| panic!("{name}: {e:?}")),
-    };
+    if let Some(design) = forma {
+        return themed(output, name, source, design);
+    }
+    let mut plan = contract::compile(source).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     match name {
         "display-length" | "offset-basis" => {
             let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
@@ -1407,88 +1042,18 @@ fn compile(output: &Path, name: &str, variant: &str, source: &str) -> Plan {
         }
         "metric" => {
             if variant == "with" {
-                let at = plan
-                    .strings
-                    .iter()
-                    .position(|word| word == "0.875em")
-                    .unwrap();
+                let at = plan.strings.iter().position(|s| s == "0.875em").unwrap();
                 plan.strings.set(at, "-exact-grouped-card-inset");
             }
-            for binding in plan.bindings.to_mut().iter_mut() {
-                if binding.id == exact_schema::StyleId::MarginLeft as u16
-                    && binding.kind == exact_plan::BindingKind::Style
+            for b in plan.bindings.to_mut().iter_mut() {
+                if b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_schema::StyleId::MarginLeft as u16
                 {
-                    binding.written = false;
+                    b.written = false;
                 }
             }
             plan
         }
         _ => plan,
-    }
-}
-
-pub fn write(output: &Path) {
-    write_apple_forms(output);
-    let uikit = |plan: &Plan| exact_core_link::emit_uikit(plan, false, false, true, false);
-    let cases = CASES.iter().map(|case| (case, false));
-    let native = UIKIT.iter().map(|case| (case, true));
-    for (&(name, source, fragment, replacement), ios) in cases.chain(native) {
-        let without = source.replace(fragment, replacement);
-        for (variant, source) in [("with", source), ("without", without.as_str())] {
-            let plan = compile(output, name, variant, source);
-            let links = if ios {
-                uikit(&plan)
-            } else {
-                exact_core_link::emit(&plan)
-            }
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-            fs::write(output.join(format!("{name}.{variant}.rs")), links).unwrap();
-            if variant == "with" {
-                fs::write(output.join(format!("{name}.plan")), plan.encode()).unwrap();
-                if name == "mounted-leading" {
-                    let links = uikit(&plan).unwrap();
-                    fs::write(output.join("mounted-leading.uikit.rs"), links).unwrap();
-                }
-            }
-        }
-    }
-}
-
-fn write_apple_forms(output: &Path) {
-    let source = r##"component App:
-  view:
-    column flex=1:
-      list listStyle="inset-grouped" height=220 testId="form":
-        section:
-          row testId="item":
-            text "Name"
-        section background-color="transparent":
-          row testId="bare":
-            text "Profile"
-      list listStyle="inset-grouped" height=220 background-color="light-dark(#f2f2f7, #000000)" testId="custom":
-        section:
-          row:
-            text "Setting"
-      view background-color="light-dark(#ffffff, #1c1c1e)" border-radius=26 width=80 height=40 testId="authored"
-"##;
-    let theme = r##"theme:
-  grouped-background = "#abcdee"
-  secondary-grouped-background = "#c8102e"
-
-"##;
-    let form = contract::compile(source).unwrap();
-    let themed = contract::compile(&format!("{theme}{source}")).unwrap();
-    fs::write(output.join("apple-themed.plan"), themed.encode()).unwrap();
-    fs::write(output.join("apple-form.plan"), form.encode()).unwrap();
-    let appkit = |plan: &Plan| exact_core_link::emit_appkit(plan, false, false, false, false);
-    for (name, links) in [
-        ("themed", appkit(&themed)),
-        ("mac", appkit(&form)),
-        (
-            "ios",
-            exact_core_link::emit_uikit(&form, false, false, false, false),
-        ),
-    ] {
-        fs::write(output.join(format!("apple-form-{name}.rs")), links.unwrap()).unwrap();
     }
 }

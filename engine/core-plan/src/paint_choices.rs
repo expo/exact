@@ -58,17 +58,15 @@ impl Keys {
         let mut none = u32::MAX;
         let num_start = self.numbers.len();
         let str_start = self.strings.len();
-        let mut words = BTreeMap::new();
+        let mut words: Vec<(&str, u32)> = Vec::new();
         let mut declarations = Vec::new();
         let forms = crate::guarded_forms::<ROWS>(p, b, parse)?;
-        let (values, forms): (Vec<_>, Vec<_>) = forms.into_iter().unzip();
-        for (v, d) in values.iter().zip(forms) {
-            // Equivalent input spellings select the same published row.
+        for (v, d) in &forms {
             let i = declarations
                 .iter()
-                .position(|op| op == &d)
+                .position(|op| op == d)
                 .unwrap_or_else(|| {
-                    declarations.push(d);
+                    declarations.push(d.clone());
                     declarations.len() - 1
                 });
             if !index_literals {
@@ -80,9 +78,23 @@ impl Keys {
                 exact_plan::Value::Number(n) => self.numbers.push((n.to_bits(), i)),
                 s => {
                     let raw = s.as_str()?;
-                    words.insert(raw, i);
-                    if let Some(resolved) = crate::theme::fixed_literal(p, raw) {
-                        words.entry(resolved).or_insert(i);
+                    match words.binary_search_by_key(&raw, |&(w, _)| w) {
+                        Ok(at) => words[at].1 = i,
+                        Err(at) => words.insert(at, (raw, i)),
+                    }
+                    let Some(token @ (_, resolved)) = crate::theme::paint_token(p, b.id, raw)
+                    else {
+                        continue;
+                    };
+                    if let Literal::Number(n) =
+                        crate::theme::literal(token, crate::theme::takes_number(b.id))
+                    {
+                        let numbers = &self.numbers[num_start..];
+                        if let Err(at) = numbers.binary_search_by_key(&n.to_bits(), |e| e.0) {
+                            self.numbers.insert(num_start + at, (n.to_bits(), i));
+                        }
+                    } else if let Err(at) = words.binary_search_by_key(&resolved, |&(w, _)| w) {
+                        words.insert(at, (resolved, i));
                     }
                 }
             }

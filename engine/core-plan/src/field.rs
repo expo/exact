@@ -1,7 +1,9 @@
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
-use crate::{catalog::ROLES, support::Field};
+use crate::{catalog::ROLES, support::Field, vocab::StyleId};
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_plan::{BindingsId, Plan, Value};
 
@@ -59,19 +61,14 @@ pub(super) fn publish<const SELECT: u32>(
     // A literal arrives resolved. A computed token still names a plan row.
     let symbol = match (field, value) {
         (Field::String(StringProperty::ImageSource), Some(Operand::Text(src)))
-            if cfg!(exact_host_appkit) && (crate::IMAGE_NODES || SELECT & crate::IMAGES != 0) =>
+            if crate::IMAGE_NODES || SELECT & crate::IMAGES != 0 =>
         {
-            src.strip_prefix("symbol:")
-                .filter(|name| name.starts_with("icon."))
-                .and_then(|name| plan.icons.iter().find(|row| plan.str(row.name) == name))
-                .map(|row| plan.str(row.sf))
-                .filter(|sf| !sf.is_empty())
-                .map(|sf| format!("symbol:sf/{sf}"))
+            crate::icons::resolve_source(plan, src)
         }
         _ => None,
     };
     let value = symbol.as_deref().map(Operand::Text).or(value);
-    if SELECT & crate::STYLED != 0 {
+    if SELECT & crate::STYLE_MASK != 0 {
         field.publish(turn, names, id, value, ROLES)
     } else {
         field.publish_selected::<false>(turn, names, id, value, ROLES)
@@ -119,7 +116,7 @@ pub(super) fn repeated<'a, const SELECT: u32>(
     plan: &'a Plan,
     columns: Option<&'static crate::ColumnLink>,
     styles: Option<&'a dyn crate::baked::Operands>,
-    theme: Option<crate::ThemeLink>,
+    theme: Option<&'a crate::theme::SessionTheme>,
     descriptions: Option<&'static crate::regions::DescriptionMargins>,
     refused: &'a RefusedStyle,
 ) -> impl Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + Copy + 'a {
@@ -138,11 +135,19 @@ pub(super) fn repeated<'a, const SELECT: u32>(
                 }
             }
         }
+        #[cfg(any(test, exact_android_diagnostics))]
+        let note = |decl, ordinal| {
+            let ids = plan.node(exact_plan::NodesId(decl)).bindings;
+            refused.set(ids.iter().find(|&id| {
+                let b = plan.binding(id);
+                b.kind == exact_plan::BindingKind::Style && b.id == ordinal
+            }));
+        };
         // Retain authored row operands. Resolve their names only when publishing so
         // a design edit can reuse each row's choice with the new theme.
         let resolved = match (theme, field, value) {
             (Some(t), Field::Style(..) | Field::HostStyle(_), Some(v)) if v.as_str().is_some() => {
-                Some((t.themed)(plan, field, v.clone()))
+                Some(t.themed(plan, field, v.clone()))
             }
             _ => None,
         };
@@ -151,9 +156,13 @@ pub(super) fn repeated<'a, const SELECT: u32>(
             let none = Value::Option(None);
             let val = value.unwrap_or(&none);
             let decl = turn.declaration(node).ok_or(CoreFault::InvalidPlan)?;
-            return paint
-                .ok_or(CoreFault::InvalidPlan)?
-                .publish_host_style(plan, decl, style_id, val, turn, node);
+            let paint = paint.ok_or(CoreFault::InvalidPlan)?;
+            let result = paint.publish_host_style(plan, decl, style_id, val, turn, node);
+            #[cfg(any(test, exact_android_diagnostics))]
+            if unreadable(field, result) {
+                note(decl, style_id);
+            }
+            return result;
         }
         let mut names = Default::default();
         let result = publish::<SELECT>(plan, columns, field, turn, &mut names, node, value, None);
@@ -164,6 +173,21 @@ pub(super) fn repeated<'a, const SELECT: u32>(
                 refused.set(binding.map(|(id, _)| id));
             }
         }
+        #[cfg(any(test, exact_android_diagnostics))]
+        if let Err(CoreFault::MalformedStyle | CoreFault::InvalidPlan) = result {
+            if let (Field::Border { ordinal, .. }, Some(d)) = (field, turn.declaration(node)) {
+                note(d, ordinal);
+            }
+        }
         result
     }
+}
+
+pub(super) fn unreadable(field: Field, result: Result<(), CoreFault>) -> bool {
+    use StyleId::{Animation, BackgroundImage, ZIndex};
+    let host = |id: StyleId| Field::HostStyle(id as u16);
+    cfg!(any(test, exact_android_diagnostics))
+        && result == Err(CoreFault::InvalidPlan)
+        && ([host(Animation), host(BackgroundImage), host(ZIndex)].contains(&field)
+            || matches!(field, Field::Style(p, _) if p.border_width_side().is_some()))
 }
