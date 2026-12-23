@@ -157,6 +157,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoControlsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DialogSheetTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GradientCanvasTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/HttpTransportTest.kt"));
     let full_cp = std::env::join_paths([&android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -633,7 +634,7 @@ object PlainStubParityTest {
         stdout.contains("AndroidHybridRegressionTest passed"),
         "unexpected JVM output: {stdout}"
     );
-    for suite in ["HttpTransportTest", "ListPlacementTest"] {
+    for suite in ["HttpTransportTest", "ListPlacementTest", "BackdropBlurTest"] {
         run_checked(
             jdk.command("java")
                 .arg("-cp")

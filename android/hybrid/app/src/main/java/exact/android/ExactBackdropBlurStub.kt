@@ -13,7 +13,7 @@ internal class ExactBackdropBlur {
     inline fun applyTail(buf: ByteBuffer, whole: Boolean): Boolean = false
     inline fun blocksCache(id: Int): Boolean = false
     inline fun prepare(
-        scene: SceneState, viewW: Int, viewH: Int, density: Float, live: Boolean,
+        scene: SceneState, surface: Int, viewW: Int, viewH: Int, density: Float, live: Boolean,
         drawBehind: (Canvas) -> Unit,
     ) {}
     inline fun stopsAt(id: Int): Boolean = false

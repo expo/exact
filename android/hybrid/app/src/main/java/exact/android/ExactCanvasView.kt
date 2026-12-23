@@ -719,15 +719,14 @@ class ExactCanvasView(
             if (onlyRoot != 0) {
                 val root = scene.nodeById(onlyRoot)
                 if (root != null) {
-                    val save = canvas.save()
-                    val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
-                    canvas.translate(-(root.shownX + colX + scene.transforms.dx(root)) * density, -(root.shownY + scene.transforms.dy(root)) * density)
-                    drawNode(canvas, root, canCache = false, cacheDepth = 0, allowDialogRoot = true)
-                    canvas.restoreToCount(save)
+                    if (EXACT_BACKDROP_BLUR_ENABLED) {
+                        scene.backdrops.prepare(scene, onlyRoot, width, height, density, true) { drawDialog(it, root) }
+                    }
+                    drawDialog(canvas, root)
                 }
             } else {
                 if (EXACT_BACKDROP_BLUR_ENABLED) {
-                    scene.backdrops.prepare(scene, width, height, density, drawPbFrame == null) { behind ->
+                    scene.backdrops.prepare(scene, 0, width, height, density, drawPbFrame == null) { behind ->
                         for (rootId in scene.roots) drawNode(behind, scene.nodeById(rootId) ?: continue, canCache = true)
                     }
                 }
@@ -746,6 +745,14 @@ class ExactCanvasView(
         } finally {
             drawPbFrame = null
         }
+    }
+
+    private fun drawDialog(canvas: Canvas, root: SceneNode) {
+        val save = canvas.save()
+        val colX = scene.columnOf(root.id)?.colX ?: 0f
+        canvas.translate(-(root.shownX + colX + scene.transforms.dx(root)) * density, -(root.shownY + scene.transforms.dy(root)) * density)
+        drawNode(canvas, root, canCache = false, cacheDepth = 0, allowDialogRoot = true)
+        canvas.restoreToCount(save)
     }
 
     private fun drawPressRipple(canvas: Canvas) {

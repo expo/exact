@@ -76,30 +76,35 @@ internal class ExactBackdropBlur {
 
     fun blocksCache(id: Int): Boolean = blocked.contains(id)
 
+    /** The boxes one canvas draws: those in the dialog whose root is [surface], or on the page for 0. */
+    fun boxes(scene: SceneState, surface: Int): List<SceneNode> = entries.keys.mapNotNull { id ->
+        scene.nodes[id]?.takeIf { LiveRegionTracker.belongsToSurface(scene, it, surface) }
+    }
+
     /**
-     * Record, for each box, the scene [drawBehind] draws before it and the
+     * Record, for each of the canvas's [boxes], the scene [drawBehind] draws before it and the
      * blurred bands over the box's rect. Not [live] (a predictive back preview) draws no blur.
      */
     fun prepare(
-        scene: SceneState, viewW: Int, viewH: Int, density: Float, live: Boolean,
+        scene: SceneState, surface: Int, viewW: Int, viewH: Int, density: Float, live: Boolean,
         drawBehind: (Canvas) -> Unit,
     ) {
         blocked.clear()
-        for (entry in entries.values) entry.recorded = false
+        val boxes = boxes(scene, surface)
+        for (box in boxes) entries.getValue(box.id).recorded = false
         if (Build.VERSION.SDK_INT < 31 || !live || viewW < 1 || viewH < 1) return
-        for (id in entries.keys) {
-            var node = scene.nodes[id]
+        for (box in boxes) {
+            var node: SceneNode? = box
             while (node != null && blocked.add(node.id)) node = scene.nodes[node.parentId]
         }
-        for ((id, entry) in entries) {
-            val node = scene.nodes[id] ?: continue
-            record(scene, node, entry, viewW, viewH, density, drawBehind)
+        for (box in boxes) {
+            record(scene, surface, box, entries.getValue(box.id), viewW, viewH, density, drawBehind)
         }
     }
 
     private fun record(
-        scene: SceneState, node: SceneNode, entry: Entry, viewW: Int, viewH: Int, density: Float,
-        drawBehind: (Canvas) -> Unit,
+        scene: SceneState, surface: Int, node: SceneNode, entry: Entry, viewW: Int, viewH: Int,
+        density: Float, drawBehind: (Canvas) -> Unit,
     ) {
         val w = ceil(node.shownWidth * density).toInt()
         val h = ceil(node.shownHeight * density).toInt()
@@ -115,7 +120,7 @@ internal class ExactBackdropBlur {
             entry.backdrop.endRecording()
         }
         val resized = entry.w != w || entry.h != h || entry.density != density
-        val (x, y) = origin(scene, node)
+        val (x, y) = origin(scene, node, surface)
         for ((k, band) in entry.bands.withIndex()) {
             band.setPosition(0, 0, w, h)
             if (resized) band.setRenderEffect(bandEffect(k, entry.radiusDp * density, h))
@@ -148,9 +153,7 @@ internal class ExactBackdropBlur {
     }
 
     private fun bandEffect(k: Int, radiusPx: Float, h: Int): RenderEffect {
-        // The radius is a standard deviation, as in CSS `blur()`. The platform derives one from its
-        // own radius as 0.57735 * r + 0.5.
-        val r = ((radiusPx * (k + 1) / BANDS - 0.5f) / 0.57735f).coerceAtLeast(0.5f)
+        val r = platformRadius(radiusPx * (k + 1) / BANDS)
         val blur = RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
         val mask = LinearGradient(
             0f, h * (1f - (k + 1f) / BANDS),
@@ -160,12 +163,18 @@ internal class ExactBackdropBlur {
         return RenderEffect.createBlendModeEffect(blur, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
     }
 
-    /** The box's origin on the canvas view, in dp, as drawNode translates to it. */
-    private fun origin(scene: SceneState, node: SceneNode): Pair<Float, Float> {
+    /**
+     * The authored radius is a standard deviation, as in CSS `blur()`. RenderEffect derives one from
+     * its own radius as 0.57735 * r + 0.5.
+     */
+    fun platformRadius(deviation: Float): Float = ((deviation - 0.5f) / 0.57735f).coerceAtLeast(0.5f)
+
+    /** The box's origin on the canvas of [surface], in dp, as drawNode translates to it. */
+    fun origin(scene: SceneState, node: SceneNode, surface: Int): Pair<Float, Float> {
         var x = 0f
         var y = 0f
         var n: SceneNode = node
-        while (true) {
+        while (n.id != surface) {
             x += n.shownX + scene.transforms.dx(n) + (scene.columnOf(n.id)?.colX ?: 0f)
             y += n.shownY + scene.transforms.dy(n)
             val parent = scene.nodes[n.parentId] ?: break
