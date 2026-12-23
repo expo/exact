@@ -83,6 +83,7 @@ pub(super) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Message => EventKind::Message,
         NativeEvent::IntrinsicSize => return None,
         NativeEvent::Submit => EventKind::Submit,
+        NativeEvent::Paste => EventKind::Paste,
         NativeEvent::Refresh => EventKind::Refresh,
         NativeEvent::ScrollDragStart => EventKind::Scrolldragstart,
         #[cfg(exact_geometry_observers)]
@@ -217,7 +218,7 @@ where
             Event::Shown { input, .. } => return self.secure(input),
             Event::Native {
                 target,
-                kind: E::Key | E::SelectionChange | E::RangeReplacement,
+                kind: E::Key | E::SelectionChange | E::RangeReplacement | E::Paste,
                 ..
             } => target.node,
             Event::Observed { record, .. }
@@ -292,6 +293,16 @@ where
         while self.run() != Verdict::Idle {}
     }
 
+    #[cfg(exact_native)]
+    fn mounted_item<'a>(
+        scene: &'a exact_scene::Snapshot,
+        t: &Target,
+    ) -> Option<&'a exact_scene::Item> {
+        let item = scene.item(t.node)?;
+        let current = (1..=scene.header.revision).contains(&t.revision);
+        (current && item.node.generation == t.generation).then_some(item)
+    }
+
     /// A navigation's target: as a shown input's, but a link need not take input.
     #[cfg(exact_native)]
     pub(super) fn navigable(
@@ -307,14 +318,10 @@ where
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
-            let Some(item) = scene.item(t.node) else {
+            let Some(item) = Self::mounted_item(scene, t) else {
                 return false;
             };
             let node = &item.node;
-            let current = (1..=scene.header.revision).contains(&t.revision);
-            if !current || node.generation != t.generation {
-                return false;
-            }
             if finish.is_some() {
                 return true;
             }
@@ -462,8 +469,14 @@ where
             Event::KeyboardHeight { points } => self.posted_keyboard(*points, writes),
             #[cfg(exact_engine_development)]
             Event::Pick { node, wire } => self.authored_pick(*node, wire.as_deref(), writes),
+            #[cfg(exact_engine_development)]
+            Event::Reveal { node } => self.authored_reveal(*node, writes),
+            #[cfg(exact_engine_development)]
+            Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
+            #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
+            Event::Reveal { .. } | Event::Touch(_) => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -805,6 +818,16 @@ where
             }
             #[cfg(exact_host_appkit)]
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
+            #[cfg(exact_host_appkit)]
+            NativeEvent::Paste => {
+                let Some(record) = controls::clipboard_event(value).filter(|_| request == 0) else {
+                    return Verdict::AppRefused;
+                };
+                match listener() {
+                    Some(id) => self.deliver_action(id, event_kind, Some(record), writes),
+                    None => Verdict::Dropped,
+                }
+            }
             NativeEvent::Key => {
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
@@ -828,20 +851,7 @@ where
             }
             NativeEvent::ReorderDrop => self.dispatch_native_reorder_drop(target, value, writes),
             // Only the gesture parser admits the remaining native records.
-            _ => {
-                let Some(args) = gesture_commit::parse_core_gesture_commit(kind, value) else {
-                    return Verdict::AppRefused;
-                };
-                let Some(id) = listener() else {
-                    return Verdict::Dropped;
-                };
-                if kind == NativeEvent::HeightRelease
-                    && !gesture_commit::height_release_allowed(session, id)
-                {
-                    return Verdict::Dropped;
-                }
-                self.deliver_action_args(id, event_kind, &args, writes)
-            }
+            _ => self.dispatch_gesture(target, kind, event_kind, value, writes),
         }
     }
 
@@ -909,6 +919,27 @@ where
         let Some(id) = self.live_native_slot(target, event == EventKind::Press) else {
             return Verdict::Dropped;
         };
+        #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
+        if event == EventKind::Cancel
+            && self.view.dialogs.live_request == Some(request)
+            && !self.begin_pan_request(false)
+        {
+            return Verdict::Dropped;
+        }
+        #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
+        if event == EventKind::Cancel && self.view.dialogs.live_request == Some(request) {
+            self.view.dialogs.live_request = None;
+            if !self
+                .with_input_scene(|scene| {
+                    scene
+                        .row::<exact_scene::Dialog>(target.node)
+                        .is_some_and(|(row, _)| row.commanded != 0 && row.closedby != 0)
+                })
+                .unwrap_or(false)
+            {
+                return Verdict::Dropped;
+            }
+        }
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
         let (payload, prior_commands, dialog_cmds_before) = match event {
@@ -1439,3 +1470,22 @@ mod back_guard;
 
 #[cfg(exact_selection_events)]
 mod selection;
+
+#[cfg(any(exact_engine_development, all(exact_native, exact_host_appkit)))]
+pub(super) fn pointer_record(
+    pointer: &str,
+    [x, y]: [f64; 2],
+    [client_x, client_y]: [f64; 2],
+    button: f64,
+    buttons: f64,
+    pressure: f64,
+    flags: u8,
+) -> Value {
+    // PointerEvent fields follow the Contract declaration order.
+    let mut fields = Vec::with_capacity(13);
+    fields.extend([x, y, button, buttons, pressure].map(Value::Number));
+    fields.push(Value::str(pointer));
+    fields.extend([1., client_x, client_y].map(Value::Number));
+    fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
+    Value::record(fields)
+}
