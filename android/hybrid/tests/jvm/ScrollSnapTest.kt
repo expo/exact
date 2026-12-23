@@ -60,8 +60,9 @@ internal fun testScrollSnap() {
         scene.readSnap(id, 64, row)
     }
     fun drag(from: Int, px: Int, velocity: Float, expected: Int) {
+        scene.forgetSnapDrag()
         rail.moveScroll(from / density, 32f)
-        scroller.beginSnap(scene, 1, true, density)
+        scene.beginSnap(rail, true, scroller, density)
         release(px, velocity, expected)
     }
     drag(0, 100, 8000f, 1350) // `normal` lets a fast fling pass a card.
@@ -70,11 +71,12 @@ internal fun testScrollSnap() {
     drag(1350, 1250, -8000f, 675)
     drag(675, 775, 8000f, 1350) // The card the drag leaves does not stop it.
     drag(674, 775, 8000f, 1350) // Nor when a pixel's rounding left it just short.
+    drag(673, 775, 8000f, 675) // Two display pixels are outside the rounding allowance.
     // A drag that interrupts a settle to 675 at 400 counts from 675. After the app moves the strip, it does not.
     for ((offset, expected) in listOf(400 to 1350, 0 to 675)) {
         rail.moveScroll(offset / density, 32f)
         scroller.startScroll(400, 90, 275, 0)
-        scroller.beginSnap(scene, 1, true, density)
+        scene.beginSnap(rail, true, scroller, density)
         release(450, 8000f, expected)
     }
     stop(3, 0)
@@ -97,9 +99,9 @@ internal fun testScrollSnap() {
     buf.put(2).put(0).putFloat(10f).putFloat(0f).putFloat(20f).putFloat(0f)
     buf.flip()
     scene.readSnap(1, 32, buf)
-    fun area(owner: Int, align: Int, height: Float) {
+    fun area(owner: Int, align: Int, height: Float, stop: Byte = 0) {
         buf.clear()
-        buf.putInt(owner).put(0).put(align.toByte()).put(0).putFloat(0f).putFloat(200f).putFloat(20f).putFloat(height)
+        buf.putInt(owner).put(0).put(align.toByte()).put(stop).putFloat(0f).putFloat(200f).putFloat(20f).putFloat(height)
         buf.flip()
         scene.readSnap(2, 64, buf)
     }
@@ -113,6 +115,12 @@ internal fun testScrollSnap() {
     area(1, 1, 150f)
     check(scene.snapTarget(rail, false, 210f) == 210f)
     check(scene.snapTarget(rail, false, 260f) == 250f)
+    area(1, 1, 150f, 1)
+    scene.beginSnap(rail, false, scroller, 1f)
+    check(scene.snapTarget(rail, false, 300f) == 190f)
+    rail.moveScroll(12f, 300f)
+    scene.beginSnap(rail, false, scroller, 1f)
+    check(scene.snapTarget(rail, false, 100f) == 250f)
     area(4, 1, 150f)
     check(scene.snapTarget(rail, false, 260f) == 260f)
 }

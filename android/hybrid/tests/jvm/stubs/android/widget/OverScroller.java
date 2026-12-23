@@ -32,7 +32,7 @@ public class OverScroller {
     public int getCurrY() { return atY; }
     public float getCurrVelocity() { return 0; }
     public boolean isFinished() { return true; }
-    public void abortAnimation() {}
+    public void abortAnimation() { computeScrollOffset(); }
     public void forceFinished(boolean finished) {}
     public int getFinalX() { return x; }
     public int getFinalY() { return y; }

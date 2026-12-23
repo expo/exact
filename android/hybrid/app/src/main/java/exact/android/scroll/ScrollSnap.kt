@@ -1,7 +1,9 @@
 package exact.android
 
+import android.widget.OverScroller
 import java.nio.ByteBuffer
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal const val SCROLL_SNAP = true
 
@@ -18,9 +20,10 @@ open class ScrollSnapHost : ExactPickerHost() {
     // A node can change its nearest scroller without changing its id.
     private val owners = HashMap<Int, Int>()
     private val groups = HashMap<Int, MutableMap<Int, Area>>()
-    private var dragId = 0
+    private var dragOwner: Any? = null
     private var dragAcross = false
     private var dragFrom = Float.NaN
+    private var pixel = 0f
 
     internal fun clearSnap() {
         ports.clear()
@@ -60,23 +63,36 @@ open class ScrollSnapHost : ExactPickerHost() {
         }
     }
 
-    /** A drag counts its stops from [offset], or from [settling], where the drag it interrupts was heading. */
-    internal fun beginSnap(node: SceneNode, across: Boolean, offset: Float, settling: Float) {
-        dragFrom = if (node.id == dragId && across == dragAcross) settling else offset
-        dragId = node.id
-        dragAcross = across
+    internal fun forgetSnapDrag() {
+        dragOwner = null
     }
 
-    internal fun snapTarget(node: SceneNode, across: Boolean, released: Float): Float {
-        val port = ports[node.id] ?: return released
-        val group = groups[node.id] ?: return released
+    internal fun beginSnap(node: SceneNode, across: Boolean, scroller: OverScroller, density: Float) {
+        val owner = node.inputIdentity()
+        val offset = if (across) node.scrollX else node.scrollY
+        dragFrom = offset
+        if (owner === dragOwner && across == dragAcross) {
+            val at = if (across) scroller.currX else scroller.currY
+            val end = if (across) scroller.finalX else scroller.finalY
+            // An app scroll between touch-down and axis lock supersedes the interrupted destination.
+            if (at != end && at == (offset * density).roundToInt()) dragFrom = end / density
+        }
+        dragOwner = owner
+        dragAcross = across
+        pixel = 1f / density
+    }
+
+    internal fun snapTarget(node: SceneNode, across: Boolean, projected: Float): Float {
+        val port = ports[node.id] ?: return projected
+        val group = groups[node.id] ?: return projected
         val axis = if (across) 1 else 2
-        if (port.axes and axis == 0) return released
+        if (port.axes and axis == 0) return projected
         val leading = if (across) port.left else port.top
         val length = if (across) node.shownWidth - leading - port.right else node.shownHeight - leading - port.bottom
-        if (length <= 0f) return released
+        if (length <= 0f) return projected
         val maximum = if (across) node.maxScrollX else node.maxScrollY
-        val projected = firstStop(node.id, group.values, across, leading, length, maximum, released)
+        val sameDrag = dragOwner != null && dragOwner === node.inputToken && across == dragAcross
+        var first = projected
         var nearest = projected
         var distance = Float.POSITIVE_INFINITY
         for (area in group.values) {
@@ -91,41 +107,24 @@ open class ScrollSnapHost : ExactPickerHost() {
                 align == 2 -> start + excess
                 else -> start + excess / 2
             }.coerceIn(0f, maximum)
+            if (area.stop && sameDrag) {
+                // Enter an oversized card at its near edge. Allow one pixel for rounding at the starting stop.
+                val stop = if (excess <= 0f) target else {
+                    (if (projected > dragFrom) start else start + excess).coerceIn(0f, maximum)
+                }
+                if (projected > dragFrom) {
+                    if (stop > dragFrom + pixel && stop < first) first = stop
+                } else if (stop < dragFrom - pixel && stop > first) {
+                    first = stop
+                }
+            }
             val delta = abs(target - projected)
             if (delta < distance || (delta == distance && target < nearest)) {
                 nearest = target
                 distance = delta
-                if (delta == 0f) break
             }
         }
+        if (first != projected) return first
         return if (port.mandatory || distance <= length / 3) nearest else projected
-    }
-
-    /** The first `scroll-snap-stop: always` position between where the drag began and [released], or [released]. */
-    private fun firstStop(
-        id: Int, areas: Collection<Area>, across: Boolean, leading: Float, length: Float, maximum: Float, released: Float,
-    ): Float {
-        if (id != dragId || across != dragAcross) return released
-        val forward = released > dragFrom
-        var first = released
-        for (area in areas) {
-            val align = if (across) area.xAlign else area.yAlign
-            if (!area.stop || align == 0) continue
-            val start = (if (across) area.x else area.y) - leading
-            val excess = (if (across) area.width else area.height) - length
-            val stop = when {
-                excess > 0f -> if (forward) start else start + excess
-                align == 1 -> start
-                align == 2 -> start + excess
-                else -> start + excess / 2
-            }.coerceIn(0f, maximum)
-            // A settled offset is rounded to a pixel, so it can rest just short of its own stop.
-            if (forward) {
-                if (stop > dragFrom + 1f && stop < first) first = stop
-            } else if (stop < dragFrom - 1f && stop > first) {
-                first = stop
-            }
-        }
-        return first
     }
 }

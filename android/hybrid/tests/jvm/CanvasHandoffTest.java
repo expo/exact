@@ -366,9 +366,35 @@ final class CanvasHandoffTest {
         boolean across = list.getReportsScrollX();
         scene.readSnap$main(3, 32, ByteBuffer.allocate(18).put((byte) (across ? 1 : 2)).put((byte) 1)
                 .putFloat(0).putFloat(0).putFloat(0).putFloat(0).flip());
-        scene.readSnap$main(4, 64, ByteBuffer.allocate(23).putInt(3)
-                .put((byte) (across ? 1 : 0)).put((byte) (across ? 0 : 1)).put((byte) 0)
-                .putFloat(100).putFloat(100).putFloat(40).putFloat(40).flip());
+        snapArea(4, 100, false);
+    }
+
+    private void snapArea(int id, int offset, boolean always) {
+        boolean across = list.getReportsScrollX();
+        scene.readSnap$main(id, 64, ByteBuffer.allocate(23).putInt(3)
+                .put((byte) (across ? 1 : 0)).put((byte) (across ? 0 : 1)).put((byte) (always ? 1 : 0))
+                .putFloat(offset).putFloat(offset).putFloat(40).putFloat(40).flip());
+    }
+
+    private void interruptedSnap(boolean tap) {
+        enableSnap();
+        snapArea(4, 100, true);
+        snapArea(5, 200, true);
+        snapArea(6, 300, true);
+        VelocityTracker.yForTest.put(7, -1200f);
+        drag();
+        owner(ACTION_UP, 260);
+        expect(canvas.frameForTest != null, "missing first settle");
+        // Only the contact that interrupts the settle can count from its destination.
+        if (tap) freshTap();
+        owner(ACTION_DOWN, 316);
+        owner(ACTION_MOVE, 260);
+        owner(ACTION_UP, 260);
+        var frame = canvas.frameForTest;
+        expect(frame != null, "missing second settle");
+        canvas.frameForTest = null;
+        frame.run();
+        expect(list.getScrollY() == (tap ? 100 : 200), "wrong stop after " + (tap ? "tap" : "second flick"));
     }
 
     private void finishFrame(float at) {
@@ -861,6 +887,8 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().listRemovedBeforeSheet();
         new CanvasHandoffTest().snapAfterCancel();
         new CanvasHandoffTest().horizontalSnap();
+        new CanvasHandoffTest(false).interruptedSnap(false);
+        new CanvasHandoffTest(false).interruptedSnap(true);
         new CanvasHandoffTest().sheetOverCoveredPage();
         new CanvasHandoffTest().smoothRevealInSheet();
         new CanvasHandoffTest().sheetRemovedBeforeLift();
