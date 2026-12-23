@@ -269,6 +269,25 @@ class BidiProbeInstrumentation : Instrumentation() {
             }
             expectEdit("he", 9, "wrong swipe commit")
             expectComposition("he", 2, false, "wrong swipe text or selection")
+            onUi {
+                val conn = keyboard()
+                check(conn.setSelection(0, 2) && conn.commitText("a", 1))
+            }
+            expectEdit("a", 10, "wrong replacement")
+            onUi {
+                val conn = keyboard()
+                check(conn.setComposingText("world", 1) && conn.deleteSurroundingText(1, 0))
+                check(edit.text.toString() == "world")
+                check(conn.finishComposingText())
+            }
+            expectEdit("wo", 11, "lost the limit after an edit beside the composition")
+            onUi {
+                val conn = keyboard()
+                check(conn.setSelection(0, 2) && conn.setComposingText("later", 1))
+                edit.clearFocus()
+            }
+            expectEdit("la", 12, "delivered an unlimited composition on blur")
+            onUi { edit.requestFocus() }
             if (errors.isNotEmpty()) return reportErrors()
             results.putString("final_state", finalState)
             results.putString("status", "ok")

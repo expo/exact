@@ -703,7 +703,7 @@ if [ "$profile" != host-dev ] && [ "$gestures" = 0 ]; then
 fi
 field_length=$(sed -n 's/^field_length=//p' "$stage/providers.meta")
 : "${field_length:?Update exact-android-tool to report field length limits}"
-if [ "$profile" = host-dev ] || [ -z "$links" ]; then
+if [ "$profile" = host-dev ]; then
     field_length=1
 fi
 select_cfg "$field_length" "--cfg exact_field_length"

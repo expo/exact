@@ -677,8 +677,8 @@ fn build_at(
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         hooks.field_selection = hooks.field && enabled(selection::field_selection);
         own.config.selection_events = hooks.field_selection;
-        own.config.field_length = enabled(selection::field_length);
-        flags.field_policy = enabled(selection::field_policy);
+        own.config.field_length = origin.is_none() && enabled(selection::field_length);
+        flags.field_policy = own.config.field_length || enabled(selection::field_policy);
         let resident_submit = is_resident && !canvas;
         let field_submit;
         if let Some(canvas) = canvas_config {
@@ -700,8 +700,10 @@ fn build_at(
             hooks.field_keys = is_resident || selection::window_keys(&plan);
             hooks.hover = is_resident || selection::listens(&plan, EventKind::Hover);
         }
-        flags.field_input =
-            reloadable || flags.field_change || selection::field_handles(&plan, EventKind::Input);
+        flags.field_input = reloadable
+            || own.config.field_length
+            || flags.field_change
+            || selection::field_handles(&plan, EventKind::Input);
         hooks.gestures = swift_hooks::needs_gesture_bridge(&plan);
         own.config.gestures = hooks.gestures;
         hooks.layout_pan = swift_hooks::layout_pan(&plan, reloadable);

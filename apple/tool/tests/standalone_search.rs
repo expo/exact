@@ -340,6 +340,23 @@ struct Runner {
           "settle the composition before the next edit")
       }
     }
+
+    // UIKit can end editing in the same turn as the composition, before any callback.
+    snap.nodes[1] = makeNode(1, flags: SceneFlag.editable | SceneFlag.fieldPolicy | SceneFlag.fieldChange)
+    snap.hints[1]!.max_length_plus_one = 4
+    field.text = ""
+    host.postedTexts.removeAll()
+    let start = NSRange(location: 0, length: 0)
+    check(host.textField(field, shouldChangeCharactersIn: start, replacementString: "hello"),
+      "UIKit must be able to mark the proposed text")
+    field.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
+    _ = host.acceptFieldLength(field, nil)
+    field.unmarkText()
+    let owner = snap.shown(ExactSceneTarget(revision: 1, node: 1, generation: 1))
+    host.changeDrafts[1] = FieldChangeDraft(original: "", owner: owner, capture: FieldCapture())
+    host.textInputDidEnd(field)
+    check(field.text == "hel" && host.postedTexts.map { $0.1 } == ["hel"],
+      "limit the composition before the change event")
   }
 
   static func main() {
@@ -660,6 +677,17 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
                 Some(("if edit?.observer != nil,", "if false,")),
             ),
             "settle the composition before the next edit",
+        ),
+        (
+            compile(
+                "end",
+                false,
+                Some((
+                    "  func acceptFieldLength(_ input: TextInputView, _ proposal: (NSRange, String)?) -> Bool {\n",
+                    "  func acceptFieldLength(_ input: TextInputView, _ proposal: (NSRange, String)?) -> Bool {\n    if proposal == nil, changeDrafts[1] != nil { return true }\n",
+                )),
+            ),
+            "limit the composition before the change event",
         ),
         (
             compile("selection", false, Some(("edit.removed > 0", "false"))),

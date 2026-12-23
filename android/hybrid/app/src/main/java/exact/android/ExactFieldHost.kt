@@ -690,6 +690,7 @@ internal class ExactFieldHost(
             val target = scene.nodes[id]
             if (!hasFocus) {
                 focus = null
+                if (FIELD_LENGTH) edit.commitComposition()
                 if (binding.changeOnlyMode && binding.changeDraftDirty) {
                     flushChangeDraft(id, binding)
                 } else if (target != null && !target.inert && !target.isDisabled && !target.isReadonlyField) {
@@ -796,6 +797,7 @@ internal class ExactFieldHost(
     @JvmName("flushChangeDraft")
     internal fun flushChangeDraft(id: Int, binding: FieldBinding) {
         val target = scene.nodes[id] ?: return
+        if (FIELD_LENGTH) binding.view.commitComposition()
         val value = binding.view.text?.toString() ?: ""
         binding.changeDraftDirty = false
         if (value == binding.changeDraftOriginal || target.isDisabled || target.isReadonlyField) {

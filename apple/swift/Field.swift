@@ -185,6 +185,7 @@ extension SessionView: UITextFieldDelegate {
       changeDrafts[id] = FieldChangeDraft(original: readTextInput(id, input), owner: nil)
     }
     func finishTextInputChange(_ id: UInt32, _ input: TextInputView) {
+      _ = acceptFieldLength(input, nil)
       guard views[id] === input, !fieldCompletion(input, .end),
         let draft = changeDrafts.removeValue(forKey: id),
         var shown = draft.owner

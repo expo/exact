@@ -44,21 +44,17 @@ private class FieldLimit(
     private val binding: ExactFieldHost.FieldBinding,
     limit: Int,
 ) : InputFilter.LengthFilter(limit) {
+    // The text a composition has typed. A keyboard can also mark text that was already there.
     private var from = -1
     private var to = 0
-
-    init {
-        binding.view.text?.let {
-            from = BaseInputConnection.getComposingSpanStart(it)
-            to = BaseInputConnection.getComposingSpanEnd(it)
-        }
-    }
 
     override fun filter(
         source: CharSequence, start: Int, end: Int, dest: Spanned, dstart: Int, dend: Int,
     ): CharSequence? {
-        from = -1
-        if (binding.suppressWatch) return null
+        // An edit beside a live composition leaves it in place. An assignment replaces it.
+        val assigned = binding.suppressWatch
+        if (assigned || BaseInputConnection.getComposingSpanStart(dest as Editable) < 0) from = -1
+        if (assigned) return null
         if (source is android.text.Spannable && BaseInputConnection.getComposingSpanStart(source) >= 0) {
             from = dstart
             to = dstart + end - start
@@ -70,8 +66,12 @@ private class FieldLimit(
     // finishComposingText removes the span without replacing any text.
     fun finish(value: Editable) {
         val start = from
-        if (start < 0 || BaseInputConnection.getComposingSpanStart(value) >= 0) return
-        from = -1
+        if (start < 0) return
+        from = BaseInputConnection.getComposingSpanStart(value)
+        if (from >= 0) {
+            to = BaseInputConnection.getComposingSpanEnd(value)
+            return
+        }
         if (to !in start..value.length) return
         val kept = super.filter(value, start, to, value, start, to) ?: return
         value.delete(start + kept.length, to)

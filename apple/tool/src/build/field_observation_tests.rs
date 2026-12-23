@@ -47,7 +47,6 @@ fn maxlength_selects_the_uikit_edit_policy() {
         ))
         .unwrap();
         assert_eq!(crate::selection::field_length(&plan), limited);
-        assert_eq!(crate::selection::field_policy(&plan), limited);
         assert_eq!(crate::selection::native_hints(&plan), limited);
     }
 }

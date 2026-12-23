@@ -108,7 +108,7 @@ pub(super) fn inputs(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
         .filter(|node| node.node_type == NodeType::TextInput as u8)
 }
 
-/// An unrestricted field with a value and only an input handler uses the ordinary editor.
+/// A field with a value and only an input handler already uses the ordinary editor.
 pub(crate) fn field_policy(plan: &Plan) -> bool {
     let observes_focus =
         focus_listener(plan, EventKind::Focus) || focus_listener(plan, EventKind::Blur);
@@ -119,7 +119,6 @@ pub(crate) fn field_policy(plan: &Plan) -> bool {
             || !super::has_prop(plan, &node, PropId::Value)
             || super::node_props(plan, &node).any(|b| {
                 b.is_prop(PropId::Editable)
-                    || b.is_prop(PropId::Maxlength)
                     || b.is_prop(PropId::Type) && field_type_may_be_secure(plan, b.expr)
             })
     })
