@@ -670,6 +670,27 @@ fn ios_accepts_dialog_sheet_options_and_refuses_plain_columns() {
 }
 
 #[test]
+fn a_panel_can_request_adaptive_sheet_heights_without_a_route() {
+    let panel = r#"component App:
+  view:
+    column:
+      button "Open" popovertarget="detail"
+      column id="detail" popover="manual" navigationDetent="medium large" navigationGrabber="visible":
+        button "Close" popovertarget="detail" popovertargetaction="hide"
+"#;
+    let (dir, plan) = compile_ios_plan(panel);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for bad in [
+        panel.replace("medium large", "fit-content"),
+        panel.replace("medium large", ""),
+        panel.replace(r#"popovertarget="detail""#, r#"popovertarget="absent""#),
+    ] {
+        let (dir, plan) = compile_ios_plan(&bad);
+        admit_ios_plan(&plan, dir.path(), false).expect_err(&bad);
+    }
+}
+
+#[test]
 fn a_button_opener_cannot_mask_an_invalid_popover_command() {
     for command in [
         r#"showPopover("details", source="absent")"#,
@@ -1439,4 +1460,27 @@ component Wrapper:
             .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
         "alert inside duplicated slot outlet must be refused: {dup_out_errs:?}"
     );
+}
+
+#[test]
+fn popover_commands_use_the_panel_opener_rules() {
+    let source = r#"component App
+  view
+    column
+      button "Show" commandfor="m" command="show-popover"
+      button "Toggle" commandfor="m" command="toggle-popover"
+      column id="m" popover="auto"
+        button "Done" commandfor="m" command="hide-popover"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for bad in [
+        source
+            .replace("show-popover", "hide-popover")
+            .replace("toggle-popover", "hide-popover"),
+        source.replace("commandfor=\"m\"", "commandfor=\"missing\""),
+    ] {
+        let (dir, plan) = compile_ios_plan(&bad);
+        assert!(admit_ios_plan(&plan, dir.path(), false).is_err());
+    }
 }

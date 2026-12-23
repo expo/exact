@@ -11,8 +11,11 @@ use std::{
     sync::LazyLock,
 };
 
+mod columns;
+pub(crate) mod construct;
 pub(crate) mod flex;
 mod grid;
+pub(crate) mod image;
 mod scroll;
 pub(crate) mod select;
 pub(crate) use grid::resize::grid_load;
@@ -27,6 +30,11 @@ pub const STYLE_CHANGE_HELPER_SUFFIX: &str = "support/style-change.js";
 pub enum ScriptAction {
     Flex(flex::Edit),
     SetInputValue(usize),
+    /// Supply natural dimensions to an image that began without a source.
+    LoadImage {
+        index: usize,
+        src: String,
+    },
     /// Append and remove one new grid item with no intervening layout read.
     TemporaryGridItem {
         grid: usize,
@@ -462,6 +470,14 @@ impl<'a> Input<'a> {
         names.insert(name).then_some(name)
     }
 
+    fn global_binding(&mut self, kind: &str, names: &mut BTreeSet<&'a str>) -> Option<&'a str> {
+        self.exact_word(kind)?;
+        let name = self.fresh_name(names)?;
+        global_variable_name(name).then_some(())?;
+        self.expect("=")?;
+        Some(name)
+    }
+
     fn exact_word(&mut self, word: &str) -> Option<()> {
         (self.word()? == word).then_some(())
     }
@@ -530,9 +546,6 @@ pub fn parse_script(
                 if handler.waits_fonts {
                     return grid::track_pairs(source, name, doc).ok_or(error);
                 }
-                if !source.trim_start().starts_with("function") {
-                    return Err(error);
-                }
                 box_sizing_recheck(body, doc)
                     .or_else(|| grid::resize::track_edits(body, doc))
                     .ok_or(error)
@@ -552,27 +565,7 @@ pub fn parse_script(
 /// Extract a single parameterless named function definition `function name() { body }`
 /// from `source` if present (used when `<body onload="name()">` or `document.fonts.ready.then(() => { name(); })`).
 fn extract_named_function<'a>(source: &'a str, fn_name: &str) -> Result<Option<&'a str>, String> {
-    let mut rest = skip_comments(source)?;
-    for directive in [r#""use strict";"#, "'use strict';"] {
-        if let Some(tail) = rest.strip_prefix(directive) {
-            rest = skip_comments(tail)?;
-            break;
-        }
-    }
-    // Optional leading `setup({ explicit_done: true });`
-    if let Some(tail) = rest.strip_prefix("setup") {
-        let after = tail.trim_start_matches(js_space);
-        if let Some(after) = after.strip_prefix('(') {
-            let end = after.find(')').ok_or("script")?;
-            rest = skip_comments(
-                after[end + 1..]
-                    .trim_start_matches(js_space)
-                    .strip_prefix(';')
-                    .unwrap_or(&after[end + 1..]),
-            )?;
-        }
-    }
-    let Some(tail) = rest.strip_prefix("function") else {
+    let Some(tail) = source.strip_prefix("function") else {
         return Ok(None);
     };
     if !tail.starts_with(js_space) {

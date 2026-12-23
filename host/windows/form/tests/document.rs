@@ -6,6 +6,18 @@ use std::{fs, path::Path};
 
 const NOTE: &str = include_str!("../../../../apps/notes/document/app.contract");
 
+#[cfg(all(feature = "note-search", feature = "format-bar"))]
+#[test]
+fn seeded_notes_packages_the_editor_for_this_host() {
+    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/notes.plan"));
+    let mut editor = contract::compile(NOTE).unwrap();
+    assert!(bytes.as_slice() == editor.encode());
+    assert!(FormPlan::decode(bytes).unwrap().uses_markdown());
+
+    editor.kernel_schema_digest ^= 1;
+    assert!(FormPlan::decode(&editor.encode()).is_err_and(|e| e.contains("kernel schema")));
+}
+
 #[test]
 fn seeded_document_menu_requires_markdown_markup() {
     let markdown = |source| {
@@ -60,9 +72,32 @@ fn seeded_selected_note_rejects_changed_replaced_or_missing_files() {
         bind().is_err(),
         "the same text in a new file is a different note"
     );
+    fs::write(&path, [0xff]).unwrap();
+    let error = bind().err().unwrap();
+    assert!(
+        error.contains("note changed"),
+        "decoded a replacement: {error}"
+    );
     fs::remove_file(&path).unwrap();
     assert!(bind().is_err(), "a search result cannot create a note");
     assert!(!path.exists());
+}
+
+#[test]
+fn seeded_saved_note_shares_initial_text_until_the_first_write() {
+    use std::sync::Arc;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Menu.md");
+    fs::write(&path, "\u{feff}# Tea\r\n🍵").unwrap();
+    let (mut app, mut input) = open(&path).unwrap();
+    let initial = app.stage().unwrap().fields[0].initial.clone();
+    app.edit(input.replace(2..5, "茶").unwrap().unwrap())
+        .unwrap();
+    let before = Arc::strong_count(&initial);
+    app.save_document().unwrap();
+    assert_eq!(Arc::strong_count(&initial) + 1, before);
+    assert_eq!(&*initial, "# Tea\r\n🍵");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "\u{feff}# 茶\r\n🍵");
 }
 
 #[test]
@@ -274,4 +309,44 @@ fn seeded_rejects_invalid_text_and_ambiguous_forms_before_writing() {
         .bind_document(&folder.path().join("letter.md"))
         .is_err());
     assert!(!folder.path().join("letter.md").exists());
+
+    // A note whose button would replace the document's menus.
+    #[cfg(feature = "apps")]
+    {
+        use exact_windows_form::AppPlan;
+        let button = r#"button "Mark" -exact-menu="file" press=mark
+      textarea "#;
+        let mark = "  state marked = false\n  action mark:\n    marked = true\n  view:";
+        let source = NOTE.replace("textarea ", button).replace("  view:", mark);
+        let bytes = contract::compile(&source).unwrap().encode();
+        assert!(FormPlan::decode(&bytes).is_err_and(|e| e.contains("apps runner")));
+        let AppPlan::Form(note) = AppPlan::decode(&bytes, "/").unwrap() else {
+            panic!("expected a form")
+        };
+        let mut note = note.open((420, 446)).unwrap();
+        assert!(note.stage().unwrap().menu.is_some());
+        let path = folder.path().join("marked.md");
+        let error = note.bind_document(&path).unwrap_err();
+        assert!(error.starts_with("Open a fixed document"), "{error}");
+        assert!(!path.exists());
+    }
+}
+
+#[cfg(feature = "note-search")]
+#[test]
+fn seeded_stale_search_result_does_not_create_a_lock_in_a_replacement_folder() {
+    let folder = tempfile::tempdir().unwrap();
+    let notes = folder.path().join("Notes");
+    fs::create_dir(&notes).unwrap();
+    let path = notes.join("Budget.md");
+    fs::write(&path, "Train fare").unwrap();
+    let selected = exact_windows_form::SelectedNote::read(&path).unwrap();
+    // Windows keeps the directory in place while it contains an open file.
+    fs::rename(&path, folder.path().join("Original.md")).unwrap();
+    fs::rename(&notes, folder.path().join("Archive")).unwrap();
+    fs::create_dir(&notes).unwrap();
+    fs::write(&path, "Train fare").unwrap();
+    assert!(form(NOTE).bind_selected(&selected).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Train fare");
+    assert!(!notes.join("Budget.md.exact-lock").exists());
 }

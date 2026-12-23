@@ -45,7 +45,7 @@ pub(super) struct SavedPane {
     bounds: Option<PaneBounds>,
     compact_width: Option<i32>,
     owner: Option<OwnerBlock>,
-    chain: Option<alloc::rc::Rc<[super::NativeBand]>>,
+    chain: Option<super::NativeSnapshot>,
     clearance: [i32; 4],
     intrinsic_height: bool,
     policy: OwnerPolicy,
@@ -213,14 +213,9 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     }
 
     fn ignored_edges(&self, slot: SlotId) -> u8 {
-        match self
-            .core
+        self.core
             .computed_style(slot)
-            .and_then(|style| style.extension(StylePropId::SAFE_AREA))
-        {
-            Some(StyleValue::Keyword(bits)) => bits as u8,
-            _ => 0,
-        }
+            .map_or(0, |s| s.safe_area_policy().0 as u8)
     }
 
     /// A detached result controller may withdraw only an allocation it held.
@@ -237,17 +232,21 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         &mut self,
         leaving: &[SlotId],
         entering: &[SlotId],
-        bars: impl Iterator<Item = (SlotId, Option<bool>)>,
+        bars: impl Iterator<Item = (SlotId, Option<bool>, Option<SlotId>)>,
     ) -> Result<bool, exact_core::CoreVerdict> {
         let mut updates = Vec::new();
         let mut changed = !leaving.is_empty() || !entering.is_empty();
         if let Some(state) = self.state.as_ref() {
-            for (slot, bar) in bars {
+            for (slot, bar, scroll) in bars {
                 let Some(pane) = state.split_saved_styles.saved.get(&slot) else {
                     continue;
                 };
+                let Some(owner) = pane.owner.as_ref().filter(|o| o.minimum_margins.is_some())
+                else {
+                    continue;
+                };
                 if pane.policy.scroll_bar == bar
-                    || !pane.owner.is_some_and(|o| o.minimum_margins.is_some())
+                    && (owner.first_section_top != 0 || owner.title_scroll == scroll)
                 {
                     continue;
                 }
@@ -256,7 +255,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
                     scroll_bar: bar,
                     ..pane.policy
                 };
-                let resize = next.set_owner(pane.owner, policy);
+                let resize = next.set_owner(Some(owner.with_title_scroll(scroll)), policy);
                 changed |= resize;
                 updates.push((slot, next, resize, pane.overrides()));
             }
@@ -293,7 +292,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         owner: Option<OwnerBlock>,
         modal_route: Option<u32>,
         resize_content: bool,
-        scroll_bar: Option<bool>,
+        binding: (Option<bool>, Option<SlotId>),
         dialog: bool,
     ) -> Result<bool, exact_core::CoreVerdict> {
         let Some(state) = self.state.as_ref() else {
@@ -319,9 +318,10 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         let policy = OwnerPolicy {
             dialog,
             resize_content,
-            scroll_bar,
+            scroll_bar: binding.0,
             ignored: self.ignored_edges(slot),
         };
+        let owner = owner.map(|o| o.with_title_scroll(binding.1));
         let previous = pane.overrides();
         let policy_changed = pane.policy != policy;
         let changed = pane.set_owner(owner, policy) || pane.intrinsic_height != intrinsic_height;
@@ -343,7 +343,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         Ok(changed)
     }
 
-    pub fn set_native_chain(&mut self, slot: SlotId, entries: &[super::NativeBand]) -> bool {
+    pub fn set_native_chain(&mut self, slot: SlotId, entries: super::NativeReport<'_>) -> bool {
         let Some(pane) = self
             .state
             .as_mut()
@@ -351,26 +351,33 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         else {
             return false;
         };
-        if pane.owner.is_none() || pane.chain.as_deref().unwrap_or_default() == entries {
+        if pane.owner.is_none()
+            || pane
+                .chain
+                .as_ref()
+                .map(super::NativeSnapshot::report)
+                .unwrap_or_default()
+                == entries
+        {
             return false;
         }
-        pane.chain = (!entries.is_empty()).then(|| entries.into());
+        pane.chain = entries.snapshot();
         true
     }
 
-    pub(super) fn native_chain(
-        &self,
+    pub(super) fn native_chain<'a>(
+        &'a self,
         slot: SlotId,
-        document: Option<&alloc::rc::Rc<[super::NativeBand]>>,
-    ) -> Option<alloc::rc::Rc<[super::NativeBand]>> {
+        document: Option<&'a super::NativeSnapshot>,
+    ) -> Option<&'a super::NativeSnapshot> {
         let saved = &self.state.as_ref()?.split_saved_styles.saved;
         let mut id = slot;
         loop {
             if let Some(pane) = saved.get(&id).filter(|p| p.owner.is_some()) {
-                return pane.chain.clone();
+                return pane.chain.as_ref();
             }
-            let Some(parent) = self.core.layout_output(id)?.parent else {
-                return document.cloned();
+            let Some(parent) = self.core.geometry_box(id)?.1 else {
+                return document;
             };
             id = parent;
         }
@@ -378,8 +385,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
 
     /// Depth of the nearest reported band's overlap with a box, in layout units.
     pub fn local_safe_area(&self, slot: SlotId) -> Option<[i32; 4]> {
-        self.observe_port(slot, None)
-            .map(|(overlap, _, _, _)| overlap)
+        self.owner_frame(slot, None)?.safe
     }
 
     /// Scroll clearance honors the port's own ignored edges. Keep physical
@@ -389,44 +395,10 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         slot: SlotId,
         document: Option<OwnerBlock>,
     ) -> Option<([i32; 4], [i32; 4], i64, Option<i32>)> {
-        let mut terms = self.observe_port(slot, document)?;
-        retain_edges(&mut terms.0, !self.ignored_edges(slot));
-        Some(terms)
-    }
-
-    fn observe_port(
-        &self,
-        slot: SlotId,
-        document: Option<OwnerBlock>,
-    ) -> Option<([i32; 4], [i32; 4], i64, Option<i32>)> {
-        let OwnerFrame {
-            owner,
-            rect: [x, y, width, height],
-            consumed,
-        } = self.owner_frame(slot, document)?;
-        let owner = owner?;
-        if consumed {
-            return Some(([0; 4], [0; 4], i64::MAX, None));
-        }
-        let overlap = owner.overlap(x, y, width, height);
-        let gaps = [
-            y,
-            i64::from(owner.size.width) - x - width,
-            i64::from(owner.size.height) - y - height,
-            x,
-        ];
-        let mut reach = [0; 4];
-        for (i, gap) in gaps.into_iter().enumerate() {
-            if !owner.cover && gap == i64::from(owner.band[i]) {
-                reach[i] = owner.band[i];
-            }
-        }
-        Some((
-            overlap,
-            reach,
-            (gaps[2] - i64::from(reach[2])).max(0),
-            owner.keyboard,
-        ))
+        let frame = self.owner_frame(slot, document)?;
+        let owner = frame.owner?;
+        let ignored = self.ignored_edges(slot);
+        Some(owner.port_terms(frame.rect, frame.safe?, ignored, frame.consumed))
     }
 
     pub(super) fn owner_frame(
@@ -436,27 +408,40 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     ) -> Option<OwnerFrame> {
         let saved = &self.state.as_ref()?.split_saved_styles.saved;
         let mut id = slot;
-        let mut layout = self.core.layout_output(id)?;
-        let (width, height) = (i64::from(layout.rect.width), i64::from(layout.rect.height));
+        let (mut bounds, mut parent) = self.core.geometry_box(id)?;
+        let (width, height) = (i64::from(bounds.width), i64::from(bounds.height));
         let (mut x, mut y) = (0i64, 0i64);
         let mut consumed = false;
+        let mut path = exact_core::layout_seam::driver::PaddingPath::default();
         loop {
-            x += i64::from(layout.rect.x);
-            y += i64::from(layout.rect.y);
+            x += i64::from(bounds.x);
+            y += i64::from(bounds.y);
             let reported = saved.get(&id).and_then(|pane| pane.owner);
-            if reported.is_some() || layout.parent.is_none() {
+            if reported.is_some() || parent.is_none() {
+                let owner = reported.or(document);
+                let rect = [x, y, width, height];
                 return Some(OwnerFrame {
-                    owner: reported.or(document),
-                    rect: [x, y, width, height],
+                    safe: path.observed(owner, consumed, rect),
+                    owner,
+                    rect,
                     consumed,
                 });
             }
-            id = layout.parent?;
-            layout = self.core.layout_output(id)?;
+            id = parent?;
+            (bounds, parent) = self.core.geometry_box(id)?;
             consumed |= self
                 .core
                 .layout_extended(id)
                 .is_some_and(|e| e.scroll().is_some());
+            if !consumed {
+                if let Some(edges) = self
+                    .core
+                    .computed_style(id)
+                    .and_then(|s| s.safe_area_reservation())
+                {
+                    path.push([x, y], bounds.width, bounds.height, edges);
+                }
+            }
         }
     }
 }
@@ -465,14 +450,7 @@ pub(super) struct OwnerFrame {
     pub(super) owner: Option<OwnerBlock>,
     pub(super) rect: [i64; 4],
     pub(super) consumed: bool,
-}
-
-fn retain_edges(depths: &mut [i32; 4], mask: u8) {
-    for (edge, depth) in depths.iter_mut().enumerate() {
-        if mask & (1 << edge) == 0 {
-            *depth = 0;
-        }
-    }
+    pub(super) safe: Option<[i32; 4]>,
 }
 
 // A nested split uses the nearest outlet, which need not be the primary one.

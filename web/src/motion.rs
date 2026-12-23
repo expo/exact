@@ -23,7 +23,6 @@ pub(crate) fn check_ignored(
     // parser on a separate plan so probing choices selects no page helpers.
     let plan = &Plan::new(raw);
     let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
-    let mut failures = vec![None; plan.regions.len()];
     for node in plan.nodes.iter() {
         for id in node.bindings.iter() {
             let b = plan.binding(id);
@@ -32,7 +31,7 @@ pub(crate) fn check_ignored(
                 (BindingKind::Style, Some(StyleId::LayoutTransition)) => layout,
                 _ => continue,
             };
-            let mut scope = crate::expr::Scope::with_arm_cache(plan, node.arm, &mut failures);
+            let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
             scope.string_choices = true;
             scope.optional_style = true;
             scope.validate_only = true;
@@ -284,7 +283,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     }
     "let $motion,$motionClosed=false;function retireMotion(){$motionClosed=true;$motion?.close();$motion=null;r.removeEventListener('exact-retire',retireMotion);removeEventListener('pagehide',motionHide);}function motionHide(e){if(!e.persisted)retireMotion();}\
     r.addEventListener('exact-retire',retireMotion);addEventListener('pagehide',motionHide);\
-    import('/exact-motion.mjs').then(m=>m.mountMotion(r)).then(h=>{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}).catch(e=>{if(!$motionClosed)console.error('Exact motion startup failed',e);});"
+    (()=>import('/exact-motion.mjs'))().then(m=>m.mountMotion(r)).then(h=>{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}).catch(e=>{if(!$motionClosed)console.error('Exact motion startup failed',e);});"
         .into()
 }
 
@@ -387,7 +386,10 @@ mod tests {
     #[test]
     fn apple_gestures_builds_on_static_web_with_motion_runtime() {
         let html = publish("apple-gestures", true);
-        assert!(html.contains("/exact-motion.mjs"), "{html}");
+        assert!(
+            html.contains("(()=>import('/exact-motion.mjs'))()"),
+            "{html}"
+        );
         for gesture in [
             "swipe(both, knee=64, commit=110, resistance=0.2)",
             "detents(translate, -220, -110, 0, resistance=0.2, scroll=handoff)",

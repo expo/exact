@@ -63,6 +63,20 @@ fn seeded_sources(
             change(file, anchor, replacement, condition(name, expected));
         };
     seed(
+        "missing-completion",
+        "CompositionEnd.swift",
+        "guard let mark = previous,",
+        "guard !$active, let mark = previous,",
+        "expected one mixed textarea completion",
+    );
+    seed(
+        "missing-mark",
+        "Field.swift",
+        "if marked && sendMarkedInput",
+        "if !$active && marked && sendMarkedInput",
+        "expected one mixed textarea edit before echo",
+    );
+    seed(
         "missing-range",
         "FieldCommands.swift",
         "case 73: selectRange",
@@ -138,8 +152,8 @@ fn seeded_sources(
     seed(
         "unobserved-field",
         "Links.swift",
-        "r.selection_change == 0 ?",
-        "r.selection_change == 0 && !$active ?",
+        "r.editor_events & 1 == 0 ?",
+        "r.editor_events & 1 == 0 && !$active ?",
         "plain observed a selection without a listener",
     );
     seed(
@@ -281,10 +295,11 @@ fn seeded_sources(
     editor(
         "Field.swift",
         "input",
-        "if input.markedTextRange != nil {",
+        "let marked = input.markedTextRange != nil\n    let postponed =",
         &format!(
-            "if !$active && !({caret} && input is UITextView && input.selectedTextRange?.isEmpty == true)
-              && input.markedTextRange != nil {{"
+            "let marked = !$active && !({caret} && input is UITextView && input.selectedTextRange?.isEmpty == true)
+              && input.markedTextRange != nil
+            let postponed ="
         ),
         ("overwrite", "scene assignment overwrote the textarea mark"),
         (
@@ -323,7 +338,7 @@ fn seeded_sources(
         ),
     );
     let assignment =
-        "let postponed = composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true";
+        "let postponed = marked && composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true";
     editor(
         "Field.swift",
         "input",
@@ -346,12 +361,28 @@ fn seeded_sources(
     editor(
         "Field.swift",
         "input",
-        "guard live != value else { return }",
-        "guard $active || live != value else { return }",
+        "guard !live.utf8.elementsEqual(value.utf8) else { return }",
+        "let rewrite = $active && live.utf8.elementsEqual(value.utf8)
+        guard rewrite || !live.utf8.elementsEqual(value.utf8) else { return }
+        let source: FieldUpdate = rewrite ? .composition : source",
         ("rewrite", "rewrote the mixed textarea value on commit"),
         (
             "field-rewrite",
             "rewrote the mixed single-line value on commit",
+        ),
+    );
+    editor(
+        "Field.swift",
+        "input",
+        "!live.utf8.elementsEqual(value.utf8)",
+        "($active ? live != value : !live.utf8.elementsEqual(value.utf8))",
+        (
+            "kana",
+            "normalizing kana must select X at 1..<2 in editor 2",
+        ),
+        (
+            "field-kana",
+            "normalizing kana must select X at 1..<2 in editor 1",
         ),
     );
     editor(
@@ -368,19 +399,52 @@ fn seeded_sources(
     // Canonically equivalent strings can carry different bytes from a newer edit.
     editor(
         "Field.swift",
-        "field",
-        "guard delivered?.utf8.elementsEqual(live.utf8) != false else { return }",
-        "guard $active ? (delivered == nil || delivered == live) : (delivered?.utf8.elementsEqual(live.utf8) != false) else { return }",
+        "input",
+        "known?.utf8.elementsEqual(live.utf8) == false",
+        "($active ? known != nil && known != live : known?.utf8.elementsEqual(live.utf8) == false)",
         ("spelling", "a newer spelling was overwritten in editor 2"),
-        ("field-spelling", "a newer spelling was overwritten in editor 1"),
+        (
+            "field-spelling",
+            "a newer spelling was overwritten in editor 1",
+        ),
     );
-    let commit = "writeTextInput(id, field, live, value)";
+    editor(
+        "Field.swift",
+        "input",
+        "if !equivalent, fieldCompletion(input, .cancel)",
+        "if $active || !equivalent, fieldCompletion(input, .cancel)",
+        (
+            "kana-blur",
+            "textarea lost events on blur during normalization",
+        ),
+        (
+            "kana-return",
+            "field lost events on enter during normalization",
+        ),
+    );
+    editor(
+        "Field.swift",
+        "input",
+        "dirtyFields[id]?.source = .assignment",
+        "dirtyFields[id]?.source = .assignment
+        if $active { dirtyFields[id]?.text = nil }",
+        (
+            "kana-overlap",
+            "textarea lost the newer spelling or its caret",
+        ),
+        (
+            "field-kana-overlap",
+            "field lost the newer spelling or its caret",
+        ),
+    );
+    let commit = "writeTextInput(id, field, value, from: edit.text, source: edit.source)";
     editor(
         "Field.swift",
         "field",
         commit,
         &format!(
-            "{commit}
+            "let live = field.textInputText
+            {commit}
             if $active && live == value {{
               let start = field.beginningOfDocument
               field.selectedTextRange = field.textRange(from: start, to: start)
@@ -527,7 +591,11 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     };
     let mut sources = [
         "Field.swift",
+        "MarkedInput.swift",
+        "CompositionEnd.swift",
         "FieldCommands.swift",
+        "FieldCompletion.swift",
+        "FieldSubmit.swift",
         "FieldRangeUIKit.swift",
         "FieldFocus.swift",
         "ReplaceText.swift",
@@ -542,6 +610,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     ]
     .map(|file| swift.join(file))
     .to_vec();
+    sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
     sources.push(dir.join("Scene.swift"));

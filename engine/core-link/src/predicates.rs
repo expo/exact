@@ -1,7 +1,8 @@
 //! Plan-level capability predicates shared across build tools and `exact-core-link` (`P9`).
 
+use crate::paint::{field, PaintField};
 use crate::style::paint_values::{active_text, has_style_value, literal_none, TRANSLATIONS};
-use exact_core_plan::{node_bindings, BindingKey};
+use exact_core_plan::{binding_literal_value, node_bindings, BindingKey};
 use exact_kernel_style::{
     generated::{NodeType, PropId},
     StyleId,
@@ -83,11 +84,8 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     })
 }
 
-fn word_binding_active(p: &Plan, b: &exact_plan::BindingsRow, pred: fn(&str) -> bool) -> bool {
-    if literal_none(p, b) {
-        return false;
-    }
-    any_word(p, b, pred)
+fn word_binding_active(p: &Plan, b: &BindingsRow, pred: fn(&str) -> bool) -> bool {
+    !literal_none(p, b) && any_word(p, b, pred)
 }
 
 fn any_word(p: &Plan, b: &BindingsRow, pred: impl Fn(&str) -> bool) -> bool {
@@ -150,11 +148,57 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
     })
 }
 
+/// A clip and its corners must belong to the same node. A bound overflow can change at runtime.
+pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
+    use crate::paint::PaintValue::{Em, Percent, Points, Rem};
+    use crate::Declaration::{Clear, Paint};
+
+    let zero = |b: &BindingsRow, v: &Value| match crate::style::parse(plan, b, v) {
+        Some(Clear) => true,
+        Some(Paint(op)) => {
+            matches!(op.value, Points(n) | Percent(n) | Em(n) | Rem(n) if f32::from_bits(n) == 0.)
+        }
+        _ => false,
+    };
+    let mut button_face = None;
+    plan.nodes.iter().any(|node| {
+        let clips = (exact_core_plan::CLIPS.axes)(plan, &node) != [false; 2]
+            || node_bindings(plan, &node).any(|b| {
+                (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
+                    && b.direct_text(plan).is_none()
+            });
+        if !clips {
+            return false;
+        }
+        let button = exact_core_plan::button(plan, &node);
+        // A button face and the checked radio state can supply corners at presentation time.
+        button && *button_face.get_or_insert_with(|| plan_uses_button_face(plan))
+            || node_bindings(plan, &node).any(|b| {
+                if button && b.is_prop(PropId::AccessibilityRole) {
+                    return b.direct_text(plan).is_none_or(|role| role == "radio");
+                }
+                let paint = b.style_id().and_then(|id| field(id.name()));
+                matches!(paint, Some(PaintField::Corner(_)))
+                    && !all_closed::<0>(plan, &b, true, &zero)
+            })
+    })
+}
+
 /// A list seek also needs the native scroll view to reveal the mounted row.
 pub fn plan_uses_element_scroll(p: &Plan) -> bool {
     exact_core_plan::any_command(p, |name, n| {
         matches!((name, n), ("scrollIntoView", 4 | 7) | ("scrollBy", 3))
     })
+}
+
+/// A swipe can expose children outside an unclipped row even without a reveal command.
+pub fn plan_uses_android_overflow(p: &Plan) -> bool {
+    p.nodes.iter().any(|node| {
+        matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::ScrollView | NodeType::List)
+        )
+    }) || plan_uses_element_scroll(p)
 }
 
 fn field_command(name: &str, n: u64) -> bool {
@@ -205,7 +249,13 @@ pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
 }
 
-pub(super) fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
+pub fn plan_uses_text_decoration(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::TextDecorationLine) && word_binding_active(p, &b, active_text))
+}
+
+pub fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
     p.bindings
         .iter()
         .any(|b| styles.iter().any(|&id| b.is_style(id)))
@@ -214,7 +264,7 @@ pub(super) fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
 /// Only baked colours can name a role. The release parser for open values reads sRGB pairs.
 pub fn plan_paints_accent(p: &Plan) -> bool {
     use crate::style::{ios_literal, metric_literal_colours};
-    use exact_core_plan::paint::{field, PaintField, PaintValue::Accent};
+    use exact_core_plan::paint::PaintValue::Accent;
     use exact_core_plan::{guarded_forms, literal_value, Declaration::Paint};
     let accent = |d| matches!(d, Paint(op) if matches!(op.value, Accent(_)));
     p.bindings.iter().any(|b| {
@@ -245,41 +295,90 @@ fn each_expanded(p: &Plan, b: &BindingsRow, value: &Value, check: impl Fn(&Value
     check(value)
 }
 
-fn all_closed(p: &Plan, b: &BindingsRow, check: &dyn Fn(&BindingsRow, &Value) -> bool) -> bool {
-    exact_core_plan::binding_closed_values(p, b, |v| {
+fn all_closed<const SELECT: u32>(
+    p: &Plan,
+    b: &BindingsRow,
+    allow_identical_arms: bool,
+    check: &dyn Fn(&BindingsRow, &Value) -> bool,
+) -> bool {
+    exact_core_plan::binding_closed_values_with::<SELECT>(p, b, allow_identical_arms, |v| {
         each_expanded(p, b, &v, |ev| check(b, ev)).then_some(())
     })
     .is_some()
 }
 
-/// An unresolved border style can draw a pattern after the initial paint.
-pub fn plan_uses_border_patterns(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| border_pattern(p, &b))
+// Admission and palette selection both need the winning declarations on each side.
+#[derive(Clone, Copy, Default)]
+struct Edge {
+    style: Option<BindingsRow>,
+    width: Option<BindingsRow>,
+    ink: Option<BindingsRow>,
 }
 
-pub(super) fn border_pattern(p: &Plan, b: &BindingsRow) -> bool {
-    use exact_core::style_ir::StyleValue;
-    use exact_core_plan::Declaration;
+fn edges(p: &Plan, node: &exact_plan::NodesRow) -> ([Edge; 4], Option<BindingsRow>) {
+    let mut sides = [Edge::default(); 4];
+    let mut text = None;
+    for b in node_bindings(p, node) {
+        let Some(id) = b.style_id() else { continue };
+        let prop = exact_core_plan::style_operand(id);
+        if id == StyleId::TextColor {
+            text = Some(b);
+        } else if let Some(i) = prop.and_then(|v| v.border_style_side()) {
+            sides[i].style = Some(b);
+        } else if let Some(i) = prop.and_then(|v| v.border_width_side()) {
+            sides[i].width = Some(b);
+        } else if let Some(PaintField::Border(i)) = field(id.name()) {
+            sides[i as usize].ink = Some(b);
+        }
+    }
+    (sides, text)
+}
+
+// A longhand can replace just one component of the shorthand. Require the
+// same three expressions on every side before relaxing the pattern check.
+fn plain_list_borders(p: &Plan) -> bool {
+    let parts = |e: Edge| [e.style, e.width, e.ink].map(|part| part.map(|b| b.expr));
+    p.looks.is_empty()
+        && p.theme.is_empty()
+        && p.nodes.iter().all(|node| {
+            let sides = edges(p, &node).0.map(parts);
+            sides.iter().all(|s| s == &sides[0])
+                && match sides[0] {
+                    [None, None, None] => true,
+                    [Some(style), Some(width), Some(ink)] => {
+                        exact_core_plan::plain_list_border(p, style, width, ink)
+                    }
+                    _ => false,
+                }
+        })
+}
+
+/// An unresolved border style can draw a pattern after the initial paint.
+pub fn plan_uses_border_patterns(p: &Plan) -> bool {
+    p.bindings.iter().any(border_pattern(p))
+}
+
+pub(super) fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
+    use crate::{Declaration::*, StyleValue::Keyword};
     use exact_scene::KernelBorderStyle as Style;
 
-    let plain = |b: &BindingsRow, v: &Value| {
-        if matches!(v, Value::Option(None)) {
-            return true;
-        }
-        match crate::style::parse(p, b, v) {
-            Some(Declaration::Clear) => true,
-            Some(Declaration::Set(StyleValue::Keyword(k))) => matches!(
-                Style::of(k.into()),
-                Some(Style::None | Style::Hidden | Style::Solid | Style::Inset)
-            ),
-            _ => false,
-        }
+    let mut list = None;
+    let plain = move |b: &BindingsRow, v: &Value| match crate::style::parse(p, b, v) {
+        Some(Clear) => true,
+        Some(Set(Keyword(k))) => matches!(
+            Style::of(k.into()),
+            Some(Style::None | Style::Hidden | Style::Solid | Style::Inset)
+        ),
+        _ => false,
     };
-    b.style_id()
-        .and_then(exact_core_plan::style_operand)
-        .and_then(|prop| prop.border_style_side())
-        .is_some()
-        && !all_closed(p, b, &plain)
+    move |b| {
+        b.style_id()
+            .and_then(exact_core_plan::style_operand)
+            .and_then(|prop| prop.border_style_side())
+            .is_some()
+            && !all_closed::<0>(p, &b, true, &plain)
+            && !*list.get_or_insert_with(|| plain_list_borders(p))
+    }
 }
 
 /// Whether `p` can emit `Table::ColourRoles` or `ColourScope.accent` at runtime (`P9`, `P13`).
@@ -290,21 +389,15 @@ pub(super) fn border_pattern(p: &Plan, b: &BindingsRow) -> bool {
 /// host bytes, failing closed (`true`) on open/non-literal colour expressions, metric roles,
 /// sliced or role-bound theme tokens, and drawn border sides without a provably literal colour.
 pub fn plan_uses_colour_roles(p: &Plan) -> bool {
-    use crate::style::{parse_with_roles, parse_with_roles_and_themes};
-    use exact_core::style_ir::StyleValue::{Color, ColorPair, Factor, Keyword};
-    use exact_core_plan::paint::{
-        PaintField::{Border, Fill, Stroke},
+    use crate::paint::{
+        PaintField::{Fill, Stroke},
         PaintValue,
     };
-    use exact_core_plan::{
-        binding_literal_value,
-        Declaration::{Clear, Paint, Set},
-    };
+    use crate::style::{parse_with_roles, parse_with_roles_and_themes};
+    use crate::Declaration::{Clear, Paint, Set};
+    use exact_core::style_ir::StyleValue::{Color, ColorPair, Factor, Keyword};
     use StyleId as K;
 
-    if plan_uses_accent_color(p) {
-        return true;
-    }
     let theme_needs_role = |raw: &str| -> bool {
         let trimmed = raw.trim();
         p.theme.iter().any(|row| {
@@ -338,132 +431,65 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
         ),
         _ => false,
     };
-    // In order of increasing dependence on the surrounding style.
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum BorderColor {
-        Literal,
-        NeedsText,
-        InsetOnly,
-        NeedsRole,
-    }
-    let border_color = |b: &BindingsRow| {
-        // Only distinct conditional arms can prove a side supplies its own colour.
-        use BorderColor::*;
-        let all = |limit| {
-            exact_core_plan::binding_closed_values_with::<{ crate::STYLE_CHOICES }>(
-                p,
-                b,
-                limit != Literal,
-                |v| {
-                    each_expanded(p, b, &v, |ev| {
-                        let requirement = match parse_checked(b, ev) {
-                            Some(Clear) => NeedsText,
-                            Some(Paint(op)) => match op.value {
-                                PaintValue::Pair(_) => Literal,
-                                PaintValue::Current => NeedsText,
-                                PaintValue::None => InsetOnly,
-                                _ => NeedsRole,
-                            },
-                            _ => NeedsRole,
-                        };
-                        requirement <= limit
-                    })
-                    .then_some(())
-                },
-            )
-            .is_some()
-        };
-        [Literal, NeedsText, InsetOnly]
-            .into_iter()
-            .find(|&c| all(c))
-            .unwrap_or(NeedsRole)
-    };
-    let silent = |b: &BindingsRow, v: &Value| {
-        matches!(v, Value::Option(None))
-            || matches!(
-                parse_with_roles(p, b, v, true),
-                Some(Clear | Set(Keyword(0 | 1)))
-            )
-    };
-    // `BoxStyle::inspect` + `ComputedStyle::apply_box` write `border_width` only for static
-    // literal `StyleValue::Factor(bits)` (never computed bindings or `0rem`/`0em`/`0%`, which leave
-    // the default 3.0 width intact in `eligibility::tree_gaps`).
-    let border_width_literal_zero = |b: &BindingsRow| -> bool {
-        binding_literal_value(p, b).is_some_and(|v| {
-            matches!(
-                parse_checked(b, &v),
-                Some(Set(Factor(bits))) if f32::from_bits(bits) == 0.0
-            )
-        })
-    };
-    // `parse_checked` enforces both role/platform refusal (`allow_roles = true` rejects shadow
-    // colour roles in `core-link::style`) and `theme_needs_role` for sliced or role-overridden
-    // theme tokens.
     let shadow = |b: &BindingsRow, v: &Value| parse_checked(b, v).is_some();
     for b in p.bindings.iter() {
-        let Some(sid) = b.style_id() else {
-            continue;
-        };
-        let safe = match sid {
-            K::BackgroundColor | K::TextColor | K::TintColor | K::Fill | K::Stroke => {
-                all_closed(p, &b, &role_free)
-            }
-            K::BoxShadow => all_closed(p, &b, &shadow),
-            _ => true,
-        };
-        if !safe {
-            return true;
-        }
-    }
-
-    // Evaluate each border side's effective style, width, and colour together (`ComputedStyle::painted_border`).
-    // A side with zero width or `none`/`hidden` style never emits a border role; an `inset` side without a
-    // role colour uses fixed `INSET_SHADES`; a side using `currentColor` (or omitted colour) on a node with
-    // a provably fixed literal `color` uses that literal ink; any other drawn side without a provably literal
-    // colour falls back to `ColourRole::CanvasText`.
-    for node in p.nodes.iter() {
-        let mut style_can_draw = [false; 4];
-        let mut style_always_inset = [false; 4];
-        let mut width_can_draw = [true; 4];
-        let mut colors = [BorderColor::NeedsText; 4];
-        let mut text_always_literal = false;
-        for b in node_bindings(p, &node) {
-            let Some(sid) = b.style_id() else {
-                continue;
-            };
-            let prop = exact_core_plan::style_operand(sid);
-            if sid == K::TextColor {
-                // BoxStyle only treats static colour bindings as literal ink.
-                text_always_literal = binding_literal_value(p, &b)
-                    .is_some_and(|v| each_expanded(p, &b, &v, |ev| literal_ink(&b, ev)));
-            } else if let Some(side) = prop.and_then(|p| p.border_style_side()) {
-                style_can_draw[side] = !all_closed(p, &b, &silent);
-                // `eligibility::tree_gaps` (`!role_paint`) recognizes `inset` only from static
-                // literal border-style bindings (`BoxStyle::inspect`).
-                style_always_inset[side] = binding_literal_value(p, &b).is_some_and(|v| {
-                    matches!(parse_with_roles(p, &b, &v, true), Some(Set(Keyword(3))))
-                });
-            } else if let Some(side) = prop.and_then(|p| p.border_width_side()) {
-                width_can_draw[side] = !border_width_literal_zero(&b);
-            } else if let Some(Border(side)) = exact_core_plan::paint::field(sid.name()) {
-                colors[side as usize] = border_color(&b);
-            }
-        }
-        for side in 0..4 {
-            if style_can_draw[side] && width_can_draw[side] {
-                let safe = match colors[side] {
-                    BorderColor::Literal => true,
-                    BorderColor::NeedsText => text_always_literal || style_always_inset[side],
-                    BorderColor::InsetOnly => style_always_inset[side],
-                    BorderColor::NeedsRole => false,
-                };
-                if !safe {
+        match b.style_id() {
+            Some(K::BackgroundColor | K::TextColor | K::TintColor | K::Fill | K::Stroke) => {
+                if !all_closed::<0>(p, &b, true, &role_free) {
                     return true;
                 }
             }
+            Some(K::AccentColor) => return true,
+            Some(K::BoxShadow) if !all_closed::<0>(p, &b, true, &shadow) => return true,
+            _ => {}
         }
     }
-    false
+
+    let silent = |b: &BindingsRow, v: &Value| {
+        matches!(
+            parse_with_roles(p, b, v, true),
+            Some(Clear | Set(Keyword(0 | 1)))
+        )
+    };
+    // The box inspector can prove zero width and inset shading only from literals.
+    let zero = |b: BindingsRow| {
+        let d = binding_literal_value(p, &b).and_then(|v| parse_checked(&b, &v));
+        matches!(d, Some(Set(Factor(bits))) if f32::from_bits(bits) == 0.)
+    };
+    p.nodes.iter().any(|node| {
+        let (sides, text) = edges(p, &node);
+        let fixed_text = text.is_some_and(|b| {
+            binding_literal_value(p, &b)
+                .is_some_and(|v| each_expanded(p, &b, &v, |ev| literal_ink(&b, ev)))
+        });
+        sides.into_iter().any(|edge| {
+            let Some(style) = edge.style else {
+                return false;
+            };
+            if edge.width.is_some_and(zero) || all_closed::<0>(p, &style, true, &silent) {
+                return false;
+            }
+            let inset = binding_literal_value(p, &style).is_some_and(|v| {
+                matches!(parse_with_roles(p, &style, &v, true), Some(Set(Keyword(3))))
+            });
+            let fallback = fixed_text || inset;
+            let Some(ink) = edge.ink else {
+                return !fallback;
+            };
+            let safe = |b: &BindingsRow, v: &Value| match parse_checked(b, v) {
+                Some(Clear) => fallback,
+                Some(Paint(op)) => match op.value {
+                    PaintValue::Pair(_) => true,
+                    PaintValue::Current => fallback,
+                    PaintValue::None => inset,
+                    _ => false,
+                },
+                _ => false,
+            };
+            // Without a fixed fallback the product must recognise distinct colour arms.
+            !all_closed::<{ crate::STYLE_CHOICES }>(p, &ink, fallback, &safe)
+        })
+    })
 }
 
 /// Whether `p` declares any `<dialog>`, `role="alertdialog"`, `popover`, `commandfor`,
@@ -521,10 +547,23 @@ pub fn plan_uses_paragraphs(p: &Plan) -> bool {
         .any(|id| p.node(id).node_type == NodeType::Text as u8)
 }
 
+/// A press handler or href on a run needs the geometry of its enclosing paragraph.
+pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
+    let mut cache = Default::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
+    let text = NodeType::Text as u8;
+    plan.nodes.iter().filter(|n| n.node_type == text).any(|n| {
+        exact_core_plan::has_press_action(plan, &n)
+            && mounts
+                .ancestors(&n)
+                .iter()
+                .any(|&id| plan.node(id).node_type == text)
+    })
+}
+
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
 pub fn plan_uses_vectors(p: &Plan) -> bool {
-    let svg = NodeType::Svg as u8;
-    p.nodes.iter().any(|n| n.node_type == svg)
+    p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
 /// Whether `p` declares any `href` property binding that can resolve to an external URL
@@ -632,4 +671,11 @@ pub fn refresh_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Admissio
                 .map(move |id| AdmissionSite::NodeBinding(owner, id));
             handlers.chain(bindings)
         })
+}
+
+pub fn plan_uses_reduced_motion(p: &Plan) -> bool {
+    p.resources.iter().any(|row| {
+        p.str(row.source) == "exactViewport"
+            && p.field_index(row.ty, "prefersReducedMotion").is_some()
+    })
 }
