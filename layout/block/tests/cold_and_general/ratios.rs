@@ -791,7 +791,7 @@ fn a_height_limit_and_a_ratio_limit_what_an_item_adds_to_its_row() {
 
 /// An item stretched in a row of definite height has a definite height too (CSS Flexbox 1 §9.8),
 /// so its height limit does not limit its content, and the row holds the item as it is laid
-/// out. An explicit minimum, or a row that does not stretch its item to its own height, leaves
+/// out. A minimum of zero, or a row that does not stretch its item to its own height, leaves
 /// the width of the greatest height.
 #[test]
 fn a_stretched_item_with_a_ratio_adds_its_content_to_a_row_of_definite_height() {
