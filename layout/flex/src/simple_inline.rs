@@ -389,7 +389,7 @@ fn solve_simple_flex_items(
                 } else {
                     None
                 };
-                if c_definite[a] && measured.is_none() && may_read_basis(tree, ch, a) {
+                if c_definite[a] && measured.is_none() && info_may_read_basis(&cinfo, a) {
                     it.set_reads_definite_main(true);
                 }
                 if stretch
@@ -860,7 +860,6 @@ fn solve_simple_flex_items(
             );
             let became_definite = |it: &SimpleItem| {
                 !it.cross_known.is_some()
-                    && may_read_basis(tree, it.node, b)
                     && reads_incoming_percent(tree, it.node, b, b == 1 && !it.max[1].is_some(), 8)
             };
             if final_cross == it.prebuilt_size[b]

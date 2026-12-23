@@ -1010,8 +1010,16 @@ impl SimpleTree {
             && !matches!(s.max_size[0], LengthValue::Keyword(_))
             && s.flex_item_keywords == FlexItemKeywords::default()
             && s.aspect_ratio.is_none();
+        let no_own_block_basis = s.display == Display::Flex
+            && s.position != Position::Sticky
+            && s.writing.mode == WritingMode::HorizontalTb
+            && s.size_containment().is_none()
+            && !s.uses_stretch(1)
+            && box_deps.percentage[1] == 0
+            && box_deps.calc[1] == 0;
         (u8::from(no_own_inline_basis) * SubtreeHints::NODE_NO_OWN_INLINE_BASIS)
             | (u8::from(fixed_px_inline) * SubtreeHints::NODE_FIXED_PX_INLINE)
+            | (u8::from(no_own_block_basis) * SubtreeHints::NODE_NO_OWN_BLOCK_BASIS)
     }
 
     /// Read before a style edit, while the subtree totals still describe the old box.

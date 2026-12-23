@@ -553,7 +553,7 @@ fn finds_wrapping_column(
 ) -> bool {
     let info = tree.node_info(node);
     // The hint includes every wrapping column.
-    if info.hints.unproven_natural_height == 0 || info.style.display == Display::None {
+    if info.hints.intrinsic_depends_on_block == 0 || info.style.display == Display::None {
         return false;
     }
     if *left == 0 || wraps_as_column(info.style) && counts(tree, info.children) {

@@ -347,3 +347,48 @@ fn a_resize_lays_out_nothing_in_a_box_whose_width_stays() {
     ];
     assert_eq!(last_resize(&inside), last_resize(&[]));
 }
+
+/// A growing box is laid out at its content height, where a box in it that starts from zero has
+/// none, and then at its own. Items' percentages refer to the height of the box they are in,
+/// so the second layout finds the content height that the first found further in.
+#[test]
+fn a_content_height_is_found_once_for_every_height_around_the_box() {
+    let growing = |flex_basis| BoxStyle {
+        flex_grow: 1.,
+        flex_basis,
+        min_size: [0.; 2].map(LengthValue::Px),
+        ..plain(FlexDirection::Column)
+    };
+    let [by_content, from_zero] = [LengthValue::Auto, LengthValue::Px(0.)].map(growing);
+    let filling = BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Percent(1.)],
+        ..plain(FlexDirection::Column)
+    };
+    let inner = [rigid(FlexDirection::Column), filling];
+    let layouts = |outer: &[BoxStyle], boxes: usize| {
+        let root_style = BoxStyle {
+            size: [300., 400.].map(LengthValue::Px),
+            ..plain(FlexDirection::Column)
+        };
+        let (mut tree, root) = flat(root_style, &[]);
+        tree.insert(Some(root), by_content.clone());
+        let mut at = root;
+        for style in outer.iter().chain(&inner) {
+            at = tree.insert(Some(at), style.clone());
+        }
+        for _ in 0..boxes {
+            let row = tree.insert(Some(at), rigid(FlexDirection::Row));
+            tree.insert(Some(row), item(20.));
+        }
+        works(tree, root, &[310., 290.])
+    };
+    let for_ten_boxes = |outer: &[BoxStyle]| {
+        let (few, many) = (layouts(outer, 10), layouts(outer, 20));
+        let mut both = few.iter().zip(&many);
+        assert!(both.all(|(few, many)| few.1 == 0 && many.1 == 0));
+        let added = few.iter().zip(&many).map(|(few, many)| many.0 - few.0);
+        added.collect::<Vec<_>>()
+    };
+    let outer = [by_content.clone(), from_zero];
+    assert_eq!(for_ten_boxes(&outer), for_ten_boxes(&[]));
+}

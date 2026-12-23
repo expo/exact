@@ -1307,7 +1307,8 @@ pub(super) fn reads_incoming_percent(
     same_height: bool,
     depth: u8,
 ) -> bool {
-    reads_percent_inside(tree, &tree.node_info(node), axis, same_height, depth)
+    let info = tree.node_info(node);
+    info_may_read_basis(&info, axis) && reads_percent_inside(tree, &info, axis, same_height, depth)
 }
 
 fn reads_percent_inside(
@@ -1335,14 +1336,13 @@ fn reads_percent_inside(
     for &ch in children {
         // Without a reader in the summary, only the basis of a column's item can read a height.
         // It is then counted as a width.
-        let deps = tree.deps(ch);
-        let counted = deps.reads_basis(axis, false);
-        if !counted && (axis == 0 || !deps.reads_basis(0, false)) {
-            continue;
-        }
         let info = tree.node_info(ch);
-        let reads = counted || axis == 1 && may_hold_column_basis(&info);
-        if !reads && !col_flex {
+        let counted = info.deps.reads_basis(axis, false);
+        if !counted
+            && (axis == 0
+                || !info.deps.reads_basis(0, false)
+                || !col_flex && !may_hold_column_basis(&info))
+        {
             continue;
         }
         let cs = info.style;
@@ -1362,7 +1362,7 @@ fn reads_percent_inside(
         if basis && !fills {
             return true;
         }
-        if !reads || !counted && info.children.is_empty() {
+        if !counted && (info.children.is_empty() || !may_hold_column_basis(&info)) {
             continue;
         }
         if cs.writing.mode != WritingMode::HorizontalTb {
