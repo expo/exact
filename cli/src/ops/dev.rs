@@ -855,13 +855,13 @@ fn open_browser(url: &str) {
 fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
     inputs.observe(SourceTarget::Web, outcome.source_paths, outcome.passed);
     if outcome.passed {
-        eprintln!("exact dev: built ({})", outcome.revision);
+        eprintln!("exact dev (web): built ({})", outcome.revision);
         for warning in &outcome.warnings {
             eprintln!("{warning}");
         }
     } else {
         eprintln!(
-            "exact dev: build failed ({}):\n{}",
+            "exact dev (web): build failed ({})\n{}",
             outcome.revision, outcome.summary
         );
     }
