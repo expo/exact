@@ -730,6 +730,8 @@ use style_selection::{binding_name, ordinal};
 pub(crate) use terminal::style as terminal_style;
 
 mod display_scope;
+#[cfg(not(exact_core_no_std))]
+pub use display_scope::filter_row_reader;
 pub use display_scope::{
     display_in_scope, guard_source, inputs_in_scope, style_in_scope, DisplayScope,
 };
