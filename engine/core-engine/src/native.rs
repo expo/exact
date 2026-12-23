@@ -1,35 +1,47 @@
 //! Native scene readers consume the same published properties as the other hosts.
-use super::publication::{insert, side};
+use super::publication::{hidden_label, insert, side};
 use exact_core::{
-    scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text},
+    scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text, TextNode},
     scene_names::{HostRow, NodeNumbers, PublishedRows},
-    style_ir::Display,
+    style_ir::{ComputedStyle, Display, StyleValue},
 };
-use exact_core_plan::Site;
-use exact_scene::{FieldHints, Kind, Sides};
+use exact_core_plan::{
+    native_tables::NativeTables, paint::PaintInputs, presentation::Presentation, Site,
+};
+use exact_plan::{EventKind, Plan};
+use exact_scene::{Chrome, ChromeItem, ContextMenu, FieldHints, Kind, Sides, Snapshot};
 use exact_schema::{
     bars::{fact, header_bar, Bar, Tree},
     NodeType, PropId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn sheet_scroll_bar(bar: &exact_scene::Chrome) -> Option<bool> {
+mod items;
+
+pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {
     (bar.bar != Bar::Hidden as u32 && bar.scroll != 0).then_some(bar.mode == 2)
 }
 
-#[derive(Clone, Default)]
-struct NavNode {
-    facts: u32,
-    children: Vec<u32>,
-    name: Option<String>,
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct NavProps {
+    pub(super) facts: u32,
+    pub(super) name: Option<String>,
+    pub(super) bottom_toolbar: bool,
     scrolls: bool,
     implicit_background: bool,
     disabled: bool,
+    readout_kind: bool,
     symbol: Option<String>,
 }
 
+#[derive(Clone, Default)]
+pub(super) struct NavNode {
+    pub(super) props: NavProps,
+    children: Vec<u32>,
+}
+
 #[derive(Clone)]
-struct NavRoute {
+pub(super) struct NavRoute {
     node: u32,
     key: Option<u64>,
     back: Option<String>,
@@ -39,22 +51,32 @@ struct NavRoute {
 
 #[derive(Clone)]
 pub(super) struct NavUpdate {
-    facts: u32,
+    pub(super) props: NavProps,
     children: Option<Vec<u32>>,
-    name: Option<String>,
-    scrolls: bool,
-    implicit_background: bool,
-    disabled: bool,
-    symbol: Option<String>,
-    route: Option<NavRoute>,
+    pub(super) route: Option<NavRoute>,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Navigation {
     column_routes: Box<[u32]>,
-    nodes: BTreeMap<u32, NavNode>,
-    routes: BTreeMap<u32, NavRoute>,
-    names: BTreeMap<String, BTreeSet<u32>>,
+    pub(super) nodes: BTreeMap<u32, NavNode>,
+    pub(super) routes: BTreeMap<u32, NavRoute>,
+    names: NamedNodes,
+    pub(super) last_pushed: BTreeSet<u64>,
+    pub(super) watched_names: BTreeSet<String>,
+    drawn_bars: bool,
+}
+
+type NamedNodes = BTreeMap<String, BTreeSet<u32>>;
+
+fn remove_named_node(names: &mut NamedNodes, name: Option<String>, node: u32) {
+    let Some(name) = name else { return };
+    if let Some(nodes) = names.get_mut(&name) {
+        nodes.remove(&node);
+        if nodes.is_empty() {
+            names.remove(&name);
+        }
+    }
 }
 
 struct RouteTree<'a>(&'a BTreeMap<u32, NavNode>, Option<&'a str>);
@@ -62,8 +84,8 @@ impl Tree for RouteTree<'_> {
     type Node = u32;
     fn facts(&self, id: u32) -> u32 {
         let node = &self.0[&id];
-        node.facts
-            | if self.1.is_some() && self.1 == node.name.as_deref() {
+        node.props.facts
+            | if self.1.is_some() && self.1 == node.props.name.as_deref() {
                 fact::BACK
             } else {
                 0
@@ -75,8 +97,9 @@ impl Tree for RouteTree<'_> {
 }
 
 impl Navigation {
-    pub fn new(plan: &exact_plan::Plan) -> Self {
+    pub fn new(plan: &Plan, drawn_bars: bool) -> Self {
         Self {
+            drawn_bars,
             column_routes: plan
                 .route_splits
                 .iter()
@@ -88,34 +111,27 @@ impl Navigation {
     }
 
     pub fn extract(
-        host: &HostRow,
-        site: Site,
-        plan: &exact_plan::Plan,
+        node: u32,
+        row: &TextNode,
+        (kind, site): (Kind, Site),
+        plan: &Plan,
         children: Option<Vec<u32>>,
     ) -> Result<NavUpdate, String> {
-        let props_read = &host.row.properties;
-        let role = props_read
-            .owned(StringProperty::RoleTokens)
-            .map_err(|e| format!("{e:?}"))?;
-        let semantic_tag = props_read
-            .owned(StringProperty::SemanticTag)
-            .map_err(|e| format!("{e:?}"))?;
+        let props_read = &row.properties;
+        let owned = |key| props_read.owned(key).map_err(|e| format!("{e:?}"));
+        let role = owned(StringProperty::RoleTokens)?;
+        let semantic_tag = owned(StringProperty::SemanticTag)?;
         let has_href = props_read
             .string(StringProperty::Href)
             .is_some_and(|s| !s.with_str(str::is_empty));
-        let bar = props_read
-            .owned(StringProperty::NavigationBar)
-            .map_err(|e| format!("{e:?}"))?;
+        let bar = owned(StringProperty::NavigationBar)?;
         let disabled = props_read
             .carried()
             .is_some_and(|c| matches!(c.get(PropId::Disabled as u16), Some(Value::Bool(true))));
-        let symbol = props_read
-            .owned(StringProperty::ImageSource)
-            .map_err(|e| format!("{e:?}"))?
-            .and_then(|src| {
-                src.strip_prefix("symbol:")
-                    .map(|rest| exact_schema::apple_symbol_name(rest).to_owned())
-            });
+        let symbol = owned(StringProperty::ImageSource)?.and_then(|src| {
+            src.strip_prefix("symbol:")
+                .map(|rest| exact_schema::apple_symbol_name(rest).to_owned())
+        });
         let has_popover = props_read
             .carried()
             .is_some_and(|c| c.get(PropId::Popover as u16).is_some());
@@ -123,7 +139,11 @@ impl Navigation {
             matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
                 || matches!(c.get(PropId::Commandfor as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
         });
-        let node_type = NodeType::from_wire(site.node_type).expect("admitted node kind");
+        let node_type = if hidden_label(kind, site) {
+            NodeType::View
+        } else {
+            NodeType::from_wire(site.node_type).expect("admitted node kind")
+        };
         let facts = fact::from_attrs(fact::BarAttrs {
             node_type: Some(node_type),
             role: role.as_deref(),
@@ -134,36 +154,24 @@ impl Navigation {
             has_popover,
             id: None,
             navigation_bar: bar.as_deref(),
-            display_none: host.row.layout.is_some_and(|l| l.display == Display::None),
-            authored_appearance_none: host.row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
+            display_none: row.layout.is_some_and(|l| l.display == Display::None),
+            authored_appearance_none: row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
             disabled,
             press: site.press,
             opens,
             back: None,
         });
-        let name = props_read
-            .owned(StringProperty::Id)
-            .map_err(|e| format!("{e:?}"))?;
-        let key = props_read
-            .owned(StringProperty::NavigationKey)
-            .map_err(|e| format!("{e:?}"))?;
-        let scroll_selector = props_read
-            .owned(StringProperty::NavigationScroll)
-            .map_err(|e| format!("{e:?}"))?;
+        let name = owned(StringProperty::Id)?;
+        let key = owned(StringProperty::NavigationKey)?;
+        let scroll_selector = owned(StringProperty::NavigationScroll)?;
         let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() {
-            let mode = Properties::navigation_mode(bar.as_deref().unwrap_or("auto")).map_err(
-                |e| match bar.as_deref() {
-                    Some(mode) if Properties::navigation_mode(mode).is_err() => {
-                        format!("navigationBar `{mode}` is unknown; use auto, none or transparent")
-                    }
-                    _ => format!("{e:?}"),
-                },
-            )?;
-            let back = props_read
-                .owned(StringProperty::NavigationBack)
-                .map_err(|e| format!("{e:?}"))?;
+            let mode = bar.as_deref().unwrap_or("auto");
+            let mode = Properties::navigation_mode(mode).map_err(|_| {
+                format!("navigationBar `{mode}` is unknown; use auto, none or transparent")
+            })?;
+            let back = owned(StringProperty::NavigationBack)?;
             Some(NavRoute {
-                node: host.node,
+                node,
                 key: key.and_then(|s| s.parse().ok()),
                 back,
                 mode,
@@ -176,99 +184,80 @@ impl Navigation {
         let implicit_background =
             (route.is_some() || (scrolls && name.is_some())) && site.implicit_background(plan);
         Ok(NavUpdate {
-            facts,
+            props: NavProps {
+                facts,
+                name,
+                bottom_toolbar: cfg!(target_os = "ios") && role.as_deref() == Some("toolbar")
+                    && props_read.carried().is_some_and(|c| {
+                        matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
+                    }),
+                scrolls,
+                implicit_background,
+                disabled,
+                readout_kind: matches!(node_type, NodeType::Text | NodeType::Image)
+                    || (node_type == NodeType::Control && site.control(plan) == Some("progress")),
+                symbol,
+            },
             children,
-            name,
-            scrolls,
-            implicit_background,
-            disabled,
-            symbol,
             route,
         })
     }
 
-    pub fn node(
-        &mut self,
-        host: &HostRow,
-        site: Site,
-        plan: &exact_plan::Plan,
-    ) -> Result<(), String> {
-        let update = Self::extract(host, site, plan, Some(host.children.clone()))?;
+    pub fn node(&mut self, host: &HostRow, site: (Kind, Site), plan: &Plan) -> Result<(), String> {
+        let update = Self::extract(
+            host.node,
+            &host.row,
+            site,
+            plan,
+            Some(host.children.clone()),
+        )?;
         self.apply(host.node, update);
         Ok(())
     }
 
     pub fn apply(&mut self, node: u32, update: NavUpdate) {
-        let old_name = self.nodes.get(&node).and_then(|n| n.name.clone());
-        if old_name != update.name {
-            if let Some(old) = old_name {
-                if let Some(set) = self.names.get_mut(&old) {
-                    set.remove(&node);
-                    if set.is_empty() {
-                        self.names.remove(&old);
-                    }
-                }
-            }
-            if let Some(name) = &update.name {
+        let held = self.nodes.entry(node).or_default();
+        if held.props.name != update.props.name {
+            remove_named_node(&mut self.names, held.props.name.take(), node);
+            if let Some(name) = &update.props.name {
                 self.names.entry(name.clone()).or_default().insert(node);
             }
         }
-        let children = match update.children {
-            Some(children) => children,
-            None => self
-                .nodes
-                .get(&node)
-                .map_or_else(Vec::new, |n| n.children.clone()),
-        };
-        self.nodes.insert(
-            node,
-            NavNode {
-                facts: update.facts,
-                children,
-                name: update.name,
-                scrolls: update.scrolls,
-                implicit_background: update.implicit_background,
-                disabled: update.disabled,
-                symbol: update.symbol,
-            },
-        );
-        match update.route {
-            Some(route) => {
-                self.routes.insert(node, route);
-            }
-            None => {
-                self.routes.remove(&node);
-            }
+        held.props = update.props;
+        if let Some(children) = update.children {
+            held.children = children;
+        }
+        if let Some(route) = update.route {
+            self.routes.insert(node, route);
+        } else {
+            self.routes.remove(&node);
         }
     }
 
     pub fn remove(&mut self, node: u32) {
         self.routes.remove(&node);
-        if let Some(old) = self.nodes.remove(&node) {
-            if let Some(name) = old.name {
-                if let Some(set) = self.names.get_mut(&name) {
-                    set.remove(&node);
-                    if set.is_empty() {
-                        self.names.remove(&name);
-                    }
-                }
-            }
-        }
+        let name = self.nodes.remove(&node).and_then(|n| n.props.name);
+        remove_named_node(&mut self.names, name, node);
     }
 
     pub fn publish(
-        &self,
+        &mut self,
         reader: &ReaderProjection,
         numbers: &NodeNumbers,
         sides: &mut Sides,
         pushed: &BTreeSet<u64>,
+        plan: &Plan,
     ) -> Result<(), String> {
         sides.chrome.clear();
         sides.chrome_items.clear();
         sides.covered.clear();
+        self.last_pushed.clone_from(pushed);
+        self.watched_names.clear();
+        let mut extra_watched = Vec::new();
         for r in self.routes.values() {
             let mut scroll = 0;
             if let Some(name) = &r.scroll_selector {
+                extra_watched.push(name.clone());
                 if let Some(candidates) = self.names.get(name) {
                     let target = numbers.resolve(reader, r.node);
                     let mut found = candidates.iter().copied().filter(|&cand| {
@@ -290,7 +279,7 @@ impl Navigation {
                                 "navigationScroll `{name}` names multiple nodes in its route; give exactly one scroll node that id"
                             ));
                         }
-                        if !self.nodes[&id].scrolls {
+                        if !self.nodes[&id].props.scrolls {
                             return Err(format!(
                                 "navigationScroll `{name}` is not a scroll node; name a scroll"
                             ));
@@ -330,6 +319,9 @@ impl Navigation {
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .or(ancestor_back.as_deref());
+            if let Some(back_name) = route_back {
+                extra_watched.push(back_name.to_owned());
+            }
             let tree = RouteTree(&self.nodes, route_back);
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
             let shape = header_bar(&tree, r.node, pushed);
@@ -349,67 +341,45 @@ impl Navigation {
                 .filter(|collapsed| !collapsed.is_empty())
                 .map_or_else(String::new, |collapsed| collapsed.into_owned());
             if header != 0 && bar != Bar::Hidden as u32 {
-                side(sides, exact_scene::Covered::new(header, 1));
+                if !self.drawn_bars {
+                    side(sides, exact_scene::Covered::new(header, 1));
+                }
                 if let Some(shape) = &shape {
                     // A field keeps its own value, traits and input target. The bar row
                     // identifies the one header whose cover the native editor can cross.
                     if let Some(id) = shape.search {
-                        let disabled = self.nodes[&id].disabled;
-                        let results = self.search_results(reader, numbers, id, r.node, header);
+                        let disabled = self.nodes[&id].props.disabled;
+                        let (flags, results, watched) =
+                            self.search_item(reader, numbers, id, r.node, header);
+                        if let Some(name) = watched {
+                            extra_watched.push(name);
+                        }
                         insert(
                             sides,
-                            exact_scene::ChromeItem::new(
+                            ChromeItem::new(
                                 id,
                                 r.node,
                                 header,
                                 0,
-                                (u32::from(disabled) << 1) | (u32::from(results.is_some()) << 2),
-                                results.unwrap_or(0),
+                                (u32::from(disabled) << 1) | flags,
+                                results,
                             ),
                             encode_chrome_spec("", "", ""),
                         );
                     }
-                    let mut emit_items = |ids: &[u32], trailing: bool| {
-                        for (ordinal, &item_id) in ids.iter().enumerate() {
-                            let Some(nav_node) = self.nodes.get(&item_id) else {
-                                continue;
-                            };
-                            if nav_node.facts
-                                & (fact::PRESS | fact::OPENS | fact::DISABLED | fact::LINK)
-                                == 0
+                    for (ids, flags) in [(&shape.leading, 0), (&shape.trailing, 1)] {
+                        for (ordinal, &id) in ids.iter().enumerate() {
+                            if let Some((item, spec)) =
+                                self.bar_item(sides, id, r.node, header, ordinal, flags)
                             {
-                                continue;
+                                insert(sides, item, spec);
                             }
-                            let (item_title, item_symbol, item_label) =
-                                self.chrome_item_spec(item_id, sides);
-                            if item_title.is_empty()
-                                && item_symbol.is_empty()
-                                && item_label.is_empty()
-                            {
-                                continue;
-                            }
-                            let disabled = nav_node.disabled
-                                || (nav_node.facts & (fact::PRESS | fact::OPENS) == 0
-                                    && !sides.hrefs.contains_key(&u64::from(item_id)));
-                            let flags = u32::from(trailing) | (u32::from(disabled) << 1);
-                            let spec = encode_chrome_spec(&item_title, &item_symbol, &item_label);
-                            insert(
-                                sides,
-                                exact_scene::ChromeItem::new(
-                                    item_id,
-                                    r.node,
-                                    header,
-                                    ordinal as u32,
-                                    flags,
-                                    0,
-                                ),
-                                spec,
-                            );
                         }
-                    };
-                    emit_items(&shape.leading, false);
-                    emit_items(&shape.trailing, true);
+                    }
                 }
+            }
+            if !self.drawn_bars {
+                self.publish_toolbar(sides, r.node);
             }
             let back = route_back.map_or(0, |name| self.find_back_control(r.node, name));
             let implicit_backgrounds =
@@ -419,15 +389,56 @@ impl Navigation {
                         entry.node == r.node && self.column_routes.contains(&entry.route)
                     })
                 {
-                    let implicit =
-                        |id| u32::from(self.nodes.get(&id).is_some_and(|n| n.implicit_background));
+                    let implicit = |id| {
+                        u32::from(
+                            self.nodes
+                                .get(&id)
+                                .is_some_and(|n| n.props.implicit_background),
+                        )
+                    };
                     implicit(r.node) | (implicit(scroll) << 1)
                 } else {
                     0
                 };
+            let mut grabber = 0;
+            let (selected, serial) = r
+                .key
+                .and_then(|key| {
+                    let entry = sides.entries.get(&key)?.0;
+                    if entry.node != r.node
+                        || entry.presentation != exact_scene::Presentation::Sheet as u32
+                    {
+                        return None;
+                    }
+                    let route = plan.routes.get(entry.route.checked_sub(1)? as usize)?;
+                    let row = reader.get(numbers.resolve(reader, r.node)?)?;
+                    let props = row.properties.carried()?;
+                    if let Some(Value::Str(word)) = props.get(PropId::NavigationGrabber as u16) {
+                        grabber = word
+                            .with_str(exact_core_plan::native_tables::grabber)
+                            .unwrap_or_default();
+                    }
+                    let Value::Str(request) = props.get(PropId::NavigationSelectedDetent as u16)?
+                    else {
+                        return None;
+                    };
+                    let index = request.with_str(|word| {
+                        if word.is_empty() {
+                            plan.sheet_stops(route).next().map(|_| 0)
+                        } else {
+                            plan.sheet_stop(route, word)
+                        }
+                    })?;
+                    let serial = match props.get(PropId::NavigationDetentRequest as u16) {
+                        Some(Value::Int(n)) => u32::try_from(*n).unwrap_or_default(),
+                        _ => 0,
+                    };
+                    Some((index as u32 + 1, serial))
+                })
+                .unwrap_or_default();
             insert(
                 sides,
-                exact_scene::Chrome::new(
+                Chrome::new(
                     r.node,
                     bar,
                     r.mode,
@@ -438,44 +449,63 @@ impl Navigation {
                     title_weight,
                     subtitle,
                     implicit_backgrounds,
+                    selected,
+                    serial,
+                    grabber,
                 ),
                 title,
             );
         }
+        self.watched_names.extend(extra_watched);
         Ok(())
     }
 
     // An unresolved relation still declares placement. Its controller may
     // already be active when the app first mounts the result list.
-    fn search_results(
+    fn search_item(
         &self,
         reader: &ReaderProjection,
         numbers: &NodeNumbers,
         field: u32,
         route: u32,
         header: u32,
-    ) -> Option<u32> {
-        let row = reader.get(numbers.resolve(reader, field)?)?;
-        let props = row.properties.carried()?;
+    ) -> (u32, u32, Option<String>) {
+        let Some(props) = numbers
+            .resolve(reader, field)
+            .and_then(|slot| reader.get(slot))
+            .and_then(|row| row.properties.carried())
+        else {
+            return (0, 0, None);
+        };
+        // The resolved field hints alone cannot distinguish inputmode="search"
+        // from the implicit keyboard of an ordinary search input.
+        let authored = |id: PropId| u32::from(matches!(props.get(id as u16), Some(Value::Str(_))));
+        let flags = (authored(PropId::InputMode) << 3) | (authored(PropId::Autocorrect) << 4);
         if !matches!(props.get(PropId::SearchResultsPlacement as u16), Some(Value::Str(s)) if *s == "detail")
         {
-            return None;
+            return (flags, 0, None);
         }
+        let flags = flags | 4;
         let Some(Value::Str(name)) = props.get(PropId::AccessibilityControls as u16) else {
-            return Some(0);
+            return (flags, 0, None);
         };
-        Some(name.with_str(|name| {
+        let mut watched = None;
+        let results = name.with_str(|name| {
+            if !name.is_empty() {
+                watched = Some(name.to_owned());
+            }
             let mut matches = self.nodes[&route].children.iter().copied().filter(|&id| {
                 id != header
                     && !name.is_empty()
                     && !self.routes.contains_key(&id)
-                    && self.nodes.get(&id).and_then(|n| n.name.as_deref()) == Some(name)
+                    && self.nodes.get(&id).and_then(|n| n.props.name.as_deref()) == Some(name)
             });
             match (matches.next(), matches.next()) {
-                (Some(id), None) if self.nodes[&id].facts & fact::HIDDEN == 0 => id,
+                (Some(id), None) if self.nodes[&id].props.facts & fact::HIDDEN == 0 => id,
                 _ => 0,
             }
-        }))
+        });
+        (flags, results, watched)
     }
 
     fn find_back_control(&self, route: u32, back_name: &str) -> u32 {
@@ -487,10 +517,13 @@ impl Navigation {
             let Some(node) = self.nodes.get(&cur) else {
                 continue;
             };
-            if cur != route && (self.routes.contains_key(&cur) || node.facts & fact::HIDDEN != 0) {
+            if cur != route
+                && (self.routes.contains_key(&cur) || node.props.facts & fact::HIDDEN != 0)
+            {
                 continue;
             }
-            if node.facts & fact::PRESS != 0 && node.name.as_deref() == Some(back_name) {
+            if node.props.facts & fact::PRESS != 0 && node.props.name.as_deref() == Some(back_name)
+            {
                 return cur;
             }
             stack.extend(node.children.iter().rev().copied());
@@ -509,11 +542,11 @@ impl Navigation {
         let mut stack = vec![node];
         while let Some(cur) = stack.pop() {
             if let Some(nav_node) = self.nodes.get(&cur) {
-                if nav_node.facts & (fact::HIDDEN | fact::LAYER) != 0 {
+                if nav_node.props.facts & (fact::HIDDEN | fact::LAYER) != 0 {
                     continue;
                 }
                 if symbol.is_empty() {
-                    if let Some(sym) = &nav_node.symbol {
+                    if let Some(sym) = &nav_node.props.symbol {
                         if !sym.is_empty() {
                             symbol = sym.clone();
                         }
@@ -569,38 +602,19 @@ pub(super) fn publish_drag_offer(
         ..
     }) = offer(props)?
     {
-        let columns = props.carried().expect("a transfer carries its properties");
         let (mut start, mut end) = (0, 0);
         if site.declaration != exact_core_plan::lists::VIEW {
             let declaration = plan.node(exact_plan::NodesId(site.declaration));
             for id in declaration.handlers.iter() {
                 match plan.handler(id).event {
-                    exact_plan::EventKind::Dragstart => start = 1,
-                    exact_plan::EventKind::Dragend => end = 1,
+                    EventKind::Dragstart => start = 1,
+                    EventKind::Dragend => end = 1,
                     _ => {}
                 }
             }
         }
-        let pixels = |key: PropId| match columns.get(key as u16) {
-            Some(Value::Float(bits)) => Some(f64::from_bits(*bits) as f32),
-            Some(Value::Int(value)) => Some(*value as f32),
-            _ => None,
-        };
-        let (shape, inset, radius) = match (pixels(PropId::LiftInset), pixels(PropId::LiftRadius)) {
-            (Some(i), Some(r)) if i.is_finite() && r.is_finite() && r >= 0. => (1, i, r),
-            _ => (0, 0., 0.),
-        };
-        let ground = match columns.get(PropId::LiftBackground as u16) {
-            Some(Value::Str(text)) => text.with_str(|s| match s {
-                "transparent" => 1,
-                "-exact-background" => 2,
-                "-exact-grouped-background" => 3,
-                "-exact-secondary-grouped-background" => 4,
-                "-exact-tertiary-grouped-background" => 5,
-                _ => 0,
-            }),
-            _ => 0,
-        };
+        let lift = crate::transfer::lift(props).unwrap_or_default();
+        let (inset, radius) = lift.shape.unwrap_or_default();
         insert(
             sides,
             exact_scene::DragOffer::new(
@@ -613,10 +627,10 @@ pub(super) fn publish_drag_offer(
                 u32::from(pictures),
                 start,
                 end,
-                shape,
+                u32::from(lift.shape.is_some()),
                 inset,
                 radius,
-                ground,
+                lift.background as u32,
             ),
             payload,
         );
@@ -638,11 +652,9 @@ fn encode_chrome_spec(title: &str, symbol: &str, label: &str) -> String {
     )
 }
 /// Native dialog rows depend on the whole subtree, including text changed by an edit.
-pub(super) fn needs_dialogs(plan: &exact_plan::Plan) -> bool {
+pub(super) fn needs_dialogs(plan: &Plan) -> bool {
     exact_core_plan::needs_dialogs(plan)
 }
-
-type NativeTables = exact_core_plan::native_tables::NativeTables;
 
 /// The dialog facts a node contributes: whether it is a dialog's root, its id where an
 /// authored close command can name it, and its authored part columns.
@@ -660,8 +672,7 @@ pub(super) struct Dialogs {
     pub refuse_rebuild: bool,
     roots: BTreeMap<u32, DialogRoot>,
     ids: BTreeMap<u32, String>,
-    /// Each authored id's nodes; a close command resolves to the first.
-    targets: BTreeMap<String, BTreeSet<u32>>,
+    targets: NamedNodes,
     parts: BTreeMap<u32, (Properties, bool)>,
 }
 
@@ -681,10 +692,40 @@ struct DialogRoot {
 mod menus;
 use menus::POPOVER_ERR;
 
-const UIKIT_BAR_MENUS: bool = cfg!(all(
-    not(exact_host_appkit),
-    any(not(exact_core_product), exact_bar_menus)
-));
+// These hosts present the authored subtree and need an invocation even for a hide-only button.
+const HOST_POPOVERS: bool = cfg!(any(exact_host_appkit, exact_android_canvas));
+const UIKIT_BAR_MENUS: bool = !HOST_POPOVERS && cfg!(any(not(exact_core_product), exact_bar_menus));
+
+fn popover_default_closedby(popover: Option<&Value>) -> u32 {
+    let light =
+        |s: &str| s.is_empty() || s.eq_ignore_ascii_case("auto") || s.eq_ignore_ascii_case("hint");
+    match popover {
+        Some(Value::Str(mode)) if mode.with_str(light) => 2,
+        _ => 0,
+    }
+}
+
+#[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    super::CoreEngine<DATA, EDITS, ROUTES, SELECT>
+{
+    /// On the Android canvas, the scene carries the modal policy. Only a popover opening uses HTML mode defaults.
+    pub fn popover_closedby(&self, row: &exact_scene::Dialog) -> u32 {
+        let props = self
+            .view
+            .last
+            .as_ref()
+            .and_then(|frame| frame.dialogs.parts.get(&row.node))
+            .and_then(|(props, _)| props.carried());
+        let Some(props) = props else {
+            return row.closedby;
+        };
+        if props.get(PropId::Closedby as u16).is_some() {
+            return row.closedby;
+        }
+        popover_default_closedby(props.get(PropId::Popover as u16))
+    }
+}
 
 impl Dialogs {
     pub fn entry(
@@ -696,9 +737,10 @@ impl Dialogs {
         let alert = props
             .string(StringProperty::RoleTokens)
             .is_some_and(|s| s.with_str(exact_core_plan::native_tables::is_alertdialog_role));
-        let has_popover = props
-            .carried()
-            .is_some_and(|c| c.get(PropId::Popover as u16).is_some());
+        let columns = props.carried();
+        let prop = |id: PropId| columns.as_ref()?.get(id as u16);
+        let popover = prop(PropId::Popover);
+        let has_popover = popover.is_some();
         let commanded = props
             .string(StringProperty::SemanticTag)
             .is_some_and(|s| s == "dialog")
@@ -712,7 +754,7 @@ impl Dialogs {
             let label = props
                 .owned(StringProperty::Label)
                 .map_err(|e| format!("{e:?}"))?;
-            let (closes, detents, grabber) = links
+            let (mut closes, detents, grabber) = links
                 .and_then(|l| l.dialog)
                 .map_or_else(|| Ok((1, String::new(), 0)), |read| read(props))?;
             let kind = if alert {
@@ -722,6 +764,13 @@ impl Dialogs {
                     0
                 }
             } else if has_popover {
+                if prop(PropId::Closedby).is_none() {
+                    if !cfg!(exact_android_canvas) {
+                        closes = popover_default_closedby(popover);
+                    } else if matches!(popover, Some(Value::Str(mode)) if *mode == "auto") {
+                        closes = 2;
+                    }
+                }
                 3
             } else {
                 1
@@ -738,15 +787,13 @@ impl Dialogs {
             });
         }
         if links.is_some_and(|l| l.dialog_part.is_some())
-            || props.carried().is_some_and(|c| {
-                c.get(PropId::ContextPopover as u16).is_some()
-                    || c.get(PropId::Popover as u16).is_some()
-            })
+            || has_popover
+            || prop(PropId::ContextPopover).is_some()
         {
             entry.id = props
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
-            if props.carried().is_some() {
+            if columns.is_some() {
                 entry.part = Some((props.clone(), pressed));
             }
         }
@@ -779,36 +826,46 @@ impl Dialogs {
         }
     }
 
+    #[cfg(all(exact_invokers, not(exact_core_no_std)))]
+    pub(super) fn invoker(&self, node: u32) -> Option<()> {
+        let c = self.parts.get(&node)?.0.carried()?;
+        c.get(PropId::Commandfor as u16)
+            .or_else(|| c.get(PropId::Popovertarget as u16))?;
+        Some(())
+    }
+
+    pub fn has_dialog_binding(&self, node: u32) -> bool {
+        self.roots.contains_key(&node)
+            || self.ids.contains_key(&node)
+            || self
+                .parts
+                .get(&node)
+                .is_some_and(|(p, _)| has_dialog_prop(p))
+    }
+
+    pub fn in_dialog(&self, scene: &Snapshot, node: u32) -> bool {
+        core::iter::successors(Some(node), |&x| scene.parent(x))
+            .any(|x| self.roots.contains_key(&x))
+    }
+
     pub fn remove(&mut self, node: u32) {
         self.roots.remove(&node);
         self.parts.remove(&node);
-        if let Some(id) = self.ids.remove(&node) {
-            if let Some(nodes) = self.targets.get_mut(&id) {
-                nodes.remove(&node);
-                if nodes.is_empty() {
-                    self.targets.remove(&id);
-                }
-            }
-        }
+        remove_named_node(&mut self.targets, self.ids.remove(&node), node);
     }
 
-    fn context_menu(&self, node: u32, props: &Properties) -> Option<exact_scene::ContextMenu> {
+    fn context_menu(&self, node: u32, props: &Properties) -> Option<ContextMenu> {
         let columns = props.carried()?;
         let Value::Str(id) = columns.get(PropId::ContextPopover as u16)? else {
             return None;
         };
         let target = id.with_str(|id| self.targets.get(id)?.first().copied())?;
-        Some(exact_scene::ContextMenu::new(node, target))
+        Some(ContextMenu::new(node, target))
     }
 
     /// A dialog's title and parts read its entire subtree. Outside it, a changed
     /// id can retarget a command or menu on a node absent from the delta.
-    pub fn independent(
-        &self,
-        scene: &exact_scene::Snapshot,
-        node: u32,
-        next: Option<&DialogEntry>,
-    ) -> bool {
+    pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
         if UIKIT_BAR_MENUS
             && next
                 .and_then(|e| e.part.as_ref())
@@ -824,8 +881,7 @@ impl Dialogs {
         }
         if self.ids.get(&node) != next.and_then(|e| e.id.as_ref())
             || next.is_some_and(|e| e.root.is_some())
-            || std::iter::successors(Some(node), |&n| scene.parent(n))
-                .any(|n| self.roots.contains_key(&n))
+            || self.in_dialog(scene, node)
         {
             return false;
         }
@@ -841,13 +897,13 @@ impl Dialogs {
 
     pub fn menu_for(
         &self,
-        scene: &exact_scene::Snapshot,
+        scene: &Snapshot,
         node: u32,
         entry: &DialogEntry,
-    ) -> Option<exact_scene::ContextMenu> {
+    ) -> Option<ContextMenu> {
         if UIKIT_BAR_MENUS {
             menus::context_id(&entry.part.as_ref()?.0)?;
-            return scene.row::<exact_scene::ContextMenu>(node).map(|(m, _)| *m);
+            return scene.row::<ContextMenu>(node).map(|(m, _)| *m);
         }
         self.context_menu(node, &entry.part.as_ref()?.0)
     }
@@ -860,7 +916,9 @@ impl Dialogs {
         numbers: &NodeNumbers,
         rows: &PublishedRows,
         reader: &ReaderProjection,
+        _core: &exact_core::CoreSession,
     ) -> Result<(), String> {
+        use exact_core_plan::native_tables::{is_popover_command, uikit_admits_popover_close};
         use exact_scene::{Dialog, DialogPart, Invocation};
         #[cfg(test)]
         assert!(!self.refuse_rebuild, "rebuilt unrelated dialogs");
@@ -868,7 +926,6 @@ impl Dialogs {
         tables.sides.dialogparts.clear();
         tables.sides.invocations.clear();
         tables.sides.context_menus.clear();
-        let popovers_presented = cfg!(exact_host_appkit);
         // The projection has already placed every row, including rows shifted by splices.
         let item_at = |node| {
             numbers
@@ -878,39 +935,37 @@ impl Dialogs {
                 .filter(|item| item.node.node == node)
                 .ok_or_else(|| format!("dialog node {node} has no matching published row"))
         };
-        let menus = if popovers_presented {
+        let menus = if HOST_POPOVERS {
             menus::Menus::default()
         } else {
             self.menus(reader, &tables.sides, item_at)?
         };
-        let popover_close_of = |props: &Properties| -> Option<u32> {
-            let columns = props.carried()?;
-            let has_commandfor = columns.get(PropId::Commandfor as u16).is_some();
-            let action_is_hide = matches!(
-                columns.get(PropId::Popovertargetaction as u16),
-                Some(Value::Str(action))
-                    if action.with_str(exact_core_plan::native_tables::is_popover_hide_action)
-            );
-            let Value::Str(target_name) = columns.get(PropId::Popovertarget as u16)? else {
-                return None;
-            };
-            let target = target_name.with_str(|id| {
-                self.targets
-                    .get(id)
-                    .and_then(|nodes| nodes.first().copied())
-            })?;
-            let target_ok = self
-                .roots
-                .get(&target)
-                .is_some_and(|r| r.popover && (popovers_presented || r.kind != 3));
-            exact_core_plan::native_tables::uikit_admits_popover_close(
-                has_commandfor,
-                action_is_hide,
-                target_ok,
-            )
-            .then_some(target)
+        #[cfg(exact_invokers)]
+        let resolve = {
+            use exact_core_plan::native_tables::invocation_scope;
+            // The empty key keeps the first match in tree order across all rows.
+            let mut targets = BTreeMap::new();
+            for (&node, name) in &self.ids {
+                let Some(slot) = numbers.id(node) else {
+                    continue;
+                };
+                let candidate = (rows.index(slot), node);
+                let named = targets.entry(name.as_str()).or_insert_with(BTreeMap::new);
+                for key in [Vec::new(), invocation_scope(_core, slot)] {
+                    let first = named.entry(key).or_insert(candidate);
+                    *first = candidate.min(*first);
+                }
+            }
+            move |node, name: &Text, popover: bool| {
+                let named = name.with_str(|id| targets.get(id))?;
+                let path = invocation_scope(_core, numbers.id(node)?);
+                let (_, target) = (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?;
+                let root = self.roots.get(target)?;
+                let valid = (popover && root.popover) || (!popover && root.kind != 3);
+                valid.then_some(*target)
+            }
         };
-        let popover_target_cmd = |props: &Properties| -> Option<(u32, &'static str)> {
+        let popover_target_cmd = |props: &Properties, _node: u32| -> Option<(u32, &'static str)> {
             let columns = props.carried()?;
             if columns.get(PropId::Commandfor as u16).is_some() {
                 return None;
@@ -918,11 +973,10 @@ impl Dialogs {
             let Value::Str(target_name) = columns.get(PropId::Popovertarget as u16)? else {
                 return None;
             };
-            let target = target_name.with_str(|id| {
-                self.targets
-                    .get(id)
-                    .and_then(|nodes| nodes.first().copied())
-            })?;
+            #[cfg(exact_invokers)]
+            let target = resolve(_node, target_name, true)?;
+            #[cfg(not(exact_invokers))]
+            let target = target_name.with_str(|id| self.targets.get(id)?.first().copied())?;
             let action = match columns.get(PropId::Popovertargetaction as u16) {
                 Some(Value::Str(a)) => a.with_str(|s| match s.to_ascii_lowercase().as_str() {
                     "show" => "show-popover",
@@ -931,7 +985,14 @@ impl Dialogs {
                 }),
                 _ => "toggle-popover",
             };
-            Some((target, action))
+            let alert = self
+                .roots
+                .get(&target)
+                .is_some_and(|r| r.popover && r.kind != 3);
+            if uikit_admits_popover_close(false, action == "hide-popover", alert) {
+                return Some((target, "close"));
+            }
+            (HOST_POPOVERS || menus.panels.contains(&target)).then_some((target, action))
         };
         for (&node, (props, _)) in &self.parts {
             let context = if UIKIT_BAR_MENUS {
@@ -942,9 +1003,6 @@ impl Dialogs {
             if let Some(menu) = context {
                 side(&mut tables.sides, menu);
             }
-            let has_popovertarget = props
-                .carried()
-                .is_some_and(|c| c.get(PropId::Popovertarget as u16).is_some());
             if UIKIT_BAR_MENUS {
                 if let Some(&menu) = menus.openers.get(&node) {
                     side(
@@ -957,50 +1015,40 @@ impl Dialogs {
                     continue;
                 }
             }
-            let popover_close = popover_close_of(props);
-            if !popovers_presented && has_popovertarget && popover_close.is_none() {
+            let Some(columns) = props.carried() else {
+                continue;
+            };
+            let command = match columns.get(PropId::Command as u16) {
+                Some(Value::Str(cmd)) => Some(cmd),
+                _ => None,
+            };
+            if !cfg!(exact_invokers)
+                && !HOST_POPOVERS
+                && command.is_some_and(|cmd| cmd.with_str(is_popover_command))
+            {
                 return Err(POPOVER_ERR.into());
             }
-            if !popovers_presented {
-                if let Some(columns) = props.carried() {
-                    if let Some(Value::Str(cmd)) = columns.get(PropId::Command as u16) {
-                        if cmd.with_str(exact_core_plan::native_tables::is_popover_command) {
-                            return Err(POPOVER_ERR.into());
-                        }
-                    }
-                }
-            }
-            if let Some(target) = popover_close {
-                let cmd_name =
-                    if popovers_presented && self.roots.get(&target).is_some_and(|r| r.kind == 3) {
-                        "hide-popover"
-                    } else {
-                        "close"
-                    };
-                side(
-                    &mut tables.sides,
-                    Invocation::new(node, target, exact_scene::native_command(cmd_name)?),
-                );
-            } else if popovers_presented && has_popovertarget {
-                if let Some((target, cmd_name)) = popover_target_cmd(props) {
+            if columns.get(PropId::Popovertarget as u16).is_some() {
+                if let Some((target, cmd_name)) = popover_target_cmd(props, node) {
                     side(
                         &mut tables.sides,
                         Invocation::new(node, target, exact_scene::native_command(cmd_name)?),
                     );
+                } else if !cfg!(exact_invokers) && !HOST_POPOVERS {
+                    return Err(POPOVER_ERR.into());
                 }
-            } else if let Some((cmd, id)) = command_of(props) {
-                let command = match cmd {
-                    Some(text) => text.with_str(|s| {
-                        if !popovers_presented
-                            && exact_core_plan::native_tables::is_popover_command(s)
-                        {
-                            Err(POPOVER_ERR.into())
-                        } else {
-                            exact_scene::native_command(s)
-                        }
-                    })?,
+            } else if let Some(Value::Str(id)) = columns.get(PropId::Commandfor as u16) {
+                #[cfg(exact_invokers)]
+                let Some(target) =
+                    command.and_then(|c| resolve(node, id, c.with_str(is_popover_command)))
+                else {
+                    continue;
+                };
+                let command = match command {
+                    Some(text) => text.with_str(exact_scene::native_command)?,
                     None => exact_scene::native_command("")?,
                 };
+                #[cfg(not(exact_invokers))]
                 let target = id.with_str(|id| {
                     self.targets
                         .get(id)
@@ -1028,7 +1076,7 @@ impl Dialogs {
                     .map_or(Ok((None, false)), |((props, _), read)| read(props))?;
                 if item.node.kind == Kind::Button as u32 || menus.openers.contains_key(&child) {
                     let closes = if root.popover {
-                        authored.and_then(|(props, _)| popover_close_of(props)) == Some(node)
+                        matches!(authored.and_then(|(props, _)| popover_target_cmd(props, child)), Some((target, "close" | "hide-popover")) if target == node)
                     } else {
                         authored
                             .and_then(|(props, _)| close_id(props))
@@ -1063,7 +1111,7 @@ impl Dialogs {
                 }
                 stack.extend(item.children.iter().copied().rev());
             }
-            let has_detents = root.kind == 1 && !root.detents.is_empty();
+            let has_detents = matches!(root.kind, 1 | 3) && !root.detents.is_empty();
             let text = if has_detents {
                 root.detents.clone()
             } else {
@@ -1092,16 +1140,19 @@ impl Dialogs {
 #[path = "native_dialog_tests.rs"]
 mod dialog_tests;
 
-fn command_of(props: &Properties) -> Option<(Option<Text>, Text)> {
-    let columns = props.carried()?;
-    let Value::Str(id) = columns.get(PropId::Commandfor as u16)? else {
-        return None;
+pub(super) fn has_dialog_prop(props: &Properties) -> bool {
+    let Some(c) = props.carried() else {
+        return false;
     };
-    let cmd = match columns.get(PropId::Command as u16) {
-        Some(Value::Str(command)) => Some(command.clone()),
-        _ => None,
-    };
-    Some((cmd, id.clone()))
+    [
+        PropId::Popover,
+        PropId::Popovertarget,
+        PropId::Commandfor,
+        PropId::Command,
+        PropId::ContextPopover,
+    ]
+    .into_iter()
+    .any(|p| c.get(p as u16).is_some())
 }
 
 fn close_id(props: &Properties) -> Option<Text> {
@@ -1118,58 +1169,56 @@ fn close_id(props: &Properties) -> Option<Text> {
 pub(super) fn field(
     sides: &mut Sides,
     node: u32,
-    kind: Kind,
+    margins: [f32; 2],
     site: Site,
     control: Option<&str>,
-    source: &exact_core::scene_delta::TextNode,
-    linked: Option<exact_core_plan::native_tables::NativeTables>,
+    source: &TextNode,
+    linked: Option<NativeTables>,
 ) -> Result<(), String> {
     use exact_scene::{field_capitalization, field_content, field_keyboard, field_returnkey};
-    if kind == Kind::Field {
-        let raw_ty = control.unwrap_or("text").to_ascii_lowercase();
-        let is_textarea = source
-            .properties
-            .string(StringProperty::SemanticTag)
-            .is_some_and(|tag| tag == "textarea");
-        let ty = if is_textarea { "text" } else { raw_ty.as_str() };
-        let special = matches!(ty, "email" | "url" | "password");
-        let keyboard = if ty == "password" { "text" } else { ty };
-        let keyboard_id = field_keyboard(keyboard).or_else(|_| field_keyboard("text"))?;
-        let content = match ty {
-            "email" => "email",
-            "password" => "current-password",
-            _ => "on",
-        };
-        let mut row = FieldHints {
-            node,
-            capitalization: field_capitalization(if special { "none" } else { "sentences" })?,
-            keyboard: keyboard_id,
-            returnkey: field_returnkey(if is_textarea {
-                "enter"
-            } else if ty == "search" {
-                "search"
-            } else {
-                "done"
-            })?,
-            content: field_content(content)?,
-            correction_off: special.into(),
-            secure: u32::from(ty == "password"),
-            content_sizing: u32::from(is_textarea && site.content_sizing),
-            coloured: site.placeholder_colour.is_some().into(),
-            light: site.placeholder_colour.unwrap_or_default()[0],
-            dark: site.placeholder_colour.unwrap_or_default()[1],
-            ..FieldHints::default()
-        };
-        if let Some(read) = linked.and_then(|rows| rows.field) {
-            read(&source.properties, ty, &mut row)?;
-        }
-        let placeholder = source
-            .properties
-            .owned(StringProperty::Placeholder)
-            .map_err(|e| format!("{e:?}"))?
-            .unwrap_or_default();
-        insert(sides, row, placeholder);
+    let raw_ty = control.unwrap_or("text").to_ascii_lowercase();
+    let is_textarea = source
+        .properties
+        .string(StringProperty::SemanticTag)
+        .is_some_and(|tag| tag == "textarea");
+    let ty = if is_textarea { "text" } else { raw_ty.as_str() };
+    let special = matches!(ty, "email" | "url" | "password");
+    let (keyboard, content, returnkey) = match ty {
+        _ if is_textarea => ("text", "on", "enter"),
+        "email" => ("email", "email", "done"),
+        "password" => ("text", "current-password", "done"),
+        "search" => ("search", "on", "search"),
+        _ => (ty, "on", "done"),
+    };
+    let keyboard = field_keyboard(keyboard).or_else(|_| field_keyboard("text"))?;
+    let [light, dark] = site.placeholder_colour.unwrap_or_default();
+    let mut row = FieldHints {
+        node,
+        capitalization: field_capitalization(if special { "none" } else { "sentences" })?,
+        keyboard,
+        returnkey: field_returnkey(returnkey)?,
+        content: field_content(content)?,
+        correction_off: special.into(),
+        search: u32::from(ty == "search"),
+        secure: u32::from(ty == "password"),
+        selection_change: ((is_textarea || Site::SELECTION) && site.selection_change).into(),
+        content_sizing: u32::from(is_textarea && site.content_sizing),
+        coloured: site.placeholder_colour.is_some().into(),
+        light,
+        dark,
+        scroll_margin_top: margins[0],
+        scroll_margin_bottom: margins[1],
+        ..FieldHints::default()
+    };
+    if let Some(read) = linked.and_then(|rows| rows.field) {
+        read(&source.properties, ty, &mut row)?;
     }
+    let placeholder = source
+        .properties
+        .owned(StringProperty::Placeholder)
+        .map_err(|e| format!("{e:?}"))?
+        .unwrap_or_default();
+    insert(sides, row, placeholder);
     Ok(())
 }
 
@@ -1177,7 +1226,7 @@ pub(super) fn press_feedback(
     sides: &mut Sides,
     node: u32,
     flags: u32,
-    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    paint: Option<&PaintInputs<'_>>,
 ) {
     if flags & (exact_scene::flag::PRESSABLE | exact_scene::flag::EDITABLE) != 0 {
         if let Some(cue) = paint.map(|p| p.press_haptic).filter(|&cue| cue != 0) {
@@ -1187,15 +1236,27 @@ pub(super) fn press_feedback(
 }
 
 pub(super) fn present<const SELECT: u32>(
+    core: &exact_core_plan::paint::Reader<'_>,
     sides: &mut Sides,
     [w, h]: [f32; 2],
     node: u32,
     kind: Kind,
-    row: &exact_core::scene_delta::TextNode,
-    style: Option<&exact_core::style_ir::ComputedStyle>,
-    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
-    presentation: exact_core_plan::presentation::Presentation,
+    row: &TextNode,
+    style: Option<&ComputedStyle>,
+    paint: Option<&PaintInputs<'_>>,
+    presentation: Presentation,
 ) -> Result<(), String> {
+    if kind == Kind::Scroll {
+        use exact_core_plan::lists::scroll_offset;
+        let left = scroll_offset(&row.properties, PropId::ScrollLeft);
+        let top = scroll_offset(&row.properties, PropId::ScrollTop);
+        let axes = u32::from(left.is_some()) | (u32::from(top.is_some()) << 1);
+        // Leave the first request pending until a window has rows to position.
+        if axes != 0 && (!cfg!(exact_host_appkit) || core.list_total_count(row.id) != Some(0)) {
+            let (x, y) = (left.unwrap_or_default(), top.unwrap_or_default());
+            side(sides, exact_scene::ScrollPosition::new(node, axes, x, y));
+        }
+    }
     // A symbol-only button has no text run to carry its own foreground.
     if kind == Kind::Button {
         if let Some(l) = row.layout.filter(|l| l.text.colour()) {
@@ -1219,7 +1280,7 @@ pub(super) fn present<const SELECT: u32>(
     {
         record_gesture(sides, node, row, style, paint, presentation);
     }
-    if SELECT & exact_core_plan::STYLED != 0 && kind.flags() & exact_scene::flag::SCROLLS != 0 {
+    if SELECT & exact_core_plan::STYLE_MASK != 0 && kind.flags() & exact_scene::flag::SCROLLS != 0 {
         if let Some(edge) = crate::carried::scroll_edge_row(node, paint) {
             side(sides, edge);
         }
@@ -1267,10 +1328,10 @@ pub(super) fn present<const SELECT: u32>(
 fn record_gesture(
     sides: &mut Sides,
     node: u32,
-    row: &exact_core::scene_delta::TextNode,
-    style: Option<&exact_core::style_ir::ComputedStyle>,
-    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
-    presentation: exact_core_plan::presentation::Presentation,
+    row: &TextNode,
+    style: Option<&ComputedStyle>,
+    paint: Option<&PaintInputs<'_>>,
+    presentation: Presentation,
 ) {
     let spec = if presentation.depth != 0 {
         if presentation.photo {
@@ -1325,11 +1386,11 @@ fn record_gesture(
         None => 1.0,
     };
     let height = match style.map(|s| s.height) {
-        Some(exact_core::style_ir::StyleValue::Length(raw)) => {
+        Some(StyleValue::Length(raw)) => {
             mask |= 1 << 4;
             raw as f32 / 64.0
         }
-        Some(exact_core::style_ir::StyleValue::Points(bits)) => {
+        Some(StyleValue::Points(bits)) => {
             mask |= 1 << 4;
             f32::from_bits(bits)
         }
@@ -1353,14 +1414,10 @@ fn record_gesture(
 }
 
 #[cfg(exact_scene_admission)]
-pub(super) fn record_colour_scope(
-    sides: &mut Sides,
-    node: u32,
-    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
-) {
+pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&PaintInputs<'_>>) {
     use exact_core_plan::paint::ScopeColor;
     use exact_scene::{ColourScope, ScopeAccent, ScopeScheme};
-    let Some(scope) = paint.and_then(exact_core_plan::paint::PaintInputs::colour_scope) else {
+    let Some(scope) = paint.and_then(PaintInputs::colour_scope) else {
         return;
     };
     let scheme = match scope.dark {
@@ -1390,6 +1447,6 @@ pub(super) fn record_colour_scope(
     );
 }
 
-#[cfg(all(test, not(exact_host_appkit)))]
+#[cfg(all(test, not(any(exact_host_appkit, exact_android_canvas))))]
 #[path = "native_menu_tests.rs"]
 mod menu_tests;

@@ -244,7 +244,9 @@ fn the_hardened_profile_refuses_eval_and_mutable_intrinsics() {
     };
     let refused = burst::check_hardened(with_eval).expect_err("eval is refused");
     assert!(
-        refused.contains("eval: eval() requires linking") && refused.contains("Function: "),
+        refused.contains("eval: eval() requires linking")
+            && !refused.contains("Function")
+            && !refused.contains("constructor"),
         "{refused}"
     );
     let unfrozen = EngineConfig {
@@ -608,21 +610,42 @@ export function m() {
     );
 }
 
-/// The pinned ibex3's `URL` keeps `href` when `protocol` is set, so the replay platform
-/// swaps a socket URL's scheme in its text. A pin that updates `href` fails this test.
 #[test]
-fn pinned_ibex_url_keeps_href_when_its_protocol_is_set() {
-    let fixture = tally_fixture(
-        r#"const url = new URL("https://fixture.invalid/sync"); url.protocol = "wss:"; return url.href;"#,
+fn seeded_url_matches_the_recorded_platform_cases() {
+    #[derive(serde::Deserialize)]
+    struct Trace {
+        cases: Vec<String>,
+        answers: Vec<String>,
+    }
+    let trace: Trace =
+        serde_json::from_str(include_str!("../sdk-matrix/traces/reference-url.json")).unwrap();
+    assert_eq!(trace.cases.len(), 289);
+    let mut operation = String::from(
+        r#"const answers = [];
+        function check(read) {
+            try { answers.push(JSON.stringify(read())); }
+            catch (error) { answers.push("throw " + error.name); }
+        }
+        "#,
     );
-    let module = replay::compile(STAND_IN, &fixture.operation, &units(), "").unwrap();
+    for case in &trace.cases {
+        operation.push_str(&format!("check(() => ({case}));\n"));
+    }
+    operation.push_str("return answers;");
+    let fixture = tally_fixture(&operation);
+    let module = replay::compile(STAND_IN, &operation, &units(), "").unwrap();
     let run = replay::run(
         &mut replay::hardened_engine(),
         &module,
         &fixture,
         Vec::new(),
     );
-    assert_eq!(run.answer, Ok(r#""https://fixture.invalid/sync""#.into()));
+    let actual: Vec<String> = serde_json::from_str(&run.answer.unwrap()).unwrap();
+    assert_eq!(actual.len(), trace.cases.len());
+    assert_eq!(actual.len(), trace.answers.len());
+    for ((case, expected), got) in trace.cases.iter().zip(trace.answers).zip(actual) {
+        assert_eq!(got, expected, "{case}");
+    }
 }
 
 /// A request whose package sends `signal` when the realm has `AbortController`, as urql's
@@ -687,25 +710,20 @@ fn the_replay_realm_lacks_the_web_events_node_recorded_without() {
         r#"return ["AbortController", "AbortSignal", "EventTarget"].map(name => {
              const held = Object.getOwnPropertyDescriptor(globalThis, name);
              try { delete globalThis[name]; return `${name} deleted`; }
-             catch (error) { return `${name} ${held.configurable} ${held.writable} ${error.message}`; }
+             catch (error) { return `${name} ${held.configurable} ${held.writable} ${error.name}`; }
            });"#,
     );
     let module = replay::compile(STAND_IN, &held.operation, &units(), "").unwrap();
     let run = replay::run(&mut with_events, &module, &held, Vec::new());
     assert_eq!(
         run.answer,
-        Ok(r#"["AbortController false false Cannot delete property","AbortSignal false false Cannot delete property","EventTarget false false Cannot delete property"]"#.into())
+        Ok(r#"["AbortController false false TypeError","AbortSignal false false TypeError","EventTarget false false TypeError"]"#.into())
     );
 }
 
-/// On ibex3, a template reset's calls after the first spend slightly more fuel units
-/// than the first when a pump settles the call's promise (1,000 for the pump plus the
-/// stand-in's silence, with calls 2 and 3 matching each other), though every fuel field
-/// is reset; the burst check therefore holds call 1 to at most call 2's fuel. A revision
-/// that spends alike on every call fails this test; then hold call 1 to call 2's fuel
-/// exactly.
+/// A template reset charges the same fuel for the first pumped call as for later ones.
 #[test]
-fn pinned_ibex_spends_more_after_the_first_pumped_call() {
+fn pumped_calls_spend_equal_fuel_from_the_first_call() {
     let fixture = tally_fixture("return await sdk.quiet();");
     let module = replay::compile(STAND_IN, &fixture.operation, &units(), "").unwrap();
     let mut engine = replay::hardened_engine();
@@ -721,7 +739,7 @@ fn pinned_ibex_spends_more_after_the_first_pumped_call() {
         })
         .collect();
     assert!(
-        fuel[0] > 1_000 && fuel[0] < fuel[1] && fuel[1] == fuel[2],
-        "expected call 1 < call 2 == call 3 above PUMP_FUEL: {fuel:?}"
+        fuel[0] > exact_js_ibex::PUMP_FUEL && fuel[0] == fuel[1] && fuel[1] == fuel[2],
+        "expected call 1 == call 2 == call 3 above PUMP_FUEL: {fuel:?}"
     );
 }

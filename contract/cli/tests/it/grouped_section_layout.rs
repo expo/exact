@@ -57,3 +57,47 @@ fn a_sections_layout_is_the_platforms() {
         assert!(contract::compile(&src).is_ok(), "{section}");
     }
 }
+
+#[test]
+fn automatic_card_inset_keeps_the_encoded_sheet() {
+    let source = r#"component App:
+  view:
+    list listStyle="inset-grouped" margin-left=16 margin-right=16:
+      section:
+        header:
+          text "Amount"
+        text "One serving"
+        footer:
+          text "Per person"
+"#;
+    let explicit = source.replace("list listStyle", r#"list cardInset="automatic" listStyle"#);
+    let mut plan = contract::compile(source).unwrap();
+    assert_eq!(
+        contract::compile(&explicit).unwrap().encode(),
+        plan.encode()
+    );
+    // A change to any platform's schema updates this field in every plan.
+    plan.kernel_schema_digest = 0;
+    // The list owns the closing gap after its last footer (LLP 1245.000 S3).
+    assert_eq!(
+        contract::plan_digest(&plan.encode()),
+        "d7e02e72b0acb6510ae983b7677c71eb41461481d930330d290a5ad9b09c43d9"
+    );
+}
+
+#[test]
+fn card_inset_requires_a_nonnegative_literal_on_a_grouped_list() {
+    for attrs in [
+        "column cardInset=8",
+        "list cardInset=8",
+        r#"list listStyle="plain" cardInset=8"#,
+        r#"list listStyle="none" cardInset=8"#,
+        r#"list listStyle="inset-grouped" cardInset=-1"#,
+        r#"list listStyle="inset-grouped" cardInset="8px""#,
+        r#"list listStyle="inset-grouped" cardInset=(on ? 8 : 0)"#,
+    ] {
+        let error = contract::compile(&app("", attrs)).unwrap_err();
+        assert_eq!(error.id, "lower-grouped-list", "{attrs}: {error}");
+        assert!(error.message.contains("cardInset"), "{attrs}: {error}");
+    }
+}

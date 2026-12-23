@@ -68,6 +68,7 @@ fn reclaimed(job: &mut LayoutSession) {
 
 pub fn committed(job: &mut LayoutSession, units: u32) {
     while !job.commit_txn(&mut Budget::new(units)) {}
+    job.settle();
     reclaimed(job);
 }
 
@@ -230,6 +231,11 @@ impl Page {
         self.job.txn_insert(Some(added), sized(2., 2.));
         self.job.txn_reparent(self.spare, self.above, 0);
         self.job.txn_set_text(added, String::new());
+        let mut text = self.job.tree().text_style(added).clone();
+        text.font.size += 1.;
+        self.job.txn_set_text_style(added, text);
+        self.job
+            .txn_set_paragraph_limit(added, std::num::NonZeroU32::new(2));
         self.job.mark_dirty(self.loose);
         self.job.intern_calc(CalcExpression {
             px: 5. + turn as f64,
@@ -238,6 +244,8 @@ impl Page {
         });
         self.job
             .intern_calc_value(exact_layout::CalcValue::Linear(CalcExpression::default()));
+        self.job
+            .add_px(exact_layout::LengthValue::Percent(0.5), 1. + turn as f32);
     }
 
     /// Removes a box, as the driver does: to its end.

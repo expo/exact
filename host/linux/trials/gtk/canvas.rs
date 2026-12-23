@@ -748,7 +748,7 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
             _ => return Ok(()),
         };
         let clock = wall::Clock::new(&plan)?;
-        let origin = clock.as_ref().map_or_else(Instant::now, |c| c.origin);
+        let origin = clock.as_ref().map_or_else(Instant::now, |c| c.poll.origin);
         let inputs = HostInputs {
             viewport: viewport(size),
             platform: Box::new(font.measurer()),
@@ -864,7 +864,7 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         ))]
         if let (Some(active), Some(cancelled)) = (active, live) {
             return active.control(channels.input.clone(), cancelled, |control| {
-                worker::controlled::<false, _>(
+                worker::drive::<false, _>(
                     session,
                     worker::Interactions {
                         routed,
@@ -879,7 +879,7 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
                 )
             });
         }
-        worker::drive::<false>(
+        worker::drive::<false, _>(
             session,
             worker::Interactions {
                 routed,
@@ -890,6 +890,8 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
             font.row,
             origin,
             channels,
+            #[cfg(feature = "signed-live")]
+            None,
         )
     });
     #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
@@ -1117,7 +1119,7 @@ impl<P: Into<Motion> + 'static> Session<P> {
         if let Some(attempt) = &mut self.attempt {
             attempt.drawn |= !frame.drawings.is_empty();
         }
-        self.nav = Navigation::read(&self.scene, &self.display, None);
+        self.nav = Navigation::read(&self.scene, &self.display, None, Default::default());
         self.ack = Some(frame.acknowledgement);
         self.dirty = true;
         Ok(())
@@ -1152,6 +1154,10 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
                 pictures: &self.pictures,
                 size: self.size,
             },
+            sampling: Default::default(),
+            joins_press: false,
+            #[cfg(all(feature = "commands", feature = "origin"))]
+            collection_modal: None,
             nav: &self.nav,
             media: self.media.as_deref(),
             engine: &self.engine,
@@ -1307,6 +1313,14 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
         self.publish()?;
         Ok(None)
     }
+    #[cfg(feature = "commands")]
+    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String> {
+        let delivered = self.engine.pick_files(target.node, wire)?;
+        if delivered {
+            self.settle()?;
+        }
+        Ok(delivered)
+    }
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             #[cfg(feature = "activity-queries")]
@@ -1352,7 +1366,7 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
         let due = activity::next_deadline(self.activities.as_deref_mut(), due);
         self.clock
             .as_ref()
-            .map(|c| due.map_or(c.next, |at| at.min(c.next)))
+            .and_then(|c| c.poll.deadline(due))
             .or(due)
     }
     fn wake(&mut self, now: f64) -> Result<(), String> {
@@ -1429,7 +1443,7 @@ impl FieldEvents {
             {
                 engine.terminal_hover(t.node, over)?;
             }
-            Action::Submit(t) if current(t) => engine.terminal_submit(t.node)?,
+            Action::Submit(t, _) if current(t) => engine.terminal_submit(t.node)?,
             _ => {}
         }
         Ok(())

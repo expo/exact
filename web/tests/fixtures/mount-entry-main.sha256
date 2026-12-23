@@ -2,15 +2,19 @@
 # and web/tests/auth-cookie (auth), in release (false) and development (true).
 # Resource-only transactions omit mutation queues and their slot lookup in both modes (LLP 1172.011 E10).
 # The keyed fixture records the failed member before the recovery snapshot (LLP 1262 §4).
-# Read-only keyed responses reuse the source name and origin stored with each row.
+# Read-only rows supply the source name and origin. Only writes need a mutation scheduler.
 # Development metadata includes per-edge style and visibility (LLP 1172.002 E7) and the web font smoothing property (LLP 1172.011).
 # Updated for 64 MiB streaming response body ceiling (LLP 1241 / I027), auth.js pagehide teardown (LLP 1245 Wave 2),
 # static-web release CSS/single-session specialization, release request retirement out of `book` (LLP 1247.002),
 # Format-7 development site metadata (LLP 1248), development console.error logging for unobserved resource failures,
 # bounded release resource.js history, and auth.js peer-leave TTL + CommitRefused backoff (LLP 1184).
-6f0e5e3ddb2762ca44637ed335a203aca637325bbdb51f674353f7a465dc9d56  root-false
-ebb2d67f75ff160e1c044b0e859b85d61353333e7813d3affcd9baf6468ca898  root-true
-115a1121a644d8b6c4b3de735b9065282e9537145833ce1e026d9364582457bf  keyed-false
-89ea1b35dc54b154a39b49ce00f27662830234a3d0109b15c72d13524ff5ecbf  keyed-true
-3ab340cbe7e4440f469500c43262032e131900acbab4f83e6bb6088321cb13f3  auth-false
-4bad760bafa229de24442a7590bd7574ada3582349ed1b829759de37fbddeefb  auth-true
+# Cookie sessions check Exact-Login and confirm sign-out before leaving the page (LLP 1172.009 E5 and E15).
+# The auth page can swap the rows around a focused control when its session changes, so it leaves that control in place.
+# The root release page emits fixed GET URLs and evaluates independent gates once per update.
+# Development pages print why a turn was refused.
+d2bd3f6bc2c71618bdb79b19edc247b9c6a886bb0c241c507b0ef39fd62d7071  root-false
+8dd343e9447e48d267ffbfc67ad494638fddf5d08025d148e7d715f0f5b69d0d  root-true
+4e787c48f9113eec8669176c20db13047b6ba53e5934880e00ade2ddbc38d139  keyed-false
+7f8fae742b323a3381737e26c6b480c4e35d511b7f1eb6e9aba188a60e25c992  keyed-true
+adc93e5b9bf626388b64f444cfe7be08159618ffe3bb35e06df3dd1e3137d92e  auth-false
+bbe22d28f16b3a0af6d4e37f94caec1f0600d06d4a3c7786ba880cac90392d4e  auth-true

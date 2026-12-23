@@ -35,14 +35,44 @@ fn closed_input(event: exact_engine_api::Event) {
         } => {
             let _ = (target, kind, request, value);
         }
+        Event::MousePress {
+            node,
+            x,
+            y,
+            modifiers,
+        } => {
+            let _ = (node, x, y, modifiers);
+        }
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        Event::Touch(touch) => {
+            let exact_engine_api::Touch {
+                node,
+                mount,
+                phase,
+                offset,
+                client,
+            } = touch;
+            let _ = (node, mount, phase, offset, client);
+        }
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        Event::Reveal { node } => {
+            let _ = node;
+        }
         Event::KeyboardHeight { points } => {
             let _ = points;
         }
-        Event::Press { node } | Event::ContextMenu { node } => {
+        Event::Press { node } | Event::ContextMenu { node } | Event::Enter { node } => {
             let _ = node;
         }
-        Event::Text { node, text } => {
+        Event::Text { node, text } | Event::Paste { node, text } => {
             let _ = (node, text);
+        }
+        #[cfg(not(exact_core_no_std))]
+        Event::Pick { node, wire } => {
+            let _ = (node, wire);
+        }
+        Event::Field { node, action } => {
+            let _ = (node, action);
         }
         Event::Back => {}
         Event::DismissModal { modal_root_visit } => {

@@ -329,7 +329,10 @@ html[data-sidebar="hidden"] [data-testid="page-layout"] {
 
 [data-testid="agent-prompt-copy"]:active,
 [data-testid="setup-more"]:active,
-[data-testid="agent-pill"]:active {
+[data-testid="agent-pill"]:active,
+[data-testid="placeholder-docs-link"]:active,
+[data-testid="placeholder-start-link"]:active,
+[data-testid="placeholder-agents-link"]:active {
   transform: scale(0.98);
 }
 
@@ -436,6 +439,7 @@ dialog#search::backdrop {
   border: 0.5px solid var(--color-border-secondary);
   border-radius: 5px;
   padding: 1px 5px;
+  overflow-wrap: break-word;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }

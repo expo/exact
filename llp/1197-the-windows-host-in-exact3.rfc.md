@@ -20,7 +20,1476 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
-- **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. The loose-plan preview checks at load and has no update channel.
+- **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
+- **Display stills.** The optional `screen-capture` link exposes
+  [the Windows provider](../modules/packages/screen-capture/src/capture.rs)
+  to Rust hosts under LLP 1172.008.000. Before arming a capture action,
+  call `Consent::request` with the session's grants. Require `native.module`
+  for `screen-capture` with `captureScreens` and ask for one capture of all
+  displays. Drop unused consent on session teardown. The action consumes
+  consent and checks the current grants. The worker samples the physical
+  pointer after enumerating displays. Refuse a pointer outside the captured
+  displays or a layout change during capture.
+  Start Windows Graphics Capture on every monitor before reading back
+  any still. The first frames can have different timestamps. Publish the
+  overlay only after the worker returns a complete set on unchanged bounds
+  and DPI. Keep the returned `Capture` in the requesting session and drop
+  it at teardown. The drop takes the lock under which the worker reads the
+  pointer and starts each display, so nothing starts after it returns. A
+  capture already under way returns no picture.
+  Convert local 96-DPI drag endpoints with each display's `desktop_edge`,
+  then clip the ordered physical rectangle with each display's `crop`.
+  [Check](../modules/packages/screen-capture/src/capture/tests.rs) a
+  negative origin at 144 DPI beside a 96-DPI display. Verify native pixels
+  with an owned window. Monitor qualification remains attended.
+- **Build diagnostics.** Name the authored input relative to the workspace.
+  Preserve the compiler's location, diagnostic code and message. For a
+  [missing binding](../host/windows/tests/loopback.rs), point to the name
+  in Contract. Keep TypeScript's per-file diagnostics for imported code.
+- **Full screen.** Link `full-screen` and set `Sources::FULL_SCREEN` for
+  a Windows display such as Player or Files. With the display focused and no
+  pointer capture, plain F11 toggles the [window frame](https://devblogs.microsoft.com/oldnewthing/20100412-00/?p=14353).
+  Keep the current window and fit its client to its monitor. Save
+  [placement](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowplacement)
+  per window. Restore it on F11 or Escape before handling another
+  Escape in Contract. Ignore repeats of both plain keys. Keep the
+  queue, playback, preview and picture size choices in Contract.
+  [Check](../host/windows/tests/desktop/mod.rs) normal and
+  maximized windows and the original bounds after Restore.
+- **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
+  for authored faces on a DirectWrite display. Keep the inversion
+  of built-in button faces. Inset both strokes so a clipped row
+  keeps its outline. Draw a two-DIP outer stroke and a one-DIP
+  inner stroke. Use black over white in a light scope and reverse
+  them in a dark scope. Preserve the fill and label inside the
+  borders. [Check](../host/windows/tests/labels.rs) the rounded
+  corners, label pixels and focus change at 96, 120, 144 and 192 DPI.
+- **Window title.** Admit one permanent `head` with only a title
+  directly under the root view of a display. Use the shared desktop
+  title after a successful turn, including a track change while
+  minimized. Keep the latest change in the window's mailbox. Post
+  once while a change is pending. Release the mailbox before setting
+  the caption on the window thread. Use **Exact** for absent, empty,
+  null-containing or oversized titles. Limit titles to 4,096 UTF-8
+  bytes. [Check a changing Unicode title](../host/windows/tests/desktop/mod.rs).
+  Give Chat history a fixed title. Local Chat can show the latest
+  request status in fixed words. Keep the title neutral in history,
+  review and export. Report a [complete answer](../host/windows/tests/loopback.rs)
+  only after the request succeeds, including while minimized. Never
+  put message text or a model name in the title.
+  In Files show the path within the
+  chosen folder. In Sheet flag unsaved changes while at least one
+  edit remains applied.
+- **Close requests.** With `before-unload`, admit one permanent root
+  view listening for `beforeunload`. The [window thread](../host/windows/src/win32/closing.rs)
+  flushes pending edits and queues one ordinary close request at a
+  time. Leave the window open during composition or a pending save.
+  The shared display settles the handler and honors `preventDefault()`
+  for that request. Keep clipboard and save operations available after
+  a veto. An explicit `close()` from a button or key skips the handler.
+  Leave `close(id)` outside this window operation.
+  Before exiting, compare each editor's native revision with the one
+  the app saw for that field. Only the worker waits for this decision.
+  A committed session end bypasses the handler and invalidates pending picker results.
+  This preview offers no recovery guarantee on shutdown.
+  [Sheet](../host/windows/tests/sheet/app.rs) asks before discarding
+  applied changes or a nonempty draft that differs from its loaded
+  value. Focus **Keep editing**. Withdraw confirmation on an edit.
+  Saving a copy leaves the original and the warning unchanged.
+  Put both the discard prompt and the sort preview below the draft
+  and Find. Native fields move separately from the rendered page.
+  [Keep both rectangles fixed](../host/windows/tests/sheet/sort.rs)
+  while opening or dismissing a prompt.
+- **Application functions.** A packaged display can bind a trusted
+  Contract to a window's [source provider](../host/windows/src/lib.rs).
+  Reject a reference outside its declared names before opening the
+  window. The loose-plan runner links no provider. Both paths refuse
+  native modules. Use the asynchronous answer and mailbox in
+  LLP 1231 D8. The mailbox wakes only its own window. Settle after
+  installing the wake to cover an early answer, then on each input
+  turn so a full queue cannot strand a reply. A late answer holds
+  neither the window nor its input channel open. [Check the idle
+  and closed cases](../host/windows/tests/window.rs).
+- **Declared reads.** With `reads`, both paths run a plan's `GET`
+  sources on the [workers](../host/linux/src/reads.rs) of LLP 1231.000
+  D7. The declared URL is the authority. Admit HTTPS and numeric
+  loopback HTTP. Refuse a body, custom headers and the serving origin
+  before opening the window. The feature is optional because it links
+  a TLS client. A plan without a fetch starts no worker. A packaged
+  window with the local service grant below keeps that narrower
+  carrier. [Check](../host/windows/tests/feed.rs) a load at startup,
+  its wake and the refused requests.
+- **Pictures by URL.** With `web-pictures`, show PNG, JPEG and static
+  WebP images whose source is an address that a declared read could
+  use. Decode them with the [static decoder](../host/linux/api/src/images.rs)
+  and bound the longer side to 1,024 pixels. Give pictures workers of
+  their own, since a full queue refuses a data read. Request a source
+  once while it stays mounted. Keep 32 MiB of decoded pictures for
+  sources that return, and wait ten seconds before retrying a failure.
+  A window's own picture provider takes precedence. [Check](../host/windows/tests/web_pictures.rs)
+  the wake, a return, a broken file and a refused address.
+- **Drag and drop.** Inspect the decoded plan with the same
+  [transfer check](../engine/core-plan/src/native_tables.rs) as
+  LLP 1231.000 D21. Refuse drag sources, drop targets, spring loading
+  and transfer handlers before opening a window without a presenter.
+  Include [inactive branches](../host/windows/tests/window/pointer.rs).
+  The Windows shell can still supply a folder at launch.
+  With `text-drag` and `Sources::DRAG_TEXT`, accept the
+  [text link](1263.003-typed-drag-and-drop.rfc.md) in a package
+  with an admitted clipboard writer. Keep a separate copy button.
+  [Check](../host/windows/tests/window/transfer.rs) the grant, plan,
+  pressed target, gesture threshold, cancellation, stale presentation,
+  repeated reads and import by a Windows rich edit control.
+  The optional [native text receiver](../host/windows/src/field/control/receive.rs)
+  handles an editor insertion under D2. It grants no access to files
+  and enables no Contract drop handler.
+- **TypeScript calls.** Link the [application worker](../host/linux/src/worker.rs)
+  only when selected. Reuse LLP 1231.000 D25 and LLP 1208. Verify the
+  bundled bytecode against the plan and its native source partition
+  before opening the display. Run one interpreter off the engine and
+  window threads. Deliver replies with the original request and window.
+  A package can bind the native partition on that same serial worker.
+  Decode the argument list there and return one value or failure per
+  call. Keep each binding and its captured state local to the window.
+  [Check missing exports, invalid bytecode, the source partition and
+  typed delivery](../host/windows/tests/window.rs).
+  Launch Chat and Sheet with one explicit path or show a
+  [single-file picker](../host/windows/src/win32/choose.rs) when
+  there are no paths. Cancel before starting the worker. Reject
+  multiple paths. Use the same snapshot checks for a choice and
+  an argument. Reserve multiple selection for apps that accept
+  it. Both modes can [read the dialog results](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileopendialog-getresults)
+  after the dialog succeeds.
+  With `new-document`, [add a button](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifiledialogcustomize-addpushbutton)
+  to the existing Open dialog. Scope the event handler to that dialog.
+  On activation [close the dialog](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifiledialog-close)
+  as cancelled and record **New** only if the close succeeds. Read no
+  selection even if the user has typed a path. Ordinary cancellation
+  still exits. Sheet offers **New blank table** and starts at A1 with
+  a six-column, 20-row TSV in memory. The normal parser, edit history
+  and Save a copy apply. [Check](../host/windows/tests/sheet/history.rs)
+  the empty and edited exports, undo, redo and reopening.
+  Run the picker and the window in the same single-threaded
+  apartment. Closing the dialog must leave the apartment active
+  so UI Automation can still reach the editing controls.
+  [Check the handoff and final release](../host/windows/tests/desktop/mod.rs).
+  A packaged [picker](../host/windows/src/win32.rs) can return a
+  string to its caller. Opt in with `picker-result`. Name an initially
+  empty root string. Set it only in an accept action that closes the
+  window. After a successful close, deliver the result for a pointer
+  release, nonrepeated Enter or Space, or a UI Automation invocation
+  of a current button under D5. Focus alone cannot accept a choice.
+  A packaged picker may
+  additionally bind one Ctrl+letter to one [explicit result](../host/windows/src/picker.rs).
+  Require that exact result, a lowercase ASCII letter, Ctrl alone
+  and no repeat. In a native input let the text service
+  and editor go first. Do not route a shortcut during composition or
+  after the field loses focus. A system close, Escape, cancellation
+  or an error cannot carry a choice. The caller checks the key against
+  its own offers before acting on it.
+  In Chat and Sheet wait for the input request to succeed before
+  calling the script. On failure offer a manual retry against the
+  open snapshot. Preserve the draft and applied edits. Withhold
+  copy and export after failed recalculation so a previous result
+  cannot stand in for the current edits.
+  [Interrupt one request](../host/windows/tests/document/retry.rs)
+  and check recovery in both packaged plans.
+- **Folder access.** [Files](../apps/files/app.contract) uses an
+  embedded plan. [Open the selected directory](../fs/src/documents.rs)
+  from a local drive, one component per held parent. Reject reparse
+  points throughout the path, including a junction above the selected
+  directory. For selected directory documents, request
+  [no recall](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile)
+  on file opens. Check each held handle for
+  [offline or recall-on-data-access attributes](https://learn.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants)
+  before reading or enumerating. Refuse either. Keep the separate
+  known-folder policy. [Check](../fs/src/windows_directory.rs)
+  a marked file alongside a locally available one.
+  Give a worker the directory handle selected at
+  launch and a read grant for one [document](../host/windows/files/main.rs).
+  Keep paths and handles in the worker. Return display names, sizes,
+  modification times, kinds and opaque navigation keys. Resolve only the root, current
+  directory, parent and folders on the current page for navigation.
+  Keep separate keys for regular files. Read contents only for
+  **Preview**, **Photos** or explicit text searches. Use the same document grant and directory
+  handle. For text, limit the filesystem result to 12 KiB of UTF-8 before
+  decoding. Strip one leading byte order mark. Reject control characters
+  except tabs and line endings. Render plain text. Expand a successful
+  text preview in place. Give its scroll view keyboard focus and
+  suspend row navigation. Escape restores the list and reveals the
+  selection by key. Keep the text until the preview closes. [Check a
+  file that changes during reading](../host/windows/tests/files/folder.rs).
+  Offer **Copy text** and Ctrl+Shift+C for a nonempty text preview
+  in either view. Use the packaged clipboard grant to send the
+  complete open text without line numbers, even if the file changes.
+  Include the file key in the command ID and its name in the
+  accessible label. Keep Ctrl+C for names outside the filter.
+  Offer the same text from a link to the reader. A click opens
+  the reader. A drag leaves the current preview in place.
+  [Check](../host/windows/tests/files/selection.rs) a stale command,
+  a changed file, empty and invalid files and the 12 KiB boundary.
+  Close the preview when the filter or selection changes. Retire previous keys on a
+  successful page read. **Search folder** submits a term of up
+  to 128 UTF-16 units. Match immediate names by lowercase substring
+  before sorting and paging. On Windows with `file-picker`, provide
+  [`sort_file_names`](../host/windows/src/win32/choose.rs) for display.
+  Use the [Windows shell comparison](https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-strcmplogicalw)
+  on the worker. Break ties by the exact name. Files uses this order
+  for both searches and All names. Reverse the whole listing for Z–A.
+  [Check a numbered series across pages](../host/windows/tests/files/folder.rs).
+  The order can vary by Windows release. Keep filesystem results and
+  entry identity independent of it. Return the applied term, count and page
+  with the rows. Clamp the page if the directory shrinks. Request
+  metadata for up to 128 entries. Keep a selection on the
+  current page by entry key. Retire it when the listing changes.
+  Filter that page in Contract without another directory read.
+  For a name listing with more than one page, Ctrl+G can request
+  up to 8,192 sorted names from the same directory and submitted
+  search. Limit the UTF-8 payload plus four bytes per name to 1 MiB.
+  Keep pages available beyond either limit. Issue no entry keys,
+  retire none and read no metadata or contents for this list.
+  Virtualize and filter the result in Contract. For a single
+  selection, reveal the exact name at its new position. Start at
+  the first name if the entry is missing or the filter changes.
+  In the list, Page Down and Page Up move by the number of whole
+  rows that fit less one, with a minimum step of one. Use the current
+  viewport and spacing. Clamp to the filtered names, reveal the
+  highlight and focus **Show on page** without another directory read.
+  Escape keeps the page selection after moving through the names.
+  Include the highlighted name in the accessible label and
+  identity of **Show on page**. Moving the highlight cancels
+  a held press. On selection, find the exact name in a fresh
+  listing before paging. Reveal it by its new key without opening it. Show
+  an empty selection if the name disappeared. A name identifies
+  the current entry only. [Check cancellation, insertion, removal,
+  filtering, paging at four scales and both bounds](../host/windows/tests/files/names.rs).
+  Show the current name order in the folder bar. Reverse the sorted
+  names before paging, including the candidate names for text search.
+  Changing name order returns to the first page with the current filter
+  and search. New folders inherit the current name order.
+  In a name listing, sort the current page in Contract. **Largest on
+  page** uses descending byte count. **Newest on page** uses descending
+  modification time in milliseconds from the same stat result. Show
+  the date and time to the minute in UTC, including in the button name.
+  Treat zero as unknown and put those files last among files. Keep name
+  order for ties. Put folders after files and unavailable entries last.
+  Keep the page sort through filtering, paging and refresh. Reset it on
+  a change of name order, a new folder or a text search. Keep All names
+  in name order. Changing the page sort clears groups and reveals a
+  single selection by key. Keep its preview.
+  [Check page boundaries, copying, history and photo order](../host/windows/tests/files/selection.rs).
+  Paging and refresh keep the submitted term and page filter.
+  Opening a folder, Home, Up and **End search** start a read without
+  either filter. Keep the text in the editor and label the list as
+  unfiltered. The next edit filters the page, even if the read is
+  still pending. Enter can submit the retained text for the new folder.
+  **Back** requests the previous page and submitted name search using
+  the current listing's parent key. Keep at most 32 parent visits in
+  Contract. Store the child name, page number, both sort settings, search and
+  filter for each step. Keep up to 32 return steps for **Forward**.
+  On Back select the exact child folder by its fresh key if visible
+  on the restored page. Reveal the row once without moving focus.
+  Editing the filter, choosing another row or requesting another
+  listing cancels the return. A file of the same name cannot match.
+  Offer it only when a folder of that exact name is on the visible
+  page. Use the new listing's key. Restore a name search and page in
+  either direction. After a content search return to the child's
+  first page without reading file contents. Opening a folder directly,
+  Up, Home and **End search** clear the forward steps.
+  Apply the previous page filter only if it still matches the draft.
+  Up discards one visit. Home clears the history. [Return through two
+  folders](../host/windows/tests/files/folder.rs) and clamp the page
+  after a removal.
+  **Find in .md and .txt** searches the contents of immediate files.
+  Select matching extensions before sorting. Page the names before
+  reading any text. On the worker, apply the same 12 KiB text checks
+  as Preview to one file at a time. Never search a partial file.
+  Match a literal substring of a single line after lowercasing both
+  strings. Show the first matching line number and up to 160 source
+  characters. Mark omitted ends. Count hits and skipped entries per
+  page and keep Next available on an empty page with more names.
+  Only submitting a text search, changing its page or refreshing it
+  starts a scan. Preview reopens the selected result. Find matching
+  lines in that copy. Treat CRLF, LF and CR as line endings. Reveal
+  the first match in a numbered virtual list without taking focus.
+  Fit three single lines in the compact preview. Show one line before
+  the match when available, as in the expanded reader.
+  Keep the same match through expansion and collapse. In the expanded
+  reader, F3 and Shift+F3 wrap through matching lines without another
+  read. A new preview starts at the first match. In either view,
+  if none remain, say so and keep the text readable.
+  Keep text search in source view to preserve line numbers. In an
+  expanded Markdown file outside text search, start with source and
+  let Ctrl+R switch between it and a single Markdown label. Retire
+  the old command and return focus to the reader. Links stay inactive.
+  [Copy and drag](../host/windows/tests/files/selection.rs) always
+  offer the opened source, including markup. Switching views cannot
+  read the file again.
+  Hide list sorting, search actions and paging while reading.
+  Keep the name filter mounted. In an expanded .md or .txt file,
+  use Left and Right to open adjacent text files in filtered page
+  order. Skip folders and other suffixes. Stop at the page edges.
+  Reset formatting and match position on each move. Bind each press
+  to the current file. [Keep navigation available after a failed
+  read](../host/windows/tests/files/selection.rs). Escape returns
+  to the selected row.
+  Centre the file list and controls in at most 1,120 layout pixels.
+  Keep the filter in place while an expanded text preview narrows to
+  816 pixels including padding. Give the expanded picture the full
+  available width. [Check](../host/windows/tests/files/selection.rs)
+  the reader, picture and filter on resize, a moved match, a file that
+  changes while open and a match at the 12 KiB limit.
+  Key the results by the lowercase search term. Start a new set
+  of matches at the top, keeping the filter editor mounted.
+  Match the row highlight by the same key. Filtering changes the row
+  number. Hide the selection and its actions while the entry is filtered out.
+  Arrow keys move one row. Home and End reveal the first and last
+  row on the page. In a name listing with one selected row and no
+  extra page filter, Down at the end or Up at the start can cross
+  one page. Request a fresh listing with the same search and order.
+  Reveal the first row going forward and the last going back. If
+  the folder shrinks past the requested page, use the last row
+  available. Keep the new keys even if an edit to the filter
+  cancels selection. Leave file contents alone. Require a fresh
+  Enter on the new page to open the selection.
+  [Check both directions, a late reply, an old Enter and a removal](../host/windows/tests/files/selection.rs).
+  Focus **Open** for a folder and **Preview** for a file. Enter and
+  the first shortcut menu command open the folder or toggle the file
+  preview. Escape closes a preview and keeps the file selected.
+  Give Open, Clear, Preview and Copy name an ID that includes the
+  selected entry key. Distinguish Preview from Hide. Changing the ID
+  cancels a held click, including while viewing an expanded picture
+  (LLP 1231 D11). Keep the same focus target for successive arrows.
+  [Check](../host/windows/tests/files/selection.rs) a return to the
+  same file, two folders and a fresh Enter after a canceled press.
+  Include the selected name in the accessible labels of **Open**,
+  **Preview**, **Hide**, **Clear** and **Copy name** for one item.
+  When a keyboard step leaves focus on **Preview**, include
+  the file's byte count. Name each ordinary row with its folder status,
+  byte count or unavailability. Keep the matching line and excerpt
+  in the accessible name of a text result.
+  [Check the labels after moving focus](../host/windows/tests/files/selection.rs).
+  In the page list, extend a selection with Shift and Up, Down,
+  Home or End. Shift-click extends from the same starting row in
+  either direction. Without a selection, Shift-click selects one
+  entry, even a folder. Use the index in the filtered list. A
+  plain click on a folder opens it.
+  Ctrl-click adds or removes just the clicked entry without opening
+  a folder. Anchor the next range on the active entry. When removing
+  that entry, use the first remaining one. Restore single selection
+  when one remains and clear it when none remain. Ctrl+Shift adds a
+  range by click, Up, Down, Home or End. Shift alone replaces it.
+  Resolve membership in filtered list order and expose it through
+  `aria-pressed`. Show check marks for a multiple selection.
+  Ctrl with Up or Down focuses a row and preserves selection.
+  From a focused row, Ctrl+Space toggles that row once per press.
+  Bind the filtered index on the button so Tab also changes the
+  target. Use the stable entry key for both reveal and focus.
+  Release the selected keys on a filter edit.
+  **Select same extension on page** in the shortcut menu replaces
+  the selection with files on the filtered page that share the
+  selected file’s final extension. Compare the lowercase suffixes
+  after the last dot. Require text before and after that dot and
+  at least two files. Keep the chosen file as the range anchor.
+  [Check a folder, a dotfile and a match outside the viewport](../host/windows/tests/files/selection.rs).
+  Ctrl+A selects the current filtered page. Preserve
+  native text selection in the filter. Resolve both ends by entry
+  key in the same ordered page. Reveal the active end and show the
+  selected count and page scope before copying. For files, display
+  compact binary sizes and retain the byte count in the detail view.
+  If every selected row is a file, sum its page snapshot bytes before
+  rounding to tenths. Include offscreen rows. Omit the total for a
+  mixed range and never traverse folders to compute it. Clear a range on
+  Escape, filter edit, reload, navigation, sorting or mode change.
+  A plain arrow or context menu selects a single row again.
+  With the packaged clipboard grant, one explicit copy sends only
+  the selected display names in list order, one per line. Include
+  selected rows outside the viewport. Bind the range button to the
+  page revision and selection version, even if the endpoints repeat.
+  Refuse the whole list above 21,845
+  UTF-16 units including LF separators. Even three UTF-8 bytes per
+  unit fit the 64 KiB limit before Windows expands line breaks.
+  [Check](../host/windows/tests/files/selection.rs) that a held
+  press or an old key cannot copy a changed selection.
+  [Check navigation,
+  virtualization, shortcuts and stale keys](../host/windows/tests/files/folder.rs).
+- **Open a dropped folder.** An embedding with `folder-drop` and
+  `Sources::OPEN_FOLDER` can receive a
+  [shell drop](https://learn.microsoft.com/en-us/windows/win32/shell/wm-dropfiles).
+  Treat a drop as an offer, even from a process on the same desktop.
+  [Copy](../host/windows/src/win32/incoming.rs) one absolute drive
+  path of up to 512 UTF-16 units. Reject malformed text, controls and
+  directional overrides. Release the shell data before asking for
+  confirmation. Default to No. Admit one offer per window through
+  launch. Leave the loose viewer closed to drops.
+
+  After confirmation, the Files worker opens a local folder through
+  the same directory walk as the picker. Pass that directory as the
+  standard input handle of a new instance. Use its name only for
+  display. Give the new instance its own document grant and entry
+  keys. The original session never sees the dropped path. This
+  gesture opens a window. It cannot copy, move or delete entries.
+- **Secondary press.** Deliver [WM_CONTEXTMENU](https://learn.microsoft.com/en-us/windows/win32/menurc/wm-contextmenu)
+  to the displayed control's `contextmenu` handler. Convert signed
+  screen coordinates to client pixels. Leave the caption to Windows.
+  For a keyboard request use the focused control only if some part
+  is visible. Reject stale frames as for a primary press. Do not
+  invoke `press` or authorize a clipboard write. Files selects the
+  row and shows its actions without opening the folder.
+  [Check the two targets at 200%](../host/windows/tests/window.rs).
+- **Shortcut actions.** With `shortcut-menu` link the displayed
+  control's `contextPopover` to one automatic popover with role
+  `menu` in its visit and surface. Resolve that pair before dispatch
+  and again after `contextmenu` updates selection. Honor
+  `preventDefault()`. Read one to 32 named buttons, each with a
+  press action that hides the same popover. A missing target,
+  unsupported child, control character in a label or label longer
+  than 256 UTF-8 bytes rules out the whole menu.
+
+  Keep at most one [shortcut menu](../host/linux/src/host/shortcut.rs)
+  per display. Accept a choice once, from the same presentation.
+  Recheck the scene revision, owner, labels, actions and disabled
+  states before pressing the chosen button. A new request invalidates
+  the old one even when the commands are identical. Files declares
+  its actions in Contract. Only a folder enables Open folder.
+
+  Post a snapshot to the window thread after presentation. Anchor
+  a keyboard request below the visible portion of the focused control.
+  For a pointer use the request point. Show a [Windows shortcut menu](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-trackpopupmenuex)
+  without holding a lock during the nested message loop. Use literal
+  labels and reserve zero for cancellation. Queue the returned command
+  behind earlier input. Drop it on a different frame or lost focus.
+  Only a foreground choice can authorize a clipboard write.
+  [Inspect the native commands and their labels](../host/windows/tests/desktop/mod.rs).
+- **Primary click.** On [button release](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-lbuttonup)
+  take Shift and Control from the message and Alt and Meta from the
+  window thread's keyboard state. Keep these with the signed client
+  point. Use the displayed scale for both the hit and the coordinates
+  sent to the handler. Require the original control to remain under
+  the pointer. Cancel on capture loss or a stale release. A handler
+  can request a trailing `MouseEvent` after its bound arguments
+  (LLP 1190 C10 and LLP 1231 D11). [Check two scales, cancellation
+  and the next Enter](../host/windows/tests/window/pointer.rs).
+- **Display shortcuts.** Forward F5, Alt+Left, Alt+Right and Alt+Up to the existing
+  [shortcut dispatcher](../host/linux/src/host/typing.rs) with the
+  modifiers and repeat bit recorded on receipt. A visible button
+  declares the chord in `aria-keyshortcuts`. If no button takes it,
+  deliver the key name to `keydown`. For a handler that requests a
+  `KeyboardEvent`, preserve Shift, Control, Alt, Meta and repeat.
+  Send the arrow name with Alt for Alt+Left and Alt+Right. Only the
+  dedicated keys send `BrowserBack` and `BrowserForward` (LLP 1231 D10).
+  On the display, map Control with A through Z to a lowercase
+  [key name](../host/windows/src/win32/keys.rs). Preserve Shift.
+  Leave Control with Alt to Windows for layouts that use AltGr.
+  The native editor retains its own input handling.
+  Leave other unrecognized
+  system keys to the default window procedure. Accept the zero-argument
+  `preventDefault()` command handled by the shared display. A keydown
+  handler can keep Enter from pressing the focused button or an arrow
+  from scrolling. [Require the default when the handler lets the key
+  through](../host/windows/tests/window.rs).
+- **Active cell.** Allow the four-argument element form of
+  `scrollIntoView` on the shared display. Reveal the mounted element
+  vertically at the nearest edge. The preview ignores alignment
+  and animation options for an element. Accept
+  `focus(id)` for a mounted target in the same display. Leave the
+  other commands closed. [Sheet](../apps/sheet/app.contract) keeps
+  one grid tab stop on the current address so pressing Enter after
+  a move cannot select a previously clicked cell. Reveal the row
+  by key after a move. Hold Shift while clicking a cell or using
+  the arrows to keep the other corner fixed. Ctrl+A selects the
+  table and Escape collapses the selection to its active cell.
+  During a Find or Go to visit, extending the selection keeps
+  the return address and any protected draft. Escape returns
+  to that address. [Check both directions and an offscreen
+  visit](../host/windows/tests/sheet/find.rs).
+  Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
+  become visible when their original rows are no longer mounted.
+- **Row geometry.** A display can [look up](../engine/core-engine/src/input_scroll.rs)
+  a virtualized row by list ID, key and optional enclosing key. Use
+  the list index, including estimates for unmeasured rows. Return the
+  displayed list node, row top and height. A query cannot move the
+  [addressed window or its siblings](../engine/core-plan/src/state/list/revealed_tests.rs).
+  The presenter owns the actual scroll offset. On a locally drawn
+  display with keyed scrolling, keep the list's measured anchor
+  when applying the revision. Rows measured above the reading
+  position can move its offset without moving its text. Read the
+  settled position before applying new commands. Never send it
+  back as another scroll.
+  - Select `list-seek` for the seven-argument keyed form of
+    `scrollIntoView`. Keep the request in action order on both button
+    presses and key events. Resolve its key after applying the revision
+    that changes the rows. Use the vertical start, center, end, nearest
+    or explicit offset. The preview moves immediately and ignores
+    inline alignment. A seek inside the measured quiet interval finishes
+    in place, including a following focus request. Only a seek that posts
+    a scroll report resolves the key again after measurement. Correct
+    the offset only for the same list node and generation. A later scroll on that
+    list [cancels the correction](../host/linux/src/host/stage_tests.rs).
+    A fixed-height row at its destination needs no further scroll.
+    To focus a distant control, give it the same id as its row's
+    string key. Follow the reveal with `focus(key)`. If the control
+    has yet to mount, retry once with the measured correction.
+    Require the same list and key, an enabled control inside that
+    list and unchanged focus and focus visibility. A later scroll
+    cancels both requests. [Check a different key, scrolling away
+    and moving focus elsewhere](../host/linux/src/host/stage_tests.rs).
+- **One picture per preview.** A packaged window can provide a
+  [picture preview](../host/windows/src/picture.rs). Files chooses the
+  image resource for PNG, JPEG, WebP, HEIC and AVIF extensions. Read up to
+  8 MiB on the directory worker. For local HEIC and AVIF stills, give
+  the authorized bytes to the installed WIC HEIF decoder (LLP 1172.000 E8).
+  Limit the first frame to 8,192 pixels per side and 16,777,216 pixels
+  in total. Scale in WIC before copying straight RGBA, with a long edge
+  of at most 192 pixels for thumbnails or 1,024 for previews. Preserve
+  the source dimensions. A missing codec leaves an empty thumbnail and
+  a preview error. [Check both sizes and formats](../host/windows/tests/files/wic.rs)
+  with `cargo test -p exact-windows --features files,embedded-pictures --lib seeded_wic`.
+  Use the [static decoder](../host/linux/api/src/images.rs) for PNG,
+  JPEG and WebP with its dimension, pixel and format limits. For local pictures
+  above 4,194,304 pixels, Files can also request a reduced JPEG
+  from the same bytes. Keep the 8,192-pixel side limit and allow
+  up to 16,777,216 source pixels. Accept only sequential DCT in
+  grayscale or RGB. Progressive scans can retain coefficients for
+  the entire source. Use the smallest supported decode size that
+  covers the requested long edge. Check the reduced pixel count
+  before decoding. Keep embedded pictures on the ordinary path.
+  [Check orientation, admission and thumbnails](../host/windows/tests/files/selection.rs).
+  Scale to a maximum edge of 1,024 pixels. Give Contract the original
+  oriented dimensions and a fresh opaque key. Serialize publications
+  on that worker. Keep at most one pending and one mounted preview.
+  Limit each to 4 MiB of RGBA. A reply mounts the key through the ordinary resource
+  ticket. Only the matching source can take the pixels. Reuse them
+  across repaints and discard them on unmount. A missing key cannot
+  start I/O. [Check](../host/windows/tests/files/folder.rs) foreign
+  keys, replacement, resizing and dismissal. Reject loose image plans.
+  Use the shared still provider (LLP 1231 D9) for Files and Chat.
+  Smooth scaled previews and thumbnails as they are drawn. This
+  keeps one mounted image across window sizes without another raster.
+  Keep video on its own provider.
+  Expand and collapse the same mounted preview. While expanded,
+  step through picture keys on the current filtered page, retaining
+  failed items in order. On return reveal the selected file in the
+  list or its group in Photos. [Check the mounted copy and both return
+  paths](../host/windows/tests/files/selection.rs).
+- **Thumbnails.** A press on **Photos** requests up to four matching
+  pictures in filtered page order, starting with the group containing
+  the selected picture. Changing groups issues a fresh request.
+  Retire the group when the expanded viewer replaces the thumbnails.
+  Returning to Photos requests the visible group again, even when
+  the selection stayed in the group. Unmounting a thumbnail releases
+  its pixels, so its previous key cannot restore it.
+  Selecting a tile, scrolling and resizing read no files.
+  Left and Right step through pictures on the filtered page across
+  group boundaries. With a preview open, request the adjacent preview
+  too. Stop at either end without another read. A failed preview
+  keeps its place so the next step can open a readable picture.
+  In Photos give the preview at least 184 logical pixels and two
+  thirds of the shared height when there is room. Resize from the
+  mounted picture without another read.
+  The directory worker accepts one to four distinct keys. For each,
+  use the same grant, size limit and decoder as the full preview.
+  Scale to a maximum edge of 192 pixels. A failed read or decode
+  leaves an empty source in its original position. Keep its name.
+  Retain at most four pending and four mounted thumbnails per window,
+  up to 576 KiB per group in addition to the full preview. Reuse the
+  [desktop call key](../host/linux/src/answer.rs) to stop between
+  reads and check the owner again before publishing. An in-progress
+  read or decode can finish. Replacing or closing the group retires
+  pending thumbnails. [Check](../host/windows/tests/files/folder.rs)
+  cancellation during the first read, partial failure, paging,
+  selection and preview while thumbnails remain mounted.
+- **Conversation history.** [Chat](../apps/chat/app.contract) and
+  Sheet share a [verified document binding](../host/windows/script_file.rs).
+  Load one explicitly selected local conversation of at most 1 MiB.
+  [Parse](../apps/chat/app.ts) up to 4,096 messages in TypeScript.
+  Admit up to eight [embedded images](https://docs.ollama.com/capabilities/vision)
+  per message within the file limit. On explicit selection, decode
+  standard base64 on the document worker and publish one picture
+  through the same preview as Files. Never resolve a path or URL.
+  Let the reader expand a picture in place with Ctrl+E. Keep the
+  search field steady and the message selected while the list is
+  hidden. Restore the selected row on Escape, then the text on a
+  second Escape. [Check](../host/windows/tests/chat/app.rs) the
+  painted area and row after expanding from the end of a long list.
+  A failed decode leaves the text available. Retire the picture on
+  message navigation, filtering or dismissal. Check replacement,
+  failure and late replies against the displayed pixels.
+  Reject unsupported content before displaying the thread. Keep
+  selection, full-message search and reply filtering in Contract.
+  **Star** or Ctrl+D in message details toggles a mark for the
+  original message number in this window. A held press cannot follow
+  a change of message. Keep the numbers in conversation order.
+  **Starred** selects these messages before applying search and the
+  other filters. Return from context by message number so changing
+  the marks before a result preserves its passage. When a result
+  disappears, choose its successor, then its predecessor. If neither
+  remains, focus the filter. [Check](../host/windows/tests/chat/app.rs)
+  passage selection, removal and keyboard focus.
+  From **Starred**, offer to save the filtered list as one Markdown
+  note. Keep original bodies in conversation order. Identify the
+  author and message number in each heading. Report omitted images
+  before saving and in the heading. Exclude image data and hidden
+  messages. Count UTF-8 body bytes in TypeScript. For ASCII bodies,
+  use the string length to avoid a byte array per message at launch.
+  Include the ASCII headings and line breaks in the 64 KiB limit. Hide the
+  command in context or on overflow. [Check a queued command across
+  filtering and the last byte](../host/windows/tests/chat/app.rs).
+  Intersect these filters with **With images** by counting attachments.
+  Include messages with no caption. Decode only on request. Keep the
+  search field in place when showing the surrounding messages.
+  Key the results pane by query so the first match stays visible
+  on a new search and after clearing the field. Retain the original
+  message number and body for each match. Count nonoverlapping
+  occurrences only in the selected message. Show a short passage
+  around one occurrence at a time. Use the lowercase passage when
+  lowercasing changes the length in UTF-16 units. Advance with **Next**
+  or Enter in the field and wrap to the first passage. F3 and Shift+F3
+  step through passages across the filtered messages and wrap in both
+  directions. On a backward crossing, count occurrences in the destination
+  to select its last one. Reveal that message by its original number
+  without leaving the search field. Keep these keys out of image,
+  thread and context views. Open a match in the full thread by its
+  original number. Keep the result position, query and reply filter
+  while the reader moves through the thread. Return to the same
+  passage. A new query ends that visit and selects the first result.
+  Offer **Read here** for a match in a multiline message. Count
+  line breaks before the match in lowercase text. Display the
+  original lines, treating CRLF, LF and CR as single breaks. Reveal
+  and highlight the matching line in a virtualized list. Follow
+  passage changes without taking focus from Search. Cancel a pending
+  reveal on a new search. **From top** restores the original scroll
+  box. Leave clipboard and export text unchanged.
+  In message details with an empty search, offer **Format** for
+  nonempty assistant replies up to 4,096 UTF-16 units. Use the
+  read-only Markdown label in D3. Keep links inactive. **Source**
+  restores the full text. Focus the top of the reading pane after
+  switching. Show the source again on navigation, search and filtering.
+  Always show source in the thread and in search results.
+  Allow clipboard writing and text export. **Save note** writes only
+  the selected body to a new Markdown file. Use the original message number in
+  the suggested name. Cancel a held Copy text or Save note when
+  selection or formatting changes. Label the copy action **Copy
+  source** when formatted. [Check](../host/windows/tests/chat/app.rs)
+  that a fresh click uses the original text of the selected message.
+  Key the detail pane by message number so a new message opens at
+  the top. Focus its scroll box on selection and after closing a
+  picture. Page Up and Page Down move that pane independently of
+  the timeline. Offer Latest in the unfiltered thread. End reveals
+  the last message in the current list, including filtered results.
+  Offer continuous reading in the full conversation, including
+  after **Show in chat**. Start at the selected message. [Check
+  that Ctrl+Enter](../host/windows/tests/chat/app.rs) from the
+  reader returns to the original filtered result and passage.
+  Virtualize the full bodies and show
+  image counts without decoding. Centre the thread in at most 768
+  layout pixels. Give the header, search row and two-pane view the
+  same 1,120-pixel limit so switching views keeps search in place.
+  [Check the field and selection](../host/windows/tests/chat/app.rs)
+  through resize and opening Details. Page through the focused list,
+  including within a single reply taller than the viewport.
+  Let Details select a message by its original number and Escape
+  restore the starting selection. Editing the search ends reading.
+  Opening history cannot issue a network request.
+  [Filter at the end of the list](../host/windows/tests/chat/app.rs)
+  and verify that the first reply is fully visible. Copy a reply
+  and export a match that extends beyond its preview.
+- **Local model list.** Build [Local Chat](../apps/local-chat/app.contract)
+  separately. Give it no document reader or imported conversation.
+  Show the local address before asking for the
+  [model list](https://docs.ollama.com/api/tags). A packaged app
+  can name one literal HTTP GET on 127.0.0.1 with an explicit port,
+  an exact origin grant and a fixed path. Connect issues one bodyless
+  GET in the first turn of a press. Recheck the method, URL,
+  body and headers at dispatch. Use the desktop read worker and
+  session reply ticket from LLP 1231.000 D7. Disable redirects and
+  proxies. Limit the body to 8 MiB, connection to five seconds and
+  request to fifteen. On window close, shut down that window’s
+  connections, including a blocked read. Check closure at the server.
+  Treat model names as untrusted text. No retry
+  without another press. [Check](../host/windows/tests/loopback.rs)
+  the offline start, grant, path, key handler, redirect, size limit
+  and retry. The GET and the default local question expect one
+  JSON value. Before reading the body, refuse any Content-Type field
+  naming NDJSON, JSON sequences or server-sent events. A single
+  streamed record can otherwise look like a complete exchange.
+- **Taskbar attention for a local question.** A packaged form may
+  request one taskbar flash after an explicit choice for this send.
+  Capture the boolean consent state on the admitted POST ticket.
+  Consume that ticket once. Require a successful terminal HTTP status,
+  an accepted delivery and a true completion derive in Contract.
+  A fragment, history navigation or title change cannot trigger it.
+  [Check](../host/windows/tests/loopback.rs) ordinary and streamed
+  replies, cancellation and a second review.
+  Require the same minimized interval on the worker and window
+  thread. Confirm the window is still minimized and outside the
+  foreground. Use [FlashWindowEx](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-flashwindowex)
+  with [FLASHW_TRAY](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-flashwinfo)
+  and a count of one. Restore and close cancel queued and active
+  requests. Keep message text out of the request.
+- **Local question.** [LocalForm](../host/windows/chat/local.rs)
+  adds one fixed JSON POST path at that same origin. Use the live
+  mutation owner from LLP 1172.000 E12. Require its named source,
+  exact method and URL, one press, the standard JSON headers and
+  a nonempty encoded body of at most 64 KiB. Allow one pending
+  operation per window. Keep the GET limits on single replies.
+  Let an on-wire single reply finish within the process. Never deliver to
+  a retired window. This transient exchange has no durable effect
+  guarantee. Keep operations that need a warning across restarts
+  on their own path under LLP 1231.000 D16.
+  Show the selected model and the draft before asking for confirmation.
+  Keep text clear of the focus border in both the send and export
+  previews. Focus the messages on review. Reset their scroll position when
+  the reader adds or removes the prior pair. Escape returns to the
+  draft without sending. Key **Send once** by the review revision.
+  Changing the pair, streaming or taskbar flash cancels a held press.
+  [Check the outgoing messages and keyboard navigation](../host/windows/tests/loopback.rs).
+  Editing cancels review. Start each review with just the new user
+  message. Allow one explicit addition of the last complete exchange
+  with the selected model. Show the prior question, assistant reply
+  and new question in wire order. Let the user remove the pair again.
+  Cap their combined length at 10,000 UTF-16 units to leave space for
+  JSON escaping, the model name and the envelope. Keep the 64 KiB
+  encoded limit. Never truncate. Capture the reviewed array before
+  replacing the question. Returning to the model list or receiving
+  an incomplete reply makes the previous pair ineligible.
+  On submission, keep the displaced pair in window state only if
+  complete and at most 10,000 UTF-16 units. Keep at most eight such
+  pairs. Show one in full at a time. In **History** or on Ctrl+H,
+  list the earlier pairs in order with a line for each question
+  and reply. Selecting one opens the answer. Escape returns to
+  the previous selection. Browsing preserves the draft and any
+  warning about the latest request. Leave history on review. Never
+  take outgoing context from history. Forget it on return to the
+  model list or close. Confirm before clearing a conversation or
+  closing a window with a draft. Keep the draft on a model switch.
+  Keep the two decisions distinct even on a repeated close request.
+  An edit withdraws either choice. Neither action sends a message.
+  At the close prompt, offer **Save draft…** for nonempty unsent
+  text without a null character. Exclude the untouched sent question.
+  Write only the draft to a new Markdown file the user chooses.
+  Keep the choice open after saving or canceling. [Check](../host/windows/tests/loopback.rs)
+  that a queued save cannot write a later edit.
+  Keep the waiting message in view above a long question. Open
+  each answer at its start below a single line of the question.
+  Let the reader return to the full question. Give the reading
+  pane focus on an explicit switch. Leave draft focus alone
+  when a reply arrives. Offer reply actions only while reading it.
+  Offer **New message** on the latest complete exchange only while
+  the draft still holds the untouched sent question. Hide it during
+  review. Place the command with the reading controls so a reply
+  cannot change the width of the draft or wrap its text differently.
+  Clear the native draft with one reversible replacement
+  (D2). Preserve the exchange and send nothing.
+  While reading a full question, allow **Use in draft** if the text
+  differs and the draft is empty or still holds the untouched question
+  from the latest complete exchange. Bind the press to that view.
+  Replace the draft in one reversible edit. Keep the original exchange
+  intact. Require a fresh review and send press.
+  Open each answer as received. For replies of at most 4,096 UTF-16
+  units that allow copying, offer the Markdown label (D3). Keep the same limit as the draft so the whole reply
+  fits within the Notes reader's tested 16 KiB input. Return focus
+  to the reading pane. Leave partial and incomplete streams in
+  source form. Changing the part or exchange restores source.
+  Offer separate presses to copy or save the original assistant
+  text alone. In the formatted view label the copy action **Copy
+  source**. Bind the buttons to the pair and view so a held press
+  cannot cross a change of reply or formatting. Exclude pending and
+  incomplete replies and the review screen. Require the respective output grant
+  in the same packaged manifest. Suggest a fixed Markdown filename.
+  Refuse nulls and replies over 20,000 UTF-16 units so the whole
+  answer fits the 64 KiB output limit even at three bytes per unit.
+  On **Export chat**, preview every retained complete exchange in
+  chronological order. Warn when any are missing. Exclude drafts.
+  When more than one pair remains, allow an explicit switch to the
+  complete exchange the reader had open. Use its number in the full
+  preview. Apply the same file limits to that pair. Require a new
+  save press after changing the selection. [Check the saved messages
+  and an oversized latest reply](../host/windows/tests/loopback.rs).
+  Put the messages in the tab order. Escape cancels the preview
+  and returns focus to **Export chat**. Reopening the preview starts
+  with all retained pairs.
+  Cancel the preview on edit or model change. Prepare the
+  [offline conversation](../apps/local-chat/app.ts) on the verified
+  script worker while the preview is open. Keep the GET and POST on
+  the loopback carrier. Refuse nulls, messages over 16,384 UTF-16
+  units or a file over 64 KiB including formatting. Default to JSON
+  for Chat. Offer Markdown for Notes with each question and answer
+  under separate headings. Keep the original text and the selected
+  pairs when switching formats. Bind Save to the format and scope.
+  [Require a fresh press](../host/windows/tests/loopback.rs) to save
+  the complete preview as plain text in a new file. Never replay it.
+  Default to [a single reply](https://docs.ollama.com/api/chat). Accept
+  a complete assistant reply as plain text. A failure leaves the
+  outcome uncertain. Preserve edits made while waiting. Keep no
+  journal and never replay or retry automatically. [Check the body,
+  duplicate press, draft and malformed replies](../host/windows/tests/loopback.rs).
+- **Live replies.** Offer streaming during Review under LLP 1016.000 D5
+  and LLP 1172.000 E14. Keep the choice until another toggle or
+  a return to Models. A toggle sends nothing. Show the answer as
+  records arrive and allow edits to the next draft. Follow the latest
+  streamed reply under LLP 1172.002.001 D4. Keep the same scroll
+  through completion. Let the reader scroll away and keep that place.
+  Open previous exchanges and single replies at the top. Stop and
+  window close disconnect. Use a one-minute idle limit. Require assistant
+  records, at most 20,000 UTF-16 units in total, one final `done`
+  and a clean end before offering a reply for reuse. Preserve and
+  label incomplete text. Exclude it from history, clipboard, files
+  and subsequent requests. Check the open socket, interruption,
+  malformed data, late records and a return to single replies.
+- **Copy a value.** A packaged display can link `copy-text`. Require
+  the embedding's `clipboard.write` grant before admitting the
+  one-argument `copyText` command. Keep the loose display closed.
+  A button press or shortcut can copy on its first committed turn.
+  Attach the window's focus interval at input receipt. Reject stale
+  targets, repeats and later replies. Queue at most 16 writes of up
+  to 64 KiB of UTF-8 each. Drop pending writes on focus loss or close.
+  Recheck foreground, visibility and focus on the UI thread before
+  writing Unicode text. Grant no read access. Verify [admission and
+  order](../host/windows/tests/window.rs) and [copying values and
+  formulas](../host/windows/tests/sheet/app.rs). Sheet copies the
+  rectangle in reading order with tabs between cells and a newline
+  between rows. For a single column with multiple rows and an empty
+  last cell, include a final newline. Paste consumes one terminator.
+  [Check the last blank and the byte limit](../host/windows/tests/sheet/history.rs).
+  Reject nulls at import. Count the UTF-8 bytes including any
+  terminator before enabling Copy. A formula can
+  expand beyond the limit even when its source fits.
+- **Audio.** A packaged display can select `desktop-audio` for the
+  built-in audio element. [Admit](../engine/core-plan/src/admission_tests.rs)
+  a source, pause state, identifiers and end or error handlers by default.
+  Publish a paused track unless playback is explicit. Deliver source
+  and pause changes even when [no pixels change](../engine/core-engine/src/terminal_companion/tests/carried.rs).
+  Check the mounted node, generation and source before dispatch.
+  The presenter also checks the load identity so a late event cannot
+  finish a second play of the same track. Keep video, native controls
+  and loose plans outside this selection.
+  - [Player](../apps/player/app.contract) opens up to 32 local WAV,
+    MP3 or MP4 files. At 64 MiB total or less use immutable snapshots.
+    Only the window's map resolves a track ID.
+    Pass each source to [MediaSource.CreateFromStream](https://learn.microsoft.com/en-us/uwp/api/windows.media.core.mediasource.createfromstream).
+    Never interpret a Contract source as a path or URL.
+  - Above the snapshot limit ask before streaming the selection.
+    Declining exits. Accept at most 64 GiB across local tracks.
+    [Open each file](../fs/src/documents.rs) for overlapped reads
+    relative to a held parent on a local drive. Refuse reparse points,
+    offline entries and competing writers. Allow renames. Keep the
+    handles for the window. A handle pins identity without promising
+    immutable content. Limit reads to the length at open.
+  - Give the decoder a [read-only stream](../host/windows/src/win32/stream.rs)
+    with no filename. A [clone](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nf-objidl-istream-clone)
+    starts at the same offset and seeks independently. Read in chunks
+    of at most 128 KiB. Retire readers on replacement, completion or
+    close. [Cancel](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex)
+    an outstanding read and wait for it to finish before releasing
+    its buffer. [Check](../host/windows/tests/player/stream.rs)
+    the snapshot boundary, writer exclusion, rename, seek and release.
+  - A selected `.m3u8` document can supply the opening order for
+    explicitly chosen tracks. Accept one UTF-8 list up to 64 KiB
+    with up to 32 tracks or on its own. For a list alone, show the
+    validated names in [a review window](../apps/player/review.contract)
+    without media access. Open a separate media picker only on explicit
+    acceptance. Dismissal at either step ends the launch. Match every
+    entry in the displayed snapshot to an exact selected filename once
+    before reading media. Refuse partial matches, extras, repeats, names
+    with equal uppercase forms, directives and path syntax. Open only
+    the original selected paths. Never use playlist text as a file
+    path, picker default or URL. [Check](../host/windows/tests/player/app.rs)
+    replacement during review, unselected siblings, Unicode, extra
+    entries and the track limit.
+  - With the queue visible, Home and End focus its first and last
+    titles. Up and Down move one track from the focused title or
+    the current track. Reveal the target by ID. Enter on the title
+    starts playback. Escape on a title returns to the current track.
+    Leaving full screen and closing move controls take priority.
+    [Check](../host/windows/tests/player/commands.rs) both ends,
+    duplicate titles, a stale Enter and uninterrupted playback.
+  - **Play next** moves an existing queue entry immediately after the
+    current track. Key the list by track ID. Keep the same media load,
+    clock and pause state when the current position changes. Restore
+    the opening order by ID. Titles can repeat. [Check](../host/windows/tests/player/app.rs)
+    a move from each side of the playing row, automatic advance, media
+    keys and restoration while paused. Enable `reorder-steps` (LLP 1215.004 D4)
+    to move any track one position with Ctrl+Up or Ctrl+Down on its
+    handle. Keep focus on the moved track, reveal it and save the new
+    order. Check an old key after a move, a repeated title, completion
+    of the same load and travel both ways through all 32 positions.
+  - **Move** reveals four buttons on one row. Move the track one
+    position or to either end. Keep the controls with its ID even
+    outside the initial viewport. Disable moves past an endpoint.
+    Each move uses the same order and history as a keyboard step.
+    Done and Escape hide the controls. [Check the saved order,
+    playback and Undo](../host/windows/tests/player/commands.rs).
+  - **Shuffle** or Ctrl+H in the queue moves the current track to
+    the front. With at least three tracks, order all others once
+    using the window's 32-bit seed and a shuffle count in Contract.
+    If the entire order would stay the same, rotate the following
+    tracks by one. Keep the current load, time and repeat setting.
+    Save, Play next and Restore use the same queue as after
+    a manual move. [Check](../host/windows/tests/player/app.rs)
+    completion, repeated titles, pause and reproducible variation
+    across seeds and steps on a complete 32-track export.
+  - Keep the last 32 queue changes in the window. Include manual
+    moves, Play next, Shuffle and Restore. **Undo** (Ctrl+Z) and
+    **Redo** (Ctrl+Y) restore only the order. Locate the current
+    track by ID even after a skip. Leave playback and saved files
+    alone. A new change clears Redo. Keep Shuffle in place as the
+    editing buttons appear. Key Save playlist by the order revision
+    so a held press cannot export a later order.
+    [Check the exported sequence and history limit](../host/windows/tests/player/app.rs).
+  - Keep one [MediaPlayer](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplayer)
+    on a worker for the window. Give the worker the latest committed
+    track and a single pending wake. Preserve a load across pause and
+    resume. Retire it on replacement, removal or replay after completion.
+    Deliver the first completion to the window even while minimized.
+    [Check](../host/windows/tests/player/turn.rs) replacement followed by
+    replay of the original track and a duplicate completion.
+  - **Stop at end** applies to the current playback only. On completion,
+    show the finished track and pause before repeating or advancing.
+    Show **Stops here** and then **Finished** on the current row.
+    Omit the next track label until playback can advance again.
+    Preserve the repeat setting. Tie the control to the playback session
+    so a held command cannot follow a track change. Reordering preserves
+    the request. Replacing the track, a playback error or completion
+    clears it. [Check audio, video, reordering, cancellation and replay](../host/windows/tests/player/commands.rs).
+  - With `Sources::MEDIA_VOLUME`, admit `volume` and `muted` on audio and
+    video. Clamp volume to 0 through 1. Publish zero while muted and
+    preserve the authored level. Send changes even when no pixels
+    change. Apply the latest level on the worker before play, resume
+    and release of the video mute after the dimension check. Keep the
+    load, clock and pause state through level changes. Leave the system
+    mixer alone. [Check](../host/windows/tests/player/turn.rs) a mute
+    during opening and late validation of a replaced video.
+  - Desktop presenters opt into `playbackRate` independently of volume
+    with `NativeTables::with_media_rate`. Pass the authored speed for
+    audio and video through the display companion, bounded to 0.25–4
+    like foreground audio. Omit absent rates and use 1 for a nonfinite
+    value. A speed change alone must reach the presenter. Preserve the
+    node, generation, source and paused state. [Check a rate change
+    without a repaint](../engine/core-engine/src/terminal_companion/tests/carried.rs).
+  - With `Sources::MEDIA_RATE`, wait for `MediaOpened` before setting
+    [PlaybackRate](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession.playbackrate)
+    on the session. Apply the latest ratio before the first play.
+    Report `ratechange` without arguments after the session confirms it,
+    or `error("playbackRate")` if it refuses. Keep the track playable
+    and preserve pending seeks. Discard replies for a superseded request
+    or load. Let Player carry the preference to the next track and
+    restore normal speed on Ctrl+Shift+K.
+  - A presenter with `Sources::MEDIA_TIME` can also admit `timeupdate`
+    and `durationchange` on the selected media elements. Register for
+    position and duration changes on the playback session before setting
+    the source. Keep the latest whole second and positive duration per
+    load. Deliver at most one event per turn, in seconds. Give completion
+    priority and discard pending clock values when a load ends.
+    Wait for queued input and an active press before repainting the clock.
+    While minimized, retain the latest samples without waking the window
+    for them. [Player](../apps/player/app.contract) shows the known
+    duration at completion and resets the clock on failure, replacement
+    or replay.
+  - With `slider`, paint a horizontal range from the normalized value
+    published in the scene (LLP 1258.001 D1). Keep the captured thumb
+    local to the displayed revision and track bounds. Share the track
+    geometry with pointer input. Keep one pending motion sample per
+    capture. Commit only on release, using its final position. Escape,
+    lost capture, replacement or resize cancels the edit. The focused
+    control owns unmodified arrows, Home, End, Page Up and Page Down.
+    Ignore auto-repeat. Use the engine's form edit path for the step
+    and for ordered input and change. [Check a scaled track](../host/windows/tests/window/slider.rs)
+    across capture loss, a changed revision and a disabled control.
+    For an absolute adjustment require a settled, visible, enabled
+    control and no held press. Reject invalid values before dispatch.
+    Keep keyboard focus and let the same form edit snap to the step.
+    Report committed values and keyboard increments during a drag.
+  - A timed presenter may opt into `Sources::MEDIA_SEEK`. Route each
+    committed `fastSeek(id, seconds)` to the unique media element in
+    the action's input frame. Require finite seconds, the matching
+    load and a positive duration. Clamp to the native duration. Keep
+    pause state. Retire pending requests on completion or replacement.
+    [MediaPlaybackSession](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession)
+    supplies no request ID on `SeekCompleted`. Allow one outstanding
+    seek and queue up to sixteen more in order, including equal targets.
+    Discard old positions and pending frames when seeking. Resume
+    sampling from the actual landing position. Publish the position
+    after the final seek even if it lands on the same whole second.
+    Until then suppress earlier position samples. Fail the load on
+    overflow, refusal or five seconds without acknowledgment.
+    Player keeps only the latest additional target for that load.
+    Apply each ten-second skip to the displayed target and clamp
+    before the next skip. [Check](../host/windows/tests/player/app.rs)
+    reversal at either end and a paused burst beyond the queue limit.
+  - Outside native editors, forward unmodified number pad digits and
+    number row keys whose [unshifted character](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-mapvirtualkeyw)
+    is that digit. Leave system keys and dead keys alone. In Player,
+    [jump to a tenth](../host/windows/tests/player/commands.rs) of
+    the displayed duration with 0 through 9. Round down to a whole
+    second. Ignore repeat and wait for a seekable load. Keep the
+    latest pending target and preserve the playback state.
+  - In Player, **Mark** or Ctrl+B remembers one whole second per
+    track ID in the window. Use the displayed timeline target during
+    a seek. Bound it below the duration. **Go to** or Ctrl+J uses
+    the same seek path as the timeline and keeps playback paused
+    or playing. Require a seekable load for both commands. Exclude
+    marks from exported playlists. [Check](../host/windows/tests/player/app.rs)
+    repeated titles, replacement during a seek, order changes and a
+    paused jump in expanded video at double scale.
+  - With audio sources and `Sources::MEDIA_KEYS`, convert
+    [WM_APPCOMMAND](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-appcommand)
+    play, pause, play/pause, previous and next into unmodified desktop
+    keys. Keep the window and frame identity. Ignore device flags and
+    leave other commands to Windows. This registers no global shortcut.
+    [Check the full queue](../host/windows/tests/player/app.rs) through
+    wraparound, repeated play and pause, and automatic advance. Keep
+    the current row visible by its source ID. Disable Next and Previous
+    for one track. [Check](../host/windows/tests/player/commands.rs)
+    that a skip cannot clear Finished or hide a playback error.
+    Let Player choose the next track at completion. Stop at the end
+    by default. Repeat all wraps to the first entry in the current
+    order. To replay the same entry, change the key of the media
+    element so the worker retires the finished load. Keep the key
+    stable during playback, including a change of repeat mode.
+    An error always stops playback.
+  - `Sources::SYSTEM_PLAYBACK` also requires audio and media keys.
+    After playback starts, attach [system controls](https://learn.microsoft.com/en-us/windows/win32/api/systemmediatransportcontrolsinterop/nf-systemmediatransportcontrolsinterop-isystemmediatransportcontrolsinterop-getforwindow)
+    to the window. Other apps on the account can observe playback
+    status. Publish only “Player” as the title. Keep the session across
+    pause and automatic advance, including a [pause before the next
+    decoder opens](../host/windows/tests/player/turn.rs).
+    The worker posts its latest result
+    without polling. The window thread updates the session outside
+    the mailbox lock and retires it on stop, failure or close.
+    [Route](../host/windows/src/win32/transport.rs) explicit Play
+    and Pause through the window's bounded key queue. A repeated
+    request for the current state leaves it unchanged. Leave toggle
+    to the window. Panel failure leaves local playback and focused
+    controls available.
+  - For a wrapping queue with one audio map entry per track and both
+    track shortcuts, `Sources::SYSTEM_TRACKS` adds Next and Previous
+    to system playback. Require a minimized window and at least two
+    entries. While the panel owns these commands, consume their
+    window messages so a single press cannot skip twice. Capture
+    the current route when registering the callback. [Retire it](../host/windows/tests/player/turn.rs)
+    on restore, stop, failure or close, even across coalesced updates.
+    Drop a skip if the route has expired at dispatch or the queue is
+    full. Keep selection, wrapping and paused state in Contract.
+- **Video.** Select `NativeTables::DESKTOP_VIDEO` for a presenter
+  that also paints frames. Keep `DESKTOP_AUDIO` closed to video.
+  Require `Sources::VIDEO`, the window's file map and the same
+  playback bindings as audio. Permit an audio site and a video site
+  in separate branches. Mount only one media element at a time.
+  Use an MP4 snapshot for video. Reject a mismatched file type.
+  Keep the window's picture provider exclusive to the player.
+  - Use the [MediaPlayer frame server](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer#use-mediaplayer-in-frame-server-mode).
+    Check for video dimensions before enabling sound. Accept positive
+    dimensions up to 8,192 pixels per axis and 8,388,608 pixels in all.
+    [Copy](../host/windows/src/win32/video.rs) a frame into a hardware
+    Direct3D 11 texture and a staging texture at up to 960 by 540
+    pixels. Respect row pitch and convert BGRA to the painter's RGBA.
+    Avoid readback during minimization or while a frame awaits pickup.
+  - Check load identity before copying and again at publication.
+    Use the existing wake and picture cache. Fit and clip the picture
+    in the committed video box. Keep the last picture through pause.
+    Drop pending frames on replacement and reject callbacks from a
+    previous load, including replay. [Check](../host/windows/tests/player/app.rs)
+    audio to video to audio, pause, painted pixels and late errors.
+  - Let Player expand a video into the space used by its queue.
+    Keep the video mounted so a paused frame and its playback
+    position survive expansion and resize. Move focus to the size
+    button when hiding the queue. Keep playback controls reachable.
+    Escape restores the playing row. Changing tracks reveals the new
+    row. Repeating a track keeps the chosen size. On wide displays,
+    [centre the controls](../apps/player/app.contract) and queue in
+    at most 960 layout pixels. Let the picture grow independently
+    and keep its dark surround when the queue is hidden.
+    [Check](../host/windows/tests/player/commands.rs) the picture
+    area, control bounds and pointer targets at 2,560 by 900.
+- **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
+  UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
+  snapshot. Keep the path out of the plan. Compile and check
+  [the calculation module](../apps/sheet/app.ts) against both
+  Contract sources `calculate` and `sortRows`. At build time, pass the
+  native names to the declaration generator and the exported names
+  to the bytecode builder. The document worker dispatches only the
+  declared snapshot and picture bindings to native code. Limit the
+  grid to 4,096 rows, 26 columns and 6,144 cells including padding to
+  the widest row. One column fits 4,096 rows and two fit 3,072.
+  [Check the last row](../host/windows/tests/sheet/find.rs) after
+  appending or summing. [Reject a paste beyond it](../host/windows/tests/sheet/history.rs).
+  Give the address box 64 units across the table when row numbers
+  need four digits. Keep the editing controls beside it stationary.
+  [Find and export a total in F1024](../host/windows/tests/sheet/find.rs).
+  Check a [full-height sort](../host/windows/tests/sheet/sort.rs) and
+  [expansion with undo](../host/windows/tests/sheet/history.rs).
+  A formula can read numbers and cell references, never executable
+  code or host services. Selection and formula display stay in Contract.
+  - Carry a literal's text once. Only a formula adds a result string,
+    always a number or an error. Use the source when that string is
+    empty. Keep the byte counts for copying sources and displayed
+    values separate. [Check](../host/windows/tests/sheet/app.rs) a
+    512-row table with 12 columns through a fill, offscreen copy,
+    last-cell formula, paste at the limit and undo.
+  - Use the extension to declare comma or tab separation alongside
+    the snapshot text. In TypeScript strip one initial byte order mark
+    and split records at CRLF, LF or CR. For CSV accept quoted commas,
+    doubled quotes, empty fields and a final record separator. Reject
+    broken quoting, tabs and embedded line breaks before showing a
+    grid. Count the 256 UTF-16 units per cell after decoding. Interpret
+    formulas the same way in both formats. Mark CSV imports and offer
+    only TSV export. [Compare copied sources with the reopened
+    table](../host/windows/tests/sheet/app.rs).
+  - Fit the header and each mounted row to the logical width from
+    `exactViewport()`. Reserve 32 units for margins and 40 for row
+    numbers. Allow 94 units per column in Compact or 188 in Wider.
+    Start with six or three columns respectively at 640 units.
+    [Check twelve columns](../host/windows/tests/sheet/find.rs)
+    at 1,200 units and four scales without recalculating the table.
+    Use the full address for identity. Arrow keys reveal the active
+    cell with the smallest shift. On a width change, show the active
+    column and preserve the range, draft and edit history. Keep one
+    column in common when browsing by a full step.
+    Let the user return to the active cell. Keep range operations,
+    formulas, undo and export in whole-table coordinates. [Check a
+    range crossing the visible columns](../host/windows/tests/sheet/app.rs)
+    through copy, paste, recalculation, export and reopening.
+  - At the starting 640 × 480 size, show six complete rows with
+    both fields visible. Keep each cell target 34 units tall. In
+    [Expenses](../apps/sheet/Expenses.tsv), End selects F6 without
+    scrolling the headings away. [Check the bottom of A6](../host/windows/tests/sheet/find.rs)
+    at 96, 120, 144 and 192 DPI.
+  - **Headers** shows the trimmed value in row 1 beside each visible
+    column letter. Keep the letter alone for an empty heading and
+    keep the calculated value in formula view. **Letters** restores
+    the original labels. [Check the headings](../host/windows/tests/sheet/find.rs)
+    after scrolling past row 1, changing width, editing and undoing.
+    Both views keep row 1 in the grid and in range operations.
+  - Page Down and Page Up move in the active column by one fewer
+    than the number of complete rows, with a minimum of one.
+    Reserve 270 logical units above and below the grid in total.
+    The expansion prompt takes ten more. Count each row and its
+    separator as 35 units. Align the top of the page to a row
+    boundary and keep the destination near the middle where possible.
+    Shift keeps the original anchor. [Check](../host/windows/tests/sheet/find.rs)
+    a resize in mid-selection, both ends and four scales.
+  - In the grid, Ctrl+Arrow follows the current row or column.
+    When both the active and adjacent cells have a source, stop
+    at the last contiguous source. Otherwise find the next source
+    or stop at the table edge. Use the settled grid without another
+    calculation. Shift keeps the original anchor. [Check gaps,
+    formula errors and distant rows](../host/windows/tests/sheet/app.rs).
+  - Select a whole column by its letter or Ctrl+Space and a whole row
+    by its number or Shift+Space in the grid. Keep the other coordinate
+    of the active cell, scroll position and draft. Derive the full
+    bounds for display, copy and paste without mounting hidden cells.
+    Even a single-cell row or column requires a matching paste. Escape
+    reveals the active cell. Start the next arrow selection from it.
+  - Cancel a held Copy when the range, formula view or applied edits
+    change. For Save a copy, track only the applied edits. [Check
+    both releases and fresh clicks](../host/windows/tests/sheet/history.rs).
+  - In the selection status, sum displayed numbers in row order.
+    Show their average and count. Use the same values in formula
+    view. Keep the selection count for a range without numbers and
+    report errors or overflow in place of a partial result. Preserve
+    instructions about the current edit. [Check](../host/windows/tests/sheet/find.rs)
+    hidden rows, empty cells, errors and a reversed selection.
+    Selecting a range issues no calculation and leaves the file clean.
+  - Evaluate `SUM`, `AVERAGE`, `COUNT`, `MIN` and `MAX` over one
+    rectangle. Check both corners against the grid before reading.
+    Count each visit against the calculation limit. Include zeroes,
+    skip labels and blanks and propagate formula errors. With no
+    numbers return zero except for `AVERAGE`, which reports division
+    by zero. In direct arithmetic an empty cell contributes zero and
+    a text cell gives a value error. Align finite decimal entries
+    and numeric results to the right. Keep labels, errors and
+    formula sources on the left. Switching views changes neither
+    the source nor the exported text.
+  - In a formula, each trailing `%` divides the preceding operand by
+    100 before multiplication or division. Accept numbers, references,
+    function results and parenthesized expressions. Parse skipped
+    branches without reading their cells. Leave literal cells such
+    as `25%` as text. [Check precedence and skipped references](../host/windows/tests/sheet/conditions.rs).
+  - Group [expenses](../apps/sheet/Expenses.tsv) with
+    `COUNTIF(keys, criterion)`, `SUMIF(keys, criterion, amounts)` and
+    `AVERAGEIF(keys, criterion, amounts)`. Use keys for omitted amounts.
+    Require equal rectangles. Sum and average only numeric matches.
+    An empty average gives `#DIV/0!`. Accept a cell, decimal or quoted
+    label with doubled quotes. Trim text and compare labels in uppercase.
+    Compare decimals numerically. In [Tables](../apps/sheet/Tables.tsv),
+    `">=3"` selects parties of three or more. All six IF comparison
+    operators require a decimal operand and skip nonnumeric keys.
+    Reject wildcards (`*`, `?` and `~`). Visit keys in row order. Read
+    only matching amounts, counting reads against the budget. Preserve
+    forward dependencies and skip inactive IF branches. Fill shifts
+    references outside quotes. [Check a last-row refund, fill to
+    another group, undo, reopening and a quoted address in a 1,024-row
+    table](../host/windows/tests/sheet/conditions.rs).
+  - Accept one or more range and criterion pairs in
+    [COUNTIFS](https://support.microsoft.com/en-us/excel/functions/countifs-function).
+    SUMIFS and AVERAGEIFS take the amounts first. Require equal
+    shapes. Apply the same comparisons as COUNTIF. Stop testing
+    a position on the first mismatch. Read an amount only after
+    every test passes. [Check](../host/windows/tests/sheet/conditions.rs)
+    a [payment](../apps/sheet/Sales.tsv), undo, reopening, skipped
+    errors and 512 running totals followed by a change of criterion.
+  - Retain two conditional summaries per calculation. COUNTIF counts
+    every matching key. SUMIF and AVERAGEIF share the total and count
+    of numeric amounts. Reuse only a complete prefix with the same
+    ordered comparisons, criteria, width and starting cells for
+    every range. Read any new rows in order. Apply the same depth and
+    read limits as ordinary totals. [Check a full year of trips,
+    an edit and undo](../host/windows/tests/sheet/conditions.rs).
+  - Evaluate `ROUND(value, places)` on the shortest decimal spelling
+    of the finite input. Truncate places toward zero. Round ties away
+    from zero, including to the left of the decimal point for negative
+    places. Carry through nines before converting the rounded digits
+    back to a number. Reject nonfinite arguments and overflow. Use
+    the result in subsequent formulas. [Check individual charges,
+    fill, undo and export](../host/windows/tests/sheet/conditions.rs)
+    with [Tickets](../apps/sheet/Tickets.tsv).
+  - Evaluate `IF(test, yes, no)` with numeric branches. A test with a
+    quoted label compares it to a cell or literal using `=` or `<>`.
+    Trim both labels and compare their uppercase forms. A blank
+    cell matches an empty label. Numbers never match labels.
+    [Check balances by payment status](../apps/sheet/Invoices.tsv).
+    A numeric test accepts one expression or two joined by `=`, `<>`,
+    `<`, `<=`, `>` or `>=`. Zero alone is false. Compare finite
+    values before display rounding. Parse the whole conditional
+    before any reads. Count nested calls against the same syntax
+    depth of 24. Evaluate the test and only the chosen branch.
+    A skipped reference may fall outside the table. Never read
+    its value or update an aggregate from it. Fill translates
+    references in all three arguments. [Check skipped errors,
+    active cycles, a 512-row fill and reopening the edited order](../host/windows/tests/sheet/conditions.rs).
+  - Support numeric [XLOOKUP](https://support.microsoft.com/en-us/excel/functions/xlookup-function)
+    with an exact key and equally shaped single rows or columns.
+    Compare a cell, decimal or quoted label as in IF. Read keys
+    through the first match. Read only its result, using the same
+    blank and label rules as a direct reference. On a miss evaluate
+    the optional numeric fallback or return `#N/A`. Check the whole
+    expression before reading cells. Count reads against the ordinary
+    limit and track later rows for incremental updates.
+    [Change a rate, undo and reopen](../host/windows/tests/sheet/conditions.rs)
+    in the [print order](../apps/sheet/Printshop.tsv).
+    For repeated lookups over the same keys, keep the first position
+    of each visited key and the length scanned. Advance only after
+    a successful read. Stop at the match and read the requested
+    result each time. Keep one such index per calculation. Replace
+    it when the key range changes. [Check 512 orders in reverse
+    catalog order, an edit and undo](../host/windows/tests/sheet/conditions.rs)
+    within the 65,536-read limit.
+  - In a single cell with an empty draft, offer **Add row** and
+    **Add column** at the end of the table. Hide these commands during
+    a search visit and when the corresponding growth exceeds a grid
+    limit. Bind each press to the selected cell and the new edge.
+    Keep the same column or row and reveal the new cell. Use one
+    expansion edit so undo removes the whole blank line and returns
+    to the previous edge. [Check keyboard focus, stale presses and
+    reopening](../host/windows/tests/sheet/find.rs).
+  - Offer to sum two or more selected cells in one column or row.
+    Name the destination immediately below or to the right. For a
+    rectangle spanning several rows and columns, total each column
+    separately in the row below. Name the full destination range.
+    Require an empty draft and room in history for all formulas.
+    Within the table, require every destination to be empty.
+    At an edge, offer to add one row or column under the paste limits.
+    Keep fill, copy and revision warnings visible. A change of range
+    or destination requires a fresh press. Insert the formulas and
+    any added cells as one edit. Reveal the selected row after the
+    new dimensions arrive. Undo returns to the adjacent source cell
+    when removing a row or column. [Check both directions and a late
+    click after typing](../host/windows/tests/sheet/history.rs).
+    [Check the new edge, size limits and a change of selection during
+    a press](../host/windows/tests/sheet/find.rs).
+  - Within one calculation, retain at most one completed summary
+    per pair of column endpoints. Reuse it for an equal rectangle
+    or extend it down from the same first row. Visit new cells in
+    row order. Count each read against the existing budget. Never
+    publish a partial result after an error or use a summary to
+    cross the reference depth limit. A depth failure belongs to the
+    current path. Remove its pending cell marks as the path unwinds.
+    A shorter path can calculate those cells within the same read
+    budget. [Check running totals and
+    averages](../host/windows/tests/sheet/app.rs) through row 512,
+    an edit and undo.
+  - Keep a replacement draft in a native textarea. Start at one
+    selected cell or fill a selected rectangle of the same shape.
+    A selected range starts at its top left in either selection
+    direction. Keep the range selected after applying the draft.
+    Separate columns with tabs and rows with LF.
+    Ignore one final LF. Show the destination of a rectangular paste
+    before applying it. Reject uneven rows. Keep **Apply** inside
+    the table. Apply the whole rectangle on one explicit command. Preserve
+    formulas as entered and clear cells with empty values. Treat one
+    paste as one edit for undo and redo. Ignore a paste that matches
+    the entire destination. Compare one source row at a time.
+    Allow 4,096 UTF-16 units in the draft after newline conversion.
+    A column of 512 seven-digit numbers fits with a final newline.
+    Keep each cell within 256 units. Check these bounds before
+    applying or expanding and again when replaying the edits.
+    Keep up to 128 edits in window state. For the first N edits,
+    limit the combined replacement text to 32,768 + 256 × N units.
+    This leaves room for a full cell in every remaining edit even
+    after eight large pastes. Count the stored text after removing
+    one terminator. [Check the column, a correction and a new branch
+    after undo](../host/windows/tests/sheet/history.rs). Undo and redo
+    move through the applied prefix. After undo, a new edit replaces
+    the remaining history. The input owns its editing keys while focused.
+  - **Set** repeats one literal value in a selection of two or more
+    cells. Name the range on the button. Require a new press after
+    a change of range or value. Leave Apply and Ctrl+Enter limited
+    to matching shapes. Exclude formulas, blank drafts and unchanged
+    ranges. Enforce the cell limit on entry and replay. Record the
+    value once and replace earlier fills inside the range. Keep the
+    selection and draft. [Check](../host/windows/tests/sheet/history.rs)
+    a reverse selection, short rows, totals, undo and redo.
+  - For a rectangular paste starting at one cell and crossing a table
+    edge, offer **Expand and apply** beside the destination. Check
+    both axes and the padded cell count in Contract and TypeScript.
+    Add only the rows and columns needed. Key earlier fills by a
+    fixed stride so widening cannot move them. Recalculate with the
+    new bounds. [Undo the paste and growth together](../host/windows/tests/sheet/app.rs),
+    returning to the starting cell even if the selection has moved.
+  - Forward Delete to the display as a key. Keep native editing in
+    the input. **Clear** or Delete in Sheet clears the applied sources
+    in the whole selection as one edit. Leave the draft and selection
+    intact. Skip empty rectangles. Use the existing byte counts to
+    detect a selection containing only separators. In TypeScript
+    remove earlier fills from the cleared cells. [Check](../host/windows/tests/sheet/app.rs)
+    recalculation, undo and redo after clearing a column and undo
+    after clearing a filled grid larger than the export limit.
+  - **Sort rows** takes two or more cells in one column of a
+    formula-free table. Show the full row span, key column and
+    endpoint values before asking for a direction. Include every
+    column in each record. The user excludes any heading. Keep the
+    draft separate. Escape, changing the selection or typing cancels
+    the choice. Request orders only during review.
+    Compare trimmed decimal literals by sign and digits, then
+    compare text in lowercase UTF-16 order. Keep blanks last and
+    preserve ties in both directions. Leave source strings intact.
+    Store each zero-based row offset as one private-use character
+    from U+E000 through U+EFFF. This keeps a full sort within the
+    4,096-unit edit limit. The order stays in window history.
+    Reject missing, duplicate or out-of-range offsets on replay.
+    [Sort and reopen all 4,096 rows](../host/windows/tests/sheet/sort.rs)
+    using the exported cell text. Resolve deferred fills before
+    moving rows. Invalidate from the first affected row. [Check
+    precision, offscreen cells, cancellation, undo and replay at
+    128 edits](../host/windows/tests/sheet/sort.rs).
+  - **Fill down** or Ctrl+D in the grid copies the applied sources
+    of the top row through a selection of at least two rows.
+    **Fill right** or Ctrl+R copies the left column through at least
+    two columns. Keep the draft and selection. Record the rectangle
+    and direction as one edit and ignore an immediate repeat. Advance
+    relative references by the row or column offset, including
+    [rows 1,000 through 1,024](../host/windows/tests/sheet/history.rs).
+    A dollar sign before either coordinate fixes it. Preserve case,
+    spaces and literal text. Translate Z to AA on the next step.
+    This reference remains outside the table and gives `#REF!`.
+    Refuse the entire fill before committing if a translated cell
+    would exceed 256 UTF-16 units. During replay, carry at most one
+    source and offset per cell. Resolve each final expression once
+    before calculation. [Check](../host/windows/tests/sheet/app.rs)
+    overlapping fills on both axes, a full grid, export, reopening,
+    the length limit at Z and undo.
+  - Keep every fill in the undo history. During replay of the applied
+    prefix, skip a fill if the next fill or clear covers its entire
+    rectangle and either clears it or fills in the same direction.
+    Intervening pastes supply their own text. A fill in the other
+    direction can read the earlier result along its starting edge.
+    [Check both directions and undo at 128 edits](../host/windows/tests/sheet/history.rs).
+  - Ctrl+F focuses Find from the grid or draft. Enter searches in row
+    order. Compare lowercase substrings of the displayed value or, in
+    formula view, the source. Keep the matching offsets for F3 and
+    Shift+F3. Invalidate them on query edits, recalculation or a mode
+    change. Only a successful search moves the selection. Reveal the
+    row and column and return focus to the grid. Escape there restores
+    the original range. Protect a pending draft from applying to a
+    match until the user selects a destination.
+    [Check](../host/windows/tests/sheet/find.rs) wrapping and draft
+    recovery on 6,144 cells. Repeat a search after an edit changes
+    the result of a formula.
+  - When Find is empty, count formula errors across the whole sheet.
+    Use Previous, Next, F3 and Shift+F3 to visit them in row order,
+    including in formula view. Collect offsets while calculating, even
+    when replaying retained rows. Exclude labels that resemble errors.
+    Entering text restores ordinary search. [Check](../host/windows/tests/sheet/find.rs)
+    both directions, the pending draft, recalculation and undo.
+  - **Go to** beside Find selects one cell or a range. Accept a
+    column letter and a row number starting at one, with a colon
+    between endpoints. Ignore case and surrounding space. Check
+    both ends against the current table. Retire a pending press
+    if the address changes. Reveal the last endpoint and anchor
+    at the first. Reuse the Find visit for Escape and draft
+    protection. Enter in the field still searches for text.
+    [Check keyboard selection, a changed address and a literal
+    match](../host/windows/tests/sheet/find.rs).
+  - In the draft, Ctrl+Enter applies a valid replacement containing
+    at least one non-whitespace character. Return focus to the grid.
+    Keep blank cells within a rectangle. Require an explicit button
+    for clearing, whitespace alone or expansion. [Check](../host/windows/tests/sheet/find.rs)
+    a stale revision, focus moving to Find, a formula, a rectangle
+    and one-step undo.
+  - In a settled sheet, **Edit** or F2 loads the active cell's source
+    into the draft and puts the caret at the end. Require a single
+    cell and room for another revision. Preserve a different nonempty
+    draft until the user clears or applies it. A native edit revokes
+    permission to replace an applied draft. Only **Apply** changes
+    the table. [Check](../host/windows/tests/sheet/app.rs) that a
+    formula edit recalculates on Apply and undoes in one step.
+  - Replay the snapshot and applied edits in TypeScript. Typing
+    into the draft issues no calculation. Disable copying while a result
+    is pending. [Check](../host/windows/tests/sheet/app.rs) dependent
+    references, cycles, undo, redo, formula export, a four-cell paste
+    with an empty cell and an edit to F512.
+    A window cannot overwrite the original file.
+  - On an edit, undo or redo, retain settled rows above the change
+    only where no earlier formula reads across that boundary. Track
+    the farthest row read so far, including nested reads, cache hits
+    and failures. Group overlapping spans from a formula to a later
+    row it reads. If a span crosses the boundary, return rows from
+    the start of that span. A span entirely above the change leaves
+    those rows intact. [Check](../host/windows/tests/sheet/history.rs)
+    overlapping references through undo and redo, and a two-row
+    reply after changing the last of 2,048 independent pairs.
+    Skip evaluation of retained rows before the first formula.
+    Recalculate every formula in the original order under the same
+    read and depth limits. Keep range summaries, counts and fill
+    limits for the whole table.
+    Restart at row one on a size change, an error or fewer than two
+    reusable rows. Sending one row to save one row breaks even.
+    Otherwise pass the last retained row to carry cumulative byte
+    counts into the reply. Keep enough rows for the previous view
+    while waiting. Join the reply at its first row and export the
+    entire table from the replayed sources.
+    [Check](../host/windows/tests/sheet/history.rs) reply length, a
+    new forward reference after undo, a failing cell in a conditional
+    range and both copy limits at L512.
+  - **Save a copy** exports the applied cells as TSV even when the grid
+    displays calculated values. Pad each row to the table width. Preserve
+    an initial byte order mark in a cell and a final empty row through
+    the next import. Count those bytes against the 64 KiB limit.
+    [Reopen an edited table](../host/windows/tests/sheet/app.rs), compare
+    the exported bytes and check a dependent value. Keep the original
+    snapshot and the window's dirty state.
+- **Text export.** Link only the four-argument lowering of
+  `saveFile(id, text=body, suggestedName=name)` for a packaged display
+  that opts in with `fs.write doc:/`. Reject the source-path overload.
+  The display delivers at most one snapshot in the first committed turn
+  of a press. Require foreground focus at input and at the
+  [picker](../host/windows/src/win32/save.rs). Cancel a waiting request
+  when focus leaves. Open one owned
+  [save dialog](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/ne-shobjidl_core-_fileopendialogoptions)
+  on the window thread without creating a test file or offering replacement.
+  Require a bare suggestion and a matching final extension of `.md`,
+  `.txt`, `.tsv` or `.json`. Stage at most 64 KiB of UTF-8 without nulls
+  on the worker and publish only to an absent destination. No path or
+  acknowledgment enters the plan. [Check the grant, focus interval,
+  duplicate request and competing file](../host/windows/tests/window.rs).
+  - A media display can additionally offer `.m3u8` by registering
+    [the selected filenames](../host/windows/src/playlist.rs) for
+    this window. Require the same complete permutation on export as
+    on import. Include only filenames. Keep video, time and seek
+    support when enabling text export. Check [a saved queue with
+    video](../host/windows/tests/player/app.rs), a missing selection,
+    a stale press and an occupied filename.
 - **One application owner.** Use LLP 1172.017 E11 and LLP 1212.000 D1. The app owns shared facts and durable writes. Each session owns its router, viewport, focus, capture, scroll offsets, presentation and live edit. Navigation causes zero writes or wakes in another window. Both windows see an app-scoped write within one commit. Close A during a reply and verify that B continues without duplicate work. Keep the preview single-window until these checks pass.
 - **Input at acquisition.** Publish the displayed window, revision, target
   identities, clips and physical transform as one immutable result. Capture
@@ -31,10 +1500,56 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   on the presenter. Until that interface exists, the Windows trial stamps
   messages with a per-window counter and cancels ambiguous input on change.
   A failed present publishes nothing. Each tally presenter keeps one frame
-  in flight and queues up to 256 messages. Overflow ends the trial explicitly
+  in flight and queues up to 256 ordinary messages. A display with
+  fields reserves additional space for small edits under D2.
+  Overflow ends the trial explicitly
   so losing a release cannot leave a button armed. Verify under
   separate 200 ms engine and presenter stalls, including a scroll, DPI change,
   capture loss, resize and focus transfer.
+- **Consecutive arrows.** A package may bind plain arrows to one
+  collection through a single permanent root key handler. Check that
+  listener when opening the plan. Before presenting, sample at most
+  two adjacent identical presses from the same window and displayed
+  revision. Never wait for the second. Require an idle display with
+  no pending request or pointer press. After the first keydown, check
+  the queue once before delivering replies it released. A reply's
+  wake ahead of the next key ends the pair. Dispatch the second as its own
+  keydown only if the first prevented the default and the same enabled
+  control retains focus and generation. A field, shortcut, modal,
+  deadline, resource delivery, modifier or auto-repeat rules out the
+  pair. Preserve any different message with its original identity.
+  [Check](../host/windows/tests/files/folder.rs) photo order, focus
+  transfer, a competing listener, an immediate read failure, a reversal
+  and a stale Enter.
+  - With `ROOT_ARROWS` or `ROOT_HORIZONTAL`, `BUTTON_KEYS` permits
+    bindings of the same action on buttons below that root. A pressable row
+    can bind its own index. Reject other key actions and keep the
+    grid and horizontal policies separate. Before each sampled step,
+    walk from the focused node toward the root. A key listener below
+    the root requires individual dispatch because bound arguments
+    can change without replacing the node. [Check both paths and
+    the index after Tab](../host/windows/tests/files/selection.rs).
+  - A grid with one persistent focus target and synchronous cursor
+    updates may take up to four adjacent plain arrows in any direction.
+    With no focus, allow the first arrow to focus the unique displayed,
+    enabled target. With grid focus, also allow Home or End followed
+    by one plain arrow. Apply the checks above after each keydown.
+    Before another move, retire an intermediate revision without
+    acknowledging presentation so the next check sees focus changes
+    and new shortcuts. Leave the first rejected message on its original
+    revision. [Check](../host/windows/tests/sheet/history.rs) launch
+    to D2, scrolling and reversal against separate frames, End then
+    Left to K512, remount, focus transfer, requests and stale edits.
+  - A permanent root that handles synchronous horizontal steps can
+    opt into `Sources::ROOT_HORIZONTAL`. Share the grid limit
+    and checks for up to four Left or Right presses in either order.
+    Preserve the session, root and focus generations. With no focus,
+    require focus to stay absent. Leave both sliders and fields to
+    their own handlers. Require the same navigation scope throughout.
+    Keep the first rejected message on its original frame.
+    [Check Player](../host/windows/tests/player/app.rs) at both ends
+    of a track, with a reversal, after a remount and across focus,
+    shortcut and request changes.
 - **Apartments and thread ownership:**
   - The Win32 UI thread initializes **COM STA (`OleInitialize`)**—required by OLE `RegisterDragDrop`, TSF, and `ICoreWebView2CompositionController`—and owns HWNDs, message dispatch, input, TSF, UIA, and modal loops.
   - The engine runs off the UI thread (`LLP 1172.023` E14), publishing atomic scene revisions (`LLP 1172.023` E13).
@@ -45,6 +1560,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   - **No borrow across outbound dispatching calls:** Carrier code never holds a mutable borrow of window or session state across any outbound Win32, COM, UIA, TSF, or OLE call that can synchronously dispatch inbound messages or callbacks (`SetWindowPos`, `ShowWindow`, `SetFocus`, `DefWindowProcW`, TSF sink notifications, UIA event raises, `DoDragDrop`).
   - **Synchronous inbound queries vs. deferrable notifications:** Inbound calls that require an immediate return value or synchronous state (`WM_NCCALCSIZE`, `WM_NCHITTEST`, `WM_GETOBJECT` and UIA getters, `ITextStoreACP` getters and `SetText` under lock, `IDropTarget::DragOver`) read published immutable scene state or the window-thread live editing store without waiting on the engine. Deferrable notifications (focus/display changes, timers, post-lock sink updates) enqueue for deterministic drain after the active turn returns.
   - **FFI boundary law:** Release builds compile with `panic = "abort"` (`Cargo.toml`), so Rust unwinding never crosses an `extern "system"` Win32/COM boundary in shipped binaries. Debug and test builds catch panics at `extern "system"` entry points, logging the violation and returning a safe Win32/COM error code (`E_FAIL` / default proc) so fault-injection tests fail cleanly without tearing down the harness.
+  - When the [engine worker](../host/windows/src/win32.rs) catches a panic,
+    it posts the stop message before the window thread joins it. Keep
+    `RefUnwindSafe` on the shared page cache so the compiler can check
+    this boundary even when the plan uses paged bytecode. [Read a shared
+    plan](../plan/tests/format/paged.rs) inside `catch_unwind` and check
+    that the pool stays paged.
 - **What the carrier owns directly:**
   1. Top-level windows, owned top-level popups that extend outside parent bounds, non-activating/borderless/topmost/click-through utility overlays (`LLP 1185.003` D5), multi-window sessions (`LLP 1172.017`), and acrylic tray flyouts from one windowing primitive.
   2. **Session-end and Restart Manager protocol:** `WM_QUERYENDSESSION` answers synchronously without waiting on an arbitrary engine turn—evaluating any close-veto predicate (`exact2` wires `beforeunload`; `exact3` declares whether a host close-veto hook carries forward) and never blocking `ENDSESSION_CRITICAL`. Whenever `WM_QUERYENDSESSION` vetoes shutdown (`return 0`), the carrier registers a localized reason with `ShutdownBlockReasonCreate` and clears it via `ShutdownBlockReasonDestroy` when the veto resolves or shutdown cancels. `WM_ENDSESSION` with `wparam == FALSE` cancels shutdown cleanly and restores normal state. `WM_ENDSESSION` with `wparam != 0` releases any window borrow before touching window state, runs the bounded durable flush and orderly teardown **to completion before `WM_ENDSESSION` returns** on standard logoff/shutdown (keeping the window with a block reason while flushing so Windows does not terminate a windowless process early), and exits the message loop cleanly on `ENDSESSION_CLOSEAPP` for Restart Manager.
@@ -77,6 +1598,168 @@ the carrier, editor, password adapter and form. Charge the store, TSF
 binding, input scopes, history, navigation and DirectWrite viewport
 to `host/windows/editor`.
 
+Link the [native field control](../host/windows/src/field/control.rs)
+through the carrier's optional `fields` feature. Share the implementation
+of text services, clipboard transfer and accessibility across windows.
+Each mounted field owns its draft and pending inputs.
+The [form](../host/windows/form/src/desktop.rs) supplies focus traversal,
+scrolling, document search and ordered event delivery through `FieldHost`.
+The mount supplies its initial text and line renderer once. A frame
+can resize a retained field without replacing that draft. Linking the
+control alone cannot admit a text input in a supplied display plan.
+
+A packaged display with its own field presenter can select
+`Sources::SINGLE_INPUT`. The loose runner selects it for a plan with an
+input. Admit one labeled input or textarea outside scroll areas and
+lists. Give it a constant initial string and a maximum of 1 to 4,096
+UTF-16 units. Without `maxlength` the maximum is 4,096.
+Use the [form rules](../host/windows/src/field/admit.rs) for properties
+and the assignment. Only its input action may write the slot.
+In a packaged display the assignment can precede literal writes to
+other transient state. Accept number, string and boolean literals
+and the empty list. A list must have zero arguments. A filter can
+then release its selected keys on each edit in a batch.
+Reject a transformed input, another write to the field, a computed
+value or a persisted target. A search can then reset its cursor
+in the same action without replacing the editor. When the assignment
+fails admission, name the bound state. Explain that in a display the
+direct assignment must come first.
+
+That input can belong to a branch or a tab. Check its label and length
+with the plan, since the branch can open later. Create the native
+editor from the bound state when the input is displayed and destroy it
+when the input is removed or hidden with `display`. Keep the editor of
+a field that a small window squeezes out. Return keyboard focus to the
+window before destroying an editor. An edit names the frame its editor displayed, so
+drop one older than the current editor. This also covers a tab hidden
+with `display`, which keeps the same node. The tabs of a router are
+repeated content, so admit a repeated body and refuse a second visible
+copy when it appears. Keep paired inputs and an input with `FIND_KEYS`
+permanent. [Check](../host/windows/tests/feed.rs) the draft across tabs
+and an edit from a retired editor. The [runner check](../host/windows/tests/desktop/feed.rs)
+covers focus, removal and close in a real window.
+
+On a display input, accept a literal boolean for
+`autofocus`. When no other control has focus at startup, request
+the first such input in reading order whose value is true.
+Use the existing field placement to transfer focus only within
+the active window. Do not repeat the request on a redraw or reply.
+[Check](../host/windows/tests/window/fields.rs) Tab after a request,
+two requests, false and a dynamic value.
+
+Allow a keyed change task in that display to reveal a row after a
+resource settles. Accept one `scrollIntoView` command with string or
+number literals, omitted arguments and direct reads of slots or derives.
+Accept a minus sign on a numeric literal, including a negative offset.
+Reject negation of a slot or derive.
+Reject other instructions and calls to the input action. This keeps
+focus, state and the task's trigger unchanged. [Check](../host/windows/tests/files/folder.rs)
+the visible row after a sibling disappears, the next arrow, a filter
+edit during loading and the rejected actions.
+
+With `paired-fields`, a packaged display may set `Sources::INPUTS` to
+two. Apply the same admission rules to both fields. Reject a shared
+slot, a third editor or overlapping rectangles. Keep startup reading
+order stable. Publish both placements together and apply focus only
+after positioning both children. Match the sending child on focus and
+Tab. Compare the field identity before the revision on edits, submits
+and range replacements. Flush both editors before closing.
+[Check](../host/windows/tests/window/fields.rs) interleaved edits,
+equal revisions, rejected placements and stale input.
+
+Take each field and frame number from `Display::input_face_at` after
+presentation. `input_face` returns the first. Capture splices with
+that window's `Targets::edit`.
+An edit can cross a frame that changes the list. Require the same
+window, field generation and next draft revision. Reject a split
+surrogate, null character, carriage return or overflow before changing
+the value. Admit LF only in a textarea. Normalize pasted line endings
+in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
+across edits from the same frame. Tab traverses the display.
+
+An embedding can bind Ctrl+Enter in one multiline editor to a
+presented button by Contract id. Require Ctrl alone with Enter,
+one initial keydown and one matching press target. Give text services
+first refusal. Disallow active composition and a key that ends it.
+Flush edits, then capture the [unlocked draft](../host/windows/editor/src/tsf.rs)
+and use the single-line submit queue. [Check the field](../host/windows/src/field.rs),
+generation, focus and accepted revision before activation. Keep the
+binding local to the editor and ordinary Enter available for newlines.
+
+Map [F3 on the display](../host/windows/tests/window.rs) regardless
+of how many editors the app has. Leave system F3 to the window.
+A display with one permanent single-line search input and no picker
+shortcut may opt into `Sources::FIND_KEYS`. Offer the root F3 with
+optional Shift after the text service and editor decline the first
+keydown. Exclude composition before and after dispatch to the service.
+Flush pending edits and bind the key to the focused field and its
+unlocked draft revision. [Reject](../host/windows/tests/chat/app.rs)
+a replaced field, lost focus or a changed query, even if the text
+has returned to its earlier value.
+
+With two editors, offer Ctrl+F, F3, Shift+F3 and Escape to desktop
+key handling after the text service and editor decline them. Require
+the original field to remain focused. Refuse repeats and composition,
+including a key that ends composition. Flush pending text before
+posting the command. Keep other editing keys in the field.
+[Check](../host/windows/tests/sheet/find.rs) a selected draft, a
+miss, forward and backward search and a late Escape.
+
+Use [one ordered queue](../host/windows/src/win32/input.rs) per display
+with fields. Reserve 4,096 places for edits outside composition that
+insert at most four UTF-8 bytes. A burst filling the largest empty field
+one character at a time then leaves all 256 ordinary places available.
+Charge composition and larger edits to ordinary input. Keep both
+limits independent across windows. Return a place on removal or
+failed submission. [Check](../host/windows/tests/alarm.rs) ordering,
+overflow, concurrent producers and recovery of each place.
+
+Outside animation, sample up to eight consecutive plain edits already
+queued for one window, field generation, displayed frame and draft
+base. Require consecutive revisions. Run each input action in order.
+The engine can defer intermediate frames behind its first unshown
+revision. Stop sampling on composition, a pending deadline or request,
+or any other message. Keep the next message with its original target
+and frame. [Check the final text and reject a stale press](../host/windows/tests/window.rs)
+before accepting a fresh press.
+
+An optional single-line `submit` action takes no arguments and cannot
+write the draft. On plain Enter outside composition, flush the edits
+then post `Targets::submit` in order. Skip key repeats. Require the
+same window and permanently mounted field, a displayed frame, current
+focus and the exact accepted draft revision. A newer list frame may
+have arrived while typing. Keep the [host](../host/linux/src/host.rs)
+checks for enabled and inert state. Grant no button privileges.
+In Files both Enter and **Search folder** request names. Ignore a
+pending read or an unchanged name search.
+[Filter a virtual list](../host/windows/tests/window.rs) with two edits
+from the same displayed frame and check the results after each.
+
+For an editable field, `range-text` opts into `setRangeText`
+(LLP 1258.001 D3). Resolve one unique ID in
+the projected scene. The action can request one replacement and
+cannot also request focus. Pass the last accepted draft revision
+to the window thread with the field placement. Discard a request
+for an older draft, a busy store or a composition. Clamp explicit
+UTF-16 offsets to the text length. Reject reversed ranges, split
+surrogates, unsupported line breaks and overlong results before
+changing selection. Focus on success. Publish changed text once
+through the input action. The command and its selection form
+[one undo step](../host/windows/editor/tests/history.rs).
+Outside the editor, send Ctrl+F through desktop key handling. Files,
+Chat and Sheet request focus in Contract. Reserve space beside Chat's field
+for the match count. [Check its bounds](../host/windows/tests/chat/app.rs)
+with no query and with zero, one and multiple matches. This keeps
+the old child rectangle from covering text in a new frame.
+
+The [Windows presenter](../host/windows/src/win32/entry.rs) publishes
+the latest field bounds and focus after a successful frame. Drop the
+mailbox lock before any window call. Mount one child per field, resize
+it in physical pixels and retain its draft. Offer keys to the text
+service first. Tab leaves the editor in display order. A pointer
+press in the parent returns focus to the display. The field can
+transfer selected text independently of a button's copy grant.
+
 The store uses a line-indexed rope. Locate UTF-16 positions by tree descent.
 Copy only the requested units on reads. A replacement publishes at most one
 splice containing exactly the replaced range and inserted text. An identical
@@ -106,6 +1789,14 @@ grapheme before [recording history](../host/windows/editor/tests/history.rs)
 or [drawing the private field](../host/windows/password/tests/password.rs).
 Leave selection to the text service during a write lock or composition.
 
+An identical replacement still places the caret at the end of the
+range. End the current undo group and forget the column saved for
+vertical movement. Keep Redo and leave tracked text ranges intact.
+[Set the same value](../host/windows/editor/tests/tsf.rs) between
+two Backspaces at different positions. Undo each separately and
+check the range between them. In a [text service write](../host/windows/tests/multiline/reflow/composition.rs),
+replace 京 with itself. The next Down Arrow must follow the new caret.
+
 A text service can set the final selection after replacing text or
 ending composition. At the end of its write lock, save the range and
 active end for Redo on the last edit committed in that lock. A service
@@ -133,6 +1824,16 @@ Check that an external Rust caller cannot import the implementation.
 Use the [TSF document lock protocol](https://learn.microsoft.com/en-us/windows/win32/tsf/document-locks).
 A TSF write returns its change directly. Only a host change calls
 [OnTextChange](https://learn.microsoft.com/en-us/windows/win32/api/textstor/nf-textstor-itextstoreacpsink-ontextchange).
+
+For [InsertTextAtSelection](https://learn.microsoft.com/en-us/windows/win32/api/textstor/nf-textstor-itextstoreacp-inserttextatselection)
+with `TS_IAS_QUERYONLY`, check the proposed text under a read lock.
+Apply the same rules as a write. Reject unpaired surrogates in either
+field and CR or LF in a single-line field. Leave the text, selection
+and Redo untouched. [Replace the second letter of ab](../host/windows/editor/tests/tsf.rs)
+with an emoji, a CRLF in a textarea and an empty string. Compare each
+query with the write and check Undo and Redo. In a TSF edit session
+during conversion, allow an emoji past the limit but refuse CR.
+Check the length again when the composition ends.
 
 For adjacent appends at the end of a multiline field, report one UTF-16
 range and one selection change to TSF per redraw. This reduces the work
@@ -166,14 +1867,68 @@ On Windows x64 build 26300, the width from `GetMetrics` fell 234 pixels
 short of the last caret on a 65,524-unit English line at 144 DPI.
 
 Far along an unwrapped line, a point can fall outside the rectangle
-that DirectWrite returns for it. For a hit inside the layout on a
-single UTF-16 unit, [check the neighbor](../host/windows/editor/src/tsf/viewport/runs.rs)
-on the side of the discrepancy. Require a single unit on the same row
-at the same bidi level. Its [position rectangle](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritetextlayout-hittesttextposition)
-must contain the point strictly between its horizontal edges.
-Otherwise keep the original answer. At the end of a 65,536-unit
-English prefix, check a text service hit and both arrow directions
-across the last 16 letters typed before an emoji.
+that DirectWrite returns for it. For an inside hit strictly beyond
+either horizontal edge, [search toward the point](../host/windows/editor/src/tsf/viewport/runs.rs).
+Start just past the whole cluster, in logical order for its bidi
+level. Double the distance in UTF-16 units until the search passes
+the point or leaves the row or level, then bisect. Accept only a
+[cluster](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritetextlayout-hittesttextposition)
+on the original row and level that contains the queried offset and
+the point, including either horizontal edge. A point exactly between
+two letters must still reach the shared caret. Use the midpoint and
+direction to decide the trailing side. Keep the original answer if
+the search finds no such cluster.
+
+[Check both halves and edges](../host/windows/editor/tests/shaping/reference.rs)
+of clusters after English prefixes of 65,536, 131,072 and 1,048,576
+units. Include combining marks and supplementary characters.
+[Check TSF and clicks](../host/windows/tests/multiline/reflow/jumps.rs)
+around six accented letters in a scrolled field. Also check both arrow
+directions across the last 16 letters typed before an emoji.
+
+For an insertion preview, [query the painted layout](../host/windows/editor/src/tsf/viewport.rs)
+without moving the selection. Return a UTF-16 offset and a marker
+in screen pixels. Use the same grapheme edge as a primary click.
+Keep the hit’s leading or trailing side when locating the marker.
+A point outside the visible content, a read-only or hidden field, a
+text service lock, composition or stale geometry gives no position.
+[Check both edges of an emoji and a right-to-left letter](../host/windows/form/tests/desktop/device.rs)
+with a separate selection. Invalidate the geometry and require
+another paint before the next hit.
+
+With `field-drop`, [register](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-registerdragdrop)
+only a writable, nonprivate multiline field. Revoke the registration
+before destroying the child. Keep the callback on the window thread
+and hold weak references to the field and host. During a primary
+drag ask only for availability. Show the system copy cursor and a
+temporary insertion bar without changing the focus or selection.
+Cancel feedback on leave, refusal, repaint or teardown.
+
+On [release](https://learn.microsoft.com/en-us/windows/win32/api/oleidl/nf-oleidl-idroptarget-drop),
+require a copy at the marked position on the frontmost field. Read
+one `CF_UNICODETEXT` global block. Share the clipboard decoder without
+opening the clipboard. Stop within 131,073 UTF-16 units including the
+terminator. Allow up to 64 KiB of nonempty UTF-8 after normalizing
+line endings to LF. Reject malformed text. The provider can stall
+the window during synchronous retrieval. Hold no borrow across
+retrieval or [medium release](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-releasestgmedium).
+Both can dispatch another call.
+
+Recheck the mounted field, host permission, focus, presentation,
+edit target, screen marker and offset after both calls. Reject
+pending input, undelivered edits and nested or repeated drops.
+Insert at an empty range as one undoable edit. Deliver it through
+the usual input queue before requesting focus. [Check the selection,
+undo, redo, clipboard and reentrant calls](../host/windows/tests/field/receive.rs)
+on a private desktop.
+
+On Windows 11 x64, double the prefix from 32,768 through 1,048,576
+units at 96, 120, 144 and 192 DPI. For 13 samples including accents,
+flags and right-to-left text, query each cluster at its edges and
+three rounded quarter positions. Windows classified nine of 24,480
+points as outside. Of the 24,471 inside, 2,696 fell outside the box
+returned with a single-unit neighbor check. The search left zero
+such misses. Requiring a strict interior left 1,174.
 
 [Check the caret and a visible TSF glyph](../host/windows/tests/multiline/reflow.rs)
 while moving left from the right edge, then narrow and widen the field.
@@ -206,6 +1961,37 @@ in the current and saved views. Check text and decorations before reuse.
 Recompute UTF-16 offsets after each splice. Retain the visual side
 of a soft wrap for the caret and preserve the preferred column through
 short lines. Clip text extents to the field.
+
+For [line movement](../host/windows/editor/src/tsf/span.rs), use
+the same paragraph layout for UI Automation and the keyboard. On the
+first line query, read its
+[DirectWrite line lengths](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritetextlayout-getlinemetrics).
+Keep one 32-bit UTF-16 offset per internal row boundary. Measure from
+the start of the paragraph so an edit above it can move all its rows
+without invalidating its breaks. Read the final boundary from the
+current document, including any LF or CRLF. Count a terminal separator
+only once even when DirectWrite reports an empty row after it.
+
+At a shared edge, move into the next row going forward and the previous
+row going back. Look up the requested row by index before crossing to
+another paragraph. Preserve a nonempty final range on a forward move.
+Outside the painted view, and while a newer revision awaits paint, only
+the document's hard breaks are available.
+
+[Compare the range endpoints](../host/windows/tests/multiline.rs)
+with text service rectangles after moving a paragraph, shortening its
+line ending and resizing the field. In an optimized build, wrap 4,096
+copies of `Latin עברית كتب ` at 144 DIPs and 96 DPI. Walk all rows
+forward and back. After one warmup take the median of five round trips
+per method. Require single steps to cost less than eight
+times as much as the same number of paragraph steps, and two bulk
+requests to take less than a quarter of the time for single steps.
+
+On Windows 11 x64 build 26300, visiting all 4,096 rows in both directions
+took 32.93 ms with repeated line queries, 2.81 ms with saved offsets
+and 1.2 µs for two bulk requests. The offsets occupied 16,380 bytes
+before allocation overhead. These are text store times. They exclude
+the first query, calls across processes, layout and presentation.
 
 For a wrapped range of at least 1,024 UTF-16 units in one paragraph,
 [limit the rectangle query](../host/windows/editor/src/tsf/viewport/runs.rs)
@@ -253,6 +2039,31 @@ the previous start. Ctrl+Down moves to the next start or document end.
 Use the [rope line index](../host/windows/editor/tests/words.rs) even
 during layout. Include empty paragraphs and treat CRLF as one break.
 
+Share the [paragraph index](../host/windows/editor/src/tsf/span.rs)
+with UI Automation. For a paragraph request, convert the starting
+position to a hard line number and look up the destination directly.
+For a line request, stop at the first laid-out paragraph in the
+direction of travel. Count its visual rows before continuing. This
+keeps jumps across distant paragraphs independent of the number of
+unpainted lines. No request starts layout.
+
+Return the actual signed distance for a
+[range endpoint](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-moveendpointbyunit).
+A final newline and the end of the document are one stop. Leave room
+for the last unit when [moving a nonempty range](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-move).
+[Compare with Ctrl+Up and Ctrl+Down](../host/windows/editor/tests/words.rs)
+from inside CRLF, at an empty paragraph and at both document edges.
+
+[Put a two-row paragraph](../host/windows/tests/multiline.rs) between
+8,192 short paragraphs on each side. End with a newline. Before paint,
+count 16,385 steps. After paint, count 16,386 and reach the wrap on
+step 8,193 from either end. Time five warm round trips in the editor
+at 96 DPI. Require the median for two bulk requests to be less than
+a quarter of a forward walk in individual steps. In an optimized
+Windows 11 x64 build, the round trip fell from 8.72 ms to 4.4 µs and
+the individual forward walk from 7.68 to 5.66 ms. The times exclude
+layout, painting and calls across processes.
+
 Page Up and Page Down move by the number of complete visual rows less
 one, with a minimum step of one row. Keep the preferred column and the
 caret's position on screen when space permits. Clamp at the document
@@ -266,7 +2077,7 @@ through the app.
 For [WM_KEYDOWN](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-keydown),
 read the press count from the low word of `lParam`. Treat zero as one.
 Left or Right alone collapses a selection on the first press.
-[Apply the remaining steps](../host/windows/form/src/desktop/field.rs)
+[Apply the remaining steps](../host/windows/src/field/control.rs)
 from that edge. Keep the active end and side of a soft wrap. Stop when
 neither changes. Use the word stops and paragraph index for Ctrl+arrow.
 For page keys, reveal each destination before computing the next page.
@@ -286,6 +2097,32 @@ to identify the run, then step by a shared grapheme boundary in its
 direction. Keep the logical edge of that grapheme for the next paint.
 Test Latin surrounding Hebrew and Arabic, a combining mark, selection
 collapse, deletion, undo and two right-to-left lines separated by CRLF.
+
+Far along a scrolled line, rounding can put both side probes at
+the caret. Use at least a quarter pixel and at least one step
+between representable layout coordinates. When that step reaches
+a quarter pixel in a single-line field, the probe can also skip
+a narrow space. [Check the logical neighbor](../host/windows/editor/src/tsf/viewport.rs)
+in the caret's direction first. Require positive width, the same
+bidi level and an edge within one step of the caret. Otherwise,
+prefer the glyph at the caret itself if its edge faces the requested
+direction. Fall back to the side probe.
+
+[Move both ways](../host/windows/tests/multiline/bidi.rs) over a hair
+space, an emoji and an accented letter after 524,288 to 1,650,000
+UTF-16 units. Check the system caret after each key. Select the
+accented letter with Shift+Left and type Q. Check its position
+through TSF and restore the selection and its accessible rectangle
+with Undo. Use Shift+Right to select each of the two hair spaces
+surrounding a Hebrew word.
+
+On Windows 11 x64 compare Left, Right, Shift+Left and Shift+Right
+at every grapheme boundary of 19 samples in a short field and after
+13 English prefixes of 65,536 to 1,650,000 units. Include numbers,
+combining marks, joined emoji, hair spaces and direction changes.
+At 96, 120, 144 and 192 DPI, a fixed quarter-pixel probe gave a
+different selection or active end in 8,656 of 36,816 comparisons.
+The edge checks matched the short field in all 36,816.
 
 When a glyph cluster ends inside a [grapheme](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules),
 align a host hit to the whole character. Use the hit side for a click,
@@ -308,12 +2145,26 @@ reuse line layouts at the same width and scale. Publish the new TSF
 bounds after painting. The system caret moves independently. A change
 of height can require more paragraphs.
 
+When the field gets shorter at the same wrap width, keep the active
+end of the selection in view. Move the text only as far as needed to
+fit that row. If the reader scrolled away from the selection, keep
+the top row at its current position, including any partial clipping.
+[Check both cases](../host/windows/tests/multiline/reflow/jumps.rs)
+with hard line breaks and wrapped emoji at 96 and 144 DPI. After
+growing and shortening the field, the system caret and the last
+character must return to their original screen rectangles.
+
 When scrolling or an automation request takes the active end of the
 selection out of view, remember the document revision and the UTF-16
 position of the cluster at the upper left of the field. If wrapping,
 scale or fonts change, put the row containing that position at the
 top when space permits. Keep the original position through successive
 resizes to avoid drifting backward by part of a row each time.
+[Move the window](../host/windows/tests/multiline/reflow.rs) after
+scrolling away from the caret. Narrow the field and change scale.
+Check that the reading position still has a text service hit while
+the caret is clipped. Select the caret again and compare its rectangle
+with a fresh layout at each scale.
 
 Keep wheel turns in order while waiting for new rows, including across
 a font change. Apply each turn once at the new line height. Limit each
@@ -388,6 +2239,38 @@ with a fresh field on the same painter at 96, 120, 144 and 192 DPI.
 Check the caret, bounds and every pixel through a reversal in a short
 mixed-direction line and at both ends of a wrapped paragraph. Repeat
 with the save and restore operations forced to fail in turn.
+
+When an edit replaces a painted selection, start with the
+[saved ordinary pixels](../host/windows/editor/src/tsf/line.rs).
+Move that bitmap into place before comparing the old and new runs.
+The last painted selection can extend beyond the text being replaced.
+Repainting only changed ink over the highlight could leave the rest
+of it visible. Without the ordinary bitmap, redraw the whole field.
+Keep the same restrictions on target, layout, composition and reflow.
+
+[Select a digit](../host/windows/form/tests/desktop/device.rs) in
+`Plan 0` above two more lines. Replace it with `1`. Repeat with the
+first two lines highlighted, narrowing the selection to the digit
+without painting in between. At 96, 120, 144 and 192 DPI require the
+pixels, caret and selection bounds to match a fresh paint on each
+renderer.
+
+In a 406 × 220 field on Windows 11 x64, alternate the selected
+digit between 0 and 1 above twelve copies of the same line. Use
+`불🔥떡🍡호랑이🐯콩🌱`, `英🇬🇧日🇯🇵韓🇰🇷米🇺🇸` and
+`North end of the lake trail`. Run four pairs of optimized builds,
+starting with the updated one in the middle two. Drop two warmups
+and time sixteen replacements per build, text, renderer and scale
+at 96 and 144 DPI. Start after painting the selection. Stop at
+GDI flush, before display refresh.
+
+At 96 DPI above the Korean line, the median fell from 16.08 to
+1.38 ms in software and from 17.22 to 2.25 ms on hardware. The
+95th percentiles fell from 17.94 to 1.59 ms and from 18.35 to
+2.63 ms. Across all cases 746 of 768 replacements finished sooner.
+Including the selection paint, 722 finished sooner. Repeat without
+painting the selection as a control. The control medians moved
+by less than 0.11 ms in either direction.
 
 [Bind Direct2D](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1dcrendertarget-binddc)
 only to the [missing strip](../host/windows/editor/src/tsf/line/bounds.rs).
@@ -470,6 +2353,33 @@ the first saved view, if any. Keep an earlier undo group in preference
 to a keystroke. Backspace can then recover the preceding layout if it
 restores the full text.
 
+During a composition, the same spare slot can hold the last candidate
+the field painted. A return to that text can reuse its layout. Keep the
+view from before composition for Undo. Discard the spare view when the
+composition ends if its revision is newer than that starting view.
+
+[Alternate 冬季 and 登記](../host/windows/tests/multiline/reflow/composition.rs)
+in 65,536 UTF-16 units of Latin, Hebrew and Arabic. The original and
+one candidate exactly fill the budget. Returning to とうき requires a
+new layout because the extra unit puts it over. At 8,192 units all
+three candidates can use the spare slot in turn. Repeat after an
+earlier edit. Both Undo steps must restore their original views without
+measuring the paragraph again. Compare text service hits, selection,
+rectangles and pixels, including the removal of the underline.
+
+On Windows 11 x64, replace the last two units of 4,096 copies of
+`Latin עברית كتب ` with 冬季, then 登記. In a 406 × 110 field at
+96 DPI, switch between them 22 more times. Measure from the TSF
+edit request through GDI flush. Compare four pairs of optimized
+processes, with reuse first in the middle two pairs. Omit two
+warmups per process. Across 80 switches per build the median fell
+from 88.88 to 1.25 ms. Median process private commit after the last
+switch rose from 13.8 to 17.5 MiB. After commit and Undo it was
+14.2 and 14.4 MiB respectively. Append Z to the initial paragraph
+and repeat at the same offset. All 80 returns required full layout
+with both builds. These timings exclude input delivery, candidate
+window updates and display refresh.
+
 Typing can start before a paste has a layout. In the
 [mounted form](../host/windows/form/tests/desktop/reflow.rs), paste
 65,536 units of mixed Latin, Hebrew and Arabic. Type W at the end
@@ -536,6 +2446,107 @@ Reserve both slots for Undo and Redo when needed. If one is free,
 use it to save the start of a resize. Count both views against the
 same limits. Keep the original size through intermediate widths and
 scales. Swap views on return and reuse only matching paragraphs.
+
+When both slots are free, keep the starting size and the most recent
+intermediate size. Reversing a resize by one step can then restore
+a measured paragraph. Keep both views within the same 64 paragraphs
+and 131,072 UTF-16 units. Never replace a saved edit to do this.
+
+[Resize a wrapped field](../host/windows/tests/multiline/reflow.rs)
+containing 4,096 copies of `Latin עברית كتب `. Use widths of 406,
+328 and 296 pixels at 96 DPI and 234 pixels at 144 DPI. Return to
+296, 406 and 234 at their original scales. Require zero new layouts
+and the same caret, text service hit and sampled pixels each time.
+With 65,537 units the previous step no longer fits beside the start.
+Check the same reversal at 120 DPI with a fixed clip and three
+logical widths. Require Home to reach the same offsets on return.
+
+Compare four pairs of optimized builds on Windows 11 x64 build 26300.
+Reverse build order in the middle two pairs. Per paragraph and process
+discard one sequence and keep four. Time each reversal from geometry
+invalidation through `GdiFlush`. All 80 reversals that fit finished
+sooner across English, emoji, English with Nko or Mandaic and the
+mixed paragraph above. For that paragraph the median fell from 91.0
+to 1.5 ms. Median private memory after reversal rose from 13.6 to
+18.2 MiB. Emoji fell from 40.3 to 21.3 ms, still above the 16 ms
+target. These times exclude physical input and presentation.
+
+When returning to a long paragraph with color glyphs, reuse its
+pixels if there is no selection. Drawing emoji can take longer than
+measuring them. Use the two spare bitmaps from the selection budget,
+each at most 1 MiB. Copy the current view before overwriting it.
+When the saved pixels match, swap the bitmaps. Hold the layout
+weakly so history can evict it. Give priority to the starting width
+or the undo view.
+
+Require equal field dimensions, scale and positioned DirectWrite
+layouts. Keep the caret and screen geometry live. Discard saved
+pixels on selection, composition, a palette change or a change of
+drawing target. A failed copy leaves the editor free to paint again.
+
+A scroll within one tall wrapped paragraph can borrow the same two
+slots for color pixels. Keep the layout and horizontal origin fixed.
+When an edit starts, give up other scroll positions in that paragraph.
+An undo view or the starting width of a resize has first claim.
+
+[Scroll two rows and back](../host/windows/form/tests/desktop/device.rs)
+one row at a time in a 406 × 110 field. Use 55 and 450 copies of
+`불🔥떡🍡호랑이🐯콩🌱` at 96, 120, 144 and 192 DPI with both painters.
+Require both returns to restore the pixels, caret, selection, visible
+ranges, first row bounds and hit without measuring or drawing glyphs
+again. After one edit, require one return. After a second edit, require
+a repaint on return and reuse the saved pixels on both Undos.
+
+A shorter paragraph can also cost more to paint than to measure.
+After an edit, allow one locally measured paragraph that wraps past
+the bottom of the field to use the same history slots if its text
+can contain emoji. Check for possible emoji only to decide what to
+save. Reuse still requires the same text, effects and positioned
+layouts. Keep the bitmap and layout budgets and give Undo priority.
+
+[Type W, press Backspace and repeat with X](../host/windows/tests/multiline/reflow/jumps.rs)
+after 55 copies of `불🔥떡🍡호랑이🐯콩🌱`. At 96 and 144 DPI, require a
+fresh layout for each new letter. Each Backspace must restore the
+pixels, caret, selection, visible text ranges and final hit without
+measuring or painting the paragraph again.
+
+On Windows 11 x64, append a different phrase on each of eight turns
+and remove it with repeated Backspace. Compare four pairs of optimized
+builds in opposite order for the middle pairs. Use both painters at
+96 and 144 DPI and fields of 406 × 110 and 406 × 220 pixels. In three
+paragraphs with emoji, all 768 returns to the saved text finished
+sooner. Median time through the local graphics flush fell from 16.53
+to 0.12 ms. Insertion still took 17.91 ms at the median for Korean
+with emoji. Across the three samples the median paired cost of
+insertion rose by 0.05 ms.
+
+For mixed Latin, Hebrew and Arabic without emoji the median time
+to remove the phrase rose from 1.60 to 1.74 ms. Repeat with just
+that sample and plain English for 32 turns. Across 4,096 edits the
+median paired changes for each sample and direction were below
+0.01 ms. These measurements exclude delivery to the display.
+
+[Restore a field](../host/windows/tests/multiline/reflow/jumps.rs)
+with 400 repetitions of `👍👍🏾👍🏻❤️🎶🤝` through the widths above,
+then type, undo and redo. Compare every pixel, the caret, text
+service hit and visible range. Change contrast, move to the other
+end of the paragraph and try a 400 × 656 surface. Reject stale or
+oversized bitmaps. [Replace the hardware target](../host/windows/form/tests/desktop/device.rs)
+between two visits. Require a repaint without a new layout.
+
+Repeat the paired comparison above. After returning to 234 pixels,
+insert Z at UTF-16 offset two and time Undo and Redo separately.
+Use four color paragraphs. Repeat the sequence above 400 times,
+`👩‍🚒👨‍👩‍👧‍👦🚒` 320 times, `😀` 3,250 times and
+`불🔥떡🍡호랑이🐯콩🌱` 450 times. Prefix the second and fourth
+with `abc ` to put the edit on a character boundary.
+
+All 320 returns to these paragraphs finished sooner. The 95th
+percentile through flush was 0.20 ms. In the first paragraph the median reversal fell
+from 22.74 to 0.11 ms and Undo from 9.36 to 0.12 ms. Median process
+private memory after reversal rose from 28.58 to 29.00 MiB. A new
+width still requires painting. The first step to 328 pixels rose
+from 40.37 to 43.01 ms and typing from 32.13 to 32.43 ms.
 
 At a fixed width and scale, use the free slots for up to two recent
 views of long paragraphs. Keep them through moves within a paragraph
@@ -631,13 +2642,16 @@ Compare incremental and fresh paint in mixed-direction paragraphs of
 2,048, 16,384 and 65,536 UTF-16 units. Time initial layout, five unchanged
 redraws and one edit separately. Keep full context until D3 proves safe cuts.
 
-While measuring a plain interactive paragraph, preserve the full source,
+While measuring an interactive paragraph, preserve the full source,
 offsets and [variable axis requests](https://learn.microsoft.com/en-us/windows/win32/api/dwrite_3/nn-dwrite_3-idwritefontfallback1).
 Apply these [font lookup rules](../host/windows/editor/src/tsf/fallback.rs) until GetMetrics returns.
 
 - From 512 UTF-16 units, reuse up to 1,024 whole sources of 1–16 units
   at offset zero. Match text, locale, direction, number substitution,
-  collection, family, weight, style and stretch. Try reuse with at least
+  collection, family, weight, style and stretch. Keep separate entries
+  for weight and style under the same 1,024-entry limit. A bold word
+  at the start of a Markdown paragraph must leave later regular text
+  eligible for reuse. Try reuse with at least
   floor(length / 8) transitions into or out of kana or Khmer blocks.
   Also try it for [recurring labels](../host/windows/editor/tests/shaping/reference.rs)
   separated by other scripts or tabs. Distinct names can change scripts
@@ -655,7 +2669,8 @@ Apply these [font lookup rules](../host/windows/editor/src/tsf/fallback.rs) unti
   just the two Han ranges as labels. Keep the counts separate.
   Also count halfwidth katakana and Hangul (U+FF66–FFDC) and the
   [Unicode scripts](../text/tables/src/lib.rs) Bopomofo, Braille,
-  Canadian Aboriginal, Cherokee, Ethiopic, Han, Vai and Yi. This
+  Canadian Aboriginal, Cherokee, Ethiopic, Han, Mandaic, Nko,
+  Samaritan, Syriac, Thaana, Vai and Yi. This
   includes compatibility ideographs. For Han outside the Basic
   Multilingual Plane, sample runs of surrogate pairs separately.
   Count a run if its first scalar is Han. Keep both units of every
@@ -666,16 +2681,45 @@ Apply these [font lookup rules](../host/windows/editor/src/tsf/fallback.rs) unti
   suffix for every character.
   Discard the samples before measurement. Only a matching whole request
   can supply a font.
+- Keep the text and its UTF-16 length together in the key. Zero
+  padding alone would make `A` and `A\0` match. Store the text and
+  both names inline. For a null-terminated locale or family, distinguish
+  a missing name from an empty one. Bypass reuse for a name longer than
+  32 UTF-16 units. [Check the last unit](../host/windows/editor/tests/shaping/reference.rs)
+  at the limit and reject a 33rd.
+
+  On Windows 11 x64 the table grows from 136 to 240 bytes and each
+  key and mapping pair from 40 to 64, excluding separate buffers and
+  spare capacity. For 4,096 copies of `Latin עברית كتب `, four keys
+  serve 16,384 requests. Inline storage removes 32,768 nonempty text
+  and name buffers holding 384 KiB in total over one layout.
+
+  At 406 DIPs, alternate the two paths in one optimized process.
+  Reverse the order in the middle two of every four pairs. Discard
+  four warmups and time 40 pairs from layout creation through metrics.
+  Match each result to plain DirectWrite. On that paragraph the median
+  paired saving was 0.53 ms, with 30 of 40 pairs faster. With 32 copies
+  of `ticket price ` appended, the saving was 0.52 ms. Replacing
+  successive copies of `Latin` with `L0000` through `L4095` bypassed
+  reuse. The median difference was 0.02 ms with 21 of 40 pairs faster.
 - On a worker, also reuse whole requests for recurring pairs of short
   runs in paragraphs of at least 16,384 UTF-16 units. Split the sample
   on entry to and exit from U+0590–06FF. Match the run inside that
-  range with the entire run immediately before it. Require an ASCII
-  letter in the preceding run and at most 16 units in each. Apply the
-  same 16-entry rule and hit threshold to the pair. This leaves distinct
-  numbered prefixes on system fallback. Check for cancellation at each
+  range with the entire run immediately before it. Require at most
+  16 UTF-16 units in each run. Decode the preceding run and require an
+  alphabetic character with [bidirectional class L](https://www.unicode.org/reports/tr9/#Table_Bidirectional_Character_Types).
+  A direction mark alone cannot qualify a run. Apply the same 16-entry
+  rule and hit threshold to the pair. Distinct numbered prefixes stay
+  on system fallback. Check for cancellation at each
   lookup, including a cache hit. The sample determines only when to
   install the callback. DirectWrite still receives the whole paragraph.
-- For dense text avoid repeated scans to the end. Try ending a contiguous
+- From 512 to 1,023 UTF-16 units, shorten searches when pictures
+  and accompanying text cover at least two thirds of the paragraph.
+  Count picture units as for background layout below. Add up to one
+  Han character, kana letter, Hangul syllable or listed punctuation
+  mark per picture unit. From 1,024 units use the same density rule
+  as background layout. Scheduling stays independent of font lookup.
+- For these paragraphs avoid repeated scans to the end. Try ending a contiguous
   [MapCharacters](https://learn.microsoft.com/en-us/windows/win32/api/dwrite_2/nf-dwrite_2-idwritefontfallback-mapcharacters) request between Han characters or before a new [pictograph](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules).
   Try 32–64, 128–160 and 512–544 units in order while the run approaches
   the cut. If a window has no such boundary, look immediately after a
@@ -688,29 +2732,279 @@ Apply these [font lookup rules](../host/windows/editor/src/tsf/fallback.rs) unti
 [Compare](../host/windows/editor/tests/shaping/reference.rs) face, length, scale and carets
 with full requests. Check pixels at four scales and after font changes.
 
-For plain paragraphs taller than the field or scrolled sideways
+In a 406 × 110 or 406 × 220 field at 96 and 144 DPI, type W then X
+after 55 copies of `불🔥떡🍡호랑이🐯콩🌱` or 80 of `さ🍣な🍡か🦊`.
+Start each turn with a fresh field. Measure each key through the local
+graphics flush. After one warm-up, run eight turns with each painter
+in four pairs of optimized builds, reversing order in the middle two.
+Compare the pixels, caret, selection bounds and visible ranges.
+
+On Windows 11 x64 all 512 keys per sample finished sooner with
+shorter searches. The 95th percentile fell from 17.58 to 11.34 ms
+for Korean and from 22.94 to 11.00 ms for Japanese. With the mixed
+600-unit [scroll sample](../host/windows/form/tests/desktop/device.rs)
+the median rose from 4.14 to 4.33 ms. With 40 copies of
+`英🇬🇧日🇯🇵韓🇰🇷米🇺🇸` the 95th percentile fell from 78.01 to
+69.49 ms. With a 256-run limit the taller field at 96 DPI still
+exceeded 16 ms. See the [repaint comparison](../host/windows/form/tests/desktop/device.rs) below.
+These times exclude key delivery and display refresh.
+
+For interactive paragraphs taller than the field or scrolled sideways
 by more than its width, [draw runs](../host/windows/editor/src/tsf/line/visible.rs)
 from the full layout with [color](https://learn.microsoft.com/en-us/windows/win32/api/d2d1_3/nf-d2d1_3-id2d1devicecontext7-drawglyphrunwithcolorsupport) on both layers.
 Expand the [font box](https://learn.microsoft.com/en-us/windows/win32/api/dwrite_1/ns-dwrite_1-dwrite_font_metrics1) by glyph offsets and two pixels.
 Sum leftward and rightward advances separately using the [run direction](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_glyph_run).
-Skip runs wholly outside the clip. On error clear and retry with `DrawTextLayout`.
+Skip runs wholly outside the clip. Apply each [brush](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritetextlayout-setdrawingeffect)
+after setting its normal or selected color. Draw a
+[strikethrough](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritetextrenderer-drawstrikethrough)
+from the left edge DirectWrite supplies in either reading direction.
+Use the baseline plus the offset, width and thickness from the callback.
+On error clear and retry with `DrawTextLayout`.
+
+A paragraph can give Direct2D several adjacent runs in the same
+color font. [Draw them together](../host/windows/editor/src/tsf/line/color.rs)
+within a single paint pass. Draw the first color run directly to
+avoid copying isolated emoji between words. Start collecting glyphs
+when two consecutive visible runs qualify. Keep DirectWrite's glyphs
+and advances. Require the same font face, size and baseline,
+natural measuring, bidirectional level zero, the default brush
+and no glyph offsets.
+Each advance must be positive. Require each pen position to fit
+exactly in a single-precision float and the next origin to match
+the previous end. Keep at most 128 glyphs. Copy the callback data
+before returning. Finish the pending draw before any other ink
+and at the end of the paragraph. Compare edited layouts using
+the original runs.
+
+The font box can reach a scroll strip even when no color glyph
+does. When at most two rows of pixels overlap, check the
+[paint clip](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/dwrite_3.h#L3917-L3947)
+for runs eligible for grouping. Require a COLR v1 target and a
+face offering exactly TrueType outlines, COLR and a COLR paint
+tree. Share one reader for one face during the paragraph draw.
+Skip the run only when every glyph has a paint and a nonempty
+clip wholly outside the strip by more than two pixels. Scale
+each clip from ems at the snapped baseline. Draw the run if a query fails.
+Keep the original runs when comparing layouts.
+
+[Check](../host/windows/editor/tests/shaping.rs) both margins, em
+size, an empty box, a missing paint and a different font face.
+[Compare](../host/windows/form/tests/desktop/device.rs) a scrolled
+field with a fresh paint after one and three rows in either direction,
+including a 389 × 115 field with Korean, emoji and combining marks.
+
+[Check the draw boundaries](../host/windows/editor/tests/shaping.rs)
+at a fractional gap, a new line, a size or font change and the
+glyph limit. [Insert and replace text](../host/windows/form/tests/desktop/device.rs)
+between emoji at 96, 120, 144 and 192 DPI. Compare the field with a
+fresh paint on each renderer, including the caret and selection bounds.
+
+Repeat the color paragraph comparison above with eight pairs of
+optimized builds on one Windows 11 x64 PC. Reverse the order for
+the second set of four pairs. Use 32 observations per build and
+step, timing through the local graphics flush. In the mixed emoji
+paragraph all 128 comparisons at new widths and on insertion were
+faster. At 328 pixels the median fell from 39.68 to 22.29 ms and
+private process memory rose from 27.15 to 28.33 MiB. At 296 pixels
+the median fell from 34.06 to 18.57 ms. At 234 pixels and 144 DPI
+it fell from 47.00 to 41.06 ms. The time to insert Z at that size
+fell from 30.36 to 24.76 ms, above the 16 ms target. The other three
+color paragraphs had no consistent gain. Korean with emoji took
+44.89 and 43.87 ms for insertion, with 18 of 32 pairs faster.
+These times exclude input delivery and display refresh.
+
+For a field with several paragraphs, [repaint the changed runs](../host/windows/editor/src/tsf/viewport.rs)
+when exactly one layout changes and every paragraph keeps its origin.
+This includes the first paragraph even if its first lines have scrolled
+above the field. A new wrap that moves a later paragraph requires a full
+repaint. Unchanged paragraphs can have ink inside the damaged rectangle.
+Draw that ink in its original order.
+
+[Edit the first paragraph](../host/windows/form/tests/desktop/device.rs)
+above stacked accents, Japanese, emoji and flags. Include a replacement
+that wraps, then shorten the line again. Scroll the start of a wrapped
+paragraph out of view and change the last digit. Compare the pixels,
+caret, selection bounds and visible ranges with a fresh paint at 96,
+120, 144 and 192 DPI on software and hardware Direct2D. Reusing the
+old glyphs for the edited line must fail both comparisons.
+
+On one Windows 11 x64 PC, replace the digit in `Plan 0` above 12
+copies of a line in a 406 × 220 field. Use `英🇬🇧日🇯🇵韓🇰🇷米🇺🇸`,
+`불🔥떡🍡호랑이🐯콩🌱` and `North end of the lake trail`. Alternate
+1 and 0. Run four pairs of optimized builds, with the updated build
+first in the middle two. At 96 and 144 DPI on each painter, discard
+two warmups and measure ten edits per build and line in each pair.
+
+All 320 paired edits above color text and 154 of 160 above English
+finished sooner. At 96 DPI above the Korean line, the 95th percentile
+of 40 edits fell from 16.04 to 1.66 ms in software and from 18.96 to
+3.09 ms on hardware. Time from insertion through GDI flush excludes
+keyboard delivery and display refresh.
+
+DirectWrite visits runs outside the field even when the painter skips
+their ink. On a full paint, [count those visits](../host/windows/editor/src/tsf/line/visible.rs)
+along with the visible runs. Count glyphs from color fonts only in
+runs that can reach the field. Use the [ratio](../host/windows/editor/src/tsf/line/bounds.rs)
+to choose how much to paint next. It affects cost only. Reuse still
+requires a matching layout or matching runs.
+
+* At 4,096 or more visits per color glyph in a single paragraph, paint
+  the field once on a miss. Comparing the old and new runs first would
+  add two passes.
+* At 1,024 or more visits per color glyph, paint the entire highlight
+  layer on the first selection. Extending the selection across rows
+  can otherwise require several more passes.
+* Keep color bitmaps eligible for Undo and reverse scrolling at either
+  ratio. Save the choice with the bitmap. Use the most color-intensive
+  paragraph in a field. A partial paint or an unknown count keeps the
+  comparisons and the smaller highlight clips. With no color glyphs,
+  keep the monochrome path.
+
+On one Windows 11 x64 PC, repeat `Latin עברית كتب ` 4,096 times and
+append a space and 🦊. Start at the end of a 406 × 110 field with
+history off. Time a one-row scroll up, then separately extend the
+selection left 72 times, drawing after each move. Include the final
+GDI flush. Check both results against a full paint. Alternate four
+pairs of optimized builds with the new build first in the middle two.
+For each build discard two scrolls and one selection. Take the fifth
+of ten sorted scroll times and the second of four selection times.
+Compare the median of those four runs per build.
+
+All 16 pairs finished both operations sooner. At 96 DPI scrolling fell
+from 3.11 to 1.70 ms in software and from 4.41 to 2.67 ms on hardware.
+At 144 DPI the 72 moves fell from 15.36 to 5.33 ms in software and
+from 25.42 to 6.10 ms on hardware. These times exclude input delivery
+and display refresh. For 2,304 copies of `Latin עברית كتب 🦊 `, using
+the highlight threshold for scrolling cost 19% in software at 144 DPI.
+With separate thresholds, scrolling took 4.34 ms against 4.21 ms
+and selection fell from 20.80 to 8.40 ms.
 
 If a wrapped color paragraph exceeds the field height both before
 and after an edit, [compare visible runs](../host/windows/editor/src/tsf/line/visible.rs) in paint order.
 Match font, size, origin, direction, measuring mode, glyphs, advances and offsets.
-For a whole-pixel upward scroll, translate old baselines after snapping, compare
-the overlap and [move the bitmap](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-scrolldc).
+For a whole-pixel scroll in either direction, translate old baselines
+after snapping, compare the overlap and [move the bitmap](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-scrolldc).
+When scrolling without an edit, require the same paragraph layout.
+Repaint the exposed strip at the top or bottom. A shift of a full
+field or more requires a complete repaint.
 Remove the matching prefix of runs from both samples, then the matching
 suffix. This keeps a repeated run from matching twice.
-[Redraw](../host/windows/editor/src/tsf/line/bounds.rs) one rectangle enclosing
-the exposed strip and every remaining run in both samples. Round the
-expanded font bounds outward on all sides. Repaint all ink that reaches
-the rectangle in the original draw order, including runs that matched.
-Sample at most 256 runs and 2,048 glyphs per layout. Drop samples
-immediately. Repaint on error, incomplete samples, selection,
+[Enclose the remaining runs](../host/windows/editor/src/tsf/line/bounds.rs)
+from both samples in one rectangle. Round expanded font bounds
+outward on all sides. A deletion at the bottom can uncover a row at
+the top. If the vertical gap between the rectangle and the exposed
+strip is at least three times the strip height, paint the strip and
+rectangle separately. For a smaller gap, enclose both in one draw.
+A second draw costs another pass over the paragraph. In each clip
+repaint all ink that reaches it in the original draw order, including
+runs that matched. Reuse a completed bitmap only after both draws.
+Include brush identity and strikethrough rectangles in the comparison.
+A new decoration gets its own brush. Equal letters can have different
+colors after opening a Markdown code fence. Compare the brushes by
+identity because a selection can temporarily change their colors.
+[Sample](../host/windows/editor/src/tsf/line/bounds.rs) at most 512 runs
+including strikes and 2,048 glyphs per layout. Drop samples immediately.
+Repaint on error, incomplete samples, selection,
 composition, new fonts, other movement, resize or scale change.
 [Compare pixels](../host/windows/tests/multiline.rs) at four scales with and without wrapping, scroll, undo, stacked
-marks, joined emoji and selections. Time local flush and presentation separately.
+marks, joined emoji and selections. [Scroll two rows and reverse](../host/windows/form/tests/desktop/device.rs).
+Compare visible ranges, caret, bounds and pixels against a fresh
+paint at each step, including after inserting and deleting the final
+words of a wrapped line. Run at 406 × 110 and 406 × 220 pixels
+with software and hardware Direct2D. Omitting either clip or reusing
+the bitmap after only the first clip must fail the taller comparison.
+Time local flush and presentation separately.
+
+Repeat the two-key test with Han and flags, holding the shorter font
+search fixed. Use heights of 198, 220 and 242 pixels. At 96 DPI in
+the 220-pixel field the 256-run limit forced a full redraw. With
+512 slots, typing W drew a 61 × 28 rectangle in 12 calls. The full
+field took 269 calls. All 128 keystrokes at this
+height and scale finished sooner. The median fell from 67.45 to
+7.15 ms and the 95th percentile from 74.39 to 9.12 ms. At 242 pixels
+the 95th percentile fell from 82.35 to 9.53 ms. The 198-pixel field
+at 96 DPI and all three heights at 144 DPI stayed under 10 ms at that
+percentile.
+
+On x64 a run and its rectangle take 80 bytes. The extra slots cost
+up to 40 KiB across the two temporary vectors. Measure glyph storage
+separately. A glyph with its advance and offset takes 16 bytes.
+
+In a 406 × 110 field, scroll one row three times, reverse one row at
+a time, then scroll three rows and reverse. At 96 and 144 DPI warm
+up once and time three sequences through the local graphics flush.
+Compare four pairs of optimized builds, reversing order in the middle
+two. Use both painters. Repeat the mixed emoji sequence above 400
+times, `불🔥떡🍡호랑이🐯콩🌱` 450 times, `👩🏽‍🚒👨‍👩‍👧‍👦` 300 times
+and `👩🏾‍🔬 é 12 z ` 512 times in separate paragraphs.
+
+On Windows 11 x64, all 1,152 one-row comparisons and 336 of 384
+three-row comparisons finished sooner. For Korean with emoji at
+96 DPI the one-row median fell from 24.98 to 12.10 ms in software
+and from 27.47 to 13.49 ms on hardware. Hardware still took 16.20 ms
+at the 95th percentile. With plain English and with mixed Latin,
+Hebrew and Arabic the one-row medians pooled across the two
+scales changed by at most 0.04 ms. The three-row hardware median for mixed text
+rose from 1.60 to 1.70 ms. These times exclude display refresh.
+
+To measure scroll returns, repeat that eight-step sequence with the
+two lengths of Korean above and 300 copies of `👩🏽‍🚒👨‍👩‍👧‍👦`. Use both
+painters and scales. In each of four pairs of optimized processes
+discard the first sequence and time four. Run the new build first in
+the middle two pairs. Measure each step through the graphics flush.
+
+On Windows 11 x64, 576 of the 768 backward steps reused pixels. The
+third one-row return fell outside the two saved positions. Across all
+backward steps the median fell from 7.21 to 0.08 ms and the 95th
+percentile from 18.32 to 9.64 ms. New positions still cost a full
+or partial draw. At 96 DPI the hardware 95th percentile for all steps
+was 20.68 ms. Neither plain text control reused pixels. The hardware
+median across scales went from 1.21 to 1.20 ms for English and rose
+from 1.24 to 1.40 ms for mixed Latin, Hebrew and Arabic. These times
+exclude input delivery and display refresh.
+
+To measure new positions, start each sequence at the top of a
+406 × 110 field. Scroll down one row three times, then three rows
+three times. Repeat the scroll return protocol with eight pairs,
+reversing the order for the last four. Use the same three paragraphs,
+400 copies of `👍👍🏾👍🏻❤️🎶🤝` and 47 numbered copies of the
+[Korean note](../host/windows/form/tests/desktop/device.rs).
+Include English and mixed Latin, Hebrew and Arabic as controls.
+
+On one Windows 11 x64 PC the 95th percentile for the 3,840
+steps with emoji fell from 21.27 to 15.00 ms. At 96 DPI the
+median fell from 12.53 to 6.40 ms. At 144 DPI it rose from
+6.41 to 6.71 ms. The family emoji median across scales rose from
+4.60 to 4.87 ms. For the two controls together the median rose
+from 1.09 to 1.12 ms. All 5,376 pairs matched on checksums of
+pixels and visible ranges. These timings end at the graphics
+flush and exclude input delivery and display refresh.
+
+Repeat at 144 DPI alone for four pairs, running the new build
+first in the middle two. Across 960 steps with emoji the median
+went from 6.60 to 6.52 ms and the 95th percentile from 12.97 to
+12.90 ms. The two trials show no consistent gain at this scale.
+
+To time a wrapping edit, append ` a few more words that wrap to the next row`
+and remove it in one edit. Run in the same two fields at 96 and
+144 DPI. Use the [scroll test](../host/windows/form/tests/desktop/device.rs)
+paragraph, 50 repetitions of the mixed emoji sequence above and
+55 of `불🔥떡🍡호랑이🐯콩🌱`. Include plain English and mixed Latin,
+Hebrew and Arabic as controls. Time from insertion or deletion through
+the local graphics flush. Warm up once and measure eight cycles per
+case in each of four pairs of optimized processes. Run the original
+before the candidate in pairs one and four.
+
+On Windows 11 x64, 320 of 2,560 paired edits qualified for two
+draws. All 320 were deletions and finished sooner. At 96 DPI in
+the taller field the scroll test redrew rows 0–21 and 192–219.
+With Korean and emoji the
+median fell from 55.17 to 29.19 ms in software and from 55.17 to
+33.85 ms on hardware, still over 16 ms. For the scroll test in the
+shorter field the median across painters and scales rose from 14.58
+to 14.80 ms. The shorter field kept a single draw. Drawing twice
+across gaps as small as one strip slowed that case at 144 DPI.
+These times exclude input delivery and display refresh.
 
 Also compare runs in an unwrapped line or a paragraph that fits the
 field. Require the same origin and locally shaped text before and
@@ -793,6 +3087,47 @@ different font at every character. Schedule distinct and repeating
 labels alike. Keep font reuse and shorter searches independent of
 scheduling. A digit alone cannot enable either.
 
+Use the worker when at least 256 UTF-16 units come from
+[ranges where a single run can stall input](../host/windows/editor/src/tsf/fallback.rs).
+Count across runs and ignore intervening letters from other ranges.
+Decode each scalar before deciding whether to count its one or two
+units. For example, 128 Adlam letters meet the cutoff. A high
+surrogate alone cannot identify such a letter. Keep this decision
+separate from shorter font searches and repeated font lookups.
+
+To find expensive runs, repeat up to five letters from each script
+to fill about 2,048 UTF-16 units. Compare an unbroken run, words
+separated by spaces and words with Latin labels. Average the time
+DirectWrite takes to lay out the text at widths of 406 and 370 pixels.
+On one Windows 11 x64 system, samples from 175 scripts identified
+long delays for Sinhala, Tibetan, Mongolian and Tai Tham among others.
+Count units in the selected ranges together with Nko and Mandaic.
+These ranges group nearby scripts. Costs depend on the installed fonts.
+
+[Check both sides of the cutoff](../host/windows/editor/tests/shaping/reference.rs)
+in short paragraphs and in paragraphs padded with Latin text and
+spaces. Mix 127 units of Nko with 128 units from another block.
+One Mandaic letter must move measurement to the worker.
+[Type across a pending layout](../host/windows/tests/multiline/reflow/dense.rs)
+in Sinhala, Tibetan, Mongolian, Tai Tham, Brahmi, Gurung Khema,
+Miao and Adlam. Compare Undo, Redo, caret, text service hits,
+selection bounds and field pixels with a fresh layout.
+
+In the Gurung Khema and Miao fields, repeat four letters and a
+space 32 times. The 128 letters occupy exactly 256 UTF-16 units
+and must put layout on the worker. The spaces do not count.
+
+For 24 of the affected scripts, fill about 2,048 UTF-16 units with
+short runs separated by spaces. In each cycle append W and wait for
+the redraw. Then time W and X together, requesting a draw after
+each key. At 96 and 192 DPI, compare four pairs of optimized
+processes. Reverse the order in the middle two pairs. Discard the
+first cycle and measure three per script and scale. Across 576
+paired observations the median time to handle both keys fell from
+91.26 to 0.12 ms. Including the wait through GDI flush, the median
+fell from 91.26 to 44.13 ms.
+This excludes desktop presentation. The 16 ms target remains open.
+
 [Check the threshold](../host/windows/tests/multiline/reflow/dense.rs)
 with 4,093 letters and a supplementary character. Type X, undo before
 the new text appears, then redo. Require the original text and caret on
@@ -806,6 +3141,19 @@ two pairs. Across the 176 comparisons, moving the cutoff from 8,192
 to 4,096 cut median dispatch time from 23.79 to 0.05 ms and time
 through `GdiFlush` from 23.79 to 11.36 ms. The worker can measure
 both edits together.
+
+For Nko and Mandaic on Windows 11 x64 build 26300, compare four pairs
+of optimized builds at 96 and 192 DPI. Reverse order in pairs two and
+three. At the end of each paragraph, type W alone, then W and X
+together. Ask for paint after each key. Discard one warmup and keep
+three trials of each edit per scale. All 192 paired two-key edits in
+eight affected paragraphs finished sooner through `GdiFlush`.
+
+With 128 copies of `ߞߊ߲ `, the median for two keys fell from 17.12
+to 7.56 ms through flush. With 370 copies of `City ࡌࡀࡍࡃࡀ `, median
+time on the window thread fell from 80.42 to 0.13 ms. Time through
+flush fell from 80.42 to 36.20 ms, still above the 16 ms goal.
+These times exclude keyboard hardware and display refresh.
 
 The handoff can cost time for a single edit. At 96 DPI in a paragraph
 of 4,097 English units, median time through flush rose from 0.89 to
@@ -886,12 +3234,34 @@ to 6.01 ms. The 213th sorted time fell from 16.17 to 9.51 ms. With
 by U+200B, median time fell from 15.88 to 9.49 ms. These times
 exclude keyboard hardware and display refresh.
 
+For five more scripts, repeat each phrase below with a trailing
+space. In the same field, append W and X with a paint request after
+each letter. Send both before submitting the new text to the worker.
+Use four optimized pairs on Windows 11 x64 at 96 and 192 DPI with
+reuse first in the middle pairs. Discard one warmup and keep three
+edits per phrase, scale and process. Times are medians in milliseconds
+from W through the local graphics flush, excluding input delivery
+and display refresh.
+
+| Repeated text | Copies | System lookup | With reuse | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| `City ܫܠܡܐ` | 1,000 | 14.02 | 9.74 | 24/24 |
+| `שלום ދިވެހި` | 850 | 13.95 | 9.94 | 24/24 |
+| `Name ࠀࠁࠂࠃ` | 1,000 | 13.56 | 9.22 | 24/24 |
+| `City ߞߊ߲` | 1,100 | 61.84 | 56.35 | 24/24 |
+| `City ࡌࡀࡍࡃࡀ` | 900 | 91.43 | 86.78 | 22/24 |
+
+Keep the 512-unit cutoff and the existing limit on whole requests.
+Check the caret on both sides of every offset after a middle edit.
+A number alone between labels still cannot enable reuse. Nko and
+Mandaic remain above the 16 ms goal.
+
 Allow one [worker request](../host/windows/editor/src/tsf/prepare.rs)
-per field. Pass only text and DirectWrite formatting. [Invalidate the
+per field. Pass text, DirectWrite formatting and any Markdown brushes. [Invalidate the
 field](https://learn.microsoft.com/en-us/windows/win32/gdi/invalidating-and-validating-the-update-region)
 on completion. Before scheduling more work, accept a completed layout
-across revisions only for identical text, wrap width, DPI and font
-generation. An unwrapped input has no wrap width. Recompute offsets
+across revisions only for identical text, decorations, wrap width,
+DPI and font generation. An unwrapped input has no wrap width. Recompute offsets
 and placement from the live document and selection.
 
 For deferred text, share an immutable rope slice of the paragraph
@@ -914,12 +3284,88 @@ and from 2,540 to 19 µs for 1,048,576 English units. After the burst,
 the median wait through flush was still 94 and 96 ms respectively.
 These times exclude desktop presentation.
 
+For a [worker reply](../host/windows/editor/tests/shaping/worker.rs),
+accept shared rope identity as proof of equal text. Compare the contents
+of independently stored paragraphs. In both cases check every decoration.
+On Windows 11 x64, matching two requests for 1,048,576 UTF-16 units
+of repeated `Latin עברית كتب ` took 60 µs at p95 by content and under
+0.01 µs by identity. With separate copies it took 75 and 73 µs respectively.
+These are the medians of four paired runs of 100 batches, after four
+warmups. Time only the comparison, with 2,048 calls per batch for
+the identity hit and one otherwise.
+
 When both paragraphs need the worker, the editor asks for the caret
 paragraph first. Until the view is complete, keep one successful
 result for another paragraph from an older revision, up to 131,072
 UTF-16 units. The paragraph number helps choose what to keep. Require
 the same text and formatting checks before reuse. Release unused
 results when the view is complete.
+
+An edit can move a paragraph across the caret or split it in two.
+When a worker is still measuring a different paragraph from an
+earlier revision, its old line number can be misleading. Instead,
+count bytes in the rope within one field height plus two rows on
+either side of the requested paragraph. Include the requested
+line, then subtract its text. The remaining bytes, including line
+endings, bound the size of any neighbor. Stop work on a paragraph
+larger than that bound. For an unbounded request use the whole
+document to compute the bound.
+
+For a range of at most 64 lines, check that the pending text could
+fit on one other line. Count bytes including the line ending. A
+candidate line must have the same length as the text or one or two
+more bytes for LF or CRLF. Stop if no line qualifies. A possible fit
+keeps work in progress. Reuse still requires matching text, styles
+and layout settings. For larger ranges keep the aggregate check alone
+to bound work on the input thread.
+
+[Hold the original request](../host/windows/editor/tests/shaping/worker.rs)
+for `東京abcdef` in a five-row field. Keep it beside a new paragraph
+after CRLF and when it moves seven lines past the requested paragraph.
+Cancel it on a split after 東京 and when eight lines away with only
+blank lines between them. Reject the late reply even on return to
+the original text. Repeat with the original after the new paragraph,
+ending in LF, CRLF or no break. Keep the work in each case. Cancel
+it when only four shorter neighbors remain, even though their total
+size exceeds the original.
+In an unbounded request, check both sides of the 64-line limit.
+
+In the [Letter form](../host/windows/form/tests/desktop/reflow.rs),
+submit a paste for layout and press Enter before painting the reply.
+Split 4,096 copies of `Latin עברית كتب ` at the midpoint or three
+quarters, 4,680 copies of `Αθήνα תל אביב ` at one quarter and
+2,572 copies of `GPU 렌더링 CPU 테스트 16 ms ` at the midpoint.
+Request an 8 ms delay before Enter, or 21 ms at three quarters.
+Prefix each paste with the case and cycle. On Windows 11 x64
+compare four optimized pairs, running the new editor first in the
+middle two. Exclude the first two of seven cycles per launch.
+
+Time Enter through local GDI flush. The median fell from 138.68 to
+88.55 ms and p95 from 174.16 to 122.26 ms. All 80 splits improved.
+Undo still needed the original paragraph and rose from 87.12 to
+87.35 ms at the median. Splitting the first sample at the midpoint
+before submission took 73.12 ms, up from 71.69 ms. Adding a break
+at its end after submission took 80.58 ms, down from 81.31 ms.
+All 168 pairs including controls and warmups matched on text, caret
+rectangles and field pixel hashes after Enter and Undo. These times
+exclude desktop presentation.
+
+Repeat the four delayed splits after three paragraphs of 30,000
+ASCII letters each. These paragraphs can keep obsolete work alive
+if only their combined length is checked. Across 80 paired splits,
+the median time from Enter through GDI flush fell from 147.52 to
+92.84 ms. The 95th percentile fell from 193.87 to 129.93 ms.
+Undo took 88.99 and 90.33 ms at the median. The median sum
+of Enter and Undo fell from 238.74 to 185.80 ms.
+
+Use five controls with the first mixed sample. Split before submission,
+add a break at the end, press Ctrl+Left and Enter after appending
+`parcel`, omit the earlier paragraphs or replace them with a copy
+of the original. Across these controls, 47 of 100 splits finished
+sooner. With the copy, median time went from 154.20 to 159.09 ms.
+All 252 pairs including warmups matched on text, selection, caret
+rectangles and field pixel hashes after Enter and Undo. These times
+exclude display refresh.
 
 A jump can change the destination without editing any text. When
 a key returns the active end of the selection to a paragraph in the
@@ -982,6 +3428,22 @@ A movement that needs the old rows can still require two full layouts.
 After Up and Home, queued Ctrl+Backspace took a median of 189.46 ms
 before the change and 189.21 ms after it across four pairs.
 
+Repeat the delayed typing test with 4,681 copies of `Αθήνα תל אביב `,
+5,900 of `Київ بيروت ` and 5,900 of `ქალაქი עיר `. Run the new build
+second in pairs one and four. Over these 48 comparisons, median time
+through flush fell from 156.18 to 115.96 ms. All delayed pairs improved.
+When both keys arrived before submission the median rose from 78.59
+to 80.14 ms. Check metrics and both caret sides at every UTF-16 offset,
+including [a prefix outside the Basic Multilingual Plane](../host/windows/editor/tests/shaping/reference.rs).
+`Öl ماء ` and `Latin עברית كتب ` both contain ASCII letters and
+serve as controls.
+
+Measure the same three affected texts eight times in one process,
+alternating the two implementations after warmup. With cancellation
+requested after 13 ms, the worker stopped early on all 24 trials and
+previously ran to completion on all 24. With no cancellation the
+median cost rose by 1.31 to 1.56 ms per layout.
+
 Cancellation can arrive after the final check. Discard the
 entire reply even if measurement succeeded or Undo restored the text.
 Report errors from live requests as usual. [Hold the reply](../host/windows/editor/tests/shaping/worker.rs)
@@ -999,8 +3461,11 @@ measurement. These times exclude desktop composition.
 
 If a layout is missing on a new revision, wrapping width or DPI,
 repaint before submitting text so a burst replaces obsolete requests.
-Keep old pixels, hide the caret and report layout unavailable. Notify
-TSF after paint. Stop notifications before destroying the field.
+Keep the previous text and report layout unavailable. Clear the system
+caret before invalidating the field. On Windows 11, releasing it after
+invalidation can leave the caret visible until the next draw, even
+when Windows reports no owner. Notify TSF after paint. Stop
+notifications before destroying the field.
 
 The [reflow check](../host/windows/tests/multiline/reflow.rs) replaces
 a character and changes width and DPI before the next paint. Compare the
@@ -1035,12 +3500,61 @@ the median time from the final insertion through flush fell from
 Both builds rewrapped both paragraphs after the width change.
 
 Skip unmeasured paragraphs that qualify for the worker outside the clip.
-Exclude line endings from the count. Keep matching layouts across edits
-for scrolling. Even one visible pixel requires the full paragraph.
+Exclude line endings from the count. For scrolling, keep a measured
+neighbor only when both the text and every decoration match. Skip
+the style lookup for a hidden paragraph with no matching text.
+Even one visible pixel requires the full paragraph.
 When a key or a drag needs missing geometry, keep the selection
 intact until the host measures the row and retries. A drag can
 require synchronous layout. Clamping it to the last measured row
 loses the movement.
+
+An edit can turn a following paragraph into code without changing
+its text. [Edit a fence](../host/windows/form/tests/desktop/device.rs)
+above a measured paragraph of mixed Latin, Hebrew and Arabic text.
+With the field one row high, paint the edit without waiting for
+the hidden paragraph. Increase the height by one pixel. Withhold
+the caret until the worker returns the new layout. Reveal the whole
+second row and check that its pixels changed. Type a language name
+after the opening fence and repeat the reveal. The paragraph stays
+in code, so both paints must reuse its layout. Compare the caret,
+selection bounds, visible ranges and pixels with a fresh layout at
+96, 120, 144 and 192 DPI.
+
+[Keep the field fixed](../host/windows/form/tests/desktop/device.rs)
+and shrink the page until only the first row shows. For ordinary
+paint, a long paragraph below the page can wait if the document
+starts at the top of the field or the remaining hard lines must
+fill the field. Otherwise measure it. A short last paragraph can
+bring earlier rows back into view. Keep the full field height for
+navigation and the wrap width for layout.
+
+Repeat the fence edit and one-pixel reveal with the page clip at
+all four scales. Compare the visible text rectangles as well as the
+pixels. Start a scrolled field on its second paragraph. Give its
+last paragraph enough width to fit on one line. With room for two
+rows, defer the last paragraph until Down needs it. With room for
+another half row, measure it before paint and show the bottom half
+of the preceding row. Match a full layout for both caret positions
+and the selection after Down.
+
+[Clip the top of the field](../host/windows/form/tests/desktop/device.rs)
+and edit the second paragraph before the first paint. A preceding
+paragraph can wait if it ends above the visible area and the preceding
+hard lines, at one row each, fill the space above the edit. Otherwise
+measure it. When the first paragraph fits on one line, a field two
+and a half rows high must move the second row up by half a row.
+
+At all four scales, show only the last row of a two-row field. Check
+the edit without waiting, then reveal one pixel or press Up. Both
+need the preceding layout. Check the selection after Up. Compare
+pixels, the caret, selection bounds, visible ranges and text rectangles
+with a full layout on software and in the hardware field trial.
+For a scroll or explicit reveal, keep the first row of the full
+field available to anchor the reading position across a rewrap.
+Reveal the last line with the selection at the start of the
+document. Check that the hidden first line is measured and that
+the selection stays put.
 
 At a hard break, Right from the measured row enters the next paragraph
 at its first visual position. Down from column zero does the same. Left
@@ -1112,11 +3626,195 @@ Compare the final caret and pixels after insertion. At 96 DPI try
 moving down into a missing paragraph. Retry at 192 DPI and compare
 with a fresh movement there.
 
-During unwrapped layout an arrow can use the shared grapheme stops
-between simple letters of the same strong direction. Follow the
-direction of the run. At a field edge allow movement into a
-left-to-right run. Require a single scalar of grapheme break class
-Other on each occupied side of the caret.
+An arrow can cross a letter or digit when the caret is on its
+[leading or trailing edge](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritetextlayout-hittesttextposition)
+while its paragraph is still wrapping. From its leading edge, move
+forward over the grapheme. From its trailing edge, move backward.
+Both edges belong to the same grapheme even where its neighbor
+wraps. Moving away can enter a different row or run.
+[While the next paragraph wraps](../host/windows/tests/multiline/reflow.rs),
+move Right over a Latin letter and require Down to wait for the rows.
+Replace the document before the measurement returns. Its late arrival
+must leave the replacement and its caret intact.
+
+Apply this rule in wrapped and single-line fields. Check the shared
+grapheme boundaries on both sides. Require a letter, digit or
+consonant group as described below. Limit the grapheme to 64
+UTF-16 units. For Latin, Greek, Cyrillic, Han and kana letters of
+class L, Right enters from the leading edge. For Hebrew and
+Arabic letters of class R or AL,
+Left enters from that edge. [UAX #9 W3](https://www.unicode.org/reports/tr9/#W3)
+turns AL into R. Under [I1](https://www.unicode.org/reports/tr9/#I1)
+and [I2](https://www.unicode.org/reports/tr9/#I2), L ends at an even
+level and R at an odd one. An isolate or embedding can change the
+level while preserving this parity. A directional override can
+change the letter's type. Wait for layout in that case. Preserve
+the new edge and the selection anchor. Keep screen geometry
+unavailable until paint.
+
+For a [precomposed Hangul syllable](../host/windows/editor/src/tsf/edge.rs)
+from U+AC00 through U+D7A3, move Right from its leading edge or Left
+from its trailing edge. These syllables have [bidi class L](https://www.unicode.org/Public/UCD/latest/ucd/extracted/DerivedBidiClass.txt).
+Require the syllable to fill the whole grapheme. A following jamo can
+join even a syllable that already has a final consonant under
+[UAX #29 GB7 and GB8](https://www.unicode.org/reports/tr29/#GB7).
+Wait for layout on decomposed syllables, added jamo, marks and
+directional overrides. Keep the rules for collapsing a selection
+and crossing from a neighboring row unchanged.
+
+For Devanagari and Bengali, Right crosses a whole grapheme from
+its leading edge. Left returns from the trailing edge. A vowel sign
+can appear to the left of its base, as in `कि` and `বি`. Keep it
+with the base in both directions.
+
+[Start with a consonant](../host/windows/editor/src/tsf/edge.rs)
+in U+0900 through U+09FF. Allow one more consonant joined by a
+virama under [UAX #29 GB9c](https://www.unicode.org/reports/tr29/#GB9c).
+Allow one vowel sign (U+093E–094C or U+09BE–09CC), then one mark
+from U+0901–0903 or U+0981–0983. Both are optional. Require the
+same script throughout. Each character has class L or inherits L
+under [UAX #9 W1](https://www.unicode.org/reports/tr9/#W1).
+Wait for layout on longer conjuncts, join controls, a final virama
+or additional marks. These rules apply only when stepping across
+one grapheme. They cannot order the ends of a selection.
+
+For a single ASCII, Arabic-Indic, extended Arabic-Indic or fullwidth
+digit, move Right from the leading edge and Left from the trailing
+edge. [W2](https://www.unicode.org/reports/tr9/#W2) and
+[W7](https://www.unicode.org/reports/tr9/#W7) can change the digit's
+type from EN to AN or L. All three types end at even levels under
+I1 and I2. The digits can still be surrounded by right-to-left
+text. Use the direction only to cross one digit from a known edge.
+It does not establish which end of a selection appears first. Wait
+for layout on directional overrides, marked digits and keycap emoji.
+
+[UAX #9 W1](https://www.unicode.org/reports/tr9/#W1) gives
+nonspacing marks the direction of the preceding letter. Accept
+them on the left-to-right letters above. On Hebrew letters U+05D0
+through U+05EA accept one mark from U+05B0 through U+05BC. On
+Arabic letters U+0621 through U+063A and U+0641 through U+064A
+accept one from U+064B through U+0652. Wait for layout on other
+right-to-left combinations and on letters with joiners.
+
+Direction alone cannot predict every trailing hit. At a width of
+six pixels on Windows 11 x64, step left over alef with U+0301 and
+then right. The painted caret stayed after the mark. Using direction
+alone returned it to the start. [Require layout](../host/windows/tests/multiline/reflow.rs)
+in this case and on shin with two identical vowel points.
+
+[Compare both steps](../host/windows/tests/multiline/bidi.rs) with
+painted text at four scales, with and without Shift. Check that a
+step away from an interior edge still waits when the row is unknown.
+In the [mounted form](../host/windows/form/tests/desktop/reflow.rs),
+press Ctrl+Left after a paste to reach the last word. Move into the
+first letter, select it with Shift and the opposite arrow, then type
+X. Undo and repeat on painted rows. Require the same edit and caret
+in English, Hebrew and Arabic. Repeat with a decomposed acute accent
+in `école` and the first vowel marks in `סֵפֶר` and `كُتب`.
+Undo must restore the exact sequence and select the entire letter.
+
+On Windows 11 x64, paste a number and 4,096 copies of
+`Latin עברית كتب ` followed by a word. Press Ctrl+Left. For
+`draft`, press Right. For `كتب`, press Shift+Left. For `שלום`,
+press Left then Shift+Right. Type X and time from paste through
+GDI flush. Use four optimized build pairs, reversing the middle
+two. Discard two of seven cycles per case and build.
+
+The median fell from 177.5 to 89.4 ms over 60 pairs. All 60 edits
+reached the form before a layout reply. Every caret matched. The
+interval excludes physical input and display refresh. The final
+layout still exceeds the 16 ms echo target.
+
+[Compare both steps](../host/windows/tests/multiline/bidi.rs) in
+`किताब`, `हिंदी`, `क्षिति`, `বিকেল`, `বাংলা` and `ক্তি`. Include
+an adjacent right-to-left run and a word inside an isolate.
+Check movement into a paragraph from both ends, including before
+and after a CRLF.
+
+In the [mounted form](../host/windows/form/tests/desktop/reflow.rs),
+select the first grapheme of `किताब` or `বিকেল` with Ctrl+Left,
+Right and Shift+Left. Type X, undo and repeat on painted text.
+Require the same replacement range, selected text and caret.
+
+On Windows 11 x64, compare 13,524 sequences with DirectWrite.
+For each consonant, combine every allowed vowel sign and final
+mark, including their absence. Also test every consonant pair
+in the same script with a virama, with and without the short i
+sign. Put each sequence between a Hebrew letter and `न` in groups
+of up to 128 after 256 copies of `Latin עברית كتب `. Test widths
+of 6, 31, 201 and 406 pixels at 96, 120, 144 and 192 DPI and
+an unwrapped line at 320 pixels and 96 DPI. All 270,480 Right
+and Left steps with and without Shift matched the painted range,
+active end and caret side.
+
+For timing, paste 4,096 copies of the same mixed text followed
+by `किताब`, `বিকেল` or `हिंदी`. Replace the first grapheme as above.
+For `বাংলা`, use Shift+Left alone to select the last one. Undo
+each replacement. Run four optimized pairs with the new build
+first in the middle two, then repeat with the order reversed.
+Exclude the first two of seven cycles per launch.
+
+All 160 replacements reached the form before the first paint after
+paste, up from none. Median time from paste to delivery fell from
+90.97 to 0.80 ms. Through GDI flush it fell from 189.82 to 93.37 ms.
+Undo then had to lay out the original text. Its median through
+flush rose from 5.71 to 95.50 ms. The caret rectangles and field
+pixels after replacement and the selected text and pixels after
+Undo agreed in every pair. The timings exclude physical input
+and display refresh. Drawing still exceeds the 16 ms target.
+
+The median sum of edit and Undo times through flush went from
+195.50 to 189.62 ms. The same sum for a Latin letter went from
+206.82 to 195.22 ms. For a Hangul syllable joined to a trailing
+jamo it went from 200.68 to 190.28 ms. The Latin edit always went
+through early. The joined syllable always waited. Both controls
+varied more than the change in the combined time.
+
+[Compare the two arrow steps](../host/windows/tests/multiline/bidi.rs)
+with and without Shift in `서울` and `한국`. Test a syllable after a
+Hebrew letter and inside a right-to-left isolate. Check the inward
+step at both paragraph edges. [Require layout](../host/windows/tests/multiline/reflow.rs)
+for a decomposed syllable, a trailing jamo, a tone mark and a
+directional override. In the [form](../host/windows/form/tests/desktop/reflow.rs),
+press Ctrl+Left, Right and Shift+Left after pasting each word at
+the end of a long paragraph. Type X. Undo must restore and select
+the first syllable. Repeat on painted rows and match the caret.
+
+On Windows 11 x64, divide all 11,172 precomposed Hangul syllables
+into groups of at most 512 in code point order. Put 256 copies of
+`Latin עברית كتب ` before each group. At each syllable,
+step Right and back with and without Shift. Use 6, 31, 201 and
+406 pixels at 96, 120, 144 and 192 DPI respectively and one
+unwrapped line at 320 pixels and 96 DPI. All 223,440 movements
+matched the painted selection, active end and caret side.
+
+For timing, paste 4,096 copies of the mixed text followed by `서울`
+or `한국`. For `한글`, press Shift+Left alone to select the last syllable.
+For `바다`, select the first syllable after 2,570 copies of
+`GPU 렌더링 CPU 테스트 16 ms `. Type X in each case. Prefix each
+paragraph with the case and cycle. Run four optimized pairs with
+the new build first in the middle two, then reverse every pair
+and time Undo separately. Exclude two of seven cycles per launch.
+
+In all 160 pairs the edit reached the form before the first layout
+reply, up from none. The median from paste to delivery fell from
+86.66 to 0.79 ms and through local GDI flush from 177.40 to
+90.05 ms. All replacement ranges, caret rectangles and field pixel
+hashes matched. In separate controls, replacing the first letter of
+`draft` always went through early. Replacing a final `가` joined to
+U+11A8 always waited. Both controls also drew faster at the median,
+by 15 and 22 ms in paired comparisons.
+
+Undo now needs the original rows. In the second 80 pairs its median
+through flush rose from 5.56 to 92.12 ms. The median sum of editing
+and undoing was about 183 ms with either build. All restored ranges
+and field pixel hashes matched. These times exclude display refresh.
+
+In a single-line field the arrow can also move away from the
+current edge between simple letters of the same strong direction.
+Follow the direction of the run. At a field edge allow movement
+into a left-to-right run. For this check require a single scalar of
+grapheme break class Other on each occupied side of the caret.
 
 For digits and punctuation require left-to-right bounds on both sides.
 Scan past up to 64 printable ASCII characters or marks from the
@@ -1135,10 +3833,12 @@ listed punctuation and Latin, Greek, Cyrillic, Han or kana letters
 when crossing from a neighboring row. A final space or wide glyph can
 fall outside the clip used for the hit from that row.
 
-From the edge itself, also admit a space, a regional indicator or flag
-pair, a neutral pictograph sequence with joiners, skin tones or emoji
-presentation selectors, or one of the left-to-right letters above
-with optional nonspacing marks. Limit this check to 64 UTF-16 units.
+From the edge itself, also admit a space, a single precomposed Hangul
+syllable, a regional indicator or flag pair, a neutral pictograph
+sequence with joiners, skin tones or emoji presentation selectors, or
+a Latin, Greek, Cyrillic, Han or kana letter with optional nonspacing
+marks. Admit the same Devanagari and Bengali graphemes described
+above. Limit this check to 64 UTF-16 units.
 In the absence of explicit direction changes, a neutral at a
 level-zero paragraph edge resolves to L under [N1 and N2](https://www.unicode.org/reports/tr9/#N2).
 A [nonspacing mark](https://www.unicode.org/reports/tr9/#W1) follows
@@ -1178,12 +3878,37 @@ before waiting for the rows. Keep the same wrap side as a painted
 collapse. Keep geometry unavailable until paint. A break outside the
 selection gives no information about which endpoint is farther right.
 
+On one hard line the leading hit of the first selected scalar and
+the trailing hit of the last can lie on the same row. In a paragraph
+with implicit directions, a visible left-to-right letter at either endpoint
+separates the hits in logical order. The letter stays at level zero
+under [UAX #9 I1](https://www.unicode.org/reports/tr9/#I1), so [L2](https://www.unicode.org/reports/tr9/#L2)
+cannot reverse a run across it. Wrapping can move the second hit to a
+later row. Keep the leading edge for Left and the trailing edge for
+Right, even at a soft wrap.
+
+On painted text, compare horizontal positions first. If the last hit
+is no farther right and its vertical position differs, check whether
+the first selected row ends inside the selection. Fallback fonts can
+put the hits at different heights on one row. For example, Left on
+`𠮷い` must move to the start even if the first glyph sits lower.
+
+Use the same Latin, Greek, Cyrillic, Han and kana letters as for an
+inward arrow. Exclude a selection ending inside CRLF. If neither
+endpoint qualifies, wait for the rows. [Compare both keys](../host/windows/tests/multiline/bidi.rs)
+with painted text at 96, 120, 144 and 192 DPI in wrapped and single-line
+fields. Check the selection, active end, wrap side and withheld
+geometry. Keep both right-to-left endpoints, isolates and overrides
+on the measured path.
+
 [In the mounted form](../host/windows/form/tests/desktop/reflow.rs),
 paste two long paragraphs with mixed directions. Select all with
 Ctrl+A or extend back to the start with Ctrl+Shift+Home. Press Left or
 Right and type X before the first layout reply. Check the edit, Undo
-and the caret against the same keys on painted rows. Select only the
-last paragraph and require the arrow to wait.
+and the caret against the same keys on painted rows. Repeat within
+one paragraph with a left-to-right letter at just one endpoint.
+For a selection starting after a break with neither endpoint known,
+require the arrow to wait.
 
 On Windows 11 x64 run four pairs of optimized builds, reversing the
 middle two. Paste a short line followed by 4,096 copies of
@@ -1195,13 +3920,94 @@ last paragraph already supplied the active row. That case went from
 90.3 to 91.1 ms. These intervals exclude physical input and display
 presentation.
 
-For an arrow moving by one grapheme before layout, exclude U+2028,
-U+2029 and explicit embeddings, overrides and isolates.
-Remember a successful check only for that text revision. Wait on a
-direction change, selection collapse within one paragraph, possible
-soft wrap, open composition or uncertain cluster. Withhold geometry until paint.
-[Compare selection, active end and side](../host/windows/tests/multiline/reflow.rs)
-with a painted reference.
+Repeat on a single paragraph of about 65,540 UTF-16 units. Put a
+left-to-right word first, last or at both ends. Type X after Left
+for the first case and Right for the others. Select backward with
+Ctrl+Shift+Home for the second case. Across four pairs of builds,
+discard the first two of seven cycles per case and build. The median
+from paste through GDI flush fell from 176.7 to 89.0 ms across 60
+pairs of edits. All 60 new edits reached the form before the first
+layout reply. With two right-to-left endpoints or an explicit
+override, all 40 waited. Their median went from 181.3 to 181.0 ms.
+Every final caret matched. The 16 ms echo target remains open.
+
+DirectWrite lays out each hard paragraph separately. For a step
+before layout or a collapse within one paragraph, wait on U+2028,
+U+2029 or an explicit override in that paragraph. Wait on embeddings
+and isolates too, except when stepping into one strong letter from
+its known edge. For a move into a missing row across a hard break,
+check the destination paragraph.
+
+Cache the presence of isolates and embeddings by paragraph number
+and text revision. [Step into A](../host/windows/tests/multiline/bidi.rs)
+in an unterminated right-to-left isolate containing `AB!`. Return
+to its leading edge. Left at the end and Left on the selection AB
+must still wait for layout. Wait on an unknown run or row, uncertain
+selection order, open composition or uncertain cluster. Withhold
+geometry until paint.
+
+[Compare the middle paragraph](../host/windows/tests/multiline/bidi.rs)
+with painted text between an override and an isolate. Move to each
+neighbor without editing, then insert an override in the middle
+paragraph. Require layout in all three cases. [Move Down from
+column zero](../host/windows/tests/multiline/reflow.rs) into a paragraph
+that starts with `(W`. A control in the destination must delay the
+move. A control in an earlier paragraph must leave it available.
+[Replace a letter and undo](../host/windows/form/tests/desktop/reflow.rs)
+in English and Hebrew after a separate paragraph with a control.
+
+On Windows 11 x64 repeat the Ctrl+Left replacement above with
+4,096 copies of the mixed text before the word. Put an override
+in the preceding paragraph for `draft` or an isolate there for
+`עברית`. Use four pairs of optimized builds, reversing the middle
+two. Discard two of seven cycles per case and build.
+
+All 40 edits reached the form before layout, up from zero. Median
+time from paste through GDI flush fell from 174.2 to 88.3 ms. With
+16,384 plain 64-byte lines and 256 copies before `draft`, median
+dispatch for the two arrows and X fell from 0.630 to 0.085 ms.
+These timings exclude physical input and display refresh.
+
+Repeat in one paragraph with an isolated number before the mixed
+text, an open left-to-right isolate or an open right-to-left
+embedding. Replace the first letter of `ירושלים` in the second
+case and `draft` in the others. All 60 edits reached the form
+before layout, up from zero. Across these pairs median time from
+paste through GDI flush fell from 175.3 to 87.4 ms. At p95 it fell
+from 202.7 to 95.6 ms. The two arrows and X took 0.137 ms to
+dispatch at the median, up from 0.022 ms to queue them.
+
+With an override around earlier text all 20 edits waited in both
+builds. Without controls all 20 went through before layout in both
+builds. All 100 paired caret rectangles matched. The long paragraph
+still exceeds the 16 ms target.
+
+Repeat with the marked letters in `école`, `סֵפֶר` and `كُتب`.
+Open a left-to-right isolate before the mixed text in the Arabic
+case. All 60 replacements reached the form before layout, up from
+zero. Time from paste through GDI flush fell from 184.7 to
+88.6 ms at the median and from 238.0 to 98.2 ms at p95.
+
+With precomposed é all 20 edits went through early in both builds.
+With a directional override on earlier text in the same paragraph,
+all 20 waited in both builds. All 100 paired caret rectangles
+matched. Both controls also ran about 10% faster, so the timings
+include variation between runs. They exclude physical input and
+display refresh.
+
+Replace the first digit of `2048`, `٢٠٤٨`, `۲۰۴۸` or `２０４８` after the
+same 4,096 copies. For Arabic-Indic digits open a right-to-left
+isolate before the mixed text. Press Ctrl+Left, Right and Shift+Left,
+then type X. Require Undo to restore the digit and its selection.
+
+All 80 edits reached the form before layout, up from zero. Median
+time from paste through GDI flush fell from 195.4 to 91.7 ms and
+p95 from 245.9 to 96.1 ms. Median key dispatch rose from 0.261 to
+0.336 ms. With `draft` all 20 edits went through early in both
+builds. With an override around earlier text and `2048` at the
+end, all 20 waited in both builds. Median times also fell by 12
+and 17 ms in those controls. All 120 paired caret rectangles
+matched. The long paragraph still exceeds 16 ms.
 
 In plain fields, apply edits directly until a movement needs missing
 geometry. Save that movement and subsequent keys in order. Include
@@ -1220,10 +4026,13 @@ before the first worker reply. With two long paragraphs require a
 queued Home and character to take effect on the active paragraph's
 reply while its neighbor is still pending.
 
-When an edit follows one or more queued arrows, Home or End, use the
-completed rows to locate the edit before painting. Check the
-remaining keys against the new selection after each movement. Keep
-the previous pixels and hide the caret while the new text wraps.
+When an edit follows queued keyboard movement, locate the edit
+before painting. Arrows, Home and End can use completed rows. Word
+and paragraph moves, Ctrl+Home, Ctrl+End and Select All use the live
+text. A shortcut between a row move and a replacement must not
+flash the unedited text or its selection. Check the remaining keys
+against the new selection after each movement. Keep the previous
+pixels and hide the caret while the new text wraps.
 Keep those rows for undo. Withhold screen coordinates from text
 services and publish no layout change until the field paints. If the
 edit is refused, show the movement on the original text.
@@ -1239,6 +4048,33 @@ after undo with the same keys painted one at a time. Wrapping can place the care
 In a full field, verify that a rejected insertion leaves Home visible.
 Page keys still need a painted viewport.
 
+In the [mounted field](../host/windows/form/tests/desktop/held.rs),
+capture the field with the caret hidden. Show the caret and check
+that the pixels change. Paste 4,096 repetitions of a numbered stop.
+The field must match the capture with the caret hidden and have no
+caret owner while it waits for paint. Press Home, hold Ctrl and Shift
+and press Left, Right, End or Down. Type X. Check the
+field pixels after each requested paint through delivery of the edit.
+Keep the old pixels and withhold the caret and selection bounds
+while the replacement wraps. Undo must restore the original text and
+select the replaced range. Repeat on painted rows. Compare the edit,
+caret and final pixels.
+
+On Windows 11 x64, paste 4,096 copies of `Latin עברית كتب ` followed
+by 32 copies of `ticket price `. Repeat the Left and End cases in
+four pairs of optimized processes, reversing the middle two pairs.
+Discard two of seven cycles per case and process. All 40 edits kept
+the previous pixels while the replacement wrapped, up from zero.
+With Shift+Right alone all 20 did so in both builds. With Ctrl+Shift+Home
+the shortened text finished on the same paint in both builds.
+
+All 80 pairs matched on the replacement range, final caret and field
+pixels. For the Left and End shortcuts together, median time from
+paste through GDI flush was 181.9 ms before and 180.8 ms after.
+The 95th percentile rose from 238.5 to 240.7 ms. These times include
+sampling the field around the edit. Home still needs the original
+rows and the replacement still needs layout.
+
 A text service can change the target while handling a notification
 from a queued key. Check the target before replay and between keys.
 Keep edits already applied, discard the remaining commands and signal
@@ -1251,6 +4087,12 @@ when they change the text revision, selection, active end, wrap side,
 composition or conversion target. Compare the count across replay so
 the host's own edits can advance the caret. Preserve the queue for
 reads, unchanged selections and refused replacements.
+
+Include the service change count in each saved input target. Two
+completed requests can move the caret and restore it before the host
+resumes. [Discard the pending drag, paste and queued typing](../host/windows/form/tests/desktop/actions.rs)
+even when the final selection matches. [Reject a split character](../host/windows/editor/tests/tsf.rs)
+if the two UTF-16 units arrived on opposite sides of these requests.
 
 [Test the draft](../host/windows/form/tests/desktop/reflow.rs) on a separate
 desktop. Paste a long paragraph, press Up and Home, then send two
@@ -1268,14 +4110,14 @@ Type Y and check its insertion at the new caret. Changing only the
 active end during Home must also stop replay. Reading the selection
 or repeating it unchanged must allow both X and Z.
 
-From the same notification, call the mounted [Text provider](../host/windows/form/src/desktop/field/access/range.rs)
+From the same notification, call the mounted [Text provider](../host/windows/src/field/control/access/range.rs)
 to select the whole paragraph during Home. Require no edit. Select
 the paragraph after X with Delete pending. Keep X and the painted
 selection. In both cases, fresh Y must replace that selection. Selecting
 the current caret after X must let Z through.
 
 In a single line, queue Left, X and Z at a mixed-direction ending
-that needs layout. After X, call the [Value provider](../host/windows/form/src/desktop/field/access.rs)
+that needs layout. After X, call the [Value provider](../host/windows/src/field/control/access.rs)
 to set the value to `Trip`. Require X and the replacement in order
 with no Z. Repeat with a line break in the replacement. Require
 `E_INVALIDARG` and both letters at their original offsets.
@@ -1333,13 +4175,40 @@ target](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/ne-d2d1-d2d1_re
 among ordinary fields of a form. Create it on the first draw that needs
 it. Bind the field's own bitmap, draw text and selection with the same
 layout and finish the GDI copy before publishing geometry. Keep password
-fields, placeholders and decorated layouts on software. If initialization
+fields and placeholders on software. If initialization
 or drawing fails, discard the [target and its brush](https://learn.microsoft.com/en-us/windows/win32/direct2d/render-targets-overview)
 and repaint the whole field in software before publishing geometry.
 A field holds only a weak reference to the target that painted its
 pixels. Reuse neither pixels nor selection layers across targets.
 If the target had completed a draw, allow one fresh attempt on the
 next paint. If creation or the first draw fails, stay on software.
+
+Use the visibility check for accessible text ranges to decide when
+ordinary fields may acquire hardware. Paint on software while an
+[ancestor is hidden](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-iswindowvisible)
+or the [form is minimized](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-isiconic).
+Release the shared hardware target on hide or minimize. Let Windows
+send size and move messages through the [default window procedure](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-windowposchanged).
+Keep only [the target’s factory](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1resource-getfactory)
+for the next visible hardware draw. Share it across the form.
+Creating another factory on every restore delays the first frame.
+In Letter on Windows 11 x64, using each field’s software factory
+raised median private memory after hiding from 43 to 70 MiB.
+Discard the idle factory on display and connection changes. A failed
+first draw leaves the form on software across a hide and a restore.
+
+[Paint both fields](../host/windows/form/tests/desktop/services.rs)
+before showing Letter and again while hidden and minimized. Require
+zero live field targets before and after each hidden paint. On each
+restore, require hardware, the same selection and matching pixels.
+Undo the edit after both cycles. For timing, alternate hide and
+minimize. Measure from restore through the field update and GDI
+flush. Read [private bytes](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex)
+after each hide. Discard two cycles per process and keep ten.
+Run four build pairs, reversing the middle two. Check the selected
+pixels after each sample. Releasing a field target does
+not establish that the driver released a device. D4 still requires
+process memory and reveal measurements on the utility shell.
 
 In the trial, [subscribe](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsregistersessionnotification)
 to connection changes for the window's session and unsubscribe before
@@ -1356,8 +4225,9 @@ visible ranges, screen rectangles, hits and every channel at 96, 120, 144
 and 192 DPI. Allow up to 12 levels per channel for rasterization, 16
 within the color emoji's rectangle and a total below one level per
 32 pixels. Alternate the two painters on the same field for four pairs
-of 100 timed replacements. Exclude 20 warmups per batch. Measure from
-the first UTF-16 unit through local copy and caret placement.
+of 100 timed replacements, including edits inside emphasis. Exclude
+20 warmups per batch. Measure from the first UTF-16 unit through local
+copy and caret placement.
 
 [Hold the engine](../host/windows/tests/field.rs) until system input appears on
 the desktop. Check Contract echoes in order. Time from the first UTF-16 unit
@@ -1369,7 +4239,7 @@ Exclude the blinking caret and require each glyph to reject the other samples.
 can take another refresh if it starts before the copy. Report when sampling
 begins. These timings cannot establish scanout or qualify the presenter.
 
-In the [mounted field](../host/windows/form/src/desktop/field.rs), keep edits,
+In the [mounted field](../host/windows/src/field/control.rs), keep edits,
 selection, navigation, scrolling and replay inside the content clip. Repaint
 the padding and border on focus changes and whenever validating an update
 region, even for a key handled by TSF. It may cover a resize or scale change.
@@ -1378,9 +4248,16 @@ region, even for a key handled by TSF. It may cover a resize or scale change.
 of the focused name field. Type A and require the mark to survive while
 the caret advances. Deliver `WM_PAINT` and require the focus color to
 return. Move focus away and back during resize. Check the inner stroke
-and the caret again. Keep the two UTF-16 units of the emoji in separate
-input calls for timing. Report the time spent waiting for the second
-unit separately when diagnosing a slow edit.
+and the caret again. Once the resized page places the field,
+[deliver its pending paint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatewindow).
+The wider field must retain the caret rectangle measured just after
+typing `AB` and the collapsed selection at offset 2. Undo the edit
+and restore the original width. Require the initial rectangle and
+offset 0.
+
+Keep the two UTF-16 units of the emoji in separate input calls for
+timing. Report the time spent waiting for the second unit separately
+when diagnosing a slow edit.
 
 With the [installed Japanese IME](../host/windows/tests/japanese.rs),
 type か, convert it to カ with F7 and commit with Enter. Clear the mark
@@ -1421,6 +4298,15 @@ Move the field 190 pixels right and 51 down. Require the frame to follow exactly
 Down changes the candidate, Up restores it and commit closes the frame.
 Allow updates after key release and compare text independently of order.
 
+[Repeat the conversion](../host/windows/tests/japanese.rs) at the start
+of a single-line input containing 512 copies of `Latin עברית كتب `
+(8,192 UTF-16 units). Wait for the layout worker to request a repaint
+when the text is pending. Up must restore the first candidate and its
+TSF glyph rectangle. Press F7 and Enter to commit カ, then undo and
+redo the edit. On Windows 11 x64 at 96 DPI, Up measured the full
+input before candidate reuse. Require zero new layouts on Up, Enter,
+Undo and Redo.
+
 Read the [display attributes](https://learn.microsoft.com/en-us/windows/win32/api/msctf/ns-msctf-tf_displayattribute)
 in [OnEndEdit](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itftexteditsink-onendedit).
 Underline the composition by one pixel and its [target clause](../host/windows/editor/src/tsf/conversion.rs)
@@ -1441,13 +4327,39 @@ commit past a one-unit limit with the Japanese IME and start another
 composition. Test other input profiles, long paragraphs and
 bidirectional reflow separately.
 
+When composition starts, remember the visible row of the active end
+if the painted selection still matches. Use the same line pitch as the
+accessibility bounds. On rejection, put the active end back on that row.
+If there was no matching view, bring the restored caret into view.
+
+[Select twenty wrapped rows](../host/windows/tests/multiline/reflow/composition.rs)
+in a mixed-direction note. Move the active end down one row and replace
+the selection with 東京. Convert it to a string of 東京🦊 groups over the
+UTF-16 limit. Rejection must preserve the visible ranges, selection
+rectangles, TSF hit, pixels and Redo. Check at 96, 120, 144 and 192 DPI
+and with a layout reply pending at 96 DPI. Without the saved row the
+first visible offset moved from 7,148 to 7,200 at 96 DPI. Using the
+glyph position directly moved the selection one pixel at 120 DPI.
+
+In a single-line field, save the horizontal offset with the matching
+painted selection. On rejection, restore that offset within the usual
+bounds for the text and caret. Repeat the conversion with the last 12
+and 104 characters of a long subject selected backwards. Move the active
+end one character to the right before converting. At 96 DPI the longer
+selection used to move the first visible offset from 688 to 689.
+Check both lengths at all four scales.
+
 On Windows 11, [open the emoji picker](https://support.microsoft.com/en-us/windows/hardware/input-devices/windows-keyboard-tips-and-tricks)
 with Windows + period. [Search for a fox](../host/windows/tests/emoji.rs)
-in the Emoji tab. Combined search can also return GIFs. Require a
-visible emoji item named with 🦊 and invoke that item through UI
-Automation. Replace a one-unit selection with the two-unit emoji. Search keys
-must stay in the picker. At the limit, check one undo and redo. One
-unit over, require the original pixels and selection with no undo entry.
+in the first pane. Switching tabs can move focus and lose a keystroke.
+Wait for the focused search box to show the expected prefix before each
+key. Once it shows `fox`, invoke a visible, enabled result through UI
+Automation. To exclude GIFs, require an automation ID starting with
+`item-Emoji-` and a name containing 🦊.
+
+Search keys must stay in the picker. Replace a one-unit selection with
+the two-unit emoji. At the limit, check one undo and redo. One unit over,
+require the original pixels and selection with no undo entry.
 
 The shell can replace a result while the test reads its properties.
 On [`UIA_E_ELEMENTNOTAVAILABLE`](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-error-codes)
@@ -1607,7 +4519,7 @@ dismissal against the picker window itself.
     field policies and bounds before handing a page to the presenter.
     [Test](../host/windows/form/tests/plans.rs) a two-field [draft](../host/windows/form/letter.contract)
     with nonempty values and no test IDs. Reject aliased writes, dynamic policies and invalid plans.
-  - Give ordinary single-line fields a [Value provider](../host/windows/form/src/desktop/field/access.rs)
+  - Give ordinary single-line fields a [Value provider](../host/windows/src/field/control/access.rs)
     in the window's [COM apartment](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/ne-uiautomationcore-provideroptions).
     Use the authored label and read both values from the live store.
     Refuse [replacements](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-ivalueprovider-setvalue)
@@ -1633,7 +4545,7 @@ dismissal against the picker window itself.
     [foreground draft](../host/windows/form/tests/mixed.rs) require focus
     to follow Tab and check the [active caret](../host/windows/form/tests/desktop/ranges.rs)
     at the selected range's end.
-  - Expose [Text and Text2](../host/windows/form/src/desktop/field/access/range.rs)
+  - Expose [Text and Text2](../host/windows/src/field/control/access/range.rs)
     on ordinary fields. Use Edit for a single line and Document for multiple
     lines. Report text changes after posting edits and selection changes
     after paint. Keep the last reported selection while DirectWrite prepares
@@ -1679,13 +4591,93 @@ dismissal against the picker window itself.
     ranges stays outside them. A collapsed caret follows inserted text.
     Never split a surrogate pair on a capped read. Reject endpoints from
     another field and disconnect held ranges when the field closes.
+
+    Shift live ranges by the UTF-16 length of the splice. Reuse its
+    endpoint before aligning the caret to a grapheme boundary. When
+    [inserting a letter before a combining mark](../host/windows/editor/tests/tsf.rs),
+    the caret crosses both characters but the mark moves by one unit.
+    Verify its range through Undo and Redo.
+
+    Reserve the slice’s UTF-16 length once for a [range read](../host/windows/editor/src/tsf/span.rs)
+    or an immediate DirectWrite layout. Widen ASCII chunks directly.
+    Encode other chunks as UTF-16. Substitute punctuation only for
+    word segmentation. [Check every read limit](../host/windows/editor/tests/tsf.rs)
+    across emoji, decimal separators, thin spaces and a line break.
+
+    On Windows 11 x64, read 65,536 copies of `Do the next job ` and
+    then the same number of `Latin עברית كتب `. Alternate full reads
+    and half reads. After three warmups take the median of 21 full
+    reads per process. Compare four pairs of optimized builds, reversing
+    the order for the middle two. The median editor time fell from
+    2.20 to 0.26 ms for English and from 2.37 to 1.05 ms for mixed text.
+
+    Repeat the timing from a separate UI Automation client. Hold the
+    document range for a 1 MiB train schedule. Use ASCII except for
+    `Café stop 🚆` at byte offset 524,288. Check each result after
+    timing it. For `GetText(-1)` the median fell from 6.08 to 4.32 ms.
+    For `GetText(524299)` it fell from 3.53 to 2.81 ms. The capped
+    read must stop before the train.
   - Follow the [Windows text range rules](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingtextandtextrange).
     Use the editor's character and word boundaries. Use visual lines
     where DirectWrite has laid out a paragraph and hard breaks elsewhere.
     Promote format to word and page to document. A [failed move](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-move)
     leaves both endpoints intact. Report the field’s read-only setting.
-    Report hidden and italic as false. Return the unsupported value for
-    other attributes.
+    Report hidden as false. For plain fields, report upright text,
+    weight 400 and no strikethrough. Return the reserved unsupported
+    value for attributes the field does not expose.
+  - Read the [text attributes](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-textattribute-ids)
+    `IsItalic`, `FontWeight` and `StrikethroughStyle` from the
+    [Markdown spans](../host/windows/editor/src/markdown.rs) DirectWrite
+    paints. Return a Boolean for italics, an integer weight of 400 or
+    700 and a [line style](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/ne-uiautomationcore-textdecorationlinestyle)
+    of none or single. A caret takes the style immediately to its right.
+    Hard breaks and the end of the document use the plain defaults.
+
+    [Read](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-getattributevalue)
+    each attribute independently. Return the reserved mixed value only
+    when that attribute varies within the range. A bold heading stays
+    bold across inline spans and changes of color.
+    [Search](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-findattribute)
+    from either end for the first continuous match, clipped to the
+    requested range. An unavailable weight or line style has no match.
+    Include offscreen text without moving the selection or requesting
+    layout. Skip the remaining lines of a parsed group with no spans.
+    A heading always reveals a [marker](../markdown/src/style.rs),
+    even when its text contains no inline formatting. Check a caret
+    separately because a plain position can itself be the match.
+
+    [Keep a range](../host/windows/form/tests/desktop/actions.rs) on each
+    word in `*future* ~~past~~ **now**`. Open a code fence above the line.
+    All three ranges must report plain text. Check Undo and Redo against
+    both the attributes and the painted row. From a
+    [separate client](../host/windows/form/tests/desktop/runner.rs),
+    find the first and last match for each style across 128 plain lines.
+    Require a mixed value for each attribute on the whole draft.
+  - For [FindText](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-findtext),
+    start at the requested end of the range. Use
+    [FindStringOrdinal](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-findstringordinal)
+    with the caller’s case preference. Return a live range at the
+    first match in that direction, or null on a miss.
+
+    For a term of length *n* in UTF-16 units, [check](../host/windows/editor/tests/tsf.rs)
+    at most the larger of 4,096 and *n* possible starts per block.
+    Overlap adjacent blocks by *n* − 1 units. This covers each start
+    once and reads each unit at most twice, even for a long phrase.
+    [Split a surrogate pair](../host/windows/form/tests/desktop/actions.rs)
+    at the first block boundary in each direction. Select and replace
+    the first match, then check both ranges after Undo.
+
+    On Windows 11 x64, time the provider in a hidden form. Put
+    `Needle` and two spaces at the start and two spaces and `Needle`
+    at the end. Between them put 32,767 copies of `Latin עברית كتب `,
+    `One only center ` and another 32,767 copies. Compare four pairs
+    of optimized builds, reversing the order for the middle two.
+    After three warmups take the 19th of 20 sorted times per search.
+    The median p95 for `Needle` forward fell from 2,376 to 7.5 µs.
+    For `needle` backward ignoring case it fell from 2,186 to 7.3 µs.
+    For a missing `Nope` it fell from 2.49 to 2.03 ms forward and
+    from 4.79 to 4.16 ms backward. These times exclude client calls
+    across processes, painting and speech.
   - For a character move, [walk the requested distance](../host/windows/editor/src/lib.rs)
     in graphemes and return the signed count reached. An endpoint or
     collapsed range can reach the document end. A nonempty range needs
@@ -1714,7 +4706,7 @@ dismissal against the picker window itself.
     [Check both limits](../host/windows/editor/tests/words.rs) of a signed
     32-bit count, an empty paragraph, CRLF, an accent and a surrogate pair.
 
-    On the same 65,534-unit draft, [move both endpoints](../host/windows/form/src/desktop/field/access/range.rs)
+    On the same 65,534-unit draft, [move both endpoints](../host/windows/src/field/control/access/range.rs)
     of a full range inward to select word 6,146 of 12,286. Move another
     full range to the last word and back to the first with the largest
     and smallest signed counts. Verify the counts and text. After timing,
@@ -1763,6 +4755,13 @@ dismissal against the picker window itself.
     decoder as [WM_CHAR](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-char).
     Ignore invalid scalars. Check the private field's input context
     on each UTF-16 unit.
+    Join a surrogate pair only if the text revision, selection, active end,
+    side of a wrap and composition range still match the first unit.
+    Preserve the revision in the private field's masked view. [Replace two
+    letters and reselect them](../host/windows/form/tests/desktop/actions.rs)
+    between units. The second unit must leave the new selection intact,
+    even when both masks look identical. [Check the same rule](../host/windows/editor/tests/tsf.rs)
+    when a text service reverses the selection or rolls back an edit.
   - Take the repeat count from the low word of the message flags.
     Treat zero as a single press. Apply repeats to the completed character
     in one typing edit, including when navigation has to wait for layout.
@@ -1776,7 +4775,7 @@ dismissal against the picker window itself.
   - After each character message, take a ready reply without waiting. [Check](../host/windows/form/tests/desktop/services.rs)
     the old limit for that input and the new limit for the next one.
     Adjacent `WM_CHAR` messages for the same focused ordinary field can
-    [share one redraw](../host/windows/form/src/desktop/field.rs).
+    [share one redraw](../host/windows/src/field/control.rs).
     Post each edit in order. Stop [reading ahead](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-peekmessagew)
     after 32 UTF-16 units or 4 ms. Count the low word's repeats against
     that budget. Each additional copy completed by a low surrogate
@@ -1864,11 +4863,25 @@ dismissal against the picker window itself.
     stop at the document edge. Stop scrolling on reentry, release,
     cancellation, focus transfer or capture loss. A [canceled timer](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-killtimer)
     can leave a message behind. Give each new timer its own identifier.
+  - [Finish the selection](../host/windows/form/tests/desktop/actions.rs)
+    at the [button release position](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-lbuttonup)
+    even if the last mouse move stopped short. Skip a repeated position
+    so release at an edge cannot add a scroll step. For character and
+    word drags, release capture if an edit or another selection takes
+    over. [Check queued ticks](../host/windows/form/tests/desktop/services.rs)
+    after the button lifts in both single-line and multiline fields.
+  - Read Shift from the [button press](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-lbuttondown)
+    even if the keyboard state changes while the field takes focus.
+    Shift-click moves the active end and keeps the original anchor.
+    In ordinary text, Shift-double-click extends to the far edge of
+    the word. Once the pointer drags, include the whole word at the
+    anchor. [Reverse across the anchor](../host/windows/form/tests/desktop/actions.rs)
+    in both an input and a textarea, including a release after Shift
+    lifts.
   - Double-clicking ordinary text selects a word. Keep capture while the
     second button press lasts. Extend by whole words and include the
-    starting word when reversing direction. Release capture if an edit
-    or another selection interrupts the gesture. The private field keeps
-    its single selection unit. [Test both directions](../host/windows/form/tests/desktop/services.rs)
+    starting word when reversing direction. The private field keeps its
+    single selection unit. [Test both directions](../host/windows/form/tests/desktop/services.rs)
     and check that the next single click restores character selection.
   - Publish Contract `maxlength` with the companion revision (LLP 1211
     D3), even when the limit is the only change. Count UTF-16 units after
@@ -1943,13 +4956,26 @@ dismissal against the picker window itself.
   - Use [Unicode clipboard text](https://learn.microsoft.com/en-us/windows/win32/dataxchg/standard-clipboard-formats)
     with a terminator and CRLF on export, LF in multiline fields and no
     hard breaks in single-line fields on paste. Bound each transfer to
-    16 MiB including the terminator in this trial. Refuse malformed text.
-    Prepare the allocation before clearing the clipboard. Apply a cut
-    only after a successful copy. Delayed clipboard rendering can dispatch
+    16 MiB including the terminator in this trial. Count the extra units
+    for lone line breaks in the selection. Treat a CR and LF across
+    two chunks as one line break. Select the [Unicode writer](../host/windows/src/clipboard.rs)
+    with `clipboard-write` and the form's paste support with
+    `clipboard-paste`. The form owns selection and cut. Write the chunks
+    directly to the [Windows allocation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setclipboarddata)
+    before clearing the clipboard. Apply a cut only after a successful copy.
+    On paste, look for the terminator within the limit. The [allocation size](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-globalsize)
+    can include padding. Validate UTF-16 while decoding into the result,
+    before discarding line breaks. Delayed clipboard rendering can dispatch
     messages, so recheck focus, mount, revision and selection before
     replacing text. Check secure input associations around a private paste.
   - Run the [Unicode transfer test](../host/windows/form/tests/clipboard.rs)
-    on its own noninteractive window station. On the interactive desktop,
+    on its own noninteractive window station. Check the exact limit and a
+    cut one unit over. A refusal must preserve the selection, document
+    and clipboard sequence. Test a 1 MiB selection of Han characters
+    and a 16 MiB selection of ASCII, each with two newlines and an emoji.
+    For these cases, keep Rust allocation requests below 64 KiB for Copy
+    and below the UTF-8 result length plus 64 KiB for Paste. Exclude
+    the Windows block from these counts. On the interactive desktop,
     verify that copy, cut and undo on a selected code leave the mask and
     clipboard sequence unchanged. Test delayed rendering by moving
     the caret and changing focus before returning synthetic paste data.
@@ -1963,20 +4989,326 @@ dismissal against the picker window itself.
   pass the whole local source range to the [shared parser](../markdown/src/lib.rs).
   Text services, clipboard operations, Undo and UI Automation use the
   same UTF-16 positions. Draw markers, headings, emphasis, strikethrough,
-  code and links with DirectWrite on the software target. Links stay inert.
+  code and links with DirectWrite. Links stay inert.
   Collapsing syntax and replacing markers with controls need separate
   geometry and accessibility checks.
+  - Ctrl+B and Ctrl+I toggle bold and italic. The field menu also
+    offers inline code and strikethrough. In the same menu and on
+    Ctrl+Shift+T, toggle task markers on the selected lines. Use
+    Ctrl+Shift+Enter or the menu to check or uncheck the task at the
+    start of the selection. Ignore held shortcuts. [Check the menu,
+    keys and undo](../host/windows/form/tests/desktop/actions.rs)
+    across paragraphs with emoji. Use the [shared formatting
+    commands](../markdown/src/edit.rs) on the blocks covering the
+    selection. Submit the changed span as one edit, including both
+    delimiters. Preserve the selection on undo and redo. Ignore
+    formatting during composition and refuse the whole edit when
+    the markers would exceed the field limit.
+  - On Ctrl+K or **Add or remove link** in either menu, use the
+    shared link command with an empty target. Start in the destination
+    for selected text or in the label for an empty selection. Inside
+    an existing link keep the label and remove its markup. Never
+    open the destination. [Check the UTF-16 selection, undo and
+    redo](../host/windows/editor/tests/markdown.rs) after an emoji.
+  - In the document Format menu, offer heading levels 1 through 3,
+    bulleted and numbered lists and block quotes. Apply the shared
+    paragraph command to the selected lines. A heading or list can
+    replace a task marker. Keep the selection and restore the full
+    source, including check marks, on undo. Reuse the field's
+    captured edit target. [Check each menu command and its undo](../host/windows/form/tests/desktop/actions.rs).
+  - Offer **Increase indent** and **Decrease indent** on Format.
+    Apply the shared indentation command to the lines touched by the
+    selection. Keep Tab for focus navigation. [Check both directions
+    and undo](../host/windows/editor/tests/tsf.rs) on a partial
+    selection across checked and unchecked tasks.
+  - In Markdown documents, add next and previous heading to Search.
+    Ctrl+Page Down and Ctrl+Page Up move from the active caret, skip
+    its line and wrap once. Ignore key repeats. Use the [shared heading
+    marker](../markdown/src/block.rs) for levels 1 through 6 outside
+    quotes, fenced code and tables. Read the marker directly from the
+    rope, including spaces and tabs across leaves. Stop before copying
+    the title. [Check the live index after edits](../host/windows/editor/tests/markdown.rs).
+    Reveal the heading with the caret after the marker. Keep the
+    document and undo history intact. With no other heading, keep
+    the selection and signal the miss as for Find.
+  - In Search, offer Go to heading on Ctrl+G. Open the
+    [native virtual list](../host/windows/form/src/desktop/outline.rs)
+    at the active section. Keep the document editable after Escape.
+    Use the same marker and destination as next and previous heading.
+    Show the level, title, parent and line. Request [visible cells](https://learn.microsoft.com/en-us/windows/win32/controls/lvn-getdispinfo)
+    on demand. Limit previews to 160 characters and replace controls
+    and directional overrides with spaces.
+    Build the [outline](../host/windows/editor/src/markdown.rs) from a
+    shared snapshot off the UI thread. Retain only the title offset
+    and parent for each heading. Check for cancellation every 256
+    lines. Close on focus loss. Accept Enter or a double-click only
+    for the original field, selection and revision outside composition.
+    [Check cancellation, a stale selection, navigation and undo](../host/windows/form/tests/desktop/actions.rs).
+  - On the first plain Enter in a Markdown list item, apply the
+    shared newline command to the current line alone. Split a
+    nonempty item or continue the list at the end. Keep the first
+    task's state and start the second unchecked. Join changes to
+    inline markers and the list prefix in one replacement. Use a
+    literal break inside a list marker or if the requested caret
+    would fall away from the end of the replacement. Leave later
+    lines untouched. An empty item loses its prefix at the end. Keep the change
+    and caret movement in one undo step. Skip fenced code and tables.
+    [Bound the input](../host/windows/editor/tests/markdown.rs) to
+    4,096 UTF-8 bytes before copying, excluding the line ending.
+    Keep literal breaks for Shift+Enter, key repeats, selections,
+    longer lines and a continuation that exceeds the field limit.
+    Leave composition commits to the text service.
+  - In a document build, Ctrl+F opens the Windows Find dialog for a
+    multiline field. A single-line selection shorter than 512 UTF-16
+    units supplies the initial query. Use the same bounded ordinal
+    search as UI Automation. F3 and Shift+F3 repeat in either direction
+    and wrap through the starting caret. Change only the selection.
+    Each window owns the dialog and the query. Discard a result if the
+    field has been replaced.
+  - For a file-backed document, offer Find and Replace on the Search
+    menu. Ctrl+H opens the native [Replace dialog](https://learn.microsoft.com/en-us/windows/win32/dlgbox/find-and-replace-dialog-boxes).
+    Share the window's ordinal search, case option and query. Replace
+    a matching selection and select the next original match, wrapping
+    past the insertion. Otherwise find the next match without editing.
+    Treat an empty replacement as deletion.
+  - Count non-overlapping matches in the original note for Replace All.
+    Bound both input and output to 131,072 UTF-16 units to limit work
+    on the window thread and keep the edit within one undo group.
+    Confirm the whole-note scope, file and count with No as the default.
+    [Refuse partial results](../host/windows/form/tests/desktop/actions.rs).
+    Recheck the dialog, field, selection, text service and revision
+    after confirmation. Require the file's UTF-8 limit and a writable
+    draft outside composition. [Commit the replacement and selection](../host/windows/editor/tests/history.rs)
+    together and flush through the normal document save path.
+  - Use the [same worker](../host/windows/editor/src/tsf/prepare.rs)
+    and length thresholds as plain fields. Parse styles on the window
+    thread. For each decorated range create a brush on the software
+    target. In a Markdown build, interactive fields use a
+    [multithreaded factory](https://learn.microsoft.com/en-us/windows/win32/direct2d/multi-threaded-direct2d-apps)
+    for this target. The worker can then attach the brushes and font
+    styles before measuring. Only the window draws or changes colors.
+    Attaching the brushes after measurement made DirectWrite measure
+    the same paragraph again on the window thread.
+  - On hardware, pass decorated rows through the [DirectWrite
+    renderer](../host/windows/editor/src/tsf/line/visible.rs) even on a
+    full repaint. Each brush belongs to its target. Copy the current
+    effect color to the device brush for one glyph run or strikethrough,
+    then restore the default ink. If the renderer fails, discard the
+    device and repaint the whole field in software. Keep the measured
+    layout across display changes.
+  - Both painters round the strikethrough edges and thickness to
+    physical pixels, with at least one pixel of thickness. Fractional
+    rectangles can differ at the ends. Check for a continuous stroke
+    in the authored, selection and contrast colors at each scale.
+  - Match both text and every decoration before accepting a layout.
+    An edit above the paragraph can turn emphasis into code without
+    changing a single letter in it. [Open a fence](../host/windows/form/tests/desktop/device.rs)
+    after submitting the paragraph. Compare the first accepted
+    paint, caret, selection and visible ranges with fresh layout at
+    96, 120, 144 and 192 DPI. Repeat after Undo and Redo.
+  - In the [mounted editor](../host/windows/form/tests/desktop/services.rs)
+    paste a paragraph and immediately type W and X. Read the new
+    source through UI Automation while geometry is unavailable.
+    Check the final caret through Undo and Redo.
+  - For timing, let the paste finish before typing W and X.
+    Measure from delivery of W through the return from X and through
+    the local GDI flush. Run four pairs of optimized builds on
+    Windows 11 x64. Reverse order for the middle two pairs.
+    Start each paragraph with a digit and a space, and end it with
+    bold, italic and struck text followed by an emoji. Discard one
+    warmup and keep eight trials per sample and build in each pair.
+
+    | Repeated text | Copies | Dispatch on window, ms | Dispatch with worker, ms | Flush on window, ms | Flush with worker, ms |
+    |---|---:|---:|---:|---:|---:|
+    | `Latin עברית كتب ` | 4,096 | 183.81 | 1.62 | 183.83 | 95.69 |
+    | `Walking through the park with friends. ` | 1,680 | 19.20 | 1.24 | 19.21 | 11.52 |
+    | `**Bold** and *italic*, ~~gone~~. ` | 240 | 21.81 | 1.11 | 21.82 | 12.66 |
+
+    These are medians over 32 trials on build 26300. Both intervals
+    improved in every pair. The mixed paragraph still took 98.63 ms
+    at p95 through flush. Keyboard hardware and presentation are
+    outside both intervals.
+
+  - In [formatted paragraphs](../host/windows/editor/tests/shaping/worker.rs)
+    compare the worker with fresh DirectWrite layout. Check visual
+    draw order, glyphs, faces, advances, offsets and both caret sides
+    at each UTF-16 position. Start in bold, switch to italic, return
+    to regular and end in bold. Include Japanese text, joined emoji
+    and mixed Hebrew, Arabic and Latin letters.
+  - On the [desktop](../host/windows/form/tests/desktop/device.rs)
+    open and undo a code fence while layout is pending. Compare the
+    first accepted pixels and selection at four scales. Append WX,
+    wrap the last words onto another row and remove the inserted text.
+    Ignoring brush identity left the wrong colors at 96 DPI.
+  - Repeat the two-letter measurement above with and without the
+    interactive font lookup and visible-run painter for styled text.
+    Keep the same four build pairs and discard one warmup per sample
+    and process. Take the median of the next four trials pooled
+    across processes, 16 per build and sample. For the delayed edit,
+    submit W for layout, request an 8 ms delay and type X. Include
+    the delay in both times. All times end at the local GDI flush.
+
+    | Repeated text | Copies | Full paint, ms | Visible runs, ms |
+    |---|---:|---:|---:|
+    | `👍👍🏾👍🏻❤️🎶🤝` | 352 | 879.18 | 23.61 |
+    | `東京🦊大阪👩‍💻` | 448 | 766.89 | 28.40 |
+    | `東京の電車と駅 ` | 640 | 42.09 | 15.80 |
+    | Same, with `**駅** ` before the digit | 640 | 41.86 | 16.04 |
+    | `A 東京駅 B 新宿駅 C 品川駅 ` | 320 | 20.85 | 11.97 |
+    | `Latin עברית كتب ` | 4,096 | 97.05 | 93.98 |
+    | Same, delayed | 4,096 | 181.81 | 128.27 |
+    | `Walking through the park with friends. ` | 1,680 | 14.82 | 13.44 |
+    | `**Bold** and *italic*, ~~gone~~. ` | 240 | 16.59 | 16.13 |
+
+    Every paired emoji and Japanese trial improved. The last row
+    improved in ten of sixteen trials. Long mixed paragraphs remain
+    above the 16 ms target even before display refresh.
+
   - The [index](../host/windows/editor/src/markdown.rs) records a restart
-    after each empty line outside fenced code. Between restarts, try
-    32-line groups when the block exceeds 64 lines. Split only if every
-    group rules out code, escapes, quotes and tables and the parser
-    pairs every emphasis and strikethrough marker within its group.
+    after a closing fence or a blank line outside fenced code.
+    The [block parser](../markdown/src/block.rs) treats a line as blank
+    if only Unicode whitespace remains after any quote prefixes. Use
+    the same test when indexing the document and when deciding whether
+    an edit can keep the breaks in a group. Count up to three spaces
+    before each `>` and one optional space after it. Stop at 255 markers.
+    Further markers belong to the text. Reparse a changed closing fence
+    from the preceding restart, even when the replacement is blank.
+    The opening fence can now put all following lines in code.
+    Record both fences and every code line between them, including
+    blank lines.
+    Each fence ends a group. Each code line has a single style and
+    needs no inline parse. On a replacement entirely inside
+    code, check the resulting lines for a possible closing fence.
+    If none can close the block, adjust the index for any split or
+    join and keep the surrounding styles. Otherwise recheck from the
+    preceding restart. A deletion alone can create a closing fence.
+  - For more than 64 lines between restarts, check for explicit
+    block markers. The [shared parser](../markdown/src/block.rs)
+    recognizes headings, thematic breaks, footnote definitions and
+    list items, including quote prefixes. If every full group of 32 lines
+    has a marker, split before each marked line. This keeps sections
+    under 64 lines even if two successive markers are at opposite
+    ends of adjacent groups. Typing the first star to open emphasis
+    can then leave the surrounding sections alone.
+  - Otherwise try breaks every 32 lines. Reject a break if a line
+    in any group starts with a quote marker after whitespace. A quote
+    can change which paragraph the next line continues. Backslash
+    escapes and links in angle brackets stop at a line break. Allow
+    them, Windows paths and comparisons inside prose. Still require
+    the parser to pair every possible bracket or delimiter for
+    emphasis, strikethrough or inline code within its group.
+    Apply the [inline rules](../markdown/src/inline.rs) to skip three
+    literal characters. An underscore between two Unicode letters
+    or numbers cannot start or end emphasis. Neither can a star with
+    whitespace on both sides. Strikethrough requires two tildes.
+    If the check fails, split only at explicit markers. A possible fence or
+    table alignment line prevents both splits. A pipe in ordinary prose
+    alone does not. Use the block parser to check fence indentation
+    and backticks in the info string. When either kind of block is
+    possible, [classify the lines](../markdown/src/block.rs) before
+    scanning inline markup. A table row can contain an apparent
+    opening fence. A code sample can contain an entire table.
+  - [Compare styles](../host/windows/editor/tests/markdown.rs) with a
+    full parse as edits turn literal characters into the two ends of
+    a span 65 lines apart and back again. Include a star inside a word,
+    where it can still mark emphasis. In a [1 MiB document](../host/windows/form/tests/desktop/device.rs)
+    of 16,384 lines containing `*Report* for order_id: count * price ~20`,
+    replace the first letter of the middle report. Require 32 lines
+    of context, one new layout and the original pixels on restoration.
+    On Windows 11 x64 at 96 DPI, run four pairs of optimized builds.
+    Reverse the order in the middle two.
+    Time 200 replacements per process after 20 warmups. The median
+    of the four p95 times through GDI flush fell from 17.33 ms to
+    0.68 ms. Building the index took 10.46 ms instead of 2.54 ms.
+    Including the first draw, the median fell from 40.62 ms to
+    34.82 ms. These measurements exclude display refresh.
+    In eight separate pairs on emphasized lines without identifiers,
+    the same edit measured 0.67 ms before and 0.73 ms after at p95.
+  - Repeat the [edit and redraw check](../host/windows/form/tests/desktop/device.rs)
+    with `*Report* at C:\reports\order_id if 0 < count && price > 2`
+    on every line. Require the same 32-line context and a single
+    new layout. Compare the pixels before the first edit, after it
+    and after restoring the original letter.
+    On Windows 11 x64, run two pairs in each build order.
+    Replace the first letter of Report in the middle of 1 MiB.
+    Take 200 timings after 20 warmups per run. The median p95 through
+    GDI flush went from 20.52 to 0.71 ms as the context fell from
+    16,385 lines to 32. The median cost of building the index rose
+    from 2.19 to 9.92 ms. The first draw including that work took
+    24.68 ms before and 16.70 ms after at the median. On the control
+    without paths or comparisons, run first in each process, the
+    median p95 went from 0.68 to 0.64 ms. Its median first draw
+    went from 31.01 to 36.27 ms and varied in both directions.
+    These figures exclude display refresh.
+  - A table header and alignment line stay together. Give each data
+    row its own layout group. [Style the cells](../markdown/src/style.rs)
+    with the same inline parser used for the whole table. Delimiters
+    cannot pair across cells. Keep these groups on a split or join
+    within the data rows if each resulting line still contains a pipe.
+    An escaped pipe counts for this purpose. Recheck the block when
+    a row loses its last pipe, the line after the table gains one or
+    the header or alignment line changes.
+    [Compare with a full parse](../host/windows/editor/tests/markdown.rs)
+    through each edit, including a row that becomes a code fence.
+    In a [1 MiB table](../host/windows/form/tests/desktop/device.rs)
+    of 16,384 lines at 96 DPI, replace one letter of the emphasized
+    first cell on the middle row. Require one line of context, one
+    new layout and identical pixels after restoring the letter.
+    On Windows 11 x64 the 95th percentile through the GDI flush fell
+    from 20.06 ms with 16,385 lines of context to 0.71 ms with one.
+    Use the four paired runs below. These times exclude display refresh.
+  - Apply the same grouping rules to prose before and after each
+    table. A table ends inline spans on both sides. Keep the last
+    prose group with the two header lines. If the first header line
+    can also serve as an alignment line, a pipe on the preceding
+    line can move the header up. Reclassify a deletion that crosses
+    the alignment line. A row starting with tildes can become a
+    code fence. [Compare with a full parse](../host/windows/editor/tests/markdown.rs)
+    when adding and removing a pipe on either side and when deleting
+    from a heading through the alignment line.
+  - In a [1 MiB outline](../host/windows/form/tests/desktop/device.rs)
+    with headings every eight lines and unfinished emphasis before
+    each heading, start a three-line table at lines 4,096 and 12,288
+    counting from zero. Start each data row with three tildes.
+    Edit the first emphasized word after the middle heading. Require
+    eight lines of context, one rebuilt layout and the original pixels
+    after restoring the letter.
+    At 96 DPI on Windows 11 x64, run four pairs of optimized builds,
+    reversing the order in the middle two. Discard 20 warmups and
+    time 200 edits per process through GDI flush. Reducing context
+    from 8,191 lines to eight brought the median of the four p95
+    times from 14.92 ms to 0.81 ms. A separate run with the other
+    Markdown checks measured 2.43 ms at p95. These times exclude
+    presentation. In four paired runs on macOS, the median cost of
+    building the initial index rose from 1.67 ms to 2.31 ms. Time
+    25 builds per process after five warmups and compare the medians
+    of the process medians.
+  - Group prose up to the opening fence using the usual rules for
+    headings and independent groups. Inline spans end at the opener,
+    so layout can stop there. Keep the preceding prose and
+    the fence together in the edit index. An edit to the opener or a
+    deletion across it can make the old closer open a new block.
+  - In a heading, a run of backticks can mark inline code. Keep the
+    heading weight under the inline color. Compare both with a full
+    parse after replacing the heading with a fence indented by three
+    spaces and back again.
+    A code delimiter can include a padding space.
+    Count only the backticks in that case. Two spaces could otherwise
+    hide two unmatched markers and change the style of a later line.
     Each square bracket must belong to a complete link or image. A line
     ending stops a bare URL. Keep embeds with their surrounding text
     because a URL on its own can include different punctuation.
+  - On a first-line edit include the preceding section in the check.
+    Removing a marker can let emphasis cross the former boundary.
+    Check through the last affected group and keep the next break.
+    [Compare styles](../host/windows/editor/tests/markdown.rs) with
+    a full parse after editing a heading, rule, footnote or task marker,
+    splitting and joining items and introducing fences and tables.
+    Test a word immediately after the hashes and a run of seven hashes.
+    Neither starts a heading.
   - Recheck a single edited group and shift the remaining breaks if its
     boundaries still hold and it has at most 64 lines. Otherwise start at
-    the preceding empty-line restart and continue until the new breaks
+    the preceding restart and continue until the new breaks
     agree with the old suffix or the file ends. An unmatched marker can
     require parsing a whole block. A fence can affect the rest of the file.
   - [Compare local emphasis](../host/windows/editor/tests/markdown.rs)
@@ -1988,17 +5320,100 @@ dismissal against the picker window itself.
     UI Automation at each step.
   - On the same desktop, [replace one letter](../host/windows/form/tests/desktop/device.rs)
     in the middle of 1 MiB of emphasized lines with no blank separators.
-    Repeat with a link on the first line. Check that the parse covers
-    at most 64 lines and DirectWrite rebuilds one. Compare restored
-    pixels with a fresh layout. Time 200 edits through the GDI flush
-    after 20 warmups. This excludes display latency.
+    Repeat with a link on the first line, then with inline code there.
+    Enclose the text in a fenced code block for a fourth run.
+    In a fifth run start each line with `- [ ] ` and edit the first
+    emphasized letter. Check the style of the edited line. Its context
+    covers at most 64 lines in ordinary text and one in this checklist
+    and in code. DirectWrite rebuilds one line.
+    Compare restored pixels with a fresh layout. Time 200 edits through
+    the GDI flush after 20 warmups. This excludes display latency.
+    Repeat in an outline with a heading every eight lines and
+    unfinished emphasis on the last line of each section. Edit the
+    first line after the middle heading. Require an eight-line context
+    and one rebuilt line.
+    On Windows 11 x64 at 96 DPI, compare four pairs of optimized
+    builds. Reverse the order for the middle two pairs. Discard four
+    warmups per run and pool 20 edits from each run per build. With
+    the entire outline as context, p95 through the GDI flush was
+    16.17 ms. With eight lines it was 0.66 ms. The separate 200-edit
+    run measured 0.87 ms at p95 and restored the original pixels.
+  - In another 1 MiB document, end each eight-line section with
+    unfinished emphasis and a line of 62 spaces and CRLF. Edit the first
+    emphasized word in the middle section. Without a restart on the
+    indented line, the edit takes all 16,385 lines as context. Require
+    eight lines, one rebuilt layout and the original pixels after
+    restoring the letter. Compare against a full parse when a tab,
+    nonbreaking space or em space separates an opener from a closer.
+    Replacing that whitespace with U+200B or an emoji joins the text.
+    Inside fenced code the blank line keeps the code style.
+  - [Edit a quoted reply](../host/windows/editor/tests/markdown.rs)
+    inside a list item. Replace the middle line with an empty quote
+    and then add text. Compare each style with a full parse. Check
+    nested quotes, the indentation and depth limits, zero-width space
+    and a line containing only quote markers inside fenced code.
+    In the [1 MiB edit](../host/windows/form/tests/desktop/device.rs),
+    prefix each line with `> ` and end each eight-line reply with a
+    quote marker, 61 spaces and CRLF. Require the same eight lines of
+    context, one rebuilt layout and restored pixels. On Windows 11 x64
+    at 96 DPI, using the four paired runs below, the 95th percentile
+    fell from 18.63 ms with all 16,385 lines as context to 0.67 ms
+    with eight. Timing ends at the GDI flush.
+  - [Edit the opening fence](../host/windows/editor/tests/markdown.rs)
+    after 80 two-line sections. Change its indentation and delimiter,
+    then delete across the opener into code. Compare styles with a full
+    parse, including an extra CR before a CRLF line ending.
+    In the [1 MiB outline](../host/windows/form/tests/desktop/device.rs)
+    enclose the final six lines of text in a fenced example. The middle
+    edit still requires eight lines and one new layout. Using the four
+    pairs below on Windows 11 x64 at 96 DPI, the 95th percentile through
+    the GDI flush fell from 24.76 ms with 16,377 lines of context to
+    0.67 ms with eight.
+  - [Repeat the outline edit](../host/windows/form/tests/desktop/device.rs)
+    with three backticks around two words in every heading. Keep eight
+    lines of context and rebuild one layout. On Windows 11 x64 at 96 DPI,
+    compare four pairs of optimized builds. Reverse order in the middle
+    two pairs and measure 20 edits after four warmups in each process.
+    From selecting the previous letter through replacement and GDI
+    flush, the 76th of 80 sorted times fell from 27.09 to 0.72 ms.
+    Editing between indented blank lines with the same method gave
+    16.97 and 0.71 ms before and after recognizing whitespace. These
+    measurements exclude input delivery and display refresh.
+  - In 1 MiB with 4,064 fenced examples followed by a 128-line outline,
+    edit a word between examples. Each example has one introductory
+    line, an opening fence, one code line and a closing fence. Require
+    two lines of context at the edit, eight in the middle of the outline
+    and one rebuilt layout. Use the same paired timing and pixel checks.
+    Compare styles to a full parse after deleting, shortening, replacing
+    and restoring a closing fence. While a long paragraph is still
+    waiting for layout, finish the closing fence above it. Compare the
+    first paint, caret, selection and visible ranges with a fresh layout
+    after the edit, Undo and Redo at 96, 120, 144 and 192 DPI.
 - **Word and grapheme segmentation.** [Word movement](../host/windows/editor/src/tsf/word.rs)
   uses the [Windows ICU library](https://learn.microsoft.com/en-us/windows/win32/intl/international-components-for-unicode--icu-)
   on the current hard line. Intersect word boundaries with grapheme starts.
-  Group adjacent punctuation, split identifiers at underscores and stop
-  at periods and commas even within numbers. Preserve internal apostrophes.
+  Split identifiers at underscores and numbers at commas and periods,
+  including fullwidth forms. Stop at Arabic decimal and thousands
+  separators.
+  Preserve apostrophes inside words. Group adjacent punctuation, starting
+  a new group when narrow punctuation gives way to wide punctuation.
+  Treat a Japanese middle dot as a separate stop.
+  Stop at each tab, including consecutive tabs in pasted columns.
+  Keep ordinary spaces, nonbreaking spaces and ideographic spaces with
+  the preceding word. Group thin spaces, narrow nonbreaking spaces and
+  other typographic gaps separately. Keep each substitution in the
+  segmentation buffer the same UTF-16 length as the original text.
+  Check selection, deletion in both directions and Undo between words.
   Arrows with Ctrl move between word starts. Use those stops for extending
   selection, deleting words and double-clicking.
+  - At a soft wrap, the end of one row and the start of the next
+    share a UTF-16 offset. Use the side reported by DirectWrite to
+    [choose a word](../host/windows/tests/multiline.rs). Double-click
+    past the last word on the first row, drag into the next row and
+    return. Only the last word and its trailing space should remain
+    selected. Keep the active end on the side of the selected text
+    so Home stays on the same row, including after replacement and
+    Undo. Check both drag directions at 96, 120, 144 and 192 DPI.
   - Treat the [WM_KEYDOWN](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-keydown)
     repeat count for Backspace or Delete as a single request against
     the text at dispatch. Count a selection as the first deletion.
@@ -2037,12 +5452,23 @@ dismissal against the picker window itself.
     step because the next word might lie outside the saved stops.
     Use a full walk for kana dictionary joins and on a miss with over
     256 steps left in one request.
+  - When preparing a line or block for ICU, widen ASCII bytes directly
+    in each all-ASCII chunk of the rope. Encode other chunks as UTF-16.
+    Apply the same punctuation and spacing rules to both. Check every
+    unit of a single line for kana with a bitwise OR reduction so the
+    compiler can test several units together. Preparing the buffer still
+    takes linear time and one UTF-16 unit per input unit. A cache hit
+    reuses the offsets and skips both scans.
   - [Compare both directions](../host/windows/editor/tests/words.rs)
     at each grapheme in a repeated mixed passage with the short version.
     Check the middle of 8,192 exclamation marks. Cross both limits
     while extending or moving a selection and delete through CRLF.
     Include 32,768 copies of `red a x ` in the repeat timing so that
     even a line with more than 65,536 stops can reuse nearby offsets.
+    Put 2,048 copies of an ASCII identifier, number and tab on each
+    side of a Japanese phrase. Repeat with emoji, thin spaces and tabs.
+    Compare every move within the phrase in both directions with the
+    phrase alone. Check word stops in the surrounding text.
   - On Windows 11 x64, start at the end of 65,536 copies of
     `Do the next job ` followed by `oak ash`. Time the first Ctrl+Left,
     eight more, one request for 65,535 leftward word steps, then five
@@ -2054,11 +5480,25 @@ dismissal against the picker window itself.
     18.66 ms to 0.4 µs. With 4,096 copies of `Latin עברית كتب ` and
     the same suffix, a request for 65,535 steps went from 0.3 µs to
     1.62 ms because the first move no longer saved the entire line.
+  - Compare chunk preparation and kana detection with encoding every
+    chunk as UTF-16 and stopping the scan at the first kana. Follow
+    the same Windows 11 x64 protocol. For each cycle, return to the end
+    after the large request and time each deletion separately. Use the
+    median of 65 deletions per build in each pair. Check that the large
+    request reaches the same offset and count and that each deletion
+    leaves the caret at the same offset in both builds.
+    On the long English line the first Ctrl+Left fell from 1.74 to
+    0.46 ms and Ctrl+Backspace from 1.75 to 0.46 ms. Inserting accented
+    text near the start and a joined emoji near the middle left the
+    first move at 0.46 ms. On 65,536 copies of `Latin עברית كتب `,
+    the first move fell from 1.89 to 1.68 ms. The large request rose
+    from 25.34 to 25.67 ms.
   - With more than 256 steps left at a line start, give ICU a block
     of complete lines in the requested direction. Look at most 4,096
     Unicode scalars ahead or behind. Stop before a line containing kana
-    so its dictionary sees just that line. Use the ordinary line walk
-    when no complete line fits. Never retain a block after the request.
+    until Windows confirms neutral rules. With a Japanese dictionary,
+    keep giving it one line at a time. Use the ordinary line walk when
+    no complete line fits. Never retain a block after the request.
     [Word break rules WB3 through WB3b](https://www.unicode.org/reports/tr29/#Word_Boundary_Rules)
     separate the lines. Count LF or CRLF as one step. Stop on both
     sides, including before indentation and between empty lines.
@@ -2086,6 +5526,28 @@ dismissal against the picker window itself.
     If [ResolvedLanguage](https://learn.microsoft.com/en-us/uwp/api/windows.data.text.wordssegmenter.resolvedlanguage)
     reports `und`, keep those stops without copying the line into WinRT.
     Language-neutral rules supply no Japanese dictionary joins.
+  - Resolve the language once when opening the segmenter. After `und`,
+    release it and remember the neutral result for this request.
+    From the next line start ICU can group complete lines with kana
+    even with 256 or fewer steps left. Scan at most one scalar per
+    remaining step, up to 4,096 scalars. A failed lookup leaves the
+    language unknown. Retry on the next kana line.
+  - [Check the scan](../host/windows/editor/tests/words.rs) with neutral
+    and unresolved rules in both directions. Compare grouped word
+    moves with individual steps through four copies of the Japanese
+    note, including expanded selections and counts beyond either end.
+    On Windows 11 x64, compare four pairs of optimized builds on fresh
+    stores. Reverse the order in the middle two pairs. Take the median
+    of nine requests after one warmup, then the median across pairs.
+    Check the final offset and count each time. Exclude paint.
+  - To exercise neutral rules on a machine with a Japanese dictionary,
+    request `und` in both test builds. For 720 steps on the note,
+    the median fell from 0.781 to 0.224 ms forward and from 0.749 to
+    0.226 ms backward. For 8,192 steps on 1,024 numbered lines,
+    it fell from 5.87 to 1.45 ms forward and from 6.00 to 1.45 ms
+    backward. With the installed dictionary, the note took 696 steps.
+    Median time went from 3.77 to 3.72 ms forward and from 3.76 to
+    3.70 ms backward.
   - Acquire the [activation factory](https://learn.microsoft.com/en-us/windows/win32/api/roapi/nf-roapi-rogetactivationfactory)
     for one [segmenter](../host/windows/editor/src/tsf/word/japanese.rs).
     Release both on the calling thread before
@@ -2126,15 +5588,22 @@ dismissal against the picker window itself.
   - Treat a password as one unit. Never send its value to either segmenter.
     Compare ordinary word stops against [Rich Edit](https://learn.microsoft.com/en-us/windows/win32/controls/em-findwordbreak)
     at every grapheme boundary in the [test corpus](../host/windows/editor/tests/words.rs).
+    Create an empty control and insert the sample with
+    [EM_REPLACESEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-replacesel).
+    Check the full text before comparing offsets. When the sample was
+    the window title at creation, Rich Edit lost the leading 3 in
+    `3 500 kg` in eight of 24 Windows 11 ARM64 processes.
     With Chinese and Japanese dictionaries installed, require agreement on
-    all 270 movements. On an English-only Windows 11 ARM64 image, Rich
-    Edit stepped by character in the Chinese and Japanese samples.
+    all 766 movements, including both directions across tabs, thin spaces,
+    Arabic numbers and fullwidth punctuation.
+    On an English-only Windows 11 ARM64 image, Rich Edit stepped by
+    character in the Chinese and Japanese samples.
     When Windows reports neutral rules for either language, check those
     native character steps and the editor's dictionary stops separately.
     Report the difference count. All other samples still require agreement.
-    On Windows 11 ARM64 build 26200 the same test executable differed
-    on 44 of 270 movements with only English installed and on none after
-    adding basic Chinese and Japanese language support.
+    On Windows 11 ARM64 build 26200 the original 270-move test found
+    44 differences with only English installed and none after adding
+    basic Chinese and Japanese language support.
     Only the test creates a Rich Edit control. Use the same Windows
     [manifest](../host/windows/Exact.manifest) for the MSVC apps and the
     comparison. Omitting the Windows 10 compatibility declaration can
@@ -2160,7 +5629,7 @@ dismissal against the picker window itself.
 an opt-in [DirectWrite reference](../host/windows/src/labels.rs). Measure
 and draw plain labels with the same family, size, weight, slant, direction,
 whitespace and [word wrapping](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ne-dwrite-dwrite_word_wrapping).
-Use the first run for a paragraph and center a single line on a button.
+By default use the first run for a paragraph. Center a single line on a button.
 Read the first baseline and round the measured extent up to whole layout pixels.
 Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)
 with two pixels for rasterization. On the first software draw allocate a
@@ -2172,13 +5641,54 @@ Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
 
+For the optional [Markdown reader](../host/windows/src/labels/markdown.rs),
+select just the Markdown scene table and run record from LLP 1186.005
+D1. Keep the ordinary desktop admission rules so the document can
+still set its window title. Resolve normal space to
+pre-wrap. In preserving modes, measure and draw size, weight, slant
+and code face over [UTF-16 ranges](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_text_range)
+in the displayed text. Draw strikethrough without changing the metrics.
+Reject a partial record, a range ending inside a surrogate pair or a
+length mismatch before presenting. Skip the short label cache because
+the same text can have different emphasis. Keep a single paragraph
+style when collapsing spaces. [Check a heading and a style change
+after an emoji](../host/windows/tests/labels.rs).
+
+In lists of notes, files, tracks, messages and models, author
+`text-align="start"` on the button that contains the row. This
+keeps titles and excerpts aligned when labels inherit the button's
+default centering. [Check both Notes lists](../host/windows/form/tests/desktop/collection.rs)
+after loading the folder.
+
 Keep up to 32 recent DirectWrite layouts per window for labels of at most
 256 UTF-8 bytes each. A scroll can reuse a label when the source text,
-style, logical width and height, button role and alignment all match.
+style, logical width and height, alignment and trimming all match.
+For hidden overflow publish the padding clip even on a text node
+without children. The desktop painter clips the label itself to that
+edge and its ancestors. With visible overflow keep the ancestor clip
+so glyphs can extend past the label.
+
+For `text-overflow="ellipsis"` with `nowrap` or `pre`, set
+[character trimming](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritetextformat-settrimming)
+with a [DirectWrite ellipsis](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritefactory-createellipsistrimmingsign)
+on the drawing layout. Leave intrinsic measurements unchanged. Compare
+three copies of the same label at 100% and 200%. Only the middle
+label requests an ellipsis. The first and last must match exactly.
 Set alignment only on creation because a displayed frame can still hold
 that layout. Recompute ink bounds, scale, placement, clip and color for
 each draw. Compare repeated titles against a fresh paint after changing
-the text, size, alignment, width or color.
+the text, size, alignment, width or color. Check a centered field after
+plain text with the same content, style and inner box.
+
+For a host that owns its scene, create one `Labels` on the window thread.
+Give its `platform()` to layout and its grid to the shared CPU painter
+(LLP 1231 D3). Blend coverage as well as color over a system backdrop.
+When a paragraph sets line height, measure and paint at that height.
+Split added or removed leading equally above and below the natural line.
+Include line height when reusing a layout. Two equal-sized boxes can
+contain the same text with different line spacing.
+Check a half-opaque red glyph on clear pixels and an opaque sibling over
+that glyph. Call `check()` before presenting the frame.
 
 [Check](../host/windows/tests/labels.rs) the globe, Hebrew label and Arabic
 title, a click after wrapping at 150% scale, a rounded clip, half opacity
@@ -2736,6 +6246,247 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
      window and marks reaching it from outside. Paint, selection,
      text services and UI Automation must use one revision and the
      same geometry. Keep native layout in the app during this trial.
+
+   - **Native layout after a last-row edit.** In the
+     [DirectWrite trial](../host/windows/editor/tests/shaping/suffix.rs)
+     preserve the text before the last visual row. Require spaces or
+     single-unit Latin, Hebrew and Arabic letters in both versions.
+     Exclude marks, brackets, direction controls and tabs. Look back
+     nine to sixteen rows for a row starting with a letter after a
+     space. Require another space before the edited row. Starting at
+     the last row alone can miss a word moving to the previous row.
+
+     Lay out the suffix with the original format and width. Shift its
+     offsets and vertical origin into paragraph coordinates. Compare
+     the combined rows with a fresh layout, including line metrics,
+     visual run order, faces, positions, glyphs, clusters and bidi
+     levels. Check both caret sides, pointer hits and selection
+     rectangles across the boundary. At four widths from 144 to 572
+     DIPs and four scales from 1 to 2, all 240 edits matched on
+     Windows 11 x64 build 26300.
+
+     In a separate sweep, compare the last seven rows of software
+     pixels as well. Use twelve paragraphs, six edits, thirteen
+     widths from 6 to 572 DIPs and the same scales. All 3,672
+     accepted cases matched. The other 72 lacked a restart.
+
+     At 406 DIPs and 96 DPI, append 44 letters and spaces by cycling
+     through `Windows בית كتب ` after `draft`. Carry the combined row
+     metrics into the next edit. Alternate order within four runs
+     and reverse the order in runs two and three. Drop four warmups
+     per run and report the median p95 in ms. Time the eligibility
+     scan, layout, final caret and software drawing through GDI flush.
+     Exclude input delivery, pixel readback and display refresh.
+
+     | Text before the final word | Copies | Full | Suffix |
+     | --- | ---: | ---: | ---: |
+     | `Latin עברית كتب ` | 4,096 | 89.95 | 3.81 |
+     | `L` and a cycling ASCII capital followed by ` עברית كتب ` | 4,096 | 87.83 | 3.54 |
+     | `A paragraph with words and spaces ` | 1,928 | 8.17 | 2.32 |
+
+     Across all 528 edits, the combined geometry and sampled pixels
+     matched fresh layout.
+
+   - **Sustained typing and undo.** Retain one original paragraph
+     and only its current replacement suffix. The next restart can
+     move earlier. Moving it later can expose stale draws in the
+     original. In a field 144 DIPs wide, one such edit produced 364 runs
+     where fresh layout produced 366. Rebuild on a change of width
+     or format, a failed restart, or a suffix over 4,096 UTF-16
+     units or 16 rows.
+
+     In the native text store insert ` Windows`, ` בית` and ` كتب`
+     sixteen times after 80 copies of the mixed phrase and `draft`.
+     Undo all 48 insertions. On Windows 11 x64, 78 of the 96 edits
+     reused rows. All matched fresh layout. Compare visible selection
+     rectangles at the top, across the restart and at the bottom. In a
+     separate software drawing run, vary the initial text across four
+     paragraphs and the scale from 1 to 2. All 6,240 comparisons
+     across five scroll offsets matched pixel for pixel.
+
+     In the [single-paragraph trial](../host/windows/editor/tests/shaping/suffix.rs),
+     check the font and characters once at full layout. Reserve room for
+     4,096 more UTF-16 units and 16 row records. For an edit from the
+     text store, require the same field generation, the next revision,
+     no active composition and a splice in the last row. Search at most
+     16 rows and 4,096 units back, reading one preceding space at the
+     boundary. Check inserted units only until the ending would exceed
+     its size limit. Reject a new layout with more than 16 rows.
+     Update only the ending. Compare the whole prefix when taking
+     a late worker reply.
+
+     On Windows 11 x64, append 44 characters from the same cycle at
+     406 DIPs and 96 DPI. Compare the previous whole-paragraph scan
+     and copy with applying the edit. Reverse order for the middle
+     two of four pairs. Drop four warmups and take the median p95
+     in ms. Include the restart search, layout and row update. Exclude
+     input, drawing and validation. Compare text and rows after each
+     edit and check the last layout of each pair against DirectWrite.
+
+     | Copies of `Latin עברית كتب ` before `draft` | Scan and copy | Apply edit |
+     | ---: | ---: | ---: |
+     | 128 | 0.43 | 0.37 |
+     | 2,048 | 1.26 | 0.36 |
+     | 4,096 | 2.16 | 0.38 |
+     | 8,188 | 3.95 | 0.37 |
+
+     In a separate run, vary the splice within the last row. Include
+     deletions and replacements that leave part of a word on either
+     side. Use widths of 31, 83.5, 144 and 406 DIPs at the four
+     scales. Of 2,131 edits, 25 required full layout. All 2,106
+     restarts matched fresh rows, draws, selection rectangles, point
+     hits and carets.
+
+     At 406 DIPs and 96 DPI start with 4,096 copies and `draft`.
+     Append 512 units cycling through `Windows בית كتب `, then delete
+     them one at a time. In 24 cycles a full rebuild on the 333rd
+     insertion took 90.71 to 95.08 ms each time. The replacement
+     suffix never exceeded 805 units. Private committed bytes at the
+     end of each of the last six cycles ranged from 12.5 to 12.8 MB.
+
+     In a separate trial start a background layout when an append
+     grows the suffix to 13 rows. Allow one outstanding layout. Use it
+     only if its text remains a prefix of the current text and its
+     width and format still match. Rebuild its suffix for the current
+     revision before using it. Reject a late result if the new suffix
+     fails any restart or size check.
+
+     Run four pairs, preparing ahead first in pairs two and three.
+     Time eligibility, layout, the caret and software drawing
+     through GDI flush.
+     Include starting the worker and taking its result. Exclude input
+     delivery, the comparison with fresh layout and display refresh.
+     Report the median p95, the worst edit and the highest process
+     memory sample after an edit.
+
+     | Full layout | Median p95, ms | Worst, ms | Private MB |
+     | --- | ---: | ---: | ---: |
+     | On demand | 3.74 | 92.49 | 14.9 |
+     | In advance | 3.83 | 5.07 | 18.4 |
+
+     All eight background results matched fresh geometry and pixels.
+     Preparing ahead removed the four stalls in this sample at the
+     cost of two full layouts per cycle instead of one.
+
+   - **Font context at a restart.** Resolve the requested family,
+     weight, stretch and style in the format's collection. Keep the
+     whole layout when the family is absent or the matching
+     [font](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nn-dwrite-idwritefont)
+     reports `IsSymbolFont`. A restart at a space can change the
+     first draw even when all row lengths agree.
+
+     On Windows 11 x64 build 26300, use 138 installed families at
+     16 DIPs. For each family start with 15 paragraphs containing
+     Latin, Hebrew and Arabic text, including uncommon letters and
+     repeated spaces. Use widths of 42, 83.5, 144 and 190 DIPs.
+     Append X or a space and `بيت`. Nine of 8,280 starting layouts
+     had no restart. Without the font check, 74 accepted edits
+     differed from fresh layout. All involved one of six symbol
+     families. In 38 cases the number of draws differed. In 36 the
+     counts matched but individual draws differed.
+
+     With the [font check](../host/windows/editor/tests/shaping/suffix.rs),
+     15,840 edits kept earlier rows and 702 used a full layout.
+     All 16,542 matched fresh row metrics and draws, including
+     visual order, face, clusters, glyphs, offsets and advances.
+
+     In a wider [restart trial](../host/windows/editor/tests/shaping/suffix.rs)
+     on Windows 11 x64, omit the character filter. Repeat each of
+     42 samples to about 2,048 UTF-16 units and add `draft`. Use
+     widths of 144 and 406 pixels at 96 DPI and 406 at 192 DPI.
+     Extend the ending with `W`, then `X `, then `X`, stopping at
+     the first difference from a fresh layout. Of 126 sequences,
+     57 matched through all three edits. The first mismatch was a
+     selection rectangle in 65, a caret in two, a pointer hit in one
+     and a row in one. Keep the character filter in the trial.
+
+     Keep partial layout offscreen. A space alone gives no general
+     guarantee about a font's shaping context. Before use in a field,
+     establish that earlier rows stay valid and check scrolling, text
+     services and UI Automation against the same revision.
+
+   - **Field geometry across a restart.** In a separate Windows 11
+     x64 trial keep the original layout up to the restart and one
+     replacement for the rest. Choose the layout by the character
+     under the caret, including the trailing side of a soft wrap.
+     For a pointer use the row under the point. Shift hits and
+     selection boxes back to paragraph coordinates. Join the wrap
+     offsets at the same position. Skip glyphs from the old layout
+     on and after the first replacement row.
+
+     [Compare the edited field](../host/windows/tests/multiline/reflow/dense.rs)
+     with a fresh one at 96, 120, 144 and 192 DPI. Append a word in
+     Hebrew, Arabic or English one character at a time. From the end,
+     move a text range back by one to twenty lines. Select the
+     paragraph. Scroll up twenty rows in pairs and back. Check
+     visible ranges, selection rectangles, text service bounds and
+     point hits, caret and pixels. All 252 scrolled views matched.
+     Drawing the old ending as well changed the pixels. Omitting
+     the offset shift moved the first visible range from 6,294 to
+     160. Keeping just sixteen rows lost the seventeenth line move.
+
+     Time 44 appends as in the last-row trial at 406 × 110 pixels
+     and 96 DPI. Start each run with a fully measured paragraph.
+     Include delivery to the text store, layout, painting, the window
+     copy and GDI flush. Exclude physical input, display refresh and
+     validation. Use four pairs of optimized builds, measuring reuse
+     first in pairs one and four. Discard the first four appends of
+     each run. Report the median of the four 95th percentiles in ms.
+
+     | Paragraph before `draft` | Copies | Full | Reuse |
+     | --- | ---: | ---: | ---: |
+     | `Latin עברית كتب ` | 4,096 | 100.66 | 4.84 |
+     | L and a cycling ASCII capital followed by ` עברית كتب ` | 4,096 | 104.09 | 4.55 |
+     | `A paragraph with words and spaces ` | 1,928 | 10.03 | 2.56 |
+
+     To check sustained typing, append 1,024 characters from the
+     same cycle in the first and third paragraphs. Compare rebuilding
+     when the ending exceeds sixteen rows with starting a replacement
+     at thirteen. Use the existing layout worker with at most one job
+     in flight. Accept a reply only for the same paragraph number,
+     width, font generation and DPI with no decorations. Require its
+     text to remain a prefix of the live text. Rebuild the ending for
+     the current edit before using the reply.
+
+     Over four more pairs, preparing ahead eliminated all eight
+     waits for full layout in each paragraph. For mixed text, median
+     p95 went from 5.18 to 5.14 ms and the slowest edit from 144.27 to
+     9.19 ms. For English they went from 3.10 to 3.11 ms and 18.13 to
+     5.85 ms. Each run used four background layouts per paragraph
+     instead of two on demand.
+
+     In a separate run append 512 characters to the mixed paragraph
+     and delete the last 64 one at a time. After each of the 576
+     edits, compare text, twenty backward line moves, visible ranges,
+     the last character's text service hit, selection rectangles,
+     caret and pixels with full layout. All matched, including the
+     two edits that took a worker reply.
+
+     On Windows 11 x64 compare a separate UI Automation client's
+     text, selections, line moves, visible ranges and rectangles with
+     full layout. Send 44 single characters and 404 in groups of four.
+     All 145 checks matched as the join moved from 64,960 to 65,334.
+     Select the twentieth row from the end, replace it and undo.
+
+     Through [Windows text services](../host/windows/tests/multiline/reflow/composition.rs),
+     replace the last three characters or twenty wrapped rows in one
+     composition. Check the underline, hit and bounds, undo the edit
+     and compare the redone pixels and selection with the committed
+     view. Use English, Hebrew and Japanese at 96, 120, 144 and 192 DPI.
+
+     In the field trial, interrupt drawing after the earlier rows.
+     Clear the partial drawing, rebuild the full layout and check
+     height and wrap offsets before adopting it. Keeping that layout
+     for later paints reduced rebuilds from 564 to 72 for 72 edits.
+     All 252 scrolled views matched fresh layout.
+
+     Keep this path in the trial. [DirectWrite's shaping flag](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_shaping_text_properties)
+     covers splitting a glyph request. It does not establish that an
+     edit leaves earlier rows unchanged in a different paragraph
+     layout. Before use in the preview, establish which earlier rows
+     remain valid across fonts and systems. Check foreground input
+     methods, Narrator, device loss and the memory cost of recovery.
+
    - **Retained memory.** At 572 DIPs and 96 DPI use 1,024 copies of
      the mixed phrase between `東京` and `W`. Change L to Z every
      24 phrases, moving forward 40 times. Read process
@@ -2787,11 +6538,13 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
      at 96, 120, 144 and 192 DPI, including an opaque sibling between
      clipped labels. Require opaque pixels. Allow at most 12 levels of
      difference per color channel and less than one level in total per
-     hundred pixels for glyph coverage and blending. Require exact CPU
-     pixels after focus inversion. Draw from a separate thread and
+     hundred pixels for glyph coverage and blending. If either limit fails,
+     report the DPI, total error and both pixel values at the first position
+     with the largest channel difference. Require exact CPU pixels after
+     focus inversion. Draw from a separate thread and
      [resize both buffers](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-resizebuffers)
      twice. These are preview checks. The W1a and W1b decisions remain open.
-   - On static frames, reuse the presented control positions for simple scrolling rows under the bounds in LLP 1231 D3. Skip the editor check only when the painter has proved that every input row has no field. Compare the visible row steps and the following press against a full paint across jumps and reversals. After a failed presentation, keep the previous targets for retry (`seeded_clipped_rows_only_reuse_a_successful_static_presentation`).
+   - For static bitmap frames and hardware batches, reuse the presented control positions of nested rows under the bounds in LLP 1231 D3. On a full-window bitmap scroll, repaint only the exposed strip. Check two successive steps against a complete paint, including every offscreen control (`seeded_nested_scroll_matches_a_full_frame_and_preserves_input`). Skip the editor check only when the painter has proved that every input row has no field. Compare the visible row steps and the following press against a full paint across jumps and reversals. After a failed presentation, keep the previous targets for retry (`seeded_clipped_rows_only_reuse_a_successful_static_presentation`).
    - For a Windows target built on Windows, compile the strip vertex and fill pixel programs from the same HLSL during the `quads` build. Embed both bytecode blobs and reuse them on device recovery. A failed compilation stops the build. Check both blobs against the executable and reject a runtime compiler import (`seeded_native_tally_embeds_both_shaders_without_runtime_compilation`). A build from another host retains runtime compilation with the same entry points and profiles. Compare the first two visible steps, frame gaps and resident memory on a 120 Hz display with 1,000 and 5,000 moving fills, six launches per build and count.
    - A nonempty hardware batch supplies the frame dimensions and clears the target on the device. Retain zero CPU pixel capacity for its ground, including on expose. An empty batch requires a complete checked upload. On a failed transition to an upload, keep the displayed commands for replay until presentation succeeds (`seeded_hardware_retries_a_mixed_frame_without_losing_the_old_batch`).
    - Choose the swap chain’s alpha mode once per window and keep it across device replacement. Both painters write opaque pixels. On hardware, declare premultiplied alpha when the window starts without an animation or an armed timer. This limits long gaps during rapid input. Ignore alpha for clocked windows to preserve steady animation, and for WARP. Check that the choice leaves the deadline intact (`seeded_animation_and_timer_keep_clocked_presentation`). Compare row arrival and the longest gap across 96 wheel events in each direction at 120 Hz. Check the same gaps during continuous animation.
@@ -2813,12 +6566,72 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
 
 ### D5. Per-control table (`LLP 1177` D6), OS-first Tier 1 tells, P9 optional linking, and scene-fed UI Automation
 
+The optional `system-theme` feature follows the
+[Windows app colour scheme](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-windows-themes).
+Read the foreground colour at startup and on `ColorValuesChanged`.
+Use light mode if the first read fails. Let the system draw the
+title bar in the selected mode. The [watch](../host/windows/src/win32/theme.rs)
+owns a subscription per window and holds only a weak reference to
+its message sender. Publish the latest mode before waking the engine.
+Each turn reads that mode, even if the input queue was full.
+Repaint only on a change. Recheck opaque panels with the same palette
+as the frame (LLP 1231 D3). A packaged display resolves Field and
+FieldText at the editor node. Publish the dark colour pair with
+the field bounds and focus. A colour change invalidates the retained
+pixels even when geometry is unchanged. [Keep the draft](../host/windows/tests/window.rs)
+and the mounted editor across changes.
+
+The mixed form host subscribes to colour and text size changes
+on the same window settings object. Reread both settings on the
+window thread. Carry the mode in the viewport so the presenter
+rejects a stale frame even at unchanged dimensions. Resolve each
+native label and field with its scoped palette. System contrast
+colours take precedence. [Check the live selection and draft](../host/windows/form/tests/desktop/reflow.rs)
+as well as [local light overrides and transparent labels](../host/windows/form/tests/edits/mod.rs).
+
 1. **Preserve `LLP 1177` D6's per-control table:** Windows retains a per-control table rather than a platform-wide override. Because Windows lacks a lightweight windowless modern widget toolkit (Win32 `HWND`s carry legacy look and airspace limits; WinUI 3 XAML Islands require the ~54 MB Windows App Runtime), controls without a lightweight windowless system counterpart enter the table with Forma-spec painted controls (`LLP 1172.015` E15) as their candidate and `"no lightweight windowless system control"` as the reason, measured against a hand-built Fluent screen and the composition test. System dialogs (`IFileOpenDialog`/`IFileSaveDialog`, print, share), system tooltips (`TOOLTIPS_CLASS`), and owned top-level popup menus/flyouts stay open rows. A lightweight windowless OS control API or a failed `LLP 1115` comparison reverses any painted row.
 2. **Order Windows fidelity by what real users hit first:**
    - **Tier 1 (M3 Windows gate):** Light/dark theme + dark title bar, system accent (`UISettings.GetColorValue`) + Fluent colour tokens, High Contrast (`SPI_GETHIGHCONTRAST` / `GetSysColor`), `UISettings.TextScaleFactor` + Fluent type ramp, reduced motion (`SPI_GETCLIENTAREAANIMATION`), reduced transparency (`UISettings.AdvancedEffectsEnabled`, registry fallback), scrollbar auto-hide (`UISettings.AutoHideScrollBars`, registry fallback), caret width/blink and double-click metrics, DirectWrite (`D3`), Mica, DirectManipulation inertia, TSF text editing (`D2`), focus rings + access keys/keyboard cues/system menu/context-menu key (`Shift+F10` / `VK_APPS`), owned top-level popups extending outside window bounds, single-instance handoff + file-open args, Explorer drag-in and drag-out, notification-area status icon + acrylic flyout, global shortcuts, `keepRunning`, desktop utility overlays (`LLP 1185.003` D5), Restart Manager + orderly teardown, and UI Automation. (Toast notifications couple to D6's AppUserModelID + Start shortcut registration.)
    - **Tier 2 (post-gate, consumer-driven):** Integrated title bar with Snap Layouts, `NavigationView` adaptive pane, declared menu bar row, and Fluent date/time picker zoom animations.
 3. **Pay for what you use (P9):** Tray icon, global shortcuts, WebView2 hosting, and heavy text-editor services link only when the app's **generated reachability set** (plan, data code, and declared update envelope; `LLP 1172.006` E8, `LLP 1172.014` E7) reaches them.
 4. **Incremental scene-fed UI Automation:** UI Automation updates derive from `exact3`'s scene change receipts, item-keyed identities (`LLP 1172.015` E3, E6, E7), the window-thread live editing store (`D2`), and the displayed scroll offset (`D4`). Conformance is checked semantically against a hand-built Fluent screen and ARIA-AT (internal scene layout nodes and UIA elements are not 1:1). Whether M3 Windows keeps `accesskit-windows` directly (dropping `accesskit_winit`) or writes a direct on-demand UIA provider over `Snapshot` is Open Question 1.
+
+#### Global Print Screen in a packaged window
+
+The Windows carrier trial links `global-shortcuts` for a trusted
+embedding. Set `Sources::COMMAND_BUTTONS`, supply the
+`device.global-shortcuts` grant in the packaged manifest and set
+`Sources::GLOBAL_SHORTCUT` to `PrintScreen` or
+`Control+Shift+PrintScreen`. Put that token in one named button's
+`aria-keyshortcuts`. Before creating a window, refuse a missing grant, an
+unsupported chord, hidden commands and a plan in which no button can ever
+carry the token. A button inside a scroll region or a list counts only with
+`Sources::SCROLL_BUTTONS`. A loose plan or a focused shortcut alone cannot
+reserve a key. The general package import and generated selection remain open under
+LLP 1172.008.000.
+
+Before showing the window, call
+[RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey)
+with `MOD_NOREPEAT`. Return the chord and the Windows error on refusal.
+Allow bare Print Screen only when the current user's
+`PrintScreenKeyForSnippingEnabled` setting explicitly disables screen
+capture. Otherwise suggest Control+Shift+PrintScreen. Never change the
+system binding. Release the registration on the owning thread before
+detaching the window.
+
+Check the window, identifier and chord on `WM_HOTKEY`. Send the one
+presented button that carries the token through the same path as a UI
+Automation command. That path refuses a disabled button or window and an
+open menu, and delivers a buffered edit first. Do nothing when two buttons
+carry the token. The key does not activate the window. As with UI
+Automation, the action can write the clipboard only while the window
+already has focus.
+
+The [admission and selection tests](../host/windows/tests/window/hotkey.rs) run on every
+build host. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)
+check the registration, routing, contention and release on a private
+desktop. One sends Control+Shift+PrintScreen as keyboard input to a hidden
+window and checks that holding the chord runs its command once.
 
 Use [TextScaleFactor](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactor)
 for form editors. Subscribe to [size changes](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactorchanged)
@@ -2931,7 +6744,378 @@ Require this behavior from either candidate. The prototype rebuilds a flat
 tree and replaces identities on revision changes. It cannot establish
 incremental cost, stable identity for surviving nodes or Narrator support.
 
+Player opts into a [server-side provider](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-serversideprovider)
+for named buttons in a window without native fields. Include buttons
+inside scrolling content only with the additional `SCROLL_BUTTONS`
+opt-in. Player exposes **Play** and **Play next** with the displayed
+title and format. Omit directory paths, reorder grips and offscreen
+rows. Keep this trial separate from the choice in open question 1.
+Only a reader holds the [button snapshot](../host/windows/src/buttons.rs)
+alive. Publish names, enabled state, focus and clipped bounds after
+presentation. Expose the presented `aria-keyshortcuts` through
+[AcceleratorKey](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids).
+Preserve [alternative shortcuts](../host/windows/tests/player/commands.rs)
+in declaration order. Leave the property empty when absent, as on
+[ordinary file rows](../host/windows/tests/desktop/files.rs).
+Preserve identity across name changes. Retire a command
+when it leaves the snapshot, its generation changes or the window closes.
+The [provider](../host/windows/src/win32/access.rs) queues focus and
+[Invoke](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke)
+on the window's input channel. Check the presentation version on delivery.
+
+In a watched window with timed playback, [let queued input run before
+an optional clock update](../host/windows/tests/player/turn.rs). Check
+for pending input and claim the update under the same lock that guards
+the provider's version check and nonblocking send. Refuse new commands
+while draining input for a due update and until the display processes
+the update, even for an unchanged frame. Release the lock before calling
+the app or presenting. Completion and failure still take priority.
+Never retarget a command to a new presentation.
+
+With `slider` and `RANGE_CONTROLS`, include named horizontal sliders
+in the same snapshot. Keep `Watch::current` and invocation exclusive
+to buttons. Read committed values and keyboard increments through
+`Watch::sliders`. Queue one `set_value` at a time per window. Release
+the reservation on delivery or cancellation. Refuse a drag in progress,
+a disabled target or an invalid number. Only invocation may accept a
+picker result. Slider focus shows keyboard focus. An adjustment leaves
+focus alone.
+
+[Player](../apps/player/app.contract) keeps its volume control across
+tracks. Key the timeline by playback session. A saved reference must
+expire on replacement, replay or failure. [Check the same duration
+twice](../host/windows/tests/player/commands.rs), including a return to
+the original track. At the upper limit, seek to the final playable
+second. Keep the end position for completion.
+
+Expose a horizontal [Slider](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supportslidercontroltype)
+with [RangeValue](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingrangevalue).
+Keep Invoke on buttons. Reject a disabled, retired or busy target and
+an invalid number at the provider. Successful SetValue queues a single
+adjustment. It grants no clipboard access. A client can request focus
+separately, including through [automatic focus](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation2-put_autosetfocus).
+Publish changes to limits, increments and values after presentation.
+Release the snapshot lock before raising events. [Read the result](../host/windows/tests/desktop/player.rs)
+through the same provider and require the event to carry the snapped
+value. Reject a later write through a closed window.
+
+[Invoke Speed](../host/windows/tests/desktop/player.rs) from another
+process. Require the new name on the original element, unchanged playback
+and refusal after close. Scroll to the last track and back. Reject
+old commands even if the same row is visible again. Invoke **Play next**
+without starting playback. [Check clipping and duplicate titles](../host/windows/tests/player/commands.rs)
+through reordering and undo. Qualify foreground focus, Narrator,
+offscreen item navigation and multiple native fields separately.
+
+[Files](../host/windows/files/main.rs) combines one permanent native edit
+control with the same opt-in button provider. Keep **Filter names** on its
+own window and expose named buttons in the parent. Include displayed file
+names, sizes, modification times and search excerpts. Leave out paths
+and preview bodies.
+Before sending a command, reject menu tracking, disabled windows and a
+busy or composing editor. Deliver any buffered edit ahead of the command
+so a filter change can retire its target. Keep clipboard authorization
+bound to the parent's foreground focus interval.
+
+[Change the filter](../host/windows/tests/desktop/files.rs) and immediately
+invoke the old folder. It must stay closed. Clear the filter and require
+a fresh command for the same row. Select a file, open its native menu
+and refuse commands behind it. [Repeat with a queued press](../host/windows/tests/files/selection.rs)
+and require that the replacement row can still select the file.
+
+[Chat history](../apps/chat/app.contract) uses the same provider alongside
+**Search messages**. Name each visible row with the author, message
+number and list preview. Identify the current row in its name. Include
+an image indicator without decoding the attachment. Leave the message
+body in the detail pane. [Invoke a message](../host/windows/tests/chat/app.rs)
+and filter it out. Reject both a saved reference and a queued command.
+Keep the two-field spreadsheet outside this trial even when both
+applications share a build.
+
+[Local Chat](../apps/local-chat/app.contract) exposes visible model choices
+and commands alongside its draft editor. Name history buttons by exchange
+number. Name **Send once** with the reviewed model and message count.
+Keep draft and reply text out of command names. The same review revision
+governs pointer and automation presses. [Check](../host/windows/tests/loopback.rs)
+that changing a review option or editing the draft retires the old button.
+Two queued invocations of the current button can send only one request.
+
+[Notes search](../apps/notes/document/search.contract) exposes visible
+results and commands alongside the search field. Name the Open button
+with the note and the matching line when available. For several matches
+in one note, include the position and count. [Queue a press](../host/windows/form/tests/desktop/collection.rs)
+before changing the selection and again before filtering. Neither can
+open a note. Invoke the new button and check the returned choice and
+UTF-16 caret position against the original notes.
+
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
+
+For a development build of [Hello](../apps/hello/app.contract), embed
+the compiled plan and Windows compatibility manifest in one executable.
+Before replacing the previous build, ask the executable to admit its plan
+and compare the returned bytes with a fresh compilation of the input.
+Report the host's admission error when a compiled plan cannot run.
+A failed compilation, refusal, mismatch or locked destination leaves the
+previous executable in place. On a clean machine, open the executable
+alone from an unrelated directory and read "Hello world" in the window.
+This unsigned build has no installer, update store or release qualification.
+
+The private [Notes document](../apps/notes/document/app.contract) uses
+one fixed textarea. Build the [Notes executable](../host/windows/form/src/notes.rs)
+with its editor and search plans. Check both with the same admission
+rules as the form and picker. Never look for an adjacent plan when
+launching Notes. This keeps the host and both plans together through
+a portable upgrade or rollback. [Check the embedded editor and reject
+a stale schema](../host/windows/form/tests/document.rs).
+
+The [form](../host/windows/form/src/desktop.rs) can opt into D2 text
+drops on the single document field. Refuse while closing, installing
+a frame, showing the picker, outline or search dialog, or waiting
+to deliver queued input. Reserve three bytes of the 16 MiB file
+limit for a possible UTF-8 signature. The insertion uses normal
+autosave and conflict recovery.
+
+The general Windows form runner with `documents` can still load a
+companion plan named after the executable. [Accept](../host/windows/form/src/files.rs)
+up to eight distinct Markdown paths from the launch arguments or the
+Windows file picker. Check the count and extensions before opening
+any note. Use the first path in the launching process and start
+the same executable with one path per additional note. Each process
+owns its window, edit history and file lock. [Check](../host/windows/form/tests/desktop/files.rs)
+the single and multiple selection formats, duplicate arguments and
+refusal before a partial launch. Only the chosen path can supply
+each document. The plan has no file operations. Admit a regular UTF-8
+Markdown file of at most 16 MiB without nulls, or a new path. Reject
+another editor holding the same sidecar lock. Load the field before
+its first frame and retain its mount across saves.
+
+With `note-search`, start a separate process for **Find in notes**
+(`--find-notes`) or **Open notes folder** (`--notes-folder`).
+Keep the native picker, results and editor in one apartment.
+Read nothing if the user cancels the picker. Follow the selected-document walk in D1.
+Request focus in the search field on each new visit. Enter moves
+to the results before Home and End navigate the list. In pickers
+with a field shortcut, offer the first unmodified Escape after
+the editor and text service decline it outside composition.
+Allow cancellation without accepting any choice. [Check](../host/windows/form/tests/desktop/collection.rs)
+a stale shortcut after Tab and a delayed read after typing.
+
+Accept up to 32 chosen files in one local folder, or let the user
+choose a single folder. List direct names from the pinned directory.
+Fail the whole selection if the listing is incomplete. Apply the
+Windows shell order from D1 after checking the folder limits and
+before assigning result keys. Keep the picker order for individual
+choices. [Open the second journal by its displayed index](../host/windows/form/tests/desktop/collection.rs).
+Count names ending in `.md` regardless of ASCII case. Open children through that directory
+handle. Never descend into a subfolder or keep a grant for another
+visit. In a larger folder or one without selectable notes,
+**Choose files** closes the results and starts a fresh individual
+picker. Require an explicit choice. Cancellation ends the visit.
+
+Above 32, start with a name search. List up to 8,192 names and 1 MiB
+of UTF-8 including four bytes per name. Above either limit, show
+no partial list. Keep the names and directory handle in the host.
+Explain that **Open note** reads the current file at that name.
+Offer neither preview nor creation in that list. For **Open note**,
+resolve a canonical decimal index in the original list. Read that
+single child on the document worker under the 16 MiB editor limit,
+including the signature. State the limit beside the results. Retain
+the handle through both identity and content checks below. Start
+at the top of the file.
+
+In a names-only listing, **Find in text** reviews a literal phrase
+and the scope of a search through saved Markdown. Search all listed
+names in order, including names outside the current filter. Only a
+fresh **Search folder** press authorizes the first pass. Bind that
+command to the reviewed input. Trim in Contract. Start a new search
+at the beginning even when requested from results.
+
+Check at most 1,024 names per pass. Count every attempted open.
+Use the same directory handle, cancellation between opens and 16 KiB
+snapshot bound as for a small group. Count failures and oversized
+files as skipped. Apply the whole-string lowercase mapping used by
+Contract to the phrase and the body without its signature. Keep a
+snapshot only for a literal body match. Drop other handles before
+the next open. Stop at 32 matching notes. Return positions and
+excerpts through the existing Contract preview and editor checks.
+
+Keep the confirmed phrase fixed over results. Report the covered
+range, total names, skips and number of matches for this pass.
+Offer **Continue** if names remain, even after an empty pass.
+It drops this group and authorizes one pass starting at the next
+name. Keep that position with the directory in the worker. Allow
+**All names** without another enumeration. [Check an edited phrase,
+a late invocation, 1,024 skips and the first match after a full
+group](../host/windows/form/tests/desktop/collection.rs).
+
+When 1 to 32 names match, offer to search inside those notes.
+Filtering alone opens no files. The [Contract](../apps/notes/document/search.contract)
+binds the press to all matching keys, including rows outside the
+viewport. Before opening any child, [validate](../host/windows/form/src/collection.rs)
+the entire group against the complete listing. Require strictly
+increasing original indices. Retain the original names and directory
+handle while searching the group. Open a fresh text search with an
+empty query. Apply the small-folder read limits below. Omit creation,
+another group choice and the file picker in this search. On close,
+allow an outstanding read to finish and stop before the next open.
+
+Offer **All names** in group results, even if every file was skipped.
+Drop the group snapshots and restore the original listing in order
+with an empty query. Do not enumerate the folder again or open a
+child on return. Bind the next group to the same directory handle.
+[Check](../host/windows/form/tests/desktop/collection.rs) a changed
+filter during a press, the exact opens and a second group search
+after the directory has been replaced.
+
+Offer **New note** (Ctrl+N) in folder results when the listing
+contains fewer than 32 Markdown names, counting skipped files.
+This leaves room for the first or next note in the same search
+limit. Close results on that command. Suggest the folder as the
+initial directory in the native New dialog. The user chooses the
+destination separately. Apply the existing new-file checks there.
+Never replace an existing note or create a file on cancellation.
+
+For text search, read each regular UTF-8 Markdown file once on a
+worker, up to 16 KiB with its signature.
+Within a folder of up to 32 names, check the size on each open
+handle. For a file over 16 KiB through 16 MiB, keep only its name
+and place in the listing. Mark the row **Name only** and omit
+preview and body matches. Open it by the explicit name choice
+above. Keep these names separate from the searchable snapshots.
+Individual file selection still skips files over 16 KiB. Count
+other unreadable, invalid or oversized files as skipped. Keep the
+snapshot handles for identity checks. Leave the parent folder and paths
+out of the [embedded plan](../apps/notes/document/search.contract).
+
+Search the file names and saved text locally in lowercase. Show an
+excerpt for each hit. Count lines and nonoverlapping matches only
+for the selected result to bound list steps. **Preview** shows the
+saved Markdown source in a virtual list without taking a lease.
+Keep the chosen occurrence when returning to results. Reset it when
+the query or selection changes. Retire a pending press when the
+view, note, occurrence or search term changes.
+
+With several previews, visit the previous or next saved copy in
+result order. Skip name-only entries without opening them. Start at
+the first match in the new source or at the top if only the name
+matched. Escape returns to the corresponding row in the full results.
+[Check a jump](../host/windows/form/tests/desktop/collection.rs)
+past a name-only entry to a match outside the first viewport, then
+return to the results and open at the matching character.
+
+In Preview, Ctrl+R switches between source lines and **Reading view**.
+Use the [Markdown label](../apps/notes/document/search.contract) over
+the whole saved body so the reader resolves code fences across lines.
+Use the shared displayed text for measurement and paint (LLP 1186.005
+D1). Select the D3 reader for styled text. Keep links inactive and images offline.
+Keep matches and the editing location in source coordinates. Changing
+the match returns to source. [Check a hidden match, a fenced example
+and 4,095 list items](../host/windows/form/tests/desktop/collection.rs).
+
+On **Open note**, resolve the key in this selection.
+Reopen the chosen path and compare file identity before reading
+the contents. Require identical text including the signature.
+Check before creating a lock file and again under the editing
+lease. An already stale result must leave the replacement folder
+untouched. Never create a missing note from a search. Place the
+caret at the chosen match in the original source, or at the start for
+a name match. Return the UTF-16 position in the lowercase text and map
+it back to the originating character. For example, both parts of a
+lowercase `İ` refer to one original character.
+[Check two matches on one line, a changed result during a press and the
+last match in a full batch](../host/windows/form/tests/desktop/collection.rs)
+and [refuse a replacement with identical text](../host/windows/form/tests/document.rs).
+
+Treat one leading UTF-8 byte order mark as part of the file encoding.
+Keep it out of the editor and preserve it on save, Save As and recovery.
+Compare the complete file for conflicts and count the mark toward the
+byte limit. If the body starts with a literal U+FEFF, write a mark
+before it even when the original had none. In that case remove the
+extra mark when the body no longer starts with U+FEFF.
+[Check first-heading navigation, recovery and reopening](../host/windows/form/tests/document.rs).
+
+Attach the native File menu only to a window with a document. Measure
+the client area after attaching it. Give the field and its text service
+first refusal on keys. For Open or Ctrl+O, start the same executable
+without paths. For New or Ctrl+N, start it with only `--new`. Both
+pickers run independently so the current window can keep saving and
+handling errors. Cancel leaves the current document untouched.
+
+New takes one unused name. On the document worker, share the
+[creation path](../host/windows/form/src/document.rs) with Save As.
+Acquire the lease, flush and publish an empty file without replacement,
+verify its contents and keep the lease for editing. Refuse an occupied
+name. Leave the new file in place even if the user types nothing.
+[Check creation and a collision](../host/windows/form/tests/document.rs).
+
+Save queues the same operation as Ctrl+S.
+Close and Ctrl+W follow the window close path. [Check the menu, queued
+edit and held close key](../host/windows/form/tests/desktop/actions.rs).
+
+For a Markdown document, add Format to the menu bar. Share the
+[field menu's captions, shortcuts and edit path](../host/windows/src/field/control/menu.rs).
+Finish pending input when the menu opens. Require focus and a writable
+selection outside composition. Bind the command to that edit target.
+Cancel it if focus, selection or text changes before dispatch. Use
+the existing undo and save paths for the edit.
+
+The optional [format bar](../host/windows/form/src/desktop/toolbar.rs)
+puts Bold, Italic, Code, Strike, Tasks, Check and Link above the
+Markdown editor. Take each short caption and its menu command from
+the [same table](../host/windows/src/field/control/menu.rs). [Check
+the command IDs](../host/windows/form/tests/desktop/actions.rs) against
+the menu labels. Keep the single document writer. These native buttons invoke field commands on the
+window thread. Capture the mounted field and its edit target before
+focus leaves for a button. Discard the target on deactivation. Restore
+focus and check the target again before editing. An accessibility
+client invoking a button while the field retains focus uses the current
+selection. Hide trailing buttons that no longer fit at the selected
+text size. Keep every command on the Format menu.
+
+The [form worker](../host/windows/form/src/desktop/save.rs) starts a
+400 ms timer at the first unsaved edit. Further edits share the deadline.
+On [application deactivation](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-activateapp),
+queue a request behind accepted edits to bring a pending deadline
+forward. Skip this during Save As and close. Keep the worker's normal
+[conflict checks and failure pause](../host/windows/form/tests/desktop/actions.rs).
+At the next opportunity, flush a sibling file, check the original content
+and replace the file. Keep a displaced version if it changed during
+replacement. Name the draft `Draft-<id>.md.pending` and the displaced
+copy `Draft-<id>.md.previous`. [Keep both out of folder search](../host/windows/form/tests/edits/mod.rs)
+and its Markdown file count, even during a save. Leave names like
+`Draft-notes.md` available to the writer. A new file must still be
+absent. Only a successful write
+acknowledges the field revision. Finish queued input before closing.
+In a file-backed window, Ctrl+S queues a save behind pending input.
+Give the text service first refusal and ignore held-key repeats.
+On failure, pause automatic saves and keep the draft available for
+copying. Retry on Ctrl+S or close with the same conflict checks.
+Resume automatic saves after a successful retry. On a failed save
+while editing, offer a new Markdown path. Keep the original lease
+while the worker acquires the new lease, publishes the draft without
+replacement and checks the saved text. Move the binding only on
+success. Keep the field and undo history mounted. Autosave subsequent
+edits to the new file. Cancellation and failure leave the original
+binding paused. Discard requires an explicit choice.
+
+For File → Save As or Ctrl+Shift+S, finish pending input and use the
+same picker and verified move. An earlier autosave can still reach
+the original. On cancellation or a refused destination, keep the
+original lease and any pending deadline. If the original write also
+failed, keep autosave paused and offer another name after a collision.
+
+The picker runs a nested message loop. Keep processing display replies
+and defer any save warning until cancellation or the worker's ordered
+reply to Save As. A successful move retires the warning. Publish the
+reply before an overdue checkpoint can replace it. [Check both save
+states, undo and the held shortcut](../host/windows/form/tests/desktop/actions.rs).
+
+[Check](../host/windows/form/tests/document.rs) Unicode edits, restart,
+a second writer, conflicting content and invalid input. [Hold the file
+open](../host/windows/form/tests/desktop/actions.rs) across Ctrl+S,
+release it, edit again and retry in place. A process exit
+can lose work since the last successful save. Collection storage, power
+loss and signed update qualification remain open.
 
 1. **Durable-storage gate and opt-in update store (`LLP 1172.014` E1, E9; `LLP 1115.004` D15):**
    - Qualify durable storage on Windows (atomic renames under antivirus/indexer locks, crash recovery) before enabling an update store.

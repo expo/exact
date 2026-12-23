@@ -1,6 +1,21 @@
 use super::*;
-use crate::api::Range;
+use crate::test_faults::Release;
 use exact_engine_api::{FailureKind, Reply};
+use std::path::PathBuf;
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn fresh() -> std::io::Result<Self> {
+        tempfile::tempdir().map(|d| Self(d.keep()))
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 #[path = "test_driver_tests/clock_budget_tests.rs"]
 mod clock_budget_tests;
@@ -16,6 +31,8 @@ mod expect_no_failures_tests;
 mod menu_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
+#[path = "test_driver_tests/state_literal_tests.rs"]
+mod state_literal_tests;
 #[path = "test_driver_tests/tap_name_tests.rs"]
 mod tap_name_tests;
 
@@ -79,6 +96,18 @@ fn verification_replay_opens_the_origin_notes_collection() {
         call(&client, Op::TestValue("draft".into())).unwrap(),
         Answer::TestValue(Err(_))
     ));
+    assert!(matches!(
+        call(&client, Op::TestDeadline).unwrap(),
+        Answer::TestDeadline(Err(_))
+    ));
+    let check = Op::TestMatches {
+        path: "draft".into(),
+        comparison: crate::api::TestComparison::Equal(crate::api::TestValue::None),
+    };
+    assert!(matches!(
+        call(&client, check).unwrap(),
+        Answer::TestMatches(Err(_))
+    ));
     let wait = Step::Clock {
         arg: "until state draft == null within 1".into(),
         span: Default::default(),
@@ -114,7 +143,8 @@ fn verification_replay_opens_the_origin_notes_collection() {
         .contains("differs from the mounted publication"));
     client.call(Op::Close).unwrap();
     handle.join();
-    assert!(app.join(".exact/data").is_dir());
+    assert!(replay.join("data").is_dir());
+    assert!(!app.join(".exact/data").exists());
 }
 
 #[test]
@@ -134,6 +164,38 @@ test "read the badge":
     .unwrap();
     let outcome = exact_test(&dir.0, "Badge.contract");
     assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+}
+
+#[test]
+fn text_assertions_keep_only_authored_spaces_between_runs() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  view:
+    row testId="dose":
+      text "Protein "
+      text "42"
+      text "g"
+      text ""
+"#,
+    )
+    .unwrap();
+    let file = "app.test.contract";
+    std::fs::write(
+        dir.0.join(file),
+        r#"test "label":
+  at "/"
+  expect text "dose" == "Protein 42g"
+  expect text "dose" == "Protein  42 g "
+"#,
+    )
+    .unwrap();
+    let outcome = exact_test(&dir.0, file);
+    assert_eq!(
+        failures(&outcome)[0].1,
+        [r#"expected text "dose" to be "Protein  42 g ", got Some("Protein 42g")"#]
+    );
 }
 
 #[test]
@@ -178,9 +240,12 @@ fn shared_fetch_responses_reach_each_fresh_session() {
 answer fetch "https://fixture.example/item" method POST with 404
 answer fetch "https://fixture.example/item" method GET with 200 {"title":"Saved meal"}
 test "shared":
+  before data
+  expect text "status" == "Loading"
+  expect fetch "https://fixture.example/" times == 1
+  expect request GET "https://fixture.example/item"
   clock data
   expect state item.title == "Saved meal"
-  expect request GET "https://fixture.example/item"
   expect no requests
   expect text "status" == "Saved meal"
 test "override":
@@ -318,10 +383,11 @@ test "ordinary release"
   expect tree missing "failure"
 "#;
     let tests = parse(&dir.0, script, CompileMode::Development).unwrap();
-    let suite = crate::startup::SuitePlan::new(true, None);
+    let plan = crate::startup::ordinary(&dir.0, CompileMode::Development).unwrap();
+    let suite = SuitePlan::new(plan, true, None);
     for (index, test) in tests.iter().enumerate() {
         run_case(
-            &dir.0,
+            (&dir.0, &dir.0),
             crate::built_carrier(),
             test,
             CompileMode::Development,
@@ -365,7 +431,7 @@ fn a_foreign_capability_leaves_the_session_and_the_armed_failure_unchanged() {
             let faults = Faults::default();
             let mut table = faults.lock();
             assert!(table.arm(&Failure::Fetch(FailureKind::Timeout).step(work.url.clone())));
-            assert!(table.deliver(&work.url, Some(&work.method), |reply| {
+            assert!(table.deliver(Release::Fetch(&work), |reply| {
                 let mut foreign = work.capability.clone();
                 foreign.session += 1;
                 let verdict = call(
@@ -593,11 +659,10 @@ fn card_app(card: &str) -> Dir {
 
 /// The failures of each test the outcome reports, by name.
 fn failures(outcome: &exact_op::Outcome) -> Vec<(String, Vec<String>)> {
-    let rows = outcome.result["tests"]
+    outcome.result["tests"]
         .as_array()
-        .cloned()
-        .unwrap_or_default();
-    (rows.iter())
+        .into_iter()
+        .flatten()
         .map(|row| {
             let failed = row["failures"].as_array().unwrap().iter();
             let failed = failed.map(|f| f.as_str().unwrap().to_owned());
@@ -1150,13 +1215,18 @@ test "second"
             .unwrap()
             .bytes)
     }
-    let suite = crate::startup::SuitePlan::new(true, Some(build));
+    let build = crate::cli::AppBuilder {
+        typescript: |input| build(input.app, input.declarations, input.sources),
+        rust: |_, _| Ok(None),
+    };
     let mode = CompileMode::Authored;
+    let plan = crate::startup::ordinary(&dir.0, mode).unwrap();
+    let suite = SuitePlan::new(plan, true, Some(build));
     let tests = parse(&dir.0, source, mode).unwrap();
     assert_eq!(tests.len(), 2);
     for (index, test) in tests.iter().enumerate() {
         run_case(
-            &dir.0,
+            (&dir.0, &dir.0),
             crate::built_carrier(),
             test,
             mode,

@@ -47,7 +47,6 @@ reason = "A flex factor is clamped to its domain and becomes an integer multiple
 "distribute_phase" = "named 1, local 2, call 4"
 "factor" = "named 3, local 2, arithmetic 2, comparison 2, cast 2, call 2, constant 5"
 "fmt" = "field 2"
-"resolve_flexible_lengths" = "call 1, field 2"
 
 ["layout/api/src/percentage.rs"]
 class = "conversion"
@@ -166,12 +165,13 @@ reason = "The shaping boundary: glyph advances and offsets, font metrics and a f
 
 ["layout/block/src/shaper.rs"]
 class = "advance"
-reason = "The block's batch shaper keeps each font's em as the shaper states it."
+reason = "The batch shaper keeps the font's em and checks ascent and descent for NaN. For vertical text it rounds each to the nearest pixel with half ties down. A central baseline gives the odd pixel to the right (LLP 1186.000 S11.3)."
 "BatchShaper" = "stored 1"
 "answer" = "local 1, call 5, constant 1, field 2"
 "configure" = "call 2, field 3"
 "default" = "call 1"
 "deterministic" = "call 3, constant 1, field 1"
+"metrics" = "named 4, local 1, arithmetic 1, comparison 1, cast 4, call 4, constant 1, field 6"
 
 ["layout/block/src/line_output.rs"]
 class = "advance"
@@ -321,7 +321,7 @@ reason = "Inline flex support stores item flex factors from computed style, test
 "EMPTY" = "constant 3"
 "SimpleItem" = "stored 3"
 "SimpleLine" = "stored 1"
-"child_is_simple_inner" = "comparison 3, constant 3, field 3"
+"child_is_simple" = "comparison 3, constant 3, field 3"
 "default" = "call 1"
 "nested_child_unsolvable" = "comparison 1, constant 1, field 1"
 "resolve_line_flex" = "named 5, local 7, arithmetic 5, comparison 3, cast 2, call 7, constant 5, field 9"

@@ -33,3 +33,83 @@ pub(crate) fn host_rows_by_placement(
             ), row.span));
     }
 }
+
+#[test]
+fn a_keyed_row_reports_only_the_child_request_placement() {
+    let source = "component App:
+  view:
+    column:
+      for id in [1, 2] key=id:
+        Row(id=id)
+
+component Row:
+  props:
+    id: number
+  resource name = getName(id) as shape string
+  view:
+    text name
+";
+    let diagnostics = |source: &str| {
+        let file = contract_syntax::parse(source).unwrap();
+        crate::check_all(&file, false, |_| false, None)
+            .err()
+            .expect("a row cannot own a request")
+            .into_iter()
+            .map(|e| (e.id, e.span.line, e.span.col))
+            .collect::<Vec<_>>()
+    };
+    let placement = ("syntax-child-request-place", 5, 9);
+    assert_eq!(diagnostics(source), [placement]);
+    assert_eq!(
+        diagnostics(&source.replace("Row(id=id)", "Row(id=id)\n      text missing")),
+        [placement, ("type-unknown-name", 6, 12)]
+    );
+}
+
+#[test]
+fn a_child_list_resource_points_to_the_root_and_a_prop() {
+    let header = r#"source read(id: string) -> string:
+  url "https://example.invalid/read/{id}"
+
+component App:"#;
+    let requests = r#"  state ids: string[2] = ["a", "b"]
+  resource group = read(ids.join(",")) as shape string
+  resource names = read(id) for id in ids as shape string"#;
+    let check = |source: &str| {
+        let file = contract_syntax::parse(source).unwrap();
+        crate::check_all(&file, false, |_| false, None).map(|_| ())
+    };
+    let errors = check(&format!(
+        r#"{header}
+  view:
+    Names()
+
+component Names:
+{requests}
+  view:
+    text names.join(", ")"#
+    ))
+    .unwrap_err();
+    let [error] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    assert_eq!(
+        (error.id, error.span.line, error.span.col),
+        ("syntax-child-request-place", 11, 3)
+    );
+    assert_eq!(
+        error.message,
+        "Declare the list resource `names` and its input list in the root component `App`. Pass the results to `Names` as a prop."
+    );
+    check(&format!(
+        r#"{header}
+{requests}
+  view:
+    Names(values=names)
+
+component Names(values: string[]):
+  view:
+    text values.join(", ")"#
+    ))
+    .unwrap();
+}

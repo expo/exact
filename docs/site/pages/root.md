@@ -1,25 +1,35 @@
 # Exact
 
-Exact is an experimental app framework from Expo. It’s designed so AI agents can write, run, see, and test apps from one codebase. Build interfaces in Contract, add app logic in TypeScript, and use Rust for native integrations and work that needs it.
+**Exact.** Ultra high speed native apps with complete control over every detail. Agent native. Build exactly what you want.
 
-[Get started](https://exact.expo.dev/docs) · [Learn more](#design-principles)
+[expo/exact](https://github.com/expo/exact) · [v3.0.1](./home.md)
 
-Build for Web, iOS and Android.
+[Docs](./home.md) · [Learn more](#design-principles)
 
-<!-- landing-benchmarks -->
+Build for the web, iOS, macOS, Android, Windows, Linux, and the terminal.
+
+```prompt Copy trial prompt
+Help me run the Exact Hello example on the web. Read https://exact.expo.dev/docs/start.md first.
+
+Use a fresh clone of https://github.com/expo/exact.git or a clean Exact 3 checkout. Keep any Exact 2 checkout and local changes intact.
+
+Check the pinned tool versions and ask before installing any missing tools.
+
+Build apps/hello in a new output directory, open the page and confirm it says “Hello world”. Show me the URL or file path and the source file I can edit.
+```
+
+See a bug? [File an issue](https://github.com/expo/exact/issues). Maintained by [Expo](https://expo.dev).
 
 ## Design principles
 
 ### Agent native
 
-Built for agents to write and read. Contract declares interfaces, data and interactions. The toolchain helps agents run and inspect them.
+Contract describes the interface, data and interactions in one place. An agent can run the app, inspect what appears on screen and test its changes.
 
 ### Speed is king
 
-Fast apps for users, with a fast build and reload loop. Recorded checks track size, startup and interaction costs.
+Exact tracks how much code an app ships, how quickly it starts and how soon it responds to input. You can try a change while the app is running.
 
 ### The web is the standard
 
-Exact uses web conventions such as CSS and shares layout rules across hosts. Platform capabilities and their supported behavior are documented.
-
-Maintained by the [Expo Team](https://expo.dev). See a bug? [File an issue](https://github.com/expo/exact/issues).
+Use familiar CSS properties to lay out a screen. Exact shares layout rules across platforms and uses native controls for tasks such as entering text.

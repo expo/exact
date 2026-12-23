@@ -3,23 +3,26 @@ import { createHighlighter } from 'shiki';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, normalize, relative, resolve } from 'node:path';
+import { dirname, join, posix, relative, resolve } from 'node:path';
 import * as navigation from '../constants/navigation.ts';
 import type { NavPage, NavSection, NavTab } from '../constants/navigation.ts';
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
 import { archivedVersions, CURRENT_DOCS_VERSION, LATEST_LABEL, LATEST_VERSION, slugFromPath, versionOfPath, versionPrefix } from '../constants/versions.ts';
 import { decode, descriptionOf, plain, repeatedDescriptionProblems, sectionDescriptionProblems } from './descriptions.ts';
-import { resolveAnchor, routeName, routeNamer, slugger, splitDocHeadings, type AnchorTarget, type DocSection } from './headings.ts';
+import { repoLinkResolves, repoLinkUrl, resolveAnchor, routeName, routeNamer, slugger, splitDocHeadings, type AnchorTarget, type DocSection } from './headings.ts';
 import { markdownHeadings, pageMarkdown } from './markdown-headings.ts';
 import { siteOverview } from './page-lists.ts';
+import { stripPublishedBanner } from './public-hygiene.ts';
+import { isRecipe, RECIPE_PATH, RECIPE_SOURCE, recipeIndex, recipeLead, recipeProblems } from './recipes.ts';
 import { renderBlocksHtml, type Block } from './render-blocks.ts';
 import { promptOf } from './prompts.ts';
-import { benchmarkMarkdown } from '../landing/benchmarks.ts';
-import { versionIdProblems } from './snapshot-version.ts';
+import { defaultVersionLabel, imageSource, localImagePath, repoPath, versionIdProblems } from './snapshot-version.ts';
 
 const { agentRows, headTitles: latestHeadTitles, searchSuggestions, sections: latestSections, tabs: latestTabs } = navigation;
 const homeCards = navigation.homeCards ?? [];
+
+const movedPaths = Object.fromEntries(Object.entries(redirects).map(([from, to]) => [from, to.split('#')[0]]));
 
 const SITE = resolve(import.meta.dir, '..');
 const DOCS = resolve(SITE, '..');
@@ -27,15 +30,15 @@ const REPO = resolve(DOCS, '..');
 
 const git = (...args: string[]) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8' });
 const mainPath = (path: string) => path.startsWith('@main/') ? path.slice(6) : undefined;
-const mainFile = (path: string) => readFileSync(join(REPO, path), 'utf8');
+const repoAnchors = new Map<string, Set<string>>();
 const rootPkgPath = join(REPO, 'package.json');
 if (existsSync(rootPkgPath)) {
   const repoVersion = (JSON.parse(readFileSync(rootPkgPath, 'utf8')) as { name?: unknown }).name;
   if (typeof repoVersion === 'string' && repoVersion && repoVersion !== CURRENT_DOCS_VERSION) {
     const fix = archivedVersions.some(v => v.id === CURRENT_DOCS_VERSION)
-      ? `"${CURRENT_DOCS_VERSION}" is archived. Once top-level docs/ holds the "${repoVersion}" docs, set CURRENT_DOCS_VERSION = "${repoVersion}" there.`
-      : `Snapshot "${CURRENT_DOCS_VERSION}" before building "${repoVersion}" docs:\n  bun --cwd docs/site run snapshot-version ${CURRENT_DOCS_VERSION} --from-git --next ${repoVersion}`;
-    console.error(`Root package.json "name" is "${repoVersion}", but docs/site/constants/versions.ts has CURRENT_DOCS_VERSION = "${CURRENT_DOCS_VERSION}".\n${fix}`);
+      ? `"${CURRENT_DOCS_VERSION}" is archived. Once Latest covers "${repoVersion}", set CURRENT_DOCS_VERSION = "${repoVersion}" in docs/site/constants/versions.ts.`
+      : `Snapshot "${CURRENT_DOCS_VERSION}" before building "${repoVersion}" docs:\n  bun run --cwd docs/site snapshot-version ${CURRENT_DOCS_VERSION} --from-git --next ${repoVersion}`;
+    console.error(`Root package.json "name" is "${repoVersion}", but docs/site/constants/versions.ts has CURRENT_DOCS_VERSION = "${CURRENT_DOCS_VERSION}".\nFollow docs/site/CUTOVER.md before changing versions.\n${fix}`);
     process.exit(1);
   }
 }
@@ -57,7 +60,6 @@ const EDIT = 'https://github.com/expo/exact/edit/main/docs';
 const IMAGES = join(SITE, 'assets/images');
 const GITHUB_DOCS = 'https://github.com/expo/exact/blob/main/docs/';
 const PROMPTS = join(SITE, 'prompts');
-const RECIPE_TITLE_NAMES = ['Android', 'Sign in with Apple'];
 
 type Run = { id: string; text: string; code: boolean; strong: boolean; em: boolean; href: string };
 type Cell = { id: string; runs: Run[] };
@@ -70,7 +72,7 @@ type Block = { id: string; kind: string; depth: number; lang: string; text: stri
 type Link = { title: string; href: string };
 type TocItem = { id: string; title: string; href: string };
 
-type Doc = { nav: NavPage; title: string; description: string; intro: Token[]; sections: DocSection[]; anchors: Map<string, AnchorTarget> };
+type Doc = { nav: NavPage; title: string; description: string; lead?: Token; intro: Token[]; sections: DocSection[]; anchors: Map<string, AnchorTarget> };
 type SitePage = {
   version: string;
   route: string;
@@ -80,6 +82,7 @@ type SitePage = {
   source: string;
   repoSource: string;
   tokens: Token[];
+  lead?: Token;
   part: boolean;
   hidden: boolean;
   landing: boolean;
@@ -92,7 +95,7 @@ type VersionInput = {
   docsRoot: string;
   promptsDir: string;
   sourcePrefix: string;
-  repoUrl: string;
+  commit: string;
   sections: NavSection[];
   headTitles: Record<string, string>;
   tabs: { id: NavTab; title: string; icon: string }[];
@@ -107,6 +110,17 @@ const highlighter = await createHighlighter({
 });
 const LANG: Record<string, string> = { sh: 'shellscript', bash: 'shellscript', shell: 'shellscript', ts: 'ts', js: 'js', json: 'json', rust: 'rust', swift: 'swift', contract: 'contract', 'contract-test': 'contract', forma: 'contract' };
 const TERMINAL = new Set(['sh', 'bash', 'shell', 'console']);
+
+function localImage(input: VersionInput, from: string, href: string) {
+  const path = localImagePath(href);
+  if (!path) return;
+  const source = imageSource(from, path);
+  if (!source) throw new Error(`${input.sourcePrefix}${from}: image ${href} is outside the repository`);
+  const asset = repoPath(input.sourcePrefix + source);
+  const file = join(REPO, asset);
+  if (!existsSync(file)) throw new Error(`${input.sourcePrefix}${from}: image ${href} does not exist`);
+  return { file, asset, url: `/assets/images/${asset}${href.slice(path.length)}` };
+}
 
 function imageSize(file: string): { width: number; height: number } {
   const b = readFileSync(file);
@@ -154,7 +168,7 @@ async function loadVersionInputs(): Promise<VersionInput[]> {
       docsRoot: DOCS,
       promptsDir: PROMPTS,
       sourcePrefix: '',
-      repoUrl: `${GITHUB_BLOB}/${SHA}`,
+      commit: SHA,
       sections: latestSections,
       headTitles: latestHeadTitles,
       tabs: latestTabs,
@@ -195,7 +209,7 @@ async function loadVersionInputs(): Promise<VersionInput[]> {
       docsRoot: versionDir,
       promptsDir: join(versionDir, 'prompts'),
       sourcePrefix: `versions/${archived.id}/`,
-      repoUrl: `${GITHUB_BLOB}/${archived.commit}`,
+      commit: archived.commit,
       sections: prefixedSections,
       headTitles: prefixedHeadTitles,
       tabs: mod.tabs ?? latestTabs,
@@ -266,6 +280,7 @@ for (const declared of versionInputs) {
       pages: section.pages.map(page => (publishing && page.hidden ? page : { ...page, route: nextRoute(page.path, page.route) })),
     })),
   };
+  const repoUrl = `${GITHUB_BLOB}/${input.commit}`;
   const docsUrlOf = new Map<string, string>();
   for (const p of input.sections.flatMap(s => s.pages)) {
     const key = GITHUB_DOCS + p.source;
@@ -273,7 +288,7 @@ for (const declared of versionInputs) {
   }
 
   const versionStartUrl = input.archived
-    ? (ORIGIN ? `${ORIGIN}${versionPrefix(input.id)}/start.md` : `${input.repoUrl}/docs/start-here.md`)
+    ? (ORIGIN ? `${ORIGIN}${versionPrefix(input.id)}/start.md` : `${repoUrl}/docs/start-here.md`)
     : START_URL;
   const versionStartPrompt = `Read ${versionStartUrl} before building an app with Exact. Use the commands for that version.`;
   const rewriteGithubDocsUrls = (raw: string) =>
@@ -281,19 +296,24 @@ for (const declared of versionInputs) {
       const mapped = docsUrlOf.get(url);
       if (mapped) return mapped;
       if (input.archived && !rel.startsWith('versions/') && existsSync(resolve(input.docsRoot, rel))) {
-        return `${input.repoUrl}/docs/${rel}`;
+        return `${repoUrl}/docs/${rel}`;
       }
       return url;
     });
 
+  const sourceOf = (nav: NavPage) => readFileSync(join(REPO, repoPath(input.sourcePrefix + nav.source)), 'utf8');
+  const recipeList = () => recipeIndex(input.sections
+    .flatMap(s => s.pages)
+    .filter(p => isRecipe(p.source))
+    .map(p => ({ source: p.source, tokens: marked.lexer(stripPublishedBanner(sourceOf(p)), { gfm: true }) })));
+
   const read = (nav: NavPage): Doc => {
-    const path = mainPath(nav.source);
+    const sourceRaw = sourceOf(nav);
     // The CLI reference links to explicit diagnostic IDs. Publish those headings with the site's slugs.
-    const raw = path ? mainFile(path).replace(/^<a id="[^"]+"><\/a>\n/gm, '') : readFileSync(join(input.docsRoot, nav.source), 'utf8');
-    const expanded = !input.archived && nav.path === '/' && raw.includes('<!-- landing-benchmarks -->')
-      ? raw.replace('<!-- landing-benchmarks -->', benchmarkMarkdown()) : raw;
-    const text = rewriteGithubDocsUrls(expanded)
-      .replaceAll('{{START_PROMPT}}', versionStartPrompt);
+    const raw = stripPublishedBanner(mainPath(nav.source) ? sourceRaw.replace(/^<a id="[^"]+"><\/a>\n/gm, '') : sourceRaw);
+    const text = rewriteGithubDocsUrls(raw)
+      .replaceAll('{{START_PROMPT}}', versionStartPrompt)
+      .replaceAll('{{RECIPES}}', recipeList);
     const tokens = marked.lexer(text, { gfm: true });
     let afterIntro = tokens[0]?.type === 'heading' && tokens[0].depth === 1 ? 1 : 0;
     while (tokens[afterIntro]?.type === 'space' || tokens[afterIntro]?.type === 'paragraph') afterIntro++;
@@ -302,7 +322,8 @@ for (const declared of versionInputs) {
     const promptText = input.archived ? rewriteGithubDocsUrls(prompt.text) : prompt.text;
     tokens.splice(afterIntro, 0, ...marked.lexer(promptText, { gfm: true }));
     const { title, intro, parts, anchors } = splitDocHeadings(tokens, nav.path, !!nav.split, plain);
-    return { nav, title, description: nav.description ?? descriptionOf(intro, title), intro, sections: parts.filter(s => !SKIPPED_SECTIONS.has(s.anchor)), anchors };
+    const lead = isRecipe(nav.source) ? recipeLead(intro) : undefined;
+    return { nav, title, description: nav.description ?? (lead ? plain([lead]).replace(/\s+/g, ' ') : descriptionOf(intro, title)), lead, intro, sections: parts.filter(s => !SKIPPED_SECTIONS.has(s.anchor)), anchors };
   };
 
   const docs = input.sections.flatMap(s => s.pages).map(read);
@@ -311,25 +332,71 @@ for (const declared of versionInputs) {
     console.error(descriptionProblems.join('\n'));
     process.exit(1);
   }
-  const recipeTitleProblems = docs
-    .filter(d => d.nav.source.startsWith('recipes/'))
-    .filter(d => !d.title.startsWith('Recipe: ') || (/^Recipe: [A-Z](?![A-Z])/.test(d.title) && !RECIPE_TITLE_NAMES.some(name => d.title.startsWith(`Recipe: ${name}`))))
-    .map(d => `${input.sourcePrefix}${d.nav.source}: "${d.title}": a recipe's title is "Recipe: " and a phrase in lower case, as "Recipe: a remembered setting"; a name keeps its capital once RECIPE_TITLE_NAMES in tools/gen.ts lists it`);
-  if (recipeTitleProblems.length) {
-    console.error(recipeTitleProblems.join('\n'));
+  const problems = docs.flatMap(({ nav, title, lead, description }) => {
+    const recipe = isRecipe(nav.source);
+    if (!recipe && !nav.source.startsWith('recipes/')) return [];
+    const summary = recipe ? (lead ? description : '') : undefined;
+    return recipeProblems(title, summary, lead).map(problem => `${input.sourcePrefix}${nav.source}: ${problem}`);
+  });
+  if (problems.length) {
+    console.error(problems.join('\n'));
     process.exit(1);
   }
 
   const bySource = new Map<string, Doc>();
-  for (const d of docs) if (!bySource.has(d.nav.source)) bySource.set(d.nav.source, d);
+  const byRepoPath = new Map<string, Doc>();
+  const byPath = new Map<string, Doc>();
+  for (const d of docs) {
+    if (!bySource.has(d.nav.source)) bySource.set(d.nav.source, d);
+    const rel = repoPath(d.nav.source);
+    if (!byRepoPath.has(rel)) byRepoPath.set(rel, d);
+    if (!byPath.has(d.nav.path)) byPath.set(d.nav.path, d);
+  }
 
   const target = (href: string, from: string, record = true): string => {
-    if (/^[a-z]+:/i.test(href)) return href;
-    const [path, anchor = ''] = href.split('#');
-    const source = path ? normalize(join(dirname(from), path)) : from;
-    const doc = bySource.get(source);
-    if (!doc && mainPath(source)) return `${GITHUB_BLOB}/${SHA}/${mainPath(source)}${anchor ? `#${anchor}` : ''}`;
-    if (!doc) return `${input.repoUrl}/${relative(REPO, resolve(DOCS, source))}${anchor ? `#${anchor}` : ''}`;
+    if (/^[a-z]+:/i.test(href)) {
+      if (!input.archived) return href;
+      return href.replace(/^(https:\/\/github\.com\/expo\/exact\/(?:blob|tree)\/)main\//, `$1${input.commit}/`);
+    }
+    const hash = href.indexOf('#');
+    const path = hash < 0 ? href : href.slice(0, hash);
+    const anchor = hash < 0 ? '' : href.slice(hash + 1);
+    const source = path ? posix.join(posix.dirname(from), path) : from;
+    const doc = bySource.get(source) ?? (source.startsWith('@main/') ? byRepoPath.get(repoPath(source)) : undefined);
+    if (!doc) {
+      if (isRecipe(source) && source.endsWith('.md')) {
+        const recipePath = RECIPE_PATH + source.slice(RECIPE_SOURCE.length, -'.md'.length);
+        const redirected = Object.hasOwn(redirects, recipePath) ? redirects[recipePath] : undefined;
+        if (redirected) {
+          const splitAt = redirected.indexOf('#');
+          const destPath = splitAt < 0 ? redirected : redirected.slice(0, splitAt);
+          const destAnchor = splitAt < 0 ? '' : redirected.slice(splitAt + 1);
+          const lookupPath = input.archived && versionOfPath(destPath) === LATEST_VERSION
+            ? prefixVersionPath(destPath, input.id)
+            : destPath;
+          const destDoc = byPath.get(lookupPath);
+          if (destDoc) {
+            const want = destAnchor || (anchor ? slugger()(anchor) : '');
+            const resolved = resolveAnchor(destDoc.nav.path, !!destDoc.nav.split, destDoc.anchors, want, SKIPPED_SECTIONS);
+            if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: resolved.ok });
+            return resolved.href;
+          }
+          if (input.archived && docs.some(d => d.nav.split && d.sections.some(s => `${d.nav.path}/${s.anchor}` === lookupPath))) {
+            return destAnchor ? `${lookupPath}#${destAnchor}` : lookupPath;
+          }
+          if (!input.archived) {
+            if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: true });
+            return redirected;
+          }
+        }
+      }
+      const rel = repoPath(source);
+      if (input.archived) return `${repoUrl}/${rel}${anchor ? `#${anchor}` : ''}`;
+      const escapedMain = from.startsWith('@main/') && !source.startsWith('@main/');
+      const ok = !escapedMain && repoLinkResolves(REPO, rel, anchor, plain, repoAnchors);
+      if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok });
+      return repoLinkUrl(REPO, rel, anchor, SHA);
+    }
     const id = mainPath(source) && anchor ? slugger()(anchor) : anchor;
     const resolved = resolveAnchor(doc.nav.path, !!doc.nav.split, doc.anchors, id, SKIPPED_SECTIONS);
     if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: resolved.ok });
@@ -348,6 +415,7 @@ for (const declared of versionInputs) {
       source: doc.nav.source,
       repoSource,
       tokens: sectionsFromLevelTwo(doc.intro),
+      lead: doc.lead,
       part: false,
       hidden: !!doc.nav.hidden,
       landing: !!doc.nav.landing,
@@ -372,7 +440,7 @@ for (const declared of versionInputs) {
     ];
   });
 
-  const repeatedDescriptions = repeatedDescriptionProblems(pages.filter(p => !p.landing));
+  const repeatedDescriptions = repeatedDescriptionProblems(pages.filter(p => !p.landing && !p.lead));
   if (repeatedDescriptions.length) {
     console.error(repeatedDescriptions.join('\n'));
     process.exit(1);
@@ -517,15 +585,15 @@ function renderPage(page: SitePage, built: BuiltVersion): { blocks: Block[]; toc
     return rows;
   };
   const image = (t: Tokens.Image, depth: number) => {
-    if (/^[a-z]+:/i.test(t.href)) { block({ kind: 'image', depth, href: t.href, text: t.text, title: t.title ?? '' }); return; }
-    const candidate = resolve(built.input.docsRoot, dirname(source), t.href);
-    const file = existsSync(candidate) ? candidate : resolve(DOCS, dirname(source), t.href);
-    if (!existsSync(file)) throw new Error(`${page.repoSource}: image ${t.href} does not exist`);
-    const path = relative(REPO, file);
-    if (path.startsWith('..')) throw new Error(`${page.repoSource}: image ${t.href} is outside the repository`);
-    mkdirSync(dirname(join(IMAGES, path)), { recursive: true });
-    copyFileSync(file, join(IMAGES, path));
-    block({ kind: 'image', depth, href: `/assets/images/${path}`, text: t.text, title: t.title ?? '', ...imageSize(file) });
+    const local = localImage(built.input, source, t.href);
+    if (local) {
+      mkdirSync(dirname(join(IMAGES, local.asset)), { recursive: true });
+      copyFileSync(local.file, join(IMAGES, local.asset));
+    }
+    block({
+      kind: 'image', depth, href: local?.url ?? t.href, text: t.text, title: t.title ?? '',
+      ...(local ? imageSize(local.file) : {}),
+    });
   };
   const card = (item: Tokens.ListItem): CardLink => {
     const first = item.tokens[0] as Tokens.Text | undefined;
@@ -662,19 +730,32 @@ function renderPage(page: SitePage, built: BuiltVersion): { blocks: Block[]; toc
       }
     }
   };
-  walk(page.tokens, 0);
+  walk(page.tokens.filter(t => t !== page.lead), 0);
   return { blocks: out, toc };
 }
 
+const movedHeadings = new Map<string, [string, AnchorTarget][]>();
+for (const doc of latestBuilt.docs) {
+  const { path, source, split, movedSectionsFrom: from } = doc.nav;
+  if (split && mainPath(source)) {
+    const sectionPaths = new Set(doc.sections.map(({ anchor }) => `${path}/${anchor}`));
+    movedHeadings.set(path, [...doc.anchors].filter(([, target]) => sectionPaths.has(target.path)));
+  }
+  if (!from) continue;
+  const current = latestBuilt.docs.find(d => d.nav.path === from);
+  if (!current || current === doc || split || current.nav.split || movedHeadings.has(from)) {
+    throw new Error(`Cannot forward sections from ${from} to ${path}. Use two distinct, unsplit guides and one destination per path.`);
+  }
+  movedHeadings.set(from, [...doc.anchors].filter(([id]) => !current.anchors.has(id)));
+}
+
 const allPageData: Record<string, unknown>[] = [];
+const sectionPaths = new Set<string>();
 for (const built of builtVersions) {
   const markdownHref = (href: string, from: string, image: boolean): string => {
-    if (/^[a-z]+:/i.test(href)) return href;
-    if (href.startsWith('/assets/')) return ORIGIN + href;
     if (image) {
-      const candidate = resolve(built.input.docsRoot, dirname(from), href);
-      const file = existsSync(candidate) ? candidate : resolve(DOCS, dirname(from), href);
-      return `${ORIGIN}/assets/images/${relative(REPO, file)}`;
+      const local = localImage(built.input, from, href);
+      return local ? ORIGIN + local.url : href;
     }
     const at = built.target(href, from, false);
     if (!at.startsWith('/')) return at;
@@ -692,28 +773,55 @@ for (const built of builtVersions) {
   for (const page of built.pages) {
     const { prev, next } = built.neighbours(page.route);
     const { blocks, toc } = renderPage(page, built);
+    // Landing pages use custom layouts that omit the article's heading IDs.
+    if (!page.landing) {
+      for (const block of blocks) {
+        if (block.kind === 'heading') sectionPaths.add(`${page.path}#${block.href}`);
+      }
+    }
     const markdownPath = page.path === '/' ? '/index.md' : `${page.path}.md`;
     const markdownUrl = ORIGIN ? ORIGIN + markdownPath : GITHUB_DOCS + page.repoSource;
-    const markdown = pageMarkdown(page.tokens, raw => rewriteMarkdown(raw, page.source), page.part ? page.title : undefined);
+    let markdown = pageMarkdown(page.tokens, raw => rewriteMarkdown(raw, page.source), page.part ? page.title : undefined);
+    let bodyHtml: string;
+    if (page.path === '/' && page.source === 'site/pages/root.md') {
+      const { benchmarkHtml, benchmarkMarkdown } = await import('./benchmarks.ts');
+      markdown += `\n\n${benchmarkMarkdown}`;
+      // The landing component renders the introduction and the trial prompt.
+      const start = blocks.findIndex(b => b.kind === 'heading' && b.href === 'design-principles');
+      if (start < 0) throw new Error('Expected the design principles in pages/root.md');
+      bodyHtml = `<section class="principles">${renderBlocksHtml(blocks.slice(start), page.path)}</section>${benchmarkHtml}`;
+    } else {
+      bodyHtml = renderBlocksHtml(blocks, page.path);
+    }
     const body = `${markdown}\n${page.route === 'docs' ? homeMarkdown() : ''}`;
     writeFileSync(join(MARKDOWN, `${page.route}.md`), body);
     if (!page.hidden) {
       const { route, path, title, description } = page;
       const digest = createHash('sha256').update(body).digest('hex');
-      const info = { path, title, description, modificationDate: isoDateOf(page.repoSource), headings: markdownHeadings(body), digest };
+      const moved = page.version === LATEST_VERSION ? movedHeadings.get(path) : undefined;
+      const info = {
+        path,
+        title,
+        description,
+        modificationDate: isoDateOf(page.repoSource),
+        headings: markdownHeadings(body),
+        ...(moved?.length ? { moved: Object.fromEntries(moved) } : {}),
+        digest,
+      };
       writeFileSync(join(TOOL_MARKDOWN, `${route}.json`), JSON.stringify(info));
     }
     const pageTab = built.tabs.find(t => t.routes.includes(page.route))?.id ?? 'home';
-    const bodiesDir = join(OUT, 'bodies');
-    mkdirSync(bodiesDir, { recursive: true });
-    writeFileSync(join(bodiesDir, `${page.route}.html`), renderBlocksHtml(blocks as Block[], page.path));
+    // The gallery has a document but no entry in the public page index.
+    const bodyFile = join(OUT, 'bodies', posix.resolve('/', page.path), 'index.html');
+    mkdirSync(dirname(bodyFile), { recursive: true });
+    writeFileSync(bodyFile, bodyHtml);
     const data = {
       slug: page.route,
       version: page.version,
       tab: pageTab,
       path: page.path,
       canonical: ORIGIN ? ORIGIN + page.path : '',
-      movedFrom: Object.entries(redirects).filter(([, to]) => to === page.path).map(([from]) => from),
+      movedFrom: Object.entries(movedPaths).filter(([, to]) => to === page.path).map(([from]) => from),
       section: built.input.sections.find(x => x.pages.some(n => n.source === page.source))?.title ?? '',
       crumbs: built.trailOf(page).map(({ title, path, icon }) => ({ title, href: path, icon })),
       title: page.title,
@@ -736,7 +844,7 @@ for (const built of builtVersions) {
       t3Url: `https://t3.chat/new?q=${promptQuery(markdownUrl)}`,
       grokUrl: `https://grok.com/?q=${promptQuery(markdownUrl)}`,
       metaUrl: `https://www.meta.ai/?q=${promptQuery(markdownUrl)}`,
-      blocks: page.route === 'docs' ? blocks.filter(b => b.lang === 'prompt') : [],
+      blocks: page.path === '/' || page.route === 'docs' ? blocks.filter(b => b.lang === 'prompt') : [],
       toc,
     };
     allPageData.push(data);
@@ -797,6 +905,7 @@ const nav = {
   tabs: latestBuilt.tabs,
   groups: latestBuilt.groups,
   archived: archivedNavs,
+  latestLabel: defaultVersionLabel(CURRENT_DOCS_VERSION),
   latestSlugs,
   exploreCards,
   suggestions: searchSuggestions.map(({ title, routes }) => ({
@@ -816,6 +925,7 @@ const allDocs = builtVersions.flatMap(built => built.docs);
 const toListedEntry = (built: BuiltVersion) => (p: SitePage) => ({
   version: p.version,
   path: p.path,
+  movedHeadings: movedHeadings.get(p.path),
   route: p.route,
   title: p.title,
   headTitle: built.headTitleOf(p),
@@ -833,7 +943,9 @@ writeFileSync(join(OUT, 'nav.ts'), `export default ${JSON.stringify(nav)};\n`);
 writeFileSync(join(OUT, 'nav.json'), JSON.stringify(nav));
 const latestPageData = allPageData.filter(p => p.version === LATEST_VERSION);
 const archivedPageData = allPageData.filter(p => p.version !== LATEST_VERSION);
-writeFileSync(join(OUT, 'pages-latest.json'), JSON.stringify(latestPageData));
+const isRecipePage = (p: { version?: unknown; path?: unknown }) => p.version === LATEST_VERSION && String(p.path).startsWith(RECIPE_PATH);
+writeFileSync(join(OUT, 'pages-latest.json'), JSON.stringify(latestPageData.filter(p => !isRecipePage(p))));
+writeFileSync(join(OUT, 'pages-recipes.json'), JSON.stringify(latestPageData.filter(isRecipePage)));
 const isArchivedLearn = (slug: string) => slug.startsWith('docsExact2Learn');
 const isArchivedRecipes = (slug: string) => slug.startsWith('docsExact2Recipes') || slug.startsWith('exact2Recipe');
 const isArchivedReference = (slug: string) => slug.startsWith('docsExact2Reference');
@@ -871,15 +983,21 @@ if (pathCollisions.length) {
 }
 const badRedirects = Object.entries(redirects).flatMap(([from, to]) => [
   ...(paths.has(from) ? [`redirect from ${from}: a page lives there`] : []),
-  ...(paths.has(to) ? [] : [`redirect ${from} -> ${to}: no page lives at ${to}`]),
+  ...(paths.has(to) || sectionPaths.has(to) ? [] : [`redirect ${from} -> ${to}: no page or section lives at ${to}`]),
 ]);
+const archivedWithoutRedirect = allPages
+  .filter(p => p.version !== LATEST_VERSION)
+  .map(p => ({ archived: p.path, old: `${versionPrefix(LATEST_VERSION)}${slugFromPath(p.path, p.version)}` }))
+  .filter(({ old }) => !paths.has(old) && !Object.hasOwn(redirects, old))
+  .map(({ archived, old }) => `archived page ${archived}: no page lives at its Latest path ${old}, and constants/redirects.ts has no redirect for it. Add one to the Latest page that covers it, or to ${archived}.`);
+badRedirects.push(...archivedWithoutRedirect);
 for (const e of badRedirects) console.error(e);
-const movedPayload = { origin: ORIGIN, redirects, pages: allListed.map(p => ({ path: p.path, title: p.title, route: p.route })) };
+const movedPayload = { origin: ORIGIN, redirects: movedPaths, pages: allListed.map(p => ({ path: p.path, title: p.title, route: p.route })) };
 writeFileSync(join(OUT, 'redirects.ts'), `const moved: { origin: string; redirects: Record<string, string>; pages: { path: string; title: string; route: string }[] } = ${JSON.stringify(movedPayload)};\nexport default moved;\n`);
 writeFileSync(join(OUT, 'pages.json'), JSON.stringify(listedPages, null, 2));
 writeFileSync(join(siteAssetsDir, 'site-data.json'), JSON.stringify({
   origin: ORIGIN,
-  redirects,
+  redirects: movedPaths,
   pages: allListed.map(p => ({ path: p.path, title: p.title, route: p.route })),
   tabs: nav.tabs,
   groups: nav.groups,
@@ -899,7 +1017,7 @@ const movedWithoutRedirect = [...app.slice(begin, end).matchAll(/^ {2}\w+ "([^"]
   .filter(path => !paths.has(path) && !Object.hasOwn(redirects, path) && !isHidden(path));
 for (const path of movedWithoutRedirect) console.error(`route ${path}: no page lives there now, and constants/redirects.ts has no redirect for it. Add one to the page's new path.`);
 if (movedWithoutRedirect.length) process.exit(1);
-const routes = allPages.map(p => `  ${p.route} "${p.path}" render=build`).join('\n');
+const routes = allPages.filter(p => !isRecipePage(p)).map(p => `  ${p.route} "${p.path}" render=build`).join('\n');
 writeFileSync(APP, `${app.slice(0, begin + ROUTES_BEGIN.length)}\n${routes}\n${app.slice(end)}`);
 
 const broken = links.filter(l => !l.ok);

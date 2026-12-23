@@ -2,35 +2,6 @@
 use super::*;
 use exact_plan::EventKind::*;
 
-pub(super) fn requested(p: &Plan) -> bool {
-    p.bindings
-        .iter()
-        .any(|b| b.kind == BindingKind::Prop && PropId::from_wire(b.id).is_some_and(property))
-        || p.handlers.iter().any(|h| {
-            matches!(
-                h.event,
-                Dragstart | Dragend | Dragenter | Dragover | Dragleave | Drop
-            )
-        })
-}
-
-pub(super) fn property(prop: PropId) -> bool {
-    use PropId::*;
-    matches!(
-        prop,
-        Draggable
-            | TransferText
-            | TransferHtml
-            | TransferPictures
-            | TransferFiles
-            | TransferNames
-            | TransferType
-            | TransferData
-            | DropAccept
-            | DropReject
-    )
-}
-
 fn local_type(name: &str) -> bool {
     name.strip_prefix("x-exact/").is_some_and(|suffix| {
         !suffix.is_empty()
@@ -43,6 +14,7 @@ fn local_type(name: &str) -> bool {
 pub(super) fn validate(p: &Plan) -> Result<(), String> {
     use PropId::*;
     let mut offer = false;
+    let mut local = false;
     for node in p.nodes.iter() {
         let kind = NodeType::from_wire(node.node_type);
         let prop = |key: PropId| {
@@ -61,7 +33,26 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
                 }
             }
         }
+        if prop(Springload).is_some()
+            && (kind != Some(NodeType::Pressable) || prop(Href).is_none() || p.router.is_none())
+        {
+            return Err("Linux spring loading needs a link and an app router".into());
+        }
         let draggable = prop(Draggable).is_some();
+        let shape = prop(LiftInset).is_some();
+        let background = prop(LiftBackground);
+        if shape != prop(LiftRadius).is_some() || ((shape || background.is_some()) && !draggable) {
+            return Err("Linux lift styles need a draggable link and both shape lengths".into());
+        }
+        if let Some(b) = background {
+            if !exact_core_plan::literal_value(p, &b).is_some_and(|v| {
+                v.as_str()
+                    .and_then(exact_core_plan::native_tables::LiftBackground::parse)
+                    .is_some()
+            }) {
+                return Err("Use a literal lift background role, auto or transparent".into());
+            }
+        }
         let text = prop(TransferText);
         let html = prop(TransferHtml);
         let pictures = prop(TransferPictures).is_some();
@@ -93,6 +84,7 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
             offer = true;
         }
         let accepts = prop(DropAccept).is_some();
+        local |= accepts || handles(Dragenter) || handles(Dragover) || handles(Dragleave);
         if accepts != handles(Drop) || (!accepts && prop(DropReject).is_some()) {
             return Err("Linux drop targets need dropAccept and a drop handler".into());
         }
@@ -105,7 +97,7 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
             return Err("Linux drop listeners need a container, link, scroll view or list".into());
         }
     }
-    if !offer {
+    if local && !offer {
         return Err("Linux local drop targets need a drag source in the same app".into());
     }
     Ok(())

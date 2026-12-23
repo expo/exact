@@ -66,6 +66,11 @@ function callWasm(name, ...args) {
   if (rc !== 0) throw new Error(msgText() || `${name} refused (${rc})`);
 }
 
+function position() {
+  callWasm('hash');
+  return { tick: Number(wasm.next_tick(ptr)), hash: dec.decode(outBytes()) };
+}
+
 function pixels() {
   const o = outBytes();
   const v = new DataView(o.buffer, o.byteOffset, 8);
@@ -221,7 +226,7 @@ const handlers = {
       ptr = wasm.session_new(generation, BigInt(generation));
     }
     if (!ptr) throw new Error('session_new returned null');
-    return { generation, surface: Boolean(device) };
+    return { generation, surface: Boolean(device), actions: schema.actions };
   },
 
   async start({ argsBytes, seed } = {}) {
@@ -326,33 +331,19 @@ const handlers = {
   async show() {
     callWasm('commit_staged');
     staged = false;
+    return handlers.resume();
+  },
+
+  resume() {
     held = false;
     device?.hold?.(false);
     callWasm('clock', 2);
     scheduleTick();
-    callWasm('hash');
-    return { tick: Number(wasm.next_tick(ptr)), hash: dec.decode(outBytes()) };
+    return position();
   },
 
-  async resume() {
-    held = false;
-    device?.hold?.(false);
-    callWasm('clock', 2);
-    scheduleTick();
-    callWasm('hash');
-    return { tick: Number(wasm.next_tick(ptr)), hash: dec.decode(outBytes()) };
-  },
-
-  async status() {
-    callWasm('hash');
-    return {
-      generation,
-      tick: Number(wasm.next_tick(ptr)),
-      hash: dec.decode(outBytes()),
-      surface: Boolean(device),
-      held,
-      staged,
-    };
+  status() {
+    return { ...position(), generation, surface: Boolean(device), held, staged };
   },
 
   async forked() {
@@ -365,6 +356,11 @@ const handlers = {
     putBytes(new Uint8Array(bytes));
     callWasm('content');
     return { ok: true };
+  },
+
+  async state() {
+    callWasm('state');
+    return JSON.parse(dec.decode(outBytes()));
   },
 
   async input({ kind, at }) {

@@ -607,7 +607,11 @@ fn seeded_a_spent_turn_is_not_caught_or_reported_as_a_guest_error() {
         export function nameGetter() { throw { get name() { for (;;) {} }, message: "m" }; }
         export function messageGetter() { throw { name: "E", get message() { for (;;) {} } }; }
         export function getterOom() {
-            try { void ({ get x() { new Uint8Array(64 << 20); } }).x; } catch { return 42; }
+            // An impossible length throws RangeError. Exhaust the heap with valid allocations.
+            const kept = [];
+            try {
+                void ({ get x() { for (;;) kept.push(new Uint8Array(1 << 20)); } }).x;
+            } catch { return 42; }
         }
         export function rejectedOom() {
             const kept = [];
@@ -847,6 +851,51 @@ fn default_sort_orders_by_utf16_code_units() {
         Value::from_bytes(&out.value_bytes).unwrap().as_str(),
         Some("31,31,32,39,61,6e,74,1f600,ff61,75 TypeError RangeError")
     );
+}
+
+/// `+` keeps an unpaired surrogate when the other operand is a number, so two halves that a
+/// later `+` joins still form their character.
+#[test]
+fn adding_a_number_keeps_unpaired_surrogates() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                const high = "\uD83D", low = "\uDE00", n = 7;
+                const units = (s) => Array.from(s, (c) => c.codePointAt(0).toString(16)).join(",");
+                return [units(high + n), units(n + low), units(high + (low + n))].join(" ");
+            }
+            "#
+        ),
+        "d83d,37 37,de00 1f600,37"
+    );
+}
+
+/// A collection constructor adds its entries through the subclass's own `set` or `add`
+/// (https://tc39.es/ecma262/#sec-map-iterable).
+#[test]
+fn collection_constructors_call_an_overriding_adder() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                class Doubled extends Map { set(k, v) { return super.set(k, v * 2); } }
+                class Upper extends Set { add(v) { return super.add(v.toUpperCase()); } }
+                return [new Doubled([["a", 7]]).get("a"), ...new Upper(["b", "c"])].join(" ");
+            }
+            "#
+        ),
+        "14 B C"
+    );
+}
+
+/// The string `answer` returns from `source` on a fresh engine.
+fn text_result(source: &str) -> String {
+    let module = compile_module("answer.js", source).unwrap();
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    let out = engine.call_stateless(&module, "answer", &[], None).unwrap();
+    let value = Value::from_bytes(&out.value_bytes).unwrap();
+    value.as_str().expect("a string").to_owned()
 }
 
 /// Installing the web events allocates at every step, and a collection moves the cells it
@@ -1187,7 +1236,7 @@ fn seeded_length_tracking_views_span_the_current_buffer() {
         }
         "#,
     )
-    .unwrap();
+    .unwrap().with_grants(StatelessGrants::CRYPTO_RANDOM);
     let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
     let out = engine.call_stateless(&module, "lengths", &[], None);
     let out = Value::from_bytes(&out.unwrap().value_bytes).unwrap();
@@ -1207,7 +1256,8 @@ fn init_deadline_faults_fail_without_a_fresh_rerun() {
         export function ok(): number { return t; }
         "#,
     )
-    .unwrap();
+    .unwrap()
+    .with_grants(StatelessGrants::CLOCK);
     let microtask_loop = compile_module(
         "micro_loop.ts",
         r#"
