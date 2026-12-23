@@ -1,6 +1,14 @@
 use super::{finding, finding_sites, run};
 
 #[test]
+fn ios_explains_where_to_put_a_blurred_box_margin() {
+    let source = "component App:\n  view:\n    column margin-top=5 filter=\"blur(3px)\"\n";
+    let out = run("exact check ios", &[("app.contract", source.as_bytes())]).0;
+    let error = finding(&out, "value.style.filter").unwrap();
+    assert!(error.message.contains("parent"), "{error:?}");
+}
+
+#[test]
 fn ios_locates_a_refused_filter_and_accepts_the_suggested_blur() {
     let source = r#"component App:
   state query = " "
