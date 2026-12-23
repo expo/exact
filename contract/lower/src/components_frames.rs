@@ -66,6 +66,61 @@ fn framed_placed(a: &Attr) -> bool {
     FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
 }
 
+/// Refuse an element whose lowering reads what surrounds the component.
+fn framed_element(
+    tag: &str,
+    attrs: &[Attr],
+    (in_svg, classes): (bool, bool),
+) -> Result<(), &'static str> {
+    // Native buttons require the caller's popover or dialog context.
+    if tag == "button"
+        && attrs
+            .iter()
+            .any(|a| a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto"))
+    {
+        return Err("native-button");
+    }
+    if !FRAMED_BODY_TAGS.contains(&tag)
+        || (!in_svg && SVG_INNER_TAGS.contains(&tag))
+        || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag))
+    {
+        return Err("disallowed-body-tag");
+    }
+    if attrs.iter().any(|a| {
+        framed_placed(a)
+            || (!classes && a.name == "class")
+            || a.value.walk().any(
+                |e| matches!(e, Expr::Ident(id, _) if id == contract_syntax::EXACT_RM_RESOURCE),
+            )
+    }) {
+        return Err("placed-or-ambient-attr");
+    }
+    Ok(())
+}
+
+/// Whether a shared body can hold a copy of `c`: each element could be in a shared body of
+/// its own, apart from its role. A `strong` or `em` run reads only its parent's tag, which
+/// the body holds.
+pub(crate) fn copyable(c: &Component, classes: bool) -> bool {
+    let in_svg = root_element_tag(&c.view) == Some("svg");
+    Node::walk(&c.view).all(|n| match n {
+        Node::Element { tag, attrs, .. } => {
+            let attrs: Vec<Attr> = (attrs.iter().filter(|a| a.name != "role").cloned()).collect();
+            let tag = match tag.as_str() {
+                "strong" | "em" => "text",
+                tag => tag,
+            };
+            framed_element(tag, &attrs, (in_svg, classes)).is_ok()
+        }
+        Node::MatchArms { .. }
+        | Node::Empty(_)
+        | Node::Section { .. }
+        | Node::Slot { .. }
+        | Node::Hole(_) => false,
+        _ => true,
+    })
+}
+
 /// Return whether the body needs a frame and which action props need a
 /// zero-argument binding at each retained use.
 pub(crate) fn framed_candidate<'a>(
@@ -116,29 +171,14 @@ pub(crate) fn framed_candidate<'a>(
             }
             Node::Element { tag, attrs, .. } => {
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
-                // Native buttons require the caller's popover or dialog context.
-                if tag == "button"
-                    && attrs.iter().any(|a| {
-                        a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
-                    })
-                {
-                    return Err("native-button");
-                }
-                if !FRAMED_BODY_TAGS.contains(&tag.as_str())
-                    || (!in_svg && SVG_INNER_TAGS.contains(&tag.as_str()))
-                    || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag.as_str()))
-                {
-                    return Err("disallowed-body-tag");
-                }
-                if attrs.iter().any(|a| {
-                    framed_placed(a)
-                        || (!classes && a.name == "class")
-                        || a.value.walk().any(|e| {
-                            matches!(e, Expr::Ident(id, _) if id == contract_syntax::EXACT_RM_RESOURCE)
-                        })
-                }) {
-                    return Err("placed-or-ambient-attr");
-                }
+                framed_element(tag, attrs, (in_svg, classes))?;
+            }
+            // The caller lowers `children` without the body's `with style`.
+            Node::WithStyle { body, .. }
+                if Node::walk(body)
+                    .any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. })) =>
+            {
+                return Err("styled-children")
             }
             Node::Use { .. } | Node::Children { .. } | Node::WithStyle { .. } => {
                 saw_framed_feature = true;
@@ -259,7 +299,12 @@ pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
 /// - a stateless, pure-display, slot-free component NOT in `keep` (e.g., a conditional `<svg>`
 ///   icon like `Icon`), which `expand_selective_sites` selectively inlines into the kept
 ///   component's body before lowering.
-pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet<String>) {
+///   `copied` names the ones whose inputs and elements lower alike there.
+pub(crate) fn prune_nested_dag(
+    file: &contract_syntax::File,
+    keep: &mut BTreeSet<String>,
+    copied: &BTreeSet<&str>,
+) {
     let by_name: BTreeMap<&str, &Component> = file
         .components
         .iter()
@@ -283,10 +328,7 @@ pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet
             && c.anatomy.is_empty()
             && direct_use_targets(c).is_empty()
             && !has_children_slot(c)
-            // A wheel veto depends on the caller's action, even through a wrapper.
-            && !Node::walk(&c.view).any(|n| {
-                matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "wheel"))
-            })
+            && copied.contains(name)
     };
     // 1. Fixpoint: drop any component whose body contains a `Node::Use` that is neither in `keep`
     //    nor a self-contained stateless helper safe to inline into the def body.
@@ -383,7 +425,7 @@ pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet
             keep.remove(&name);
         }
         // Re-prune dependents of dropped nodes.
-        prune_nested_dag(file, keep);
+        prune_nested_dag(file, keep, copied);
     }
 }
 
@@ -393,6 +435,7 @@ pub(crate) fn drop_uncovered_nested_parents(
     file: &contract_syntax::File,
     next_keep: &mut BTreeSet<String>,
     bad_parents: BTreeSet<&str>,
+    copied: &BTreeSet<&str>,
 ) -> Vec<(String, &'static str)> {
     if bad_parents.is_empty() {
         return Vec::new();
@@ -403,7 +446,7 @@ pub(crate) fn drop_uncovered_nested_parents(
         dropped.push((parent.to_owned(), "nested-parent-uncovered-body-site"));
     }
     let after_parents = next_keep.clone();
-    prune_nested_dag(file, next_keep);
+    prune_nested_dag(file, next_keep, copied);
     for extra in after_parents.difference(next_keep) {
         dropped.push((extra.clone(), "nested-dag-pruned"));
     }

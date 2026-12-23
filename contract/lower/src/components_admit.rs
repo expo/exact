@@ -193,7 +193,10 @@ fn shared_inputs<'a>(
             } else {
                 &a.name
             };
-            if tags::requires_authored_value(name) && reads_input(&a.value) {
+            let literal = tags::requires_authored_value(name)
+                || matches!(name, "a11y-merge" | "-exact-safe-area-extend")
+                || (name == "type" && !contract_syntax::text_input_type(&a.value));
+            if literal && reads_input(&a.value) {
                 return None;
             }
             let Some(target) = tags::attr(name) else {
@@ -479,7 +482,6 @@ fn attr_is_literal(
 fn use_contexts<'a>(
     caller: &'a Component,
     styles: &BTreeMap<&str, &[Attr]>,
-    allow_with_style: bool,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
     untyped_actions: &BTreeMap<&str, BTreeSet<&str>>,
 ) -> BTreeMap<&'a str, Vec<(Span, Option<ContextKey>, Option<&'static str>)>> {
@@ -544,7 +546,7 @@ fn use_contexts<'a>(
                 }
                 continue;
             }
-            Node::WithStyle { .. } => (plain, pop, merged, bad || !allow_with_style),
+            Node::WithStyle { .. } => (plain, pop, merged, true),
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
@@ -788,6 +790,27 @@ pub(crate) fn prepare_with_expanded_tier(
             }
         }
     }
+    // A shared body can hold a copy of a child that is not shared. The copy lowers without
+    // the caller's values, so its inputs pass the same check.
+    let mut copied = BTreeSet::new();
+    if allow_frames {
+        let kept = file.components.iter().filter(|c| keep.contains(&c.name));
+        let held: BTreeSet<&str> = kept
+            .flat_map(crate::components_frames::direct_use_targets)
+            .collect();
+        for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
+            if !held.contains(c.name.as_str()) || !crate::components_frames::copyable(c, classes) {
+                continue;
+            }
+            if let Some(mut inputs) = shared_inputs(c, ct, file, &family_tokens, keep_ids) {
+                // The body's label would include text that the caller's value hides.
+                if !inputs.hidden_prop {
+                    copied.insert(c.name.as_str());
+                    candidates.append(&mut inputs.styles);
+                }
+            }
+        }
+    }
     for refused in expanded_style_refusals(
         file,
         types,
@@ -798,13 +821,14 @@ pub(crate) fn prepare_with_expanded_tier(
         work,
     ) {
         keep.remove(refused);
+        copied.remove(refused);
         if let Some(cs) = census.as_deref_mut() {
             cs.drop_candidate(refused, "expanded-style-refusal");
         }
     }
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
-        crate::components_frames::prune_nested_dag(file, &mut keep);
+        crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
         if let Some(before) = before {
             crate::components_census::record_pruned(
                 census.as_deref_mut(),
@@ -855,20 +879,13 @@ pub(crate) fn prepare_with_expanded_tier(
             (capture_callers, expanded.decided_arms),
         );
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
-        let mut contexts = use_contexts(
-            &ex.root,
-            &style_map,
-            allow_frames,
-            &svg_tint_props,
-            &untyped_actions,
-        );
+        let mut contexts = use_contexts(&ex.root, &style_map, &svg_tint_props, &untyped_actions);
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
         if allow_frames {
             for c in called.iter().skip(1) {
                 if keep.contains(&c.name) {
-                    let body_ctxs =
-                        use_contexts(c, &style_map, true, &svg_tint_props, &untyped_actions);
+                    let body_ctxs = use_contexts(c, &style_map, &svg_tint_props, &untyped_actions);
                     for (name, list) in body_ctxs {
                         body_called.insert(name);
                         for &(sp, ctx, _) in &list {
@@ -964,7 +981,7 @@ pub(crate) fn prepare_with_expanded_tier(
         }
         if allow_frames {
             let before = census.is_some().then(|| next_keep.clone());
-            crate::components_frames::prune_nested_dag(file, &mut next_keep);
+            crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
             if let Some(before) = before {
                 crate::components_census::record_pruned(
                     census.as_deref_mut(),
@@ -992,6 +1009,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 file,
                 &mut next_keep,
                 uncovered,
+                &copied,
             );
             if dropped
                 .iter()
