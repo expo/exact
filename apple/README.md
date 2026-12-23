@@ -57,7 +57,18 @@ places content in their safe area and resizes the engine to that content rectang
 ## Styles and handles shared with web
 
 In a standalone iOS app, `overflow-wrap="anywhere"` selects Tier 2 for text
-measurement and drawing. A single `corner-shape="squircle"` or
+measurement and drawing. On a standalone selectable label, UIKit draws
+the text in the measured frame and owns selection and Copy. For example:
+
+```contract
+text "Copy this" user-select="text" font-family="monospace" overflow-wrap="anywhere"
+```
+
+With `anywhere`, a long token can shrink to a single character at minimum
+width. With `break-word`, the token can still wrap but contributes its
+unbroken width to the minimum.
+
+A single `corner-shape="squircle"` or
 `corner-shape="-exact-continuous"` uses UIKit’s continuous corner curve with
 the authored radius. Use `round` for circular arcs. The continuous curve
 approximates a CSS squircle.

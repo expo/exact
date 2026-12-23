@@ -26,7 +26,7 @@ import UIKit
 @MainActor func selectableParagraphType(_ host: SessionView, _ id: UInt32, _ type: UIView.Type)
   -> UIView.Type
 {
-  guard type is UILabel.Type, let text: ExactSceneText = host.snapshot?.row(id, .text),
+  guard let text: ExactSceneText = host.snapshot?.row(id, .text),
     text.selectable != 0
   else { return type }
   return SelectableParagraph.self

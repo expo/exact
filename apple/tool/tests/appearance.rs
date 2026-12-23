@@ -717,6 +717,7 @@ final class SessionView: UIView {
         row.selectable = 1
         s.reader = row
         check(selectableParagraphType(self, id, UILabel.self) == SelectableParagraph.self, "selection missing")
+        check(selectableParagraphType(self, id, UIView.self) == SelectableParagraph.self, "glyph view kept selection")
         let reader = SelectableParagraph(frame: frame, textContainer: nil)
         s.add(id, parent: -1, kind: .text, flags: 0, frame: frame)
         views[id] = reader
