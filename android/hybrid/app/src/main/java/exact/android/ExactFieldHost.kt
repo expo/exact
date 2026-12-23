@@ -270,9 +270,16 @@ internal class ExactFieldHost(
         var changeDraftOriginal: String = ""
         var deferredInputTypeHints: Int? = null
 
-        fun acceptDown(event: MotionEvent): Boolean =
-            canvasView == null || rootLayout !is FieldScrollLayout ||
-                rootLayout.acceptDown(this, scene, canvasView, event)
+        fun acceptDown(event: MotionEvent): Boolean {
+            if (canvasView == null || rootLayout !is FieldScrollLayout) return true
+            val density = canvasView.primitives.density
+            val x = (event.x + view.x - canvasView.left) / density
+            val y = (event.y + view.y - canvasView.top) / density
+            val hit = canvasView.hitTest(x, y, id)
+            if (hit.fieldId != id) return false
+            rootLayout.captureDown(view, scene, canvasView, event, hit)
+            return true
+        }
 
         override fun invoke(generation: Int, accepted: Boolean, engineQueued: Boolean) {
             if (this.generation != generation) return
@@ -285,6 +292,7 @@ internal class ExactFieldHost(
     private var focus: FieldFocus? = null
 
     fun sync(darkMode: Boolean) {
+        if (rootLayout is FieldScrollLayout) rootLayout.refreshPendingContact()
         if (scene.editableIds.isEmpty() && bindings.isEmpty()) return
         val density = context.resources.displayMetrics.density
         val rootOverride = canvasView?.renderRootOverride ?: 0
