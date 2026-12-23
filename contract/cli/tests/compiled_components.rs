@@ -1064,3 +1064,28 @@ component Width:
     )
     .unwrap();
 }
+
+#[test]
+fn inline_fallback_omits_the_same_dead_arms_as_explicit_inlining() {
+    let source = format!(
+        r#"component App:
+  view:
+    column:
+{}component Counter(show: bool):
+  state count = 0
+  view:
+    row:
+      if show:
+        text `${{count}}`
+      else:
+        text "unreachable"
+"#,
+        "      Counter(show=true)\n".repeat(8)
+    );
+    // The checker keeps this body shared. The display tier must inline its state.
+    let fallback = contract::compile_at_tier(&source, contract::ComponentTier::Defs).unwrap();
+    let inline = contract::compile_inline(&source).unwrap();
+    assert!(fallback.component_defs.is_empty());
+    assert!(!inline.strings.iter().any(|s| s == "unreachable"));
+    assert_eq!(fallback.encode(), inline.encode());
+}
