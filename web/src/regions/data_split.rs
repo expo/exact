@@ -72,13 +72,14 @@ fn runtime(
             "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling{before}",
             "now=door.values(),put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
             "if(n.isConnected&&(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
-            "n.value=value;n.checked=checked;",
+            "{write}",
             "for(const type of['input','change'])n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{after}",
             "let last;for(const[n,values{event}]of held){{put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
+        write = crate::control::restore_held(),
         event = if mouse { ",e" } else { "" },
         enabled = if mouse { "&&!n.closest(':disabled')" } else { "" },
         click = crate::active::events::replay_click(mouse),
@@ -323,14 +324,17 @@ pub(crate) fn split(
         }
         templates.insert(
             *route,
-            chunk(&mut region_files, &select_waits(module, moved)?),
+            chunk(&mut region_files, select_waits(module, moved)?.into_owned()),
         );
     }
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (name, view) in &views {
         let name = name.as_str();
         if let Some(group) = name.strip_prefix(GROUP) {
-            templates.insert(name, chunk(&mut region_files, &select_waits(view, true)?));
+            templates.insert(
+                name,
+                chunk(&mut region_files, select_waits(view, true)?.into_owned()),
+            );
             for member in group.split('+') {
                 groups.entry(member).or_default().push(name);
             }
@@ -340,15 +344,12 @@ pub(crate) fn split(
     let mouse = plan.takes_mouse_record();
     let runtime = chunk(
         &mut region_files,
-        &format!(
+        format!(
             "const regionPaths={manifest};{}",
             runtime(library.as_deref(), mouse, &groups, census.cooperative_boot)
         ),
     );
-    let integrity: BTreeMap<_, _> = region_files
-        .keys()
-        .map(|path| (format!("/{path}"), format!("sha256-{}", cold::digest(path))))
-        .collect();
+    let integrity = cold::integrity(region_files.keys().map(String::as_str));
     #[cfg(test)]
     let integrity = {
         let mut integrity = integrity;
@@ -401,24 +402,12 @@ pub(crate) fn split(
     if outcome.scripted.is_empty() {
         return Ok(outcome);
     }
-    let urls: BTreeMap<_, _> = templates
-        .iter()
-        .map(|(route, path)| (*route, format!("/{path}")))
-        .collect();
-    let patterns: BTreeMap<_, _> = plan
-        .routes
-        .iter()
-        .map(|row| (plan.str(row.name), plan.str(row.pattern)))
-        .collect();
-    census.regions = Some(serde_json::json!({
-        "templates": urls,
-        "patterns": patterns,
-        "continuation": format!("/{runtime}"),
-        "press": null,
-        "shared_url": null,
-        "entries": entries,
-        "data": true,
-    }));
+    let mut manifest = super::manifest(plan, &templates, entries);
+    manifest["continuation"] = format!("/{runtime}").into();
+    manifest["press"] = serde_json::Value::Null;
+    manifest["shared_url"] = serde_json::Value::Null;
+    manifest["data"] = true.into();
+    census.regions = Some(manifest);
     files.append(&mut region_files);
     Ok(outcome)
 }

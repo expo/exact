@@ -1,12 +1,24 @@
 use crate::events::Template;
 use std::borrow::Cow;
 
-pub(crate) fn pick(enabled: bool, fragment: &str) -> &str {
+pub(crate) fn choose<'a>(enabled: bool, yes: &'a str, no: &'a str) -> &'a str {
+    if enabled {
+        yes
+    } else {
+        no
+    }
+}
+
+pub(crate) fn pick<T: Default>(enabled: bool, fragment: T) -> T {
     if enabled {
         fragment
     } else {
-        ""
+        T::default()
     }
+}
+
+pub(crate) fn optional(enabled: bool, emit: impl FnOnce() -> String) -> String {
+    enabled.then(emit).unwrap_or_default()
 }
 
 pub(crate) fn when(enabled: bool) -> impl Fn(&str) -> &str {
@@ -57,10 +69,6 @@ pub(crate) fn owned(template: &str) -> Cow<'_, str> {
     out.into()
 }
 
-pub(crate) fn routed_payload(index: u32, body: &str) -> String {
-    format!("{{const p{index}={PAYLOAD};{body}}}")
-}
-
 // A plain row needs its input guard and press handler even when no control is managed.
 macro_rules! row_hooks {
     ($($(#[$doc:meta])* $field:ident: $ty:ty = $plain:expr,)+) => {
@@ -88,6 +96,7 @@ row_hooks! {
     retire: String = String::new(),
     retired_events: bool = false,
     root_capture: bool = false,
+    modal_keys: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
     layout_pan: bool = false,

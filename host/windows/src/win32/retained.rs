@@ -102,7 +102,7 @@ pub(super) fn content(width: u32, height: u32, pixels: &[u32]) -> (u32, u32, u32
 
 #[cfg(any(test, feature = "warp"))]
 pub(super) fn input_driven<C: crate::Sources>(
-    host: &mut display::Host<C>,
+    host: &mut crate::Host<C>,
     animation: Option<&super::Animation<C>>,
 ) -> bool {
     animation.is_none() && host.deadline().is_none()

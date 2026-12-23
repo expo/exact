@@ -4,7 +4,6 @@ use exact_core::scene_delta::{
     columns::{Set, Value},
     Properties, Text,
 };
-use exact_core_plan::vocab::PropId;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -123,7 +122,6 @@ pub(super) fn button_policy_in(set: Option<&dyn Set>) -> bool {
 /// An HTML rule is a native separator in an AppKit menu (LLP 1253.001 D1).
 #[cfg(exact_native)]
 pub(super) fn separator_role(kind: exact_scene::Kind, properties: &Properties) -> Option<u32> {
-    use exact_core::scene_delta::StringProperty;
     (cfg!(exact_host_appkit)
         && kind == exact_scene::Kind::Box
         && properties
@@ -140,7 +138,6 @@ pub(super) fn publish_media(
     properties: &Properties,
     fit: u32,
 ) -> Result<(), exact_core::CoreFault> {
-    use exact_core::scene_delta::StringProperty;
     let Some(set) = properties.carried() else {
         return Ok(());
     };
@@ -547,11 +544,7 @@ pub(super) fn box_shadow_row(
     node: u32,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
 ) -> Option<(exact_scene::BoxShadow, String)> {
-    let paint = paint?;
-    let layers = paint
-        .owned_shadows
-        .as_ref()
-        .map_or(paint.shadows, |list| list.layers());
+    let layers = paint?.shadows;
     let mut out = Vec::new();
     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
     for layer in layers.iter().take(exact_scene::shadow::SHADOW_MAX_LAYERS) {
@@ -682,11 +675,7 @@ pub(super) fn form_control_row(
             else {
                 return None;
             };
-            let span = (max - min).max(0.0);
-            if span > 0.0 {
-                authored_state.0 |= exact_scene::state::VALUED;
-                authored_state.1 = (((value - min) / span).clamp(0.0, 1.0) * 1e6 + 0.5) as u32;
-            }
+            range_position(value, min, max, authored_state);
             Some(FormControl::new(
                 node,
                 1 << 2,
@@ -700,9 +689,18 @@ pub(super) fn form_control_row(
     }
 }
 
+#[cfg(any(exact_native, feature = "painted-range"))]
+pub(super) fn range_position(value: f64, min: f64, max: f64, state: &mut (u32, u32)) {
+    let span = max - min;
+    if span > 0.0 {
+        state.0 |= exact_scene::state::VALUED;
+        state.1 = (((value - min) / span).clamp(0.0, 1.0) * 1e6 + 0.5) as u32;
+    }
+}
+
 /// Carried `PropId::AccessibilityKeyShortcuts` string (`Table::Shortcut`, `LLP 1258.001` D2).
-#[cfg(all(exact_native, exact_host_appkit))]
-fn shortcut_prop(properties: &Properties) -> Option<String> {
+#[cfg(any(exact_shortcuts, all(exact_native, exact_host_appkit)))]
+pub(super) fn shortcut_prop(properties: &Properties) -> Option<String> {
     owned_text(properties, PropId::AccessibilityKeyShortcuts).filter(|v| !v.trim().is_empty())
 }
 
@@ -894,7 +892,7 @@ pub(super) fn keyframe_anim_row(
     let Some(paint) = paint else {
         return Ok(None);
     };
-    let [enter, exit] = &paint.animations;
+    let [enter, exit] = paint.animations;
     if enter.is_empty() && exit.is_empty() {
         return Ok(None);
     }
@@ -1029,7 +1027,7 @@ pub(super) fn pointer_target(
 #[cfg(exact_markdown_runs)]
 pub(crate) mod markdown;
 
-#[cfg(not(exact_core_no_std))]
+#[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
 pub(super) fn markdown_text(text: &str) -> String {
     exact_markdown::pieces(text)
         .into_iter()
@@ -1037,7 +1035,7 @@ pub(super) fn markdown_text(text: &str) -> String {
         .collect()
 }
 
-#[cfg(all(exact_native, not(exact_core_no_std)))]
+#[cfg(all(exact_native, not(any(exact_core_no_std, exact_no_markdown))))]
 pub(super) fn publish_markdown_links(
     sides: &mut exact_scene::Sides,
     node: u32,
@@ -1066,7 +1064,7 @@ pub(super) fn publish_markdown_links(
     }
 }
 
-#[cfg(all(exact_native, not(exact_core_no_std)))]
+#[cfg(all(exact_native, not(any(exact_core_no_std, exact_no_markdown))))]
 fn web_link(href: &str) -> bool {
     let Some((scheme, rest)) = href.split_once("://") else {
         return false;
@@ -1228,11 +1226,26 @@ pub(crate) fn progress_valued_state(
 #[cfg(all(test, exact_native))]
 mod material_tests;
 
+#[cfg(exact_advisory)]
+pub(super) fn button_hint(
+    kind: exact_scene::Kind,
+    set: Option<&dyn Set>,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    use exact_scene::Kind::{Button, Pressable};
+    if !matches!(kind, Button | Pressable) {
+        return Ok(None);
+    }
+    let hint = set.and_then(|s| column_text(s, PropId::AccessibilityHint));
+    Ok(hint
+        .map(Text::try_string)
+        .transpose()?
+        .filter(|s| !s.is_empty()))
+}
+
 pub(super) fn display_fields(
     row: &exact_core::scene_delta::TextNode,
     kind: exact_scene::Kind,
 ) -> Result<exact_core::scene_delta::DisplayFields, exact_core::CoreFault> {
-    use exact_core::scene_delta::StringProperty;
     use exact_scene::Kind;
     let mut fields = row.display_fields(
         kind == Kind::Text,
