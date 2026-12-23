@@ -1474,7 +1474,6 @@ grow = [
   [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
   [147, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
   [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
-  [456, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
 ]
 
 [[piece]]
@@ -2315,7 +2314,7 @@ grow = [
   [124, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
   [1, "The shipping iOS session builds without warnings: the shared spacing reader is compiled only where something reads it."],
   [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
-  [35, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
+  [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
 ]
 
 [[piece]]
@@ -3630,7 +3629,6 @@ grow = [
   [5, "The Android library links on a Mac again: the thread affinity call is compiled only where the system has it."],
   [50, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
   [8, "Android follows the visible page's status bar style and draws a box's outer shadow, each linked only into an app that declares it."],
-  [41, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
 ]
 
 [[piece]]
