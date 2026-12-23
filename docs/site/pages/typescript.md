@@ -337,11 +337,11 @@ const type = response.headers["content-type"];
 const received = new Uint8Array(response.body);
 ```
 
-Omit any fields you don't need. The method defaults to `GET`. Use string header values. A string body sends UTF-8 text. An `ArrayBuffer` sends all its bytes. A typed array or `DataView` sends only the bytes in the view.
+Omit any fields you don't need. The method defaults to `GET`. Use string header values. A string body sends UTF-8 text. An `ArrayBuffer` sends all its bytes. A typed array or `DataView` sends only the bytes in the view. A detached buffer or a view outside the current buffer throws a `TypeError` before the request starts.
 
-The options form returns a frozen object with a numeric `status`, frozen `headers` and the whole `body` in one `ArrayBuffer`. Look up a header by lowercase name. The carrier joins repeated values with `, `. A missing header gives `undefined`.
+The options form returns a frozen object with a numeric `status`, frozen `headers` and the whole `body` in one `ArrayBuffer`. Look up a header by lowercase name. A missing header gives `undefined`. URLSession can combine repeated fields, including `Set-Cookie`. If it reports multiple values for the same name, Exact joins them with `, `. You cannot recover individual cookie lines from this object.
 
-Leave `host`, `content-length`, `transfer-encoding`, `connection`, `keep-alive`, `te`, `trailer`, `upgrade` and `expect` to the transport. The worker refuses those names, invalid header names and values containing CR, LF or NUL before sending. On a redirect to another origin it removes `authorization`, `cookie` and `proxy-authorization`.
+Leave `host`, `content-length`, `transfer-encoding`, `connection`, `keep-alive`, `te`, `trailer`, `upgrade` and `expect` to the transport. The worker refuses those names, invalid header names and values containing ASCII control characters other than a horizontal tab. See [RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5). On a redirect to another origin it removes `authorization`, `cookie` and `proxy-authorization`.
 
 The app worker checks the original URL and every redirect before connecting. Grant each origin, including its scheme and port. For a name such as `localhost`, the worker also checks every resolved address. Each non-public address needs its own matching IP grant or a matching `net.fetch local-network` grant. The latter covers private and link-local addresses and includes loopback only with `development`. Cloud metadata addresses are always denied.
 

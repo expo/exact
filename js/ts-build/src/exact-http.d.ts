@@ -8,7 +8,7 @@ declare module "exact:http" {
   }
   export interface Response {
     readonly status: number;
-    /** Lowercase names map to values joined with `, ` in response order. */
+    /** Lowercase names map to the values reported by the transport, joined with `, `. */
     readonly headers: Readonly<Record<string, string | undefined>>;
     /** The whole body, held in the call's heap. */
     readonly body: ArrayBuffer;

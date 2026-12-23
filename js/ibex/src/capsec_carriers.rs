@@ -51,7 +51,7 @@ fn check_request_headers(headers: &[(String, String)]) -> Result<(), CarrierErro
             && name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
-        if !token || value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
+        if !token || value.bytes().any(|b| b.is_ascii_control() && b != b'\t') {
             return Err(CarrierError::InvalidInput(format!(
                 "invalid request header {name:?}"
             )));

@@ -78,8 +78,25 @@ function upload(url) {
 function parts(url) {
     const bytes = new Uint8Array([1, 128, 255, 4]);
     try {
-        for (const body of [bytes.buffer, bytes.subarray(1, 3), new DataView(bytes.buffer, 2, 1), "é"]) {
+        for (const body of [bytes.buffer, bytes.subarray(1, 3), new DataView(bytes.buffer, 2, 1), "é", "語🌐"]) {
             fetch(url, { method: "POST", body });
+        }
+        const buffer = new ArrayBuffer(12, { maxByteLength: 16 });
+        new Uint8Array(buffer).set(bytes, 4);
+        const words = new Uint16Array(buffer, 4);
+        const data = new DataView(buffer, 4);
+        const fixed = new Int32Array(buffer, 4, 1);
+        fetch(url, { method: "POST", body: fixed });
+        buffer.resize(7);
+        for (const body of [words, data]) fetch(url, { method: "POST", body });
+        buffer.resize(8);
+        fetch(url, { method: "POST", body: words });
+        fetch(url, { method: "POST", body: new ArrayBuffer(0) });
+        const whole = new DataView(buffer);
+        buffer.transfer();
+        for (const body of [buffer, fixed, words, whole]) {
+            try { fetch(url, { method: "POST", body }); return "sent detached body"; }
+            catch (e) { if (!(e instanceof TypeError)) return e.message; }
         }
         return "sent";
     } catch (e) { return e.message; }
@@ -89,7 +106,7 @@ function spoof(url) {
         { "Content-Length": "5" }, { "Transfer-Encoding": "chunked" }, { Connection: "close" },
         { "Keep-Alive": "timeout=1" }, { TE: "trailers" }, { Trailer: "Digest" },
         { Upgrade: "h2c" }, { Expect: "100-continue" }, { "": "v" }, { "bad name": "v" },
-        { x: "a\rb" }, { x: "a\nb" }, { x: "a\0b" }, { x: 1 }
+        { x: "a\rb" }, { x: "a\nb" }, { x: "a\0b" }, { x: "a\x01b" }, { x: "a\x7fb" }, { x: 1 }
     ]) {
         try { fetch(url, { headers }); return "sent " + JSON.stringify(headers); }
         catch (e) { if (!(e instanceof TypeError)) return "unexpected: " + e.message; }
@@ -273,7 +290,18 @@ fn a_view_sends_only_the_selected_bytes() {
     let bodies: Vec<_> = seen.iter().map(|req| req.body.as_slice()).collect();
     assert_eq!(
         bodies,
-        [&[1, 128, 255, 4][..], &[128, 255], &[255], "é".as_bytes()]
+        [
+            &[1, 128, 255, 4][..],
+            &[128, 255],
+            &[255],
+            "é".as_bytes(),
+            "語🌐".as_bytes(),
+            &[1, 128, 255, 4],
+            &[1, 128],
+            &[1, 128, 255],
+            &[1, 128, 255, 0],
+            &[],
+        ]
     );
 }
 

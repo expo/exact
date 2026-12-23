@@ -951,11 +951,72 @@ fn http_headroom(vm: &Vm) -> usize {
 }
 
 fn http_bytes(vm: &Vm, body: JsValue) -> Option<&[u8]> {
-    use ibex_seam::views::as_bytes;
-    as_bytes(vm, body).or_else(|| {
-        let (buffer, start, len) = ibex_vm::dataview::try_dataview_parts(vm, body)?;
-        as_bytes(vm, JsValue::from_object(buffer))?.get(start..start.checked_add(len)?)
-    })
+    use ibex_heap::{ArrayBufferCell, CellHeader, CellKind, TypedArrayCell};
+    let view = ibex_vm::dataview::try_dataview_parts(vm, body);
+    let source = view.map_or(body, |(buffer, _, _)| JsValue::from_object(buffer));
+    let bytes = ibex_seam::views::as_bytes(vm, source)?;
+    if bytes.is_empty() {
+        // as_bytes also returns an empty slice after transfer. Only an attached
+        // buffer can mean an intentionally empty upload.
+        let raw = vm.heap.ptr_to_raw(source.as_ptr()?);
+        // SAFETY: as_bytes verified the cell kind and the borrow prevents GC.
+        let handle = unsafe {
+            match (*raw.cast::<CellHeader>()).kind()? {
+                CellKind::ArrayBuffer => (*raw.cast::<ArrayBufferCell>()).ept_handle,
+                CellKind::TypedArray => (*raw.cast::<TypedArrayCell>()).ept_handle,
+                _ => return None,
+            }
+        };
+        if !vm.heap.ept.is_buffer_attached(handle) {
+            return None;
+        }
+    }
+    match view {
+        Some((_, start, len)) => bytes.get(start..start.checked_add(len)?),
+        None => Some(bytes),
+    }
+}
+
+fn http_body(vm: &mut Vm, body: JsValue) -> Result<Vec<u8>, JsValue> {
+    use ibex_seam::views::{as_latin1_bytes, as_utf16_bytes};
+    fn encode(chars: impl Iterator<Item = char> + Clone, limit: usize) -> Option<Vec<u8>> {
+        let len = chars.clone().map(char::len_utf8).sum::<usize>();
+        (len <= limit).then(|| {
+            let mut text = String::with_capacity(len);
+            text.extend(chars);
+            text.into_bytes()
+        })
+    }
+    if body.is_undefined() {
+        return Ok(Vec::new());
+    }
+    let limit = http_headroom(vm);
+    let copy = |bytes: &[u8]| (bytes.len() <= limit).then(|| bytes.to_vec());
+    let bytes = if let Some(raw) = as_latin1_bytes(vm, body) {
+        if raw.is_ascii() {
+            copy(raw)
+        } else {
+            encode(raw.iter().copied().map(char::from), limit)
+        }
+    } else if let Some(raw) = as_utf16_bytes(vm, body) {
+        let units = raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes);
+        encode(
+            char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+            limit,
+        )
+    } else if let Some(bytes) = http_bytes(vm, body) {
+        copy(bytes)
+    } else {
+        return Err(vm.make_type_error(
+            "fetch: body must be a string, an attached ArrayBuffer or an in-bounds view",
+        ));
+    };
+    bytes.ok_or_else(|| vm.make_range_error("request exceeds VM heap headroom"))
 }
 
 fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
@@ -977,20 +1038,7 @@ fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
         }
     };
     let body = field(vm, "body")?;
-    let body = if body.is_undefined() {
-        Vec::new()
-    } else if let Some(text) = js_str(vm, body) {
-        text.into_owned().into_bytes()
-    } else {
-        match http_bytes(vm, body) {
-            Some(bytes) => bytes.to_vec(),
-            None => {
-                return Err(
-                    vm.make_type_error("fetch: body must be a string, an ArrayBuffer or a view")
-                )
-            }
-        }
-    };
+    let body = http_body(vm, body)?;
     let headers = field(vm, "headers")?;
     if headers.is_undefined() {
         return Ok((method, Vec::new(), body));
@@ -1004,7 +1052,9 @@ fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
     };
     // Many fields can reference one string. Bound their combined size before
     // expanding those references into separate native copies.
-    let mut remaining = http_headroom(vm).saturating_sub(body.len());
+    let Some(mut remaining) = http_headroom(vm).checked_sub(body.len()) else {
+        return Err(vm.make_range_error("request exceeds VM heap headroom"));
+    };
     let mut pairs = Vec::new();
     for entry in list {
         let pair = ArrayView::new(vm, entry);
@@ -1019,6 +1069,26 @@ fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
         pairs.push((name.into_owned(), value.into_owned()));
     }
     Ok((method, pairs, body))
+}
+
+#[test]
+fn an_oversized_body_is_refused_before_reading_headers() {
+    for binary in [false, true] {
+        let mut vm = Vm::new(ibex_vm::VmConfig::default()).unwrap();
+        let body = if binary {
+            JsValue::from_object(ibex_vm::typed_array::alloc_array_buffer(&mut vm, 8193).unwrap())
+        } else {
+            JsValue::from_string(vm.alloc_str(&"語".repeat(3000)).unwrap())
+        };
+        // Reading the invalid headers first would give a TypeError.
+        let options =
+            wrap_frozen_binding(&mut vm, &[("body", body), ("headers", JsValue::FALSE)]).unwrap();
+        vm.heap.max_heap_bytes = vm.heap.charged_bytes() + 8192;
+        let exception = http_options(&mut vm, options).unwrap_err();
+        let name = vm.roots.atoms.intern("name");
+        let kind = get_prop_result(&mut vm, exception, name, None).unwrap();
+        assert_eq!(js_str(&vm, kind).as_deref(), Some("RangeError"));
+    }
 }
 
 fn http_response_js(

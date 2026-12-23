@@ -64,19 +64,23 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
   ) {
     guard let http = response as? HTTPURLResponse else { return completionHandler(.cancel) }
     var bytes = 3
-    var fields: [String] = []
-    for (key, field) in http.allHeaderFields {
+    let fields = http.allHeaderFields
+    for (key, field) in fields {
       guard let name = key as? String, let value = field as? String,
         !name.utf8.contains(10), !value.utf8.contains(10)
       else {
         return completionHandler(.cancel)
       }
       bytes += name.utf8.count + value.utf8.count
-      fields.append(name)
-      fields.append(value)
     }
     guard event(out, 4, 0, nil, bytes) else { return completionHandler(.cancel) }
-    let text = Data(fields.joined(separator: "\n").utf8)
+    var text = Data(capacity: bytes + fields.count * 2)
+    for case (let name as String, let value as String) in fields {
+      if !text.isEmpty { text.append(10) }
+      text.append(contentsOf: name.utf8)
+      text.append(10)
+      text.append(contentsOf: value.utf8)
+    }
     completionHandler(send(0, UInt16(clamping: http.statusCode), text) ? .allow : .cancel)
   }
 
