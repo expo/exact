@@ -242,7 +242,7 @@ impl Selected {
             && !hatches
             && !(standalone && self.config.clipboard_writer)
             && !screen
-            && !(per_app && (self.config.timer_delays || !plan.declared_defaults().is_empty()))
+            && !(per_app && self.config.timer_delays)
             && !self.config.button_metrics
         {
             return Ok(());

@@ -28,10 +28,14 @@ fn readers(plan: &str) -> (bool, bool, bool) {
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
         // Hello emits its links in the final crate, after its plan dependencies build.
-        println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
-        let dynamic = std::env::var_os("EXACT_ANDROID_PLAN").is_none()
-            && std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
-        return (false, true, dynamic);
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+            println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
+            if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
+                return (false, true, false);
+            }
+        }
+        let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
+        return (false, true, defaults);
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());

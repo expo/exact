@@ -554,14 +554,14 @@ fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
             .iter()
             .all(|args| args.iter().any(|s| s.contains("exact_no_field_defaults"))));
     }
-    for (default, per_app) in [("", false), (" = false", true)] {
-        let plan = contract::compile(&format!(
-            "type Row = {{ pin: bool{default} }}\ncomponent App:\n  resource row = load() as shape Row\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n"
-        )).unwrap();
-        let mut selected = Selected::of(&BuildAction::Link);
+    let plan = contract::compile_path(&crate::root().join("apps/notes/app.contract")).unwrap();
+    for development in [false, true] {
+        let mut selected = Selected::for_build(&BuildAction::Link, development);
         selected
-            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
             .unwrap();
-        assert_eq!(selected.is_core(), per_app);
+        let (dedicated, archive) = selected.select_session_archive(Some(&plan), false, false, None);
+        assert!(!dedicated, "Notes exercises the general session");
+        assert!(archive.unwrap().field_defaults);
     }
 }
