@@ -1,7 +1,7 @@
 //! Single-line controls share the offered-change path when a change is awaited.
 //! An input reader can settle directly against its last published string.
 use super::{compact_parts, facts::tested, owned, pick, Hooks, RowHooks};
-use crate::control_emission::{optional, when};
+use crate::control_emission::optional;
 use crate::events::Template;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -66,12 +66,22 @@ impl Hooks {
     }
 
     pub(super) fn text_activation(&self, adopting: bool) -> Result<String, String> {
+        if !self.input_text() {
+            return self.shared_activation(adopting);
+        }
         let early = self.activates_early();
         let guard = pick(self.unbound_text, "n.model!==undefined&&");
-        let on_early = when(early);
-        let repaint = early && self.routed && self.text_node.is_none();
-        let resume = on_early("if(n._hold&&e){if(document.hidden)return 'Dropped';n._hold=false;if(e.isComposing)n.composing=true;}");
+        let visits = pick(
+            self.development,
+            "$work.controlVisits=($work.controlVisits||0)+1;",
+        );
+        let hold = pick(early, "&&!n._hold");
+        let clear = pick(early, "n._hold=false;");
         let release = pick(early && adopting, "function textHold(n,p){n._hold=p;const release=()=>{if(n._hold&&!document.hidden){n._hold=false;controlRepair(n);}};n.addEventListener('keyup',e=>{if(!e.isComposing)release();});n.addEventListener('blur',release);}");
+        let resume = pick(
+            early,
+            "if(n._hold&&e){if(document.hidden)return 'Dropped';n._hold=false;if(e.isComposing)n.composing=true;}",
+        );
         let plain = pick(self.general_events, "if(!n._control)return run(e);");
         let all_read = self.all_read();
         // A press on any node shares this door where the field has an event besides `input`,
@@ -95,19 +105,38 @@ impl Hooks {
                 ("live", live),
                 ("retired", pick(self.removable, "||n._retired")),
                 ("replay", pick(self.presses, "!n._replay&&")),
-                ("repaint", pick(repaint, "delete n._restored;")),
+                (
+                    "repaint",
+                    pick(
+                        early && self.routed && self.text_node.is_none(),
+                        "delete n._restored;",
+                    ),
+                ),
                 ("write", self.write_value()),
                 ("guard", guard),
-                ("hold", on_early("&&!n._hold")),
-                ("work", pick(self.development, super::VISIT)),
+                ("hold", hold),
+                ("work", visits),
                 ("plain", plain),
                 ("detail", pick(self.input_detail, "raw:e,field:n,")),
                 ("resume", resume),
-                ("heard", pick(shared, "p&&")),
-                ("start", on_early("n._hold=false;")),
-                ("observed", self.observed_input()),
+                (
+                    "heard",
+                    if self.general_events {
+                        "if(p&&n.composing)n._heard=p.value;"
+                    } else {
+                        "if(n.composing)n._heard=p.value;"
+                    },
+                ),
+                ("start", clear),
+                (
+                    "observed",
+                    pick(self.routed && self.presses, super::OBSERVED_INPUT),
+                ),
                 ("initial", if self.routed { "n.value" } else { "undefined" }),
-                ("end", on_early(super::HOLD_END)),
+                (
+                    "end",
+                    pick(early, "if(n._hold?.value!==n.value)n._hold=false;"),
+                ),
                 ("ime", self.retire_ime(adopting)),
                 ("release", release),
             ],
@@ -168,7 +197,7 @@ impl Hooks {
             &[
                 ("order", order),
                 ("bound", pick(self.unbound_text, "&&n.model!==undefined")),
-                ("held", on_early("&&p.value!==n._hold?.value")),
+                ("held", pick(early, "&&p.value!==n._hold?.value")),
                 (
                     "consumed",
                     pick(early && self.routed, super::CONSUMED_RESTORATION),

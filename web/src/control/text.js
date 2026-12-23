@@ -8,7 +8,7 @@ function controlRun(n,e,run,p){
   /*control.plain*/
   /*control.blocked*/
   /*control.resume*/
-  if(/*control.heard*/n.composing)n._heard=p.value;
+  /*control.heard*/
   try{return run(p?{target:p,/*control.detail*/stopPropagation:()=>e?.stopPropagation?.()}:e)}
   finally{/*control.live*/controlRepair(n);}
 }

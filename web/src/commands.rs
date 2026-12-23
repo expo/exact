@@ -39,7 +39,7 @@ pub(crate) struct Selection {
     reveal: bool,
     seek: bool,
     geometry: bool,
-    pub(crate) range: bool,
+    range: bool,
     popover: bool,
     pub(crate) context: bool,
     element_command: bool,
@@ -165,6 +165,12 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         seen.focus = seen.context || plan.facts.mounted_refs;
         seen.browser = seen.focus;
         for instruction in crate::active::walk(plan, roots) {
+            if instruction.op == Opcode::Command
+                && instruction.args[1] == 7
+                && plan.str(exact_plan::StrId(instruction.args[0] as u32)) == "scrollIntoView"
+            {
+                seen.seek = true;
+            }
             if instruction.op == Opcode::Call {
                 use exact_plan::Stdlib;
                 match Stdlib::from_wire(instruction.args[0] as u8) {
@@ -183,7 +189,6 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 continue;
             }
             let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
-            seen.seek |= name == "scrollIntoView" && instruction.args[1] == 7;
             match name {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
@@ -751,7 +756,6 @@ pub(crate) fn wire(
                 selection.context,
             ));
         }
-        script.push_if(selection.range, include_str!("field-range.js"));
         script.push_if(selection.range, include_str!("range-frame.js"));
         script.push_if(selection.field_command, include_str!("field-command.js"));
         script.push_if(selection.element_command, "function elementCommand([method,id,...args],key){focusById(id,key,node=>{if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");

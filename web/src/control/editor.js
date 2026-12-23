@@ -1,7 +1,7 @@
 function controlEditor(n){
   /*control.ime*/
   if(n._editor)return;n._editor=true;
-  /*control.watch*/
+  /*control.caret*/
   /*control.editor-input*/
   n.addEventListener('compositionstart',()=>{
     /*control.start-live*/
@@ -12,7 +12,7 @@ function controlEditor(n){
     /*control.end-live*/
     /*control.hold-end*//*control.commit*/
     n.composing=false;
-    /*control.settle*//*control.end-mark*/
+    /*control.debt*//*control.settle*//*control.end-mark*/
   }
   n.addEventListener('compositionend',finish);
   n.addEventListener('focusout',()=>{if(!document.hidden)finish({type:'compositionend',stopPropagation(){}});});
