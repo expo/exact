@@ -380,6 +380,8 @@ pub struct PlistOptions {
     pub query_schemes: Vec<String>,
     pub url_schemes: Vec<String>,
     pub protocol_routes: BTreeMap<String, String>,
+    pub haptic_patterns: BTreeMap<String, String>,
+    pub haptic_audio: bool,
     pub authentication_schemes: Vec<String>,
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
@@ -547,6 +549,13 @@ impl XmlPlist {
     fn bool_entry(&mut self, key: &str, val: bool) {
         let _ = write!(self.0, "<key>{}</key><{val}/>", xml_escape(key));
     }
+    fn str_dict(&mut self, key: &str, entries: &BTreeMap<String, String>) {
+        let _ = write!(self.0, "<key>{}</key><dict>", xml_escape(key));
+        for (name, value) in entries {
+            self.str_entry(name, value);
+        }
+        self.0.push_str("</dict>\n");
+    }
     fn str_array(&mut self, key: &str, vals: &[impl AsRef<str>]) {
         if vals.is_empty() {
             return;
@@ -600,6 +609,10 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     }
     w.nl();
     w.str_array("ExactAuthenticationSchemes", &opts.authentication_schemes);
+    if !opts.haptic_patterns.is_empty() {
+        w.str_dict("ExactHapticPatterns", &opts.haptic_patterns);
+        w.bool_entry("ExactHapticAudio", opts.haptic_audio);
+    }
     if let Some([light, dark]) = opts.app_accent {
         let _ = writeln!(w.0, "<key>ExactAccentColor</key><array><integer>{light}</integer><integer>{dark}</integer></array>");
     }
@@ -611,11 +624,7 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         w.0.push_str("</array></dict></array>\n");
     }
     if !opts.protocol_routes.is_empty() {
-        w.0.push_str("<key>ExactProtocolRoutes</key><dict>");
-        for (scheme, template) in &opts.protocol_routes {
-            w.str_entry(scheme, template);
-        }
-        w.0.push_str("</dict>\n");
+        w.str_dict("ExactProtocolRoutes", &opts.protocol_routes);
     }
     let multiple_scenes = opts.multiple_scenes;
     let scene_delegate = format!("{}.SceneDelegate", opts.module_name);

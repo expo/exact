@@ -367,6 +367,10 @@ impl Selected {
         self.is_dynamic_core() && !self.module_host
     }
 
+    pub(super) fn is_stamp_template(&self, resident: Option<&super::prebuilt::Recipe>) -> bool {
+        self.is_stamp_device() || resident.is_some_and(|recipe| recipe.stampable)
+    }
+
     pub(super) fn vector_data(
         &self,
         plan: &exact_plan::Plan,

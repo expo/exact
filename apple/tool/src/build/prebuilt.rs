@@ -577,7 +577,7 @@ pub(super) fn stamp_with<'a>(
         resident::Resident::validate(session, app)?;
     }
     resident::check_swift(app, &manifest, &plan)?;
-    let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
+    let haptics = haptics::for_plan(app, &manifest.json, &plan)?;
     let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None)?;
     let output = output()?;
     let drawers = surfaces.drawers;
