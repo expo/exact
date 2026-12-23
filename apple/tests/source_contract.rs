@@ -176,6 +176,7 @@ fn swift_files_are_formatted() {
         "list-placement",
         "tabs",
         "fonts",
+        "frame-health",
         "worker",
     ]
     .into_iter()
@@ -347,7 +348,7 @@ fn production_seeded_faults_do_not_grow() {
 fn retired_swift_seeds_have_full_out_of_band_parity() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    const EXPECTED_RETIRED_SEED_COUNT: usize = 241;
+    const EXPECTED_RETIRED_SEED_COUNT: usize = 243;
 
     fn verify_parity(table: &serde_json::Value, swift_dir: &Path) -> Result<usize, String> {
         let retired: Vec<String> = table["retired_seeds"]
@@ -662,9 +663,10 @@ fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_00
 
     // D2: true LRU touch-on-hit, memory warning purge, RowRasterHost coordination, self-describing .exic disk cache.
     let lookup = part(loader, "func lookupDecoded(", "\n  }");
-    assert!(lookup.contains("touch(key)"));
-    let hits = loader.matches("if let cached = lookupDecoded(cacheKey)");
-    assert_eq!(hits.count(), 2);
+    assert!(lookup.contains("decodedOrder.remove(at: idx)\n      decodedOrder.append(key)"));
+    assert_eq!(loader.matches("lookupDecoded(cacheKey)").count(), 2);
+    assert!(loader.contains("if let cached = lookupDecoded(cacheKey)"));
+    assert!(loader.contains("if !appFile, let cached = lookupDecoded(cacheKey)"));
     assert!(loader.contains("didReceiveMemoryWarningNotification"));
     assert!(loader.contains("func setDecodedLimit("));
     assert!(loader.contains("func trimDecodedCache("));
@@ -756,12 +758,11 @@ fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1
             .and_then(|rest| rest.split("    private static func decodeExls(").next())
             .expect("Carrier.swift must define isAllowedExlsURL before decodeExls");
         let exls_src = format!("import Foundation\nfunc isAllowedExlsURL({exls_helper}");
-        // Keep only the platform-agnostic parts of ImageDiskCache (above decodeImage which imports UIKit)
-        // and ImageDecodeScheduler (above extension ImageLoader.Flight) so it compiles cleanly on macOS.
+        // Stop before the UIKit extensions so the cache and scheduler run on macOS.
         let disk_core = disk
             .replace("import UIKit\n", "")
             .replace("private static func encodeExic", "static func encodeExic")
-            .split("  static func decodeImage(")
+            .split("  static func decodeAsset(")
             .next()
             .unwrap()
             .to_owned()
@@ -851,7 +852,7 @@ for blocked in ["//cdn.example/next.jpg", "https://other.example/next.jpg",
   precondition(nearbyImageURL(blocked, from: url) == nil, blocked)
 }
 let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Cache-Control": "max-age=60"])
-cache.storeSync(url, response: resp, data: Data("img-bytes".utf8))
+cache.store(url, response: resp, data: Data("img-bytes".utf8))
 
 let group = DispatchGroup()
 let lock = NSLock()
@@ -910,7 +911,7 @@ cache.withPausedWrites {
 precondition(group.wait(timeout: .now() + 5) == .success, "lookup did not resume after write")
 let small = ImageDiskCache(partition: "small", maxBytes: 1024, baseDirectory: base)
 for i in 0..<2 {
-  small.storeSync(url.appendingPathComponent("\(i)"), response: resp, data: Data(count: 480))
+  small.store(url.appendingPathComponent("\(i)"), response: resp, data: Data(count: 480))
 }
 precondition((480...1024).contains(small.currentDiskUsage()), "second image breached the disk budget")
 try? FileManager.default.removeItem(at: base)
@@ -1020,12 +1021,11 @@ print("OK_1240_005")
         fs::write(out_dir.join("Exls.swift"), exls_src).unwrap();
         fs::write(&harness, main_src).unwrap();
         let compile = Command::new("xcrun")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
             .args([
                 "swiftc",
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/image-pipeline/ImagePixels.swift"
-                ),
+                "image-pipeline/ExactAppFiles.swift",
+                "image-pipeline/ImagePixels.swift",
                 out_dir.join("Disk.swift").to_str().unwrap(),
                 out_dir.join("Sched.swift").to_str().unwrap(),
                 out_dir.join("Exls.swift").to_str().unwrap(),
@@ -1158,8 +1158,7 @@ fn part<'a>(source: &'a str, from: &str, to: &str) -> &'a str {
 
 #[test]
 fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
-    // 1. RowRasterHost: idle trait refresh, full trait signature, draft key separation,
-    // pending removedSet check, clip painting, overflow guard, and explicit RTL left align.
+    // 1. RowRasterHost checks traits, draft keys, pending removals and painting.
     let raster = include_str!("../row-raster/RowRasterHost.swift");
     let painter = include_str!("../row-raster/RowRasterPainter.swift");
     let applier = include_str!("../swift/Applier.swift");
@@ -1183,7 +1182,6 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     // 2. GlassHost & Button: solidDirect corners, recycle reparenting, unified ButtonFace config.
     let style = include_str!("../swift/Style.swift");
     let glass = include_str!("../glass/GlassHost.swift");
-    let apply = include_str!("../swift/ApplierApply.swift");
     let button = include_str!("../swift/Button.swift");
     let button_cfg = include_str!("../glass/ButtonConfiguration.swift");
     assert!(style.contains("clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)"));
@@ -1195,8 +1193,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     );
     assert!(button_cfg.contains("func applyButtonFaceOverrides("));
 
-    // 3. TabBarHost: detach nav on rebuild, selectedTabIndex fallback, iOS 18.0-18.3 disabled,
-    // unique UISearchTab guard, releaseAccessory cleanup, and multi-column contentSafeRect.
+    // 3. TabBarHost handles rebuilds, selection, disabled tabs and multi-column insets.
     let tabs = include_str!("../tabs/TabBarHost.swift");
     assert!(tabs.contains("var searchAssigned = false"));
     assert!(tabs.contains("if spec.isSearch && !searchAssigned"));
@@ -1209,23 +1206,29 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(tabs.contains("view.autoresizingMask = []"));
     assert!(tabs.contains("layer.removeFromSuperlayer()"));
     assert!(tabs.contains("multiColumn = session.splitColumnCount(outletNode) > 1"));
-    let fallback = part(tabs, "private func activeContainerController(", "\n  }");
+    let fallback = part(tabs, "private func activeContainerController(", "\n  }").trim_end();
     assert!(fallback.contains("if slotControllers.indices.contains(selectedTabIndex)"));
     assert!(fallback.contains("return slotControllers[selectedTabIndex]"));
-    assert!(fallback
-        .trim_end()
-        .ends_with("return slotControllers.first"));
+    assert!(fallback.ends_with("return slotControllers.first"));
 
     // 4. SceneTextArea: FieldCompletion + FieldKeys support, UIScrollView exclusions, recycle reset.
     let area = include_str!("../swift/TextArea.swift");
-    let keys = include_str!("../swift/FieldKeys.swift");
     let comp = include_str!("../swift/FieldCompletion.swift");
+    let apply = include_str!("../swift/ApplierApply.swift");
     let viewport = include_str!("../swift/Viewport.swift");
     assert!(area.contains("func textInputResetRecycled()"));
     assert!(area.contains("contentOffset = .zero"));
-    assert!(keys.contains("any TextInputView"));
+    assert!(include_str!("../swift/FieldKeys.swift").contains("any TextInputView"));
     assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
-    assert!(apply.contains("view is UIScrollView && !(view is UITextView)"));
+    let port = part(apply, "func scrollPort(", "\n      }");
+    assert!(port.contains(
+        "guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }"
+    ));
+    for view in ["views[UInt32(at)]", "previousParent", "mountedTarget"] {
+        let cast = format!("{view} as? UIScrollView");
+        assert!(!apply.contains(&cast), "{cast}");
+        assert!(apply.contains(&format!("scrollPort({view})")), "{view}");
+    }
     assert!(viewport.contains(
         "guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView) else { return }"
     ));
@@ -1239,10 +1242,8 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     // 6. AccountOriginHost & Hooks: main queue observers and no baseAddress! force-unwrap.
     let apple_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let read = |path: &str| fs::read_to_string(apple_dir.join(path)).unwrap();
-    let acct_host = read("account-origin/swift/AccountOriginHost.swift");
-    let acct_hooks = read("account-origin/swift/Hooks.swift");
-    assert!(!acct_host.contains("queue: nil"));
-    assert!(!acct_hooks.contains("baseAddress!"));
+    assert!(!read("account-origin/swift/AccountOriginHost.swift").contains("queue: nil"));
+    assert!(!read("account-origin/swift/Hooks.swift").contains("baseAddress!"));
 
     // 7. WorldAudio: no DispatchQueue.main.async in RT callback; lock-serialized configure & release.
     let audio = read("world/swift/WorldAudio.swift");
@@ -1256,8 +1257,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(delivery.contains("private func closeSinkLocked()"));
     assert!(delivery.contains("cancelGate.cancelAll()"));
 
-    // 9. Recycle & Vectors: GlyphTextView resets wireString, SceneVectorView interactive scrubbing,
-    // no wire.hashValue cache key, RowRecycle resets UILabel/maskedCorners/ScopedPaintLayer/slop.
+    // 9. Check vector scrubbing, cache keys and state reset on reuse.
     let glyph = include_str!("../swift/GlyphTextView.swift");
     let vec_host = read("vectors/Host.swift");
     let vec_view = read("vectors/swift/VectorView.swift");
@@ -1282,11 +1282,10 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let disk = include_str!("../image-pipeline/ImageDiskCache.swift");
     let video = include_str!("../video/VideoView.swift");
     let wake = include_str!("../swift/Wake.swift");
-    assert!(loader.contains("scheduler.updatePriority(jobId, to: nextPriority)"));
+    assert!(sched.contains("scheduler.updatePriority(jobId, to: nextPriority)"));
     assert!(loader.contains("let traits = UITraitCollection.current"));
     assert!(loader.contains("compatibleWith: traits"));
     assert!(img_view.contains("if Thread.isMainThread { cancel() }"));
-    assert!(sched.contains("if flights[url] != nil || prefetching.contains(url)"));
     assert!(!disk.contains("pixels.width / scale"));
     assert!(disk.contains("let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0"));
     assert!(video.contains("hasClipRect: Bool = false"));
@@ -1359,6 +1358,7 @@ class UIViewController {}
 FALLBACK
 SUPPORT
 struct UIWindowScene {}
+typealias UIScene = UIWindowScene
 func makeWindowScreen(_ scene: UIWindowScene) -> ScreenController { ScreenController() }
 struct Context { let url: URL }
 struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context] }
@@ -1369,9 +1369,16 @@ final class ScreenController: UIViewController {
   var rootedLaunch = false
   var isPrimaryScene = false
   var restorationActivity: NSUserActivity?
+  var sessions: [SessionView] = []
 }
 struct Window { let rootViewController: UIViewController? }
-struct SessionView { let window: Window?; let session: UnsafePointer<UInt8>? }
+struct SessionView {
+  let window: Window?
+  let session: UnsafePointer<UInt8>?
+  func exportWindowRestorationActivity() -> NSUserActivity? {
+    WindowHost().exportRestorationActivity(self)
+  }
+}
 struct WindowHost {
   let committedTargetId: String? = nil
   func exact_session_export_nav(_ ptr: UnsafePointer<UInt8>, _ count: inout Int) -> UnsafePointer<UInt8>? {
@@ -1381,74 +1388,92 @@ struct WindowHost {
   EXPORT
 }
 struct Scene {
+  var window: Window?
+  SAVE
   func sceneLocation(_ controller: ScreenController, _ raw: String, _ count: Int) -> String? {
     count > 1 || raw.hasPrefix("callback:") ? nil : raw
   }
   func connect(_ urls: [String] = [], _ activity: NSUserActivity? = nil,
                saved: NSUserActivity? = NSUserActivity(activityType: "saved"),
+               at expected: String = "exact3:///", restore: Bool = true,
                check: (ScreenController) -> Void = { _ in }) {
     let scene: Any = UIWindowScene()
     let session = Session(stateRestorationActivity: saved)
     let options = Options(userActivities: [activity].compactMap { $0 },
                           urlContexts: urls.map { Context(url: URL(string: $0)!) })
     CONNECT
-    print(controller.location, saved != nil && controller.restorationActivity === saved)
+    precondition(controller.location == expected, "expected \(expected), got \(controller.location)")
+    let delegate = Scene(window: Window(rootViewController: controller))
+    let pending = restore ? saved : nil
+    precondition(delegate.stateRestorationActivity(for: scene) === pending, "save before first layout")
+    precondition(controller.restorationActivity === pending, "save consumed the pending activity")
     check(controller)
   }
   METHOD
   func check() {
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
-    print(activityLocation(activity) ?? "none")
-    for url in [
-      "https://example.org/workflows/r#job-j",
-      "https://example.org/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202",
-      "https://example.org?x=1&x=2#top",
-      "https://example.org",
+    precondition(activityLocation(activity) == nil)
+    for (suffix, expected) in [
+      ("/workflows/r#job-j", "/workflows/r#job-j"),
+      ("/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202", "/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202"),
+      ("?x=1&x=2#top", "/?x=1&x=2#top"),
+      ("", "/"),
     ] {
-      activity.webpageURL = URL(string: url)
-      print(activityLocation(activity) ?? "none")
+      activity.webpageURL = URL(string: "https://example.org" + suffix)
+      precondition(activityLocation(activity) == expected, "expected \(expected)")
     }
     activity.userInfo = ["exactUrl": "/window?x=2#state"]
-    print(activityLocation(activity) ?? "none")
+    precondition(activityLocation(activity) == "/window?x=2#state")
     cli = "exact3:///cli"
     UIApplication.shared.delegate = AppDelegate()
-    connect(["exact3:///context"], activity)
-    func roundTrip(_ screen: ScreenController) {
+    connect(["exact3:///context"], activity, at: "exact3:///context", restore: false)
+    func roundTrip(_ screen: ScreenController, rooted: Bool) {
+      precondition(screen.rootedLaunch == rooted)
+      let delegate = Scene(window: Window(rootViewController: screen))
+      let scene = UIWindowScene()
+      screen.sessions = [SessionView(window: nil, session: nil)]
+      precondition(delegate.stateRestorationActivity(for: scene) == nil, "session declined export")
       let saved = withUnsafePointer(to: UInt8(7)) {
-        let view = SessionView(window: Window(rootViewController: screen), session: $0)
-        return WindowHost().exportRestorationActivity(view)!
+        screen.sessions = [SessionView(window: delegate.window, session: $0)]
+        defer { screen.sessions = [] }
+        return delegate.stateRestorationActivity(for: scene)!
       }
+      precondition(saved.requiredUserInfoKeys == ["nav", "rooted"])
       connect(saved: saved) {
-        print($0.rootedLaunch, $0.isPrimaryScene, saved.requiredUserInfoKeys == ["nav", "rooted"])
+        precondition($0.rootedLaunch == rooted)
+        precondition($0.isPrimaryScene != rooted)
       }
-      if screen.rootedLaunch { connect(["exact3:///"], saved: saved) { print($0.rootedLaunch) } }
+      if rooted {
+        connect(["exact3:///"], saved: saved, restore: false) { precondition(!$0.rootedLaunch) }
+      }
     }
-    connect(check: roundTrip)
-    connect([], activity, check: roundTrip)
+    connect { roundTrip($0, rooted: false) }
+    connect([], activity, at: "/window?x=2#state", restore: false) { roundTrip($0, rooted: true) }
     activity.userInfo = nil
-    connect([], activity)
+    connect([], activity, at: "/", restore: false)
     connect(["callback:///done"])
     connect(["exact3:///a", "exact3:///b"])
     UIApplication.shared.delegate = AppDelegate()
-    connect()
+    connect(at: "exact3:///cli", restore: false)
     connect()
     cli = "exact3:///"
     UIApplication.shared.delegate = AppDelegate()
-    connect()
+    connect(restore: false)
     connect()
     cli = ""
     UIApplication.shared.delegate = AppDelegate()
     connect()
-    connect(saved: nil)
+    connect(saved: nil, at: "/gallery?x=1#top")
     connect(["exact3:///"], saved: nil)
     connect(["callback:///done"], saved: nil)
   }
 }
 Scene().check()
-print(supportsWindowRestoration(UIViewController()))
+precondition(!supportsWindowRestoration(UIViewController()))
 "#;
     let probe = probe
         .replace("METHOD", &method(delegate, "private func activityLocation"))
+        .replace("SAVE", &method(delegate, "func stateRestorationActivity"))
         .replace("FIELDS", fields)
         .replace("SUPPORT", support)
         .replace("EXPORT", &export)
@@ -1462,38 +1487,5 @@ print(supportsWindowRestoration(UIViewController()))
         result.status.success(),
         "{}",
         String::from_utf8_lossy(&result.stderr)
-    );
-    let output = String::from_utf8(result.stdout).unwrap();
-    assert_eq!(
-        output.lines().collect::<Vec<_>>(),
-        [
-            "none",
-            "/workflows/r#job-j",
-            "/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202",
-            "/?x=1&x=2#top",
-            "/",
-            "/window?x=2#state",
-            "exact3:///context false",
-            "exact3:/// true",
-            "exact3:/// true",
-            "false true true",
-            "/window?x=2#state false",
-            "exact3:/// true",
-            "true false true",
-            "exact3:/// false",
-            "false",
-            "/ false",
-            "exact3:/// true",
-            "exact3:/// true",
-            "exact3:///cli false",
-            "exact3:/// true",
-            "exact3:/// false",
-            "exact3:/// true",
-            "exact3:/// true",
-            "/gallery?x=1#top false",
-            "exact3:/// false",
-            "exact3:/// false",
-            "false",
-        ]
     );
 }

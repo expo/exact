@@ -68,11 +68,21 @@ pub const SHADOW_KOTLIN: &str = include_str!(concat!(env!("OUT_DIR"), "/ShadowWi
 mod apply_work;
 #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
 mod entry_index;
+#[cfg(not(exact_core_no_std))]
+mod placement;
+#[cfg(not(exact_core_no_std))]
+pub mod stacking;
+#[cfg(not(exact_core_no_std))]
+pub use placement::Placement;
+#[cfg(exact_native)]
+mod positions;
 mod producer;
 mod read;
 pub mod reorder_payload;
 #[cfg(any(test, exact_chunked_rows))]
 mod rows;
+#[cfg(not(exact_core_no_std))]
+pub mod scroll_rows;
 pub use reorder_payload::{
     parse_reorder_drop_payload, ReorderDropPayload, REORDER_DROP_MAX_PAYLOAD_BYTES,
 };
@@ -149,7 +159,7 @@ scene_headers!(NATIVE_IMAGES_C_HEADER, NATIVE_IMAGES_SWIFT, "-images-native");
 #[cfg(feature = "native_headers")]
 pub enum OptionalHeaders {
     Native(bool, bool, bool, bool, bool, bool),
-    Shortcuts(bool, bool, bool, bool),
+    Standalone(bool, bool, bool, bool, bool, bool),
 }
 
 #[cfg(feature = "native_headers")]

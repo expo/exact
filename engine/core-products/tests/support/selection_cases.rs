@@ -24,24 +24,46 @@ pub const UIKIT: &[(&str, &str, &str, &str)] = &[
         "",
     ),
     (
+        "blur-identical",
+        r#"component App:
+  state ok = true
+  state query = ""
+  derive effect = ok ? "blur(2px)" : "blur(2px)"
+  view:
+    column:
+      let empty = query == ""
+      text "Lake" filter=effect
+      text "Peak" filter=(empty ? "none" : "none")
+"#,
+        "blur(2px)",
+        "none",
+    ),
+    (
         "blur-query",
         r#"component App:
   state query = " "
   state shown = true
-  derive effect = query.trim().isEmpty() ? "blur(4px)" : "none"
+  state names: string[2] = ["Lake", "Peak"]
+  derive prefix = names.slice(0, 0)
+  derive rows = prefix.concat(names)
+  derive live = query
+  action swap:
+    names = ["Peak", "Lake"]
   action change:
     query = query == " " ? "Lake" : " "
   action toggle:
     shown = !shown
   view:
     column:
+      let effect = query.trim().isEmpty() ? "blur(4px)" : "none"
+      button "Swap" press=swap testId="swap"
       button "Change" press=change testId="change"
       button "Toggle" press=toggle testId="toggle"
       if shown:
-        for name in ["Lake", "Peak"] key=name:
-          text name testId=name filter=(name == "Lake" ? effect : "none")
+        for name, i in rows key=name:
+          text name testId=name filter=(i == 0 ? effect : "none")
         Panel(label="Fixed", query=" ")
-        Panel(label="Live", query=query)
+        Panel(label="Live", query=live)
 component Panel(label: string, query: string):
   derive effect = query.trim().isEmpty() ? "none" : "blur(3px)"
   view:
@@ -205,7 +227,8 @@ component App:
       button "Switch" testId="switch" press=switchPane
       button "Shift" testId="shift" press=shift
       if seen:
-        view testId="notice" position="absolute" top=(pane ? tablet(gap) : phone(gap)) left=`calc(env(safe-area-inset-left) - ${gap}px)` width=48 height=44
+        view testId="notice" position="absolute" top=(pane ? tablet(gap) : phone(gap)) left=`calc(env(safe-area-inset-left) - ${gap}px)` width=`calc(50% - 8px - ${gap}px)` height=`calc(0% - 4px + ${gap}px)`
+        view testId="end" position="absolute" right=(pane ? `calc(50% - ${gap}px)` : `min(${gap}px, 8px)`) bottom=`calc(10.3px + ${gap}px)` width=`calc(-4px + ${gap}px)` height=10
 "#,
         "${gap}",
         "10",
@@ -1024,8 +1047,35 @@ pub fn compile(output: &Path, name: &str, variant: &str, source: &str) -> Plan {
         ),
         _ => None,
     };
-    match forma {
-        Some(design) => themed(output, name, source, design),
-        None => contract::compile(source).unwrap_or_else(|e| panic!("{name}: {e:?}")),
+    if let Some(design) = forma {
+        return themed(output, name, source, design);
+    }
+    let mut plan = contract::compile(source).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    match name {
+        "display-length" | "offset-basis" => {
+            let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+            if name == "display-length" {
+                builder.theme_entry("flex", "", "#123456");
+            } else {
+                // A sibling's token resolves to the relative child's literal inset.
+                builder.theme_token("25%", "", "50%", 1, &[]);
+            }
+            builder.finish().unwrap()
+        }
+        "metric" => {
+            if variant == "with" {
+                let at = plan.strings.iter().position(|s| s == "0.875em").unwrap();
+                plan.strings.set(at, "-exact-grouped-card-inset");
+            }
+            for b in plan.bindings.to_mut().iter_mut() {
+                if b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_schema::StyleId::MarginLeft as u16
+                {
+                    b.written = false;
+                }
+            }
+            plan
+        }
+        _ => plan,
     }
 }

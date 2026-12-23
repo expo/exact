@@ -95,19 +95,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         "event": "entry", "via": "willConnectTo", "url": location == nil ? "" : (url ?? ""),
       ])
     #endif
-    let rooted =
-      (activity?.userInfo?["rooted"] as? Bool) ?? (activity?.userInfo?["exactUrl"] != nil)
-    controller.rootedLaunch = rooted
-    controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
+    let info = activity?.userInfo
+    var rooted = info?["rooted"] as? Bool ?? (info?["exactUrl"] != nil)
     if restorable, incoming == nil || location == nil {
       controller.restorationActivity = session.stateRestorationActivity
-      if controller.restorationActivity?.userInfo?["rooted"] as? Bool == true {
-        controller.rootedLaunch = true
-        controller.isPrimaryScene = false
-      } else if incoming == nil, controller.restorationActivity == nil {
+      rooted = rooted || controller.restorationActivity?.userInfo?["rooted"] as? Bool == true
+      if incoming == nil, controller.restorationActivity == nil {
         controller.location = freshWindowLocation(controller)
       }
     }
+    controller.rootedLaunch = rooted
+    controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
     prepareAppTransport(controller)
     observeWallClock(controller)
     #if FIELD_KEYS
@@ -121,11 +119,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     #endif
     window.rootViewController = controller
     self.window = window
+    observeFrameHealth(window)
     window.makeKeyAndVisible()
   }
   func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
-    (window?.rootViewController as? ScreenController)?.sessions.first?
-      .exportWindowRestorationActivity()
+    guard let controller = window?.rootViewController as? ScreenController else { return nil }
+    guard supportsWindowRestoration(controller) else { return nil }
+    guard let session = controller.sessions.first else { return controller.restorationActivity }
+    return session.exportWindowRestorationActivity()
   }
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
     guard let controller = window?.rootViewController as? ScreenController else { return }
@@ -221,13 +222,14 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
 }
 
 @MainActor private func observeWallClock(_: some UIViewController) {}
+@MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 
 @MainActor private func makeWindowScreen<T: UIScene>(_: T) -> ScreenController {
   ScreenController()
 }
 
-class ScreenController: LaunchScreen {
+class ScreenController: WindowScreen {
   var location = "exact3:///"
   var isPrimaryScene = true
   var rootedLaunch = false
@@ -372,10 +374,10 @@ class ScreenController: LaunchScreen {
     }
 
     func fitViewport(_ session: SessionView, cover: Bool) {
+      guard let idx = sessions.firstIndex(where: { $0 === session }) else { return }
       let raw =
         cover || usesOwnerViewport(session) ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
       let area = keepsViewportHeight(session) ? raw : keyboardAdjustedArea(raw)
-      let idx = sessions.firstIndex(where: { $0 === session }) ?? 0
       _ = session.resize(slot(idx, of: area))
     }
   #endif
@@ -590,7 +592,7 @@ class ScreenController: LaunchScreen {
       // An adopted route or presented sheet can inherit its controller's style after host layout.
       override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
-        if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
           host?.scheduleAppearanceRefresh()
         }
       }

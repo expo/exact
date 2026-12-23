@@ -271,6 +271,57 @@ fn mounted_hidden_labels_reserve_space_and_stay_out_of_text_queries() {
     }
 }
 
+#[cfg(exact_tier2_text)]
+fn use_tier2(engine: &mut exact_core_engine::CoreEngine) {
+    use std::{cell::RefCell, rc::Rc};
+
+    engine.set_tier2_layout_factory(
+        Box::new(|| {
+            let shaper = exact_layout::DeterministicShaper::default();
+            exact_core_layout::driver_all_with_inline(Rc::new(RefCell::new(shaper)))
+        }),
+        Box::new(()),
+    );
+}
+
+#[cfg(exact_tier2_text)]
+#[test]
+fn paragraph_refreshes_when_a_run_and_a_sibling_change() {
+    use exact_engine_api::Event;
+    use exact_scene::{exgl, GlyphLines};
+
+    let source = r#"component App:
+  state full = false
+  action toggle:
+    full = !full
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      text testId="paragraph":
+        text "Banana" font-weight=600
+        text (full ? " - one medium" : " - one m")
+      if full:
+        text "Next" testId="next"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
+    use_tier2(&mut engine);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    super::present(&mut engine, &mut scene);
+    let node = super::find(&mut engine, "toggle").unwrap();
+    let paragraph = super::find(&mut engine, "paragraph").unwrap();
+    for (expected, added) in [("Banana - one medium", true), ("Banana - one m", false)] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        super::present(&mut engine, &mut scene);
+        assert_eq!(super::find(&mut engine, "next").is_some(), added);
+        let (_, wire) = scene.row::<GlyphLines>(paragraph).unwrap();
+        assert_eq!(exgl::decode_base64(wire).unwrap().source_text, expected);
+        assert_eq!(scene.tables(), engine.project_tables().unwrap().unwrap());
+    }
+}
+
 #[test]
 fn shared_hidden_labels_reflow_like_visible_text_when_their_value_or_width_changes() {
     use exact_engine_api::Event;
@@ -297,15 +348,7 @@ component Line(long: bool):
         assert_eq!(plan.component_uses.len(), 2);
         let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
         #[cfg(exact_tier2_text)]
-        engine.set_tier2_layout_factory(
-            Box::new(|| {
-                let shaper = exact_layout::DeterministicShaper::default();
-                exact_core_layout::driver_all_with_inline(std::rc::Rc::new(
-                    std::cell::RefCell::new(shaper),
-                ))
-            }),
-            Box::new(()),
-        );
+        use_tier2(&mut engine);
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
         std::array::from_fn(|step| {
@@ -1021,6 +1064,77 @@ fn select_control_reports_bound_value_without_option_labels() {
         read_text(&mut engine, "card"),
         vec!["Region", "FR", "", "Done"]
     );
+}
+
+#[test]
+fn painted_button_labels_inherit_the_button_alignment() {
+    use exact_core_plan::StyleColumn::*;
+    let plan = contract::compile(
+        r##"component App:
+  state url = "/"
+  view:
+    column text-align="right":
+      button "Default" appearance="none"
+      button background-color="#DDDDDD":
+        text "Child"
+      button "Left" appearance="none" text-align="left"
+      button appearance="none" text-align="left":
+        text "Right" text-align="right"
+      button "Native"
+      link:
+        text "No destination"
+      button "Destination" href="/" background-color="#DDDDDD"
+      link href="/" background-color="#DDDDDD":
+        text "Painted link"
+      link href="/":
+        text "Plain link"
+      link href=url:
+        text "Computed link"
+      link direction="rtl" text-align="end":
+        text "End"
+      button "RTL" href="/" appearance="none" direction="rtl" text-align="end"
+      button href=url background-color="#DDDDDD":
+        text "Computed button"
+      link href="":
+        text "Empty link"
+      list listStyle="inset-grouped":
+        section:
+          row:
+            button "Edit" testId="edit"
+            text "Notifications"
+"##,
+    )
+    .unwrap();
+    for column in [Web, Ios, Mac, Neutral, Material, Terminal] {
+        let mut inputs = host(VIEWPORT);
+        inputs.column = column;
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        received(&mut engine, &mut scene);
+        let parent = scene.item(scene.roots()[0]).unwrap();
+        let expected = [2, 2, 1, 3, 0, 2, 2, 3, 3, 3, 1, 1, 2, 3];
+        let (_list, buttons) = parent.children.split_last().unwrap();
+        assert_eq!(buttons.len(), expected.len());
+        for (&id, want) in buttons.iter().zip(expected) {
+            let label = scene.item(id).unwrap().children[0];
+            let actual = scene
+                .row::<exact_scene::TextStyle>(label)
+                .map_or(0, |(style, _)| style.alignment);
+            let name = &scene.row::<Text>(label).unwrap().1;
+            assert_eq!(actual, want, "{column:?} {name}");
+        }
+        let button = super::find(&mut engine, "edit").unwrap();
+        let label = scene.item(button).unwrap().children[0];
+        assert_eq!(scene.row::<Text>(label).unwrap().1, "Edit");
+        let style = scene.row::<exact_scene::TextStyle>(label);
+        let expected = match column {
+            // Typography always publishes the baseline, even without an alignment.
+            Mac => cfg!(exact_typography).then_some(0),
+            _ => Some(5),
+        };
+        assert_eq!(style.map(|(s, _)| s.alignment), expected, "{column:?} Edit");
+    }
 }
 
 #[cfg(exact_native)]

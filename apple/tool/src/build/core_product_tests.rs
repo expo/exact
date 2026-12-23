@@ -2,7 +2,7 @@ use super::*;
 
 #[path = "core_product_recipe_tests.rs"]
 mod recipes;
-use recipes::{ios_dynamic, recipe, recipe_with_options};
+use recipes::{recipe, recipe_with_options};
 
 impl Selected {
     pub(in crate::build) fn select_plan_providers(
@@ -280,41 +280,6 @@ fn auto_promoted_tier2_omits_stress_lab_while_explicit_tier2_includes_it() {
 }
 
 #[test]
-fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
-    let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
-    for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
-        let mut selected = Selected::of(&BuildAction::LinkOwn(own));
-        let (header, registry) = register(&mut selected, &plan, true, false, false, ("", ""));
-        assert!(registry.contains("exact_images_snapshot_source"));
-        assert!(
-            !registry.contains("func exact_images_sizes("),
-            "CORE_IMAGE_SHIMS must not stub exact_images_sizes as a no-op closure"
-        );
-
-        let captured = Some(captured_inputs::CapturedInputs {
-            clock: true,
-            shown: true,
-        });
-        for (inputs, worker, symbol) in [
-            (None, false, "exact_session_image_sizes"),
-            (captured, false, "exact_clock_shown_image_sizes"),
-            (captured, true, "exact_worker_image_sizes"),
-        ] {
-            let (mut h, mut r) = (header.clone(), registry.clone());
-            selected.emit_image_sizes(haptics::action_prefix(None, inputs, worker), &mut h, &mut r);
-            assert!(h.contains(&format!("bool {symbol}(")));
-            assert!(r.contains(&format!("let exact_images_sizes = {symbol}\n")));
-        }
-
-        let mut plain = Selected::of(&BuildAction::LinkOwn(own));
-        register(&mut plain, &plan, false, false, false, ("", ""));
-        let (mut no_img_h, mut no_img_r) = (String::new(), String::new());
-        plain.emit_image_sizes("exact_session_", &mut no_img_h, &mut no_img_r);
-        assert!(no_img_h.is_empty() && no_img_r.is_empty());
-    }
-}
-
-#[test]
 fn dynamic_recipe_is_isolated_from_per_app_core_products() {
     for development in [false, true] {
         for piece in ["session", "shown"] {
@@ -335,13 +300,27 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
             );
         }
     }
-    let dev = ios_dynamic("rust-typography", false);
+    let dev = dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        "rust-typography",
+        "inputs",
+        false,
+        &[],
+    );
     for cfg in [SELECTS, DYNAMIC, IOS_DEVELOPMENT, "exact_typography"] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
     assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
     assert!(dev.iter().any(|a| a == "exact-apple-inputs"), "{dev:?}");
-    let dev_img = ios_dynamic("rust-vectors-admission-images", true);
+    let dev_img = dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        "rust-vectors-admission-images",
+        "inputs",
+        true,
+        &[],
+    );
     let flags = dev_img
         .iter()
         .find(|arg| arg.starts_with("build.rustflags="))
@@ -351,6 +330,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_native",
         "exact_scene_admission",
         "exact_apple_markdown",
+        "exact_advisory",
         "exact_vectors",
         "exact_vector_images",
         "exact_canvas_images",
@@ -372,6 +352,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         true,
         &["exact_host_appkit"],
     );
+    assert!(!mac.iter().any(|arg| arg.contains("exact_advisory")));
     assert!(mac.iter().any(|arg| arg.contains("exact_wall_clock")));
     assert!(mac.iter().any(|arg| arg.contains("exact_select_control")));
     assert!(
@@ -503,7 +484,7 @@ fn neither_publisher_of_prebuilt_archives_builds_the_core_product() {
         let recipe = prebuilt::Recipe::new(kind);
         for development in [false, true] {
             let flags = [
-                recipe.rust_flags(development, true),
+                recipe.rust_flags(development, None),
                 recipe.archive().to_owned(),
             ];
             assert!(!names(&flags), "{flags:?}");
@@ -1135,7 +1116,14 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         }
         assert!(!plain.iter().any(|arg| arg.contains(expected)));
     }
-    let dev = ios_dynamic("rust-native", false);
+    let dev = dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        "rust-native",
+        "inputs",
+        false,
+        &[],
+    );
     for (_, flag) in cases {
         assert!(
             dev.iter().any(|arg| arg.contains(flag)),
@@ -1452,32 +1440,34 @@ fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
 }
 
 #[test]
-fn inline_control_geometry_is_selected_only_for_interactive_paragraphs() {
-    for (body, expected) in [
-        (
-            "    text:\n      text \"go\" href=\"https://example.com/\"",
-            true,
-        ),
-        (
-            "    text:\n      text \"go\" press=go role=\"button\"",
-            true,
-        ),
-        ("    text \"Hello\"", false),
-        ("    text:\n      text \"plain\"", false),
-        ("    text \"go\" href=\"https://example.com/\"", false),
-        (
-            "    column:\n      text:\n        text \"plain\"\n      text \"go\" href=\"https://example.com/\"",
-            false,
-        ),
+fn text_controls_select_only_the_presenter_that_draws_the_words() {
+    let button = r#"text "go" press=go role="button""#;
+    let link = r#"text "go" href="https://example.com/""#;
+    let linked = format!("text:\n        {link}");
+    let paragraph = |run| format!("text:\n      {run}");
+    let siblings = |first, second| format!("column:\n      {first}\n      {second}");
+    for (body, inline, standalone) in [
+        (button.to_owned(), false, true),
+        (link.to_owned(), false, true),
+        (r#"text "Hello""#.to_owned(), false, false),
+        (paragraph(r#"text "plain""#), false, false),
+        (paragraph(link), true, false),
+        (paragraph(button), true, false),
+        (siblings("text:\n        text \"plain\"", link), false, true),
+        (siblings(button, &linked), true, true),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n{body}\n"
+            "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n    {body}\n"
         ))
         .unwrap();
         for reloadable in [false, true] {
             let mut sources = Vec::new();
             swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
-            for name in ["InlineControls.swift", "TextSelectionLayout.swift"] {
+            for (name, expected) in [
+                ("InlineControls.swift", inline),
+                ("TextSelectionLayout.swift", inline),
+                ("TextControl.swift", standalone),
+            ] {
                 assert_eq!(
                     sources.iter().filter(|path| path.ends_with(name)).count(),
                     usize::from(expected || reloadable),

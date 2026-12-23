@@ -124,7 +124,7 @@ func exact_snapshot_side_text(
 }
 
 final class Snapshot {
-  func name(_ id: UInt32) -> String { id == 23 ? "Restore" : "" }
+  func name(_ id: UInt32) -> String { id == 23 ? "Restore" : id == 22 ? "Edit" : "" }
   var subtitles: [UInt32: String] = [:]
   func text(_ id: UInt32) -> String { subtitles[id] ?? "" }
   let store = FakeSideStore()
@@ -143,13 +143,15 @@ final class Snapshot {
   var entries: [ExactSceneEntry] = []
   var mounting: [UInt32] = []
   var all: [UInt32] {
-    mounting + Array(chromes.keys) + Array(covered.keys) + Array(chromeItems.keys)
+    mounting + Array(chromes.keys) + Array(covered.keys)
+      + chromeItems.keys.filter { !mounting.contains($0) }
   }
   var blockedTargets: Set<UInt32> = []
   var inertNodes: Set<UInt32> = []
   var authoredInertNodes: Set<UInt32> = []
   var generations: [UInt32: UInt32] = [:]
 
+  func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
   func node(_ id: UInt32) -> ExactSceneNode? {
@@ -182,6 +184,8 @@ func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
 
 @MainActor func shortcutEditor(_ host: SessionView) -> UITextInput? { host.editor }
 
+final class AppDelegate: UIResponder, UIApplicationDelegate {}
+
 class ScreenController: UIViewController {
   var soleSession: SessionView?
 }
@@ -204,6 +208,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   let modals = FakeModals()
   var entriesByOutlet: [UInt32: [ExactSceneEntry]] = [:]
+  var entryByNode: [UInt32: ExactSceneEntry] = [:]
   var pressed: [(UInt32, UInt32)] = []
   var glassItems = Set<UInt32>()
   var projectedSubtitles: [String?] = []
@@ -333,6 +338,9 @@ struct ChromeBarItemsMain {
     screen.soleSession = session
     let shortcut = (UInt64(SceneTable.shortcut.rawValue) << 32) | 23
     snap.store.texts[shortcut] = "Meta+Shift+S Control+Enter Cmd+Shift+s Meta++ Bad+S"
+    let edit = (UInt64(SceneTable.shortcut.rawValue) << 32) | 22
+    snap.store.texts[edit] = "Meta+Shift+S"
+    snap.mounting = [23, 22]
     let commands = screen.keyCommands ?? []
     let matches = commands.filter { $0.input == "s" }
     guard let restore = matches.first else {
@@ -351,6 +359,14 @@ struct ChromeBarItemsMain {
       session.editor.markedTextRange == nil && session.editor.text == "draft", "marked shortcut")
     check(session.pressed.count == 1 && session.pressed.first?.0 == 23, "shortcut press")
     session.pressed.removeAll()
+    snap.mounting.reverse()
+    screen.validate(restore)
+    check(restore.title == "Edit", "shortcut kept its old title after a reorder")
+    _ = screen.perform(restore.action, with: restore)
+    check(session.pressed.map { $0.0 } == [22], "shortcut ignored the new button order")
+    session.pressed.removeAll()
+    snap.mounting = []
+    snap.store.texts[edit] = nil
     snap.blockedTargets.insert(23)
     check(screen.keyCommands?.contains { $0.input == "s" } != true, "disabled shortcut")
     _ = screen.perform(restore.action, with: restore)
@@ -763,6 +779,34 @@ struct ChromeBarItemsMain {
       "hidden bar must clear rightBarButtonItems")
     check(
       detailVC.navigationItem.leftBarButtonItems == nil, "hidden bar must clear leftBarButtonItems")
+
+    // A toolbar can be the only bar on a page. A removed item cannot dispatch.
+    snap.kids[20] = [21, 40]
+    snap.kids[40] = [41, 42]
+    snap.covered[40] = ExactSceneCovered(node: 40, whole: 1)
+    snap.chromeItems[41] = ExactSceneChromeItem(
+      node: 41, route: 20, header: 40, ordinal: 0, flags: (1 << 6) | (1 << 7))
+    snap.chromeItems[42] = ExactSceneChromeItem(
+      node: 42, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 42] = "5:Press0:0:"
+    session.applyNavigationChrome(changed: true, coverage: [40])
+    let bottomItems = detailVC.toolbarItems ?? []
+    check(
+      !nav.isToolbarHidden && bottomItems.count == 2 && bottomItems.last?.title == "Press"
+        && detailVC.navigationItem.leftBarButtonItems == nil,
+      "bottom tools must appear once below a page with a hidden title")
+    let presses = session.pressed.count
+    bottomItems.last?.primaryAction?.performWithSender(nil, target: nil)
+    check(session.pressed.last?.0 == 42, "bottom action must keep its authored target")
+    snap.kids[20] = [21]
+    snap.covered[40] = nil
+    snap.chromeItems[41] = nil
+    snap.chromeItems[42] = nil
+    session.applyNavigationChrome(changed: true, coverage: [40])
+    bottomItems.last?.primaryAction?.performWithSender(nil, target: nil)
+    check(
+      nav.isToolbarHidden && detailVC.toolbarItems == nil && session.pressed.count == presses + 1,
+      "removed toolbar must leave no item or action")
 
     // Only the overlay and the outlet share a parent. A scroll view owns
     // the order of its document relative to the native edge and indicators.

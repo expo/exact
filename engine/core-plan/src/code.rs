@@ -1,6 +1,6 @@
 use crate::sites::{node_bindings, BindingKey};
-use alloc::{vec, vec::Vec};
-use exact_plan::{bytecode::Instruction, bytes::Reader, BindingsRow, Opcode, Plan, Stdlib, StrId};
+use alloc::vec::Vec;
+use exact_plan::{bytecode::Instruction, BindingsRow, Opcode, Plan, Stdlib, StrId};
 
 #[derive(Default)]
 pub(crate) struct Scan {
@@ -23,10 +23,11 @@ pub(crate) fn any_instruction(plan: &Plan, mut pred: impl FnMut(Instruction) -> 
 fn action_command(
     plan: &exact_plan::Plan,
     id: exact_plan::ActionsId,
-    matches: impl Fn(&str) -> bool,
+    matches: impl Fn(&str, u64) -> bool,
 ) -> bool {
-    Scan::instructions(&plan.read_code_at(plan.action(id).body).0)
-        .any(|ins| ins.op == Opcode::Command && matches(plan.str(StrId(ins.args[0] as u32))))
+    Scan::instructions(&plan.read_code_at(plan.action(id).body).0).any(|ins| {
+        ins.op == Opcode::Command && matches(plan.str(StrId(ins.args[0] as u32)), ins.args[1])
+    })
 }
 
 #[path = "code_wheel.rs"]
@@ -38,7 +39,7 @@ pub(crate) fn non_key_stop(plan: &exact_plan::Plan) -> bool {
     use exact_plan::EventKind::{Key, Keycapture};
     plan.handlers.iter().any(|h| {
         !matches!(h.event, Key | Keycapture)
-            && action_command(plan, h.action, |name| name == "stopPropagation")
+            && action_command(plan, h.action, |name, _| name == "stopPropagation")
     })
 }
 
@@ -54,7 +55,7 @@ pub fn bubbling_keys(
         .filter(|h| {
             let params = plan.action(h.action).params;
             params.len > h.args.len + 1
-                || action_command(plan, h.action, |name| {
+                || action_command(plan, h.action, |name, _| {
                     matches!(name, "stopPropagation" | "preventDefault")
                 })
         })
@@ -79,6 +80,26 @@ pub fn native_action_entries(
         .chain(plan.mutations.iter().filter_map(|m| m.then))
         .chain(plan.mutation_failures.iter().map(|m| m.action))
         .filter(move |action| seen.insert(*action))
+}
+
+pub(super) fn text_export(name: &str, n: u64) -> bool {
+    name == "saveFile" && n == 4
+}
+
+fn has_save_file(plan: &Plan) -> bool {
+    plan.strings.iter().any(|s| s == "saveFile") && plan.module_named("saveFile").is_none()
+}
+
+/// Only a callable text overload needs a native save panel.
+pub fn text_export_required(plan: &Plan) -> bool {
+    has_save_file(plan)
+        && native_action_entries(plan).any(|action| action_command(plan, action, text_export))
+}
+
+/// The archive must also recognize an unused declaration when it checks the bundled plan.
+#[cfg(not(exact_core_no_std))]
+pub fn declares_text_export(plan: &Plan) -> bool {
+    has_save_file(plan) && crate::any_command(plan, text_export)
 }
 
 /// The native writer implements only the SDK's unit effect taking { text: string }.
@@ -127,7 +148,7 @@ fn clipboard_required_for<const PACKAGES: bool>(plan: &exact_plan::Plan) -> bool
         return false;
     }
     native_action_entries(plan).any(|action| {
-        action_command(plan, action, |name| {
+        action_command(plan, action, |name, _| {
             clipboard_command_for::<PACKAGES>(plan, name)
         })
     })
@@ -330,7 +351,7 @@ mod domain {
     use crate::{direct, vocab::StyleId};
     use alloc::collections::BTreeSet;
     use alloc::vec::Vec;
-    use exact_plan::{BindingsRow, Opcode, Plan, SlotsId, Value};
+    use exact_plan::{BindingsRow, Code, Opcode, Plan, SlotsId, Value};
     fn literal(p: &Plan, op: Opcode, arg: u64) -> Option<Value> {
         match op {
             Opcode::Number => Some(Value::Number(f64::from_bits(arg))),
@@ -360,42 +381,28 @@ mod domain {
         b.is_style(crate::vocab::StyleId::Display)
     }
 
-    // The some arm discards the bound payload. The none arm pops the option
-    // that JumpIfNone inspected. Both leave just their literal at Return.
-    fn optional_display(p: &Plan, b: &BindingsRow, steps: &[Step], ret: u64) -> Option<[Value; 2]> {
-        use Opcode::{BindLocal, DropLocal, Jump, JumpIfNone, LoadSlot, Pop, Str, Unwrap};
-        let [(_, LoadSlot, slot), (_, JumpIfNone, other), (_, Unwrap, _), (_, BindLocal, _), ref arms @ ..] =
-            *steps
-        else {
-            return None;
-        };
-        let [(_, Str, yes), (_, DropLocal, _), (_, Jump, end), (none, Pop, _), (_, Str, no)] =
-            *arms
-        else {
-            return None;
-        };
-        let row = p.slot(SlotsId(slot as u32));
-        let ty = p.type_(row.ty);
-        if other != none
-            || end != ret
-            || row.owner.is_some()
-            || row.late
-            || ty.kind != exact_plan::TypeKind::Option
-            || ty.elem.is_none()
-        {
-            return None;
-        }
-        // Region arms use a separate table of baked alternatives.
-        if !p.regions.is_empty()
+    // Region arms use a separate table of baked alternatives.
+    fn regional(p: &Plan, mut matches: impl FnMut(BindingsRow) -> bool) -> bool {
+        !p.regions.is_empty()
             && p.nodes
                 .iter()
                 .filter(|n| n.arm.is_some())
-                .any(|n| n.bindings.iter().any(|id| p.binding(id) == *b))
-        {
+                .any(|n| node_bindings(p, &n).any(&mut matches))
+    }
+
+    fn optional_display(p: &Plan, b: &BindingsRow, steps: &[Step], ret: u64) -> Option<[Value; 2]> {
+        let ([(_, Opcode::LoadSlot, slot)], pair) = keywords::matched(p, steps, ret)? else {
             return None;
-        }
-        let pair = [literal(p, Str, yes)?, literal(p, Str, no)?];
-        (pair[0] != pair[1]).then_some(pair)
+        };
+        let row = p.slot(SlotsId(*slot as u32));
+        let ty = p.type_(row.ty);
+        (row.owner.is_none()
+            && !row.late
+            && ty.kind == exact_plan::TypeKind::Option
+            && ty.elem.is_some()
+            && !regional(p, |row| row == *b)
+            && pair[0] != pair[1])
+            .then_some(pair)
     }
 
     pub(crate) fn local_display_guard<const OPTIONAL: bool>(p: &Plan, b: &BindingsRow) -> bool {
@@ -429,19 +436,74 @@ mod domain {
         }
     }
 
+    /// The open product reader accepts plain styles, numeric widths and RGB
+    /// literals. The shorthand repeats its guard on all three components.
+    pub fn plain_list_border(p: &Plan, style: Code, width: Code, ink: Code) -> bool {
+        let style = border_choice(p, style, |v| matches!(v.as_str(), Some("solid" | "none")));
+        let width = border_choice(
+            p,
+            width,
+            |v| matches!(v, Value::Number(n) if *n == f64::from(*n as u16)),
+        );
+        let ink = border_choice(p, ink, |v| {
+            v.as_str()
+                .and_then(|s| s.strip_prefix('#'))
+                .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        width == ink && style.is_some_and(|guard| width.is_some_and(|w| w.is_empty() || w == guard))
+    }
+
+    // A literal has an empty guard. A direct choice returns its entire predicate
+    // so the three comparisons include slot, item and threshold.
+    fn border_choice(p: &Plan, expr: Code, accepts: fn(&Value) -> bool) -> Option<Vec<Step>> {
+        use exact_plan::Stdlib;
+        use Opcode::{Call, Gt, Jump, JumpIfFalse, LoadItem, LoadSlot, Number, Str};
+        let (mut steps, ret) = decode(&p.code_at(expr))?;
+        let valid = |(_, op, arg)| literal(p, op, arg).is_some_and(|v| accepts(&v));
+        if let [one] = steps.as_slice() {
+            return valid(*one).then(Vec::new);
+        }
+        let [guard @ .., (_, JumpIfFalse, target), yes, (_, Jump, end), no] = steps.as_slice()
+        else {
+            return None;
+        };
+        if *target != no.0 || *end != ret || !valid(*yes) || !valid(*no) {
+            return None;
+        }
+        let [(_, LoadSlot, slot), test @ ..] = guard else {
+            return None;
+        };
+        let direct = match test {
+            [(_, Str | LoadItem, _), (_, Call, f)] => *f == Stdlib::Includes as u64,
+            [(_, Call, f), (_, Number, _), (_, Gt, _)] => *f == Stdlib::Length as u64,
+            _ => false,
+        };
+        let row = p.slots.get(*slot as usize)?;
+        if !direct || row.owner.is_some() || p.type_(row.ty).kind != exact_plan::TypeKind::List {
+            return None;
+        }
+        steps.truncate(guard.len());
+        Some(steps)
+    }
+
     /// Numeric literals that can reach the result, including both arms of a choice.
     /// A value read from mutable state or computed at runtime has no such bound.
     pub fn literal_numbers(p: &Plan, row: &BindingsRow) -> Option<Vec<f64>> {
-        let (steps, ret) = decode(&p.code_at(row.expr))?;
-        let mut values = Vec::new();
-        branch::<0>(p, row, &steps, ret, &mut values, &mut BTreeSet::new(), 0)?;
-        values
+        literal_values(p, row)?
             .into_iter()
             .map(|v| match v {
                 Value::Number(n) => Some(n),
                 _ => None,
             })
             .collect()
+    }
+
+    /// The literals of any type that can reach the result.
+    pub fn literal_values(p: &Plan, row: &BindingsRow) -> Option<Vec<Value>> {
+        let (steps, ret) = decode(&p.code_at(row.expr))?;
+        let mut values = Vec::new();
+        branch::<0>(p, row, &steps, ret, &mut values, &mut BTreeSet::new(), 0)?;
+        Some(values)
     }
 
     pub(super) fn alternative_body(p: &Plan, id: u32) -> Option<exact_plan::Code> {
@@ -481,7 +543,7 @@ mod domain {
                     Some(())
                 });
             }
-            if let Some(pair) = keywords::matched(p, steps, join) {
+            if let Some((_, pair)) = keywords::matched(p, steps, join) {
                 values.extend(pair);
                 return Some(());
             }
@@ -571,6 +633,9 @@ mod domain {
                     || (p.surface == "terminal"
                         && (jump || op == Opcode::Map)
                         && (arg <= *decision || arg == *other))
+                    || (op == Opcode::Call
+                        && row.kind == exact_plan::BindingKind::Prop
+                        && crate::support::PROPERTY_GUARDS.contains(&(row.id, arg)))
                     || (const { SELECT & crate::GUARD_CALLS != 0 }
                         && super::guard_call(row, op, arg).is_some())
             })
@@ -634,10 +699,7 @@ mod domain {
         mut add: impl FnMut(Value) -> Option<()>,
     ) -> Option<()> {
         let expr = value_expr(p, b)?;
-        let slot = match nested_slot {
-            Some(id) => Some(id),
-            None => direct(&p.code_at(expr), Opcode::LoadSlot).map(SlotsId),
-        };
+        let slot = nested_slot.or_else(|| direct(&p.code_at(expr), Opcode::LoadSlot).map(SlotsId));
         let Some(slot) = slot else {
             let (steps, ret) = decode(&p.code_at(expr))?;
             if const { SELECT & crate::OPTIONAL_DISPLAY != 0 } && expr == b.expr && display(b) {
@@ -652,16 +714,9 @@ mod domain {
                     || b.id == StyleId::Transition as u16);
             let single = allow_identical_arms
                 || crate::paint::rotates(b)
-                || b.is_style(StyleId::PressHaptic);
-            // Identical blur alternatives still need the text reader when the
-            // guard calls a function. Keep the ordinary choice rule otherwise.
-            let filter_call = || {
-                SELECT & crate::GUARD_CALLS != 0
-                    && b.is_style(StyleId::Filter)
-                    && branch::<0>(p, b, &steps, ret, &mut Vec::new(), &mut BTreeSet::new(), 0)
-                        .is_none()
-            };
-            if values.len() < 2 && !single && !repeated_policy && !filter_call() {
+                || b.is_style(StyleId::PressHaptic)
+                || b.is_style(StyleId::Filter);
+            if values.len() < 2 && !single && !repeated_policy {
                 return None;
             }
             return values.into_iter().try_for_each(add);
@@ -671,7 +726,7 @@ mod domain {
         {
             return None;
         }
-        let initial = Scan::scalar(&p.code_at(p.slot(slot).init))?;
+        let initial = Scan::scalar(&p.code_at(row.init))?;
         add(match initial {
             crate::code::Value::Number(n) => Value::Number(n),
             crate::code::Value::Str(s) => Value::str(p.str(s)),
@@ -740,13 +795,9 @@ mod domain {
         if external_slot(p, slot) || p.type_(p.slot(slot).ty).kind != exact_plan::TypeKind::String {
             return None;
         }
-        // Region arms use a separate table of baked style alternatives.
-        if !p.regions.is_empty()
-            && p.nodes.iter().filter(|n| n.arm.is_some()).any(|n| {
-                node_bindings(p, &n)
-                    .any(|b| display(&b) && direct(&p.code_at(b.expr), LoadSlot) == Some(slot.0))
-            })
-        {
+        if regional(p, |b| {
+            display(&b) && direct(&p.code_at(b.expr), LoadSlot) == Some(slot.0)
+        }) {
             return None;
         }
         let (steps, _) = decode(code)?;
@@ -767,7 +818,9 @@ mod domain {
     }
 }
 
-pub use domain::{display_toggles, literal_numbers, optional_displays};
+pub use domain::{
+    display_toggles, literal_numbers, literal_values, optional_displays, plain_list_border,
+};
 pub(crate) use domain::{external_slot, local_display_guard, value_expr, values as binding_values};
 
 pub(crate) use scalar::{boolean_choice, filter_choice};
@@ -775,71 +828,6 @@ pub(crate) use scalar::{boolean_choice, filter_choice};
 pub(crate) use scalar::{frame_kind, scalar_choice};
 
 mod scalar;
-
-// Check all paths against core-eval’s callback rules. Plan validation keeps
-// jumps forward and within the callback or at its end.
-pub(crate) fn valid_guard_flow(code: &[u8]) -> bool {
-    use Opcode::{BindLocal, DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadLocal, Map};
-    let mut reader = Reader::new(code);
-    let mut depths = vec![u32::MAX; code.len() + 1];
-    let mut callbacks = Vec::<(usize, u32)>::new();
-    depths[0] = 0;
-    while !reader.is_empty() {
-        let pc = reader.position();
-        while callbacks.last().is_some_and(|&(end, _)| end == pc) {
-            callbacks.pop();
-        }
-        let mut depth = depths[pc];
-        let (op, args) = exact_core_eval::instruction(&mut reader).expect("validated instruction");
-        if depth == u32::MAX {
-            continue;
-        }
-        // An empty list already sends the caller's depth to the continuation.
-        // Each iteration must leave just the item and index above that depth.
-        let mut reaches = |target: usize, depth: u32, callback: Option<&(usize, u32)>| {
-            let incoming = &mut depths[target];
-            if let Some(&(end, floor)) = callback {
-                if target == end {
-                    return depth == floor;
-                }
-                if *incoming != u32::MAX && *incoming != depth {
-                    return false;
-                }
-            }
-            *incoming = (*incoming).min(depth);
-            true
-        };
-        match op {
-            LoadLocal if args[0] >= u64::from(depth) => return false,
-            BindLocal => depth += 1,
-            DropLocal if depth <= callbacks.last().map_or(0, |&(_, floor)| floor) => return false,
-            DropLocal => depth -= 1,
-            Jump | JumpIfFalse | JumpIfNone | Filter | Map => {
-                let target = args[0] as usize;
-                if !reaches(target, depth, callbacks.last()) {
-                    return false;
-                }
-                match op {
-                    Jump => continue,
-                    Map | Filter if target == reader.position() => return false,
-                    Map | Filter => {
-                        depth += 2;
-                        callbacks.push((target, depth));
-                    }
-                    _ => {}
-                }
-            }
-            Opcode::Return if !callbacks.is_empty() => return false,
-            Opcode::Return => continue,
-            _ => {}
-        }
-        if !reaches(reader.position(), depth, callbacks.last()) {
-            return false;
-        }
-    }
-    // A reachable continuation past the last return leaves the caller without a result.
-    depths[code.len()] == u32::MAX
-}
 
 /// A length can read one root slot or choose literals with a root Boolean.
 /// The closed value scan checks the guard type and both jump targets.
@@ -1030,7 +1018,8 @@ pub(crate) fn guarded_values<const SELECT: u32>(
     let position = const { crate::links::positions(SELECT) }
         && b.is_style(crate::vocab::StyleId::PositionType)
         && crate::literal_value(p, b).is_none();
-    domain::values::<SELECT>(p, b, None, position, position, add)
+    let strict_slots = position || b.is_style(crate::vocab::StyleId::Filter);
+    domain::values::<SELECT>(p, b, None, position, strict_slots, add)
 }
 
 /// Local to rotation checks, independent of the product's property mask.

@@ -1,3 +1,4 @@
+use super::admit::Choice;
 use super::*;
 
 const LIST: &str = r##"component Seats:
@@ -18,7 +19,7 @@ fn seeded_first_frame_refuses_unknown_inputs_and_geometry() {
     let first = First::lower(&plan).unwrap();
     assert_eq!(first.size, 16);
     assert_eq!(first.table.height, 48);
-    assert_eq!(first.table.rows[1].caption, "Seat 1");
+    assert_eq!(first.table.rows.at(1).caption, "Seat 1");
     assert_eq!(first.table.fill(1), 0x222332ff);
 
     let active = contract::compile(&LIST.replace("picked = -1", "picked = 1")).unwrap();
@@ -41,10 +42,30 @@ fn seeded_keyboard_uses_each_shared_keymap_from_the_start() {
     let fd = rustix::fs::memfd_create("keymap", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
     let mut file = std::fs::File::from(fd);
     let source = br#"xkb_keymap {
-        xkb_keycodes "keys" { minimum=8; maximum=255; <AC01>=38; };
-        xkb_types "types" { type "ONE_LEVEL" { modifiers=none; map[None]=Level1; }; };
+        xkb_keycodes "keys" {
+            minimum=8; maximum=255; <AC01>=38;
+            <AC02>=39; <AC03>=40; <AC04>=41; <AC05>=42; <AC06>=43;
+            <AC07>=44; <AC08>=45; <AC09>=46; <AC10>=47; <AC11>=48; <AC12>=49;
+        };
+        xkb_types "types" {
+            type "ONE_LEVEL" { modifiers=none; map[None]=Level1; };
+            type "ALT_LEVEL" { modifiers=Mod1; map[None]=Level1; map[Mod1]=Level2; };
+        };
         xkb_compatibility "compat" {};
-        xkb_symbols "custom" { key <AC01> { [ z ] }; };
+        xkb_symbols "custom" {
+            key <AC01> { [ z ] };
+            key <AC02> { [ KP_Home ] };
+            key <AC03> { [ KP_Left ] };
+            key <AC04> { [ KP_Up ] };
+            key <AC05> { [ KP_Right ] };
+            key <AC06> { [ KP_Down ] };
+            key <AC07> { [ KP_Prior ] };
+            key <AC08> { [ KP_Next ] };
+            key <AC09> { [ KP_End ] };
+            key <AC10> { [ KP_Delete ] };
+            key <AC11> { [ KP_7 ] };
+            key <AC12> { type="ALT_LEVEL", [ e, eacute ] };
+        };
     };"#;
     file.write_all(source).unwrap();
     file.write_all(&[0]).unwrap();
@@ -53,30 +74,56 @@ fn seeded_keyboard_uses_each_shared_keymap_from_the_start() {
         file.seek(SeekFrom::Start(offset)).unwrap();
         let read = |size| keyboard::Keyboard::read(file.try_clone().unwrap().into(), size);
         assert!(read(size - 1).is_none());
-        let map = read(size).unwrap();
+        let mut map = read(size).unwrap();
         assert_eq!(map.translate(30).text, Some('z'));
-        #[cfg(feature = "wayland-fields")]
-        {
-            let mut map = map;
-            for (mask, allowed) in [
-                (0, false),
-                (4, true),
-                (5, false),
-                (12, false),
-                (68, false),
-                (132, false),
-            ] {
-                map.masks(mask, 0, 0, 0);
-                assert_eq!(map.clipboard_chord(), allowed, "mask {mask}");
-            }
+        // These keypad symbols come from the letter row, not physical keypad codes.
+        for (code, symbol) in (31..=38).zip(0xff50..=0xff57) {
+            assert_eq!(map.translate(code).symbol, symbol);
         }
+        assert_eq!(map.translate(39).symbol, 0xffff);
+        assert_eq!(map.translate(40).text, Some('7'));
+        // A level switch alone still produces text. With Alt it cannot go Back.
+        for mask in [0, 1, 4, 5, 8, 9, 12, 64, 68, 72, 128, 132, 136] {
+            map.masks(mask, 0, 0, 0);
+            for code in [30, 32, 39] {
+                assert_eq!(
+                    map.translate(code).reserved,
+                    mask & (8 | 64) != 0,
+                    "mask {mask}, code {code}"
+                );
+            }
+            assert_eq!(
+                map.modifiers() == keyboard::ALT,
+                mask == 8,
+                "back, mask {mask}"
+            );
+            assert_eq!(
+                map.modifiers() == keyboard::CONTROL,
+                mask == 4,
+                "clipboard, mask {mask}"
+            );
+        }
+        // Alt can also select a printable level. Only unconsumed modifiers
+        // reserve the stroke, including when the modifier is latched.
+        map.masks(0, 8, 0, 0);
+        assert!(map.translate(30).reserved);
+        let accented = map.translate(41);
+        assert_eq!(accented.text, Some('é'));
+        assert!(!accented.reserved);
+        map.masks(72, 0, 0, 0);
+        assert!(map.translate(41).reserved);
+        map.masks(0, 0, 1, 0);
+        assert!(map.shift());
+        assert!(!map.translate(41).reserved);
+        map.masks(0, 0, 0, 0);
+        assert!(!map.shift());
         assert_eq!(file.stream_position().unwrap(), offset);
     }
 }
 
 #[test]
 fn seeded_fields_keep_native_editing_requirements_on_gtk() {
-    let field = |tag: &str| {
+    let field = |tag: &str, choice| {
         let source = format!(
             r#"component Entry
   state draft = ""
@@ -88,17 +135,25 @@ fn seeded_fields_keep_native_editing_requirements_on_gtk() {
         );
         let plan = contract::compile(&source).unwrap();
         let mut options = Options::default();
-        options.prepare_direct(&plan, "org.example.entry");
+        options.choose(&plan, "org.example.entry", choice);
         (options.direct_id.is_some(), options.text_input)
     };
-    assert_eq!(field("input"), (true, true));
+    // A field with no background of its own takes the platform's look.
+    let own = r##"input background-color="#ffffff""##;
+    for (tag, choice, direct) in [
+        ("input", Choice::Direct, true),
+        ("input", Choice::Default, false),
+        (own, Choice::Default, true),
+    ] {
+        assert_eq!(field(tag, choice), (direct, direct), "{tag}");
+    }
     for tag in [
         r#"input type="password""#,
         "textarea",
         "input readonly=true",
         r#"input autocomplete="off""#,
     ] {
-        assert_eq!(field(tag), (false, false), "{tag}");
+        assert_eq!(field(tag, Choice::Direct), (false, false), "{tag}");
     }
     let mut options = Options::default();
     options.prepare_direct(&contract::compile(LIST).unwrap(), "org.example.seats");
@@ -111,7 +166,7 @@ fn seeded_direct_display_requires_the_shell_and_shared_buffers() {
     use std::io::Read;
     use wayland_client::Connection;
 
-    fn offered(version: u32, buffers: bool, shell: bool) -> bool {
+    fn offered(version: u32, buffers: bool, shell: bool, parts: bool) -> bool {
         let (client, mut server) = UnixStream::pair().unwrap();
         let reply = thread::spawn(move || {
             // Reply to get_registry and sync with just the advertised globals.
@@ -126,6 +181,7 @@ fn seeded_direct_display_requires_the_shell_and_shared_buffers() {
                 (1u32, "wl_compositor", version),
                 (2, "wl_shm", u32::from(buffers)),
                 (3, "xdg_wm_base", u32::from(shell)),
+                (4, "wl_subcompositor", u32::from(parts)),
             ] {
                 if v == 0 {
                     continue;
@@ -152,10 +208,11 @@ fn seeded_direct_display_requires_the_shell_and_shared_buffers() {
         accepted
     }
 
-    assert!(!offered(3, true, true));
-    assert!(!offered(4, false, true));
-    assert!(!offered(4, true, false));
-    assert!(offered(4, true, true));
+    assert!(!offered(3, true, true, true));
+    assert!(!offered(4, false, true, true));
+    assert!(!offered(4, true, false, true));
+    assert!(!offered(4, true, true, false));
+    assert!(offered(4, true, true, true));
 }
 
 #[test]
@@ -189,19 +246,14 @@ fn seeded_routes_use_the_window_visit() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/app.contract");
     let plan = contract::compile_path(&path).unwrap();
     let mut options = Options::default();
-    options.prepare_direct(&plan, "com.exact.notes");
-    assert_eq!(
-        options.direct_id.as_deref(),
-        cfg!(feature = "wayland-routes").then_some("com.exact.notes")
-    );
+    options.choose(&plan, "com.exact.notes", Choice::Default);
+    assert!(options.direct_id.is_none());
+    options.choose(&plan, "com.exact.notes", Choice::Direct);
+    assert_eq!(options.direct_id.as_deref(), Some("com.exact.notes"));
     assert_eq!(options.text_input, options.direct_id.is_some());
-    #[cfg(feature = "wayland-routes")]
-    {
-        assert!(options.routed);
-        assert!(interaction::current_back(Some(8), 8));
-        assert!(!interaction::current_back(Some(9), 8));
-        assert!(!interaction::current_back(None, 8));
-    }
+    assert!(interaction::current_back(Some(8), 8));
+    assert!(!interaction::current_back(Some(9), 8));
+    assert!(!interaction::current_back(None, 8));
 }
 
 #[test]
@@ -217,10 +269,7 @@ fn seeded_dialog_retains_native_presentation() {
     let routes = "routes nav:\n  home \"/\":\n    note \"/note\"\n\n";
     for prefix in ["", routes] {
         let plan = |body: &str| contract::compile(&format!("{prefix}{page}{body}")).unwrap();
-        assert_eq!(
-            supports(&plan("")),
-            prefix.is_empty() || cfg!(feature = "wayland-routes")
-        );
+        assert!(supports(&plan("")));
         assert!(!supports(&plan(dialog)));
     }
 }

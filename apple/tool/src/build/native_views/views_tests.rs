@@ -25,12 +25,16 @@ fn check_widget_failures(uikit: bool) {
     fs::write(app.join("app.json"), r#"{"packages":["local/editor"]}"#).unwrap();
     fs::write(
         dir.join("module.contract"),
-        "module:\n  view text-editor:\n    prop lines: string[]\n",
+        "module:\n  view text-editor:\n    prop lines: string[]\n    prop card: option<Id<Card>>\n",
     )
     .unwrap();
     let schema = exact_module_schema::local::interface(app, "local/editor").unwrap();
     let framework = if uikit { "UIKit" } else { "AppKit" };
     let mut source = format!("import {framework}\n");
+    let bindings =
+        exact_module_schema::codegen::generate_swift6_package(&schema, &["core"], "Foundation")
+            .unwrap();
+    source.push_str(&bindings[0].content);
     super::emit(&schema, "LocalEditor", "EditorModule", &mut source);
     source.push_str(
         r##"
@@ -71,15 +75,29 @@ struct Document: Decodable {
 }
 final class Editor: LocalEditor_TextEditor {
   let field = ExactNativeView(frame: .zero)
-  override var view: ExactNativeView { field }
+  var parkOnDestroy: ExactNativeView?
+  private(set) var viewReads = 0
+  override var view: ExactNativeView {
+    viewReads += 1
+    return field
+  }
   override func update(_ props: Props) throws {
-    guard let text = props.lines.first else { return }
+    guard let text = props.lines.first else {
+      precondition(props.card == ExactId_Card(rawValue: "01"))
+      return
+    }
     if text.hasPrefix("{") {
       _ = try JSONDecoder().decode(Document.self, from: Data(text.utf8))
     }
     throw EditorError(description: text)
   }
-  override func destroy() { print("destroy") }
+  override func destroy() {
+    if let parkOnDestroy {
+      precondition(field.superview == nil, "destroy received an attached view")
+      parkOnDestroy.addSubview(field)
+    }
+    print("destroy")
+  }
 }
 @main struct Exercise {
   @MainActor static func main() throws {
@@ -99,7 +117,21 @@ final class Editor: LocalEditor_TextEditor {
       #endif
       precondition(text == "Native view unavailable")
     }
-    let good = #"{"lines":[]}"#
+    let good = #"{"lines":[],"card":"01"}"#
+    for parkEarly in [false, true] {
+      try show(good)
+      let editor = mount.instance as! Editor
+      let parking = ExactNativeView(frame: .zero)
+      precondition(editor.field.superview === host)
+      if parkEarly {
+        parking.addSubview(editor.field)
+      } else {
+        editor.parkOnDestroy = parking
+      }
+      mount.teardown()
+      precondition(editor.field.superview === parking, "teardown removed a parked view")
+      precondition(editor.viewReads == 1, "teardown read the widget's view again")
+    }
     let bad = #"{"lines":["PRIVATE_INPUT"]}"#
     let accounts = #"{"lines":["{\"byID\":{\"834917259\":{\"count\":false}}}"]}"#
     let numbers = #"{"lines":["{\"byName\":{\"834917259\":{\"count\":false}}}"]}"#
@@ -195,7 +227,7 @@ final class Editor: LocalEditor_TextEditor {
         let updates = if uikit { 4 } else { 2 };
         assert_eq!(
             out.lines().filter(|s| *s == "destroy").count(),
-            6 * 3 + updates
+            2 + 6 * 3 + updates
         );
         let later = if uikit {
             details_after(

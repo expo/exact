@@ -53,6 +53,7 @@ impl MeasureLeaf for FixedTextLeaf {
                 },
             ],
             ratio: None,
+            widest_line: LayoutUnit::ZERO,
             baseline: Some(u(self.line_h - 4)),
         })
     }
@@ -217,8 +218,25 @@ fn run_solver(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> (Fr
 }
 
 fn txn_run(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> (FragmentId, u64) {
+    txn_run_in(job, root, space(w), solver)
+}
+
+/// A first layout, its observations recorded as between turns: the fragments a later
+/// turn can reuse.
+fn settled_run(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> FragmentId {
+    txn_run(job, root, w, solver);
+    job.settle();
+    job.accepted_root().expect("accepted root")
+}
+
+fn txn_run_in(
+    job: &mut LayoutJob,
+    root: NodeKey,
+    sp: ConstraintSpace,
+    solver: Solver,
+) -> (FragmentId, u64) {
     let slices = LayoutCheckpoints::default();
-    let roots = [(root, space(w), solver)];
+    let roots = [(root, sp, solver)];
     let mut spent = 0u64;
     {
         let mut fut = job.txn_revalidate_roots(&roots, &slices);
@@ -367,20 +385,22 @@ fn an_edited_table_cell_changes_the_intrinsic_width_of_its_parent() {
 fn the_fieldset_repositions_its_legend_when_only_text_alignment_changes() {
     let mut tree = SimpleTree::default();
     let root = tree.insert(None, block());
-    let legend = tree.insert(
-        Some(root),
-        BoxStyle {
-            rendered_legend: true,
-            ..common::sized(30., 10.)
-        },
-    );
+    let mut style = common::sized(30., 10.);
+    style.part = Some(BoxPart::RenderedLegend);
+    let legend = tree.insert(Some(root), style.clone());
     let mut job = new_session(tree);
-    for (text_align, x) in [
-        (TextAlign::Start, 0),
-        (TextAlign::Center, 35),
-        (TextAlign::Right, 70),
+    for (text_align, legacy, x) in [
+        (TextAlign::Start, false, 0),
+        (TextAlign::Center, false, 35),
+        (TextAlign::Right, false, 70),
+        (TextAlign::Right, true, 0),
+        (TextAlign::Right, false, 70),
     ] {
         job.begin_txn();
+        if style.grid_container.legacy_text_align != legacy {
+            style.grid_container.legacy_text_align = legacy;
+            job.txn_set_style(legend, style.clone());
+        }
         job.txn_set_text_style(
             legend,
             TextStyle {
@@ -402,7 +422,7 @@ fn a_fieldset_patch_never_exports_baselines_from_an_unchanged_legend() {
         let legend = tree.insert(
             Some(root),
             BoxStyle {
-                rendered_legend: true,
+                part: Some(BoxPart::RenderedLegend),
                 padding: [lpx(2.); 4],
                 ..common::sized(40., 30.)
             },
@@ -681,7 +701,7 @@ fn placement_only_inset_edit_reuses_child_fragment_and_rolls_back() {
     );
 
     let mut job = new_session(t);
-    let (r0, _) = txn_run(&mut job, root, 400, Solver::Block);
+    let r0 = settled_run(&mut job, root, 400, Solver::Block);
     let rel_ep0 = job.tree().epoch(rel_box);
     let abs_ep0 = job.tree().epoch(abs_box);
     let rel_f0 = job
@@ -924,12 +944,14 @@ fn recycled_children_start_with_the_same_layout_work_as_appended_children() {
         let (changed, _) = txn_run(&mut job, root, 600, Solver::Block);
         assert_eq!(job.arena().get(changed).size.height, u(660));
         while !job.commit_txn(&mut Budget::new(1)) {}
+        job.settle();
+        let kept = job.accepted_root();
         job.begin_txn();
         job.txn_set_style(children[12], common::sized(100., 20.));
         let (edited, _) = txn_run(&mut job, root, 600, Solver::Block);
         assert_eq!(job.arena().get(edited).size.height, u(650));
         while job.rollback_txn(&mut Budget::new(1)).is_none() {}
-        assert_eq!(job.accepted_root(), Some(changed));
+        assert_eq!(job.accepted_root(), kept);
         assert_eq!(job.tree().style(children[12]).size[1], lpx(30.));
         charges
     }
@@ -956,7 +978,7 @@ fn a_flex_item_keeps_its_parent_for_intrinsic_sizing_on_later_edits() {
     let item = tree.insert(Some(root), style);
     tree.insert(Some(item), common::sized(40., 12.));
     let mut job = new_session(tree);
-    let (before, _) = txn_run(&mut job, root, 600, Solver::Flex);
+    let before = settled_run(&mut job, root, 600, Solver::Flex);
     assert_eq!(job.arena().get(before).size.height, u(12));
     job.begin_txn();
     job.txn_insert(Some(item), common::sized(60., 20.));
@@ -1392,4 +1414,87 @@ fn check_scroll_rows(port_height: LengthValue) {
         fresh.arena(),
         placement.fragment,
     );
+}
+
+#[test]
+fn scrolling_sections_keep_their_own_percentage_basis() {
+    for (quirks, minimum) in [
+        (false, LengthValue::Auto),
+        (true, LengthValue::Auto),
+        (false, lpct(0.5)),
+    ] {
+        let build = || {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(
+                None,
+                BoxStyle {
+                    display: Display::Flex,
+                    flex_direction: FlexDirection::Column,
+                    ..Default::default()
+                },
+            );
+            let port = tree.insert(
+                Some(root),
+                BoxStyle {
+                    flex_grow: 1.,
+                    flex_basis: lpx(0.),
+                    min_size: [lpx(0.); 2],
+                    overflow: [Overflow::Auto; 2],
+                    ..block()
+                },
+            );
+            let section = tree.insert(
+                Some(port),
+                BoxStyle {
+                    min_size: [LengthValue::Auto, minimum],
+                    ..block()
+                },
+            );
+            tree.insert(
+                Some(section),
+                BoxStyle {
+                    size: [LengthValue::Auto, lpct(0.5)],
+                    min_size: [LengthValue::Auto, lpx(12.)],
+                    ..block()
+                },
+            );
+            let mut registry = registry();
+            if quirks {
+                registry.block = |_, kind| {
+                    Ok(Box::new(
+                        exact_layout_block::BlockFrame::new(kind)
+                            .with_quirks_percentage_heights(true),
+                    ))
+                };
+            }
+            (
+                LayoutReleases::default().into_job(1, 1, tree, registry),
+                root,
+            )
+        };
+        let (mut job, parent) = build();
+        for h in [440, 300, 0, 678] {
+            let mut sp = space(320);
+            sp.fixed = [Some((u(320), Definite(true))), Some((u(h), Definite(true)))];
+            sp.available[1] = Available::Definite(u(h));
+            job.begin_txn();
+            let (got, _) = txn_run_in(&mut job, parent, sp, Solver::Flex);
+            while !job.commit_txn(&mut Budget::new(7)) {}
+            let (mut fresh, root) = build();
+            fresh.start(root, sp, Solver::Flex).unwrap();
+            let expected = finish(&mut fresh, u32::MAX).root;
+            assert_same_geometry(job.arena(), got, fresh.arena(), expected);
+            let port = job
+                .arena()
+                .with(got, |f| f.children.get(0).unwrap().fragment);
+            let row = job
+                .arena()
+                .with(port, |f| f.children.get(0).unwrap().fragment);
+            let depends = quirks || minimum != LengthValue::Auto;
+            assert_eq!(
+                job.arena().with(row, |f| f.size.height),
+                u(if depends { 12.max(h / 2) } else { 12 })
+            );
+        }
+    }
 }

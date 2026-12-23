@@ -12,17 +12,8 @@ pub enum Document {
     New(PathBuf),
     #[cfg(feature = "note-search")]
     Selected(exact_windows_form::SelectedNote, usize),
-}
-
-pub fn companion() -> Result<Option<FormPlan>, String> {
-    let path = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_extension("plan");
-    match std::fs::read(&path) {
-        Ok(bytes) => FormPlan::decode(&bytes).map(Some),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", path.display())),
-    }
+    #[cfg(feature = "note-search")]
+    Named(crate::collection::Names, String),
 }
 
 pub fn launch(plan: FormPlan) -> Result<(), String> {

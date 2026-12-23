@@ -137,7 +137,31 @@ extension FoldHostProbeMain {
     check(port.contentOffset.x > 0, "a wide document lost horizontal reveal")
   }
 
+  private static func barOverWideDocument() {
+    for growth: CGFloat in [160, 0.125] {
+      let list = ResizingStrip(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+      let host = insetHost(list, size: CGSize(width: 640, height: 1000))
+      list.contentOffset = CGPoint(x: 320, y: 580)
+      let prior = ViewportScrollInsets.Position(list)
+      // The inline header leaves before the bar returns. New columns arrive in the same update.
+      list.bounds.size.height += 80
+      list.contentSize.width += growth
+      list.bounds.size.height -= 80
+      check(
+        list.contentOffset == CGPoint(x: 320, y: 520),
+        "expected a vertical clamp, got \(list.contentOffset)")
+      list.requestedX.removeAll()
+      host.restoreBarReader(list, prior)
+      host.restoreBarReader(list, prior)
+      check(list.contentOffset.y == 580, "the returning bar lost the row in a wide document")
+      check(
+        list.requestedX == [320],
+        "the returning bar followed new columns: \(list.requestedX)")
+    }
+  }
+
   static func appendedCards() {
+    barOverWideDocument()
     for growth: CGFloat in [0, 80] {
       for (left, right): (CGFloat, CGFloat) in [(0, 84), (42, 42), (84, 0)] {
         let strip = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 140))
@@ -166,8 +190,84 @@ extension FoldHostProbeMain {
     }
   }
 
+  static func standaloneStrip() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 466, height: 200))
+    host.snapshot?.header.revision = 9
+    let page = SceneContent(frame: host.bounds)
+    page.tag = 42
+    host.addSubview(page)
+    let group = UIView(frame: page.bounds)
+    page.addSubview(group)
+    let strip = ResizingStrip(frame: CGRect(x: 0, y: 0, width: 382, height: 140))
+    strip.tag = 11
+    strip.contentSize = CGSize(width: 658, height: 140)
+    group.addSubview(strip)
+    host.views[11] = strip
+    host.locateScrollInset(11, under: group)
+    func sample(_ left: CGFloat, _ right: CGFloat) {
+      host.applyReportedInsets()
+      let inset = strip.adjustedContentInset
+      check(
+        strip.frame.minX == 0 && strip.frame.width == page.bounds.width,
+        "standalone rail clipped to its content root")
+      check(inset.left == left && inset.right == right, "standalone rail paid the wrong edge")
+    }
+    page.extraRight = 84
+    sample(0, 84)
+    // The page can narrow while the strip still has its old layout width.
+    // The old right inset survives one more report on the overhanging rail.
+    strip.contentSize.width = 2460
+    for move in [CGFloat(0), 1] {
+      strip.contentOffset.x = 2078
+      page.frame.size.width = 951
+      strip.frame = strip.stripFrame(CGRect(x: 0, y: 0, width: 867, height: 140))
+      sample(0, 84)
+      check(strip.contentOffset.x == 1593, "opening lost the last card")
+      page.frame.size.width = 466
+      host.terms.overlap.right = 84
+      host.applyReportedInsets()
+      check(strip.contentOffset.x == 1677, "missing intermediate end")
+      strip.contentOffset.x -= move
+      host.applyReportedInsets()
+      strip.frame = strip.stripFrame(CGRect(x: 0, y: 0, width: 382, height: 140))
+      host.terms.overlap.right = 0
+      sample(0, 84)
+      check(
+        strip.contentOffset.x == (move == 0 ? 2078 : 1676),
+        "closing lost the trailing reader: \(strip.contentOffset.x)")
+    }
+    // With no side bar, this can still be the only scroller on the page.
+    page.extraRight = 0
+    page.frame.size.width = 382
+    sample(0, 0)
+    strip.contentOffset.x = 2078
+    for width in [CGFloat(867), 382] {
+      page.frame.size.width = width
+      strip.frame = strip.stripFrame(CGRect(x: 0, y: 0, width: width, height: 140))
+      sample(0, 0)
+      check(strip.contentOffset.x == 2460 - width, "single rail lost the end without a bar")
+    }
+    page.frame.size.width = 466
+    page.extraRight = 84
+    sample(0, 84)
+    strip.contentOffset.x = 120
+    page.extraRight = 0
+    page.extraLeft = 84
+    strip.frame = strip.stripFrame(CGRect(x: 84, y: 0, width: 382, height: 140))
+    sample(84, 0)
+    check(strip.contentOffset.x == 36, "changing sides moved the reader")
+    group.clipsToBounds = true
+    host.applyReportedInsets()
+    check(strip.frame.minX == 84 && strip.frame.width == 382, "rail escaped a clip")
+    group.clipsToBounds = false
+    strip.frame.size.width -= 1
+    host.applyReportedInsets()
+    check(strip.frame.width == 381, "a narrower rail reached the page edge")
+  }
+
   // The phone can show every card in landscape without any side inset.
   static func compactStrip() {
+    standaloneStrip()
     checkEditorReveal()
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
     host.snapshot?.header.revision = 9
