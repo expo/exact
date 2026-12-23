@@ -1173,6 +1173,7 @@ test('landing page links and copy control have no underline at rest or hover and
   const controls = page.locator('#landing-header a[href], #landing-actions a[href], #landing-actions button');
   expect(await controls.evaluateAll(items => items.map(item => item.getAttribute('href') ?? item.innerText))).toEqual([
     'https://github.com/expo/exact', '/docs', 'https://github.com/expo/exact/stargazers', '/docs', 'Try it',
+    '#design-principles',
   ]);
   for (const link of await controls.all()) {
     const label = await link.innerText();
