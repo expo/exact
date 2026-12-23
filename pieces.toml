@@ -1474,6 +1474,7 @@ grow = [
   [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
   [147, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
   [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
+  [25, "TypeScript mutations on iOS and macOS can send headers and binary bodies and read response fields within their byte limits."],
 ]
 
 [[piece]]
