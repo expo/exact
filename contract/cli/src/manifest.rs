@@ -10,8 +10,9 @@ pub use auth::{web_auth, AuthManifest, WebAuth, WEB_FIX, WEB_PATHS};
 mod schema;
 mod web_routes;
 mod widgets;
-pub(crate) use web_routes::admit_external_paths;
-pub use web_routes::{external_paths, reserved_literals_refusal, WEB_OUTPUT_DIRECTORIES};
+pub use web_routes::{
+    admit_external_paths, external_paths, reserved_literals_refusal, WEB_OUTPUT_DIRECTORIES,
+};
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
 pub use activities::Activity;
@@ -76,12 +77,25 @@ fn read_manifest(
 }
 
 impl Manifest {
-    /// Include malformed declarations so packaging reports the same errors as checking.
-    pub fn declares_data_actor(dir: &Path) -> bool {
+    /// The standalone iOS host links the passive update observer only on request.
+    pub fn frame_health_core(&self) -> bool {
+        self.json["frame_health"]["mode"] == "core"
+    }
+
+    /// Select a local source build before resolving a prebuilt host pack.
+    pub fn needs_standalone_build(dir: &Path, ios_development: bool) -> bool {
         match Self::read_diagnostics(dir) {
-            Ok(m) => m.data_actor().is_some(),
+            Ok(m) => m.data_actor().is_some() || (ios_development && m.frame_health_core()),
             Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
         }
+    }
+
+    /// Shared UIKit hosts have no per-window frame observer.
+    pub fn admit_frame_health_host(&self, standalone: bool) -> Result<(), String> {
+        if self.frame_health_core() && !standalone {
+            return Err("frame_health.mode \"core\" needs a standalone iOS build with the direct profile. Run `exact check ios` and build from source without a host pack. Sign device builds separately or set frame_health.mode to \"off\".".into());
+        }
+        Ok(())
     }
 
     /// The manifest schema fixes the lifetime and admits exactly one name.
@@ -265,19 +279,16 @@ impl Manifest {
         if errors.is_empty() {
             Ok((manifest, bytes))
         } else {
-            Err(errors
-                .iter()
-                .map(|error| {
-                    format!(
-                        "{}{}: {}",
-                        error.file.display(),
-                        error.pointer,
-                        error.remedy
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n"))
+            Err(Self::error_message(&errors))
         }
+    }
+
+    pub(crate) fn error_message(errors: &[crate::PreflightDiagnostic]) -> String {
+        errors
+            .iter()
+            .map(|e| format!("{}{}: {}", e.file.display(), e.pointer, e.remedy))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// The manifest and the structured refusals from its publication reader.

@@ -217,6 +217,7 @@ impl Publication {
                 "bindings":plan.bindings.len(),"changes":changed.len()
             })
         });
+        let old = WebPlan::new(&self.plan);
         let lowering = crate::edit_timing::start();
         let mut styles = BTreeMap::new();
         let mut records = BTreeMap::new();
@@ -259,13 +260,19 @@ impl Publication {
                         .ok()?;
                         (themed == token && !declaration.root_height).then_some(declaration)
                     };
-                    let before = declaration(&WebPlan::new(&self.plan), before)
+                    let before = declaration(&old, before)
                         .ok_or("the paint binding differs from its retained declaration")?;
                     if before.text != record.css[range.clone()] {
                         return Err("the paint binding differs from its retained declaration");
                     }
                     let after = declaration(plan, after)
                         .ok_or("the candidate needs a different declaration shape")?;
+                    if before.opaque_background != after.opaque_background
+                        && plan.node(exact_plan::NodesId(site as u32)).parent.is_none()
+                    {
+                        // Compare the installed canvas script with a fresh projection.
+                        return Err("the root background changed opacity");
+                    }
                     if before.paired != after.paired {
                         return Err("the paint binding changes the document scheme");
                     }
@@ -322,23 +329,16 @@ pub(crate) fn eligible(row: &BindingsRow) -> bool {
 }
 
 fn literal(plan: &Plan, row: BindingsRow) -> Option<Value> {
-    if !eligible(&row) {
-        return None;
-    }
+    eligible(&row).then_some(())?;
     let value = value(plan, row.expr)?;
-    match row.id {
-        x if x == StyleId::Opacity as u16 => {
-            matches!(value, Value::Number(n) if (0.0..=1.0).contains(&n)).then_some(value)
-        }
-        x if x == StyleId::BoxShadow as u16 => {
-            exact_kernel_style::style::BoxShadows::check(value.as_str()?).ok()?;
-            Some(value)
-        }
-        _ => {
-            Color::parse(value.as_str()?)?;
-            Some(value)
-        }
+    if row.id == StyleId::Opacity as u16 {
+        (0.0..=1.0).contains(&value.as_number()?).then_some(())?;
+    } else if row.id == StyleId::BoxShadow as u16 {
+        exact_kernel_style::style::BoxShadows::check(value.as_str()?).ok()?;
+    } else {
+        Color::parse(value.as_str()?)?;
     }
+    Some(value)
 }
 
 /// Compare theme values explicitly before normalizing their pool indices.
@@ -349,13 +349,11 @@ fn paint_tokens<'a>(
     current: &mut Plan,
     candidate: &mut Plan,
 ) -> Option<BTreeMap<&'a str, Kind>> {
-    if old.theme.len() != new.theme.len()
-        || old.theme_slices.len() != new.theme_slices.len()
-        || !old.axes.is_empty()
-        || !new.axes.is_empty()
-    {
-        return None;
-    }
+    (old.theme.len() == new.theme.len()
+        && old.theme_slices.len() == new.theme_slices.len()
+        && old.axes.is_empty()
+        && new.axes.is_empty())
+    .then_some(())?;
     let mut tokens = BTreeMap::new();
     for (i, (a, b)) in old.theme.iter().zip(&new.theme).enumerate() {
         let before = old.str(a.value);
@@ -369,24 +367,17 @@ fn paint_tokens<'a>(
             Kind::BoxShadow => exact_kernel_style::style::BoxShadows::check(text).is_ok(),
             _ => false,
         };
-        if !plain(before)
-            || !plain(after)
-            || !old.str(a.role).is_empty()
-            || !new.str(b.role).is_empty()
-        {
-            return None;
-        }
+        (plain(before) && plain(after) && old.str(a.role).is_empty() && new.str(b.role).is_empty())
+            .then_some(())?;
         let name = old.str(a.name);
         tokens.insert(name, kind);
         current.theme[i].value = a.name;
         candidate.theme[i].value = b.name;
         for slice in a.slices.iter() {
             let at = slice.0 as usize;
-            if old.str(old.theme_slices[at].value) != before
-                || new.str(new.theme_slices[at].value) != after
-            {
-                return None;
-            }
+            (old.str(old.theme_slices[at].value) == before
+                && new.str(new.theme_slices[at].value) == after)
+                .then_some(())?;
             current.theme_slices[at].value = a.name;
             candidate.theme_slices[at].value = b.name;
         }
