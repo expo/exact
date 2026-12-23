@@ -1389,7 +1389,7 @@ fn reparented_subtree_between_unchanged_scopes_invalidates_inherited_colours_and
         &[4],
         &mut tracked,
     );
-    assert!(role_inv.contains(&6));
+    assert!(role_inv.contains(&(6, MASK_PAINT | MASK_TEXT_STYLE)));
     assert_eq!(
         tracked.accent_text_nodes.get(&6).map(Vec::as_slice),
         Some(&[6, 4, 3, 1][..])

@@ -730,7 +730,7 @@ class SceneState : PlacementOwner() {
             val oldHints = node.fieldHints
             val oldH = node.height
             val replacesGlass = MATERIAL_BACKDROPS && mask and MASK_PAINT != 0 && node.backdrop != null
-            val oldBg = node.bgColor
+            val oldBg = if (replacesGlass) node.paintedBackground else node.bgColor
             val oldBT = node.borderTop
             val oldBR = node.borderRight
             val oldBB = node.borderBottom

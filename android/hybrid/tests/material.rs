@@ -120,7 +120,9 @@ component App:
 
         let (id, generation) = find_by_text(&session, "Swap");
         assert!(session.press(session.snapshot().header.revision, id, generation, 10));
-        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let changed = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(changed.masks[&white], MASK_PAINT);
+        assert_eq!(changed.masks[&black], MASK_PAINT);
         assert_eq!(scene.nodes[&white].solid, 0xffff_ffff);
         assert_eq!(scene.nodes[&black].solid, 0xffbf_bfbf);
     }

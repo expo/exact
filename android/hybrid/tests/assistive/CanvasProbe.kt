@@ -21,6 +21,7 @@ import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
@@ -34,6 +35,20 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+private fun SceneState.paint(id: Int, radius: Float = 0f, glass: Boolean = false) {
+    val delta = ByteBuffer.allocate(128 + roots.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+    delta.putLong(revision + 1).putInt(generation).put(0)
+    delta.putInt(roots.size)
+    for (root in roots) delta.putInt(root)
+    delta.putInt(0).putInt(0).putInt(1)
+    delta.putInt(id).put(MASK_PAINT.toByte()).putInt(if (glass) 0x80ff0000.toInt() else 0)
+    repeat(8) { delta.putInt(0) }
+    repeat(4) { delta.putFloat(radius) }
+    repeat(4) { delta.putInt(0) }
+    if (glass) delta.putInt(0x52554c42).putInt(1).putInt(id).putFloat(20f).putInt(Color.RED)
+    applyDelta(delta.array().copyOf(delta.position()))
+}
 
 // Run in a separate process so the test reads the tree through Android's accessibility service.
 class ProbeActivity : Activity() {
@@ -137,10 +152,10 @@ class CanvasProbe : Instrumentation() {
                 checkFieldScrolling(targetContext)
                 checkFieldScrolling(targetContext, sheet = true)
             }
-            checkHardwareFrames()
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE
             }
+            checkHardwareFrames()
             targetContext.startActivity(
                 Intent(targetContext, ProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
@@ -270,69 +285,46 @@ class CanvasProbe : Instrumentation() {
         lateinit var view: ExactCanvasView
         lateinit var fields: ExactFieldHost
         lateinit var content: FrameLayout
+        val coverage = mutableListOf<Pair<Boolean, Boolean>>()
         onMain {
-            content = FrameLayout(activity)
-            scene.roots = intArrayOf(1, 4, 5, 2, 6, 7)
-            scene.nodes[6] = SceneNode(6).apply {
-                width = 100f
-                height = 16f
-                opacity = 0.8f
-                bgColor = Color.RED
-                backdrop = MaterialBackdrop(20f, 0x80ff0000.toInt(), bgColor)
+            content = object : FrameLayout(activity) {
+                override fun requestSendAccessibilityEvent(child: View, event: AccessibilityEvent): Boolean {
+                    if (child === view && event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                        fun solid(id: Int) = scene.hasOpaqueBackground(scene.nodes.getValue(id), 255)
+                        coverage.add(solid(2) to solid(9))
+                    }
+                    return super.requestSendAccessibilityEvent(child, event)
+                }
             }
-            scene.nodes[7] = SceneNode(7).apply {
-                width = 100f
-                height = 16f
-                y = 16f
+            scene.roots = intArrayOf(1, 4, 5, 2, 6, 7, 9)
+            fun box(id: Int, x: Float, y: Float, width: Float, height: Float) = SceneNode(id).also {
+                it.x = x
+                it.y = y
+                it.width = width
+                it.height = height
+                scene.nodes[id] = it
+            }
+            box(1, 0f, 0f, 80f, 160f).bgColor = Color.BLACK
+            box(2, 20f, 40f, 120f, 100f).children = intArrayOf(3)
+            box(3, 56f, 12f, 8f, 8f).apply {
+                parentId = 2
+                bgColor = Color.GREEN
+            }
+            box(4, 40f, 80f, 32f, 20f).flags = FLAG_PRESSABLE
+            box(5, 92f, 102f, 40f, 32f).apply {
+                kind = KIND_FIELD
+                fieldHints = FieldHints(0, 0)
+            }
+            scene.editableIds.add(5)
+            box(6, 0f, 0f, 100f, 16f).opacity = 0.8f
+            box(7, 0f, 16f, 100f, 16f).apply {
                 opacity = 0.8f
                 children = intArrayOf(8)
             }
-            scene.nodes[8] = SceneNode(8).apply {
-                parentId = 7
-                width = 100f
-                height = 16f
-                bgColor = Color.RED
-                backdrop = MaterialBackdrop(20f, 0x80ff0000.toInt(), bgColor)
-            }
-            scene.nodes[5] = SceneNode(5).apply {
-                kind = KIND_FIELD
-                fieldHints = FieldHints(0, 0)
-                x = 92f
-                y = 102f
-                width = 40f
-                height = 32f
-            }
-            scene.editableIds.add(5)
-            scene.nodes[4] = SceneNode(4).apply {
-                flags = FLAG_PRESSABLE
-                x = 40f
-                y = 80f
-                width = 32f
-                height = 20f
-            }
-            scene.nodes[1] = SceneNode(1).apply {
-                width = 80f
-                height = 160f
-                bgColor = Color.BLACK
-            }
-            scene.nodes[2] = SceneNode(2).apply {
-                x = 20f
-                y = 40f
-                width = 120f
-                height = 100f
-                radiusTL = 24f
-                bgColor = Color.RED
-                backdrop = MaterialBackdrop(20f, 0x80ff0000.toInt(), bgColor)
-                children = intArrayOf(3)
-            }
-            scene.nodes[3] = SceneNode(3).apply {
-                parentId = 2
-                x = 56f
-                y = 12f
-                width = 8f
-                height = 8f
-                bgColor = Color.GREEN
-            }
+            box(8, 0f, 0f, 100f, 16f).parentId = 7
+            box(9, 160f, 0f, 32f, 32f)
+            scene.paint(2, 24f, glass = true)
+            for (id in intArrayOf(6, 8, 9)) scene.paint(id, glass = true)
             view = ExactCanvasView(
                 activity, scene, TextMeasurer(density),
                 ImageStore(activity, activity.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
@@ -387,6 +379,18 @@ class CanvasProbe : Instrumentation() {
             }
         }
         checkExposure(blur)
+        if (blur) onMain {
+            val edit = fields.bindings.getValue(5).view
+            check(edit.requestFocus())
+            scene.paint(2, 24f, glass = true)
+            fields.sync(false)
+            view.onSceneUpdated()
+            check(fields.bindings[5]?.view === edit && edit.isFocused) { "Glass paint lost the focused editor" }
+            check(4 in view.exposedAccessibilityIds())
+            check(scene.nodes.getValue(2).sheetCardColor(Color.WHITE) == Color.TRANSPARENT) {
+                "Tinted sheet has an opaque card before drawing"
+            }
+        }
         if (!toggleGlass) return
         check(blur) { "Start the settings probe with blur enabled and default contrast" }
         val panel = scene.nodes.getValue(2)
@@ -404,7 +408,7 @@ class CanvasProbe : Instrumentation() {
             while (true) {
                 var painted = false
                 onMain {
-                    painted = (panel.bgColor ushr 24 < 255) == enabled && (5 in fields.bindings) == enabled
+                    painted = coverage.lastOrNull() == (!enabled to !enabled) && (5 in fields.bindings) == enabled
                 }
                 if (painted) break
                 check(SystemClock.uptimeMillis() < limit) { "No repaint for $key with blur enabled=$enabled" }
@@ -425,6 +429,9 @@ class CanvasProbe : Instrumentation() {
                 shell("settings delete $key")
             }
             awaitPaint(key, true)
+        }
+        onMain {
+            check(coverage.all { (a, b) -> a == b }) { "Accessibility saw inconsistent coverage $coverage" }
         }
     }
 
@@ -640,17 +647,8 @@ private fun checkBoxClips(context: Context) {
     expectInline(true)
     // A paint delta can reveal or hide a button without changing either box.
     for (radius in listOf(50f, 0f)) {
-        val delta = ByteBuffer.allocate(160).order(ByteOrder.LITTLE_ENDIAN)
-        delta.putLong(changing.revision + 1).putInt(changing.generation).put(0)
-        delta.putInt(changing.roots.size)
-        for (id in changing.roots) delta.putInt(id)
-        delta.putInt(0).putInt(0).putInt(1)
-        delta.putInt(1).put(MASK_PAINT.toByte())
-        repeat(9) { delta.putInt(0) }
-        repeat(4) { delta.putFloat(radius) }
-        repeat(4) { delta.putInt(0) }
         changing.enableAccessibilityTracking()
-        changing.applyDelta(delta.array().copyOf(delta.position()))
+        changing.paint(1, radius)
         check(changing.axTopologyChanged)
         changingView.onSceneUpdated()
         expectInline(radius == 0f)

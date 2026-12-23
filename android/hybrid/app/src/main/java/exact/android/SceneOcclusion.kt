@@ -3,7 +3,7 @@ package exact.android
 import android.graphics.Matrix
 
 internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Boolean =
-    (node.bgColor ushr 24) >= threshold || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(node.id))
+    (node.paintedBackground ushr 24) >= threshold || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(node.id))
 
 /**
  * Whether a later opaque sibling of [id] or of one of its ancestors (or an opaque node

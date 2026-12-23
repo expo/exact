@@ -311,7 +311,7 @@ internal fun resolveNativeBackdropPlan(
     for (i in depth - 1 downTo 0) {
         val a = alphas[i]
         val anc = scene.nodes[chain[i]]
-        var bg = anc?.bgColor ?: 0
+        var bg = anc?.paintedBackground ?: 0
         var gradient = if (EXACT_GRADIENTS_ENABLED && hasInvNode && anc != null) scene.gradients.backdrop(anc.id) else null
         var fullCoverage = true
         var leftDp = 0f
@@ -777,7 +777,7 @@ private fun collectSubtreeBackdropShapes(
             val rBR = n.radiusBR.coerceIn(0f, maxR)
             val rBL = n.radiusBL.coerceIn(0f, maxR)
             val hasRadius = maxOf(rTL, rTR, rBR, rBL) > 0.01f
-            val emitColor = if (opaqueOnly || emitClear) 0 else n.bgColor
+            val emitColor = if (opaqueOnly || emitClear) 0 else n.paintedBackground
             val emitted = if (axisAlignedPos && gradient == null) {
                 val rawL = rel.tx
                 val rawT = rel.ty

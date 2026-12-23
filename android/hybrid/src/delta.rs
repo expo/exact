@@ -512,14 +512,14 @@ impl Session {
                 exact_dynamic_colours,
                 all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
             ))]
-            for id in dynamic_colours::collect_role_invalidations(
+            for (id, mask) in dynamic_colours::collect_role_invalidations(
                 snapshot,
                 rev,
                 _scope_changed,
                 &_reparented_roots,
                 &mut self.dynamic_colours,
             ) {
-                add_mask(id, MASK_PAINT | MASK_TEXT_STYLE);
+                add_mask(id, mask);
             }
             #[cfg(exact_canvas_images)]
             for row in &rev.images {

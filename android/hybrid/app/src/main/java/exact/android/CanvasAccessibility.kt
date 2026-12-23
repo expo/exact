@@ -227,11 +227,6 @@ internal class CanvasAccessibility(
         }
     }
 
-    fun onBackdropChanged() {
-        stale = true
-        geometryReconcile.request()
-    }
-
     fun markGeometryStale() {
         stale = true
     }

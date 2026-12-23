@@ -211,15 +211,11 @@ internal class CanvasPrimitives(
 
     fun drawBackground(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
         if (!EXACT_GRADIENTS_ENABLED || (node.bgColor != 0 && !scene.gradients.isOpaque(node.id))) {
-            val paint = if (hasRadius) fillPaint else rectFillPaint
-            if (MATERIAL_BACKDROPS && node.backdrop != null) {
-                val path = if (hasRadius) roundPath(node, wPx, hPx) else null
-                if (!drawBackdrop(canvas, node, density, wPx, hPx, path)) {
-                    paint.color = node.bgColor
-                    drawFill(canvas, paint, node, wPx, hPx, hasRadius)
-                }
-            } else {
-                paint.color = node.bgColor
+            val glass = MATERIAL_BACKDROPS && node.backdrop != null
+            val path = if (glass && hasRadius) roundPath(node, wPx, hPx) else null
+            if (!glass || !drawBackdrop(canvas, node, density, wPx, hPx, path)) {
+                val paint = if (hasRadius) fillPaint else rectFillPaint
+                paint.color = node.paintedBackground
                 drawFill(canvas, paint, node, wPx, hPx, hasRadius)
             }
         }
@@ -232,7 +228,7 @@ internal class CanvasPrimitives(
 
     internal fun canUseBelowPage(scene: SceneState, page: SceneNode, width: Int, hasGesture: Boolean): Boolean =
         page.kind == KIND_BOX && !page.isCovered && !page.isDialogRoot &&
-            page.opacity >= 1f && page.bgColor ushr 24 == 255 && !(MATERIAL_BACKDROPS && page.backdrop != null) &&
+            page.opacity >= 1f && page.bgColor ushr 24 == 255 &&
             page.shownX == 0f && page.shownY == 0f && (page.shownWidth * density).roundToInt() == width &&
             page.radiusTL <= 0f && page.radiusTR <= 0f && page.radiusBL <= 0f && page.radiusBR <= 0f &&
             !page.animatingLayout && scene.columnOf(page.id) == null && !scene.transforms.hasTransform(page.id) &&

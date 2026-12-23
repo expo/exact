@@ -21,9 +21,10 @@ window blur and high-contrast text on the same view. Android can recreate
 the activity when display contrast changes. Run the probe separately with
 raised display contrast to check that fallback.
 The probe requires each setting to be unset and restores it after the check.
-When the panel becomes solid, the covered button must leave the accessibility
-tree and the native field must unmount. Both must return when blur resumes
-without waiting for a scroll.
+A paint update under blur must keep the same focused editor and leave the
+sheet card transparent. A solid panel hides the button and unmounts the
+field. Both must return when blur resumes. Each accessibility event must
+see both panels in the same state.
 
 ```sh
 set -eu

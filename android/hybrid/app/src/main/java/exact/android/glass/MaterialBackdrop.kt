@@ -19,14 +19,20 @@ internal const val MATERIAL_BACKDROPS = true
 
 open class BackdropNode : ChildOrder() {
     internal var backdrop: MaterialBackdrop? = null
+    // A replacement paint keeps the last presented coverage until the canvas draws it.
+    internal var blurring = false
     internal var paintStamp = 0L
     internal var inAlphaLayer = false
 
     internal fun resetBackdrop(stamp: Long) {
+        if (stamp == 0L || backdrop == null) blurring = false
         backdrop = null
         paintStamp = stamp
     }
 }
+
+internal val SceneNode.paintedBackground: Int
+    get() = if (blurring) bgColor else backdrop?.solid ?: bgColor
 
 // saveLayerAlpha starts transparent. Its children cannot sample the destination behind the group.
 internal fun SceneNode.updateBackdropLayer(scene: SceneState, gestureOpacity: Float) {
@@ -53,8 +59,8 @@ internal fun SceneState.readBackdrops(buf: ByteBuffer) {
         check((node.bgColor ushr 24) in 1..254 && radius.isFinite() && radius > 0f)
         val solid = buf.int
         check(solid ushr 24 == 255)
-        node.backdrop = MaterialBackdrop(radius, node.bgColor, solid)
-        node.bgColor = solid
+        node.backdrop = MaterialBackdrop(radius, solid)
+        if (node.blurring) return@repeat
         axTopologyChanged = true
         if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nativeViewLayoutSeq++
         markEnclosingRowDirty(node.id)
@@ -63,10 +69,11 @@ internal fun SceneState.readBackdrops(buf: ByteBuffer) {
 
 internal open class BackdropCanvas {
     private var effect: Method? = null
+    private var coverageChanged = false
 
-    private var onSurfaceChanged: (() -> Unit)? = null
+    fun takeCoverageChange() = coverageChanged.also { coverageChanged = false }
 
-    fun observeMaterialBackdrop(view: View, scene: SceneState, changed: () -> Unit) {
+    fun observeMaterialBackdrop(view: View, scene: SceneState) {
         if (Build.VERSION.SDK_INT < 37 || Build.VERSION.SDK_INT_FULL < 3_700_002) return
         // The host also compiles against API 36. Resolve the public 37.2 API only on a capable device.
         val setter = try {
@@ -80,7 +87,6 @@ internal open class BackdropCanvas {
         val wm = context.getSystemService(WindowManager::class.java) ?: return
         val ui = context.getSystemService(UiModeManager::class.java) ?: return
         val ax = context.getSystemService(AccessibilityManager::class.java) ?: return
-        onSurfaceChanged = changed
         var attached = false
         fun update() {
             val enabled = attached && view.isHardwareAccelerated && wm.isCrossWindowBlurEnabled &&
@@ -115,24 +121,21 @@ internal open class BackdropCanvas {
     }
 
     fun drawBackdrop(canvas: Canvas, node: SceneNode, density: Float, width: Float, height: Float, path: Path?): Boolean {
-        val glass = checkNotNull(node.backdrop)
         val setter = effect
         val blurred = setter != null && !node.inAlphaLayer && canvas.isHardwareAccelerated &&
-            glass.draw(canvas, setter, density, width, height, path)
-        // Sheets share a scene. Only the canvas presenting this node knows which fill succeeded.
-        val color = if (blurred) glass.tint else glass.solid
-        if (node.bgColor != color) {
-            node.bgColor = color
-            onSurfaceChanged?.invoke()
+            checkNotNull(node.backdrop).draw(canvas, setter, node.bgColor, density, width, height, path)
+        if (node.blurring != blurred) {
+            node.blurring = blurred
+            coverageChanged = true
         }
         return blurred
     }
 }
 
-internal class MaterialBackdrop(private val radius: Float, val tint: Int, val solid: Int) {
+internal class MaterialBackdrop(private val radius: Float, val solid: Int) {
     private var layer: RenderNode? = null
 
-    fun draw(canvas: Canvas, effect: Method, density: Float, width: Float, height: Float, path: Path?): Boolean {
+    fun draw(canvas: Canvas, effect: Method, tint: Int, density: Float, width: Float, height: Float, path: Path?): Boolean {
         val node = layer ?: RenderNode("glass").also {
             val px = density * radius
             val blur = RenderEffect.createBlurEffect(px, px, Shader.TileMode.CLAMP)

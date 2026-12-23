@@ -3,7 +3,9 @@
 //!
 //! Glass and text share the painted surface and its ancestor invalidations.
 
-use crate::delta::rgba_to_argb;
+#[cfg(exact_dynamic_colours)]
+use crate::delta::MASK_TEXT_STYLE;
+use crate::delta::{rgba_to_argb, MASK_PAINT};
 use crate::Session;
 #[cfg(exact_native)]
 use exact_scene::ButtonFace;
@@ -262,31 +264,31 @@ pub(crate) fn node_follows_accent(snap: &Snapshot, id: u32) -> bool {
     false
 }
 
-fn needs_surface(snap: &Snapshot, id: u32) -> bool {
-    #[cfg(exact_native)]
-    if crate::material::BACKDROPS {
-        if let Some((m, _)) = snap.row::<exact_scene::Material>(id) {
-            let translucent = |tint: u32| (1..255).contains(&(tint & 255));
-            if m.tinted != 0 && (translucent(m.tint_light) || translucent(m.tint_dark)) {
-                return true;
-            }
-        }
-    }
+fn surface_mask(snap: &Snapshot, id: u32) -> u8 {
     #[cfg(exact_dynamic_colours)]
     if snap.row::<ColourRoles>(id).is_some_and(|(r, _)| {
         r.roles()
             .any(|(_, role)| role == ColourRole::AccentColorText)
     }) {
-        return true;
+        return MASK_PAINT | MASK_TEXT_STYLE;
     }
     #[cfg(all(exact_dynamic_colours, exact_canvas_images))]
     if snap
         .row::<exact_scene::ImageStyle>(id)
         .is_some_and(|(s, _)| s.symbol_ink == ColourRole::AccentColorText as u32)
     {
-        return true;
+        return MASK_PAINT | MASK_TEXT_STYLE;
     }
-    false
+    #[cfg(exact_native)]
+    if crate::material::BACKDROPS
+        && snap.row::<exact_scene::Material>(id).is_some_and(|(m, _)| {
+            let translucent = |tint: u32| (1..255).contains(&(tint & 255));
+            m.tinted != 0 && (translucent(m.tint_light) || translucent(m.tint_dark))
+        })
+    {
+        return MASK_PAINT;
+    }
+    0
 }
 
 fn ancestor_chain(snap: &Snapshot, start: Option<u32>) -> Vec<u32> {
@@ -297,7 +299,7 @@ fn ancestor_chain(snap: &Snapshot, start: Option<u32>) -> Vec<u32> {
 
 /// Record `id` and its ancestor chain in `state` for both contrast and the solid glass fallback.
 pub(crate) fn update_surface_chain(snap: &Snapshot, id: u32, state: &mut DynamicColourState) {
-    if needs_surface(snap, id) {
+    if surface_mask(snap, id) != 0 {
         state.set_accent_text(id, ancestor_chain(snap, Some(id)));
     } else if !state.accent_text_nodes.is_empty() {
         state.remove_accent_text(id);
@@ -313,7 +315,7 @@ pub(crate) fn collect_role_invalidations(
     scope_changed: impl IntoIterator<Item = u32>,
     reparented_roots: &[u32],
     state: &mut DynamicColourState,
-) -> Vec<u32> {
+) -> Vec<(u32, u8)> {
     let mut out = Vec::new();
     let mut paint_changed: HashSet<u32> = HashSet::new();
     for r in &rev.removals {
@@ -328,7 +330,7 @@ pub(crate) fn collect_role_invalidations(
             Some(Table::Material) => crate::material::BACKDROPS,
             _ => false,
         };
-        if table == Some(Table::Node) || (uses_surface && !needs_surface(snap, id)) {
+        if table == Some(Table::Node) || (uses_surface && surface_mask(snap, id) == 0) {
             state.remove_accent_text(id);
         }
         match table {
@@ -343,7 +345,7 @@ pub(crate) fn collect_role_invalidations(
     }
     #[cfg(exact_dynamic_colours)]
     for row in &rev.colour_roles {
-        out.push(row.node);
+        out.push((row.node, MASK_PAINT | MASK_TEXT_STYLE));
         paint_changed.insert(row.node);
         update_surface_chain(snap, row.node, state);
     }
@@ -365,21 +367,18 @@ pub(crate) fn collect_role_invalidations(
     #[cfg(exact_native)]
     paint_changed.extend(rev.button_faces.iter().map(|row| row.node));
     paint_changed.extend(scope_changed);
-    if paint_changed.is_empty() && reparented_roots.is_empty() {
-        return out;
-    }
-    let mut affected: HashSet<u32> = HashSet::new();
-    for id in paint_changed
-        .into_iter()
-        .chain(reparented_roots.iter().copied())
-    {
-        if let Some(tids) = state.accent_ancestors.get(&id) {
-            affected.extend(tids.iter().copied());
+    paint_changed.extend(reparented_roots);
+    let affected: HashSet<u32> = paint_changed
+        .iter()
+        .filter_map(|id| state.accent_ancestors.get(id))
+        .flatten()
+        .copied()
+        .collect();
+    for id in affected {
+        if !reparented_roots.is_empty() {
+            state.set_accent_text(id, ancestor_chain(snap, Some(id)));
         }
-    }
-    for tid in affected {
-        state.set_accent_text(tid, ancestor_chain(snap, Some(tid)));
-        out.push(tid);
+        out.push((id, surface_mask(snap, id)));
     }
     out
 }

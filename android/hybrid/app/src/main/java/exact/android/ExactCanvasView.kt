@@ -157,21 +157,7 @@ class ExactCanvasView(
     private var rippleNodeGen = 0
 
     init {
-        if (MATERIAL_BACKDROPS) {
-            var syncPending = false
-            primitives.observeMaterialBackdrop(this, scene) {
-                if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
-                ax.onBackdropChanged()
-                // Mount or remove native children only after the canvas finishes drawing all panels.
-                if (!syncPending && (scene.editableIds.isNotEmpty() || nativeViewsEnabled || videoAncestorCheck != null)) {
-                    syncPending = true
-                    post {
-                        syncPending = false
-                        if (isAttachedToWindow) onLocalScroll()
-                    }
-                }
-            }
-        }
+        if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
         setWillNotDraw(false)
         rippleLayer.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(rippleLayer)
@@ -755,6 +741,15 @@ class ExactCanvasView(
             }
         } finally {
             drawPbFrame = null
+        }
+        if (MATERIAL_BACKDROPS && primitives.takeCoverageChange()) {
+            ax.markGeometryStale()
+            if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
+            post {
+                if (!isAttachedToWindow) return@post
+                ax.onSceneUpdated()
+                if (scene.editableIds.isNotEmpty() || nativeViewsEnabled || videoAncestorCheck != null) onLocalScroll()
+            }
         }
     }
 
