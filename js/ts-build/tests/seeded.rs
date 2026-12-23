@@ -639,7 +639,7 @@ fn seeded_bundler_output_must_match_the_contract() {
             skip_typecheck: true,
         },
     };
-    let build = |status: i32, exports: &[&str], imports: &[&str], extra: &str| {
+    let build = |failed: bool, exports: &[&str], imports: &[&str], extra: &str| {
         build_with_output(&tools, &req, &|cmd| {
             let bundling = cmd.get_args().any(|arg| arg == "--bundle");
             if bundling {
@@ -666,39 +666,39 @@ fn seeded_bundler_output_must_match_the_contract() {
                 fs::write(stage.join("meta.json"), meta.to_string())?;
             }
             Ok(Output {
-                status: std::process::ExitStatus::from_raw(if bundling { status } else { 0 }),
+                status: std::process::ExitStatus::from_raw(if bundling && failed { 1 } else { 0 }),
                 stdout: b"1.0.0\n".to_vec(),
                 stderr: b"Could not resolve \"exact:fs\"".to_vec(),
             })
         })
     };
     assert_eq!(
-        build(0, &["run"], &[], "").unwrap().manifest.exports,
+        build(false, &["run"], &[], "").unwrap().manifest.exports,
         ["run"]
     );
     for (refusal, code, text) in [
         (
-            build(0, &[], &[], ""),
+            build(false, &[], &[], ""),
             "contract-ts-exports",
             "missing required export(s): run",
         ),
         (
-            build(0, &["run", "helper"], &[], ""),
+            build(false, &["run", "helper"], &[], ""),
             "contract-ts-exports",
             "exports undeclared export(s): helper",
         ),
         (
-            build(0, &["run"], &[], "app.bundle.css"),
+            build(false, &["run"], &[], "app.bundle.css"),
             "contract-ts-bundle",
             "app.bundle.css",
         ),
         (
-            build(0, &["run"], &["exact:fs"], ""),
+            build(false, &["run"], &["exact:fs"], ""),
             "contract-ts-bundle",
             "forbidden external/dynamic imports: [\"exact:fs\"]",
         ),
         (
-            build(1, &["run"], &[], ""),
+            build(true, &["run"], &[], ""),
             "contract-ts-bundle",
             "Could not resolve \"exact:fs\"",
         ),
