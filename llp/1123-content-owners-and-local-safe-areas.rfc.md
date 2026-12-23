@@ -292,6 +292,12 @@ Only the session installed as the window’s content view controls the
 title bar. An embedded session takes its allocation from its parent
 and its safe edges from AppKit (LLP 1252 D3).
 
+A negative additional inset can move the safe rectangle beyond the
+view. Keep each signed AppKit view edge in `exactNativeChain`. Reserve
+only the part inside the view for layout. A negative top edge clears
+the previous top gap immediately. The opposite edge keeps its own
+clearance. Window content and display exclusions remain nonnegative.
+
 ### D17 — Web and other hosts
 
 Use browser environment values at the document and inherited custom

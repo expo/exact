@@ -691,3 +691,65 @@ component App
         }
     }
 }
+
+#[test]
+fn signed_appkit_sheet_reports_preserve_raw_insets_and_withdraw_layout_clearance() {
+    let plan = compile(super::window::CHAIN);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let owner = mounted(&mut engine, &scene, "owner");
+    let inset = |top| SafeAreaInsets {
+        top,
+        ..Default::default()
+    };
+    let geometry = exact_engine_api::SheetGeometry {
+        pane: exact_engine_api::SegmentRect::new(0., 28., 320., 400.),
+        presenter_safe: inset(-7.),
+        ..Default::default()
+    };
+    for top in [39., 59., 19., -161., -20., 39.] {
+        let sample = OwnerSample {
+            width: 320.,
+            height: 400.,
+            cover: 0,
+            safe_area: inset(top),
+        };
+        assert_eq!(
+            engine.update_sheet(owner, sample, geometry),
+            Verdict::Accepted
+        );
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(
+            node_text(&mut engine, &scene, "answer"),
+            format!("true {top}")
+        );
+        assert_eq!(
+            node_text(&mut engine, &scene, "chain"),
+            format!("28 -1 -2 -2 {top} -7")
+        );
+        let clearance = top.max(0.);
+        assert_eq!(
+            node_frame(&mut engine, &scene, "owner"),
+            (0., clearance, 320., 400. - clearance)
+        );
+        let pass = engine.viewport_layout_pass();
+        assert_eq!(engine.update_sheet(owner, sample, geometry), Verdict::Idle);
+        for invalid in [f32::NAN, f32::NEG_INFINITY, f32::INFINITY, 401.] {
+            assert_eq!(
+                engine.update_sheet(
+                    owner,
+                    OwnerSample {
+                        safe_area: inset(invalid),
+                        ..sample
+                    },
+                    geometry
+                ),
+                Verdict::AppRefused
+            );
+        }
+        assert_eq!(engine.viewport_layout_pass(), pass);
+        assert!(engine.take_revision().unwrap().is_none());
+    }
+}

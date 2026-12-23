@@ -514,6 +514,20 @@ The same modifier on macOS 27 gave 16 points above and below at
 both Large and Accessibility 3. C36 still needs signed `-exact-additional-safe-area`
 and a controller test that removes its own prior contribution.
 
+## Signed native insets on 2026-12-22 (part of C36)
+
+In a child controller, set the additional top inset to 0, 20, 20,
+−20, −200 and 0 points. Read the view, its safe rectangle and the
+automatic scroll inset after each change. On iOS 27.2 all three read
+68, 88, 88, 48, 0 and 68 on the Duo simulator and 81, 101, 101, 61,
+0 and 81 on the SE simulator. On macOS the view and its safe rectangle
+read 39, 59, 59, 19, −161 and 39. The scroll view reached zero at −200.
+
+Keep signed AppKit measurements available to hierarchy readers. Check
+that the window, sheet and zoomed split column release the previous
+gap and recover on removal. The authored reservation and withdrawal
+of its contribution remain open.
+
 ## Keyboard List and Resizes Content on 2026-12-22 (C25, C27–C29)
 
 Open Keyboard List in Combinations. Tap Show Keyboard, type a note,
