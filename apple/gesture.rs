@@ -1,7 +1,10 @@
+use crate::kinds::control_kind;
+use exact_core_plan::node_bindings;
 pub use exact_core_plan::presentation::has_gesture;
 use exact_core_plan::{presentation, BindingKey};
 use exact_plan::{EventKind, Plan};
 use exact_schema::PropId::{HeightDragFor, ReorderFor, ReorderGroup, TransformDragFor};
+use exact_schema::{ControlKind, NodeType};
 
 pub fn needs_reorder(plan: &Plan) -> bool {
     plan.handlers
@@ -23,4 +26,25 @@ pub fn needs_gesture_bridge(plan: &Plan) -> bool {
             .bindings
             .iter()
             .any(|b| b.is_prop(TransformDragFor) || b.is_prop(HeightDragFor))
+}
+
+pub fn has_cue_source(plan: &Plan) -> bool {
+    exact_core_plan::haptic_commands_required(plan)
+        || press_haptics(plan)
+        || needs_gesture_bridge(plan)
+}
+
+pub fn press_haptics(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node_bindings(plan, &node).any(|b| exact_core_plan::active_press_cue(plan, &b))
+            && (matches!(
+                NodeType::from_wire(node.node_type),
+                Some(NodeType::TextInput | NodeType::Pressable)
+            ) || (node.node_type == NodeType::Control as u8
+                && matches!(
+                    control_kind(plan, &node),
+                    Some(ControlKind::Button | ControlKind::Select)
+                ))
+                || exact_core_plan::has_press_action(plan, &node))
+    })
 }

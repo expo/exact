@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use std::{collections::BTreeMap, fs};
 
 const PLAY: &str = r#"component App:
   state count = 0
@@ -110,7 +111,15 @@ fn press_feedback_sources_follow_the_controls_that_can_play_them() {
         let mut sources = Vec::new();
         let mut swift = String::new();
         let selected = link_press(&plan, false, &mut swift, &mut sources);
-        Patterns::default().link(None, selected, &mut String::new(), &mut swift, &mut sources);
+        link(
+            &Patterns::default(),
+            false,
+            None,
+            selected,
+            &mut String::new(),
+            &mut swift,
+            &mut sources,
+        );
         for path in ["HapticFeedback.swift", "PressFeedback.swift"] {
             assert_eq!(
                 sources.iter().any(|p| p.ends_with(path)),
@@ -187,7 +196,15 @@ fn worker_haptic_mailbox_follows_the_selected_actions() {
 fn seeded_haptic_links_follow_actions_gestures_and_patterns() {
     let link = |config: &Patterns, actions: Option<&str>, native| {
         let (mut header, mut swift, mut sources) = (String::new(), String::new(), Vec::new());
-        config.link(actions, native, &mut header, &mut swift, &mut sources);
+        link(
+            config,
+            false,
+            actions,
+            native,
+            &mut header,
+            &mut swift,
+            &mut sources,
+        );
         let names: Vec<_> = sources
             .iter()
             .map(|s| s.file_name().unwrap().to_str().unwrap().to_owned())
