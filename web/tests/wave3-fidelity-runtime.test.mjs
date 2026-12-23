@@ -226,6 +226,19 @@ test('modules.js serializes concurrent calls in order and retries transient load
   host.destroy();
 });
 
+test('a loaded browser provider runs inside the press', async () => {
+  let pressed = false;
+  const browser = { async openBrowser() { return pressed; } };
+  const name = 'in-app-browser';
+  const host = modules({}, { [name]: async () => browser });
+  await host.call(name, 'openBrowser', [{}]);
+  pressed = true;
+  const result = host.call(name, 'openBrowser', [{}]);
+  pressed = false;
+  expect(await result).toBe(true);
+  host.destroy();
+});
+
 test('destroy cancels browser calls during and after provider loading', async () => {
   const host = modules({}, { 'in-app-browser': async () => ({}) }, {}, {}, {});
   const open = () => host.call('in-app-browser', 'openBrowser', [{ url: 'https://example.org/' }]);

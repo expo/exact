@@ -4,6 +4,13 @@ import Foundation
 
 #if os(macOS)
   import AppKit
+
+  extension BrowserResult {
+    public init(opening url: URL, with open: (URL) -> Bool) throws {
+      guard open(url) else { throw URLError(.cannotOpenFile) }
+      self.init(dismissed: false)
+    }
+  }
 #else
   import SafariServices
 
@@ -26,19 +33,19 @@ final class ExactInAppBrowserModule: ExactModule {
     guard args.url.utf8.count <= 4096, !args.url.contains("\\"),
       args.url.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
       let url = URL(string: args.url), let scheme = url.scheme?.lowercased(),
-      scheme == "http" || scheme == "https", url.host?.isEmpty == false
+      scheme == "http" || scheme == "https", url.host?.isEmpty == false,
+      (url.port ?? 0) <= 65535
     else {
       throw ModuleCallError.invalidArgument(
         field: "url", detail: "Use an absolute HTTP or HTTPS URL of at most 4096 UTF-8 bytes.")
     }
-    let dismissed: Bool = try await context.present(call) { presenter, reply in
+    return try await context.present(call) { presenter, reply in
       #if os(macOS)
-        guard NSWorkspace.shared.open(url) else { throw URLError(.cannotOpenFile) }
-        reply.send(false)
+        reply.send(try BrowserResult(opening: url, with: NSWorkspace.shared.open))
         return {}
       #else
         let sheet = SFSafariViewController(url: url)
-        let dismissal = Dismissal { reply.send(true) }
+        let dismissal = Dismissal { reply.send(BrowserResult(dismissed: true)) }
         sheet.delegate = dismissal
         sheet.presentationController?.delegate = dismissal
         presenter.present(sheet, animated: true)
@@ -51,6 +58,5 @@ final class ExactInAppBrowserModule: ExactModule {
         }
       #endif
     }
-    return BrowserResult(dismissed: dismissed)
   }
 }

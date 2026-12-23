@@ -228,8 +228,9 @@ URL of up to 4096 UTF-8 bytes.
 | `openBrowser` | `url: string` | `BrowserResult` | none |
 
 `BrowserResult` is `{ dismissed: bool }`. On iOS, a Safari sheet opens
-over the calling screen. On Android, a browser that supports Custom Tabs
-opens a tab in the app. Closing either returns `dismissed: true`.
+over the calling screen. Android uses the default browser if it supports
+Custom Tabs, or another installed Custom Tabs provider. Closing the sheet
+or tab returns `dismissed: true`.
 Cancelling the call closes the presentation without a reply.
 
 On the web, the call opens a new tab and returns `dismissed: true` when

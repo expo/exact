@@ -12,9 +12,15 @@ private func exercise(_ host: ExactSDKHost, _ presenter: ExactPresenter?) async 
     host.close()
     context.close()
   }
-  let invalid = ["file:///private", "javascript:alert(1)", "https://", "ftp://example.org"]
+  let invalid = [
+    "file:///private", "javascript:alert(1)", "https://", "ftp://example.org",
+    "https://example.org:99999", "http://:80/", "http://@",
+  ]
   let urls =
-    invalid + ["http://example.org/", "https://example.org/", "https://example.org/article"]
+    invalid + [
+      "HTTP://example.org/", "https://example.org/", "https://example.org/article",
+      "https://example.org/again",
+    ]
   for (index, url) in urls.enumerated() {
     let id = UInt64(index + 1)
     let call = CallContext(
@@ -45,13 +51,14 @@ private func exercise(_ host: ExactSDKHost, _ presenter: ExactPresenter?) async 
     #else
       guard let owner = presenter else { throw URLError(.unknown) }
       let deadline = ContinuousClock.now + .seconds(10)
-      while owner.presentedViewController?.isBeingPresented != false && .now < deadline {
+      let cancelEarly = index == urls.count - 2
+      while owner.presentedViewController?.isBeingPresented != cancelEarly && .now < deadline {
         try await Task.sleep(for: .milliseconds(50))
       }
       guard let sheet = owner.presentedViewController as? SFSafariViewController,
-        sheet.viewIfLoaded?.window != nil
+        sheet.isBeingPresented == cancelEarly, cancelEarly || sheet.viewIfLoaded?.window != nil
       else { throw URLError(.cannotLoadFromNetwork) }
-      if index < urls.count - 1 {
+      if index < urls.count - 2 {
         if index == invalid.count {
           sheet.delegate?.safariViewControllerDidFinish?(sheet)
         } else if let presentation = sheet.presentationController {
@@ -76,7 +83,16 @@ private func exercise(_ host: ExactSDKHost, _ presenter: ExactPresenter?) async 
 
 #if os(macOS)
   @main struct Reader {
-    static func main() async throws { try await exercise(ExactSDKHost(), nil) }
+    static func main() async throws {
+      try await exercise(ExactSDKHost(), nil)
+      let url = URL(string: "https://example.org/article")!
+      let handoff = try BrowserResult(opening: url) { $0 == url }
+      guard !handoff.dismissed else { throw URLError(.unknown) }
+      do {
+        _ = try BrowserResult(opening: url) { _ in false }
+        throw URLError(.unknown)
+      } catch URLError.cannotOpenFile {}
+    }
   }
 #else
   import SafariServices

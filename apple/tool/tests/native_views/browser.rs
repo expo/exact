@@ -28,19 +28,25 @@ fn plan(app: &Path, host: &str, extra: &str, worlds: bool) -> exact_plan::Plan {
 fn reader_requires_a_standalone_ios_provider() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
-    for (extra, worlds) in [
-        ("      canvas surface=world() width=40 height=32\n", true),
+    for (extra, worlds, origin) in [
+        ("", false, true),
+        (
+            "      canvas surface=world() width=40 height=32\n",
+            true,
+            false,
+        ),
         (
             "      canvas surface=rectangle(20,\"#14954a\") width=40 height=32\n",
+            false,
             false,
         ),
     ] {
         let plan = plan(app, "ios", extra, worlds);
-        if !worlds {
+        if !worlds && !origin {
             fs::create_dir(app.join("data")).unwrap();
             fs::write(app.join("data/Cargo.toml"), "").unwrap();
         }
-        let issues = exact_apple_tool::admit_ios_plan(&plan, app, false).unwrap_err();
+        let issues = exact_apple_tool::admit_ios_plan(&plan, app, origin).unwrap_err();
         assert!(
             issues
                 .iter()
@@ -72,6 +78,13 @@ fn compile(host: &str, sdk_name: &str, triple: &str, out: &Path) -> Product {
         has_exact_modules: false,
     };
     let links = packages.attach(&ctx, &mut vec![]).unwrap();
+    assert_eq!(
+        links
+            .windows(2)
+            .any(|pair| pair == ["-framework", "SafariServices"]),
+        host == "ios",
+        "{links:?}"
+    );
     let executable = bundle.join("Reader");
     let tests = super::repo_root().join("modules/packages/in-app-browser/tests");
     fs::copy(tests.join("Info.plist"), bundle.join("Info.plist")).unwrap();

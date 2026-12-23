@@ -504,6 +504,24 @@ component App:
       const page = await browser.newPage();
       await page.context().route("https://example.org/article", route => route.fulfill({body: "Source"}));
       await page.goto(origin);
+      // Simulate a browser that accepts popups only in the press handler.
+      await page.getByRole("button", {name: "Source"}).evaluate(button => {
+        const press = button.onclick;
+        let active = false;
+        button.onclick = event => {
+          active = event.isTrusted && navigator.userActivation.isActive;
+          try { return press.call(button, event); }
+          finally { active = false; }
+        };
+        window.open = () => {
+          window.openedFromPress = active;
+          return null;
+        };
+      });
+      await page.getByText("Source").click();
+      await page.getByText("Failed").waitFor();
+      expect(await page.evaluate(() => window.openedFromPress)).toBe(true);
+      await page.reload();
       await page.getByText("Invalid").click();
       await page.getByText("Failed").waitFor();
       expect(page.context().pages()).toHaveLength(1);

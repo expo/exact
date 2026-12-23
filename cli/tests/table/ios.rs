@@ -635,4 +635,25 @@ fn source_link_returns_a_browser_result_on_supported_hosts() {
         "{:?}",
         out.findings
     );
+    let collection = String::from_utf8_lossy(entry).replace(
+        "component App:",
+        "type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (title desc)
+component App:",
+    ) + "      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          text n.title
+";
+    let (out, _) = run(
+        "exact check macos",
+        &[files[0], ("app.contract", collection.as_bytes())],
+    );
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("openBrowser") && f.message.contains("collections")),
+        "{:?}",
+        out.findings
+    );
 }
