@@ -302,7 +302,7 @@ private fun SceneState.subtreeCovers(
     if (!forAccessibility && gt != null && gt.opacityOverride < 1f) return false
     val effAlpha = parentAlpha * gt.occlusionAlpha(n, forAccessibility)
     val effH = gt.heightOr(n.shownHeight)
-    if (n.isCovered || n.isDialogRoot || effAlpha <= 0f) {
+    if ((NATIVE_CONTROLS && n.nativeControl) || n.isCovered || n.isDialogRoot || effAlpha <= 0f) {
         return false
     }
     val hasArea = n.shownWidth > 0f && effH > 0f

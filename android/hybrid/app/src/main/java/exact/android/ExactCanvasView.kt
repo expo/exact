@@ -747,7 +747,7 @@ class ExactCanvasView(
         // A mounted overlay needs its hole even during a fade-in delay.
         if (opacity <= 0f && (node.opacity <= 0f || !nodeHasRenderOverlay(node.id))) return
         if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot) ||
-            node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
+            (NATIVE_CONTROLS && node.nativeControl) || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
         val xPx = (node.shownX + scene.transforms.dx(node)) * density + colOffsetXPx

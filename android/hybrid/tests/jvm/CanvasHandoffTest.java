@@ -914,7 +914,20 @@ final class CanvasHandoffTest {
         }
     }
 
+    private static void rippleHostReportsItsFrames() {
+        for (boolean hardware : new boolean[]{true, false}) {
+            var view = new android.view.View(new Context());
+            view.hardwareForTest = hardware;
+            int[] queued = {0};
+            new ViewRippleHost(view).invalidate(() -> queued[0]++);
+            if (queued[0] != (hardware ? 0 : 1)) throw new AssertionError("only a software frame is taken as queued");
+            view.getViewTreeObserver().dispatchFrameCommitForTest();
+            if (queued[0] != 1) throw new AssertionError("a frame reports once that it is queued: " + queued[0]);
+        }
+    }
+
     static void run() {
+        rippleHostReportsItsFrames();
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, true);
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, false);
         for (var change : DragChange.values()) new CanvasHandoffTest().changedDuringDrag(change);
