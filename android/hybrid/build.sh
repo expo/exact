@@ -491,27 +491,19 @@ if [ "$has_colour_roles" = "1" ]; then
 else
     rustflags="--cfg exact_no_scene_colours $rustflags"
 fi
-if [ "$child_order" = 1 ]; then
-    rustflags="--cfg exact_android_child_order $rustflags"
-fi
-if [ "$has_placement" = "1" ]; then
-    rustflags="--cfg exact_android_placement $rustflags"
-fi
-if [ "$has_press_detail" = "1" ]; then
-    rustflags="--cfg exact_press_detail $rustflags"
-fi
-if [ "$has_layout_motion" = "1" ]; then
-    rustflags="--cfg exact_layout_motion $rustflags"
-fi
-if [ "$has_open_url" = 1 ]; then
-    rustflags="--cfg exact_android_open_url $rustflags"
-fi
-if [ "$has_root_settings" = 1 ]; then
-    rustflags="--cfg exact_root_settings $rustflags"
-fi
-if [ "$has_wakelock" = "1" ]; then
-    rustflags="--cfg exact_wakelock $rustflags"
-fi
+for option in \
+    "$child_order:android_child_order" \
+    "$has_placement:android_placement" \
+    "$has_press_detail:press_detail" \
+    "$has_layout_motion:layout_motion" \
+    "$has_open_url:android_open_url" \
+    "$has_root_settings:root_settings" \
+    "$has_wakelock:wakelock"
+do
+    if [ "${option%%:*}" = 1 ]; then
+        rustflags="--cfg exact_${option#*:} $rustflags"
+    fi
+done
 if [ "$has_transforms" = "1" ]; then
     rustflags="--cfg exact_transforms $rustflags"
 fi
