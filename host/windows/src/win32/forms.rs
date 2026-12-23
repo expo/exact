@@ -34,6 +34,12 @@ pub(crate) struct Pending {
     next: Option<Shown>,
 }
 
+/// Send the editor again. It takes the person's text size when it is placed.
+#[cfg(feature = "appearance")]
+pub(super) fn renew(targets: &crate::Targets) {
+    targets.forms.lock().unwrap().last = None;
+}
+
 /// Give the window the editor that the frame just shown needs.
 pub(super) fn publish<C: crate::Sources>(
     handle: usize,

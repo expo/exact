@@ -301,6 +301,9 @@ fn seeded_a_password_keeps_its_limit_after_the_app_clears_it() -> Result<()> {
             SendMessageW(fixed, WM_CHAR, Some(WPARAM('a' as usize)), Some(LPARAM(1)));
         }
         assert!(blank(fixed), "typing reached a read-only field");
+        let element = window.client.ElementFromHandle(fixed)?;
+        let value: IUIAutomationValuePattern = element.GetCurrentPatternAs(UIA_ValuePatternId)?;
+        assert!(value.CurrentIsReadOnly()?.as_bool());
         window.close()
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)

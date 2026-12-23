@@ -189,6 +189,11 @@ const ENTERED: &str = r##"component App:
   action leave:
     close("ask")
     focus("other")
+  action inside:
+    close("ask")
+    focus("second")
+  action behind:
+    focus("other")
   view:
     column align-items="start":
       button press=ask testId="open":
@@ -204,6 +209,10 @@ const ENTERED: &str = r##"component App:
           text "Second"
         button press=leave testId="leave":
           text "Leave"
+        button press=inside testId="inside":
+          text "Inside"
+        button press=behind testId="behind":
+          text "Behind"
 "##;
 
 #[test]
@@ -219,6 +228,12 @@ fn seeded_an_action_chooses_the_focus_in_the_dialog_it_opens() {
     click(&mut display, "open");
     click(&mut display, "leave");
     assert_eq!(display.host.focus(), display.host.find("other"));
+    // What is behind an open dialog, or in a closed one, cannot take the focus.
+    click(&mut display, "open");
+    click(&mut display, "behind");
+    assert_eq!(display.host.focus(), display.host.find("behind"));
+    click(&mut display, "inside");
+    assert_eq!(display.host.focus(), display.host.find("open"));
 }
 
 #[test]

@@ -54,16 +54,27 @@ where
     }
 
     /// An action can open or close a dialog and then move the focus to `node`. The
-    /// dialog must first keep the focus that it returns, or return it.
-    pub(super) fn enter_dialog(&mut self, node: u32) {
+    /// dialog must first keep the focus that it returns, or return it. Returns whether
+    /// `node` can take the focus: not in a closed dialog, nor behind an open one.
+    pub(super) fn enter_dialog(&mut self, node: u32) -> bool {
         self.show_dialogs();
-        let reaches = self.companion.open_modals.last().is_none_or(|id| {
-            let dialog = self.find(id);
-            dialog.is_some_and(|dialog| self.inside(node, dialog))
-        });
-        if reaches {
-            self.follow_dialogs();
+        let open = &self.companion.open_modals;
+        let closed = std::iter::successors(Some(node), |&id| self.snapshot.parent(id))
+            .filter_map(|id| self.companion.node(id))
+            .filter(|meta| meta.semantic_tag.as_deref() == Some("dialog"))
+            .any(|meta| meta.id.as_ref().is_none_or(|id| !open.contains(id)));
+        if closed {
+            return false;
         }
+        if let Some(id) = open.last() {
+            let dialog = self.find(id);
+            if dialog.is_none_or(|dialog| node != dialog && !self.inside(node, dialog)) {
+                // A dialog that has just opened returns the focus to `node`.
+                return self.dialogs.open.iter().all(|(kept, _)| kept != id);
+            }
+        }
+        self.follow_dialogs();
+        true
     }
 
     pub(super) fn note_closed(&mut self, id: &str) {

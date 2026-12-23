@@ -583,6 +583,7 @@ impl Node_Impl {
     }
 
     fn fold(&self, open: bool) -> Result<()> {
+        let expanded = self.state(state::EXPANDED)?;
         if self.lists() {
             // This thread owns the menu.
             if !open {
@@ -590,7 +591,7 @@ impl Node_Impl {
             }
             return Ok(());
         }
-        match self.state(state::EXPANDED)? == open {
+        match expanded == open {
             true => Ok(()),
             false => self.act(Action::Press),
         }
@@ -607,7 +608,7 @@ impl IExpandCollapseProvider_Impl for Node_Impl {
     }
 
     fn ExpandCollapseState(&self) -> Result<ExpandCollapseState> {
-        Ok(match self.lists() || self.state(state::EXPANDED)? {
+        Ok(match self.state(state::EXPANDED)? || self.lists() {
             true => ExpandCollapseState_Expanded,
             false => ExpandCollapseState_Collapsed,
         })

@@ -811,7 +811,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         appearance::RESCALE => match client_size(hwnd) {
             // A minimized window is measured when it returns.
             Ok((0, _) | (_, 0)) => (),
-            Ok(size) => post(Input::Resize(size, targets.look.dpi(hwnd))),
+            Ok(size) => {
+                #[cfg(feature = "forms")]
+                forms::renew(&targets);
+                post(Input::Resize(size, targets.look.dpi(hwnd)))
+            }
             Err(_) => PostQuitMessage(1),
         },
         WM_SIZE | WM_DPICHANGED => {

@@ -276,14 +276,16 @@ component App:
     let refusals = admit(&read, &app).unwrap_err();
     assert!(refusals[0].message.contains("send"), "{refusals:?}");
     // The carrier sends only a GraphQL document that reads.
-    let query = |argument: &str| {
+    let query = |argument: &str, body: &str| {
         let app_reads = format!("  state typed = \"{{ me }}\"\n  resource found = search({argument})\n  view:\n    text found");
-        let text = format!("source search(query: string) -> string:\n  url \"https://example.com/search\"\n  method \"POST\"\n  body json\n\ncomponent App:\n{app_reads}\n");
+        let text = format!("source search(query: string) -> string:\n  url \"https://example.com/search\"\n  method \"POST\"\n{body}\ncomponent App:\n{app_reads}\n");
         admit(&plan(&text), &app).is_ok()
     };
-    assert!(query("\"query { me }\""));
+    let json = "  body json\n";
+    assert!(query("\"query { me }\"", json));
+    assert!(!query("\"query { me }\"", ""));
     for argument in ["\"cats\"", "\"mutation { like }\"", "typed"] {
-        assert!(!query(argument), "{argument}");
+        assert!(!query(argument, json), "{argument}");
     }
     let write = source("  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"");
     assert_eq!(admit(&write, &app).unwrap(), Runner::Standard);

@@ -325,7 +325,9 @@ where
             match name {
                 Aimed::Focus => {
                     #[cfg(feature = "dialogs")]
-                    self.enter_dialog(node);
+                    if !self.enter_dialog(node) {
+                        continue;
+                    }
                     self.set_focus(Some(node));
                     #[cfg(feature = "pointing")]
                     self.reveal(node);

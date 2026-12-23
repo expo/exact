@@ -48,5 +48,13 @@ fn seeded_a_windows_plan_names_its_program_and_what_blocks_it() {
         );
         assert_eq!(finding["range"]["file"], "app.contract", "{refusal}");
     }
-    assert_eq!(run(&["build", "windows", "--plan", "--json"]).0, 1);
+    let plan = ["build", "windows", "--plan", "--json"];
+    assert_eq!(run(&plan).0, 1);
+    // The compiler leaves out what a literal argument never shows.
+    write(
+        "app.contract",
+        "component Note(loud: bool):\n  view:\n    column:\n      if loud:\n        text \"Hi\" text-transform=\"uppercase\"\ncomponent App:\n  view:\n    Note(loud=false)\n",
+    );
+    let (status, refusal) = run(&plan);
+    assert_eq!(status, 1, "{refusal}");
 }

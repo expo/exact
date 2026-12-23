@@ -595,7 +595,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let at = names.position(|name| name == "query");
             let argument = at.and_then(|at| resource.args.iter().nth(at));
             let document = argument.and_then(|a| literal_string(plan, plan.arg(a).expr));
-            plan.str(r.method) == "POST"
+            (plan.str(r.method), plan.str(r.body)) == ("POST", "json")
                 && document.is_some_and(exact_plan::launch_set::is_readonly_graphql_document)
         };
         if named.any(|r| plan.str(r.method) != "GET" && !reads(r)) {

@@ -173,11 +173,9 @@ fn publish(
             path.display()
         )
     };
-    // A zip file names its entries as plain text.
-    let entry = format!("/{PACKAGE}");
     if let Some((_, at)) = archive.filter(|(_, at)| at.exists()) {
         let bytes = fs::read(at).map_err(|e| format!("{}: {e}", at.display()))?;
-        if !bytes.windows(entry.len()).any(|w| w == entry.as_bytes()) {
+        if !is_archive(&bytes) {
             return Err(foreign(at));
         }
     }
@@ -232,6 +230,35 @@ fn publish(
         let kept = kept.map(|at| format!(" The previous build is in {}.", at.display()));
         format!("{}: {e}.{}", at.display(), kept.unwrap_or_default())
     })
+}
+
+/// Whether `bytes` is a zip file of one build: a folder with the package and a program.
+/// The archiver picks how it writes other alphabets, so this reads no app name.
+fn is_archive(bytes: &[u8]) -> bool {
+    let number = |at: usize, size: usize| {
+        let field = bytes.get(at..at + size)?;
+        Some(field.iter().rev().fold(0, |n, &b| n << 8 | usize::from(b)))
+    };
+    // The file ends with a 22-byte record of where its list of entries starts.
+    let list = || {
+        let end = bytes.len().checked_sub(22)?;
+        let mut at = number(end + 16, 4)?;
+        let mut files = Vec::new();
+        for _ in 0..number(end + 10, 2)? {
+            let name = at + 46;
+            let next = name + number(at + 28, 2)?;
+            let path = bytes.get(at..next)?.strip_prefix(b"PK\x01\x02")?;
+            let slash = path[42..].iter().position(|&b| b == b'/')?;
+            files.push(&path[42 + slash + 1..]);
+            at = next + number(at + 30, 2)? + number(at + 32, 2)?;
+        }
+        Some(files)
+    };
+    let mut files = list().unwrap_or_default();
+    files.retain(|file| !file.is_empty());
+    files.sort_by_key(|file| *file != PACKAGE.as_bytes());
+    matches!(files[..], [package, program]
+        if package == PACKAGE.as_bytes() && program.ends_with(b".exe") && !program.contains(&b'/'))
 }
 
 /// Put the previous build back. The result is where it stays when that fails.
@@ -401,13 +428,19 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
             keeps: built.keeps,
         })
     };
-    let mut inputs = InputWatch::new(root);
-    inputs.watch_typescript();
+    let inputs = watch(root);
     let current = build()?;
     Ok((
         stage::develop(root, "Windows", inputs, current, build)?,
         None,
     ))
+}
+
+/// The files whose edits replace the window.
+fn watch(root: &Path) -> InputWatch {
+    let mut inputs = InputWatch::new(root);
+    inputs.watch_typescript();
+    inputs
 }
 
 #[cfg(test)]
@@ -486,27 +519,67 @@ mod tests {
         assert_eq!(program(&dest), "mine");
     }
 
+    /// A zip file with `text` as its contents and `names` as its list of entries.
+    fn listing(text: &str, names: &[&str]) -> Vec<u8> {
+        let mut zip = text.as_bytes().to_vec();
+        for name in names {
+            let mut entry = [0; 46];
+            entry[..4].copy_from_slice(b"PK\x01\x02");
+            entry[28] = name.len() as u8;
+            zip.extend(entry);
+            zip.extend(name.as_bytes());
+        }
+        let mut end = [0; 22];
+        end[..4].copy_from_slice(b"PK\x05\x06");
+        end[10] = names.len() as u8;
+        end[16] = text.len() as u8;
+        zip.extend(end);
+        zip
+    }
+
+    #[test]
+    fn seeded_the_window_follows_a_package_that_the_app_imports() {
+        let root = tempfile::tempdir().unwrap();
+        let package = root.path().join("node_modules/@shared/tea");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("index.ts"), "export const a = 1;").unwrap();
+        fs::write(
+            root.path().join("app.ts"),
+            "export { a } from '@shared/tea';",
+        )
+        .unwrap();
+        let mut inputs = watch(root.path());
+        fs::write(package.join("index.ts"), "export const a = 100;").unwrap();
+        let mut builds = 0;
+        inputs.rebuild(false, |_| builds += 1);
+        assert_eq!(builds, 1);
+    }
+
     #[test]
     fn seeded_a_failed_archive_leaves_the_previous_release() {
         let root = tempfile::tempdir().unwrap();
         let dest = folder(root.path(), "Notes", "old");
         let zip = archive(&dest);
-        let holds = |text: &str| format!("PK Notes/app.exact {text}");
-        fs::write(&zip, "photos").unwrap();
+        let holds = |text| listing(text, &["Notes/", "Notes/app.exact", "Notes/Notes.exe"]);
         let next = folder(root.path(), "next", "new");
         let made = root.path().join("made.zip");
         let publish = || publish(&next, &dest, "Notes.exe", Some((&made, &zip)));
         // Another file can have the archive's name.
-        assert!(publish().unwrap_err().contains("Notes.zip"));
-        assert_eq!(fs::read_to_string(&zip).unwrap(), "photos");
+        let mine = ["Notes/app.exact", "Notes/Notes.exe", "Notes/letter.txt"];
+        for other in [b"photos".to_vec(), listing("mine", &mine)] {
+            fs::write(&zip, &other).unwrap();
+            let error = publish().unwrap_err();
+            assert!(error.contains("not part of the app's build"), "{error}");
+            assert_eq!(fs::read(&zip).unwrap(), other);
+        }
         fs::write(&zip, holds("old")).unwrap();
         publish().unwrap_err();
         assert_eq!(program(&dest), "old");
-        assert_eq!(fs::read_to_string(&zip).unwrap(), holds("old"));
+        assert_eq!(fs::read(&zip).unwrap(), holds("old"));
         fs::write(&made, holds("new")).unwrap();
         publish().unwrap();
         assert_eq!(program(&dest), "new");
-        assert_eq!(fs::read_to_string(&zip).unwrap(), holds("new"));
+        assert_eq!(fs::read(&zip).unwrap(), holds("new"));
     }
 
     #[test]
