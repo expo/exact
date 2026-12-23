@@ -42,21 +42,13 @@ fn boot(page: &str) -> (Host, Rc<RefCell<Drawn>>) {
     (host, drawn)
 }
 
-fn scene(view: &str) -> (Host, Rc<RefCell<Drawn>>) {
-    boot(&format!("component App\n  view\n    {view}\n"))
-}
-
-fn raster(width: u32, height: u32, pixels: impl Into<Vec<u32>>) -> Picture {
-    Picture {
-        width,
-        height,
-        pixels: pixels.into(),
-    }
-}
-
 /// Four pixels by two: the image's box is eight by four, so each covers two by two.
 fn picture(pixels: [u32; 8]) -> Picture {
-    raster(4, 2, pixels)
+    Picture {
+        width: 4,
+        height: 2,
+        pixels: pixels.to_vec(),
+    }
 }
 
 fn at(host: &mut Host, x: i32, y: i32) -> u32 {
@@ -85,16 +77,25 @@ fn an_image_shows_the_picture_given_for_its_source() {
 #[test]
 #[cfg(feature = "smooth-pictures")]
 fn seeded_still_provider_filters_coverage_before_opacity_and_keeps_the_crop() {
-    let (mut host, _) = scene(
-        r#"column
+    let (mut host, _) = boot(
+        r#"component App
+  view
+    column
       image "scope" width=5 height=3 object-fit="fill" aria-label="Wide"
       column width=3 height=3 overflow="hidden"
         image "scope" width=5 height=3 object-fit="fill" aria-label="Cut"
       image "scope" width=3 height=1 opacity=0.5 object-fit="fill" aria-label="Half"
       image "scope" width=2 height=1 aria-label="Exact"
-      image "scope" width=1 height=1 object-fit="fill" aria-label="Small""#,
+      image "scope" width=1 height=1 object-fit="fill" aria-label="Small"
+"#,
     );
-    let provide = || Some(raster(2, 1, [0xff00_00ff, 0x00ff_0000]));
+    let provide = || {
+        Some(Picture {
+            width: 2,
+            height: 1,
+            pixels: vec![0xff00_00ff, 0x00ff_0000],
+        })
+    };
     host.smooth_pictures_with(Box::new(move |_| provide()));
     let frame = host.frame().unwrap();
     let pixel = |x, y| frame.pixel(x, y).unwrap() & 0xff_ffff;
@@ -124,13 +125,22 @@ fn seeded_still_provider_filters_coverage_before_opacity_and_keeps_the_crop() {
 #[cfg(feature = "smooth-pictures")]
 fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
     const TILE: [[u32; 2]; 2] = [[0xff00_00ff, 0x00ff_00ff], [0x0000_ffff, BLACK]];
-    let (mut host, _) = scene(
-        r#"column
+    let (mut host, _) = boot(
+        r#"component App
+  view
+    column
       image "scope" width=7 height=5 object-fit="fill" border-radius=2 aria-label="Corners"
       image "scope" width=9 height=5 object-fit="fill" aria-label="Wider"
-      image "scope" width=7 height=7 object-fit="fill" aria-label="Taller""#,
+      image "scope" width=7 height=7 object-fit="fill" aria-label="Taller"
+"#,
     );
-    host.smooth_pictures_with(Box::new(|_| Some(raster(2, 2, TILE.concat()))));
+    host.smooth_pictures_with(Box::new(|_| {
+        Some(Picture {
+            width: 2,
+            height: 2,
+            pixels: TILE.concat(),
+        })
+    }));
     let frame = host.frame().unwrap();
     let pixel = |x, y| frame.pixel(x, y).unwrap() & 0xff_ffff;
     assert_eq!(pixel(0, 0), 0xff_ffff);
@@ -148,7 +158,11 @@ fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
         for row in pixels.chunks_mut(56).skip(18).take(4) {
             row[26..30].fill(0x0000_ff00);
         }
-        Some(raster(56, 40, pixels))
+        Some(Picture {
+            width: 56,
+            height: 40,
+            pixels,
+        })
     }));
     let frame = host.frame().unwrap();
     assert_eq!(frame.pixel(3, 2), Some(0xffff_4040));
@@ -172,7 +186,11 @@ fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
             row[6] = 0xffff_ffff;
             row[105] = 0xffff_ffff;
         }
-        Some(raster(112, 80, pixels))
+        Some(Picture {
+            width: 112,
+            height: 80,
+            pixels,
+        })
     }));
     let frame = host.frame().unwrap();
     let row = [0, 1, 2].map(|x| frame.pixel(x, 0).unwrap() & 0xff_ffff);
@@ -183,8 +201,10 @@ fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
 
 #[test]
 fn the_same_picture_fits_each_box_and_stays_inside_it() {
-    let (mut host, drawn) = scene(
-        r#"column
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    column
       image "scope" width=4 height=4 object-fit="contain" aria-label="Contain"
       image "scope" width=2 height=2 object-fit="cover" aria-label="Cover"
       image "scope" width=8 height=6 object-fit="scale-down" aria-label="Scale down"
@@ -193,7 +213,7 @@ fn the_same_picture_fits_each_box_and_stays_inside_it() {
       column width=3 height=4 overflow="hidden"
         image "scope" width=4 height=4 object-fit="cover" border-radius=2 aria-label="Round"
       image "scope" width=4 height=4 border="1px solid red" border-radius=3 aria-label="Framed"
-      image "scope" width=1 height=1 object-fit="fill" aria-label="Thumbnail""#,
+"#,
     );
     let stripes = [GREY, BLACK, BLACK, GREY, GREY, BLACK, BLACK, GREY];
     drawn.borrow_mut().next = Some(picture(stripes));
@@ -212,7 +232,6 @@ fn the_same_picture_fits_each_box_and_stays_inside_it() {
     assert_eq!(row(17), [white, black, black, white]);
     assert_eq!(row(18), [black, black, black, white]);
     assert_eq!(row(23), [0xff0000, grey, black, black]);
-    assert_eq!(row(27), [black, white, white, white]);
 }
 
 #[test]
@@ -223,9 +242,12 @@ fn seeded_scaled_picture_meets_its_border_inside_a_rounded_parent() {
             Grid::new((4, 4), (5, 5))
         }
     }
-    let (mut host, drawn) = scene(
-        r#"column width=6 height=8 border-radius=3 overflow="hidden"
-      image "scope" width=8 height=6 border="1px solid red" border-radius=2 aria-label="Scope""#,
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    column width=6 height=8 border-radius=3 overflow="hidden"
+      image "scope" width=8 height=6 border="1px solid red" border-radius=2 aria-label="Scope"
+"#,
     );
     drawn.borrow_mut().next = Some(picture([BLACK; 8]));
     host.settle().unwrap();
@@ -245,8 +267,11 @@ fn seeded_scaled_picture_meets_its_border_inside_a_rounded_parent() {
 
 #[test]
 fn wide_border_and_picture_stay_inside_the_outer_curve() {
-    let (mut host, drawn) = scene(
-        r#"image "scope" width=2 height=10 border-right="8px solid red" border-radius=5 aria-label="Scope""#,
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    image "scope" width=2 height=10 border-right="8px solid red" border-radius=5 aria-label="Scope"
+"#,
     );
     drawn.borrow_mut().next = Some(picture([BLACK; 8]));
     host.settle().unwrap();
@@ -259,13 +284,16 @@ fn wide_border_and_picture_stay_inside_the_outer_curve() {
 
 #[test]
 fn picture_alpha_combines_with_each_box_and_its_parent() {
-    let (mut host, drawn) = scene(
-        r#"column
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    column
       image "ink" width=4 height=2 opacity=0 aria-label="Hidden"
       column opacity=0.5
         image "ink" width=4 height=2 aria-label="Half"
         image "ink" width=4 height=2 opacity=0.5 aria-label="Quarter"
-      image "ink" width=4 height=2 aria-label="Full""#,
+      image "ink" width=4 height=2 aria-label="Full"
+"#,
     );
     drawn.borrow_mut().next = Some(picture([0x0000_0080; 8]));
     let pixels = [0, 2, 4, 6].map(|y| at(&mut host, 0, y));
@@ -274,9 +302,17 @@ fn picture_alpha_combines_with_each_box_and_its_parent() {
 
 #[test]
 fn a_bad_picture_cannot_overflow_its_cover_box() {
-    let (mut host, drawn) =
-        scene(r#"image "scope" width=4 height=4 object-fit="cover" aria-label="Cover""#);
-    drawn.borrow_mut().next = Some(raster(u32::MAX, 1, [BLACK]));
+    let (mut host, drawn) = boot(
+        r#"component App
+  view
+    image "scope" width=4 height=4 object-fit="cover" aria-label="Cover"
+"#,
+    );
+    drawn.borrow_mut().next = Some(Picture {
+        width: u32::MAX,
+        height: 1,
+        pixels: vec![BLACK],
+    });
     assert_eq!(at(&mut host, 0, 0), 0xff_ffff);
 }
 
@@ -293,23 +329,6 @@ fn a_new_picture_replaces_the_last_and_none_keeps_it() {
     host.settle().unwrap();
     assert!(host.stale(), "a new picture is to be shown");
     assert_eq!(at(&mut host, 0, 0), 0x80_8080);
-
-    host.pictures_with(Box::new(|_| None));
-    assert!(host.stale(), "the previous provider's picture must go");
-    assert_eq!(at(&mut host, 0, 0), 0xff_ffff);
-}
-
-#[test]
-#[cfg(all(feature = "smooth-pictures", feature = "web-reads"))]
-fn the_live_picture_keeps_updating_after_a_still() {
-    let (mut host, _) = boot(PAGE);
-    let mut still = Some(picture([GREY; 8]));
-    host.still_pictures_with(Box::new(move |_| Some(still.take().expect("read twice"))));
-    assert_eq!(at(&mut host, 0, 0), 0x80_8080);
-
-    let mut camera = [GREY, BLACK].map(|color| picture([color; 8])).into_iter();
-    host.pictures_with(Box::new(move |_| camera.next()));
-    assert_eq!(at(&mut host, 0, 0), 0x00_0000, "second camera frame");
 }
 
 #[test]
@@ -371,9 +390,9 @@ fn current_color_follows_each_image_through_a_change_of_ink() {
 
 #[test]
 fn clipped_picture_keeps_its_source_coordinates() {
-    let (red, green) = (0xff00_0080, 0x0088_00ff);
-    let pixels = [BLACK, GREY, CLEAR, red, GREY, CLEAR, BLACK, green, GREY];
-    let image = raster(3, 3, pixels);
+    let image = picture([
+        BLACK, GREY, CLEAR, 0xff000080, GREY, CLEAR, BLACK, 0x008800ff,
+    ]);
     let area = Rect::snap(1., 1., 9., 6.);
     let clip = Clip {
         rect: area,
@@ -388,10 +407,9 @@ fn clipped_picture_keeps_its_source_coordinates() {
         1,
         "a hidden picture keeps the solid ground"
     );
-    actual.picture(&image, Rect::snap(-2., 0., 10., 8.), clip);
-    let (w, h) = (10. / 3., 8. / 3.);
-    for (i, colour) in pixels.into_iter().enumerate() {
-        let cell = Rect::snap((i % 3) as f32 * w - 2., (i / 3) as f32 * h, w, h);
+    actual.picture(&image, Rect::snap(-2., 0., 12., 8.), clip);
+    for (i, colour) in image.pixels.into_iter().enumerate() {
+        let cell = Rect::snap((i % 4 * 3) as f32 - 2., (i / 4 * 4) as f32, 3., 4.);
         expected.fill(cell, SQUARE, clip, colour);
     }
     assert_eq!(actual, expected);

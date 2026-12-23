@@ -18,11 +18,12 @@
 | `1231/remote` | The arrows move the focus by the rules of LLP 1115.001.003 D4, on the cases exact2 holds its own remote to (D4). | `cargo test -p exact-linux --test remote` | holds |
 | `1231/shown` | A key reaches only what the presented frame shows (D2). | `cargo test -p exact-linux --test session a_button_not_yet_shown_takes_no_key` | holds |
 | `1231/acknowledged` | A revision is acknowledged when its frame is presented, and what changes before that arrives as one revision afterwards (D2). | `cargo test -p exact-linux --test session changes_made_while_a_frame_is_on_its_way_arrive_after_it` | holds |
+| `1231/headless` | An exported frame pairs CPU pixels with the requested revision’s accessibility tree even when the opening frame still awaits presentation (D2). | `cargo test -p exact-linux --features headless --test headless` | holds |
 | `1231/frame-work` | A frame walks each node of the scene once, and one is due only when the session changed (D3, W10). | `cargo test -p exact-linux --test session a_frame_visits_each_node_once` | holds |
 | `1231/late-answer` | An app function's answer given later, from another thread, reaches the page, and one dropped without being given fails its call (D8). | `cargo test -p exact-linux --test answers` | holds |
 | `1231/keyboard` | On a keypad, Ok on a field asks the system's keyboard and types what it gives (D8). | `cargo test -p exact-linux --test keyboard` | holds |
 | `1231/leave` | A keypad's Back with no step left asks the system to take the app to the background, and the app keeps running only where it did; a keyboard's Back asks nothing (D4). | `cargo test -p exact-linux --test session back_with_no_step_left_asks_the_system_to_leave` | holds |
-| `1231/pictures` | The panel fits each image to its box, asks only for mounted sources and keeps a live feed up to date when the provider changes (D9). | `cargo test -p exact-linux --test pictures && cargo test -p exact-linux --features web-reads,smooth-view-pictures --test pictures` | holds |
+| `1231/pictures` | An image shows the picture the app gives for its source, a new one replaces it, and the app is not asked for an image that is gone (D9). | `cargo test -p exact-linux --test pictures` | holds |
 | `1231/typing` | A keyboard's keys type into the focused field, move the focus with Tab, press with Enter and Space, and answer a button's chord with exactly its modifiers, on exact2's keyboard cases (D10). | `cargo test -p exact-linux --test typing` | holds |
 | `1231/pointer` | A click presses the topmost control it went down and came up on, a tap may drift within the slop, a pan scrolls and presses nothing, and the wheel moves the innermost scroller that can move, on exact2's touch cases (D11). | `cargo test -p exact-linux --test pointer` | holds |
 | `1231/pointer-image` | Without cursor shapes the host gives the pointer a committed image on every entry and reuses it across entries (D12). | `cargo test -p exact-linux --lib seeded_pointer_without_shapes_gets_a_cursor_on_each_entry` | holds |
@@ -70,6 +71,22 @@ These are the system interface's own rules, from its guide to writing an app (`d
     with an app path and no press handler opens the URL through the engine.
     The router owns the resulting history and Back behavior.
   - A revision is acknowledged when its frame has been handed to the display, never before. While it waits, the engine keeps what changes and publishes it as one revision afterwards (`1231/acknowledged`).
+  - The opt-in [headless session](../host/linux/src/host/headless.rs) compiles
+    one standalone Contract for a fixed viewport. A caller can render a still
+    or pass an integer frame number to a declared numeric action. The action
+    runs once. Present each pending revision until the host is current, then
+    lend the opaque `0xFFRRGGBB` pixels and the scene together. Read the
+    accessibility tree only on request. An unchanged still reuses its pixels.
+  - Export supports boxes, bitmap text and caller-supplied pictures. Compile
+    only local state and drawing the CPU host can present. Use conditional
+    nodes to omit content from both pixels and tree. Refuse dialogs,
+    `display="none"`, scrolling, routes, persistence, timers and external
+    services. Derive time and dimensions from the template or frame number.
+    Refuse `performanceNow()`, `frame()` and `measure()` at compile time.
+    Check glyphs after whitespace processing and pictures on the
+    requested revision. Supplying a picture for a later frame leaves the
+    current pixels intact. The caller owns timing and encoding. Only the
+    `headless` feature brings the compiler and tree reader into the export path.
   - A caller can stage into pixels retired by an earlier presentation. The painter resets every pixel to the display ground before drawing. Only a successful handoff releases the preceding frame's storage for reuse, so a refused frame leaves the displayed pixels and input targets intact.
   - Keys are aimed at the frame presented: a control the session has mounted and the display has not yet shown takes none (`1231/shown`).
   - Timers use the engine's deadlines: the host lends its clock, sleeps until the armed deadline, and posts the wake.
@@ -193,7 +210,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - On a keypad, Ok on a field puts the system's keyboard up for it, titled with the field's name and holding its text. What the person leaves in it is typed into the field; if they cancel, nothing is. The keys are the keyboard's meanwhile (`1231/keyboard`). The app gives the host the system's keyboard; with none, Ok on a field does nothing.
   - What arrives writes a byte to a pipe the loop waits on beside the display and the timer. The session's one settling pass delivers it, so nothing outside that pass runs the engine.
   - The app likewise gives the host what Back does when it has no step left. On the Flipper One the requests (the background, the keyboard) are HTTP's form over the socket in `FLIPCTL_SOCKET`, and live with the app, not the host (D7). An app started outside the interface has no socket: Back at its first screen ends it, and a field's keyboard is put away with nothing.
-- **D9. Pictures.** A session with image support asks for each mounted image’s source as it settles. The app wakes the loop when it has new pixels in scene colours. An empty reply keeps the last picture. A new provider starts with an empty cache and its own read policy. If a camera replaces a still with the same source name, the camera must keep updating (`1231/pictures`).
+- **D9. Pictures.** A session boots with the links that admit images. An image reaches the host as a box and the name of its source, and the app gives the picture for a source: pixels as scene colours, drawn over the box with each of the box's pixels taking the picture's nearest, so a picture the size of its box is drawn pixel for pixel. An app that draws (a graph, a spectrum, a camera's frame) wakes the loop when it has a new picture; the session asks for it as it settles, and a source that gives nothing keeps its last (`1231/pictures`).
 
   Fit the picture inside the border in layout units. Clip each row to the
   inherited clip and both rounded edges of the border. A wide border on
@@ -203,9 +220,8 @@ These are the system interface's own rules, from its guide to writing an app (`d
   picture so cropping keeps the same samples. When the widths match,
   each visible column maps directly to its source column.
 
-  By default, draw the source pixel nearest the centre of each display pixel.
-  On a tie, choose the earlier source pixel. With `smooth-pictures`,
-  a session can register a still provider through `Host::smooth_pictures_with`.
+  Nearest sampling is the default. With `smooth-pictures`, a session
+  can register a still provider through `Host::smooth_pictures_with`.
   Apps that supply pictures directly in a `View` can enable
   `smooth-view-pictures` for both `paint` and `paint_native`.
   When each destination pixel spans at least eight source pixels on

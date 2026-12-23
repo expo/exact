@@ -86,9 +86,15 @@ impl Grid {
     }
 
     pub fn logical(self, x: i32, y: i32) -> (f32, f32) {
+        // Pick the last layout edge that rounds to this pixel or earlier.
+        // A centre exactly on an edge belongs to the preceding cell.
+        let cell = |p: i32, layout: u32, pixels: u32| {
+            let n = (2 * i128::from(p) + 1) * i128::from(layout) - 1;
+            n.div_euclid(2 * i128::from(pixels)) as f32
+        };
         (
-            cell(x, self.layout.0, self.pixels.0) as f32,
-            cell(y, self.layout.1, self.pixels.1) as f32,
+            cell(x, self.layout.0, self.pixels.0),
+            cell(y, self.layout.1, self.pixels.1),
         )
     }
 
@@ -138,16 +144,6 @@ impl Grid {
                 .map(|(rect, radii)| (self.rect(rect), self.radii(radii))),
         }
     }
-}
-
-/// Layout cell at the centre of display pixel p. An exact tie goes to the
-/// preceding cell, so input and pictures agree with edges snapped by edge().
-fn cell(p: i32, layout: u32, pixels: u32) -> i64 {
-    if layout == pixels {
-        return i64::from(p);
-    }
-    let size = i64::from(layout);
-    (i64::from(p) * size + (size - 1) / 2).div_euclid(i64::from(pixels))
 }
 
 fn edge(n: i32, logical: u32, pixels: u32) -> i32 {
@@ -671,23 +667,30 @@ impl Frame {
         sampling: Sampling,
     ) {
         let (w, h) = (src.width as usize, src.height as usize);
-        if dest.is_empty() || src.pixels.is_empty() || w.checked_mul(h) != Some(src.pixels.len()) {
+        if w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len()) {
             return;
         }
-        let paint = |pixel: &mut u32, rgba| blend(pixel, faded(rgba, alpha));
+        let width = dest.w as usize;
         match sampling {
             #[cfg(feature = "smooth-pictures")]
-            Sampling::Smooth if w != dest.w as usize || h != dest.h as usize => {
-                self.smooth(src, dest, mask, clip, paint)
-            }
-            _ => self.rows(mask, clip.within(dest), |x, y, row| {
-                let row_start = w * cell(y - dest.y, src.height, dest.h as u32) as usize;
-                for (dx, pixel) in (x - dest.x..).zip(row) {
-                    let sx = cell(dx, src.width, dest.w as u32) as usize;
-                    paint(pixel, src.pixels[row_start + sx]);
+            Sampling::Smooth if w != width || h != dest.h as usize => {
+                if dest.is_empty() {
+                    return;
                 }
-            }),
+                return self.smooth(src, dest, mask, clip, |pixel, rgba| {
+                    blend(pixel, faded(rgba, alpha))
+                });
+            }
+            _ => {}
         }
+        self.rows(mask, clip.within(dest), |x, y, row| {
+            let src_y = (y - dest.y) as usize * h / dest.h as usize;
+            let samples = &src.pixels[src_y * w..][..w];
+            for (dx, pixel) in ((x - dest.x) as usize..).zip(row) {
+                let src_x = if w == width { dx } else { dx * w / width };
+                blend(pixel, faded(samples[src_x], alpha));
+            }
+        });
     }
 
     #[cfg(feature = "smooth-pictures")]
