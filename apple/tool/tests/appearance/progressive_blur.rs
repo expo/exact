@@ -79,7 +79,16 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
             "if looks <= .max {",
             "looks in the time of",
         ),
-        ("if looks <= 3 {", "if looks <= 1 {", "looks at rest"),
+        (
+            "if looks <= 3 { refresh() }",
+            "if looks <= 3 { refresh(); lookAgain() }",
+            "looks at rest",
+        ),
+        (
+            "if backdrop.moving { lookAgain() }",
+            "",
+            "looks at an animation",
+        ),
         (
             "context.setFillColor(effect.standIn",
             "context.setFillColor(UIColor.clear",

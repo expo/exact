@@ -8,7 +8,9 @@ import android.graphics.Matrix
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
+import android.view.View
 import java.nio.ByteBuffer
 import kotlin.math.ceil
 
@@ -96,19 +98,30 @@ internal class ExactBackdropBlur {
      * blurred bands over the box's rect. Not [live] (a predictive back preview) draws no blur.
      */
     fun prepare(
-        scene: SceneState, surface: Int, viewW: Int, viewH: Int, density: Float, live: Boolean,
+        scene: SceneState, surface: Int, view: View, density: Float, live: Boolean,
         drawBehind: (Canvas) -> Unit,
     ) {
         blocked.clear()
         for (entry in entries.values) entry.recorded = false
-        if (Build.VERSION.SDK_INT < 31 || !live || viewW < 1 || viewH < 1) return
+        if (Build.VERSION.SDK_INT < 31 || !live || view.width < 1 || view.height < 1) return
         await(scene, surface)
+        val ground = ground(view)
         while (pending.isNotEmpty()) {
-            val entry = entries[pass(viewW, viewH, drawBehind)] ?: break
+            val box = pass(view.width, view.height) { behind ->
+                // The page may leave its ground to the window. A blur of ink alone would leave the
+                // sharp ink visible through it.
+                behind.drawColor(ground)
+                drawBehind(behind)
+            }
+            val entry = entries[box] ?: break
             if (boxW > 0 && boxH > 0 && place.invert(place)) record(entry, density)
         }
         pending.clear()
     }
+
+    private fun ground(view: View): Int = generateSequence(view) { it.parent as? View }
+        .mapNotNull { (it.background as? ColorDrawable)?.color }
+        .firstOrNull { Color.alpha(it) == 255 } ?: Color.TRANSPARENT
 
     fun await(scene: SceneState, surface: Int) {
         for (box in boxes(scene, surface)) {
@@ -174,12 +187,13 @@ internal class ExactBackdropBlur {
     private fun bandEffect(k: Int, radiusPx: Float, h: Int): RenderEffect {
         val r = platformRadius(radiusPx * (k + 1) / BANDS)
         val blur = RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
-        val mask = LinearGradient(
-            0f, h * (1f - (k + 1f) / BANDS),
-            0f, h * (1f - k.toFloat() / BANDS),
-            Color.BLACK, Color.TRANSPARENT, Shader.TileMode.CLAMP,
-        )
-        return RenderEffect.createBlendModeEffect(blur, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
+        return RenderEffect.createBlendModeEffect(blur, RenderEffect.createShaderEffect(mask(k, h)), BlendMode.DST_IN)
+    }
+
+    /** How much of band [k] shows in each row: all of it at the first, none at the last. */
+    fun mask(k: Int, h: Int): LinearGradient {
+        fun y(part: Int) = 0.5f + (h - 1) * (1f - part.toFloat() / BANDS)
+        return LinearGradient(0f, y(k + 1), 0f, y(k), Color.BLACK, Color.TRANSPARENT, Shader.TileMode.CLAMP)
     }
 
     /**

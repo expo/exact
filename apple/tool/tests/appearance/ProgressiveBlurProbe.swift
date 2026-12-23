@@ -18,9 +18,13 @@ func refreshGradient(_ view: UIView) {}
   ProgressiveBlur.layout(view)
 }
 
-/// Counts how often the box looks at what is behind it.
+/// Counts how often the box looks at what is behind it. `shown` stands in for the place an
+/// animation gives it, which only a render server reports.
 final class CountingLayer: CALayer {
   nonisolated(unsafe) var drawn = 0
+  nonisolated(unsafe) var shown: CountingLayer?
+  override func animationKeys() -> [String]? { shown == nil ? nil : ["position"] }
+  override func presentation() -> Self? { shown.map { unsafeDowncast($0, to: Self.self) } }
   override func render(in context: CGContext) {
     drawn += 1
     super.render(in: context)
@@ -131,13 +135,30 @@ struct ProgressiveBlurProbe {
     pass(60)
     let changed = draw()(24, 2)
     check(changed.y > 200 && changed.x < 60, "a change behind the box was missed: \(changed)")
-    // Two boxes must not keep each other awake.
+    // Two boxes must not keep each other awake. Each may take its three looks once.
     let second = blur(3, CGRect(x: 24, y: 0, width: 20, height: 12))
+    CFRunLoopRunInMode(.defaultMode, 0.2, false)
+    counter.drawn = 0
+    CFRunLoopRunInMode(.defaultMode, 0.6, false)
+    check(counter.drawn <= 6, "\(counter.drawn) looks at rest")
+    second.removeFromSuperview()
+
+    // An animation moves the green from the first columns to the last ones, for as long as it runs.
+    counter.bounds.size = CGSize(width: 40, height: 40)
+    counter.position = CGPoint(x: 20, y: 20)
+    let shown = CountingLayer()
+    shown.bounds = counter.bounds
+    shown.position = CGPoint(x: 100, y: 20)
+    counter.shown = shown
     pass(60)
+    pixel = draw()
+    let (rest, moved) = (pixel(20, 2), pixel(100, 2))
+    check(abs(rest.x - rest.y) < 40, "the blur kept the animation's resting place: \(rest)")
+    check(moved.y > moved.x + 100, "the blur missed the animated place: \(moved)")
     counter.drawn = 0
     CFRunLoopRunInMode(.defaultMode, 0.5, false)
-    check(counter.drawn <= 4, "\(counter.drawn) looks at rest")
-    second.removeFromSuperview()
+    check((3...50).contains(counter.drawn), "\(counter.drawn) looks at an animation")
+    counter.shown = nil
     counter.removeFromSuperlayer()
 
     // With Reduce Transparency the box is opaque, as the system's own materials are.

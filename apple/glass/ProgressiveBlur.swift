@@ -68,12 +68,15 @@ final class ProgressiveBlur {
     let now = (CFAbsoluteTimeGetCurrent() * 30).rounded(.down)
     if now != slot { (slot, looks) = (now, 0) }
     looks += 1
-    if looks <= 3 { return refresh() }
-    // Look again after the rest. All boxes wait for the same instant: the few passes that their
-    // timers cause stay within the next three looks, so the run loop comes to rest.
+    if looks <= 3 { refresh() } else { lookAgain() }
+  }
+
+  /// All boxes wait for the same instant: the few passes that their timers cause stay within the
+  /// next three looks, so the run loop comes to rest.
+  private func lookAgain() {
     guard !rechecking else { return }
     rechecking = true
-    let next = (slot + 1) / 30 + 0.001
+    let next = ((CFAbsoluteTimeGetCurrent() * 30).rounded(.down) + 1) / 30 + 0.001
     let timer = CFRunLoopTimerCreateWithHandler(nil, next, 0, 0, 0) { [weak self] _ in
       MainActor.assumeIsolated { self?.rechecking = false }
     }
@@ -114,6 +117,7 @@ final class ProgressiveBlur {
       var backdrop = Backdrop(of: view.layer, in: context)
       backdrop.draw()
       observe(backdrop.scrolls)
+      if backdrop.moving { lookAgain() }
     }
     if let image = kernel.blurIfChanged() { view.contentView.layer.contents = image }
   }
@@ -130,6 +134,7 @@ private struct Backdrop {
   let context: CGContext
   private var path: [CALayer] = []
   private(set) var scrolls: Set<UIScrollView> = []
+  private(set) var moving = false
 
   init(of target: CALayer, in context: CGContext) {
     (self.target, self.context) = (target, context)
@@ -205,17 +210,21 @@ private struct Backdrop {
     for child in children {
       if child === target { return true }
       let next = above.flatMap { path[$0 - 1] === child ? $0 - 1 : nil }
-      guard next != nil || !child.isHidden && child.opacity > 0 else { continue }
+      // An animation runs in the render server. The presentation copy says where it is now.
+      let animated = next == nil && child.animationKeys() != nil
+      let shown = animated ? child.presentation() ?? child : child
+      moving = moving || animated
+      guard next != nil || !child.isHidden && shown.opacity > 0 else { continue }
       context.saveGState()
       defer { context.restoreGState() }
-      context.translateBy(x: child.position.x, y: child.position.y)
-      context.concatenate(child.affineTransform())
+      context.translateBy(x: shown.position.x, y: shown.position.y)
+      context.concatenate(shown.affineTransform())
       context.translateBy(
         x: -child.bounds.minX - child.anchorPoint.x * child.bounds.width,
         y: -child.bounds.minY - child.anchorPoint.y * child.bounds.height)
-      let faded = next == nil && child.opacity < 1
+      let faded = next == nil && shown.opacity < 1
       if faded {
-        context.setAlpha(CGFloat(child.opacity))
+        context.setAlpha(CGFloat(shown.opacity))
         context.beginTransparencyLayer(auxiliaryInfo: nil)
       }
       defer { if faded { context.endTransparencyLayer() } }

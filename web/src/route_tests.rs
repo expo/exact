@@ -493,7 +493,14 @@ fn seeded_progressive_blur_fades_in_its_own_layer() {
     }
     // Neither a radius without end nor an element without a layer can be published.
     assert!(publish(&format!("row {blur} progressiveBlurRadius=many")).is_err());
-    let refused = publish(&format!("input value=\"A\" aria-label=\"A\" {blur}"));
-    let refused = format!("{:?}", refused.unwrap_err());
-    assert!(refused.contains("put it on a box"), "{refused}");
+    for (element, name) in [
+        ("input value=\"A\" aria-label=\"A\"", "input"),
+        ("scroll", "scroll"),
+        ("column overflow-y=\"auto\"", "scroll"),
+    ] {
+        let refused = format!("{:?}", publish(&format!("{element} {blur}")).unwrap_err());
+        let expected = format!("a {name} cannot show progressive-blur; put it on a box around it");
+        assert!(refused.contains(&expected), "{refused}");
+    }
+    publish(&format!("column overflow=\"hidden\" {blur}")).unwrap();
 }

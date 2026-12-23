@@ -1,6 +1,8 @@
 package exact.android
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -64,6 +66,14 @@ object BackdropBlurTest {
         for (deviation in listOf(4f, 16f, 100f)) {
             val drawn = 0.57735f * blur.platformRadius(deviation) + 0.5f
             if (abs(drawn - deviation) > 0.01f) throw AssertionError("$deviation blurs like $drawn")
+        }
+
+        // A box shorter than any blur: every band is whole in its first row and gone in its last.
+        for (k in 0..3) {
+            val pixels = Bitmap.createBitmap(1, 16, Bitmap.Config.ARGB_8888)
+            Canvas(pixels).drawRect(0f, 0f, 1f, 16f, Paint().apply { shader = blur.mask(k, 16) })
+            val shown = List(16) { pixels.getPixel(0, it) ushr 24 }
+            requireEquals(true, shown.first() == 255 && shown.last() == 0, "band $k in $shown")
         }
 
         blur.applyTail(tail(5 to 16f), whole = false)

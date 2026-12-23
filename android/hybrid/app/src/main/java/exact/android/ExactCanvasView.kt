@@ -720,13 +720,13 @@ class ExactCanvasView(
                 val root = scene.nodeById(onlyRoot)
                 if (root != null) {
                     if (EXACT_BACKDROP_BLUR_ENABLED) {
-                        scene.backdrops.prepare(scene, onlyRoot, width, height, density, true) { drawDialog(it, root) }
+                        scene.backdrops.prepare(scene, onlyRoot, this, density, true) { drawDialog(it, root) }
                     }
                     drawDialog(canvas, root)
                 }
             } else {
                 if (EXACT_BACKDROP_BLUR_ENABLED) {
-                    scene.backdrops.prepare(scene, 0, width, height, density, drawPbFrame == null) { behind ->
+                    scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null) { behind ->
                         for (rootId in scene.roots) drawNode(behind, scene.nodeById(rootId) ?: continue, canCache = true)
                     }
                 }
@@ -1039,7 +1039,7 @@ class ExactCanvasView(
                     clipTopDp = visTop, clipBottomDp = visBottom,
                     suppressVideoPunch = suppressVideoPunch, skipCovered = true,
                 )
-                if (scene.editableIds.isNotEmpty()) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
+                if (scene.editableIds.isNotEmpty() && !scene.backdrops.stopped) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
                 target.restoreToCount(scSave)
             }
             if (clipSave >= 0) canvas.restoreToCount(clipSave)

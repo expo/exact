@@ -554,18 +554,13 @@ pub(crate) fn offsets(plan: &Plan) -> bool {
     })
 }
 
-fn material(binding: &exact_plan::BindingsRow) -> bool {
-    [PropId::BackgroundMaterial, PropId::ProgressiveBlurRadius]
-        .into_iter()
-        .any(|id| crate::grouped::is_prop(binding, id))
-}
-
 /// The document's markup already holds everything this binding can show.
 pub(crate) fn fixed_markup(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
     inert_binding(binding)
         || dataset(binding)
         || crate::bindings::fixed_style(plan, binding)
-        || material(binding) && !crate::active::reads_changing_state(plan, binding.expr)
+        || paint_parts::is_material(binding)
+            && !crate::active::reads_changing_state(plan, binding.expr)
 }
 
 pub(crate) fn live(plan: &Plan) -> bool {
@@ -582,7 +577,7 @@ pub(crate) fn live(plan: &Plan) -> bool {
                     Some(PropId::Editable | PropId::RetainFocus)
                 )
                 && crate::active::reads_state(plan, b.expr))
-                || material(&b) && crate::active::reads_changing_state(plan, b.expr)
+                || paint_parts::is_material(&b) && crate::active::reads_changing_state(plan, b.expr)
                 || (dataset(&b) && crate::active::depends(plan, b.expr))
         })
 }
@@ -661,16 +656,8 @@ pub(crate) fn attribute(
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) && plan.is_some() {
         return Ok(String::new());
     }
-    if id == PropId::BackgroundMaterial {
-        let name = value.as_str();
-        return Ok(optional(paint_parts::material(plan, name, tag)?, || {
-            html_attribute("data-exact-material", name.unwrap_or_default())
-        }));
-    }
-    if id == PropId::ProgressiveBlurRadius {
-        let radius = value.as_float().or(value.as_int().map(|n| n as f64));
-        let radius = paint_parts::blur_radius(plan, radius)?;
-        return Ok(html_attribute("data-exact-blur", &radius));
+    if paint_parts::MATERIAL.contains(&id) {
+        return paint_parts::material_attribute(plan, id, value, tag);
     }
     if id == PropId::Dataset {
         let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
@@ -977,11 +964,8 @@ pub(crate) fn expression_scoped(
             .map(|text| Ok(format!("'{name}':{}", crate::resource::quote(&text))))
             .unwrap_or_else(|| Err(format!("property {} has no site value", id.name())));
     }
-    if matches!(
-        id,
-        PropId::BackgroundMaterial | PropId::ProgressiveBlurRadius
-    ) {
-        return paint_parts::live_material(plan, id, code, scope, tag);
+    if paint_parts::MATERIAL.contains(&id) {
+        return paint_parts::live_material(plan, site, id, code, scope, tag);
     }
     if tag == "a" && ns == super::nodes::HTML {
         let target_lit = direct(plan, site, PropId::Target);
@@ -1440,6 +1424,7 @@ pub(crate) fn attribute_at(
     {
         return Ok(String::new());
     }
+    let tag = paint_parts::layer_tag(plan, site, id, tag);
     let mut out = attribute(Some(plan), id, value, tag, ns)?;
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(" data-exact-own-ink");

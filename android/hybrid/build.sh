@@ -1206,7 +1206,8 @@ compile_host() {
         "$stage/classes/exact/android/InlineControlsStubKt.class"
     rm -f "$stage/classes/exact/android/OpenUrlStubKt.class"
     rm -f "$stage/classes/exact/android/ExactGradientsStubKt.class" \
-        "$stage/classes/exact/android/ExactBackdropBlurStubKt.class"
+        "$stage/classes/exact/android/ExactBackdropBlurStubKt.class" \
+        "$stage/classes/exact/android/CanvasEffectsKt.class"
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi

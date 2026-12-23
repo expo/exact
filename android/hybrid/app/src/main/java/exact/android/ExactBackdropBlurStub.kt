@@ -3,6 +3,7 @@
 package exact.android
 
 import android.graphics.Canvas
+import android.view.View
 import java.nio.ByteBuffer
 
 internal const val EXACT_BACKDROP_BLUR_ENABLED: Boolean = false
@@ -14,7 +15,7 @@ internal class ExactBackdropBlur {
     inline fun applyTail(buf: ByteBuffer, whole: Boolean): Boolean = false
     inline fun blocksCache(id: Int): Boolean = false
     inline fun prepare(
-        scene: SceneState, surface: Int, viewW: Int, viewH: Int, density: Float, live: Boolean,
+        scene: SceneState, surface: Int, view: View, density: Float, live: Boolean,
         drawBehind: (Canvas) -> Unit,
     ) {}
     inline fun reaches(canvas: Canvas, id: Int, wPx: Float, hPx: Float): Boolean = false
