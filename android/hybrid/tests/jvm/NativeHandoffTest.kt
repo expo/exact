@@ -145,6 +145,8 @@ internal object NativeHandoffTest {
         failedPublicationDuringContact()
         stationaryReleaseAfterRelocation()
         panVelocityAfterHandoff()
+        clippedFieldEdge()
+        scrolledFieldEdge()
         fieldInOffsetSheet()
         fieldInOffsetSheet(overCoveredPage = true)
         fieldInPanOnlySheet()
@@ -361,6 +363,49 @@ internal object NativeHandoffTest {
                 check(down.liveCopies == 0) { "Native contact survived $exit" }
             }
         }
+    }
+
+    private fun clippedFieldEdge() = with(Fixture(Context())) {
+        pane.flags = 0
+        pane.x = 10f
+        pane.clipEnabled = true
+        pane.clipW = pane.width
+        pane.clipH = pane.height
+        child.kind = KIND_FIELD
+        // At 420 dpi Android rounds the left edge from 26.25 px to 26 px.
+        val x = 26f / 2.625f
+        fun tap(id: Int) = hitTestScene(scene, 0, { null }, x, 20f, editorId = id).fieldId
+        check(tap(0) == 0)
+        check(tap(child.id) == child.id) { "The hidden overflow clip rejected the editor's first pixel" }
+        pane.radiusTL = 8f
+        check(tap(child.id) == child.id) { "The rounded clip rejected the editor's first pixel" }
+        pane.x = 0f
+        pane.clipEnabled = false
+        scene.entryByNode[pane.id] = SceneEntry(1, pane.id, 1, 10f, pane.width, 0, 0, 0, 0, true, false, false)
+        check(tap(child.id) == child.id) { "The split column rejected the editor's first pixel" }
+    }
+
+    private fun scrolledFieldEdge() = with(Fixture(Context())) {
+        pane.y = 10f
+        pane.scrollY = 48f
+        child.kind = KIND_FIELD
+        child.y = pane.scrollY
+        val button = SceneNode(3).apply {
+            parentId = pane.id
+            kind = KIND_BUTTON
+            flags = FLAG_PRESSABLE
+            width = child.width
+            height = pane.scrollY
+        }
+        scene.nodes[button.id] = button
+        pane.children = intArrayOf(child.id, button.id)
+        fun tap(y: Float) = hitTestScene(scene, 0, { null }, 20f, y, editorId = child.id)
+        val edge = tap(26f / 2.625f)
+        check(edge.fieldId == child.id && edge.scrollId == pane.id) {
+            "The scrolled-out button took the first pixel of the editor (press ${edge.pressableId})"
+        }
+        button.y = 12f
+        check(tap(15f).pressableId == button.id) { "The visible button lost its tap" }
     }
 
     private fun FieldScrollLayout.watch(edit: EditText, id: Int, scene: SceneState, canvas: ExactCanvasView) {
