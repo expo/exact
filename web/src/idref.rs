@@ -203,6 +203,25 @@ impl IdText {
             Self::Edges { prefix, suffix } => name.starts_with(prefix) && name.ends_with(suffix),
         }
     }
+
+    // collect_ids rules out literal exN prefixes. A substitution can still
+    // complete the mount prefix, as in `${key}-a-label` or `e${key}label`.
+    fn could_be_prefixed(&self, name: &str) -> bool {
+        let Self::Edges { prefix, suffix } = self else {
+            return false;
+        };
+        let Some(rest) = "ex".strip_prefix(prefix) else {
+            return false;
+        };
+        if name.ends_with(suffix) {
+            return true;
+        }
+        let Some(start) = suffix.strip_suffix(name).and_then(|s| s.strip_suffix('-')) else {
+            return false;
+        };
+        let letters = start.trim_end_matches(|c: char| c.is_ascii_digit());
+        start.is_empty() || (letters != start && rest.ends_with(letters))
+    }
 }
 
 #[derive(Default)]
@@ -288,7 +307,9 @@ impl Declarations {
                 Some(calls) if *other != target && calls.contains_key(name) => {
                     return Err(duplicate(plan, name, &[target, *other]));
                 }
-                None if text.could_be(name) => return Err(ambiguous(name)),
+                None if text.could_be(name) || text.could_be_prefixed(name) => {
+                    return Err(ambiguous(name));
+                }
                 _ => {}
             }
         }
@@ -668,8 +689,10 @@ pub(super) fn reference_target(
         }
     }
     let existing = existing_target(plan, Some(site), name);
-    if existing.is_err() {
-        let ids = declarations(plan);
+    // A visible constant can compete with a label in the current call.
+    // Keep the existing row lookup for keyed templates.
+    let ids = declarations(plan);
+    if existing.is_err() || ids.constants.contains_key(name) {
         if let Some((target, names)) = ids.label_ids(plan, site, id) {
             ids.check_label(plan, target, names, name)?;
             return Ok(target);

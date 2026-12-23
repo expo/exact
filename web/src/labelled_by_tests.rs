@@ -759,6 +759,13 @@ fn refused(source: &str, reason: &str) {
 
 #[test]
 fn repeated_alerts_reference_their_own_title_and_message() {
+    let duplicate = r#"component App:
+  view:
+    column:
+      text "One" id="_exact_alert_x"
+      text "Two" id="_exact_alert_x"
+"#;
+    refused(duplicate, "matches 2 elements");
     let source = format!("component App:\n  view:\n    column:\n{ALERTS}");
     let (_temp, mut build) = fixture(&source);
     for development in [false, true] {
@@ -856,17 +863,42 @@ component Field(title: string, prefix: string):
 }
 
 #[test]
+fn shared_labels_cannot_overlap_a_light_dom_mount_prefix() {
+    let row = |key: &str, template: &str| {
+        let other =
+            format!("      for k in [\"{key}\"] key=k:\n        text \"Other\" id=`{template}`\n");
+        entries(&other, FIELD)
+    };
+    for (key, template) in [
+        ("ex1", "${k}-a-label"),
+        ("x1-a-", "e${k}label"),
+        ("ex", "${k}12-a-label"),
+    ] {
+        refused(
+            &row(key, template),
+            "non-constant id could take the same value",
+        );
+    }
+    let (_temp, request) = fixture(&row("ex1", "${k}-other-a-label"));
+    prepare(&request).unwrap();
+}
+
+#[test]
 fn shared_labels_require_unconditional_calls_and_distinct_targets() {
     let source = entries("", FIELD);
     refused(&source.replace("b-label", "a-label"), "target repeats");
     let other = entries("      text \"Other\" id=\"a-label\"\n", FIELD);
-    refused(&other, "distinct id");
+    refused(&other, "declared more than once");
     let open = entries("      text \"Other\" id=name\n", FIELD).replacen(
         "  view:",
         "  state name = \"other\"\n  view:",
         1,
     );
     refused(&open, "non-constant id could take the same value");
+    refused(
+        &open.replace("id=name", "id=`ex1-${name}`"),
+        "matches target sites []",
+    );
 
     let competing = entries(
         "      Extra(target=\"a-label\")\n      Extra(target=\"other\")\n",
