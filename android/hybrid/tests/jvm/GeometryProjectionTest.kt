@@ -696,6 +696,7 @@ internal fun testKeyboardMotion() {
         scene.nodes[id] = this
     }
     val root = node(1, 0).apply { clipEnabled = true }
+    scene.roots = intArrayOf(root.id)
     val bar = node(2, 1)
     val list = node(3, 1).apply { flags = FLAG_SCROLLS }
     val composer = node(4, 1)
@@ -710,7 +711,6 @@ internal fun testKeyboardMotion() {
     val focus = FieldFocus(field.id, field.generation)
     var reveals = 0
     var rows = 1000f
-    scene.roots = intArrayOf(root.id)
     motion.pad(WindowSample(400f, 800f, 16f, 0f, 0f, 24f, 0f, 0f), 24f) {}
     // Above a 24dp system bar until the keyboard is taller. A covering page passes its own inset.
     fun layOut(keyboard: Float, extra: Float = 0f, width: Float = 400f, inset: Float = maxOf(24f, keyboard)) {

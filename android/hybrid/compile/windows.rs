@@ -73,7 +73,7 @@ impl Features {
         }
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
-            keyboard: crate::uses_keyboard(plan),
+            keyboard: crate::uses_ime(plan),
             images,
             image_sizes,
             tier2,
@@ -108,10 +108,6 @@ impl Features {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
             sources.push(src.join("fields/InputEditTextStub.kt"));
         }
-        if self.keyboard {
-            sources.retain(|p| !p.ends_with("KeyboardMotionStub.kt"));
-            sources.push(src.join("keyboard/KeyboardMotion.kt"));
-        }
         if self.tier2 {
             sources.retain(|p| !p.ends_with("Tier2HostStub.kt"));
             sources.extend(kotlin_files(&src.join("tier2"))?);
@@ -129,6 +125,7 @@ impl Features {
             (self.inline_controls, "paragraph", "InlineControls"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
+            (self.keyboard, "keyboard", "KeyboardMotion"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
