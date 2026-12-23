@@ -839,6 +839,12 @@ Use system, user and assistant messages. The file can hold up to 4,096
 messages in 1 MiB, with up to 16,384 UTF-16 units per message.
 Tool calls and separate reasoning fields are unsupported.
 
+Choose **Star** under a message or press Ctrl+D outside the search
+field. **Starred** shows marked messages in conversation order.
+Search within that list or combine it with the reply and image
+filters. **Unstar** removes the mark. Stars belong to the open
+window and disappear when it closes.
+
 A message can include an [images array](https://docs.ollama.com/capabilities/vision)
 of up to eight base64 strings. If the file contains attachments,
 choose **With images** to see just those messages. Leave search
@@ -906,8 +912,9 @@ Choose **Show in chat** or press Ctrl+Enter outside the search field
 to read the messages around a match. Use Up and Down to browse,
 or press Ctrl+R to read the thread from that message. Press Escape
 to return to its details. From either view, **Back to results** or
-Ctrl+Enter takes you back to the same passage. Editing the search starts a new search with the same
-reply filter.
+Ctrl+Enter takes you back to the same passage. If you removed that
+message from Starred, the next result takes its place, or the previous
+one at the end. Changing the search text keeps the filters.
 
 Ctrl+C copies the full selected message.
 Choose **Save note** or press Ctrl+Shift+S in the conversation to
@@ -1263,6 +1270,13 @@ whole column. Click a row number or press Shift+Space for the whole
 row. The field keeps its own shortcuts. Copy includes hidden cells.
 To paste, match the entire selection, even for a one-cell column.
 If the draft would exceed 4,096 UTF-16 units, select a smaller range.
+
+To set every selected cell to one value, select the range and
+enter a number or plain text in the draft. Check the address on
+**Set** before choosing it. In [Sales.tsv](../../apps/sheet/Sales.tsv),
+set B3:B6 to `Paid`. North totals 138 and South totals 159. Ctrl+Z
+in the grid undoes the whole change. For formulas, use Fill down or
+Fill right. Apply and Ctrl+Enter still require a matching block.
 
 With an empty draft, select a range to see the sum, average and
 number of numeric cells in the status line. Try B2 through B7 in
