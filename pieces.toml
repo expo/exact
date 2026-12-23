@@ -1546,6 +1546,7 @@ grow = [
   [93, "Type-check authored source and module replies, apply a notification permission per test, and send explicit setup requests to the selected loopback listener (LLP 1172.025.000 §1.8)."],
   [48, "Rotate an authored hinge with its safe edges and preserve unequal panes on reload (LLP 1245.000 S1)."],
   [255, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
+  [135, "Hostless tests can keep a mutation pending while the app handles a second press and then deliver the original reply."],
 ]
 
 [[piece]]
