@@ -803,7 +803,7 @@ component App:
       }) : undefined);
     });
     test(`mounted tiles preview row crossings and drop by key (dev=${dev})`, async () => {
-      const layout = dev ? 'display="grid" grid-template-columns="100px 100px 100px"' :
+      const layout = dev ? 'virtualized=false display="grid" grid-template-columns="100px 100px 100px"' :
         'display="flex" flex-direction="row" flex-wrap="wrap"';
       const source = `component App:
   state tiles = ["a", "b", "c", "d", "e"${dev ? '' : ', "f"'}]

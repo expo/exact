@@ -982,7 +982,7 @@ function bindReorder(w, root) {
     e.preventDefault();
     w.m_order_reset(matchMedia('(prefers-reduced-motion:reduce)').matches);
     drag={grip,row,from,item:key(row),group:from.dataset.reordergroup||'',width:row.getBoundingClientRect().width,pointer:e.pointerId};
-    /*tiles{*/if (!from.hasAttribute('data-exact-list')) drag.grid = tileGrid(drag,e);
+    /*tiles{*/if (from.dataset.exactList!=='true') drag.grid = tileGrid(drag,e);
     /*}else{*//*}tiles*/last=performance.now()/1000;
     dirty=true;
     if (kind===1) root.setPointerCapture(e.pointerId);
