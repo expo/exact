@@ -1,6 +1,7 @@
 use super::sites::{selected_layout_kind, BindingKey};
 use super::support::{Field, Lower};
-use crate::{vocab::StyleId as S, AdmissionHost};
+use crate::vocab::{NodeType, StyleId as S};
+use crate::{Admission, AdmissionHost, AdmissionSite};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{any::Any, cell};
 use exact_core::keyed::{
@@ -8,6 +9,7 @@ use exact_core::keyed::{
     schedule::Interval,
     tree::{Node, StyleOf},
 };
+use exact_core::layout_seam::eligibility::BoxSummary;
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_regions::template::{component_scopes, Template};
 use exact_plan::{BindingCache, NodesId, Plan, Value};
@@ -28,6 +30,8 @@ pub struct DescriptionMargins {
 
 /// The renderer shares these operations so each region needs only one pointer to them.
 pub struct RegionTree {
+    pub(super) parents:
+        fn(&Plan, &[BoxSummary], &mut Admission, &mut dyn FnMut(AdmissionSite, &str)),
     pub attach: fn(&mut Turn<'_>, SlotId) -> Result<(), CoreFault>,
     pub reconcile: fn(
         &mut Turn<'_>,
@@ -197,42 +201,55 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
     )
 }
 
+/// A region, component or slot can supply runs to a paragraph.
+pub fn paragraph_regions(p: &Plan) -> bool {
+    crate::mount_parents(p).any(|id| p.node(id).node_type == NodeType::Text as u8)
+}
+
+pub(super) fn parents<const INLINE: bool, const ROWS: u32>(
+    p: &Plan,
+    boxes: &[BoxSummary],
+    admission: &mut Admission,
+    site: &mut dyn FnMut(AdmissionSite, &str),
+) {
+    let invalid = p
+        .regions
+        .iter()
+        .filter_map(|r| r.parent)
+        .filter(|id| !boxes[id.0 as usize].accepts_regions(INLINE))
+        .count();
+    admission.count_str("regions.container", invalid, true);
+    if !INLINE || !paragraph_regions(p) {
+        return;
+    }
+    // An arm root can attach at multiple calls or slot outlets, even
+    // when the initial state selects a different arm.
+    let cache = (ROWS & crate::COMPONENTS != 0).then(Default::default);
+    let mounts = crate::Mounts::<ROWS> {
+        plan: p,
+        components: cache.as_ref(),
+    };
+    let text = NodeType::Text as u8;
+    let paragraph = |id| p.node(id).node_type == text;
+    for (i, n) in p.nodes.iter().enumerate() {
+        if n.parent.is_none()
+            && n.arm.is_some()
+            && n.node_type != text
+            && !mounts
+                .ancestors_until(None, n.arm, Some(&paragraph), |_, _, _| true)
+                .is_empty()
+        {
+            site(AdmissionSite::Node(NodesId(i as u32)), "regions.container");
+            admission.count_str("regions.container", 1, true);
+        }
+    }
+}
+
 pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
     styles: Option<&(AdmissionHost, crate::StyleUnit, StyleOf<Value>)>,
     columns: Option<&'static crate::ColumnLink>,
-    site: &mut dyn FnMut(crate::AdmissionSite, &str),
 ) -> Result<(), &'static str> {
-    // A region's roots have no direct parent. Check every possible attachment,
-    // including inactive arms and calls that share a component body.
-    let text = crate::vocab::NodeType::Text as u8;
-    let paragraph = |id| p.node(id).node_type == text;
-    if crate::mount_parents(p).any(paragraph) {
-        let cache = (ROWS & crate::COMPONENTS != 0).then(Default::default);
-        let mounts = crate::Mounts::<ROWS> {
-            plan: p,
-            components: cache.as_ref(),
-        };
-        let mut refused = false;
-        for (i, node) in p.nodes.iter().enumerate() {
-            if node.parent.is_none()
-                && node.arm.is_some()
-                && node.node_type != text
-                && !mounts
-                    .ancestors_until(None, node.arm, Some(&paragraph), |_, _, _| true)
-                    .is_empty()
-            {
-                site(
-                    crate::AdmissionSite::Node(NodesId(i as u32)),
-                    "regions.container",
-                );
-                refused = true;
-            }
-        }
-        if refused {
-            return Err("regions.container");
-        }
-    }
     let uikit = matches!(styles, Some((AdmissionHost::UIKit, ..)));
     let styles = styles.map(|(_, unit, read)| (unit, *read));
     let checked = cell::RefCell::new(BindingCache::new(p.bindings.cacheable_len()));
@@ -272,6 +289,12 @@ impl crate::RegionLinks {
         false
     }
 
+    /// Link the paragraph child check only for plans with inline regions.
+    pub const fn with_paragraphs<const ROWS: u32>(mut self) -> Self {
+        self.tree = crate::links::tree::<true, ROWS>();
+        self
+    }
+
     /// Install the implied margins of fixed description tags on each region mount.
     pub const fn with_descriptions(mut self) -> Self {
         self.descriptions = Some(&DescriptionMargins {
@@ -285,6 +308,7 @@ impl crate::RegionLinks {
     /// [`crate::tab_regions_with`] wraps the lowering to place panels.
     pub(crate) const fn with_rows<const ROWS: u32>(self) -> Self {
         Self {
+            tree: crate::links::tree::<false, ROWS>(),
             shape: check::<false, ROWS>,
             lower: lower::<ROWS>,
             ..self

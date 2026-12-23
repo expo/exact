@@ -115,7 +115,7 @@ fn a_region_makes_nothing_of_a_row_with_no_unit() {
     let admission = styles.map(|(s, read)| (DYNAMIC.admission_host(), *s, read));
     let work = |p: &exact_plan::Plan| {
         let shape = state::work_tests::allocations(|| {
-            (regions.shape)(p, admission.as_ref(), DYNAMIC.columns, &mut |_, _| {}).unwrap();
+            (regions.shape)(p, admission.as_ref(), DYNAMIC.columns).unwrap();
         });
         let lower = state::work_tests::allocations(|| {
             (regions.lower)(p, DYNAMIC.body.lower, styles, DYNAMIC.columns, None).unwrap();

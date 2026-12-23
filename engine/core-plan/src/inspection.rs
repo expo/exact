@@ -324,7 +324,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         if let Err(r) = links
             .region_shape::<SELECT>(p)
             .ok_or("regions.unlinked")
-            .and_then(|f| f(p, region_styles.as_ref(), columns, &mut site))
+            .and_then(|f| f(p, region_styles.as_ref(), columns))
         {
             record(r, 1);
         }
@@ -1401,12 +1401,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         layout_parent,
         |key| a.count_str(key, 1, true),
     );
+    if let Some(regions) = links.regions {
+        (regions.tree.parents)(p, &boxes, &mut a, &mut site);
+    }
     tree_gaps(
         &boxes,
         |i| node(i).parent.map(|n| n.0 as usize),
-        p.regions
-            .iter()
-            .filter_map(|r| r.parent.map(|n| n.0 as usize)),
         supports_colour_roles(links.style_column) && links.property_mask & LITERAL_COLOURS == 0,
         |key| a.count_str(key, 1, true),
     );

@@ -1416,3 +1416,25 @@ component App:
         exact_core_link::emit(&plan).unwrap();
     }
 }
+
+#[test]
+fn only_regions_in_paragraphs_select_inline_admission() {
+    use exact_core_plan::{regions_with, Links};
+    let source = include_str!("fixtures/products/branch.contract");
+    let ordinary = contract::compile(source).unwrap();
+    let inline = contract::compile(&source.replace("    view:", "    text:")).unwrap();
+    for (plan, selected) in [(&ordinary, false), (&inline, true)] {
+        let emitted = exact_core_link::emit(plan).unwrap();
+        assert_eq!(emitted.contains(".with_paragraphs"), selected);
+        let links = Links {
+            regions: Some(regions_with::<0>()),
+            ..exact_core_link::DYNAMIC
+        };
+        let missing = links.admit(plan).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("regions.container"),
+            selected,
+            "{missing:?}"
+        );
+    }
+}

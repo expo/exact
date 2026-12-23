@@ -1313,12 +1313,12 @@ fn a_paragraph_remeasures_conditional_and_keyed_runs_in_reading_order() {
   view:
     column align-items="flex-start":
       button "Edit" press=update testId="edit"
-      text font-size=16 line-clamp=2 testId="message":
+      text font-size=16 max-width=64 line-clamp=2 testId="message":
         text "To "
         for name in names key=name:
           text name href=("https://example.com/" + name)
         if edited:
-          text "!" font-weight=700
+          text " (edited)" font-weight=700
         text "."
 "#,
     )
@@ -1326,7 +1326,10 @@ fn a_paragraph_remeasures_conditional_and_keyed_runs_in_reading_order() {
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
-    for (turn, expected) in ["To HelBay!.", "To Bay.", "To BayHel!."].iter().enumerate() {
+    for (turn, expected) in ["To HelBay (edited).", "To Bay.", "To BayHel (edited)."]
+        .iter()
+        .enumerate()
+    {
         if turn != 0 {
             let node = super::find(&mut engine, "edit").unwrap();
             assert_eq!(engine.post(super::Event::Press { node }), Verdict::Queued);
@@ -1339,7 +1342,7 @@ fn a_paragraph_remeasures_conditional_and_keyed_runs_in_reading_order() {
         for &run in &item.children {
             let label = &scene.row::<Text>(run).unwrap().1;
             text.push_str(label);
-            if label == "!" {
+            if label == " (edited)" {
                 assert_eq!(
                     scene.row::<exact_scene::TextStyle>(run).unwrap().0.weight,
                     700
@@ -1354,6 +1357,82 @@ fn a_paragraph_remeasures_conditional_and_keyed_runs_in_reading_order() {
             }
         }
         assert_eq!(text, *expected);
-        assert_eq!(item.node.width, expected.len() as f32 * 8.);
+        assert_eq!(item.node.width, expected.len().min(8) as f32 * 8.);
+        assert_eq!(item.node.height, if turn == 1 { 16. } else { 32. });
+    }
+}
+
+#[test]
+fn a_paragraph_checks_every_arm_component_call_and_slot_fill_before_mount() {
+    use exact_core_engine::CoreEngine;
+    use exact_core_plan::{vocab::NodeType, IMAGES};
+    let nested = r#"component App:
+  state show = false
+  view:
+    text:
+      if show:
+        for i in range(2) key=i:
+          text "Run"
+"#;
+    let shared = r#"component App:
+  view:
+    column:
+      Run()
+      view:
+        Run()
+component Run:
+  view:
+    text "Run"
+"#;
+    let slot = r#"component App:
+  view:
+    column:
+      Wrap():
+        text "One"
+      Wrap():
+        text "Two"
+component Wrap:
+  slot
+  view:
+    view:
+      children
+"#;
+    for source in [nested, shared, slot] {
+        let mut plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+        // Compile outside text to preserve the shared body and slot frames.
+        // Change the second call's parent or the outlet that receives both fills.
+        if source != nested {
+            assert_eq!(plan.component_uses.len(), 2);
+            let parent = if source == slot {
+                plan.component_slots[0].parent
+            } else {
+                plan.component_uses[1].parent
+            }
+            .unwrap();
+            plan.nodes.to_mut()[parent.0 as usize].node_type = NodeType::Text as u8;
+            let missing =
+                CoreEngine::new_with_mask(&plan, 1, host(VIEWPORT), !exact_core_plan::COMPONENTS)
+                    .err()
+                    .unwrap();
+            assert!(missing.contains("components.unlinked"), "{missing}");
+        }
+        let mut engine = CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let run = plan
+            .nodes
+            .to_mut()
+            .iter_mut()
+            .find(|n| {
+                n.arm.is_some() && n.node_type == NodeType::Text as u8 && !n.bindings.is_empty()
+            })
+            .unwrap();
+        run.node_type = NodeType::View as u8;
+        run.bindings.len = 0;
+        for mask in [u32::MAX, !IMAGES] {
+            let refusal = CoreEngine::new_with_mask(&plan, 1, host(VIEWPORT), mask)
+                .err()
+                .unwrap();
+            assert!(refusal.contains("regions.container"), "{refusal}");
+        }
     }
 }

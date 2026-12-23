@@ -671,3 +671,26 @@ fn mobile_paragraphs_admit_text_runs_and_locate_a_non_text_arm() {
         assert_eq!(accepted.exit_code, 0, "{accepted:?}");
     }
 }
+
+#[test]
+fn a_refused_paragraph_run_keeps_the_sibling_region_binding_error() {
+    let source = br#"component App:
+  state on = false
+  view:
+    column:
+      text:
+        if on:
+          image "https://example.com/icon.png" width=16 height=16
+      if on:
+        text "Lake" filter=(on ? "none" : "blur(65px)")
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    assert_eq!(
+        finding_sites(&out, "regions.container"),
+        [("app.contract", 7)]
+    );
+    assert!(
+        finding(&out, "regions.style-binding.computed").is_some(),
+        "{out:?}"
+    );
+}

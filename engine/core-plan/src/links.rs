@@ -289,7 +289,6 @@ pub type RegionShape = fn(
         exact_core::keyed::tree::StyleOf<Value>,
     )>,
     Option<&'static crate::ColumnLink>,
-    &mut dyn FnMut(crate::AdmissionSite, &str),
 ) -> Result<(), &'static str>;
 
 /// The entries that keep a keyed region's rows one occurrence at a time.
@@ -338,10 +337,9 @@ pub(crate) fn held(a: &Value, b: &Value) -> bool {
 
 pub(crate) const REGION_ROWS: u32 = UNREAD_ROWS | GUARD_CALLS | COMPONENTS | HIDDEN_TEXT;
 
-pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
-    #[cfg(not(exact_core_product))]
-    hostless_lists: false,
-    tree: &regions::RegionTree {
+pub(super) const fn tree<const INLINE: bool, const ROWS: u32>() -> &'static regions::RegionTree {
+    &regions::RegionTree {
+        parents: regions::parents::<INLINE, ROWS>,
         attach: exact_core::keyed::tree::attach,
         reconcile: |turn, parent, rows, old, live, siblings, publish, literals| {
             exact_core::keyed::tree::reconcile_siblings(
@@ -357,7 +355,13 @@ pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
                 literals,
             )
         },
-    },
+    }
+}
+
+pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
+    #[cfg(not(exact_core_product))]
+    hostless_lists: false,
+    tree: tree::<true, REGION_ROWS>(),
     shape: regions::check::<false, REGION_ROWS>,
     interval: template::interval,
     lower: regions::lower::<REGION_ROWS>,
