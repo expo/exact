@@ -88,6 +88,13 @@ const recovery = {
     await key(p,'ArrowRight','two');
     assert.equal(await selected(p),'new-one');
   },
+  async 'replacement keeps the Tab stop while focus is elsewhere'(p) {
+    await focus(p,'after');
+    await stop(p,'tablist','one');
+    await p.evaluate(`${node('one')}.click()`);
+    await stop(p,'tablist','new-one');
+    assert.equal(await active(p),'after');
+  },
   async 'a panel must identify one tab before and after replacement'(p) {
     const one=node('one'), two=node('two');
     const share=id=>`${one}.setAttribute('aria-controls','${id}')`;

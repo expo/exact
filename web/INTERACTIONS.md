@@ -29,7 +29,7 @@ This note is informational and expected for forms that clear inputs after submit
 
 Use `button role="tab"` in a `tablist`, `button role="radio"` directly inside a `radiogroup`, or buttons inside a `menu`. Arrows move focus within the group and skip disabled members. Radio arrows press the new radio, so bind its `press` action to update `aria-checked`. A menu takes Up and Down. A tab list takes Left and Right, or Up and Down with `aria-orientation="vertical"`. A key handler on the group or one of its members takes over navigation.
 
-A tab list whose tabs can disappear or become disabled keeps one Tab stop. When replacing a tab, give both buttons the same `aria-controls` value naming one panel. Focus follows the replacement if it is eligible and no other tab names that panel before or after the change. The panel can mount later.
+A tab list whose tabs can disappear or become disabled keeps one Tab stop. When replacing a tab, give both buttons the same `aria-controls` value naming one panel. The replacement keeps the Tab stop if it is eligible and no other tab names that panel before or after the change. Focus follows only if the old tab had focus. The panel can mount later.
 
 Otherwise, removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. Selection stays under the app's control. The same recovery works for a toolbar whose buttons bind `tabindex`. Write its arrow keys in a `keydown` action and keep the index in state within the bounds of the list. An explicit `focus(id)` in the action takes precedence.
 

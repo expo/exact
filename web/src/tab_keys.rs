@@ -76,22 +76,23 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     for (id, roles, handles_keys) in members {
         let has = |prop| props::binding(plan, id, prop).is_some();
         let indexed = has(PropId::TabIndex);
-        let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
+        let disabled = has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         let mut node = plan.node(exact_plan::NodesId(id as u32));
+        let member_arm = node.arm;
         while let Some(parent) = crate::mode::parent(plan, &node) {
-            let child = node;
             node = plan.node(parent);
-            changing |= child.arm != node.arm;
             let Some(groups) = lists.get(&parent.0) else {
                 continue;
             };
+            let replaceable = member_arm != node.arm;
+            let changing = replaceable || indexed || disabled;
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
-            if tab && changing && has(PropId::AccessibilityControls) {
+            if tab && replaceable && has(PropId::AccessibilityControls) {
                 panel_lists.insert(parent.0);
             }
             if tab && changing

@@ -10,17 +10,19 @@ fn select_detects_unauthored_and_authored_tablists() {
   view:
     column:
       row role="tablist":
-        button role="tab" keyup=remember:
-          text key
+        if key == "":
+          button role="tab" aria-controls="panel" keyup=remember:
+            text key
       row role="tablist":
         button role="tab":
           text "Two"
+      text "Panel" id="panel"
 "#,
     )
     .unwrap();
     let plan = Plan::new(&compiled);
     let selection = select(&plan);
-    assert!(selection.script.is_some());
+    assert_eq!(selection.script, Some(Script::Guarded));
     assert_eq!(selection.authored, BTreeSet::from([1]));
 }
 
@@ -29,8 +31,17 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
     let cases = [
         (
             "tablist",
-            r#"button "One" role="tab" disabled=gone"#,
+            r#"button "One" role="tab" aria-controls="panel" disabled=gone"#,
             Some(Script::Roving),
+        ),
+        (
+            "tablist",
+            r#"if !gone:
+        column:
+          button "One" role="tab" aria-controls="panel"
+      else:
+        button "Two" role="tab""#,
+            Some(Script::PanelTabs),
         ),
         (
             "tablist",
@@ -65,6 +76,7 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
     row role="{role}":
       {children}
       button "Hide" press=hide
+      text "Panel" id="panel"
 "#
         ))
         .unwrap();
