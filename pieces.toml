@@ -523,6 +523,7 @@ grow = [
   [169, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
   [273, "Check, develop, build and archive an app for Windows by stamping an installed program (LLP 1271.001)."],
   [20, "Share the development loop between the Linux and Windows hosts (LLP 1271.001 D5)."],
+  [34, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
 ]
 
 [[piece]]
@@ -1478,6 +1479,7 @@ grow = [
   [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
   [25, "TypeScript mutations on iOS and macOS can send headers and binary bodies and read response fields within their byte limits."],
   [33, "An iOS app can handle or refuse a tap outside a native dialog sheet with closedby=\"any\"."],
+  [10, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
 ]
 
 [[piece]]
@@ -2322,6 +2324,7 @@ grow = [
   [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
   [34, "Android previews use the natural image ratio when a percentage height has no definite basis."],
   [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
+  [136, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
 ]
 
 [[piece]]
@@ -3320,6 +3323,7 @@ grow = [
   [414, "Place blocks under legacy text alignment, and find the gap between floats that Chromium takes for a box or a line, including floats whose edges cross and floats without height (LLP 1186.000 S4.2, S4.4, S7.2)."],
   [119, "Keep per box whether its style suits the cold flex path, so that a first layout does not ask again, and store what a resize replaces once for its root and in smaller records (LLP 1186.006 D6)."],
   [170, "Release, compare and store the layouts a resize replaces with fewer steps and allocations, and keep the rows of a list as places where an edit can stop (LLP 1186, 1186.006)."],
+  [56, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
 ]
 
 [[piece]]
