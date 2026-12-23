@@ -45,13 +45,7 @@ pub(crate) fn android_transition(
     })
 }
 
-const STYLE_PROPERTIES: [Property; 5] = [
-    Property::Translate,
-    Property::Scale,
-    Property::Rotate,
-    Property::Opacity,
-    Property::Height,
-];
+pub(crate) const STYLE_PROPERTIES: &[Property] = Property::ALL.split_at(5).0;
 
 /// Scroll arbitration bitmask constants shared with `GestureController.kt`.
 pub const SCROLL_ALLOW_SIMULTANEOUS: u32 = 1 << 0;
@@ -154,12 +148,11 @@ impl HybridGestureSession {
     }
 
     /// An ordinary style occupies a motion slot without a gesture registration.
-    /// `prop_code` is the code [`Self::observe_style`] takes.
     #[allow(clippy::too_many_arguments)]
     pub fn set_style(
         &mut self,
         node: u64,
-        prop_code: u32,
+        property: Property,
         [x, y, z, w]: [f64; 4],
         size: (f64, f64),
         curve: i32,
@@ -168,9 +161,6 @@ impl HybridGestureSession {
         parameters: [f64; 4],
         now: f64,
     ) -> bool {
-        let Some(&property) = STYLE_PROPERTIES.get(prop_code as usize) else {
-            return false;
-        };
         // Zero duration still covers a running transition to the same target.
         let transitions = if curve == -1 {
             Transitions::NONE

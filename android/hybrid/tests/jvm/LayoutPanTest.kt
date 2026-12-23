@@ -98,11 +98,12 @@ internal fun testCanvasMotion() {
     requireThrows("missing translate percentages") {
         apply(3, bezier = cubic, timed = 1 or 8, truncate = true)
     }
-    apply(3, touch = 4, bezier = cubic, tx = 1f, timed = 1 or 4 or 8)
+    for (tx in listOf(1f, 2f)) {
+        apply(3, touch = 4, bezier = cubic, tx = tx, timed = 1 or 4 or 8)
+        check(scene.gesturesChanged) { "A timed pan update must reach the motion engine" }
+    }
     check(handle.motion!!.run { listOf(timing, opacityTiming, translateTiming) }.all { it?.curve == 6 })
     check(handle.motion!!.run { txPct == 25f && tyPct == -10f })
-    apply(3, touch = 4, bezier = cubic, tx = 2f, timed = 1 or 4 or 8)
-    check(scene.gesturesChanged) { "A timed pan update must reach the motion engine" }
     requireThrows("cubic x out of range") { apply(3, bezier = listOf(-1f, 0f, 1f, 0f)) }
     requireThrows("nonfinite cubic y") { apply(3, bezier = listOf(0f, 0f, 1f, Float.NaN)) }
     apply(3, 24, 1)

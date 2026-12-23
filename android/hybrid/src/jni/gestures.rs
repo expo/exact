@@ -6,7 +6,7 @@ use super::{
     JDoubleArray, JInt, JIntArray, JLong, JLongArray, JNIEnv, JObjectArray, JSize, JString,
     FN_GET_ARRAY_LENGTH, FN_SET_DOUBLE_ARRAY_REGION, FN_SET_LONG_ARRAY_REGION,
 };
-use crate::gestures::HybridGestureSession;
+use crate::gestures::{HybridGestureSession, STYLE_PROPERTIES};
 use std::ffi::c_void;
 use std::ptr;
 
@@ -379,9 +379,12 @@ session_jni!(Java_exact_android_Native_gestureSetBoxStyle(
     p4: JDouble,
     now: JDouble,
 ) -> JBoolean, fallback(0) {
+    let Some(&property) = STYLE_PROPERTIES.get(prop_code as usize) else {
+        return 0;
+    };
     session.set_style(
         node as u64,
-        prop_code as u32,
+        property,
         [x, y, z, w],
         (width, height),
         curve,

@@ -1,4 +1,5 @@
 use super::*;
+use Property::{Opacity, Scale, Translate};
 
 const BOX: (f64, f64) = (220., 96.);
 
@@ -36,12 +37,22 @@ fn named_height_uses_the_last_position_and_returns_on_no_write() {
 }
 
 #[test]
+fn android_style_codes_select_transform_channels() {
+    let mut s = HybridGestureSession::new(8.);
+    for (code, x) in [12., 1.5, 30., 0.5].into_iter().enumerate() {
+        assert!(s.observe_style(9, code as u32, x, 0., 0.));
+    }
+    assert_eq!(s.sample_transform(9, 0.).0[..5], [12., 0., 1.5, 30., 0.5]);
+    assert!(!s.observe_style(9, 5, 1., 0., 0.));
+}
+
+#[test]
 fn ordinary_scale_interrupts_without_a_recognizer() {
     let mut s = HybridGestureSession::new(8.0);
     let set = |s: &mut HybridGestureSession, value, curve, now| {
         assert!(s.set_style(
             4,
-            1,
+            Scale,
             [value, 0., 0., 0.],
             BOX,
             curve,
@@ -61,7 +72,7 @@ fn ordinary_scale_interrupts_without_a_recognizer() {
     assert!(!active && end[2] == 1.);
     assert!(s.set_style(
         4,
-        1,
+        Scale,
         [2., 0., 0., 0.],
         BOX,
         6,
@@ -84,10 +95,10 @@ fn opacity_and_translate_run_and_interrupt_independently() {
     let set = |s: &mut HybridGestureSession, prop, value, duration, now| {
         assert!(s.set_style(4, prop, value, BOX, 0, duration, 0., [0.; 4], now))
     };
-    set(&mut s, 3, [1., 0., 0., 0.], 0.6, 0.);
-    set(&mut s, 0, [0.; 4], 1.2, 0.);
-    set(&mut s, 3, [0., 0., 0., 0.], 0.6, 0.);
-    set(&mut s, 0, [120., -60., 50., 0.], 1.2, 0.);
+    set(&mut s, Opacity, [1., 0., 0., 0.], 0.6, 0.);
+    set(&mut s, Translate, [0.; 4], 1.2, 0.);
+    set(&mut s, Opacity, [0., 0., 0., 0.], 0.6, 0.);
+    set(&mut s, Translate, [120., -60., 50., 0.], 1.2, 0.);
     let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-5, "{a} != {b}");
     let (mid, active) = s.sample_transform(4, 0.3);
     assert!(active);
@@ -95,7 +106,7 @@ fn opacity_and_translate_run_and_interrupt_independently() {
     near(mid[0], 30.);
     near(mid[1], -15.);
     near(mid[6], 12.5);
-    set(&mut s, 3, [1., 0., 0., 0.], 0.6, 0.3);
+    set(&mut s, Opacity, [1., 0., 0., 0.], 0.6, 0.3);
     let turned = s.sample_transform(4, 0.3).0;
     near(turned[4], 0.5);
     near(turned[0], 30.);
@@ -103,7 +114,7 @@ fn opacity_and_translate_run_and_interrupt_independently() {
     assert!(!active);
     assert_eq!((end[4], end[0], end[1], end[6]), (1., 120., -60., 50.));
     // The host sends a negative curve when system animations are off.
-    assert!(s.set_style(4, 3, [0.; 4], BOX, -1, 0.6, 0., [0.; 4], 1.3));
+    assert!(s.set_style(4, Opacity, [0.; 4], BOX, -1, 0.6, 0., [0.; 4], 1.3));
     assert_eq!(s.sample_transform(4, 1.3).0[4], 0.);
 }
 
@@ -112,7 +123,7 @@ fn translation_springs_settle_at_the_resolved_distance() {
     let frames = |target| {
         let mut s = HybridGestureSession::new(8.);
         for value in [[0.; 4], target] {
-            assert!(s.set_style(4, 0, value, BOX, 5, 0., 0., [100., 12., 1., 0.], 0.));
+            assert!(s.set_style(4, Translate, value, BOX, 5, 0., 0., [100., 12., 1., 0.], 0.));
         }
         (1..600)
             .find(|frame| !s.sample_transform(4, *frame as f64 / 60.).1)
@@ -128,7 +139,7 @@ fn translation_springs_settle_at_the_resolved_distance() {
 fn disabling_animation_ends_an_unchanged_target_on_the_next_frame() {
     let mut s = HybridGestureSession::new(8.);
     for node in [7, 8] {
-        for (prop, target) in [(3, 0.5), (0, 80.)] {
+        for (prop, target) in [(Opacity, 0.5), (Translate, 80.)] {
             for x in [0., target] {
                 assert!(s.set_style(node, prop, [x, 0., 0., 0.], BOX, 0, 1., 0.1, [0.; 4], 0.));
             }
@@ -140,7 +151,7 @@ fn disabling_animation_ends_an_unchanged_target_on_the_next_frame() {
         let (sample, active) = s.sample_transform(node, 0.6);
         assert!(active);
         assert_eq!((sample[0], sample[4]), (40., 0.25));
-        for (prop, target) in [(3, 0.5), (0, 80.)] {
+        for (prop, target) in [(Opacity, 0.5), (Translate, 80.)] {
             assert!(s.set_style(
                 node,
                 prop,
