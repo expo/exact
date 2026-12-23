@@ -47,7 +47,7 @@ pub use computed::{
     bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
     guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls, open_line_height,
     open_style_supported, parse_scalar_open, parse_scalar_open_with, solvers, themed_line_height,
-    BoundStyle, Declaration, GridLink, LineHeights, StyleLink, StyleUnit, StyleWrite,
+    BoundStyle, Declaration, GridLink, LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite,
     SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};

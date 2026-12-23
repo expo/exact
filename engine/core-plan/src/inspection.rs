@@ -668,7 +668,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                         && (style.is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint_ready)
-                        && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
+                        && styles
+                            .and_then(|unit| unit.prepare(p, &b, paint, None))
+                            .is_some();
                     has_computed |= c.computed;
                     if c.computed && block {
                         has_block = true;
