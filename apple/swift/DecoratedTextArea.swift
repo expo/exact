@@ -4,12 +4,18 @@ import UIKit
   (area as? DecoratedTextArea)?.edited()
 }
 
+extension SessionView {
+  func retireDecorations(_ input: TextInputView) {
+    (input as? DecoratedTextArea)?.stopObservingComposition()
+  }
+}
+
 /// TextKit discards rendering attributes as it lays out edited fragments.
 /// Restore paint there without editing the backing string or typing attributes.
 class DecoratedTextArea: DecoratedTextAreaBase {
   private var spans: [ExactSceneFieldSpan] = []
   private var installed = false
-  private var composition: CFRunLoopObserver?
+  private(set) var composition: CFRunLoopObserver?
   private var appliedWire = ""
   private var textChanged = false
 
@@ -30,9 +36,14 @@ class DecoratedTextArea: DecoratedTextAreaBase {
     if !spans.isEmpty && markedTextRange != nil { applyDecorations() }
   }
 
-  override func textInputResetRecycled() {
+  deinit { composition.map(CFRunLoopObserverInvalidate) }
+
+  fileprivate func stopObservingComposition() {
     composition.map(CFRunLoopObserverInvalidate)
     composition = nil
+  }
+
+  override func textInputResetRecycled() {
     if let layout = textLayoutManager { clearDecorations(layout) }
     super.textInputResetRecycled()
   }
@@ -46,24 +57,23 @@ class DecoratedTextArea: DecoratedTextAreaBase {
   }
 
   func applyDecorations() {
-    guard composition == nil, let layout = textLayoutManager else { return }
+    guard composition == nil, let layout = textLayoutManager,
+      let host = textInputHost, let scene = host.snapshot, let id = UInt32(exactly: tag),
+      host.views[id] === self
+    else { return }
     if markedTextRange != nil {
       clearDecorations(layout)
       // A same-text commit can skip both the edit and selection callbacks.
       composition = CFRunLoopObserverCreateWithHandler(
         nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
-      ) { [weak self] observer, _ in
+      ) { [weak self] _, _ in
         guard self?.markedTextRange == nil else { return }
-        CFRunLoopObserverInvalidate(observer)
-        self?.composition = nil
+        self?.stopObservingComposition()
         self?.applyDecorations()
       }
       CFRunLoopAddObserver(CFRunLoopGetMain(), composition, .commonModes)
       return
     }
-    guard let host = textInputHost, let scene = host.snapshot, let id = UInt32(exactly: tag),
-      host.views[id] === self
-    else { return }
     let wire = stringBytes {
       exact_snapshot_side_text(scene.raw, SceneTable.fielddecorations.rawValue, UInt64(id), $0)
     }

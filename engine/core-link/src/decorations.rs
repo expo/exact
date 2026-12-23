@@ -5,6 +5,14 @@ use exact_kernel_style::{ColorValue, PropId, StyleId, StyleTable};
 use exact_plan::{EventKind, Plan};
 use std::{collections::BTreeSet, fmt::Write};
 
+/// Report field errors even when shared admission prevents link generation.
+pub fn check_uikit_decorations(plan: &Plan) -> Result<(), String> {
+    if exact_core_plan::field_decorations(plan) {
+        columns(plan, false)?;
+    }
+    Ok(())
+}
+
 pub(super) fn columns(plan: &Plan, panels: bool) -> Result<String, String> {
     let mut tables = BTreeSet::new();
     for node in plan.nodes.iter() {
@@ -23,14 +31,23 @@ pub(super) fn columns(plan: &Plan, panels: bool) -> Result<String, String> {
                 .ok_or("Recompile the field to include its decorations table.")?,
         );
     }
-    let pair = |colour: ColorValue| {
+    let pair = |name: &str, colour: ColorValue| {
         match colour {
+            ColorValue::Profiled(id) => {
+                let profile = exact_kernel_style::style::profiled::profiled(id)
+                    .ok_or("Unknown decoration colour profile.")?;
+                return Err(format!(
+                    "iOS cannot use the profile colour `{}` in `decoration {name}`. Use a literal sRGB colour or a `light-dark` pair.",
+                    profile.text
+                ));
+            }
             ColorValue::Role(id) => style::resolve_role_pair(plan, id),
             ColorValue::Wide(_) | ColorValue::Platform(_) => style::literal_pair(colour.fallback()),
             other => style::literal_pair(other),
         }
-        .ok_or("Use a literal colour or light-dark pair for decorations.")
+        .ok_or_else(|| "Use a literal colour or light-dark pair for decorations.".into())
     };
+    let _profiles = style::bind_profiles(plan);
     let _theme = style::theme_batch::bind(plan);
     let mut rows = String::new();
     for table in tables {
@@ -43,11 +60,12 @@ pub(super) fn columns(plan: &Plan, panels: bool) -> Result<String, String> {
             let mut paint = [0u32; 5];
             if style.mask.has(StyleId::TextColor) {
                 paint[0] |= 1;
-                paint[1..3].copy_from_slice(&pair(style.text_color)?);
+                paint[1..3].copy_from_slice(&pair(name, style.text_color)?);
             }
             if style.mask.has(StyleId::BackgroundColor) {
                 paint[0] |= 2;
-                paint[3..].copy_from_slice(&pair(style.background_color.unwrap_or_default())?);
+                paint[3..]
+                    .copy_from_slice(&pair(name, style.background_color.unwrap_or_default())?);
             }
             if style.mask.has(StyleId::TextDecorationLine) {
                 paint[0] |= 4 | (style.text_decoration_line as u32) << 3;

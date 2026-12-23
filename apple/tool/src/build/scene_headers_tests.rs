@@ -1,6 +1,8 @@
 use super::scene_headers;
 use crate::build::{
+    core_archive_recipe,
     core_product::{Own, Selected},
+    swift_hooks::SwiftHooks,
     BuildAction,
 };
 
@@ -186,11 +188,37 @@ fn only_decorated_fields_link_the_span_reader_and_scene_rows() {
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
         assert_eq!(own.config.field_decorations, decorated);
+        let mut hooks = SwiftHooks {
+            field: true,
+            textarea: true,
+            field_decorations: own.config.field_decorations,
+            ..Default::default()
+        };
+        let mut sources = Vec::new();
+        hooks.select_editors(false, false, &mut sources);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("DecoratedTextArea"), decorated);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|s| s.ends_with("DecoratedTextArea.swift")),
+            decorated
+        );
+        own.config.catalogue = "rust-native".into();
+        own.config.target = "aarch64-apple-ios".into();
+        own.config.piece = "session".into();
+        let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_field_decorations")),
+            decorated
+        );
         for audio in [false, true] {
             for hatches in [false, true] {
                 own.config.audio = audio;
                 own.config.hatches = hatches;
                 let (header, swift) = own.scene_headers(false, false, true, true, false);
+                assert_eq!(header.contains("ExactSceneFieldDecorations"), decorated);
                 assert_eq!(header.contains("ExactSceneFieldSpan"), decorated);
                 assert_eq!(swift.contains("case `fielddecorations`"), decorated);
                 assert_eq!(version(swift) & (1 << 21) != 0, decorated);

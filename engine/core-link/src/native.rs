@@ -353,6 +353,9 @@ pub(super) fn admit_product(
             computed.push(site);
         }
     })?;
+    if uikit && admission.missing.contains_key("table.profiles") {
+        super::check_uikit_decorations(plan)?;
+    }
     // A partial set of paint sites would hide the other admission findings.
     if uikit && admission.missing.len() == 1 {
         if let Some(repair) = admission

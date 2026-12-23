@@ -811,6 +811,14 @@ pub(super) fn unsets(id: u16, value: &Value) -> bool {
     })
 }
 
+pub(super) fn bind_profiles(plan: &Plan) -> exact_kernel_style::style::profiled::DeclarationScope {
+    exact_kernel_style::style::profiled::declarations(
+        plan.profiles
+            .iter()
+            .map(|r| (plan.str(r.name), plan.str(r.src), plan.str(r.intent))),
+    )
+}
+
 /// Parse one style binding of `plan` into `patch` without depending on `exact-runner`.
 pub(super) fn set_binding_style(
     patch: &mut exact_kernel_style::StyleProps,
@@ -836,14 +844,8 @@ pub(super) fn set_binding_style(
             .windows(8)
             .any(|w| w.eq_ignore_ascii_case(b"color(--"))
     });
-    let _profiles =
-        (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty())).then(|| {
-            style::profiled::declarations(
-                plan.profiles
-                    .iter()
-                    .map(|r| (plan.str(r.name), plan.str(r.src), plan.str(r.intent))),
-            )
-        });
+    let _profiles = (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty()))
+        .then(|| bind_profiles(plan));
     let _theme = (!plan.theme.is_empty() && value.is_str()).then(|| theme_batch::bind(plan));
     let style = StyleId::from_bit(u32::from(binding.id)).ok_or(())?;
     let input = match value {

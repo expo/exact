@@ -28,6 +28,28 @@ fn decorations_require_a_controlled_plain_textarea_and_a_linked_reader() {
 }
 
 #[test]
+fn decoration_refusal_names_the_declared_colour_profile() {
+    let source = include_str!("../tests/fields/decorations.contract");
+    let profile = r#"color-profile --press src="assets/press.icc""#;
+    let colour = "color(--press 0.1 0.8 0.2 0.05)";
+    for paint in ["mention-ink", "light-dark(#d52052, #ff85ad)"] {
+        let text = source.replace(&format!("{paint:?}"), &format!("{colour:?}"));
+        let (app, plan) = compile_ios_plan(&format!("{profile}\n{text}"));
+        for links in [false, true] {
+            let errors = check_ios_plan(&plan, app.path(), false, links).unwrap_err();
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("decoration mention")
+                        && e.message.contains("--press")
+                        && e.message.contains("literal")),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn decorations_resolve_the_plans_colours() {
     let source = include_str!("../tests/fields/decorations.contract");
     for (name, pair) in [

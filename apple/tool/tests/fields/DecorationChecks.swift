@@ -39,7 +39,7 @@ import UIKit
     attempts += 1
     let expected = stages[stage]
     guard let host, host.acknowledgement == nil,
-      let area = host.views.values.compactMap({ $0 as? UITextView }).first,
+      let area = host.views.values.compactMap({ $0 as? DecoratedTextArea }).first,
       area.text == expected.text, host.fieldValues[UInt32(area.tag)] == expected.text,
       host.dirtyFields[UInt32(area.tag)] == nil
     else {
@@ -135,6 +135,19 @@ import UIKit
       area.text = "plain"
       area.layoutIfNeeded()
       checkPaint(area, 0..<0)
+      host.views[id] = area
+      host.controlFace(id)
+      area.becomeFirstResponder()
+      area.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
+      guard area.markedTextRange != nil, let observer = area.composition,
+        CFRunLoopObserverIsValid(observer)
+      else {
+        failures.append("missing composition observer before removal")
+        finish()
+        return
+      }
+      host.remove(id)
+      if CFRunLoopObserverIsValid(observer) { failures.append("observer survived removal") }
       finish()
       return
     }

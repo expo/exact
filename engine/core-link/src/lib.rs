@@ -20,6 +20,7 @@ pub use android_url::android_open_url;
 mod appkit;
 pub use appkit::appkit_presenter_refusals;
 mod decorations;
+pub use decorations::check_uikit_decorations;
 mod development;
 mod fonts;
 mod grid;
