@@ -4344,6 +4344,7 @@ grow = [
   [22, "Ask a still picture provider once while its source stays mounted (LLP 1197 D1)."],
   [35, "Follow one touch contact from its start in the direct window (LLP 1231.000 D3)."],
   [107, "Direct CPU presenters soften visible content beneath glass while keeping borders and labels sharp as the box scrolls."],
+  [14, "Linux averages the pixels of a picture drawn much smaller than its size, so photo thumbnails do not shimmer."],
 ]
 
 [[piece]]
