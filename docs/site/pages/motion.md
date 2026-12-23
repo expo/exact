@@ -88,15 +88,23 @@ In a development build, `adb logcat -s Exact:W` shows one warning per refusal. I
 An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS, macOS, Android and Linux refuse `animation-timeline`.
 
 ```contract
-keyframes fill:
+keyframes slide:
   from translate="-100% 0"
   to translate="0 0"
 
 component App:
   view:
     column(height=2000):
-      text("Scroll to fill the bar", animation="fill linear both", animation-timeline="scroll()")
+      text(
+        "Slides in as you scroll",
+        position="sticky",
+        top=16,
+        animation="slide 1s linear both",
+        animation-timeline="scroll()"
+      )
 ```
+
+Write a duration, such as `1s`, even though the scroll position sets the pace. Without one the animation has no length, so the text shows its final position and never moves.
 
 No host plays a custom clock yet. Contract has two ways to name one, and `contract build` accepts both:
 
