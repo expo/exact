@@ -48,6 +48,19 @@ test "second":
         assert_eq!(row["inputs"], serde_json::json!([]));
         assert!(row["checkpoint"].is_null());
     }
+
+    let (root, clock) = app.split_once("\n\n").unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        format!("use Clock from \"./Clock.contract\"\n{root}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.0.join("Clock.contract"), clock).unwrap();
+    std::fs::create_dir(dir.0.join("src")).unwrap();
+    let imported = exact_test(&dir.0.join("src/.."), "app.test.contract");
+    let span = imported.findings[0].range.as_ref().unwrap();
+    assert_eq!(span.file, "Clock.contract");
+    assert_eq!(&clock[span.start..span.end], "resource");
 }
 
 #[test]

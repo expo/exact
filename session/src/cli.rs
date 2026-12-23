@@ -280,13 +280,18 @@ fn source_range(file: &Path, text: &str, span: contract_syntax::Span) -> Option<
 }
 
 fn compile_finding(cwd: &Path, app: &Path, error: contract::CompileError) -> Diagnostic {
-    let entry = app.join("app.contract");
-    let file = error.file.as_deref().unwrap_or(&entry);
-    let relative = file.strip_prefix(cwd).unwrap_or(file);
+    let file = error
+        .file
+        .unwrap_or_else(|| crate::test_driver::entry(app).into_boxed_path());
+    let relative = file
+        .strip_prefix(cwd)
+        .ok()
+        .or_else(|| file.strip_prefix(cwd.canonicalize().ok()?).ok())
+        .unwrap_or(&file);
     let fix = Fix::command("Check the app", Applicability::None, ["exact", "check"]);
     let message = format!("[{}] {}", error.id, error.message);
     let mut finding = record(ids::SESSION_REFUSED, message, fix);
-    if let Ok(text) = std::fs::read_to_string(file) {
+    if let Ok(text) = std::fs::read_to_string(&file) {
         finding.range = source_range(relative, &text, error.span);
     }
     finding

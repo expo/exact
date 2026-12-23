@@ -7,6 +7,7 @@ use crate::snapshot::IdMap;
 use crate::*;
 use alloc::borrow::Cow;
 
+#[cfg(not(exact_core_no_std))]
 impl Snapshot {
     /// A single read of a complete walk. Portable entries number visits across all tabs.
     /// Only the selected stack competes for outlets, but inactive content stays mounted.

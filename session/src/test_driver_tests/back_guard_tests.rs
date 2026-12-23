@@ -61,6 +61,48 @@ component App:
 }
 
 #[test]
+fn selected_tab_keeps_its_split_placeholder() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"routes nav:
+  tab home "/" Page
+  tab inbox "/inbox" split Page width=240 minWidth=600 empty=Empty:
+    item "/item" Page
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" press=pick("home")
+        button "Inbox" role="tab" aria-controls="panel-inbox" press=pick("inbox")
+component Page:
+  view:
+    text "Page"
+component Empty:
+  state touched = false
+  action touch:
+    touched = true
+  view:
+    button (touched ? "Selected" : "Select") testId="empty" press=touch width=120
+
+test "empty detail on the second tab":
+  size 1024x768
+  at "/inbox"
+  expect layout "empty" width == 120
+  expect name "empty" == "Select"
+  tap "Select"
+  expect name "empty" == "Selected"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
 fn hostless_back_dispatches_active_navigation_back_guard_with_display_none() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(
