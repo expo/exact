@@ -100,8 +100,8 @@ fn is_hex(s: &str) -> bool {
 /// literal or a `light-dark(#hex, #hex)` pair, as the current engine's row setter reads
 /// the name with the plan's theme bound.
 pub fn colour<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
-    // A name is an identifier: a hex colour or a function is not one.
-    if name.starts_with('#') || name.ends_with(')') {
+    // A row is named by an identifier, or by a function over tokens such as `light-dark(ink, #fff)`.
+    if p.theme.is_empty() || name.starts_with('#') {
         return None;
     }
     fixed_colour(p, entry_of(p, name, |k| k == 0)?)

@@ -90,7 +90,7 @@ fn a_line_height_or_colour_held_in_state_reads_few_names_in_every_row() {
   state ink = "token171"
   action type
     lead = lead == "token4" ? "token14" : "token4"
-    ink = "rgb(12, 34, 56)"
+    ink = "#0c2238"
   view
     column
       for i in range({ROWS}) key=i
@@ -119,6 +119,43 @@ fn a_line_height_or_colour_held_in_state_reads_few_names_in_every_row() {
     assert_eq!(name.color, 0x0c2238ff);
     // Each row searches for its colour, then reads the theme's two lengths for its line height.
     assert!(turn > 0 && turn <= ROWS * (LOOKUP + 2 * 2), "{turn} names");
+}
+
+#[test]
+fn a_colour_expression_over_a_token_is_admitted_and_drawn() {
+    let source = r##"theme
+  ink="#112233"
+component App
+  view
+    text "Name" color="light-dark(ink, #ffffff)"
+"##;
+    let plan = contract::compile(source).unwrap();
+    let expression = |r: &ThemeRow| plan.str(r.name).ends_with(')');
+    assert!(plan.theme.iter().any(expression));
+    let session = boot(&plan, 1, Default::default()).unwrap();
+    assert_eq!(name(&session).color, 0x112233ff);
+}
+
+#[test]
+fn a_product_parser_reads_the_names_of_one_kind_of_row() {
+    let app = r##"component App
+  view
+    text "Name" color="token171" line-height="token4"
+"##;
+    let plan = themed_app(app, &[(4, "20px"), (171, "#0000ab")]);
+    let rows = |kind: u8| plan.theme.iter().filter(|r| r.kind == kind).count();
+    assert_eq!([rows(0), rows(1)], [TOKENS - 1, 1]);
+    let read = |lookup: fn(&Plan)| {
+        READ.set(0);
+        lookup(&plan);
+        READ.get()
+    };
+    assert_eq!(read(|p| assert!(colour(p, "red").is_none())), rows(0));
+    assert_eq!(read(|p| assert!(colour(p, "#123456").is_none())), 0);
+    assert_eq!(read(|p| assert!(family(p, "serif").is_none())), rows(6));
+    assert_eq!(read(|p| assert!(fixed_scalar(p, "token171").is_none())), 1);
+    assert_eq!(colour(&plan, "token171"), Some("#0000abff"));
+    assert_eq!(fixed_scalar(&plan, "token4"), Some((1, "20px")));
 }
 
 #[test]
