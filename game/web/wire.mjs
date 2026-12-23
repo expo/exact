@@ -1,4 +1,3 @@
-// The build emits the descriptor from the core's Data shapes.
 export function encode(value, shape, bytes) {
   const strict = typeof BRIDGE !== 'undefined' && BRIDGE, sizing = strict && typeof bytes === 'number', reading = strict && bytes !== undefined && !sizing, byteRuns = strict; let offset = 0;
   const take = n => { if (offset + n > bytes.length) throw Error("truncated record; fix: rebuild the page"); const part = bytes.subarray(offset, offset += n); return part; };
@@ -10,7 +9,7 @@ export function encode(value, shape, bytes) {
     if (reading) { const part = take(bits / 8), view = new DataView(part.buffer, part.byteOffset, part.byteLength); value = view[`get${bits === 64 && kind[0] !== "F" ? "Big" : ""}${kind[0] === "F" ? "Float" : kind[0] === "I" ? "Int" : "Uint"}${bits}`](0, true); }
     const bytes = sizing || reading ? null : new Uint8Array(bits / 8), view = sizing || reading ? null : new DataView(bytes.buffer);
     const integer = kind[0] !== 'F', signed = kind[0] === 'I';
-    const valid = integer && bits === 64
+    const valid = reading ? integer || Number.isFinite(value) : integer && bits === 64
       ? typeof value === 'bigint' && value >= (signed ? -(1n << 63n) : 0n) && value < (1n << BigInt(signed ? 63 : 64))
       : typeof value === 'number' && Number.isFinite(value) && (!strict || kind !== 'F32' || Number.isFinite(Math.fround(value))) && (!integer || Number.isInteger(value)
         && value >= (signed ? -(2 ** (bits - 1)) : 0) && value < 2 ** (signed ? bits - 1 : bits));
@@ -24,7 +23,7 @@ export function encode(value, shape, bytes) {
   const fields = (v, rows) => { if (reading) return Object.fromEntries(rows.map(([name, type]) => [name, write(undefined, type)])); for (const [name, type] of rows) write(v[name], type); };
   const write = (v, s) => {
     if (strict && !reading && ((s.record && (!v || typeof v !== 'object' || Object.keys(v).length !== s.record.length || s.record.some(([name]) => !Object.hasOwn(v, name)))) || ((s.array || s.seq) && !Array.isArray(v)))) throw Error('invalid record or array; fix: supply exactly its declared fields');
-    if (strict && s.str !== undefined) { const text = reading ? new TextDecoder('utf-8', { fatal: true }).decode(take(number(0, 'U32'))) : v; if (typeof text !== 'string' || text.length > s.str || length(text) > s.str) throw Error('text capacity; fix: shorten the text'); if (reading) return text; s = 'Str'; }
+    if (strict && s.str !== undefined) { const text = reading ? write(undefined, 'Str') : v; if (typeof text !== 'string' || text.length > s.str || length(text) > s.str) throw Error('text capacity; fix: shorten the text'); if (reading) return text; s = 'Str'; }
     if (strict && s.seq && !reading && v.length > s.max) throw Error('sequence capacity; fix: shorten the sequence');
     if (reading) {
       if (s === 'Bool' || s.option) { const tag = number(0, 'U8'); if (tag > 1) throw Error('invalid tag; fix: rebuild the page'); return s === 'Bool' ? !!tag : tag ? write(undefined, s.option) : null; }
@@ -33,9 +32,10 @@ export function encode(value, shape, bytes) {
       if (s.record) return fields(undefined, s.record);
       if (s.variants) { const tag = number(0, 'U32'), row = s.variants.find(r => r[0] === tag); if (!row) throw Error('unknown variant; fix: rebuild the page'); return { name: row[1], ...fields(undefined, row[2]) }; }
       if (s.array || s.seq) { const length = s.seq ? number(0, 'U32') : s.array[0]; if (length > s.max) throw Error('sequence capacity; fix: rebuild the page'); return s.seq === 'U8' ? [...take(length)] : Array.from({ length }, () => write(undefined, s.seq ?? s.array[1])); }
+      throw Error('unknown shape; fix: regenerate the input schema');
     }
     if (s === 'Bool') { if (typeof v !== 'boolean') throw Error('invalid Bool; fix: supply true or false'); number(v ? 1 : 0, 'U8'); }
-    else if (s === 'Str') { if (typeof v !== 'string') throw Error('invalid Str; fix: supply text'); if (sizing) { number(length(v), 'U32'); return grow(length(v)); } const b = new TextEncoder().encode(v); number(b.length, 'U32'); chunks.push(b); }
+    else if (s === 'Str') { if (typeof v !== 'string') throw Error('invalid Str; fix: supply text'); if (sizing) { const n = length(v); number(n, 'U32'); return grow(n); } const b = new TextEncoder().encode(v); number(b.length, 'U32'); chunks.push(b); }
     else if (typeof s === 'string') number(v, s);
     else if (s.record) fields(v, s.record);
     else if (s.variants) {
