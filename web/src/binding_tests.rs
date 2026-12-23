@@ -407,9 +407,12 @@ fn rows_of_a_shared_component_follow_its_parameters() {
   view:
     column:
       Card(label=`p${n}`, add=add(n)):
-        text `c${n}`
+        Caption(value=`c${n}`)
       Card(label="x", add=add(1)):
-        text "y"
+        Caption(value="y")
+component Caption(value: string):
+  view:
+    text value
 component Card(label: string, add: action):
   slot
   view:
@@ -431,11 +434,15 @@ component Card(label: string, add: action):
 const k='',turn=run=>run();
 let s0=0;
 const rows=()=>{view};
-const texts=row=>[row.text,...(row.children??[]).flatMap(texts)].filter(Boolean);
-const read=()=>rows().flatMap(texts).join(' ');
-assert.equal(read(), 'p0 Add c0 x Add y');
+const leaves=row=>row.children ? row.children.flatMap(leaves) : [row];
+const read=()=>rows().flatMap(leaves);
+const text=rows=>rows.map(row=>row.text).join(' ');
+const first=read();
+assert.equal(text(first), 'p0 Add c0 x Add y');
 s0=3;
-assert.equal(read(), 'p3 Add c3 x Add y');
+const next=read();
+assert.equal(text(next), 'p3 Add c3 x Add y');
+assert.strictEqual(next.at(-1), first.at(-1), 'reuse the unchanged caption');
 "#
     ));
     assert!(

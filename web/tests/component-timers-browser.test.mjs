@@ -76,6 +76,9 @@ component App:
         text top(nav).params.id
         Rows(value=\`\${n}\`, pick=pick)
         Rows(value="x", pick=pick)
+        for value in [\`v\${n}\`] key=0:
+          Choose(pick=pick(value))
+        Choose(pick=pick("fixed"))
         for name in ["c", "d"] key=name:
           Framed():
             text \`\${name}\${n}\` testId="shown"
@@ -86,6 +89,9 @@ component Rows(value: string, pick: action(string)):
     column:
       for row in ["a", "b"] key=row:
         button \`\${row}\${value}\` press=pick(\`\${row}\${value}\`) testId="shown"
+component Choose(pick: action):
+  view:
+    button "Choose" press=pick testId="choose"
 component Framed:
   slot
   view:
@@ -112,6 +118,7 @@ for(const mode of ['release','development'])test(`shared components on a ${mode}
     await press('add');
     expect(await read()).toEqual(['a1 b1 ax bx c1 d1 e','']);
     await press('add');await press('shown',1);await press('shown',2);
-    expect(await read()).toEqual(['a2 b2 ax bx c2 d2 e','b2;ax;']);
+    await press('choose');await press('choose',1);
+    expect(await read()).toEqual(['a2 b2 ax bx c2 d2 e','b2;ax;v2;fixed;']);
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
