@@ -191,27 +191,9 @@ impl HybridGestureSession {
             };
             Transitions(vec![timing])
         };
-        let ok = (now <= self.engine.now() || self.engine.advance(now).is_ok())
+        (now <= self.engine.now() || self.engine.advance(now).is_ok())
             && self.engine.set_transitions(node, transitions).is_ok()
-            && self
-                .engine
-                .observe(Change {
-                    node,
-                    property,
-                    value: Value {
-                        x,
-                        y,
-                        z,
-                        w,
-                        oklab: false,
-                    },
-                    velocity: None,
-                })
-                .is_ok();
-        if ok {
-            let _ = self.engine.frame();
-        }
-        ok
+            && self.observe_value(node, property, Value::four(x, y, z, w))
     }
 
     /// Queries the scroll arbitration bitmask for `(gesture_id, scroller_axes)`.
@@ -315,31 +297,21 @@ impl HybridGestureSession {
             let _ = self.engine.advance(now_s);
             let _ = self.engine.frame();
         }
-        let tr = self
-            .engine
-            .value(node, Property::Translate)
-            .unwrap_or(Value::new(0.0, 0.0));
-        let sc = self
-            .engine
-            .value(node, Property::Scale)
-            .unwrap_or(Value::new(1.0, 0.0));
-        let rot = self
-            .engine
-            .value(node, Property::Rotate)
-            .unwrap_or(Value::new(0.0, 0.0));
-        let op = self
-            .engine
-            .value(node, Property::Opacity)
-            .unwrap_or(Value::new(1.0, 0.0));
-        let h = self
-            .engine
-            .value(node, Property::Height)
+        let value = |property| self.engine.value(node, property);
+        let tr = value(Property::Translate).unwrap_or(Value::ZERO);
+        let scale = value(Property::Scale).map_or(1.0, |v| v.x);
+        let rotation = value(Property::Rotate).map_or(0.0, |v| v.x);
+        let opacity = value(Property::Opacity).map_or(1.0, |v| v.x);
+        let height = value(Property::Height)
             .filter(|_| self.runtime.height_program_nodes().contains(&node))
             .map_or(f64::NAN, |v| v.x);
         let active = STYLE_PROPERTIES
             .iter()
             .any(|p| self.engine.is_active(node, *p));
-        ([tr.x, tr.y, sc.x, rot.x, op.x, h, tr.z, tr.w], active)
+        (
+            [tr.x, tr.y, scale, rotation, opacity, height, tr.z, tr.w],
+            active,
+        )
     }
 
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical `scroll=handoff` detent sheet.
@@ -366,15 +338,16 @@ impl HybridGestureSession {
         if self.engine.target(node, prop) == Some(value) {
             return false;
         }
-        let t = now_s.max(self.engine.now());
-        if self.engine.advance(t).is_err() {
-            return false;
-        }
+        (now_s <= self.engine.now() || self.engine.advance(now_s).is_ok())
+            && self.observe_value(node, prop, value)
+    }
+
+    fn observe_value(&mut self, node: u64, property: Property, value: Value) -> bool {
         let ok = self
             .engine
             .observe(Change {
                 node,
-                property: prop,
+                property,
                 value,
                 velocity: None,
             })
