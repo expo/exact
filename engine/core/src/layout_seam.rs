@@ -44,8 +44,8 @@ use crate::{
 use alloc::{boxed::Box, vec::Vec};
 use core::cell::Ref;
 
-/// Maximum layout depth accepted by admission.
-pub const MAX_LAYOUT_DEPTH: u16 = 128;
+/// Maximum depth of one flat layout chain, matching the format's site depth.
+pub const MAX_LAYOUT_DEPTH: u16 = 256;
 /// The grid solver's limit on the tracks of one axis (LLP 1186): a bare grid takes a
 /// row for each in-flow child.
 pub const GRID_TRACK_LIMIT: usize = 4096;
@@ -324,8 +324,8 @@ pub struct Extended {
     /// The border a host paints, resolved to the widths and colours a paint is built
     /// from, which can differ where the layout units do not.
     pub border: BorderPaint,
-    // Scrollports and text interiors are mutually exclusive. Both keep four
-    // edges in `padding`. A field uses the two vertical edges for its
+    // Scrollports, text interiors and route boxes are mutually exclusive.
+    // Each keeps four edges in `padding`. A field uses the two vertical edges for its
     // reveal margins. Only a scrollport sets the scroll presence bit.
     bounds: ScrollBounds,
     pub typography: crate::style_ir::TypographyRows,
@@ -538,11 +538,11 @@ pub struct LayoutSeam {
     #[cfg(exact_markdown_runs)]
     markdown_runs: Option<MarkdownRuns>,
     #[cfg(test)]
-    output_reads: core::cell::Cell<usize>,
+    output_reads: core::cell::Cell<u32>,
     #[cfg(test)]
     recomputed: usize,
     #[cfg(test)]
-    pub(crate) mount_cascades: usize,
+    pub(crate) mount_cascades: u32,
     token_work: crate::style_ir::TokenWork,
     /// The session's column of the kernel's text-style table, by its index.
     column: u8,
@@ -687,9 +687,6 @@ impl LayoutSeam {
         #[cfg(test)]
         self.output_reads.set(self.output_reads.get() + 1);
         self.rows.get(id).map(LayoutRow::output)
-    }
-    pub fn extended(&self, id: SlotId) -> Option<Extended> {
-        self.extended_with(id, Some(read_border))
     }
     pub(super) fn extended_with(
         &self,
