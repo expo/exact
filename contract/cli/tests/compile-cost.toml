@@ -28,5 +28,10 @@ outcome = "accepted"
 [[program]]
 path = "apps/duo-lab/app.contract"
 parent = 1064251282
-ceiling = 1117463847
+# Duo Lab grew from 652 to 3,441 Contract lines across the entry and its
+# imports. The November fixture took 1,048,850,228 instructions on this host
+# (1,608,666 per line). With device facts collected once, the larger app
+# takes 2,497,495,475 (725,805 per line). Allow 5% over that warm minimum
+# of five compiles, rounded up (LLP 1243.000 D3).
+ceiling = 2622370249
 outcome = "accepted"
