@@ -388,6 +388,7 @@ grow = [
   [31, "A web check or build takes the TypeScript compiler, its declarations and esbuild from the pinned toolchain archive, so that neither needs tools on the PATH."],
   [41, "A menu shown as an automatic popover takes the keyboard focus from its button and closes when Tab leaves it, so that Enter never presses a control the menu covers."],
   [24, "Keep a web context menu open through the release of its press. WebKit and Firefox hide an automatic popover on the release of the right button that opened it, just before they send `pointerup`."],
+  [28, "Draw live routes and areas below tappable prices on the web. Install a local MapLibre view with an app-supplied style."],
 ]
 
 [[piece]]
