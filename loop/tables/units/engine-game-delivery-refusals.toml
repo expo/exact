@@ -1,0 +1,9 @@
+check = "RUSTFLAGS='--cfg exact_delivery_refusals' cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-lantern-field -p exact-game-collide -p exact-game-steer --test refusals --test delivery_refusals"
+
+gate = false
+
+requires = ["command -v bun"]
+
+paths = ["game"]
+
+reason = "A delivery raises each refusal as a code with arguments, and its page writes the sentence from the declarations. Lantern Field holds its page's sentences to their record, and collision and steering hold what they encode; every other row builds these tests without the flag."
