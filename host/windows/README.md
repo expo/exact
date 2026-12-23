@@ -376,8 +376,10 @@ Choose **Repeat off** or press Ctrl+R to cycle through **Repeat all**,
 **Repeat one** and **Repeat off**. Repeat all returns to the first
 track after the last. Repeat one replays the current track until
 you change modes or select a different track. Next and Previous
-still work. A playback error stops even in repeat mode. Choose
-another track or press Play to retry.
+work in all three modes when you have more than one track.
+With one track, both stay disabled. Press Play to replay a finished
+track. A playback error stops even in repeat mode. Choose another
+track or press Play to retry.
 
 To finish the current track and stop, choose **Stop at end** or press
 Ctrl+Shift+R. **Cancel stop** or the same shortcut restores normal
