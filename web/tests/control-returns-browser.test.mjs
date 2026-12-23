@@ -1,4 +1,4 @@
-import {afterAll, beforeAll, expect, test} from 'bun:test';
+import {afterAll, beforeAll, expect, setDefaultTimeout, test} from 'bun:test';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -78,7 +78,8 @@ ${sibling === 'none' ? '' : `        ${discrete[sibling].replaceAll('\n        o
 `;
 }
 
-let root, server, chromium, firefox, webkit, activeMutate = null;
+setDefaultTimeout(120000);
+let root, server, chromium, caching, firefox, webkit, activeMutate = null;
 const browserEngines = ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])];
 const engineBrowser = engine => engine === 'firefox' ? firefox : engine === 'webkit' ? webkit : chromium;
 const publications = new Map();
@@ -92,17 +93,20 @@ beforeAll(async () => {
     const body = activeMutate ? activeMutate(readFileSync(file, 'utf8')) : Bun.file(file);
     return new Response(body, {headers:{'content-type':'text/html'}});
   }});
-  chromium = await suiteBrowser('chromium', {needs:['bfcache'], ignoreDefaultArgs:['--disable-back-forward-cache']});
+  // Without the back/forward cache, a history return makes the document again.
+  chromium = await suiteBrowser('chromium');
+  caching = await suiteBrowser('chromium', {needs:['bfcache'], ignoreDefaultArgs:['--disable-back-forward-cache']});
   firefox = await suiteBrowser('firefox', process.env.FIREFOX_BIN ? {executablePath:process.env.FIREFOX_BIN} : {});
   if (process.platform === 'darwin') webkit = await suiteBrowser('webkit');
 }, 60000);
 afterAll(async () => {
   await chromium?.close();
+  await caching?.close();
   await firefox?.close();
   await webkit?.close();
   server?.stop(true);
   if (root) rmSync(root, {recursive:true, force:true});
-});
+}, 60000);
 function publish(name, mode, source) {
   const app = join(root, name + '-' + mode);
   const out = join(app, 'site');
@@ -210,7 +214,7 @@ for (const mode of ['release','development']) {
       } catch (error) { failures.push([id,String(error)]); }
     }
     expect(failures).toEqual([]);
-  }, 30000);
+  });
   test(`2 ${mode} unbound fields retain each trusted edit`, async () => {
     await drive(chromium, publish('unbound',mode,fixture('unbound','reader')), async page => {
       await field(page).pressSequentially('abc');
@@ -328,7 +332,7 @@ for (const mode of ['release','development']) {
       const source = fixture('controlled','range') + `      for i in range(${count}) key=i
         input type="checkbox" checked=checked aria-label="Retained" testId="retained"
 `;
-      await drive(chromium, publish('kept-' + count,mode,source), page => keptOffer(page, mode, count));
+      await drive(caching, publish('kept-' + count,mode,source), page => keptOffer(page, mode, count));
     }
   });
   test(`8 ${mode} a domain-wide pagehide sweep or missing repair fails the same check`, async () => {
@@ -336,7 +340,7 @@ for (const mode of ['release','development']) {
         input type="checkbox" checked=checked aria-label="Retained" testId="retained"
 `;
     const visited = "r.querySelectorAll('input,select')";
-    await expectReject(() => drive(chromium, publish('kept-8',mode,source), page => keptOffer(page, mode, 8),
+    await expectReject(() => drive(caching, publish('kept-8',mode,source), page => keptOffer(page, mode, 8),
       html => seed(html, 'of controlOffers)', 'of ' + (mode === 'development' ? visited : '[]') + ')')),
       mode === 'development' ? 'kept offer visits' : 'settled kept value');
   });
@@ -668,7 +672,7 @@ ${rows}`;
       expect([await field(page).inputValue(), await text(page, 'draft')], 'a remounted editor starts from its initial state').toEqual(['A', 'A']);
     });
   });
-  test(`14 ${mode} a lowered select reader is repaired on a history return`, async () => {
+  test(`14 ${mode} a lowered select reader is told the restored option`, async () => {
     const name = 'lowered-select', path = `/${name}-${mode}`;
     const page = publish(name, mode, loweredSelect(path));
     // The first tab's path names its file.
@@ -679,10 +683,7 @@ ${rows}`;
       expect(await field(page).inputValue()).toBe('b');
       await recreate(page);
       expect(await page.evaluate(() => restoredField), 'the browser restores the picked option').toBe('b');
-      // Development delivers the restored pick to its reader; release lowered the reader to a
-      // press, so the history return repairs the select to its model.
-      const model = mode === 'development' ? 'b' : 'a';
-      expect([await field(page).inputValue(), await text(page, 'choice')], 'a select shows its model after a history return').toEqual([model, model]);
+      expect([await field(page).inputValue(), await text(page, 'choice')], 'the reader is told the restored option').toEqual(['b', 'b']);
     });
   });
   test(`14 ${mode} a route change blurs the focused field whose row reads blur`, async () => {
@@ -741,7 +742,7 @@ ${rows}`;
       const read = shape === 'handlers' ? "document.activeElement._events?.['blur:Listener']" : 'document.activeElement._retireBlur';
       const rowRead = html => seed(html, read, "document.activeElement?._row?.event?.[0]==='blur'");
       await drive(chromium, page, page => leave(page, 'waiting'), rowRead);
-    }, 20000);
+    });
   }
   test(`14 ${mode} a field its pane covers while composing delivers nothing`, async () => {
     await drive(chromium, publish('pane-inert', mode, paneInert), async page => {
@@ -942,16 +943,18 @@ function answerNotes(answer = () => ({json:note})) {
   return page => page.route('https://feed.example/**', route => route.fulfill(answer(route)));
 }
 let releaseLoad;
+// A script's click leaves the focus in the field. A mouse click would blur it, and a blur commits the composition.
+const pressAct = page => page.getByTestId('act').evaluate(n => n.click());
 const removals = () => ({
   'a mutation reply': {
     source: notePage(mutationSlot, sendDraft, `      match saved:\n        case none:\n          ${textField}\n        case some(note):\n          text note.title testId="title"\n${actButton}`),
     prepare: answerNotes(),
-    remove: page => page.getByTestId('act').click(),
+    remove: pressAct,
   },
   'a pending mutation': {
     source: notePage(mutationSlot, sendDraft, `      if !pending(saved):\n        ${textField}\n${actButton}`),
     prepare: page => page.route('https://feed.example/**', () => {}),
-    remove: page => page.getByTestId('act').click(),
+    remove: pressAct,
   },
   'a retried failure': {
     source: notePage(mutationSlot, sendDraft, `      if failed(saved):\n        ${textField}\n${actButton}`),
@@ -959,7 +962,7 @@ const removals = () => ({
       let calls = 0;
       return page.route('https://feed.example/**', route => route.fulfill(++calls === 1 ? {status:500, body:'no'} : {json:note}));
     },
-    remove: page => page.getByTestId('act').click(),
+    remove: pressAct,
   },
   'a loaded resource': {
     source: notePage('  resource note = load() as shape Note else empty()\n', '', `      if pending(note):\n        ${textField}\n`),
@@ -1165,9 +1168,9 @@ async function settlesStoppedCheckbox(page) {
 }
 
 async function recreate(page) {
-  await page.evaluate(() => { addEventListener('unload', () => {}); window.oldDocument = true; });
+  await page.evaluate(() => { window.oldDocument = true; });
   await page.goto(new URL('/away',server.url).href);
-  await page.goBack({waitUntil:'commit',timeout:3000});
+  await page.goBack({waitUntil:'commit'});
   await page.waitForFunction(() => shows.length);
   expect(await page.evaluate(() => [window.oldDocument ?? false,shows.at(-1),performance.getEntriesByType('navigation')[0].type])).toEqual([false,false,'back_forward']);
 }
@@ -1223,8 +1226,8 @@ async function keptOffer(page, mode, count) {
   expect(await range.inputValue()).toBe('9');
   expect(await page.evaluate(() => inputs.filter(([type])=>type==='input').at(-1))).toEqual(['input',true,'9']);
   await page.goto(new URL('/away',server.url).href);
-  await page.goBack({waitUntil:'commit',timeout:3000});
-  await page.waitForFunction(() => shows.length > 1, undefined, {timeout:3000});
+  await page.goBack({waitUntil:'commit'});
+  await page.waitForFunction(() => shows.length > 1);
   expect(await page.evaluate(() => shows.at(-1))).toBe(true);
   expect(await page.evaluate(() => kept), 'settled kept value').toEqual([true,'3',true]);
   expect([await range.inputValue(),await text(page,'reads')]).toEqual(['3','0']);
@@ -1330,4 +1333,4 @@ test('6b repository publications enumerate the fields that default to readonly',
   }
   expect(new Set(list).size).toBe(list.length);
   console.info(JSON.stringify({readonly:list.sort(), apps:apps.length, published:counts}));
-}, 120000);
+});

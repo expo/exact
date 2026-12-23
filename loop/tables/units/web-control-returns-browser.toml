@@ -1,0 +1,17 @@
+build_prepare = "bun install --frozen-lockfile && CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact"
+check = "bun test web/tests/control-returns-browser.test.mjs"
+
+builds = "Preparation supplies the publisher for the fixtures and for every app in the inventory."
+
+exclusive = ["browser", "build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+hourly_seconds = 150.0
+
+paths = ["web", "apps", "contract", "cli", "kernel", "tools/browser", "package.json", "bun.lock"]
+
+requires = ["command -v bun"]
+
+reason = "Text fields, selects and ranges keep and deliver what a person typed through composition, removal, route changes and history returns in Chromium, Firefox and WebKit, in both publication modes. Each fault seeded into a published page must fail its check."
