@@ -32,6 +32,48 @@ mod duo_lab;
 mod route_detents;
 
 #[test]
+fn an_empty_path_segment_points_to_the_link_and_names_its_guard() {
+    let reader = r#"routes nav:
+  home "/"
+  read "/read/:chapter" ?from: string = ""
+component App:
+  state next = ""
+  action answer:
+    next = "2"
+  view:
+    column:
+      if top(nav).name == "read":
+        link "Next" href=path("read", next)
+        button "Answer" press=answer
+"#;
+    let check = |source: &str| {
+        let (plan, warnings) = contract::compile_warned(source);
+        plan.unwrap();
+        warnings
+    };
+    let warnings = check(reader);
+    let [warning] = warnings.as_slice() else {
+        panic!("expected one path warning, got {warnings:?}");
+    };
+    assert!(warning.is_warning());
+    assert_eq!(warning.id, "lower-empty-path-parameter");
+    assert_eq!((warning.span.line, warning.span.col), (11, 39));
+    assert!(warning.message.contains("`read`"));
+    assert!(warning.message.contains(r#"`if next != "":`"#));
+
+    let unconditional = reader.replace("      if top(nav).name == \"read\":\n", "");
+    assert_eq!(check(&unconditional).len(), 1);
+    for source in [
+        reader.replace("link ", "if next != \"\":\n          link "),
+        reader.replace("state next = \"\"", "state next = \"2\""),
+        reader.replace("next)", "\"1\", from=next)"),
+        format!("fn path(route: string, value: string) -> string = \"/\"\n{reader}"),
+    ] {
+        assert!(check(&source).is_empty(), "{source}");
+    }
+}
+
+#[test]
 fn watch_buttons_can_disable_reset_at_zero() {
     let source = include_str!("../../../host/trials/watchos/Counter.contract");
     let counter = contract_syntax::parse(source).unwrap();

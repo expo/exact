@@ -666,6 +666,15 @@ followed by the error. For example, `path("item", id)` reports `PathParameter`
 when `id` is empty. Exact skips this message if the length check already
 reports the error.
 
+Exact evaluates a link's `href` when the view opens, before anyone presses
+the link. If the next chapter ID arrives with a reply, wait for it before
+building the path. Keep the controls that load the chapter outside the guard.
+
+```contract
+if next != "":
+  link "Next" href=path("read", next)
+```
+
 ## Viewport
 
 A standalone document can read `width`, `height`, `pointer`, `devicePosture`,
