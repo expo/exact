@@ -1158,6 +1158,23 @@ mod ordered_tests {
 
     #[cfg(debug_assertions)]
     #[test]
+    fn overlay_retains_reordered_keys_and_retires_only_absent_rows() {
+        let mut view = View::default();
+        for range in [0..512, 128..640, 128..640, 0..0] {
+            let mut tick = view.tick();
+            for i in range.clone() {
+                let id = if range.start == 0 { i } else { 767 - i };
+                tick.instance(&id).look(A(id));
+            }
+            let run = tick.run;
+            view.apply(run, false, false);
+            let mut actual: Vec<_> = view.looks().instances::<A>().map(|(_, a)| a.0).collect();
+            actual.sort_unstable();
+            assert_eq!(actual, range.collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
     fn overlay_publication_visits_only_its_current_bands() {
         fn highlight(view: &mut View, band: Option<u32>) -> u64 {
             let before = view.looks.committed_band_visits();
