@@ -23,7 +23,7 @@ pub enum Line {
     Draw(f32),
 }
 
-const GRAMMAR: &str = "write `<tick> key <Code> down|up`, `button <Name> down|up`, `pointer <x> <y> down|move|up|cancel`, `lock granted|lost`, `motion <x> <y>`, `wheel <x> <y>`, `pad <index> joined <player>|left`, `pad <index> button <Name> down|up`, `pad <index> axis <Name> <value>`, `focus lost|gained`, `size <W>x<H> <scale>`, `args <hex>` or `draw <phase>`. At the first tick, before any steps, you can also write `held key <Code>`, `held button <Name>`, `held pad <index> joined <player>`, `held pad <index> button <Name>` or `held pad <index> axis <Name> <value>`";
+const GRAMMAR: &str = "write `<tick> key <Code> down|up`, `button <Name> down|up`, `pointer <x> <y> down|move|up|cancel`, `lock granted|lost`, `motion <x> <y>`, `wheel <x> <y>`, `pad <index> joined <player>|left`, `pad <index> button <Name> down|up`, `pad <index> axis <Name> <value>`, `focus lost|gained`, `size <W>x<H> <scale>`, `args <hex>` or `draw <phase>`. `motion` and `wheel` act only after `lock granted`, until `lock lost`, `focus lost` or a pause. At the first tick, before any steps, you can also write `held key <Code>`, `held button <Name>`, `held pad <index> joined <player>`, `held pad <index> button <Name>` or `held pad <index> axis <Name> <value>`";
 
 const KEY: &str = "use a case-sensitive key code such as `KeyA`, `Digit1`, `ArrowLeft` or `Space`";
 
@@ -97,6 +97,7 @@ fn axis(value: &str) -> Option<f32> {
 /// comment. A position is in pixels of the view; a size is in points at a scale.
 pub fn script(text: &str) -> Result<Vec<(u64, Line)>, String> {
     let mut out: Vec<(u64, Line)> = vec![];
+    let mut lock = false;
     for (n, text) in text.lines().enumerate() {
         let code = text.split('#').next().unwrap_or("");
         let words: Vec<&str> = code.split_whitespace().collect();
@@ -118,6 +119,13 @@ pub fn script(text: &str) -> Result<Vec<(u64, Line)>, String> {
             && !matches!(out.last(), None | Some((_, Line::Held { .. })))
         {
             return Err(misplaced(n + 1, "follows another step"));
+        }
+        // The session drops travel without the pointer lock, as it does for a
+        // mouse that is not captured. After any `lock` line that is the script's choice.
+        lock |= matches!(line, Line::Event(Event::PointerLock(_)));
+        if !lock && matches!(line, Line::Event(Event::Motion(_) | Event::Wheel(_))) {
+            let (n, text) = (n + 1, text.trim());
+            return Err(format!("script line {n}: `{text}` does nothing without the pointer lock; fix: write `{tick} lock granted` before it, or `{tick} lock lost` if the game must ignore it"));
         }
         out.push((tick, line));
     }
