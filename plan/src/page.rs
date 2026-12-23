@@ -27,21 +27,21 @@ impl Plan {
         self.page_targets.first().map(|row| self.str(row.platform))
     }
 
-    /// Whether a portable plan needs a platform before its first render.
-    pub fn needs_page_target(&self) -> bool {
-        self.page_platform().is_none()
-            && self.resources.iter().any(|r| {
+    pub(crate) fn needs_page_target(&self, target: &str) -> Result<bool, &'static str> {
+        match self.page_platform() {
+            Some(known) if known != target => {
+                Err("Rebuild the plan for this target to read exactPage().platform")
+            }
+            Some(_) => Ok(false),
+            None => Ok(self.resources.iter().any(|r| {
                 self.str(r.source) == SOURCE && self.field_index(r.ty, "platform").is_some()
-            })
+            })),
+        }
     }
 
     /// Bind a portable page or refuse a publication for another host.
     pub fn bind_page_target(&mut self, target: &str) -> Result<(), &'static str> {
-        if let Some(known) = self.page_platform() {
-            if known != target {
-                return Err("Rebuild the plan for this target to read exactPage().platform");
-            }
-        } else if self.needs_page_target() {
+        if self.needs_page_target(target)? {
             #[cfg(exact_no_page)]
             return Err("This host does not link exactPage()");
             #[cfg(not(exact_no_page))]

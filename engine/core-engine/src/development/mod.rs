@@ -1201,24 +1201,8 @@ where
         name: String,
         value: String,
     ) -> Result<Answered, Verdict> {
-        let Some(dev) = self.inspect.dev.as_ref() else {
-            return Err(Verdict::AppRefused);
-        };
-        let entry = dev.directory.join("app.contract");
-        let development = dev.locations.uses.is_some();
-        let target = self.plan.page_platform().map(str::to_owned);
-        let publish = |plan, map| self.publish_design(plan, map);
-        let edit = contract::CompileSession::new()
-            .edit_design_token_for_target(
-                &entry,
-                &name,
-                &value,
-                target.as_deref(),
-                !development,
-                publish,
-            )
-            .map_err(|_| Verdict::AppRefused)?;
-        Ok(Answered::Texts(edit.changed_lines()))
+        self.replay_design_token(&mut contract::CompileSession::new(), &name, &value)
+            .map(Answered::Texts)
     }
 
     /// Replay a design token edit against an explicit [`contract::CompileSession`] (for
@@ -1235,18 +1219,17 @@ where
         let entry = dev.directory.join("app.contract");
         let verification = dev.locations.uses.is_none();
         let target = self.plan.page_platform().map(str::to_owned);
-        let publish = |plan, map| self.publish_design(plan, map);
-        let edit = session
+        session
             .edit_design_token_for_target(
                 &entry,
                 name,
                 value,
                 target.as_deref(),
                 verification,
-                publish,
+                |plan, map| self.publish_design(plan, map),
             )
-            .map_err(|_| Verdict::AppRefused)?;
-        Ok(edit.changed_lines())
+            .map(|edit| edit.changed_lines())
+            .map_err(|_| Verdict::AppRefused)
     }
 
     /// Whether the current request is extending the committed page chain.

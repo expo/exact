@@ -78,20 +78,7 @@ pub(crate) fn decode_with_markdown(bytes: &[u8], markdown: bool) -> Result<PlanI
     let decode = PlanInput::decode_product::<{ exact_plan::table_id::ALL_MASK }, false>;
     let input = decode(bytes).map_err(|e| e.to_string())?;
     #[cfg(not(exact_core_product))]
-    let input = if input.plan().needs_page_target() {
-        let mut plan = (**input.plan()).clone();
-        plan.bind_page_target("android")?;
-        exact_plan::input::IntoPlan::into_input(plan)
-    } else {
-        if input
-            .plan()
-            .page_platform()
-            .is_some_and(|target| target != "android")
-        {
-            return Err("Rebuild the plan for Android to read exactPage().platform".into());
-        }
-        input
-    };
+    let input = input.for_page_target("android")?;
     if !markdown {
         use exact_core_plan::{
             native_tables,

@@ -253,26 +253,22 @@ pub(super) fn check_source(
     stdin: bool,
     overlays: Option<contract::CompileSession>,
 ) -> Outcome {
-    let mut session = overlays;
     let path = request.cwd.join(target);
-
-    let source = if let Some(session) = session.as_ref() {
-        session
-            .contract_overlay(&path)
-            .map(str::to_owned)
-            .or_else(|| std::fs::read_to_string(&path).ok())
-    } else if stdin {
+    let read_stdin = stdin && overlays.is_none();
+    let mut session = overlays.unwrap_or_default();
+    let source = if read_stdin {
         match check_stdin() {
             Ok(s) => Some(s),
             Err(out) => return out,
         }
     } else {
-        std::fs::read_to_string(&path).ok()
+        session
+            .contract_overlay(&path)
+            .map(str::to_owned)
+            .or_else(|| std::fs::read_to_string(&path).ok())
     };
     let mut report = match source {
-        Some(text) => session
-            .get_or_insert_with(contract::CompileSession::new)
-            .check_path_source_for_target(&path, &text, request.host),
+        Some(text) => session.check_path_source_for_target(&path, &text, request.host),
         None => contract::check_path(&path),
     };
 
@@ -289,11 +285,10 @@ pub(super) fn check_source(
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
             return None;
         }
-        let session = session.get_or_insert_with(contract::CompileSession::new);
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
-            target_findings = exact_static_web::check_session(&path, session);
+            target_findings = exact_static_web::check_session(&path, &mut session);
             if !report.ok && target_findings.iter().any(is_error) {
                 report.diagnostics.retain(|d| d.error.is_warning());
             }
