@@ -26,12 +26,12 @@ pub(crate) fn manifest_entry(root: &Path, rel: &str) -> Result<PathBuf, StampErr
 }
 
 fn resolve(root: &Path, rel: &Path, exact: bool) -> Result<PathBuf, StampError> {
-    let names = confined(rel).ok_or_else(|| {
-        StampError::new(
-            "stamp.path-escape",
-            format!("unsafe relative component in `{}`", rel.display()),
-        )
-    })?;
+    let invalid =
+        |code, reason: &str| StampError::new(code, format!("{reason} `{}`", rel.display()));
+    let names = confined(rel).ok_or_else(|| invalid("stamp.path-escape", "Unsafe component in"))?;
+    if names.as_os_str().is_empty() {
+        return Err(invalid("stamp.invalid-path", "Expected a file at"));
+    }
     let mut cur = root.to_path_buf();
     for name in &names {
         if exact
@@ -39,35 +39,40 @@ fn resolve(root: &Path, rel: &Path, exact: bool) -> Result<PathBuf, StampError> 
                 .map_err(|e| io_err("read_dir", &cur, e))?
                 .any(|entry| entry.is_ok_and(|e| e.file_name() == name))
         {
-            return Err(StampError::new(
+            return Err(invalid(
                 "stamp.invalid-path",
-                format!("Match the spelling of `{}` to the host pack", rel.display()),
+                "Match the on-disk spelling of",
             ));
         }
         cur.push(name);
         if cur.is_symlink() {
-            return Err(StampError::new(
-                "stamp.symlink-refused",
-                format!("symlink refused at `{}`", cur.display()),
-            ));
+            return Err(symlink(&cur));
         }
-    }
-    if cur == root {
-        return Err(StampError::new(
-            "stamp.invalid-path",
-            format!("path `{}` names no file", rel.display()),
-        ));
     }
     Ok(cur)
 }
 
+fn symlink(path: &Path) -> StampError {
+    StampError::new(
+        "stamp.symlink-refused",
+        format!("symlink refused at `{}`", path.display()),
+    )
+}
+
+pub(crate) fn check_resource(app: &Path, name: &str, bytes: &[u8]) -> Result<(), StampError> {
+    let file = manifest_entry(app, name)?;
+    let exec = executable_bit(&metadata(&file)?);
+    if Path::new(name).iter().any(reserved_ios_entry) || !ios_resource(bytes, exec) {
+        let detail = format!("Use a non-executable bundle resource for {name:?}");
+        return Err(StampError::new("stamp.invalid-path", detail));
+    }
+    Ok(())
+}
+
 fn metadata(path: &Path) -> Result<fs::Metadata, StampError> {
     let meta = fs::symlink_metadata(path).map_err(|e| io_err("stat", path, e))?;
-    if meta.file_type().is_symlink() {
-        return Err(StampError::new(
-            "stamp.symlink-refused",
-            format!("symlink refused at `{}`", path.display()),
-        ));
+    if meta.is_symlink() {
+        return Err(symlink(path));
     }
     Ok(meta)
 }
@@ -101,10 +106,7 @@ pub fn write_file_mode(path: &Path, bytes: &[u8], executable: bool) -> Result<()
         fs::create_dir_all(parent).map_err(|e| io_err("mkdir", parent, e))?;
     }
     if path.is_symlink() {
-        return Err(StampError::new(
-            "stamp.symlink-refused",
-            format!("refusing to write through symlink `{}`", path.display()),
-        ));
+        return Err(symlink(path));
     }
     fs::write(path, bytes).map_err(|e| io_err("write", path, e))?;
     #[cfg(unix)]

@@ -1,18 +1,19 @@
 //! Compile an app's Apple cue bindings and stage just the referenced bundle resources.
 
 mod ahap;
-use crate::{
-    classify::NativeReason, fs_confined, gesture::has_cue_source, host_manifest::HostTemplate,
-    plist::PlistOptions, StampError,
-};
+use crate::{fs_confined, gesture::needs_gesture_bridge, kinds::control_kind};
+use exact_core_plan::node_bindings;
 use exact_plan::Plan;
+use exact_schema::{ControlKind, NodeType};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path};
+
+pub(crate) const BINDINGS: &str = "/apple/haptics";
 
 #[derive(Debug, Default)]
 pub struct Patterns {
     pub cues: BTreeMap<String, String>,
-    files: BTreeMap<String, Vec<u8>>,
+    pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub audio: bool,
 }
 
@@ -23,67 +24,31 @@ pub fn cue_key(kind: &str) -> &str {
     }
 }
 
+pub fn has_cue_source(plan: &Plan) -> bool {
+    exact_core_plan::haptic_commands_required(plan)
+        || press_haptics(plan)
+        || needs_gesture_bridge(plan)
+}
+
+pub fn press_haptics(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node_bindings(plan, &node).any(|b| exact_core_plan::active_press_cue(plan, &b))
+            && (matches!(
+                NodeType::from_wire(node.node_type),
+                Some(NodeType::TextInput | NodeType::Pressable)
+            ) || (node.node_type == NodeType::Control as u8
+                && matches!(
+                    control_kind(plan, &node),
+                    Some(ControlKind::Button | ControlKind::Select)
+                ))
+                || exact_core_plan::has_press_action(plan, &node))
+    })
+}
+
 impl Patterns {
-    pub(crate) fn classify(
-        app: &Path,
-        manifest: &Value,
-        plan: &Plan,
-        template: &HostTemplate,
-        needs_link: bool,
-        reasons: &mut Vec<NativeReason>,
-    ) -> Self {
-        let Some(bindings) = manifest.pointer("/apple/haptics") else {
-            return Self::default();
-        };
-        if bindings.as_object().is_some_and(|map| map.is_empty()) {
-            return Self::default();
-        }
-        let result = if needs_link {
-            Err(format!("The iOS module SDK cannot play apple.haptics {bindings}. Build the app from source."))
-        } else if template.haptic_patterns {
-            Self::stock(app, manifest, plan)
-        } else {
-            Err(format!("Host `{}` lacks a reader for apple.haptics {bindings}. Update the host pack or build from source.", template.id))
-        };
-        result.unwrap_or_else(|detail| {
-            reasons.push(NativeReason {
-                kind: "haptic_patterns_unsupported".into(),
-                detail,
-                path: Some("app.json".into()),
-                key: Some("/apple/haptics".into()),
-            });
-            Self::default()
-        })
-    }
-
-    pub(crate) fn stamp(self, bundle: &Path, opts: &mut PlistOptions) -> Result<(), StampError> {
-        if !self.cues.is_empty() {
-            self.stage(bundle)
-                .map_err(|e| StampError::new("stamp.haptics", e))?;
-            opts.haptic_patterns = self.cues;
-            opts.haptic_audio = self.audio;
-        }
-        Ok(())
-    }
-
-    fn stock(app: &Path, manifest: &Value, plan: &Plan) -> Result<Self, String> {
-        use exact_toolchain_api::macho::{executable_bit, ios_resource};
-        let patterns = Self::read(app, manifest)?;
-        reject_if!(!patterns.cues.is_empty() && !has_cue_source(plan) =>
-            "apple.haptics needs a haptic action, press cue or gesture");
-        for (name, bytes) in &patterns.files {
-            let file = fs_confined::manifest_entry(app, name).map_err(|e| e.to_string())?;
-            let meta = fs::symlink_metadata(file).map_err(|e| e.to_string())?;
-            reject_if!(Path::new(name).iter().any(fs_confined::reserved_ios_entry)
-                || !ios_resource(bytes, executable_bit(&meta)) =>
-                "apple.haptics: use a non-executable bundle resource for {name:?}");
-        }
-        Ok(patterns)
-    }
-
     pub fn read(app: &Path, manifest: &Value) -> Result<Self, String> {
         let mut patterns = Self::default();
-        let Some(bindings) = manifest.pointer("/apple/haptics") else {
+        let Some(bindings) = manifest.pointer(BINDINGS) else {
             return Ok(patterns);
         };
         for (kind, path) in bindings
@@ -91,12 +56,13 @@ impl Patterns {
             .ok_or("apple.haptics must map cues to AHAP paths")?
         {
             reject_if!(!exact_plan::HAPTIC_KINDS.contains(&kind.as_str()) =>
-                "apple.haptics.{kind}: choose a cue from {}",
+                "apple.haptics.{kind:.64}: choose a cue from {}",
                 exact_plan::HAPTIC_KINDS.join(", "));
             let file = path
                 .as_str()
                 .filter(|p| p.ends_with(".ahap"))
                 .ok_or_else(|| format!("apple.haptics.{kind}: use a .ahap file under haptics/"))?;
+            crate::plist::validate_plist_xml_string(&format!("apple.haptics.{kind}"), file)?;
             let cue = cue_key(kind);
             reject_if!(patterns.cues.insert(cue.into(), file.into()).is_some() =>
                 "apple.haptics: impact and impact-medium name the same cue; bind it once");

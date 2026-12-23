@@ -1002,7 +1002,7 @@ pub fn scroll_indicators(plan: &Plan) -> bool {
 pub fn snap(plan: &Plan) -> bool {
     native_style_group(plan, "snap")
 }
-pub(crate) use exact_apple_stamp::gesture::press_haptics;
+pub(crate) use exact_apple_stamp::haptics::press_haptics;
 pub fn visual_effects(plan: &Plan) -> bool {
     native_style_group(plan, "effects") || native_property(plan, &[PropId::DisabledStyled])
 }

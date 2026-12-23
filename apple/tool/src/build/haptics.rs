@@ -22,7 +22,7 @@ pub(crate) fn for_plan(
 ) -> Result<Patterns, String> {
     let patterns = Patterns::read(app, manifest)?;
     reject_if!(!patterns.cues.is_empty()
-        && !exact_apple_stamp::gesture::has_cue_source(plan)
+        && !exact_apple_stamp::haptics::has_cue_source(plan)
         && super::publication::worlds(manifest)?.is_empty() =>
         "apple.haptics needs a haptic action, press cue, gesture or game world to play its cues".into());
     Ok(patterns)

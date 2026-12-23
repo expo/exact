@@ -40,7 +40,14 @@ fn seeded_press_pattern_needs_a_source_build_with_the_module_sdk() {
         app.path().join("app.contract"),
         r#"component App:
   view:
-    button "Press" -exact-press-haptic="impact-rigid"
+    Pad(enabled=false)
+component Pad(enabled: bool):
+  view:
+    column:
+      if enabled:
+        button "Press" -exact-press-haptic="impact-rigid"
+      else:
+        text "Off"
 "#,
     )
     .unwrap();
@@ -129,8 +136,39 @@ fn stock_patterns_require_a_reader_and_only_stage_validated_bindings() {
             .unwrap_err()
             .message
             .contains("apple.haptics"));
+        let mut malformed = manifest.clone();
+        malformed["apple"]["haptics"]["unknown"] = json!("unrelated".repeat(100));
+        fs::write(app.path().join("app.json"), malformed.to_string()).unwrap();
+        let error = stamp(&req, |_| {}).unwrap_err();
+        assert!(
+            error.message.contains("unknown") && !error.message.contains("unrelated"),
+            "{error}"
+        );
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        fs::write(&file, "{}").unwrap();
+        let invalid = stamp(&req, |_| {}).unwrap_err();
+        assert_eq!(invalid.code, "stamp.haptics", "{invalid}");
+        assert!(invalid.message.contains("snap.ahap"));
+        fs::write(&file, SNAP).unwrap();
         host["hosts"][0]["haptic_patterns"] = json!(true);
         save(&host);
+        let path_error = |path: &str| {
+            let mut config = manifest.clone();
+            config["apple"]["haptics"]["impact"] = json!(path);
+            fs::write(app.path().join("app.json"), config.to_string()).unwrap();
+            stamp(&req, |_| {}).unwrap_err()
+        };
+        for scalar in ['\u{fffe}', '\u{ffff}'] {
+            let err = path_error(&format!("haptics/{scalar}.ahap"));
+            assert!(err.message.contains("XML 1.0"), "{err}");
+        }
+        let err = path_error("haptics/Snap.ahap");
+        assert!(
+            err.message.contains("apple.haptics") && err.message.contains("Snap.ahap"),
+            "{err}"
+        );
+        assert!(!err.message.contains("host pack"), "{err}");
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
         let bundle = stamp(&req, |_| {}).unwrap().bundle_path;
         assert_eq!(fs::read(bundle.join("haptics/snap.ahap")).unwrap(), SNAP);
         fs::write(&file, r#"{"Version":1,"Pattern":[{"Event":{"Time":0,"EventType":"AudioCustom","EventWaveformPath":"haptics/tap.wav"}}]}"#).unwrap();
@@ -157,10 +195,9 @@ fn stock_patterns_require_a_reader_and_only_stage_validated_bindings() {
         manifest["apple"].as_object_mut().unwrap().remove("other");
         fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
         fs::write(&file, "{}").unwrap();
-        assert!(stamp(&req, |_| {})
-            .unwrap_err()
-            .message
-            .contains("snap.ahap"));
+        let error = stamp(&req, |_| {}).unwrap_err();
+        assert_eq!(error.code, "stamp.haptics");
+        assert!(error.message.contains("snap.ahap"));
         assert_eq!(fs::read(bundle.join("haptics/snap.ahap")).unwrap(), SNAP);
     }
 }

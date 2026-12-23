@@ -11,7 +11,6 @@ mod reject;
 
 pub mod classify;
 pub mod fs_confined;
-#[path = "../../gesture.rs"]
 pub mod gesture;
 #[path = "../../haptics/bindings.rs"]
 pub mod haptics;
