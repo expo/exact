@@ -59,7 +59,9 @@ fn seeded_rejected_window_releases_its_class_for_the_next_tally() {
         let rejected = exact_windows::with_window_class(Some(refuse), name, title, 0, size, |_| {
             panic!("refused window entered the pump")
         });
-        assert!(rejected.unwrap_err().contains("CreateWindowExW"));
+        let error = rejected.unwrap_err();
+        assert!(error.contains("CreateWindowExW"), "{error}");
+        assert!(!error.contains("(os error 0)"), "{error}");
         let mut window = null_mut();
         let show = |hwnd| {
             window = hwnd;

@@ -217,12 +217,7 @@ unsafe fn window(
     if SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_null() {
         return Err(error("SetThreadDpiAwarenessContext"));
     }
-    let sized = |hwnd| {
-        #[cfg(feature = "system-theme")]
-        theme::title_bar(hwnd);
-        initial_size(hwnd)?;
-        pump(hwnd)
-    };
+    let sized = |hwnd| prepare_preview(hwnd).and_then(|()| pump(hwnd));
     with_window_class(proc, w!("ExactWindow"), w!("Exact"), style, INITIAL, sized)
 }
 
@@ -280,6 +275,9 @@ pub unsafe fn with_window_class(
     }
     let _window = Window(hwnd, class);
     if hwnd.is_null() {
+        if GetLastError() == 0 {
+            return Err("CreateWindowExW failed. Check WM_NCCREATE and WM_CREATE.".into());
+        }
         return Err(error("CreateWindowExW"));
     }
     pump(hwnd)
@@ -341,7 +339,9 @@ impl Drop for Port {
     }
 }
 
-unsafe fn initial_size(hwnd: HWND) -> Result<(), String> {
+unsafe fn prepare_preview(hwnd: HWND) -> Result<(), String> {
+    #[cfg(feature = "system-theme")]
+    theme::title_bar(hwnd);
     let dpi = GetDpiForWindow(hwnd);
     if dpi == 0 {
         return Err("GetDpiForWindow returned no DPI".into());
