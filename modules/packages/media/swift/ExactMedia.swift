@@ -251,6 +251,10 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
   }
 
   #if canImport(AVFoundation) && !os(tvOS)
+    func withRecorder<T: Sendable>(_ read: @Sendable (AVAudioRecorder) -> T) -> T? {
+      lock.withLock { $0.audioRecorder.map { read($0.recorder) } }
+    }
+
     /// Publish a file only after the recorder has finalized a readable audio track.
     func finish(_ file: URL, startedNs: UInt64, stoppedNs: UInt64) throws -> RecordingOutput {
       let path = "app:/tmp/\(UUID().uuidString).m4a"

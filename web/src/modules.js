@@ -4,7 +4,8 @@
 // Loaded only by publications whose plan reaches a native package or app-owned native view; 0 B otherwise.
 const NATIVE_EVENT_NAMES = ["press", "change", "hover", "focus", "blur", "key", "submit", "load", "message"];
 
-/*local{*/
+/*streams{*/const standardStreams = {};
+/*}else{*//*}streams*//*local{*/
 // Populate the browser module map with an integrity-checked response before
 // importing the exact same URL. No blob, eval, or mutable "latest" path.
 export function pinned(url, integrity) {
@@ -251,7 +252,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   mounted.dataSources = async () => (await ensure("app")).impl;
   mounted.call = (extension, op, args = [], signal, command, sample) => {
     /*local{*/
-    if (extension.startsWith("local/")) {
+    if (extension.startsWith("local/")/*streams{*/ || standardStreams[extension]?.streams[op]/*}else{*//*}streams*/) {
       if (destroyed || signal?.aborted) return Promise.reject(Error("module-cancelled"));
       const lease = new AbortController(), cancel = () => lease.abort();
       calls.add(lease);
@@ -302,7 +303,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       if (!schema) throw Error("unknown view command");
       return s.instance.command(command.command, mapFields(s.mod.__exact, schema, args, false));
     }
-    const {impl, mod} = entry, api = mod.__exact;
+    const {impl, mod} = entry, api = mod.__exact/*streams{*/ ?? standardStreams[extension]/*}else{*//*}streams*/;
     const fn = impl?.[op], decl = api.ops[op];
     if (Object.hasOwn(api.streams, op)) {
       if (!sample) throw Error("stream needs a resource");

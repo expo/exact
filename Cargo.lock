@@ -1547,6 +1547,7 @@ dependencies = [
  "exact-loader",
  "exact-module-schema",
  "exact-origin-state",
+ "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-plan",
  "exact-toolchain-api",

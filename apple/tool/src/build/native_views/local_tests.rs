@@ -1199,6 +1199,7 @@ component App:
     };
     let pkg = ios(&plan, app.path()).unwrap();
     assert!(pkg.calls && pkg.temporary_files);
+    assert!(!pkg.providers[0].bindings.contains(local::media::LEVEL));
     assert!(!pkg.background_calls);
 
     app_json["apple"]["permissions"] = serde_json::json!({});

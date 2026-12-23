@@ -6,7 +6,7 @@ const SCHEDULE: &str = "scheduleLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 
-/// A scoped name after `local/` is reserved for a linked Swift provider.
+/// A scoped name after `local/` is reserved for a linked native provider.
 /// It cannot collide with an app-owned slug. Keep the declaration identity
 /// for target checks and exclude the provider from app source discovery.
 pub fn provider_interface(id: &str) -> &str {
@@ -16,7 +16,7 @@ pub fn provider_interface(id: &str) -> &str {
     }
 }
 
-pub fn bind_apple_calls(file: &mut contract_syntax::File, ios: bool) {
+pub fn bind_native_calls(file: &mut contract_syntax::File, target: Target) {
     for m in &mut file.modules {
         let Some((slice, _)) = m
             .request
@@ -26,9 +26,11 @@ pub fn bind_apple_calls(file: &mut contract_syntax::File, ios: bool) {
             continue;
         };
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
-            (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP) => ios,
-            (NOTIFICATIONS, "local", SCHEDULE) => true,
-            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
+            (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL) => {
+                matches!(target, Target::Ios | Target::Macos | Target::Android)
+            }
+            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, Target::Ios | Target::Macos),
+            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => target == Target::Ios,
             _ => false,
         };
         if linked {
@@ -240,18 +242,19 @@ pub fn apple_provider(
         impl FnOnce() -> ModuleSchema,
     ),
 ) -> Result<AppleProvider, AppleAccessError> {
-    let recording = target == Target::Ios && provider_interface(id) == media::PACKAGE_ID;
+    let recording = matches!(target, Target::Ios | Target::Macos)
+        && provider_interface(id) == media::PACKAGE_ID;
     let (schema, folder, sources) = if recording {
-        let schema = linked_slice(
-            plan,
-            id,
-            media_schema(),
-            &[(media::AUDIO, &[media::START, media::STOP])],
-            include_bytes!("../../../registry/declarations/media.json"),
-        )?;
+        let schema = recording_schema(plan, id, media_schema())?;
         let folder = root.join("modules/packages/media/swift");
-        let sources = ["ExactMedia.swift", "RecordingProvider.swift"].map(|name| folder.join(name));
-        (schema, folder, sources.into())
+        let mut sources = vec![
+            folder.join("ExactMedia.swift"),
+            folder.join("RecordingProvider.swift"),
+        ];
+        if !schema.streams.is_empty() {
+            sources.push(folder.join("RecordingLevel.swift"));
+        }
+        (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == NOTIFICATIONS
     {
@@ -311,6 +314,20 @@ pub fn apple_provider(
     })
 }
 
+pub fn recording_schema(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(media::AUDIO, &[media::START, media::STOP, media::LEVEL])],
+        include_bytes!("../../../registry/declarations/media.json"),
+    )
+}
+
 /// Verify the declaration before generating a decoder. A stored plan can only
 /// link operations from the selected slice of the installed package.
 fn linked_slice(
@@ -323,6 +340,7 @@ fn linked_slice(
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(declaration);
     let mut selected = BTreeSet::new();
+    let mut streams = BTreeSet::new();
     for row in plan.modules.iter().filter(|m| plan.str(m.package) == id) {
         let Some(&(slice, _)) = allowed
             .iter()
@@ -333,7 +351,18 @@ fn linked_slice(
                 plan.str(row.declared)
             ));
         };
-        if !row.send || row.live || plan.str(row.request) != format!("schema:{slice}:{digest:x}") {
+        let name = plan.str(row.declared);
+        let live = schema
+            .streams
+            .iter()
+            .any(|s| s.slice == slice && s.name == name);
+        if live {
+            streams.insert(name);
+        }
+        if row.send == live
+            || row.live != live
+            || plan.str(row.request) != format!("schema:{slice}:{digest:x}")
+        {
             return Err(format!("Recompile {id} with the installed {slice} schema"));
         }
         selected.insert(slice);
@@ -348,7 +377,7 @@ fn linked_slice(
     if schema.slices.is_empty() {
         return Err(format!("No linked operations in {id}"));
     }
-    schema.streams.clear();
+    schema.streams.retain(|s| streams.contains(s.name.as_str()));
     schema.views.clear();
     Ok(schema)
 }

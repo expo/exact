@@ -1087,3 +1087,26 @@ fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
     let error = stage_android_native_views(&plan, &root, &dir.path().join("bad")).unwrap_err();
     assert!(error.contains("userInfoEndpoint"), "{error}");
 }
+
+#[test]
+fn recording_level_uses_the_packaged_recorder_and_no_camera() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/media/tests/meter");
+    let compile = contract::compile_path_for_build(
+        &app.join("app.contract"),
+        Default::default(),
+        Some("android"),
+    )
+    .unwrap();
+    let (plan, _) = compile.compiled.0.unwrap();
+    let out = dir.path().join("meter");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    let read = |file| std::fs::read_to_string(out.join(file)).unwrap();
+    assert!(read("RecordingLevel.kt").contains("maxAmplitude"));
+    assert!(read("MediaBindings.kt").contains("emit(out.finish(), true)"));
+    assert!(!read("MediaBindings.kt").contains("pcmTap"));
+    let manifest = read("AndroidManifest.xml");
+    assert!(manifest.contains("android.permission.RECORD_AUDIO"));
+    assert!(!manifest.contains("android.permission.CAMERA"));
+}

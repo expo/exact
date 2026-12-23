@@ -376,6 +376,7 @@ export function implementation({storage}) {
     expect(denied).toContain("fs.write app:/tmp");
     const result = publish("app:/tmp");
     expect(result.verdict, JSON.stringify(result.findings)).toBe("pass");
+    expect(readFileSync(join(site, "exact-pkg/media/audio.mjs"), "utf8")).not.toContain("AudioContext");
     writeFileSync(site + ".json", JSON.stringify(result));
     await withStaticHandler(site, async origin => {
       const page = await browser.newPage({permissions: ["microphone"]});
@@ -471,5 +472,43 @@ component App:
   } finally {
     await browser.close();
     rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);
+
+test("the published meter shows 28 bars from one microphone and resets on stop", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = join(ROOT, "modules/packages/media/tests/meter");
+  const dir = mkdtempSync(join(tmpdir(), "exact-meter-"));
+  const site = join(dir, "release");
+  const browser = await suiteBrowser("chromium", ENGINES.chromium.launch);
+  try {
+    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
+    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", build.stdout);
+    await withStaticHandler(site, async origin => {
+      const page = await browser.newPage({permissions: ["microphone"]});
+      try {
+        await page.addInitScript(() => {
+          const devices = navigator.mediaDevices;
+          const open = devices.getUserMedia.bind(devices);
+          window.opens = 0;
+          devices.getUserMedia = options => { window.opens++; return open(options); };
+        });
+        await page.goto(origin);
+        await page.getByRole("button", {name: "Record"}).click();
+        await page.waitForFunction(() => {
+          const bars = document.querySelector('[data-testid="bars"]')?.children;
+          return bars?.length === 28 && [...bars].some(bar => bar.getBoundingClientRect().height > 2);
+        });
+        expect(await page.evaluate(() => window.opens)).toBe(1);
+        await page.getByRole("button", {name: "Stop"}).click();
+        await page.getByText("Level 0", {exact: true}).waitFor();
+      } finally {
+        await page.close();
+      }
+    });
+  } finally {
+    await browser.close();
+    rmSync(dir, {recursive: true, force: true});
   }
 }, 30000);

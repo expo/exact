@@ -1,6 +1,7 @@
-use startAudioRecording, stopAudioRecording, RecordingOutput from "@exact/media"
+use audioLevel, startAudioRecording, stopAudioRecording, RecordingOutput from "@exact/media"
 use ready, recognize from "local/voice"
 component App:
+  resource peak = audioLevel() as shape number
   resource armed = ready() as shape bool
   mutation stopped as shape RecordingOutput
   mutation transcript as shape string
@@ -12,6 +13,7 @@ component App:
     send transcript = recognize(path=file)
   view:
     column:
+      text (peak > 0.499 && peak < 0.501 ? "Half" : peak == 0 ? "Silent" : "Invalid")
       button "Record" disabled=(!armed) press=record
       button "Stop" press=finish
       match stopped:

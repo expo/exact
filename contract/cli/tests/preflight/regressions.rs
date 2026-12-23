@@ -1427,3 +1427,31 @@ component App:
     app.write("app.contract", &source(""));
     contract::compile_path_ported_for_target(&path, "ios").unwrap();
 }
+
+#[test]
+fn recording_level_uses_the_audio_grant_and_names_supported_hosts() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "use audioLevel from \"@exact/media\"\ncomponent App:\n  resource level = audioLevel() as shape number\n  view:\n    text `Level ${level}`\n",
+    );
+    let mut manifest = json!({
+        "app": {"id": "example.voice", "name": "Voice"},
+        "packages": ["@exact/media"]
+    });
+    app.manifest(&manifest);
+    let errors = contract::preflight(&app.0, Some("web")).unwrap_err();
+    assert!(errors.iter().any(|e| e.remedy.contains("media.microphone")));
+    manifest["grants"] = json!(["media.microphone"]);
+    app.manifest(&manifest);
+    contract::preflight(&app.0, Some("web")).unwrap();
+    for host in ["linux", "windows", "tvos"] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.remedy.contains("audioLevel") && e.remedy.contains("web")),
+            "{errors:?}"
+        );
+    }
+}

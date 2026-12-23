@@ -106,7 +106,81 @@ export function createAudioMediaSession(context = {}) {
   const pendingStops = new Set();
   const activeStreams = new Set();
 
-  function ensureAlive() {
+  /*levels{*/
+  const listeners = new Set();
+  let detach;
+  function reset() {
+    detach?.();
+    detach = null;
+    for (const offer of listeners) offer(0);
+  }
+
+  function observe() {
+    if (!active || detach || !listeners.size) return;
+    const {recorder} = active;
+    const audio = new (context.AudioContext ?? globalThis.AudioContext)();
+    let source, timer;
+    const close = () => {
+      (context.clearInterval ?? clearInterval)(timer);
+      source?.disconnect();
+      void audio.close();
+    };
+    try {
+      source = audio.createMediaStreamSource(recorder.stream);
+      const analyser = audio.createAnalyser();
+      analyser.fftSize = 4096;
+      const samples = new Float32Array(analyser.fftSize);
+      source.connect(analyser);
+      if (audio.state === "suspended") void audio.resume().catch(() => {});
+      timer = (context.setInterval ?? setInterval)(() => {
+        if (detach !== close) return;
+        if (recorder.state === "inactive") return reset();
+        analyser.getFloatTimeDomainData(samples);
+        let peak = 0;
+        for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+        for (const offer of listeners) offer(Number.isFinite(peak) ? Math.min(1, peak) : 0);
+      }, 60);
+      detach = close;
+    } catch (error) {
+      close();
+      throw error;
+    }
+  }
+
+  function audioLevel({signal}) {
+    ensureAlive();
+    let latest = 0, wake;
+    const offer = value => {
+      latest = value;
+      wake?.();
+    };
+    function cancel() {
+      signal.removeEventListener("abort", cancel);
+      listeners.delete(offer);
+      if (!listeners.size) reset();
+      wake?.();
+    }
+    listeners.add(offer);
+    signal.addEventListener("abort", cancel, {once: true});
+    if (signal.aborted) cancel();
+    try { observe(); } catch (error) { cancel(); throw error; }
+    return {
+      [Symbol.asyncIterator]() { return this; },
+      async next() {
+        if (listeners.has(offer) && latest === undefined) {
+          await new Promise(resolve => { wake = resolve; });
+          wake = null;
+        }
+        if (!listeners.has(offer)) return {done: true};
+        const value = latest;
+        latest = undefined;
+        return {value, done: false};
+      },
+      return() { cancel(); return {done: true}; },
+    };
+  }
+
+  /*}else{*//*}levels*/function ensureAlive() {
     if (destroyed) {
       throw makeError("SESSION_DESTROYED", `${PACKAGE_ID} audio session is destroyed`);
     }
@@ -122,7 +196,7 @@ export function createAudioMediaSession(context = {}) {
   return {
     packageId: PACKAGE_ID,
     sliceName: SLICE_NAME,
-
+/*levels{*/    audioLevel,/*}else{*//*}levels*/
     async startAudioRecording() {
       ensureAlive();
       if (recording) {
@@ -165,7 +239,8 @@ export function createAudioMediaSession(context = {}) {
         recorder.onstop = finish;
         recorder.onerror = () => {
           capture.failed = true;
-          finish();
+          /*levels{*/if (active === capture) reset();
+          /*}else{*//*}levels*/finish();
         };
         recorder.ondataavailable = (ev) => {
           const size = Number(ev?.data?.size ?? 0);
@@ -176,7 +251,13 @@ export function createAudioMediaSession(context = {}) {
           }
         };
         recorder.start();
-        active = capture;
+        active = capture;/*levels{*/
+        try {
+          observe();
+        } catch (error) {
+          safeStopRecorder(recorder);
+          throw error;
+        }/*}else{*//*}levels*/
       } catch (err) {
         if (token === startToken) {
           recording = false;
@@ -206,7 +287,8 @@ export function createAudioMediaSession(context = {}) {
       }
       const stopped = active;
       active = null;
-      const rec = stopped.recorder;
+      /*levels{*/reset();
+      /*}else{*//*}levels*/const rec = stopped.recorder;
       try {
         if (rec.state !== "inactive" && !safeStopRecorder(rec)) {
           throw makeError("RecordingFailed", "recorder could not finalize audio");
@@ -253,7 +335,9 @@ export function createAudioMediaSession(context = {}) {
       recording = false;
       starting = false;
       startToken += 1;
-      const rec = active?.recorder;
+      /*levels{*/reset();
+      listeners.clear();
+      /*}else{*//*}levels*/const rec = active?.recorder;
       active = null;
       try {
         safeStopRecorder(rec);

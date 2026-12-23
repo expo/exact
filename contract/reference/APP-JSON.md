@@ -179,7 +179,7 @@ For example, a web app that takes photos and copies text includes these entries 
 }
 ```
 
-Contract refuses imports of standard package streams (`contract-module-stream-unsupported`), views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
+Contract accepts the `audioLevel` stream from `@exact/media`. It refuses imports of other standard package streams (`contract-module-stream-unsupported`), views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
 | Capability | Package | Needed by |
 |---|---|---|
@@ -191,7 +191,7 @@ Contract refuses imports of standard package streams (`contract-module-stream-un
 | `ipc.listen` | `@exact/local-server` | `bindUnixSocket` |
 | `local-auth` | `@exact/local-auth` | `authenticate` and `canAuthenticate` |
 | `media.camera` | `@exact/media` | `takePhoto` and the `Viewfinder` view |
-| `media.microphone` | `@exact/media` | `startAudioRecording` and `stopAudioRecording`. The schema also lists `pcmTap`, but Contract cannot import that live PCM stream on any beta target (`contract-module-stream-unsupported`). |
+| `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording` and the latest-value stream `audioLevel`. The schema also lists `pcmTap`, but Contract cannot import that live PCM stream on any beta target (`contract-module-stream-unsupported`). |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
 | `notifications.deliver` | `@exact/notifications` | `scheduleLocal` and the `actions` stream |
 | `notifications.push` | `@exact/notifications` | `subscribePush`, `unsubscribePush` and the `silentPush` stream |

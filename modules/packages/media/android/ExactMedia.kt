@@ -39,6 +39,10 @@ class ExactMediaSession(
         args: ExactMedia_StartAudioRecordingArgs,
     ) {
         args.validate()
+        start()
+    }
+
+    internal fun start(): MediaRecorder {
         synchronized(lock) {
             ensureAlive()
             check(activeRecorder == null) {
@@ -64,6 +68,7 @@ class ExactMediaSession(
                 recorder.start()
                 activeRecorder = recorder
                 startedAtMs = SystemClock.elapsedRealtime()
+                return recorder
             } catch (t: Throwable) {
                 runCatching { recorder.release() }
                 outFile.delete()
@@ -78,6 +83,10 @@ class ExactMediaSession(
         args: ExactMedia_StopAudioRecordingArgs,
     ): RecordingOutput {
         args.validate()
+        return stop()
+    }
+
+    internal fun stop(): RecordingOutput {
         synchronized(lock) {
             ensureAlive()
             val recorder = activeRecorder ?: error("NotRecording: no active recording in session")

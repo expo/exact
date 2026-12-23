@@ -34,12 +34,14 @@ extension VoiceModule {
           stage = "Stop"
         }
       case "Stop":
-        if inputWritten, let stop = button("Stop") {
+        if inputWritten, shows("Half"), let stop = button("Stop") {
           stop.sendActions(for: .touchUpInside)
           stage = "Recognize"
         }
       case "Recognize", "Retry":
-        if let attempt = button("Recognize"), stage == "Recognize" || shows("Retry") {
+        if shows("Silent"), let attempt = button("Recognize"),
+          stage == "Recognize" || shows("Retry")
+        {
           attempt.sendActions(for: .touchUpInside)
           stage = stage == "Recognize" ? "Retry" : "Recognized"
         }

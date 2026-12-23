@@ -416,3 +416,61 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     s3.destroy();
   });
 });
+
+test("audioLevel observes one recorder, coalesces peaks and retires old ticks", async () => {
+  const {env, recorders} = makeMediaEnv({now: 0});
+  const ticks = new Set();
+  let read = 0, closed = 0;
+  env.AudioContext = class {
+    createMediaStreamSource(stream) {
+      expect(stream).toBe(recorders.at(-1).stream);
+      return {connect() {}, disconnect() {}};
+    }
+    createAnalyser() {
+      return {getFloatTimeDomainData(values) { values[0] = read; }};
+    }
+    close() { closed++; }
+  };
+  env.setInterval = (tick, ms) => {
+    expect(ms).toBe(60);
+    ticks.add(tick);
+    return tick;
+  };
+  env.clearInterval = tick => ticks.delete(tick);
+  const session = createMediaSession(env);
+  const reader = session.audioLevel({signal: new AbortController().signal});
+  expect((await reader.next()).value).toBe(0);
+  expect(ticks.size).toBe(0);
+  await session.startAudioRecording();
+  const [old] = ticks;
+  read = -0.5;
+  old();
+  expect((await reader.next()).value).toBe(0.5);
+  old();
+  read = 2;
+  old();
+  expect((await reader.next()).value).toBe(1);
+  const stopped = session.stopAudioRecording();
+  expect((await reader.next()).value).toBe(0);
+  expect(ticks.size).toBe(0);
+  await session.startAudioRecording();
+  await stopped;
+  const [current] = ticks;
+  read = 0.25;
+  current();
+  read = 1;
+  old();
+  expect((await reader.next()).value).toBe(0.25);
+  const abort = new AbortController();
+  const second = session.audioLevel({signal: abort.signal});
+  await second.next();
+  const pending = second.next();
+  await reader.return();
+  expect(ticks.size).toBe(1);
+  abort.abort();
+  expect(await pending).toEqual({done: true});
+  expect(ticks.size).toBe(0);
+  expect(closed).toBe(2);
+  expect(recorders[1].state).toBe("recording");
+  session.destroy();
+});

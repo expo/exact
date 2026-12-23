@@ -3,6 +3,14 @@ import AVFoundation
 // The simulator may have no input device. Feed one second of samples to
 // the recorder's AAC encoder and finalize the file only when stopped.
 final class AVAudioRecorder {
+  var isMeteringEnabled = false
+  var isRecording: Bool { file != nil }
+  private var measured = false
+  func updateMeters() { measured = isMeteringEnabled }
+  func peakPower(forChannel channel: Int) -> Float {
+    measured && channel == 0 ? -6.0206 : -160
+  }
+
   let url: URL
   private var file: AVAudioFile?
 
