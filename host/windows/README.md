@@ -885,8 +885,8 @@ top. To give each message its own scroll position in Contract, key
 the reading pane by message number and focus its scroll box.
 
 Choose **Read thread** or press Ctrl+R outside the search field
-to read consecutive messages. Clear any search and turn off
-**Replies only** first. In a wide window the conversation uses a
+to read consecutive messages. From a filtered list, choose
+**Show in chat** first. In a wide window the conversation uses a
 centred reading column. The search field stays in place when you
 open **Details**. Page Up and Page Down move through the
 text, even within one long reply. Home and End go to the beginning
@@ -895,9 +895,10 @@ export. Escape returns to the message where you started reading.
 Ctrl+F starts a new search.
 
 Choose **Show in chat** or press Ctrl+Enter outside the search field
-to read the messages around a match. Use Up and Down to browse the
-conversation. **Back to results** or Ctrl+Enter takes you back to the
-same passage. Editing the search starts a new search with the same
+to read the messages around a match. Use Up and Down to browse,
+or press Ctrl+R to read the thread from that message. Press Escape
+to return to its details. From either view, **Back to results** or
+Ctrl+Enter takes you back to the same passage. Editing the search starts a new search with the same
 reply filter.
 
 Ctrl+C copies the full selected message.

@@ -757,7 +757,7 @@ fn seeded_open_a_search_hit_in_context_and_return_to_the_same_reply() {
     app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
     let key = |app: &mut Display<History>, name| {
         let held = Held {
-            control: name == "Enter",
+            control: matches!(name, "Enter" | "r"),
             ..Held::default()
         };
         app.dispatch(Input::Stroke(name, held, false), |f, _| Ok(f))
@@ -772,18 +772,30 @@ fn seeded_open_a_search_hit_in_context_and_return_to_the_same_reply() {
     key(&mut app, "Enter");
     assert!(app.host.find("passage").is_none());
     visible(&app, 1187);
+    key(&mut app, "r");
+    assert!(app.host.find("thread").is_some());
+    assert_eq!(app.host.focus(), app.host.find("thread"));
+    assert!(app.host.find("details-1188").is_some());
+    assert!(app.host.find("details-1189").is_some());
+    key(&mut app, "Escape");
+    assert_eq!(app.host.text("position").as_deref(), Some("1188 of 1200"));
     key(&mut app, "ArrowUp");
     assert_eq!(app.host.text("position").as_deref(), Some("1187 of 1200"));
     assert_eq!(app.host.text("author").as_deref(), Some("You"));
+    key(&mut app, "r");
+    assert!(app.host.find("details-1187").is_some());
     key(&mut app, "Enter");
+    assert!(app.host.find("thread").is_none());
     assert_eq!(app.host.field_text(face.field.node), "tea");
     assert_eq!(app.host.text("position").as_deref(), Some("1188 of 1200"));
     assert_eq!(app.host.text("matches").as_deref(), Some("2 messages"));
     assert_eq!(app.host.text("passage").as_deref(), Some("Try green tea"));
     visible(&app, 1);
     key(&mut app, "Enter");
+    key(&mut app, "r");
     let edit = draft.replace(0..3, "coffee").unwrap().unwrap();
     app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    assert!(app.host.find("thread").is_none());
     assert!(app.host.find("empty-search").is_some());
     assert!(app.host.find("context").is_none());
 }
