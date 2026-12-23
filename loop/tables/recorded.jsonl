@@ -1558,3 +1558,4 @@
 {"command":"cargo test -p exact-windows-app --features script --test census -- --exact seeded_every_accepted_app_also_passes_the_runner","seconds":0.83,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-windows-api","seconds":0.05,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-windows-raster","seconds":0.02,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session-verify --tests -- --skip hourly_","seconds":2.05,"build_seconds":0.0,"evidence":"apportioned"}
