@@ -128,7 +128,7 @@ dialog#remove(role="alertdialog", aria-label="Delete it?"):
   button("Cancel", commandfor="remove", command="close")
 ```
 ### a timer
-`every(ms, act)` repeats, `after(ms, act)` runs once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+`every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers` for `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
 ```contract
 state now = 0
 task tick mount:
@@ -143,7 +143,7 @@ Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records
 state units = "C" persist
 ```
 ### colour
-Keep default accents and controls. Use roles: `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red`. Avoid hex.
+Keep default accents and controls. Prefer `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red` over hex.
 ```contract
 main:
   text("Total", color="-exact-secondary-label")

@@ -776,24 +776,25 @@ component App:
   action tryAgain:
     retry feed
   view:
-    column(gap=8):
-      for a in rows key=a.id:
-        text(a.title)
-      if pending(feed) || pendingMore(feed):
-        text("Loading…", role="status")
-      elif failed(feed) || failedMore(feed):
-        button("Try again", press=tryAgain, testId="retry")
-      elif hasMore(feed):
-        button("Load more", press=loadMore, testId="more")
-      elif capped(feed):
-        text("Showing the first 10 pages")
-      else:
-        text("End of list", testId="end")
+    scroll(height=400):
+      column(gap=8):
+        for a in rows key=a.id:
+          text(a.title)
+        if pending(feed) || pendingMore(feed):
+          text("Loading…", role="status")
+        elif failed(feed) || failedMore(feed):
+          button("Try again", press=tryAgain, testId="retry")
+        elif hasMore(feed):
+          button("Load more", press=loadMore, testId="more")
+        elif capped(feed):
+          text("Showing the first 10 pages")
+        else:
+          text("End of list", testId="end")
 ```
 
 - `pages cursor: string` names the page token and gives its type. Only the source's arguments can read it. It is `none` for the first request, so `cursor ?? ""` sends an empty string.
 - `next page => page.next` reads the next token from a reply. `none` ends the list.
-- `limit 10` is the most pages to load. Every `pages` block needs one, written as a whole number.
+- `limit 10` loads at most 10 pages. Every `pages` block needs a positive integer limit. Even an empty page counts.
 - For a source from `app.ts`, put `as shape Type` on its own line after `limit`.
 
 The value of `feed` is a list of pages, empty until the first one arrives. `feed.map(page => page.items).flat()` joins their rows.
@@ -807,13 +808,16 @@ In an action, `more feed` asks for the next page. It does nothing while a reques
 | `hasMore(feed)` | True when there is another page and the limit is not reached. |
 | `capped(feed)` | True when the limit stopped the list before its end. |
 
-If the API takes an offset instead of a token, declare `pages cursor: number` and give `next` a second name. It holds the cursor that asked for the page, `none` for the first one:
+If the API takes a numeric offset and returns `hasMore: bool` in place of `next: string?`, change the source parameter to `after: number`. Give `next` a second parameter for the offset that requested this page. It is `none` for the first page.
 
 ```text
-next (page, prev) => page.hasMore ? some((prev ?? 0) + page.items.length) : none
+resource feed = articles(cursor ?? 0)
+  pages cursor: number
+  next (page, prev) => page.hasMore ? some((prev ?? 0) + page.items.length) : none
+  limit 10
 ```
 
-- When another argument changes, such as a search query, or a `when` condition turns false, the pages are cleared. The list starts again from the first page.
+- Changing another input, such as a search query, clears the pages and starts again at the first page. When a `when` condition turns false, the list clears and waits for the condition to become true again.
 - If a later page returns the same token that asked for it, the request fails with the code `pagination`.
 - A paginated resource takes no `else`, `with`, `keep` or `for`.
 - A route's screen cannot declare one (`syntax-resource-pages-for`). Declare it in the root component, and pass its pages and actions to the screen as props.

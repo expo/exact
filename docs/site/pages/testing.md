@@ -395,7 +395,7 @@ assert Stepper():
 - `assert Stepper():` starts the component on its own. Pass its props by name, as in `Stepper(start=2)`. `do` runs one of its actions, and `expect` checks its state, derives and props.
 - `requires by > 0` says which arguments the action expects. A `do` that breaks it fails the assertion. The built app does not check it.
 
-A false assertion names the line and both values. For a component, it also names the action and what changed:
+To see these errors, change one expected value at a time and run `contract check app.contract`. Use `12` in place of `10` for the first error and `5` in place of `4` for the second. The second error names the action and shows how it changed `count`.
 
 ```text
 app.contract:21:1 [assert-failed] compile-time assertion failed: expected `12`, got `10`
@@ -406,7 +406,7 @@ A component assertion runs without a host or data, which limits what it can chec
 
 | Id | When |
 | --- | --- |
-| `assert-component-impure` | The component has a resource, a mutation, an injected value, a task or a sequence. |
+| `assert-component-impure` | The component or a child reads the router or declares a resource, a mutation, an injected value, a task or a sequence. |
 | `assert-action-effectful` | A `do` runs an action that sends a request, runs a host command or calls an action prop. |
 | `assert-budget` | The assertion has more than 64 `do` steps. |
 
@@ -414,7 +414,7 @@ Use `exact test` for those parts of the app.
 
 ## Preview a component
 
-A `preview` block draws one component with fixed props. `contract previews` checks each one without a host. Previews add nothing to the built app.
+A `preview` block sets up one component with fixed props. `contract previews` lists the previews. Add `--verify` to check their layout and accessibility without a host. Previews add nothing to the built app.
 
 ```contract
 type Item = {
@@ -453,7 +453,7 @@ An action prop you leave out, such as `clear` here, does nothing. The options go
 | `scheme` | `"light"` | `"light"` or `"dark"`. |
 | `text-scale` | `1` | How much larger to draw text. |
 | `reduced-motion` | `false` | Whether the person asks for less motion. |
-| `now` | `0` | The clock in milliseconds. |
+| `now` | `0` | The time in milliseconds since the Unix epoch. |
 
 If the component uses `inject`, start the preview with a `provide:` block that gives the values:
 

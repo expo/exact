@@ -81,14 +81,14 @@ This server runs on your machine. To search these guides, use the docs site's ow
 
 ## Declare tools in your app
 
-A `tool` describes one of the root component's actions to an agent. No host offers these tools to a caller yet. `exact check web` checks the declarations, and iOS, macOS, Android and Linux refuse them (`table.tools`), so leave them out of an app for those hosts.
+A `tool` describes one of the root component's actions to an agent. You can export these descriptions, but no host offers the actions to a caller yet. `exact check web` checks the declarations. iOS, macOS, Android and Linux refuse them (`table.tools`), so leave them out of an app for those hosts.
 
 ```contract
 routes nav:
   home "/" render=build
 
 component App:
-  state items: string[] = []
+  state items: string[20] = []
   state lastFailed = false
   tool listItems reads "The shopping list, one item per line." = listItems
     returns items.join("\n")
@@ -109,17 +109,19 @@ component App:
   view:
     main:
       text "Shopping" role="heading" aria-level=1
-      for i in items key=i:
-        text i
+      for item, i in items key=i:
+        text item
 ```
 
-- After the name, write `reads`, `writes` or `destroys`. Then add any of `additive` (a write that never overwrites), `idempotent` (a repeat changes nothing) and `closed` (it touches only the app's data).
+- After the name, write `reads`, `writes` or `destroys`. Only `writes` takes `additive` (a write that never overwrites). Use `idempotent` if repeating the call changes nothing and `closed` if the tool touches only the app's data.
 - `returns` is the answer to the caller. `fails when` is true after the action if it failed. `available when` is false while the tool cannot be called. Write them in this order.
 
-Give each tool a title in `app.json`, under `intents.tools`:
+Give each tool a title under `intents.tools` in `app.json`. Here is the complete file for the shopping list.
 
 ```json
 {
+  "name": "Shopping",
+  "app": { "id": "com.example.shopping", "name": "Shopping" },
   "intents": {
     "tools": {
       "listItems": { "title": "List Items" },
@@ -137,7 +139,7 @@ Give each tool a title in `app.json`, under `intents.tools`:
 }
 ```
 
-A tool is open to three kinds of caller by default: `apple`, `android` and `web`. Set `doors` on its entry to choose fewer. A `destroys` tool can use only `apple`. A tool with no entry has no doors.
+The `doors` list on each entry selects which exports include that tool. It defaults to `["apple", "android", "web"]` for `reads` and `writes`. A `destroys` tool can use only `["apple"]`. A tool with no entry has no doors.
 
 ### Export the tool list
 
@@ -150,7 +152,7 @@ exact-agent-mcp manifest /path/to/my-app --projection webmcp
 | Projection | What it prints |
 | --- | --- |
 | `manifest` | Everything the app declares. This is the default. |
-| `public` | The manifest with only the tools that have the `web` door. It leaves out `destroys` tools. |
+| `public` | The routes, query parameters, tools with the `web` door and shapes those tools use. It leaves out `destroys` tools. |
 | `webmcp` | The same tools as a list. The `tool` field of each entry has its [WebMCP](https://webmachinelearning.github.io/webmcp/) name, description and input schema. |
 | `apple` | The tools with the `apple` door. |
 | `android` | The tools with the `android` door. It leaves out `destroys` tools. |
@@ -164,7 +166,7 @@ exact --static-web build . --out dist --agent-manifest
 
 ### Serve operations from a Rust program
 
-`McpSession` in the `exact-agent-mcp` crate is an MCP server that you build into your own Rust program. An agent can use it to try a write, see what would change and then ask to commit it. No Exact app or command starts one for you, and the crate is not published, so your program needs a path to the checkout.
+`McpSession` in the `exact-agent-mcp` crate is an MCP server that you build into your own Rust program. It runs operations and queries you register in Rust. It does not run the Contract actions listed in the manifest. An agent can try a write, see what would change and then ask to commit it. The crate is unpublished, so use a path dependency on `agent/mcp` in the checkout.
 
 Implement `OperationHost` for your data:
 
@@ -175,14 +177,16 @@ Implement `OperationHost` for your data:
 | `commit` | Applies the accepted change in one step. |
 | `query` | Runs one of your declared reads. |
 
-Then create the session with `McpSession::new(manifest, policy, delegate_id, host)`, add each write with `register_operation` and each read with `register_query`, and call `serve_stdio`. The policy limits which collections an operation can use and how many rows it can change. It can also require a receipt from `dry_run` before a write. `redact_field` hides a field's value from the agent.
+Create the session with `McpSession::new(manifest, policy, delegate_id, host)`, add each write with `register_operation` and each read with `register_query`, then call `session.serve_stdio(std::io::stdin().lock(), std::io::stdout().lock())`. See the [in-memory host and session](https://github.com/expo/exact/blob/main/agent/mcp/tests/mcp.rs) for a working example.
+
+The policy limits which collections an operation can use and how many rows it can change. It can also require a receipt from `dry_run` before a write. `redact_field` hides a field's value in `dry_run` and `query` results.
 
 The agent sees five tools:
 
 - `describe` lists the operations and queries.
 - `probe` tries up to 32 sets of arguments and says which would work.
 - `dry_run` shows what one operation would change and returns a receipt.
-- `invoke` runs the operation, after `approve` accepts it.
+- `invoke` evaluates the operation and asks `approve` before committing changes.
 - `query` reads up to 64 rows at a time.
 
 A session allows 1,024 calls, 64 commits, 256 changed rows and 1,024 changed fields. Change those limits with `set_session_budget`. `audit_log` and `commit_audit_log` return the latest calls and commits to your program, and the agent cannot read them.

@@ -98,7 +98,7 @@ parts: use X from "exact:content"; an option is none or some(…)
   RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
   AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
 
-test steps (app.test.contract; others: contract/reference/docs/contract-grammar.md)
+test steps (app.test.contract, see contract/reference/docs/contract-grammar.md)
   expect refusal "saved"
   tap "id" (… contextmenu)
   type "id" "text", type "id" key "Enter"
@@ -154,7 +154,7 @@ a confirmation: Confirm via `aria-label`. Use `press` + `command="close"`, omit 
   dialog#remove(role="alertdialog", aria-label="Delete it?"):
     button("Delete", press=remove, destructive=true, commandfor="remove", command="close")
     button("Cancel", commandfor="remove", command="close")
-a timer: `every(ms, act)` repeats, `after(ms, act)` runs once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers` for `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
   state now = 0
   task tick mount:
     every(1000, step)
@@ -163,7 +163,7 @@ a timer: `every(ms, act)` repeats, `after(ms, act)` runs once. `vocab timers`: `
   text(`${now}`)
 keeping a value: Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records in a source (`files-and-grants`).
   state units = "C" persist
-colour: Keep default accents and controls. Use roles: `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red`. Avoid hex.
+colour: Keep default accents and controls. Prefer `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red` over hex.
   main:
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
