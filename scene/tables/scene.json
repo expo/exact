@@ -1,5 +1,5 @@
 {
-  "version": 224,
+  "version": 312,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -1704,11 +1704,8 @@
         "backGuarded": 31,
         "presenterLive": 30
       },
+      "default_fields": [["presented_stack"]],
       "native_fields": [
-        [
-          "presented_stack",
-          "u32"
-        ],
         [
           "back_withheld",
           "u32",
@@ -1766,6 +1763,10 @@
             3
           ],
           "adaptive split column ordinal (0..=3); distinct from outlet (scene container NodeId) and modal_group (LLP 1212.000 D2)"
+        ],
+        [
+          "presented_stack",
+          "u32"
         ]
       ],
       "rules": {
@@ -5705,8 +5706,8 @@
       ]
     }
   ],
-  "core_version": 241,
-  "typography_version": 242,
+  "core_version": 309,
+  "typography_version": 311,
   "uikit_decoration": {
     "none": [],
     "underline": [
@@ -5725,8 +5726,8 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 305,
-  "admission_version": 306,
+  "native_version": 313,
+  "admission_version": 314,
   "field_traits": {
     "content": [
       [
@@ -6398,10 +6399,10 @@
       }
     ]
   },
-  "vector_version": 225,
-  "typography_vector_version": 226,
-  "native_vector_version": 307,
-  "admission_vector_version": 308,
+  "vector_version": 307,
+  "typography_vector_version": 308,
+  "native_vector_version": 315,
+  "admission_vector_version": 316,
   "vector_kinds": [
     {
       "name": "Svg",
