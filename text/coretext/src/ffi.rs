@@ -494,6 +494,13 @@ impl CfAttributedString {
     }
 }
 
+pub(crate) enum FontWeight {
+    /// Normalized system weight and italic trait.
+    System(f64, bool),
+    /// CSS weight on an OpenType `wght` axis.
+    Axis(u16),
+}
+
 impl CtFont {
     fn ui_font(kind: u32, size: f64) -> Self {
         // SAFETY: the kind is one of Core Text's UI font constants, and a null
@@ -505,7 +512,61 @@ impl CtFont {
     pub fn system(size: f64) -> Self {
         Self::ui_font(kCTFontUIFontSystem, size)
     }
-    /// The system's emphasized (bold) interface font.
+    pub(crate) fn with_weight(&self, style: FontWeight) -> Self {
+        let weight = match style {
+            FontWeight::System(value, _) => value,
+            FontWeight::Axis(value) => f64::from(value),
+        };
+        // SAFETY: each number copies a live value of its declared kind. The
+        // dictionaries retain their keys and values. The descriptor is live
+        // through the copy and released once. A zero size preserves the size.
+        unsafe {
+            let value = CfNumber::own(CFNumberCreate(
+                std::ptr::null(),
+                kCFNumberFloat64Type,
+                (&raw const weight).cast(),
+            ))
+            .expect("a weight");
+            let (attribute, settings) = match style {
+                FontWeight::Axis(_) => {
+                    let axis = i32::from_be_bytes(*b"wght");
+                    let tag = CfNumber::own(CFNumberCreate(
+                        std::ptr::null(),
+                        kCFNumberSInt32Type,
+                        (&raw const axis).cast(),
+                    ))
+                    .expect("a variation tag");
+                    let axes = CfDictionary::new(&[(tag.object(), value.object())]);
+                    (kCTFontVariationAttribute, axes)
+                }
+                FontWeight::System(_, italic) => {
+                    let weight = (Ref::constant(kCTFontWeightTrait), value.object());
+                    let traits = if italic {
+                        let slant = CfNumber::i8(1);
+                        CfDictionary::new(&[
+                            weight,
+                            (Ref::constant(kCTFontSymbolicTrait), slant.object()),
+                        ])
+                    } else {
+                        CfDictionary::new(&[weight])
+                    };
+                    (kCTFontTraitsAttribute, traits)
+                }
+            };
+            let attrs = CfDictionary::new(&[(Ref::constant(attribute), settings.object())]);
+            let desc = CTFontDescriptorCreateWithAttributes(attrs.0.as_ptr());
+            assert!(!desc.is_null(), "a font descriptor");
+            let font = Self::own(CTFontCreateCopyWithAttributes(
+                self.0.as_ptr(),
+                0.,
+                std::ptr::null(),
+                desc,
+            ));
+            CFRelease(desc);
+            font.expect("a weighted font")
+        }
+    }
+    /// The system's emphasized interface font.
     pub fn system_emphasized(size: f64) -> Self {
         Self::ui_font(kCTFontUIFontEmphasizedSystem, size)
     }

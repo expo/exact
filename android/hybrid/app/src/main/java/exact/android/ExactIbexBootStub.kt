@@ -1,6 +1,6 @@
 package exact.android
 
-import android.content.res.AssetManager
+import android.content.Context
 
 /**
  * Zero-cost session boot helper compiled into Android APKs with no `app.ibc` (`P9`).
@@ -8,7 +8,7 @@ import android.content.res.AssetManager
  */
 internal object ExactIbexBoot {
     fun createSessionHandle(
-        @Suppress("UNUSED_PARAMETER") assets: AssetManager,
+        context: Context,
         sharedApp: Long,
         sidArg: Long,
         primaryArg: Boolean,
@@ -17,10 +17,14 @@ internal object ExactIbexBoot {
         savedNav: ByteArray?,
         plan: ByteArray,
         keptBytes: ByteArray?,
-        window: ExactActivity.WindowSample,
+        window: WindowSample,
         measurer: TextMeasurer,
         waker: AuthFenceWaker,
     ): Long {
+        if (EXACT_WALL_CLOCK) return createWithWallClock(
+            plan, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav, keptBytes,
+            null, window, measurer, waker, context,
+        )
         val (width, height, font, top, right, bottom, left) = window
         val created = if (sharedApp != 0L) {
             try {
@@ -37,21 +41,10 @@ internal object ExactIbexBoot {
             0L
         }
         if (created != 0L) return created
-        if (keptBytes != null) {
-            return try {
-                Native.createWithKept(
-                    plan, keptBytes,
-                    width, height, font, top, right, bottom, left,
-                    measurer,
-                )
-            } catch (_: UnsatisfiedLinkError) {
-                Native.create(
-                    plan, width, height, font, top, right, bottom, left, measurer,
-                )
-            }
-        }
-        return Native.create(
-            plan, width, height, font, top, right, bottom, left, measurer,
+        if (ROOT_SETTINGS) error("Persisted state requires a shared Android app session")
+        if (EXACT_OPEN_URL) error("URL delivery requires an Android app session")
+        return Native.createWithKept(
+            plan, keptBytes, width, height, font, top, right, bottom, left, measurer,
         )
     }
 }

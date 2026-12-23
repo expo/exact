@@ -1,6 +1,6 @@
 //! Android Tier-1 styled text measurement trait, session-local cache, and fallback double (`P12`).
 use exact_engine_api::{Measurement, Metrics, StyledPlatform};
-use exact_scene::text::{AxisOffer, ResolvedStyle};
+use exact_scene::text::{AxisOffer, ResolvedStyle, WhiteSpace};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -8,6 +8,8 @@ use std::hash::{Hash, Hasher};
 
 /// Maximum cached styled text measurement entries per session.
 const MEASURE_CACHE_CAP: usize = 4096;
+const LENGTH_SHIFT: u32 = 33 + cfg!(any(exact_text_box, not(exact_native))) as u32;
+const ALPHABETIC_END: u32 = 1 << 31;
 // The requests kept at capacity leave at least three quarters of the table free.
 const RECENT: u32 = MEASURE_CACHE_CAP as u32 / 4;
 
@@ -29,22 +31,15 @@ pub trait AndroidMeasure: 'static {
     fn measure_styled(
         &self,
         text: &str,
-        font_size: f32,
-        font_weight: u16,
+        size: f32,
+        weight: u16,
         _font_family: u16,
         _italic: bool,
         line_height: f32,
-        tabular_nums: bool,
+        tabular: bool,
         max_width: f32,
     ) -> Metrics {
-        self.measure(
-            text,
-            font_size,
-            font_weight,
-            line_height,
-            tabular_nums,
-            max_width,
-        )
+        self.measure(text, size, weight, line_height, tabular, max_width)
     }
 
     /// The on-device measurer uses every run. Hostless adapters keep their single-style fallback.
@@ -66,6 +61,32 @@ pub trait AndroidMeasure: 'static {
             max_width,
         )
     }
+
+    /// JNI takes a 31-bit line limit with the high bit set for an alphabetic end.
+    /// The device reads the last visible baseline. Doubles use one line of the same style.
+    fn measure_lines(
+        &self,
+        text: &str,
+        style: ResolvedStyle,
+        runs: &[u8],
+        max_width: f32,
+        max_lines: u32,
+    ) -> Metrics {
+        let alphabetic_end = max_lines & ALPHABETIC_END != 0;
+        let max_lines = max_lines & !ALPHABETIC_END;
+        let mut metrics = self.measure_paragraph(text, style, runs, max_width);
+        if max_lines > 1 || alphabetic_end {
+            let line = self.measure_paragraph("M", style, &[], f32::INFINITY);
+            if max_lines > 1 {
+                metrics.height = metrics.height.min(line.height * max_lines as f32);
+            }
+            if alphabetic_end {
+                metrics.height = (metrics.height - (line.height - line.baseline)).max(0.);
+            }
+            metrics.baseline = metrics.baseline.min(metrics.height);
+        }
+        metrics
+    }
 }
 
 /// Deterministic fallback measurer for hostless unit tests.
@@ -82,30 +103,27 @@ impl AndroidMeasure for FixedMeasure {
         max_width: f32,
     ) -> Metrics {
         let natural = text.chars().count() as f32 * font_size * 0.55;
-        let line_h = if line_height > 0.0 {
-            line_height
+        let explicit = line_height.is_finite() && line_height > 0.0;
+        let line_h = explicit.then_some(line_height).unwrap_or(font_size * 1.25);
+        let (width, height) = if max_width.is_finite() && max_width > 0.0 && natural > max_width {
+            (max_width, (natural / max_width).ceil().max(1.0) * line_h)
+        } else if max_width.is_finite() {
+            (natural.min(max_width.max(0.0)), line_h)
         } else {
-            font_size * 1.25
+            (natural, line_h)
         };
-        if max_width.is_finite() && max_width > 0.0 && natural > max_width {
-            let lines = (natural / max_width).ceil().max(1.0);
-            Metrics {
-                width: max_width,
-                height: lines * line_h,
-                baseline: font_size,
-            }
-        } else {
-            Metrics {
-                width: if max_width.is_finite() {
-                    natural.min(max_width.max(0.0))
-                } else {
-                    natural
-                },
-                height: line_h,
-                baseline: font_size,
-            }
-        }
+        let raw = font_size + (line_h - font_size * 1.25) * 0.5;
+        let baseline = (raw.is_finite() && height.is_finite() && height > 0.0)
+            .then(|| raw.clamp(0.0, height))
+            .unwrap_or_default();
+        Metrics::new(width, height, baseline)
     }
+}
+
+pub(crate) fn line_limit(whitespace: u32, clamp: u32) -> u32 {
+    (whitespace == WhiteSpace::Nowrap as u32)
+        .then_some(1)
+        .unwrap_or_else(|| clamp.min(i32::MAX as u32))
 }
 
 #[derive(PartialEq, Eq)]
@@ -118,20 +136,22 @@ struct MeasureKey<'a> {
     family: u16,
     italic: bool,
     line_bits: u32,
+    spacing_bits: u32,
     tabular: bool,
     width_bits: u32,
+    max_lines: u32,
 }
 
 impl Hash for MeasureKey<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        // Hash the style and byte count together. Equality checks the complete key.
-        state.write_u64(u64::from(self.size_bits) << 32 | u64::from(self.width_bits));
+        // The upper bit of the line limit selects the last baseline. Hash every text byte.
+        let width = self.width_bits ^ self.spacing_bits.rotate_left(16);
+        state.write_u64(u64::from(self.size_bits) << 32 | u64::from(width));
         state.write_u64(
             u64::from(self.line_bits) << 32 | u64::from(self.family) << 16 | u64::from(self.weight),
         );
-        state.write_u64(
-            (self.text.len() as u64) << 2 | u64::from(self.italic) << 1 | u64::from(self.tabular),
-        );
+        let counts = (self.text.len() as u64) << LENGTH_SHIFT | u64::from(self.max_lines) << 2;
+        state.write_u64(counts | u64::from(self.italic) << 1 | u64::from(self.tabular));
         state.write(self.text.as_bytes());
         #[cfg(any(feature = "inline-text", not(exact_native)))]
         self.runs.hash(state);
@@ -154,12 +174,10 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
             last_hit: Cell::new(0),
         }
     }
-}
 
-impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
-    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+    fn cached(&self, r: &Measurement<'_>, max_width: f32, max_lines: u32) -> Metrics {
         let mut runs = Vec::new();
-        let (combined, style) =
+        let (mut combined, style) =
             if cfg!(any(feature = "inline-text", not(exact_native))) && r.runs.len() > 1 {
                 let mut combined = String::new();
                 let mut end = 0u32;
@@ -175,19 +193,24 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
                     runs.extend_from_slice(&style.font_family.to_le_bytes());
                     runs.push(style.font_style as u8);
                     runs.push(style.font_variant_numeric & 1);
+                    runs.extend_from_slice(&style.letter_spacing.to_le_bytes());
                 }
                 (Cow::Owned(combined), r.paragraph.strut)
+            } else if let Some(run) = r.runs.first() {
+                (Cow::Borrowed(run.text.as_ref()), run.style)
             } else {
-                r.runs.first().map_or_else(
-                    || (Cow::Borrowed(""), r.paragraph.strut),
-                    |run| (Cow::Borrowed(run.text.as_ref()), run.style),
-                )
+                (Cow::Borrowed(""), r.paragraph.strut)
             };
-        let max_width = match r.width {
-            AxisOffer::Definite(w) => w,
-            AxisOffer::MinContent => 0.0,
-            AxisOffer::MaxContent => f32::INFINITY,
-        };
+        // Preserve the UTF-16 offsets already recorded for inline runs.
+        if max_lines == 1 && combined.contains(['\n', '\r']) {
+            combined = Cow::Owned(combined.replace(['\n', '\r'], " "));
+        }
+        #[cfg(any(exact_text_box, not(exact_native)))]
+        let max_lines = max_lines
+            | (r.paragraph.text_box_trim.end()
+                && r.paragraph.text_box_edge.under() == exact_schema::UnderEdge::Alphabetic)
+                .then_some(ALPHABETIC_END)
+                .unwrap_or_default();
         let key = MeasureKey {
             text: combined,
             #[cfg(any(feature = "inline-text", not(exact_native)))]
@@ -197,8 +220,10 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
             family: style.font_family,
             italic: style.font_style as u8 != 0,
             line_bits: style.line_height.unwrap_or(0.0).to_bits(),
+            spacing_bits: style.letter_spacing.to_bits(),
             tabular: style.font_variant_numeric & 1 != 0,
             width_bits: max_width.to_bits(),
+            max_lines,
         };
         let now = self.clock.get().checked_add(1).unwrap_or_else(|| {
             // Rebase the last window without making old entries look recent.
@@ -217,12 +242,10 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
             return *cached;
         }
         #[cfg(any(feature = "inline-text", not(exact_native)))]
-        let runs = key.runs.as_slice();
-        #[cfg(all(not(feature = "inline-text"), exact_native))]
-        let runs = runs.as_slice();
-        let metrics = self
-            .inner
-            .measure_paragraph(&key.text, style, runs, max_width);
+        let runs = &key.runs;
+        let metrics =
+            self.inner
+                .measure_lines(&key.text, style, runs.as_slice(), max_width, max_lines);
         // An adapter may have requested other measurements in the meantime.
         let now = self.clock.get();
         let mut map = self.cache.borrow_mut();
@@ -239,6 +262,25 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
         };
         map.insert(owned, (metrics, Cell::new(now)));
         metrics
+    }
+}
+
+impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        // A clamp limits the displayed lines but leaves min-content breakable.
+        let p = &r.paragraph;
+        let limit = line_limit(p.white_space as u32, p.line_clamp);
+        let nowrap = p.white_space == WhiteSpace::Nowrap;
+        match r.width {
+            AxisOffer::MinContent if !nowrap => self.cached(r, 0., 0),
+            AxisOffer::Definite(w) if limit != 1 => self.cached(r, w, limit),
+            AxisOffer::Definite(w) => {
+                let mut line = self.cached(r, f32::INFINITY, 1);
+                line.width = line.width.min(w.max(0.0));
+                line
+            }
+            _ => self.cached(r, f32::INFINITY, limit),
+        }
     }
 }
 

@@ -137,13 +137,12 @@ impl Graphic {
         self.record.label.as_deref().unwrap_or_default()
     }
 
-    pub fn apply(&self, widget: &Widget) {
+    pub fn apply(&self, widget: &Widget, dark: bool) {
         let area = super::drawing_area(widget);
         area.set_content_width(self.size.0);
         area.set_content_height(self.size.1);
         let graphic = self.clone();
         area.set_draw_func(move |area, cr, width, height| {
-            let dark = area.settings().is_gtk_application_prefer_dark_theme();
             let foreground = area.color();
             let _ = graphic.draw(cr, width.into(), height.into(), dark, foreground);
         });
@@ -160,10 +159,7 @@ impl Graphic {
         if defined == 0 {
             return Some(foreground);
         }
-        let [r, g, b, a] = (if dark { night } else { light })
-            .to_be_bytes()
-            .map(|c| c as f32 / 255.);
-        Some(gdk::RGBA::new(r, g, b, a))
+        Some(raster::rgba(if dark { night } else { light }))
     }
 
     pub(super) fn draw(

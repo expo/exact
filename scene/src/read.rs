@@ -63,6 +63,12 @@ impl PartialEq for StackEntry<'_> {
 }
 
 impl Snapshot {
+    /// Number of live nodes, including those without a platform view.
+    #[doc(hidden)]
+    pub fn node_count(&self) -> usize {
+        self.items.len()
+    }
+
     pub fn item(&self, node: u32) -> Option<&Item> {
         self.items.get(&node)
     }
@@ -147,8 +153,14 @@ impl Snapshot {
 
     /// The applied tables, in preorder, as a fresh walk would make them.
     pub fn tables(&self) -> Tables {
-        let ids = self.roots.iter().flat_map(|&r| self.preorder(r, false));
-        let items = ids.map(|n| self.items[&n].clone()).collect();
+        let mut items = Vec::with_capacity(self.items.len());
+        let mut stack = Vec::new();
+        for &r in &self.roots {
+            self.walk_preorder_with(r, false, &mut stack, &mut |_| {}, &mut |item| {
+                items.push(item.clone());
+                true
+            });
+        }
         Tables { roots: self.roots.clone(), items, sides: self.sides.clone() }
     }
 
@@ -166,7 +178,7 @@ impl Snapshot {
     }
 
     /// The accessible name: the authored label, else, for a role named by its content, its
-    /// text or the texts below it in reading order, joined by spaces.
+    /// text in reading order. Paragraphs are separated by spaces, inline runs carry their own.
     pub fn name(&self, node: u32) -> Option<String> {
         self.name_in(node, true)
     }
@@ -180,9 +192,52 @@ impl Snapshot {
         if let Some((_, label)) = self.row::<Label>(node) {
             return Some(label.clone());
         }
-        let content = self.role(node)?.from_content().then(|| self.preorder(node, live));
-        let texts = content.into_iter().flatten().filter_map(|n| self.row::<Text>(n));
-        Some(texts.map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(" "))
+        let mut first_part: Option<&str> = None;
+        let mut name = String::new();
+        if !self.role(node)?.from_content() {
+            return Some(name);
+        }
+        let mut in_paragraph = false;
+        self.walk_preorder(node, live, &mut |_| {}, &mut |item| {
+            let id = item.node.node;
+            if id != node
+                && self.row::<Authored>(id).is_some_and(|(r, _)| r.state & state::HIDDEN != 0)
+            {
+                return false;
+            }
+            let text = item.node.kind == Kind::Text as u32;
+            // The outer Text starts a paragraph even when only its leaves have strings.
+            in_paragraph = in_paragraph
+                && text
+                && self
+                    .parent(id)
+                    .and_then(|p| self.item(p))
+                    .is_some_and(|parent| parent.node.kind == Kind::Text as u32);
+            let label = self.row::<Label>(id).map(|(_, s)| s.as_str());
+            if let Some(part) = label
+                .or_else(|| self.row::<Text>(id).map(|(_, s)| s.as_str()))
+                .filter(|s| !s.is_empty())
+            {
+                if name.is_empty() && first_part.is_none() {
+                    first_part = Some(part);
+                } else {
+                    if let Some(first) = first_part.take() {
+                        name.reserve((first.len() + 1 + part.len()).max(64));
+                        name.push_str(first);
+                    }
+                    if !in_paragraph {
+                        name.push(' ');
+                    }
+                    name.push_str(part);
+                }
+                in_paragraph = text;
+            }
+            label.is_none()
+        });
+        if let Some(first) = first_part {
+            return Some(String::from(first));
+        }
+        Some(name)
     }
 
     /// Whether authored inertness or a covered entry prevents input and accessibility.
@@ -264,20 +319,39 @@ impl Snapshot {
         input_read(facts, || self.covered.contains(&id))
     }
 
+    #[cfg(exact_native)]
+    fn presenter_blocked(&self) -> bool {
+        if self.modals.is_empty() {
+            return false;
+        }
+        #[cfg(not(exact_core_no_std))]
+        if let Some(index) = &self.entry_index {
+            return index.mode().2.is_some();
+        }
+        self.rows::<crate::Entry>()
+            .values()
+            .any(|(row, _)| self.modals.contains(&row.node) && !row.presenter_live())
+    }
+
+    /// A disabled bar control remains discoverable until its presenter is covered.
+    pub fn native_chrome_control_exposed(&self, id: u32) -> bool {
+        self.is_native_chrome_item(id, None, true)
+    }
+
     /// Whether `node` is an active tab control projected onto a native `UITabBarController`
     /// item (`Table::TabBarItem` under a visible `Table::TabBar`), or an active header bar
     /// button projected onto a native `UINavigationBar` `UIBarButtonItem` (`Table::ChromeItem`
     /// under a visible `Table::Chrome`). Skips ONLY the bar's own native-chrome cover while
     /// preserving authored `inert`, open modals, and any other cover.
-    fn is_native_chrome_item(&self, id: u32, facts: Option<&Facts>) -> bool {
+    fn is_native_chrome_item(&self, id: u32, facts: Option<&Facts>, allow_disabled: bool) -> bool {
         #[cfg(exact_native)]
         {
             if let Some((item, _)) = input_read(facts, || self.row::<crate::TabBarItem>(id)) {
                 if let Some((bar, _)) = input_read(facts, || self.row::<crate::TabBar>(item.bar)) {
                     let bar_visible = bar.hidden == 0;
                     let enabled = item.flags & (1 << 1) == 0;
-                    let modal_open = !self.modals.is_empty();
-                    if !bar_visible || !enabled || modal_open {
+                    let modal_open = self.presenter_blocked();
+                    if !bar_visible || (!enabled && !allow_disabled) || modal_open {
                         return false;
                     }
                     return !self.inert_reading_skipping(
@@ -293,12 +367,19 @@ impl Snapshot {
                 if let Some((chrome, _)) =
                     input_read(facts, || self.row::<crate::Chrome>(item.route))
                 {
-                    let bar_visible = chrome.bar != 2 && chrome.header == item.header;
+                    let bar_visible = if item.flags & (1 << 6) != 0 {
+                        item.flags & (1 << 7) == 0
+                            && input_read(facts, || self.parent(item.header)) == Some(item.route)
+                            && input_read(facts, || self.role(item.header)) == Some(Role::Toolbar)
+                    } else {
+                        chrome.bar != 2 && chrome.header == item.header
+                    };
                     let enabled = item.flags & (1 << 1) == 0;
-                    if !bar_visible || !enabled {
+                    let readout = item.flags & (1 << 5) != 0;
+                    if !bar_visible || (!enabled && !allow_disabled) || readout {
                         return false;
                     }
-                    if !self.modals.is_empty() && !self.modals.contains(&item.route) {
+                    if self.presenter_blocked() && !self.modals.contains(&item.route) {
                         return false;
                     }
                     return !self.inert_reading_skipping(
@@ -311,7 +392,7 @@ impl Snapshot {
                 }
             }
         }
-        let _ = (id, facts);
+        let _ = (id, facts, allow_disabled);
         false
     }
 
@@ -322,66 +403,109 @@ impl Snapshot {
         .unwrap_or(inherited)
     }
 
-    /// The subtree under `node` in preorder, without inert subtrees when `live`.
-    fn preorder(&self, node: u32, live: bool) -> Vec<u32> {
-        self.preorder_visiting(node, live, &mut || {})
-    }
-
+    #[cfg(test)]
     fn preorder_visiting(&self, node: u32, live: bool, visit: &mut impl FnMut()) -> Vec<u32> {
-        if live && self.authored_inert != 0 {
-            return self.preorder_live(node, visit);
-        }
-        let (mut out, mut stack) = (vec![], vec![node]);
-        while let Some(id) = stack.pop() {
-            visit();
-            if let Some(item) =
-                self.items.get(&id).filter(|_| !live || !self.covered_at(id, None, None))
-            {
-                stack.extend(item.children.iter().rev());
-                out.push(id);
-            }
-        }
+        let mut out = Vec::new();
+        self.walk_preorder(node, live, &mut |_| visit(), &mut |item| {
+            out.push(item.node.node);
+            true
+        });
         out
     }
 
-    fn preorder_live(&self, node: u32, visit: &mut impl FnMut()) -> Vec<u32> {
-        let parent = self.parent(node);
+    // A consumer that has read a whole subtree (for example an authored label)
+    // can decline its children without changing the live traversal rules.
+    fn walk_preorder(
+        &self,
+        node: u32,
+        live: bool,
+        visit: &mut impl FnMut(usize),
+        enter: &mut impl FnMut(&Item) -> bool,
+    ) {
+        let mut stack = Vec::new();
+        self.walk_preorder_with(node, live, &mut stack, visit, enter);
+    }
+
+    fn walk_preorder_with(
+        &self,
+        node: u32,
+        live: bool,
+        stack: &mut Vec<(u32, bool)>,
+        visit: &mut impl FnMut(usize),
+        enter: &mut impl FnMut(&Item) -> bool,
+    ) {
+        let check_inert = live && self.authored_inert != 0;
+        let parent = if check_inert { self.parent(node) } else { None };
         if parent.is_some_and(|id| self.navigation_covered(id)) {
-            return vec![];
+            return;
         }
-        let inherited = parent.is_some_and(|id| self.inert(id));
-        let (mut out, mut stack) = (vec![], vec![(node, inherited)]);
-        while let Some((id, inherited)) = stack.pop() {
-            visit();
-            let Some(item) = self.item(id).filter(|_| !self.covered_at(id, None, None)) else {
+        // A chain of only children needs no pending siblings.
+        let mut next = Some((node, parent.is_some_and(|id| self.inert(id))));
+        let mut inline = [(0, false); 16];
+        let mut len = 0usize;
+        stack.clear();
+        while let Some((id, inherited)) = next.take().or_else(|| stack.pop()).or_else(|| {
+            len = len.checked_sub(1)?;
+            Some(inline[len])
+        }) {
+            visit(stack.capacity());
+            let Some(item) = self.item(id).filter(|_| !live || !self.covered_at(id, None, None))
+            else {
                 continue;
             };
-            let inert = self.authored_in_walk(item, inherited);
-            if !inert {
-                out.push(id);
-            }
-            if !inert || !self.modals.is_empty() {
-                stack.extend(item.children.iter().rev().map(|&child| (child, inert)));
+            let inert = check_inert && self.authored_in_walk(item, inherited);
+            let descend = if inert { !self.modals.is_empty() } else { enter(item) };
+            if descend {
+                next = item.children.first().map(|&child| (child, inert));
+                let siblings = item.children.iter().skip(1).rev();
+                stack.reserve(siblings.len().saturating_sub(inline.len() - len));
+                for &child in siblings {
+                    if let Some(slot) = inline.get_mut(len) {
+                        *slot = (child, inert);
+                        len += 1;
+                    } else {
+                        stack.push((child, inert));
+                    }
+                }
             }
         }
-        out
     }
 
     /// Reading order, which is also sequential focus order: the child lists in preorder,
     /// without inert entries.
     pub fn reading_order(&self) -> Vec<u32> {
-        self.roots.iter().flat_map(|&r| self.preorder(r, true)).collect()
+        self.reading_order_visiting(|| {})
     }
 
     /// Reading order with one observation per traversal step, including covered roots.
     #[doc(hidden)]
     pub fn reading_order_visiting(&self, mut visit: impl FnMut()) -> Vec<u32> {
-        self.roots.iter().flat_map(|&r| self.preorder_visiting(r, true, &mut visit)).collect()
+        let mut out = if !self.has_coverage() && self.authored_inert == 0 {
+            Vec::with_capacity(self.items.len())
+        } else {
+            Vec::new()
+        };
+        let mut stack = Vec::new();
+        for &r in &self.roots {
+            self.walk_preorder_with(r, true, &mut stack, &mut |_| visit(), &mut |item| {
+                out.push(item.node.node);
+                true
+            });
+        }
+        out
     }
 
     /// All nodes in structural reading order, including covered entries for inspection.
     pub fn all_reading_order(&self) -> Vec<u32> {
-        self.roots.iter().flat_map(|&r| self.preorder(r, false)).collect()
+        let mut out = Vec::with_capacity(self.items.len());
+        let mut stack = Vec::new();
+        for &r in &self.roots {
+            self.walk_preorder_with(r, false, &mut stack, &mut |_| {}, &mut |item| {
+                out.push(item.node.node);
+                true
+            });
+        }
+        out
     }
 
     /// A frame in window coordinates before live scrolling or transforms.
@@ -413,22 +537,47 @@ impl Snapshot {
     /// The intersected scroll clips of ancestors, in window space at offset zero.
     /// A node clips descendants, never its own paint or a sibling's.
     pub fn scroll_clip(&self, node: u32) -> Option<(f32, f32, f32, f32)> {
-        let (mut at, mut clip) = (self.parent(node), None::<(f32, f32, f32, f32)>);
+        if self.rows::<ClipRect>().is_empty() {
+            return None;
+        }
+        // Accumulate origins from the root, as hit testing does. Nothing
+        // below the nearest clip contributes to its window position.
+        let mut inline = [(0., 0., None); 32];
+        let mut len = 0;
+        let mut spill = Vec::new();
+        let mut at = self.parent(node);
         while let Some(id) = at {
-            if let Some((r, _)) = self.row::<ClipRect>(id) {
-                let (x, y, _, _) = self.window_frame(id)?;
-                let rect = (x + r.x, y + r.y, r.width, r.height);
+            at = self.parent(id);
+            let rect = self.row::<ClipRect>(id).map(|(r, _)| r);
+            if len == 0 && rect.is_none() {
+                continue;
+            }
+            let n = &self.item(id)?.node;
+            let entry = (n.x, n.y, rect);
+            if let Some(slot) = inline.get_mut(len) {
+                *slot = entry;
+                len += 1;
+            } else {
+                spill.push(entry);
+            }
+        }
+        let (mut wx, mut wy) = (0.0f32, 0.0f32);
+        let mut clip = None::<(f32, f32, f32, f32)>;
+        for &(nx, ny, rect) in inline[..len].iter().chain(&spill).rev() {
+            wx += nx;
+            wy += ny;
+            if let Some(r) = rect {
+                let next = (wx + r.x, wy + r.y, r.width, r.height);
                 clip = Some(match clip {
-                    None => rect,
+                    None => next,
                     Some((a, b, w, h)) => {
-                        let (left, top) = (a.max(rect.0), b.max(rect.1));
-                        let right = (a + w).min(rect.0 + rect.2).max(left);
-                        let bottom = (b + h).min(rect.1 + rect.3).max(top);
+                        let (left, top) = (a.max(next.0), b.max(next.1));
+                        let right = (a + w).min(next.0 + next.2).max(left);
+                        let bottom = (b + h).min(next.1 + next.3).max(top);
                         (left, top, right - left, bottom - top)
                     }
                 });
             }
-            at = self.parent(id);
         }
         clip
     }
@@ -446,21 +595,56 @@ impl Snapshot {
         self.item(node).is_some_and(|i| takes(i.node.flags) && !self.inert(node))
     }
 
-    /// Preorder with each sibling list stably sorted by the producer's stacking rank.
-    pub fn paint_order(&self) -> Vec<u32> {
-        let mut out = Vec::new();
-        let mut stack: Vec<_> = self.roots.iter().rev().copied().collect();
-        while let Some(n) = stack.pop() {
-            out.push(n);
-            stack.extend(self.ordered_children(n).into_iter().rev());
-        }
-        out
+    #[inline]
+    fn paint_rank(&self, node: u32) -> i64 {
+        self.row::<PaintOrder>(node).map_or(0, |(r, _)| r.rank)
     }
 
-    fn ordered_children(&self, node: u32) -> Vec<u32> {
-        let mut children = self.items[&node].children.clone();
-        children.sort_by_key(|&c| self.row::<PaintOrder>(c).map_or(0, |(r, _)| r.rank));
-        children
+    /// Stable sibling ranks and IDs, or `None` when the caller can use the child list directly.
+    pub fn rank_children<'a>(
+        &self,
+        children: &[u32],
+        inline: &'a mut [(i64, u32); 16],
+        spill: &'a mut Vec<(i64, u32)>,
+    ) -> Option<&'a [(i64, u32)]> {
+        if children.len() <= 1 || self.rows::<PaintOrder>().is_empty() {
+            return None;
+        }
+        let ranked = if let Some(out) = inline.get_mut(..children.len()) {
+            for (slot, &child) in out.iter_mut().zip(children) {
+                *slot = (self.paint_rank(child), child);
+            }
+            if out.is_sorted_by_key(|&(rank, _)| rank) {
+                return None;
+            }
+            out
+        } else {
+            if children.iter().map(|&c| self.paint_rank(c)).is_sorted() {
+                return None;
+            }
+            spill.clear();
+            spill.extend(children.iter().map(|&c| (self.paint_rank(c), c)));
+            spill.as_mut_slice()
+        };
+        ranked.sort_by_key(|&(rank, _)| rank);
+        Some(ranked)
+    }
+
+    /// Preorder with each sibling list stably sorted by the producer's stacking rank.
+    pub fn paint_order(&self) -> Vec<u32> {
+        let mut out = Vec::with_capacity(self.items.len());
+        let mut stack: Vec<_> = self.roots.iter().rev().copied().collect();
+        let mut inline = [(0i64, 0u32); 16];
+        let mut spill = Vec::new();
+        while let Some(n) = stack.pop() {
+            out.push(n);
+            let children = &self.items[&n].children;
+            match self.rank_children(children, &mut inline, &mut spill) {
+                None => stack.extend(children.iter().rev().copied()),
+                Some(ranked) => stack.extend(ranked.iter().rev().map(|&(_, c)| c)),
+            }
+        }
+        out
     }
 
     /// The topmost node that takes input whose hit region (its frame and slop) holds the
@@ -496,36 +680,46 @@ impl Snapshot {
         if inert && self.modals.is_empty() {
             return None;
         }
-        let (n, s) = (&item.node, self.row::<Slop>(id).map_or(Slop::default(), |(s, _)| *s));
+        let n = &item.node;
         let (ox, oy) = (origin.0 + n.x, origin.1 + n.y);
         let within =
             |x: f32, y: f32, w: f32, h: f32| at.0 >= x && at.0 < x + w && at.1 >= y && at.1 < y + h;
-        let scrolls = n.flags & flag::SCROLLS != 0;
         // A ClipRect bounds descendants only, in the owner's box before its own offset (R16).
         let open = |(c, _): &(ClipRect, String)| within(ox + c.x, oy + c.y, c.width, c.height);
-        if self.row(id).is_none_or(open) {
-            let (sx, sy) = if scrolls { offset(id) } else { (0., 0.) };
-            let mut hits = self.ordered_children(id).into_iter().rev().filter_map(|c| {
+        if !item.children.is_empty() && self.row::<ClipRect>(id).is_none_or(open) {
+            let (sx, sy) = if n.flags & flag::SCROLLS != 0 { offset(id) } else { (0., 0.) };
+            let child_origin = (ox - sx, oy - sy);
+            let check = |child| {
                 self.hit_in(
-                    c,
-                    (ox - sx, oy - sy),
+                    child,
+                    child_origin,
                     at,
                     offset,
                     inert,
                     #[cfg(test)]
                     visit,
                 )
-            });
-            if let Some(hit) = hits.next() {
-                return Some(hit);
+            };
+            let mut inline = [(0i64, 0u32); 16];
+            let mut spill = Vec::new();
+            let hit = match self.rank_children(&item.children, &mut inline, &mut spill) {
+                None => item.children.iter().rev().copied().find_map(check),
+                Some(ranked) => ranked.iter().rev().find_map(|&(_, c)| check(c)),
+            };
+            if hit.is_some() {
+                return hit;
             }
         }
         #[cfg(exact_native)]
         if !self.native_pointer(id) {
             return None;
         }
+        if !takes(n.flags) || inert {
+            return None;
+        }
+        let s = self.row::<Slop>(id).map_or(Slop::default(), |(s, _)| *s);
         let (w, h) = (n.width + s.left + s.right, n.height + s.top + s.bottom);
-        (takes(n.flags) && within(ox - s.left, oy - s.top, w, h) && !inert).then_some(id)
+        within(ox - s.left, oy - s.top, w, h).then_some(id)
     }
 
     /// The node an input names, if it is still what was shown: held at the generation the
@@ -577,7 +771,7 @@ impl Snapshot {
             }
             Some(_)
                 if self.inert_reading(node, facts, self.authored_inert != 0)
-                    && !self.is_native_chrome_item(node, facts) =>
+                    && !self.is_native_chrome_item(node, facts, false) =>
             {
                 Some(TargetRefusal::Inert)
             }
@@ -611,14 +805,52 @@ impl Snapshot {
 }
 
 #[cfg(exact_scene_admission)]
+#[derive(Default)]
+struct TitleChoice {
+    depth: usize,
+    first: Option<u32>,
+    rest: Ids,
+}
+
+#[cfg(exact_scene_admission)]
+impl TitleChoice {
+    fn consider(&mut self, node: u32, depth: usize) {
+        if self.first.is_none() || depth > self.depth {
+            self.depth = depth;
+            self.first = Some(node);
+            self.rest.clear();
+        } else if depth == self.depth && self.first != Some(node) {
+            self.rest.insert(node);
+        }
+    }
+
+    fn resolve<'a, 's>(
+        &self,
+        scene: &'s Snapshot,
+        order: impl FnOnce() -> &'a [u32],
+    ) -> Option<&'s str> {
+        let first = self.first?;
+        let id = if self.rest.is_empty() {
+            first
+        } else {
+            *order().iter().rev().find(|&&id| id == first || self.rest.contains(&id))?
+        };
+        scene.row::<DocumentTitle>(id).map(|(_, title)| title.as_str())
+    }
+}
+
+#[cfg(exact_scene_admission)]
 impl Snapshot {
-    fn title_depth(&self, node: u32) -> Option<usize> {
+    fn title_scope(&self, node: u32, at_root: impl Fn(u32) -> bool) -> Option<(u32, usize)> {
         if self.authored_inert(node) {
             return None;
         }
         let mut depth = 0;
         let mut id = node;
         loop {
+            if at_root(id) {
+                return Some((id, depth));
+            }
             if self.covered.contains(&id) {
                 return None;
             }
@@ -631,7 +863,7 @@ impl Snapshot {
                     return None;
                 }
             }
-            let Some(next) = parent else { return Some(depth) };
+            let Some(next) = parent else { return Some((id, depth)) };
             id = next;
             depth += 1;
         }
@@ -639,24 +871,41 @@ impl Snapshot {
 
     /// The deepest active title, with later structural document order winning a tie.
     pub fn document_title<'a>(&self, order: impl FnOnce() -> &'a [u32]) -> Option<&str> {
-        let mut deepest = 0;
-        let mut winners = Ids::new();
+        let mut choice = TitleChoice::default();
         for (row, _) in self.sides.titles.values() {
-            let Some(depth) = self.title_depth(row.node) else { continue };
-            if depth > deepest {
-                deepest = depth;
-                winners.clear();
-            }
-            if depth == deepest {
-                winners.insert(row.node);
+            if let Some((_, depth)) = self.title_scope(row.node, |_| false) {
+                choice.consider(row.node, depth);
             }
         }
-        let id = match winners.len() {
-            0 => return None,
-            1 => *winners.first()?,
-            _ => *order().iter().rev().find(|id| winners.contains(id))?,
-        };
-        self.row::<DocumentTitle>(id).map(|(_, title)| title.as_str())
+        choice.resolve(self, order)
+    }
+
+    /// Resolve metadata within each mounted visit, including pages below the top.
+    /// Emit an absent title too so a retained item can return to its native default.
+    pub fn visit_titles<'a, 's>(
+        &'s self,
+        order: impl Fn() -> &'a [u32],
+        mut emit: impl FnMut(u64, Option<&'s str>),
+    ) {
+        let mut visits: BTreeMap<_, _> = self
+            .sides
+            .entries
+            .values()
+            .filter(|(entry, _)| entry.node != 0)
+            .map(|(entry, _)| (entry.node, (entry.visit, TitleChoice::default())))
+            .collect();
+        for (row, _) in self.sides.titles.values() {
+            let Some((root, depth)) = self.title_scope(row.node, |id| visits.contains_key(&id))
+            else {
+                continue;
+            };
+            if let Some((_, choice)) = visits.get_mut(&root) {
+                choice.consider(row.node, depth);
+            }
+        }
+        for (visit, choice) in visits.values() {
+            emit(*visit, choice.resolve(self, &order));
+        }
     }
 }
 
@@ -677,8 +926,7 @@ mod authored_inert_tests {
     use super::*;
 
     #[cfg(exact_scene_admission)]
-    #[test]
-    fn a_projected_header_keeps_its_title_only_on_an_active_route() {
+    fn nested_titles() -> Snapshot {
         let mut scene = Snapshot::default();
         scene.roots.push(1);
         for (id, children) in
@@ -688,6 +936,45 @@ mod authored_inert_tests {
             scene.put_item(Item { node, children });
         }
         scene.parents.extend([(2, 1), (3, 1), (4, 3), (5, 3)]);
+        scene
+    }
+
+    #[cfg(exact_scene_admission)]
+    #[test]
+    fn history_titles_belong_to_the_nearest_visit_even_when_covered() {
+        let mut scene = nested_titles();
+        for (visit, node) in [(11, 1), (12, 3)] {
+            let entry = Entry { visit, node, ..Entry::default() };
+            scene.sides.entries.insert(visit, (entry, String::new()));
+        }
+        for (id, title) in [(2, "Root"), (4, "Detail"), (5, "Earlier")] {
+            scene.sides.titles.insert(id.into(), (DocumentTitle::new(id), title.into()));
+        }
+        let unique = || panic!("distinct visits do not need reading order");
+        scene.covered.insert(1);
+        assert_eq!(scene.document_title(unique), None);
+        let mut titles = BTreeMap::new();
+        scene.visit_titles(
+            || &[1, 2, 3, 5, 4],
+            |visit, title| {
+                titles.insert(visit, title);
+            },
+        );
+        assert_eq!(titles, BTreeMap::from([(11, Some("Root")), (12, Some("Detail"))]));
+        scene.sides.titles.remove(&2);
+        scene.sides.titles.remove(&5);
+        scene.sides.titles.get_mut(&4).unwrap().1 = "Renamed".into();
+        let mut titles = BTreeMap::new();
+        scene.visit_titles(unique, |visit, title| {
+            titles.insert(visit, title);
+        });
+        assert_eq!(titles, BTreeMap::from([(11, None), (12, Some("Renamed"))]));
+    }
+
+    #[cfg(exact_scene_admission)]
+    #[test]
+    fn a_projected_header_keeps_its_title_only_on_an_active_route() {
+        let mut scene = nested_titles();
         for (id, title) in [(2, "Fallback"), (4, "Earlier"), (5, "Document")] {
             scene.sides.titles.insert(id.into(), (DocumentTitle::new(id), title.into()));
         }
@@ -696,10 +983,10 @@ mod authored_inert_tests {
         assert_eq!(scene.document_title(unique), Some("Fallback"));
         use exact_schema::bars::Bar;
         for bar in [Bar::Back, Bar::Hidden, Bar::Header] {
-            scene
-                .sides
-                .chrome
-                .insert(1, (Chrome::new(1, bar as u32, 0, 0, 0, 3, 0, 0, 0, 0), String::new()));
+            scene.sides.chrome.insert(
+                1,
+                (Chrome::new(1, bar as u32, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0), String::new()),
+            );
             if bar != Bar::Header {
                 assert_eq!(scene.document_title(unique), Some("Fallback"));
             }

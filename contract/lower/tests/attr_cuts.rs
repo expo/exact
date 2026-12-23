@@ -27,6 +27,22 @@ fn compile_with_sites(
     contract_lower::lower_all(&checked, &analysis, None, mapped, Profile::Web, None)
 }
 
+#[test]
+fn omitted_style_prop_costs_no_plan_bytes() {
+    let plan = |props: &str, styles: &str| {
+        let source = format!(
+            "component App:\n  view:\n    Label()\ncomponent Label({props}):\n  view:\n    text \"Ready\" {styles}\n"
+        );
+        compile(&source, false).unwrap().encode()
+    };
+    let fixed = plan("", r#"color="-exact-label" color-scheme="dark""#);
+    let optional = plan(
+        "ink: string? = none",
+        r#"color=(ink ?? "-exact-label") color-scheme=(match ink { case some(_) => none, case none => "dark" })"#,
+    );
+    assert!(fixed == optional, "an omitted ink changed the plan");
+}
+
 const SVG: &str = "svg width=32 height=32\n      ";
 const FILTER: &str = "svg width=32 height=32\n      defs\n        filter id=\"effect\"\n          ";
 const SVG_WORDS: &[(&str, &str, &str, &str)] = &[
@@ -84,18 +100,18 @@ fn refused(view: &str, hint: &str, mapped: bool) {
 
 // Plans emitted by the legacy spellings in their matching SVG contexts.
 const SVG_DIGESTS: &[&str] = &[
-    "ec181351f4658bc3c9ac362dd90f6379b22ea2ba3d7a3f4a3a9f42ac553b20cd",
-    "d6617eb91aedea11cfd8f3c132084491450c23052f96d53ee63dc45d1acf690e",
-    "89fb5b164385d2ef5cb332cd31ddc12f396ca0fb944ab32dd5d7f4eb0f5b147d",
-    "532e8c328decbdcb5f503c9c6999766ab8e4b19b09246fb944d3da0339816ed5",
-    "1dc168aef15566f0e5c431960128bd612c2d09aef7d6f8262efe39d0c2de9fcf",
-    "65ec0cffa76e522f7b8f45cf724c45fe6560e007235c55f0b336f99ff418e0b8",
-    "466523c25e2681804d57e36f5b29f537757b73acd75e8949e6e734dfdf7f9ab8",
-    "a70b3f22a763071988c3ea7a1692807dbe25b0127ea5dacf982e0c273f972de4",
-    "3056fd3351a6c2ab9fdb302fe63f3af6420ce44746029a1f7e6ecc26c42b00ae",
-    "e1558750d6e50b066d9a3941f9d09b4bc9f8007566d61ea5a46a87071272e7d1",
-    "db47e28bee6557bd41cafafc34e7882b48eb5c7290d935506c638af51aa007f3",
-    "25baa36d50922623b2c5efbccc64577840d12f927848a44f1915156b392d016f",
+    "734a3279dd3919f7c44401ae4d39fd52276f18ff28fb1cb99d3f855c765b8660",
+    "f27fde2c79c695a36a088b44be0de650f666494f7314b69a04bb2cd9c3e9efba",
+    "e2c3b93cb90a90c7710304b74862370232374d67fcdbfbbafbbd9198424560d2",
+    "d09be7deed10e6e5182618b98e7bd446d3d20a66ce216def73dbf0a853b4c270",
+    "6108ffee75a06117e64ad0dde639bd48548a4b9b836ddb0554a9bed180d699fc",
+    "467ce606fd4e7dccfca35aee248f65dd0c8cd9fe350af13544a0a911a2cb5753",
+    "523b58ca9faf5e1d5c2659d755b687230d2d798035338a098ef7ea81a8ce0bd8",
+    "c7f0120158097fee5ff0771f45326a0724a464253d6c6360d4ad7e4c62899ffb",
+    "4a5d0dd20e8dd10b366f467277bf8c3b1d5754eb6192370e85aac33baf1eb3ed",
+    "9f528f5f899e78015384c5401ea4af20014d4811023cc258cbe9302a6f4d6afc",
+    "3ca2e72eb54de057d1c07a1e9b2aad8da5e00a8eb1c3d4c45ccb7a95b10d537b",
+    "7818df4d749649fe9e58ae81c68242f824065a3a2aa86a5d1a8e9119b92dca20",
 ];
 
 #[test]
@@ -128,7 +144,7 @@ component App
         let (plan, sites) = compile_with_sites(source, mapped).unwrap();
         assert_eq!(
             sha(&plan),
-            "95810a6ab8f4f9dfad8b6cd07c630637d281f66657df66cc2ec473e6af996917",
+            "5cb58c5325c8f458a41d1a16b465c391cab6127cea210bfa494653f567fbc847",
         );
         if mapped {
             let sites = sites.unwrap();
@@ -167,6 +183,29 @@ fn prose_blocks_accept_paragraph_attributes() {
             "on an inline `text` run",
             mapped,
         );
+    }
+}
+
+#[test]
+fn rel_on_text_requires_an_inline_link() {
+    let plan = lower(
+        r#"text
+      text "Partner" href="https://example.com" rel="noopener noreferrer""#,
+        false,
+    )
+    .unwrap();
+    assert!(plan.bindings.iter().any(|row| {
+        row.kind == exact_plan::BindingKind::Prop
+            && row.id == exact_kernel_style::PropId::Rel as u16
+            && row.written
+    }));
+
+    for view in [
+        "text\n      text \"Plain\" rel=\"noopener\"",
+        r#"text "Standalone" href="https://example.com" rel="noopener""#,
+    ] {
+        let errors = lower(view, false).unwrap_err();
+        assert_eq!(errors[0].id, "lower-attr-tag", "{view}: {errors:?}");
     }
 }
 
@@ -339,7 +378,7 @@ fn authatt2_retired_spellings_are_refused_with_replacements() {
 
 /// The plan `list appearance="none"` lowered to before `listStyle` held the
 /// projection choice (the base control's build of the same view).
-const OWN_ROWS_DIGEST: &str = "9575ea4abfdcd9ad869a48c3739afb68fb8b5081491e678d1503e8b8923db92d";
+const OWN_ROWS_DIGEST: &str = "8d9022dc5081a5fe30360bb5c6e95fa36d4ef798662faa93f89a0eec297b2ddb";
 
 #[test]
 fn a_lists_projection_is_its_list_style() {
@@ -396,6 +435,40 @@ fn a_lists_projection_is_its_list_style() {
     }
 }
 
+#[test]
+fn grouped_reorder_advice_offers_two_forms_that_compile() {
+    let source = r#"component App
+  state rows = ["a", "b"]
+  state moved = ""
+  action drop(item: string, before: option<string>)
+    moved = item
+  view
+    list id="items" height=200 listStyle="inset-grouped" reorderdrop=drop
+      section
+        for item in rows key=item
+          row reorderFor="items"
+            text item
+"#;
+    let errors = compile(source, false).unwrap_err();
+    let error = &errors[0];
+    assert_eq!(error.id, "lower-reorder-collection");
+    for hint in [
+        "remove `reorderdrop` and `reorderFor`",
+        "flat `list virtualized=true` without `listStyle` or `section`",
+        "one direct `for` keyed by a string",
+    ] {
+        assert!(error.message.contains(hint), "{error}");
+    }
+    let grouped = source
+        .replace(" reorderdrop=drop", "")
+        .replace(r#" reorderFor="items""#, "");
+    compile(&grouped, false).unwrap();
+    let flat = source
+        .replace(r#"listStyle="inset-grouped""#, "virtualized=true")
+        .replace("      section\n", "");
+    compile(&flat, false).unwrap();
+}
+
 /// The press fixtures moved from `-exact-press-scale` to `:active` `scale`,
 /// each with the plan the base control's build of its old spelling encoded:
 /// the `:active` part written where the old row stood among the node's rows
@@ -404,22 +477,22 @@ const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
     (
         "press",
         include_str!("fixtures/press.contract"),
-        "91604a2a61acff0c8b1428a8df1ac5a4f90e1036b70ae5252247175f74b9b42e",
+        "a74675fbbbc6b41d3074ef3a325f5adb724b0c82a78b8e68152beb12a527a515",
     ),
     (
         "press-paint",
         include_str!("fixtures/press-paint.contract"),
-        "169d4e79652fd3d9678b5636cca617b709d4b1843fe0381e7459a96a235c5769",
+        "bceeca530709b8e6e4a97b338e4edc423a1563f4ebc7ee285544e7ae3ba9c671",
     ),
     (
         "rowsmore",
         include_str!("fixtures/rowsmore.contract"),
-        "d2e0308e76f8001dd0481bd112be7b4665f8cb1f1d097047315f1174e4256d84",
+        "e87e69a8a1a5ea3b5573044ef061b681d90afd165452d47800d17589f9892196",
     ),
     (
         "motion-feel",
         include_str!("../../corpus/motion-feel.contract"),
-        "fed4f819251d63518c540a9826df2b30c0dd54e92d2f0721ec323ab40ac95019",
+        "72da45017b8d0db79a20b57e1cbd744a6530d9b5374eff40393efeacf72ccc4c",
     ),
 ];
 

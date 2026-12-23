@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 fn signed_volume(shape: &Shape) -> f32 {
     let mut sum = 0.0f32;
-    for tri in shape.indices.chunks_exact(3) {
+    for tri in shape.indices.as_chunks::<3>().0 {
         let a = shape.vertices[tri[0] as usize].position;
         let b = shape.vertices[tri[1] as usize].position;
         let c = shape.vertices[tri[2] as usize].position;
@@ -53,7 +53,7 @@ fn assert_valid_geometry(name: &str, shape: &Shape) {
             "{name}: vertex {i} normal length {len} outside 0.998..=1.002"
         );
     }
-    for (t, tri) in shape.indices.chunks_exact(3).enumerate() {
+    for (t, tri) in shape.indices.as_chunks::<3>().0.iter().enumerate() {
         let a = shape.vertices[tri[0] as usize];
         let b = shape.vertices[tri[1] as usize];
         let c = shape.vertices[tri[2] as usize];
@@ -74,7 +74,7 @@ fn assert_closed_manifold(name: &str, shape: &Shape) {
         [p.x, p.y, p.z].map(|f| (f + 0.0).to_bits())
     };
     let mut edges = Vec::with_capacity(shape.indices.len());
-    for tri in shape.indices.chunks_exact(3) {
+    for tri in shape.indices.as_chunks::<3>().0 {
         edges.extend([
             (key(tri[0]), key(tri[1])),
             (key(tri[1]), key(tri[2])),
@@ -120,6 +120,9 @@ fn boulder_is_closed_bounded_outward_and_deterministic() {
             a.vertices, other.vertices,
             "different seeds must vary rock shape"
         );
+        let scale = 4_usize.pow(detail);
+        assert_eq!(a.vertices.len(), 10 * scale + 2);
+        assert_eq!(a.indices.len(), 60 * scale);
         assert_valid_geometry("boulder", &a);
         assert_closed_manifold("boulder", &a);
         assert!(signed_volume(&a) > 0.1, "boulder must have positive volume");

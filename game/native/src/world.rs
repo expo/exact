@@ -7,11 +7,15 @@ use exact_game_durable::Store;
 pub use exact_game_session::Held;
 use exact_game_session::{At, Bindings, DeviceEvent, Pad, PointerButton};
 use exact_game_session::{PlayerSettings, Reader, Session, Turn, Unread};
-use exact_gpu_device::Frame;
+use exact_gpu_device::{Frame, Presentation};
+use std::collections::{BTreeMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
+
+#[cfg(any(windows, test))]
+mod xinput;
 
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
 
@@ -46,6 +50,9 @@ fn next_deadline(previous: Option<Duration>, now: Duration, period: Duration) ->
     )
 }
 
+/// How long the end of a timing run waits to hear of its last frames.
+const SETTLES: Duration = Duration::from_millis(100);
+
 /// The one view a native host draws.
 pub const VIEW: ViewId = ViewId(0);
 
@@ -75,7 +82,7 @@ pub enum Event {
     /// is a minimised window, which draws nothing.
     Size([u32; 2], f64),
     Focus(bool),
-    /// Gamepad `index`'s event, from a library the window does not hold.
+    /// A scripted or externally supplied gamepad event in strict connection order.
     Pad(u32, Pad),
     /// The game's bindings changed: applied at the next tick.
     Rebind(Bindings),
@@ -111,13 +118,27 @@ pub struct Timed {
     pub ticks: [u64; 2],
     /// The phase the frame was drawn at.
     pub phase: f32,
+    /// Width and height of the drawable in pixels.
+    pub pixels: [u32; 2],
+    /// The display's number for the submission that presented the frame.
+    pub submission: u64,
+    /// The display's reply, or `None` if the run ended before it arrived.
+    pub outcome: Option<Presentation>,
+    /// Since the previous frame the view was hidden or a turn had nothing to draw.
+    pub after_still: bool,
 }
+
+/// The latest submission number and the presentation replies since the last call.
+/// Each reply carries its own submission number and can arrive out of order.
+pub type Presents<'a> = (u64, std::vec::Drain<'a, (u64, Presentation)>);
 
 /// What a live world did, for a timing report. Only a timing run (`--seconds`)
 /// keeps each frame's times; the rest are counts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Summary {
     pub times: Vec<Timed>,
+    /// The simulation at `ticks` after a timed input script finished.
+    pub script_hash: Option<u64>,
     /// The display's period when the world ended.
     pub period: Duration,
     pub first: Option<Instant>,
@@ -129,6 +150,12 @@ pub struct Summary {
     pub idle: u64,
     pub resting: u64,
     pub display: String,
+    /// Each turn without a frame in a timing run counts once, under the first
+    /// applicable reason. In order these are `suspended`, `not shown` (the
+    /// display asked for a retry), `device lost`, `minimised` (zero width or
+    /// height), `covered`, `surface unready`, `no texture acquired`,
+    /// `start arriving` and `nothing to draw`. Empty during ordinary play.
+    pub skipped: BTreeMap<&'static str, u64>,
 }
 
 /// What the world tells the window's thread.
@@ -224,6 +251,12 @@ pub trait Display {
     fn configured(&self) -> u64 {
         0
     }
+    /// Start recording on the first call and drain replies on each call. Submission
+    /// numbers increase across device recoveries. When `ended`, poll the device for
+    /// late replies. Return `None` for a display without presentation feedback.
+    fn presents(&mut self, _ended: bool) -> Option<Presents<'_>> {
+        None
+    }
     /// The adapter and the surface, for a report.
     fn describe(&self) -> String;
     /// Whether the display's device compiles shader source; one that does not is
@@ -273,6 +306,8 @@ pub enum Next {
 struct On {
     /// A frame was drawn that did not reach the screen.
     owed: bool,
+    /// Whether to omit the interval to the next frame of a timing run.
+    still: bool,
     covered: bool,
     minimised: bool,
     suspended: bool,
@@ -323,6 +358,13 @@ impl Wake {
         Wake(Arc::downgrade(events))
     }
 
+    #[cfg(all(unix, any(test, feature = "save-on-signals")))]
+    pub(crate) fn close(&self) {
+        if let Some(events) = self.0.upgrade() {
+            let _ = events.send(Event::Close);
+        }
+    }
+
     /// Wakes the loop; false when nothing is left to wake.
     pub fn wake(&self) -> bool {
         let events = self.0.upgrade();
@@ -369,8 +411,11 @@ struct SurfaceBridge {
 pub struct World {
     pub session: Session,
     pub display: Box<dyn Display>,
-    /// Keep each frame's times (a bounded timing run).
+    /// Record frame times and count turns without a frame.
     pub timing: bool,
+    pub(crate) script: Option<VecDeque<(u64, Event)>>,
+    #[cfg(any(windows, test))]
+    pad: Option<xinput::Source>,
     /// Where each frame shown is kept, whole and encoded (`--frames`).
     pub frames: Option<Vec<u8>>,
     on: On,
@@ -402,8 +447,8 @@ impl World {
         }
         let bundle = bundle.ok_or(
             "this device runs only baked shaders and the game gave no shader bundle; fix: \
-             build the game's bundle (gpu/census README, \"A game's shader bundle\") and give \
-             it to Start::shaders",
+             open game/tools/gpu-census/README.md at \"A game's shader bundle\" and pass \
+             the bundle to Start::shaders",
         )?;
         let (keys, manifest) = exact_game_render_core::ShaderKeys::decode(bundle)?;
         let prepared = self.session.prepare_shader_keys(keys)?;
@@ -423,7 +468,7 @@ impl World {
         };
         let takes = bindings.is_some();
         if let Some(bindings) = bindings {
-            if session.settings().bindings().is_none() {
+            if session.device_bindings().is_none() {
                 session.devices(bindings)?;
             }
         }
@@ -435,6 +480,9 @@ impl World {
             session,
             display,
             timing: false,
+            script: None,
+            #[cfg(any(windows, test))]
+            pad: None,
             frames: None,
             on,
             summary,
@@ -669,7 +717,13 @@ impl World {
                 return Ok(self.session.wheel_pixels(v, distance)?)
             }
             Event::PointerLock(on) => DeviceEvent::PointerLock(on),
-            Event::Focus(focused) => DeviceEvent::Focus(focused),
+            Event::Focus(focused) => {
+                #[cfg(any(windows, test))]
+                if let Some(pad) = &mut self.pad {
+                    pad.focus(focused, &mut self.session)?;
+                }
+                DeviceEvent::Focus(focused)
+            }
             Event::Pad(index, pad) => DeviceEvent::Pad(index, pad),
             Event::Rebind(bindings) => {
                 self.session.rebind(bindings)?;
@@ -715,7 +769,7 @@ impl World {
                 }
                 self.session.stop();
                 self.session.wake();
-                if on {
+                if on && self.script.is_none() {
                     self.apply(Event::Focus(false))?;
                 }
             }
@@ -730,6 +784,8 @@ impl World {
             }
         }
         if self.on.visible() != was_visible {
+            // Both edges can arrive during a single wait for a drawable.
+            self.on.still |= self.timing && was_visible;
             self.display.set_visible(self.on.visible())?;
         }
         Ok(())
@@ -833,6 +889,39 @@ impl World {
         Ok(())
     }
 
+    fn pending_input(&self) -> bool {
+        self.script.as_ref().is_some_and(|s| !s.is_empty())
+    }
+
+    fn live(&mut self, now: u64) -> Result<Turn, String> {
+        if !self.pending_input() {
+            return Ok(self.session.live(now)?);
+        }
+        // A slow frame can span both edges of a tap. Split only where input
+        // changes, keeping one clock reading and one presentation per turn.
+        let (due, phase, _) = self.session.live_due(now)?;
+        let mut script = self.script.take().unwrap();
+        let mut remaining = due;
+        while remaining > 0 {
+            let at = self.sim().tick().0;
+            while let Some((_, event)) = script.pop_front_if(|(tick, _)| *tick == at) {
+                self.apply(event)?;
+            }
+            let step = script
+                .front()
+                .map_or(remaining, |(next, _)| remaining.min(next - at));
+            self.session.advance(step)?;
+            if self.sim().tick().0 - at != step {
+                return Err(
+                    "the game paused during timed input; fix: use --held to script a resume".into(),
+                );
+            }
+            remaining -= step;
+        }
+        self.script = Some(script);
+        Ok(self.session.live_turn(due, phase)?)
+    }
+
     /// One turn: follow the size, run the ticks due at `now`, and draw if the view
     /// changed or a frame is owed, when the window can be seen. A world with nothing
     /// changing, no input and nothing owed that can be shown waits on events; a
@@ -846,6 +935,7 @@ impl World {
         self.summary.turns += 1;
         if self.on.suspended {
             self.summary.idle += 1;
+            self.skip(|| "suspended");
             return Ok(Next::Wait);
         }
         let always = self.is(Seed::AlwaysDraws);
@@ -865,9 +955,20 @@ impl World {
         // A view that cannot be shown keeps the stamp of its last frame, so what it
         // wants says nothing of motion: a world at rest stays at rest until it can.
         let wants = shows && self.session.wants_frame(VIEW)?;
+        // The same draw conditions explain an early return at rest and a
+        // turn that ran ticks without drawing.
+        let (minimised, covered) = (self.on.minimised, self.on.covered);
+        let skipped = move || match (shows, failed) {
+            (true, true) => "no texture acquired",
+            (true, false) => "nothing to draw",
+            _ if minimised => "minimised",
+            _ if covered => "covered",
+            _ => "surface unready",
+        };
         let resting = self.session.clock().resting();
         if resting && !self.session.nudged() && !owed && !wants {
             self.summary.idle += 1;
+            self.skip(skipped);
             // A deferred replacement has no main-thread request to wake a resting view.
             if acquired == Presented::Again && !ready && !self.on.covered && !self.on.minimised {
                 return Ok(Next::Sleep(self.on.period));
@@ -880,7 +981,7 @@ impl World {
         if failed && self.is(Seed::TicksSkipped) {
             self.session.stop();
         }
-        let turn = self.session.live(nanos(now))?;
+        let turn = self.live(nanos(now))?;
         if failed && self.is(Seed::TicksTwice) {
             self.session.advance(turn.ticks)?;
         }
@@ -896,21 +997,41 @@ impl World {
         let (due, phase, wants) = (turn.ticks, turn.phase, turn.draw);
         let (mut shown, mut encoded) = (None, Duration::ZERO);
         if draws && shows && !failed && (owed || wants) {
+            if self.timing && self.summary.times.is_empty() {
+                self.display.presents(false);
+            }
             shown = Some(self.draw(phase, false, &mut |_| encoded = started.elapsed())?);
         }
         let done = matches!(shown, Some(Shown::Done(_)));
         let assumed = self.is(Seed::PresentAssumed);
         self.on.owed = (self.on.owed || shown.is_some()) && !done && !assumed;
-        if done && self.timing {
-            let (ticks, encode) = ([read, self.sim().tick().0], encoded);
-            let (read, presented) = (now, now);
-            self.summary.times.push(Timed {
-                start,
-                read,
-                presented,
-                encode,
-                ticks,
-                phase,
+        if self.timing && shown.is_some() {
+            let ticks = [read, self.sim().tick().0];
+            let replies = self.display.presents(false);
+            if done {
+                self.summary.times.push(Timed {
+                    start,
+                    read: now,
+                    presented: now,
+                    encode: encoded,
+                    ticks,
+                    phase,
+                    pixels: self.session.view(VIEW)?.size_pixels(),
+                    submission: replies.as_ref().map_or(0, |r| r.0),
+                    outcome: replies.is_none().then_some(Presentation::NotReported),
+                    after_still: std::mem::take(&mut self.on.still),
+                });
+            }
+            if let Some(batch) = replies {
+                Self::answered(&mut self.summary.times, batch);
+            }
+        }
+        if !done {
+            self.skip(|| match shown {
+                Some(Shown::Again) => "not shown",
+                Some(Shown::Lost(_)) => "device lost",
+                _ if shows && !failed && !draws => "start arriving",
+                _ => skipped(),
             });
         }
         self.summary.frames += u64::from(done);
@@ -922,7 +1043,7 @@ impl World {
             Some(Shown::Done(_) | Shown::Lost(_)) => Next::Frame,
             _ if again => Next::Sleep(self.on.period),
             _ if owed => Next::Frame,
-            _ if always || !self.session.rest(wants) => {
+            _ if always || !self.session.rest(wants || self.pending_input()) => {
                 Next::Sleep(self.session.clock().until_next())
             }
             _ => {
@@ -932,21 +1053,56 @@ impl World {
         })
     }
 
+    /// Ordinary play never evaluates the reason or allocates a counter.
+    fn skip(&mut self, why: impl FnOnce() -> &'static str) {
+        if self.timing {
+            let why = why();
+            self.on.still |= why == "nothing to draw";
+            *self.summary.skipped.entry(why).or_default() += 1;
+        }
+    }
+
+    /// Gives each frame the reply to its submission. A reply to a rejected
+    /// submission has no frame and is dropped.
+    fn answered(times: &mut [Timed], (_, answers): Presents<'_>) {
+        for (submission, outcome) in answers {
+            if let Ok(at) = times.binary_search_by_key(&submission, |t| t.submission) {
+                times[at].outcome.get_or_insert(outcome);
+            }
+        }
+    }
+
+    /// Allow up to [`SETTLES`] for replies after the last turn.
+    fn settle(&mut self) {
+        let until = Instant::now() + SETTLES;
+        let times = &mut self.summary.times;
+        while Instant::now() < until {
+            let Some(batch) = self.display.presents(true) else {
+                break;
+            };
+            Self::answered(times, batch);
+            if times.iter().rev().all(|t| t.outcome.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// Runs turns on the machine's clock until a close, or until no sender is
     /// left; at rest it blocks on events. A panic or a refusal stops the world and
     /// is returned once, as its message.
-    pub fn run(self, events: Receiver<Event>) -> Note {
+    pub fn run(mut self, events: Receiver<Event>) -> Note {
         self.run_notifying(events, |_| {})
     }
 
     pub(crate) fn run_notifying(
-        mut self,
+        &mut self,
         events: Receiver<Event>,
         request: impl FnMut((bool, u32)),
     ) -> Note {
         let note = self.run_loop(events, Instant::now(), request);
         if matches!(note, Note::Closed(_)) {
-            if let Err(error) = self.persist() {
+            if let Err(error) = caught(|| self.persist()) {
                 return Note::Stopped(error);
             }
         }
@@ -987,7 +1143,7 @@ impl World {
         let mut requested = (false, 0);
         let mut publish = |world: &Self| {
             let wanted = (world.session.wants_pointer(), world.session.device_epoch());
-            if wanted != requested {
+            if world.script.is_none() && wanted != requested {
                 requested = wanted;
                 request(wanted);
             }
@@ -1057,15 +1213,28 @@ impl World {
             });
             match turn {
                 Ok(true) => {}
-                Ok(false) => {
-                    self.summary.ticks = self.session.next_tick().map_or(0, |t| t.0);
-                    self.summary.period = self.on.period;
-                    return Note::Closed(std::mem::take(&mut self.summary));
-                }
+                Ok(false) => return caught(|| self.close()).unwrap_or_else(Note::Stopped),
                 Err(message) if !self.is(Seed::PanicKeepsTicking) => return Note::Stopped(message),
                 Err(_) => {}
             }
         }
+    }
+
+    fn close(&mut self) -> Result<Note, String> {
+        if let Some(script) = &self.script {
+            if let Some((at, _)) = script.front() {
+                return Err(format!(
+                    "timing ended before input at tick {at}; fix: increase --seconds"
+                ));
+            }
+            self.summary.script_hash = Some(self.session.hash()?);
+        }
+        if self.timing {
+            self.settle();
+        }
+        self.summary.ticks = self.session.next_tick().map_or(0, |t| t.0);
+        self.summary.period = self.on.period;
+        Ok(Note::Closed(std::mem::take(&mut self.summary)))
     }
 
     /// Applies the events that come until `until` (none: until the first), then
@@ -1089,12 +1258,47 @@ impl World {
             |time: &mut _| until.map_or(Duration::MAX, |at| at.saturating_sub(Time::now(time)));
         let mut wait = left(time);
         while !self.on.closed {
-            match time.wait(events, wait) {
+            #[cfg(any(windows, test))]
+            let pad = self.pad.as_mut().filter(|_| !self.on.suspended);
+            #[cfg(any(windows, test))]
+            let timeout = pad
+                .as_ref()
+                .map_or(wait, |pad| pad.timeout(time.now(), wait));
+            #[cfg(not(any(windows, test)))]
+            let timeout = wait;
+            match time.wait(events, timeout) {
                 Ok(event) => {
-                    self.apply(event)?;
+                    // The window still owns the surface and its lifetime.
+                    if self.script.is_none()
+                        || matches!(
+                            event,
+                            Event::Size(..)
+                                | Event::Visible(_)
+                                | Event::Period(_)
+                                | Event::Redraw
+                                | Event::Suspend(_)
+                                | Event::Serve
+                                | Event::Close
+                        )
+                    {
+                        self.apply(event)?;
+                    }
                     publish(self);
                 }
-                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    #[cfg(any(windows, test))]
+                    if let Some(pad) = pad {
+                        let pending = self.session.nudged();
+                        pad.poll(time.now(), &mut self.session)?;
+                        // Only input admitted by the bindings can wake a resting game.
+                        let wake = !pending && self.session.nudged();
+                        if timeout < wait && (keep || !wake) {
+                            wait = left(time);
+                            continue;
+                        }
+                    }
+                    break;
+                }
                 Err(RecvTimeoutError::Disconnected) => return Ok(false),
             }
             wait = [Duration::ZERO, left(time)][usize::from(keep)];
@@ -1104,28 +1308,4 @@ impl World {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::next_deadline;
-    use std::time::Duration;
-
-    fn accepts_deadline(next: impl Fn(Option<Duration>, Duration, Duration) -> Duration) {
-        let period = Duration::from_nanos(16_666_667);
-        let previous = period;
-        let now = Duration::from_millis(102);
-        assert!(next(Some(previous), now, period) > now);
-    }
-
-    #[test]
-    fn an_overdue_deadline_advances_to_a_future_period() {
-        accepts_deadline(next_deadline);
-    }
-
-    #[cfg(debug_assertions)]
-    #[test]
-    fn seeded_overdue_deadline_clamped_to_now_is_refused() {
-        let seeded = |previous: Option<Duration>, now, period| {
-            previous.map_or(now + period, |at| (at + period).max(now))
-        };
-        assert!(std::panic::catch_unwind(|| accepts_deadline(seeded)).is_err());
-    }
-}
+mod tests;

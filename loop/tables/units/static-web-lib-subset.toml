@@ -1,12 +1,10 @@
-check = "cargo test -p exact-static-web --lib --bins -- --skip tokens::corpus --skip visit_writes::sensitive_fields --skip projection::nodes_tests --skip mode_census_tests::mode_binding_shape_census --skip tests::standalone_actions --skip provenance::tests --skip app_data::tests --skip route_tests::routed_publication_selects_path_binding_and_focus_landing"
-measured_ms = 2752
-budget_ms = 5600
-readings_ms = [2752, 2625, 2674, 2597, 2663]
+check = "cargo test -p exact-static-web --lib --bins -- admission:: author_admission_is_current seeded_author_guide_over_budget bindings:: chunk_api:: leaf_updates:: seeded_web_unmount --skip list_maximum_tests --skip length_tests"
+measured_ms = 2095
+budget_ms = 4200
+readings_ms = [1976, 1938, 2095, 2050, 1946]
 
 gate = true
 
-package = "exact-static-web"
+paths = ["web", "apps/web-fixture", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "bun.lock", "contract", "kernel", "location", "modules/packages", "modules/web", "package.json", "plan", "route", "toolchain/web-bake", "tools/browser", "semantics/corpus/timers/reconnect.contract", "semantics/corpus/views/labelled-controls.contract"]
 
-paths = ["web", "apps", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "bun.lock", "contract", "kernel", "location", "package.json", "plan", "route", "toolchain/web-bake", "tools/browser"]
-
-reason = "Small web refusals, retained defect seeds, binding work checks and fixture byte ratchets block. Eight slow groups (token corpus, sensitive fields, node projection, the mode census, standalone actions, provenance, app data and one routed publication) run with the whole suite hourly."
+reason = "The website guide budget, admission and binding work block with an unmount seed. Output, route and regression checks block as units of their own. static-web-lib runs every library test that is not ignored hourly, including publication matrices, component scaling, paginated requests, list maximums and computed lengths."

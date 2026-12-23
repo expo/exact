@@ -29,9 +29,7 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
   private weak var sidebar: UINavigationController?
 
   func share(_ primary: UINavigationController, frames: [CGRect]) -> Bool {
-    guard frames.count == 2, !frames[0].isEmpty, !frames[1].isEmpty,
-      frames[0].maxX == frames[1].minX || frames[1].maxX == frames[0].minX,
-      let parent, let host,
+    guard adjacentSplitColumns(frames), let parent, let host,
       sidebar === primary || (primary.parent === parent && primary.view.superview === host)
     else {
       releaseSidebar()
@@ -55,10 +53,12 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
     }
     if sidebar !== primary {
       releaseSidebar()
+      preserveSidebarEdit(primary)
+      // Ending an edit can reenter layout while the primary still has its old parent.
+      sidebar = primary
       primary.willMove(toParent: nil)
       primary.view.removeFromSuperview()
       primary.removeFromParent()
-      sidebar = primary
       preferredDisplayMode = .automatic
       displayModeButtonVisibility = .automatic
       presentsWithGesture = true
@@ -70,6 +70,8 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
 
   private func releaseSidebar() {
     guard let primary = sidebar, let parent, let host else { return }
+    preserveSidebarEdit(primary)
+    refreshSidebar(host, primary, nil, force: false)
     sidebar = nil
     setViewController(nil, for: .primary)
     preferredDisplayMode = .secondaryOnly
@@ -88,9 +90,40 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
     super.willMove(toParent: parent)
   }
 
+  // Releasing a column and mounting the same visit in a sheet can span
+  // several turns. UIKit can still move the page after didMoveToWindow.
+  private func keepEditor(_ visit: UInt64, _ stack: UINavigationController) {
+    guard let host, let page = host.controllers[visit], stack.topViewController === page,
+      let edit = SplitHost.carryEditor(page, in: host)
+    else { return }
+    host.modals.inspectorEdit = (
+      edit.body, page.view,
+      { [weak host] in
+        guard let host else { return }
+        // A compact snapshot can describe the same visit as a sheet.
+        if page.viewIfLoaded?.window == nil, host.controllers[visit] === page,
+          host.snapshot?.entries.contains(where: { $0.visit == visit }) == true
+        {
+          return
+        }
+        host.modals.inspectorEdit = nil
+        edit.restore()
+        // A presentation can suspend the keyboard while the field stays
+        // first responder. Let UIKit finish the move before refreshing it.
+        DispatchQueue.main.async { [weak input = edit.input] in
+          guard let input, input.window != nil, input.isFirstResponder else { return }
+          input.reloadInputViews()
+        }
+      }
+    )
+  }
+
   func clear() {
-    guard entry != nil else { return }
+    guard let current = entry else { return }
     entry = nil
+    if host?.entryByNode[current.node]?.visit == current.visit {
+      keepEditor(current.visit, panel)
+    }
     if let host { refreshInspectorPaint(host, panel, nil) }
     if let saved = sheetBackground {
       saved.content.backgroundColor = saved.color
@@ -119,7 +152,13 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
       if sheet.isBeingDismissed || sheet.transitionCoordinator?.isInteractive == true {
         return false
       }
+      keepEditor(next.visit, sheet)
+      let surface = sheet.presentationController?.containerView
       host.modals.retire(keeping: [])
+      // UIKit can keep the emptied sheet onscreen past a nonanimated dismissal.
+      if sheet.isBeingDismissed, let surface, !host.isDescendant(of: surface) {
+        surface.isHidden = true
+      }
     }
     entry = next
     generation = stamp
@@ -189,6 +228,16 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
     }
   }
 
+  override func viewWillTransition(
+    to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
+  ) {
+    // Expansion can detach the toolbar before the split delegate is called.
+    if isCollapsed, let sidebar, viewController(for: .compact) == nil {
+      preserveSidebarEdit(sidebar)
+    }
+    super.viewWillTransition(to: size, with: coordinator)
+  }
+
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     if entry != nil { reconcile() }
@@ -199,6 +248,10 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
     topColumnForCollapsingToProposedTopColumn proposed: UISplitViewController.Column
   ) -> UISplitViewController.Column {
     // Release the panel before UIKit can present it over the route's sheet.
+    if entry == nil, let sidebar, viewController(for: .compact) == nil {
+      preserveSidebarEdit(sidebar)
+      return .primary
+    }
     clear()
     return proposed
   }
@@ -238,14 +291,52 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
   }
 }
 
+private func adjacentSplitColumns(_ frames: [CGRect]) -> Bool {
+  guard frames.count == 2,
+    !frames[0].isEmpty, !frames[1].isEmpty
+  else { return false }
+  return frames[0].maxX == frames[1].minX || frames[1].maxX == frames[0].minX
+}
+
+@MainActor func emptyDetailFrames(
+  _ host: SessionView, outlet: UInt32, searching: Bool, projected: () -> [CGRect]
+) -> [CGRect]? {
+  let regular = host.traitCollection.horizontalSizeClass == .regular
+  guard #available(iOS 26.0, *), regular || searching,
+    let primary = host.navigation[outlet], primary.viewControllers.count == 1,
+    let tag = primary.topViewController?.viewIfLoaded?.tag, let id = UInt32(exactly: tag),
+    let entry = host.entryByNode[id], entry.outlet == outlet,
+    host.routeSplitWidths()[entry.route] != nil
+  else { return nil }
+  let frames = projected()
+  let adjacent = adjacentSplitColumns(frames)
+  // The projection can disappear before collapse or return after expansion.
+  // An empty array keeps the mounted split without placing either column.
+  if searching, let split = primary.splitViewController as? DetailSplit,
+    frames.isEmpty || (adjacent && (split.isCollapsed || !regular))
+  {
+    if split.view.frame != host.bounds { split.view.frame = host.bounds }
+    return []
+  }
+  return regular && adjacent ? frames : nil
+}
+
 @MainActor func shareSplitColumns(
   _ primary: UINavigationController, _ secondary: UINavigationController, _ frames: [CGRect]
 ) -> Bool {
   guard #available(iOS 26.0, *), let split = secondary.splitViewController as? DetailSplit else {
     return false
   }
-  return split.share(primary, frames: frames)
+  let shared = split.share(primary, frames: frames)
+  if shared, let host = split.host { refreshSidebar(host, primary, secondary, force: false) }
+  return shared
 }
+
+private func preserveSidebarEdit<T: UIViewController>(_ primary: T) {}
+
+private func refreshSidebar(
+  _: some UIView, _: UINavigationController, _: UINavigationController?, force: Bool
+) {}
 
 @MainActor func makeColumnContainer(_ host: SessionView, _ nav: UINavigationController)
   -> UIViewController
@@ -329,9 +420,9 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
       }
     #endif
   }
+  host.modals.inspectorEdit?.finish()
   return mounted
 }
 
-@inline(__always)
-private func refreshInspectorPaint<T: UIView>(_: T, _: UINavigationController, _: ExactSceneEntry?)
-{}
+private func refreshInspectorPaint(_: some UIView, _: UINavigationController, _: ExactSceneEntry?) {
+}

@@ -1,3 +1,5 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Stocktake
 
 Stocktake counts products on one device. Scan a label or enter a product code.
@@ -14,11 +16,16 @@ each `apple/` directory compile for iOS and macOS.
 ```sh
 exact build ios --sdk simulator
 exact build macos --release
-exact build ios --profile app-drop
+exact build ios --profile app-drop --unsigned
 ```
 
 For web, run `bun install --ignore-scripts --frozen-lockfile` and
 `exact build web`. Serve the result over HTTPS or localhost for camera access.
+
+For Linux, run `exact build linux` on a Linux x86-64 machine with GTK 4.
+Add `--release` for a Debian package. Because Stocktake has a camera
+provider, the package depends on `xdg-desktop-portal` and the GStreamer
+PipeWire, base, good and bad plugins.
 
 For Android, both providers use the same ZXing Core 3.5.3 binary. Fetch it
 once and verify the digest before copying it to the two provider directories.
@@ -53,11 +60,12 @@ A simulator without a camera can exercise the manual path.
 | --- | --- |
 | `local/camera` | Request access, own the preview, and read a barcode from a live frame. |
 | `local/labels` | Render a QR label without opening the camera. |
-| `local/stock` | Keep a sorted inventory in user defaults, shared preferences or browser storage. |
+| `local/stock` | Keep a sorted inventory in user defaults, shared preferences, browser storage or a file under `$XDG_DATA_HOME/exact` on Linux. If the variable is unset, the Linux host uses `.local/share/exact` in the user’s home directory. |
 | `local/pasteboard` | Write a label with the public module API and the clipboard write grant. |
 
-The scanner uses Vision on Apple, ZXing with a Camera2 surface on Android
-and a browser video stream on web. Counts are local to the current install
-or browser origin. For an Apple archive, supply `PrivacyInfo.xcprivacy`
+The scanner uses Vision on Apple, ZXing with a Camera2 surface on Android,
+a browser video stream on web, and the camera portal with GStreamer's
+`zbar` element on Linux. Counts are local to the current install or
+browser origin. For an Apple archive, supply `PrivacyInfo.xcprivacy`
 to the [release worker](../../toolchain/guides/store.md) along with the
 application icon. The manifest declares the app's use of its own defaults.

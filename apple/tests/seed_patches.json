@@ -31,6 +31,7 @@
     "chrome-scroll",
     "clears-departing-image",
     "closed-dialog-reachable",
+    "coasting-pager-keeps-touch",
     "container-swallows",
     "css-alpha",
     "css-alpha-hit",
@@ -132,6 +133,7 @@
     "image-takes-control-hit",
     "inherited-weight-lost",
     "installs-fallback-parent",
+    "ios-inactive-route-paint-through",
     "italic-dropped",
     "keeps-back-action",
     "keeps-class",
@@ -162,6 +164,7 @@
     "modal-without-name",
     "moves-scroll-clip",
     "never-acknowledges",
+    "omit-replacement",
     "omits-released-status",
     "overlaps-opposite-border",
     "pops-before-back-guard",
@@ -295,8 +298,8 @@
         "tab-without-selected"
       ],
       "infrastructure": false,
-      "find": "      var traits = role.access?.traits ?? role.traits\n      traits.formUnion(stateTraits(state))\n      if n.flags & SceneFlag.disabled != 0 {\n        traits.insert(.notEnabled)\n",
-      "replace": "      var traits = role.access?.traits ?? role.traits\n      if !seeded(\"tab-without-selected\") { traits.formUnion(stateTraits(state)) }\n      if n.flags & SceneFlag.disabled != 0 && !seeded(\"drops-disabled-trait\") {\n        traits.insert(.notEnabled)\n"
+      "find": "      var traits = role.access?.traits ?? role.traits(for: n.kind)\n      traits.formUnion(stateTraits(state))\n      if n.flags & SceneFlag.disabled != 0 {\n        traits.insert(.notEnabled)\n",
+      "replace": "      var traits = role.access?.traits ?? role.traits(for: n.kind)\n      if !seeded(\"tab-without-selected\") { traits.formUnion(stateTraits(state)) }\n      if n.flags & SceneFlag.disabled != 0 && !seeded(\"drops-disabled-trait\") {\n        traits.insert(.notEnabled)\n"
     },
     {
       "file": "Accessibility.swift",
@@ -314,8 +317,8 @@
         "dialog-behind-reachable"
       ],
       "infrastructure": false,
-      "find": "        let active = !silent && !(access.named && resolvedName().isEmpty)\n        view.isAccessibilityElement = false\n        view.accessibilityContainerType = active ? access.container : .none\n        view.accessibilityViewIsModal = active && access.modal\n        if !active {\n",
-      "replace": "        let active = !silent && !(access.named && resolvedName().isEmpty)\n        view.isAccessibilityElement = active ? seeded(\"container-swallows\") : false\n        view.accessibilityContainerType = active ? access.container : .none\n        view.accessibilityViewIsModal = active && access.modal && !seeded(\"dialog-behind-reachable\")\n        if !active {\n"
+      "find": "        let active = !silent && !(access.named && name.isEmpty)\n        view.isAccessibilityElement = false\n        view.accessibilityContainerType = active ? access.container : .none\n        view.accessibilityViewIsModal = active && access.modal\n        if !active {\n",
+      "replace": "        let active = !silent && !(access.named && name.isEmpty)\n        view.isAccessibilityElement = active ? seeded(\"container-swallows\") : false\n        view.accessibilityContainerType = active ? access.container : .none\n        view.accessibilityViewIsModal = active && access.modal && !seeded(\"dialog-behind-reachable\")\n        if !active {\n"
     },
     {
       "file": "Accessibility.swift",
@@ -323,8 +326,8 @@
         "hidden-reachable"
       ],
       "infrastructure": false,
-      "find": "        view.accessibilityElementsHidden =\n          (inert() ?? snapshot.inert(id)) || hidesAccess(state)\n      #endif\n",
-      "replace": "        view.accessibilityElementsHidden =\n          (inert() ?? snapshot.inert(id))\n          || (hidesAccess(state) && !seeded(\"hidden-reachable\"))\n      #endif\n"
+      "find": "        view.accessibilityElementsHidden =\n          (inert() ?? chromeReadoutInert(self, id, snapshot) ?? snapshot.inert(id))\n          || hidesAccess(state)\n      #endif\n",
+      "replace": "        view.accessibilityElementsHidden =\n          (inert() ?? chromeReadoutInert(self, id, snapshot) ?? snapshot.inert(id))\n          || (hidesAccess(state) && !seeded(\"hidden-reachable\"))\n      #endif\n"
     },
     {
       "file": "Accessibility.swift",
@@ -377,8 +380,8 @@
         "duplicates-voiceover-status"
       ],
       "infrastructure": false,
-      "find": "          return [element] + (role.control ? [] : children())\n",
-      "replace": "          #if STATUS_OBSERVATION\n            if role == .status && !forAutomation && seeded(\"duplicates-voiceover-status\") {\n              return [element, element]\n            }\n          #endif\n          return [element] + (role.control ? [] : children())\n"
+      "find": "          return [element] + (role.hidesChildren ? [] : children())\n",
+      "replace": "          #if STATUS_OBSERVATION\n            if role == .status && !forAutomation && seeded(\"duplicates-voiceover-status\") {\n              return [element, element]\n            }\n          #endif\n          return [element] + (role.hidesChildren ? [] : children())\n"
     },
     {
       "file": "Accessibility.swift",
@@ -420,8 +423,8 @@
         "status-ignores-exposure"
       ],
       "infrastructure": false,
-      "find": "          guard role == .status || role == .alert, accessExposed(id, in: scene),\n            accessState(id) & SceneState.liveOff == 0\n          else { return nil }\n          var parent = scene.parent(id)\n          while parent >= 0 {\n            let ancestor = UInt32(parent)\n            guard covered?.contains(ancestor) != true else { return nil }\n            guard !accessHidden(ancestor), !scene.role(ancestor).control else { return nil }\n            #if ALERTS\n              if nativeDialogOwnsAccessibility(ancestor) {\n                guard let controller = dialogues.controllers[ancestor],\n                  !(controller is UIAlertController),\n                  controller.presentingViewController != nil, !controller.isBeingDismissed,\n                  controller.viewIfLoaded?.window != nil\n                else { return nil }\n              }\n            #endif\n            parent = scene.parent(ancestor)\n          }\n",
-      "replace": "          guard role == .status || role == .alert,\n            accessState(id) & (SceneState.liveOff | SceneState.displayNone) == 0\n          else { return nil }\n          if !seeded(\"status-ignores-exposure\") {\n            guard accessExposed(id, in: scene) else { return nil }\n            var parent = scene.parent(id)\n            while parent >= 0 {\n              let ancestor = UInt32(parent)\n              guard covered?.contains(ancestor) != true else { return nil }\n              guard !accessHidden(ancestor) || seeded(\"hidden-reachable\"),\n                !scene.role(ancestor).control\n              else { return nil }\n              #if ALERTS\n                if nativeDialogOwnsAccessibility(ancestor)\n                  && !seeded(\"announces-closed-dialog-status\")\n                {\n                  guard let controller = dialogues.controllers[ancestor],\n                    !(controller is UIAlertController),\n                    controller.presentingViewController != nil, !controller.isBeingDismissed,\n                    controller.viewIfLoaded?.window != nil\n                  else { return nil }\n                }\n              #endif\n              parent = scene.parent(ancestor)\n            }\n          }\n"
+      "find": "          guard role == .status || role == .alert, statusExposed(id, role, in: scene),\n            accessState(id) & SceneState.liveOff == 0\n          else { return nil }\n          var parent = scene.parent(id)\n          while parent >= 0 {\n            let ancestor = UInt32(parent)\n            guard covered?.contains(ancestor) != true else { return nil }\n            guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }\n            #if ALERTS\n              if nativeDialogOwnsAccessibility(ancestor) {\n                guard let controller = dialogues.controllers[ancestor],\n                  !(controller is UIAlertController),\n                  controller.presentingViewController != nil, !controller.isBeingDismissed,\n                  controller.viewIfLoaded?.window != nil\n                else { return nil }\n              }\n            #endif\n            parent = scene.parent(ancestor)\n          }\n",
+      "replace": "          guard role == .status || role == .alert,\n            accessState(id) & (SceneState.liveOff | SceneState.displayNone) == 0\n          else { return nil }\n          if !seeded(\"status-ignores-exposure\") {\n            guard statusExposed(id, role, in: scene) else { return nil }\n            var parent = scene.parent(id)\n            while parent >= 0 {\n              let ancestor = UInt32(parent)\n              guard covered?.contains(ancestor) != true else { return nil }\n              guard !accessHidden(ancestor) || seeded(\"hidden-reachable\"),\n                !scene.role(ancestor).hidesChildren\n              else { return nil }\n              #if ALERTS\n                if nativeDialogOwnsAccessibility(ancestor)\n                  && !seeded(\"announces-closed-dialog-status\")\n                {\n                  guard let controller = dialogues.controllers[ancestor],\n                    !(controller is UIAlertController),\n                    controller.presentingViewController != nil, !controller.isBeingDismissed,\n                    controller.viewIfLoaded?.window != nil\n                  else { return nil }\n                }\n              #endif\n              parent = scene.parent(ancestor)\n            }\n          }\n"
     },
     {
       "file": "Accessibility.swift",
@@ -461,8 +464,8 @@
         "hidden-reachable"
       ],
       "infrastructure": false,
-      "find": "          guard let view = views[id] else { return true }\n          let hidden = (inert?(id) ?? scene.inert(id)) || concealed(Int64(id))\n          if view.accessibilityElementsHidden != hidden {\n",
-      "replace": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? scene.inert(id)) || (!seeded(\"hidden-reachable\") && concealed(Int64(id)))\n          if view.accessibilityElementsHidden != hidden {\n"
+      "find": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || concealed(Int64(id))\n          if view.accessibilityElementsHidden != hidden {\n",
+      "replace": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || (!seeded(\"hidden-reachable\") && concealed(Int64(id)))\n          if view.accessibilityElementsHidden != hidden {\n"
     },
     {
       "file": "Accessibility.swift",
@@ -480,8 +483,8 @@
         "back-reads-last"
       ],
       "infrastructure": false,
-      "find": "          return bars + content()\n        }\n",
-      "replace": "          return seeded(\"back-reads-last\") ? content() + bars : bars + content()\n        }\n"
+      "find": "          return bars + page()\n        }\n",
+      "replace": "          return seeded(\"back-reads-last\") ? page() + bars : bars + page()\n        }\n"
     },
     {
       "file": "App.swift",
@@ -489,8 +492,8 @@
         "drops-viewless-accessibility"
       ],
       "infrastructure": false,
-      "find": "          if let view = views[id] { return view }\n          guard let (parent, frame) = placement(id) else {\n            return nil\n",
-      "replace": "          if let view = views[id] { return view }\n          guard !seeded(\"drops-viewless-accessibility\"), let (parent, frame) = placement(id) else {\n            return nil\n"
+      "find": "          if let view = views[id] { return view }\n          guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {\n            return nil\n",
+      "replace": "          if let view = views[id] { return view }\n          guard !seeded(\"drops-viewless-accessibility\"), let node = snapshot.node(id), let (parent, frame) = placement(id) else {\n            return nil\n"
     },
     {
       "file": "Applier.swift",
@@ -537,8 +540,17 @@
         "skip-refused-cold-frame"
       ],
       "infrastructure": false,
-      "find": "      if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
-      "replace": "      if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
+      "find": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
+      "replace": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
+    },
+    {
+      "file": "ApplierApply.swift",
+      "seeds": [
+        "omit-replacement"
+      ],
+      "infrastructure": false,
+      "find": "    syncTabBarHostHook(self)\n",
+      "replace": "    if whole || !seeded(\"omit-replacement\") { syncTabBarHostHook(self) }\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -564,8 +576,8 @@
         "keeps-raised-tier"
       ],
       "infrastructure": false,
-      "find": "      for id in revision.raising + movedChildren\n      where (views[id] != nil) != (snapshot.node(id).map(snapshot.tier) == .view) {\n        tierChanged.append(id)\n        replaced.append(id)\n",
-      "replace": "      for id in revision.raising + movedChildren\n      where (views[id] != nil) != (snapshot.node(id).map(snapshot.tier) == .view)\n        && !seeded(\"keeps-raised-tier\")\n      {\n        tierChanged.append(id)\n        replaced.append(id)\n"
+      "find": "        guard mounted != next || (view.map { hatchBindingLost(self, id, $0) } ?? false) else {\n",
+      "replace": "        guard (mounted != next && !seeded(\"keeps-raised-tier\")) || (view.map { hatchBindingLost(self, id, $0) } ?? false) else {\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -582,8 +594,8 @@
         "tab-visits-all"
       ],
       "infrastructure": false,
-      "find": "      for id in touched { update(id, skipAccess: gates.contains(id)) }\n    #endif\n    #if NAVIGATION\n",
-      "replace": "      for id in touched { update(id, skipAccess: gates.contains(id)) }\n    #endif\n    #if NAVIGATION && NATIVE_HINTS && DEVELOPMENT\n      if seeded(\"tab-visits-all\") { for id in snapshot.all { update(id) } }\n    #endif\n    #if NAVIGATION\n"
+      "find": "        readoutRoutes.insert(route)\n        gates.insert(id)\n      }\n    }\n    #if NAVIGATION\n",
+      "replace": "        readoutRoutes.insert(route)\n        gates.insert(id)\n      }\n    }\n    #if NAVIGATION && NATIVE_HINTS && DEVELOPMENT\n      if seeded(\"tab-visits-all\") { for id in snapshot.all { update(id) } }\n    #endif\n    #if NAVIGATION\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -591,8 +603,8 @@
         "remounts-all"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    let replacedSet = Set(replaced)\n    let frames = whole ? snapshot.all : geometryFrames(geometry, replaced: replacedSet, snapshot)\n    if !whole {\n",
-      "replace": "    #endif\n    let replacedSet = Set(replaced)\n    let frames =\n      whole || seeded(\"remounts-all\")\n      ? snapshot.all : geometryFrames(geometry, replaced: replacedSet, snapshot)\n    if !whole {\n"
+      "find": "    var frames = whole ? snapshot.all : []\n    var frameSet = Set(frames)\n",
+      "replace": "    var frames = whole || seeded(\"remounts-all\") ? snapshot.all : []\n    var frameSet = Set(frames)\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -600,8 +612,8 @@
         "skips-order"
       ],
       "infrastructure": false,
-      "find": "    var (ordered, tailOrdered) = (whole ? frames : [UInt32](), [UInt32]())\n    let skipOrder = false\n    var stacked = Set<Int64>()\n",
-      "replace": "    var (ordered, tailOrdered) = (whole ? frames : [UInt32](), [UInt32]())\n    let skipOrder = seeded(\"skips-order\")\n    var stacked = Set<Int64>()\n"
+      "find": "          id, ordering: orderSet.contains(id), tail: tailSet.contains(id),\n",
+      "replace": "          id, ordering: !seeded(\"skips-order\") && orderSet.contains(id),\n          tail: !seeded(\"skips-order\") && tailSet.contains(id),\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -609,8 +621,8 @@
         "skips-descendants"
       ],
       "infrastructure": false,
-      "find": "    where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {\n      #if SCROLL || NOTES\n",
-      "replace": "    where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {\n      if seeded(\"skips-descendants\") && !touched.contains(id) { continue }\n      #if SCROLL || NOTES\n"
+      "find": "      where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {\n",
+      "replace": "      where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {\n        if seeded(\"skips-descendants\") && !touched.contains(id) { continue }\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -618,8 +630,8 @@
         "skips-sibling-outlet-order"
       ],
       "infrastructure": false,
-      "find": "      #if NAVIGATION && NATIVE_HINTS\n        if !whole && (orderSet.contains(id) || tailSet.contains(id)),\n          let outlet = navigation[id]?.view, let parent = outlet.superview\n",
-      "replace": "      #if NAVIGATION && NATIVE_HINTS\n        if !whole && (orderSet.contains(id) || tailSet.contains(id))\n          && !seeded(\"skips-sibling-outlet-order\"),\n          let outlet = navigation[id]?.view, let parent = outlet.superview\n"
+      "find": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole && (orderSet.contains(id) || tailSet.contains(id)),\n            let outlet = navigation[id]?.view, let parent = outlet.superview\n",
+      "replace": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole && (orderSet.contains(id) || tailSet.contains(id))\n            && !seeded(\"skips-sibling-outlet-order\"),\n            let outlet = navigation[id]?.view, let parent = outlet.superview\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -669,14 +681,24 @@
       "replace": "          if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }\n        }\n      #endif\n      #if BUTTON\n        if seeded(\"button-keeps-enabled-face\"), let c = view as? UIButton { c.isEnabled = true }\n      #endif\n"
     },
     {
-      "file": "ApplierApply.swift",
+      "file": "Applier.swift",
       "seeds": [
         "keeps-scroll-extent",
         "stops-scroll-at-view"
       ],
       "infrastructure": false,
-      "find": "          let size = snapshot.scrollExtent(id)\n",
-      "replace": "          if seeded(\"keeps-scroll-extent\") { continue }\n          func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n            ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n              let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n              let inner =\n                n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n                ? .zero : extent(snapshot.children(n.node), f.origin)\n              return CGSize(\n                width: max(size.width, f.maxX, inner.width),\n                height: max(size.height, f.maxY, inner.height))\n            }\n          }\n          let size = seeded(\"stops-scroll-at-view\")\n            ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id)\n"
+      "find": "        var size = scroll.contentSize\n",
+      "replace": "        if seeded(\"keeps-scroll-extent\") || seeded(\"stops-scroll-at-view\") { continue }\n        var size = scroll.contentSize\n"
+    },
+    {
+      "file": "Applier.swift",
+      "seeds": [
+        "keeps-scroll-extent",
+        "stops-scroll-at-view"
+      ],
+      "infrastructure": false,
+      "find": "        var size = snapshot.scrollExtent(id)\n",
+      "replace": "        if seeded(\"keeps-scroll-extent\") { continue }\n        func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n          ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n            let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n            let inner =\n              n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n              ? .zero : extent(snapshot.children(n.node), f.origin)\n            return CGSize(\n              width: max(size.width, f.maxX, inner.width),\n              height: max(size.height, f.maxY, inner.height))\n          }\n        }\n        var size = seeded(\"stops-scroll-at-view\")\n          ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id)\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -712,8 +734,8 @@
         "keeps-tier"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    let shownTier = textSelectionTier(self, id, tier)\n    switch shownTier {\n    case .nothing:\n      remove(id)\n",
-      "replace": "    #endif\n    #if DOCUMENT_HEAD\n      let shownTier =\n        n.kind == SceneKind.head.rawValue && seeded(\"head-mounts-view\") ? SceneTier.view : textSelectionTier(self, id, tier)\n    #else\n      let shownTier = textSelectionTier(self, id, tier)\n    #endif\n    switch shownTier {\n    case .nothing:\n      if seeded(\"keeps-tier\") { return }\n      remove(id)\n"
+      "find": "    switch presentationTier(n, snapshot) {\n    case .nothing:\n",
+      "replace": "    var shownTier = presentationTier(n, snapshot)\n    #if DOCUMENT_HEAD\n      if n.kind == SceneKind.head.rawValue && seeded(\"head-mounts-view\") { shownTier = .view }\n    #endif\n    switch shownTier {\n    case .nothing:\n      if seeded(\"keeps-tier\") { return }\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -721,8 +743,17 @@
         "keeps-class"
       ],
       "infrastructure": false,
-      "find": "      type = foregroundTextType(self, id, type)\n      if let held = views[id], Swift.type(of: held) != type { remove(id) }\n      #if APPEARANCE\n",
-      "replace": "      type = foregroundTextType(self, id, type)\n      if let held = views[id], Swift.type(of: held) != type && !seeded(\"keeps-class\") { remove(id) }\n      #if APPEARANCE\n"
+      "find": "      type = foregroundTextType(self, id, type)\n      if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {\n        remove(id)\n      }\n      #if APPEARANCE\n",
+      "replace": "      type = foregroundTextType(self, id, type)\n      if let held = views[id],\n        (Swift.type(of: held) != type && !seeded(\"keeps-class\")) || hatchBindingLost(self, id, held)\n      {\n        remove(id)\n      }\n      #if APPEARANCE\n"
+    },
+    {
+      "file": "ApplierApply.swift",
+      "seeds": [
+        "ios-inactive-route-paint-through"
+      ],
+      "infrastructure": false,
+      "find": "      func entryPlacement(_ node: UInt32) {\n        guard let entry = entryByNode[node], let c = controllers[entry.visit] else { return }\n",
+      "replace": "      func entryPlacement(_ node: UInt32) {\n        guard !seeded(\"ios-inactive-route-paint-through\"),\n          let entry = entryByNode[node], let c = controllers[entry.visit]\n        else { return }\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -744,13 +775,13 @@
       "replace": "    while parent == nil && at >= 0 {\n      if let view = views[UInt32(at)], !seeded(\"skips-entry-view\") {\n        parent = view\n        anchor = at\n      } else {\n        if let node = snapshot.node(at), !seeded(\"skips-entry-geometry\") {\n          frame.origin = CGPoint(\n"
     },
     {
-      "file": "ApplierApply.swift",
+      "file": "ChromeReadout.swift",
       "seeds": [
         "skips-order"
       ],
       "infrastructure": false,
-      "find": "    _ = mount(\n      id, ordering: ordering, tail: false, framing: framing, skipOrder: false,\n      lastView: &lv, lastLayer: &ll)\n",
-      "replace": "    _ = mount(\n      id, ordering: ordering, tail: false, framing: framing, skipOrder: seeded(\"skips-order\"),\n      lastView: &lv, lastLayer: &ll)\n"
+      "find": "    _ = s.mount(\n      id, ordering: true, tail: false, framing: live.contains(id),\n",
+      "replace": "    _ = s.mount(\n      id, ordering: !s.seeded(\"skips-order\"), tail: false, framing: live.contains(id),\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -767,8 +798,8 @@
         "presents-dialog-before-apply"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    seedCanvasRevision(&revision)\n    #if !CANVAS\n      let autofocus: [UInt32]\n    #endif\n    do {\n",
-      "replace": "    #endif\n    #if DEVELOPMENT\n      if revision.header.whole == 0\n        && [\"wrong-base\", \"drops-refusal\", \"accepts-wrong-base\", \"keeps-failure\"].contains(seed)\n      {\n        revision = Revision(exact_revision_wrong_base(revision.raw)!)\n      }\n    #endif\n    seedCanvasRevision(&revision)\n    #if DIALOG_COMMANDS && DEVELOPMENT\n      let earlyDialogAck =\n        seeded(\"presents-dialog-before-apply\") && revision.header.whole == 0\n        && {\n          let h = revision.header\n          var ack = ExactSceneAcknowledgement(\n            session: h.session, revision: h.revision, generation: h.generation)\n          return dialogues.acknowledge(session, &ack)\n        }()\n    #endif\n    #if !CANVAS\n      let autofocus: [UInt32]\n    #endif\n    do {\n"
+      "find": "    #endif\n    seedCanvasRevision(&revision)\n    let applyStops = pendingSheetStops(self, revision)\n    do {\n",
+      "replace": "    #endif\n    #if DEVELOPMENT\n      if revision.header.whole == 0\n        && [\"wrong-base\", \"drops-refusal\", \"accepts-wrong-base\", \"keeps-failure\"].contains(seed)\n      {\n        revision = Revision(exact_revision_wrong_base(revision.raw)!)\n      }\n    #endif\n    seedCanvasRevision(&revision)\n    let applyStops = pendingSheetStops(self, revision)\n    #if DIALOG_COMMANDS && DEVELOPMENT\n      let earlyDialogAck =\n        seeded(\"presents-dialog-before-apply\") && revision.header.whole == 0\n        && {\n          let h = revision.header\n          var ack = ExactSceneAcknowledgement(\n            session: h.session, revision: h.revision, generation: h.generation)\n          return dialogues.acknowledge(session, &ack)\n        }()\n    #endif\n    do {\n"
     },
     {
       "file": "ApplierTake.swift",
@@ -811,8 +842,8 @@
         "answers-moving-bar"
       ],
       "infrastructure": false,
-      "find": "      self.layoutIfNeeded()\n      self.notifyLateScrollFrame()\n      #if NAVIGATION\n        if self.barsMoving() { return }\n      #endif\n",
-      "replace": "      self.layoutIfNeeded()\n      #if DIALOG_COMMANDS && DEVELOPMENT\n        if holdDialogAck != 0 && CACurrentMediaTime() < holdDialogAck { return }\n      #endif\n      self.notifyLateScrollFrame()\n      #if NAVIGATION\n        if self.barsMoving() && !self.seeded(\"answers-moving-bar\") { return }\n      #endif\n"
+      "find": "      self.layoutIfNeeded()\n      self.notifyLateScrollFrame()\n      #if ALERTS\n        if self.dialogues.moving { return }\n      #endif\n      #if NAVIGATION\n        if self.barsMoving(ignoringPushes: true) { return }\n        let takePushLayout = self.isPushing(self.pendingPushOwner)\n        self.pendingPushOwner = nil\n      #else\n        let takePushLayout = false\n      #endif\n",
+      "replace": "      self.layoutIfNeeded()\n      #if DIALOG_COMMANDS && DEVELOPMENT\n        if holdDialogAck != 0 && CACurrentMediaTime() < holdDialogAck { return }\n      #endif\n      self.notifyLateScrollFrame()\n      #if ALERTS\n        if self.dialogues.moving { return }\n      #endif\n      #if NAVIGATION\n        if self.barsMoving(ignoringPushes: true) && !self.seeded(\"answers-moving-bar\") { return }\n        let takePushLayout = self.isPushing(self.pendingPushOwner)\n        self.pendingPushOwner = nil\n      #else\n        let takePushLayout = false\n      #endif\n"
     },
     {
       "file": "ApplierTake.swift",
@@ -879,8 +910,8 @@
         "button-ignores-colour"
       ],
       "infrastructure": false,
-      "find": "    button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n",
-      "replace": "    if !seeded(\"button-ignores-colour\") {\n      button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)\n    }\n"
+      "find": "    if let ink {\n      config.baseForegroundColor = packedControlColour(ink.light, ink.dark)\n    }\n",
+      "replace": "    if let ink, !seeded(\"button-ignores-colour\") {\n      config.baseForegroundColor = packedControlColour(ink.light, ink.dark)\n    }\n"
     },
     {
       "file": "Chrome.swift",
@@ -888,8 +919,8 @@
         "shrinks-to-outlet"
       ],
       "infrastructure": false,
-      "find": "    let whole = c.view.bounds\n    // The viewport pays only the platform's insets. An authored outlet may occupy\n",
-      "replace": "    let whole = c.view.bounds\n    if seeded(\"shrinks-to-outlet\") { return c.view.convert(content, to: self) }\n    // The viewport pays only the platform's insets. An authored outlet may occupy\n"
+      "find": "    let content = chromeRect(e)\n",
+      "replace": "    let content = chromeRect(e)\n    if seeded(\"shrinks-to-outlet\") { return c.view.convert(content, to: self) }\n"
     },
     {
       "file": "Chrome.swift",
@@ -897,8 +928,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "        let hidden = syncChromeBackBindings(for: colGroup)\n        nav.navigationBar.prefersLargeTitles = colGroup.contains { chrome($0.node)?.large == 1 }\n        for entry in colGroup {\n",
-      "replace": "        let hidden = syncChromeBackBindings(for: colGroup)\n        nav.navigationBar.prefersLargeTitles =\n          !seeded(\"chrome-large\") && colGroup.contains { chrome($0.node)?.large == 1 }\n        for entry in colGroup {\n"
+      "find": "results != nil || entries.contains { chrome($0.node)?.large == 1 }",
+      "replace": "(!column || !seeded(\"chrome-large\")) && (results != nil || entries.contains { chrome($0.node)?.large == 1 })"
     },
     {
       "file": "Chrome.swift",
@@ -906,8 +937,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "    c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never\n",
-      "replace": "    c.navigationItem.largeTitleDisplayMode = row?.large == 1 && !seeded(\"chrome-large\") ? .always : .never\n"
+      "find": "c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never",
+      "replace": "c.navigationItem.largeTitleDisplayMode = row?.large == 1 && !seeded(\"chrome-large\") ? .always : .never"
     },
     {
       "file": "Chrome.swift",
@@ -915,8 +946,8 @@
         "chrome-scroll"
       ],
       "infrastructure": false,
-      "find": "          c.setContentScrollView(scroll, for: .top)\n",
-      "replace": "          c.setContentScrollView(seeded(\"chrome-scroll\") ? nil : scroll, for: .top)\n"
+      "find": "        let reader = scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)\n",
+      "replace": "        let reader = (column && seeded(\"chrome-scroll\")) ? nil : (scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded))\n"
     },
     {
       "file": "Chrome.swift",
@@ -924,8 +955,8 @@
         "chrome-bar"
       ],
       "infrastructure": false,
-      "find": "        if col != 0 || !deferPendingNavigationBarHidden(self, outlet: outlet, hidden: hidden) {\n          nav.setNavigationBarHidden(hidden, animated: false)\n          nav.view.layoutIfNeeded()\n",
-      "replace": "        if col != 0 || !deferPendingNavigationBarHidden(self, outlet: outlet, hidden: hidden) {\n          nav.setNavigationBarHidden(seeded(\"chrome-bar\") ? !hidden : hidden, animated: false)\n          nav.view.layoutIfNeeded()\n"
+      "find": "    let hidden =\n      syncChromeBackBindings(for: entries)\n      && !(results != nil && nav.topViewController === results)\n",
+      "replace": "    let hidden = (\n      syncChromeBackBindings(for: entries)\n      && !(results != nil && nav.topViewController === results)) != (column && seeded(\"chrome-bar\"))\n"
     },
     {
       "file": "Chrome.swift",
@@ -1042,8 +1073,8 @@
         "presents-dialog-twice"
       ],
       "infrastructure": false,
-      "find": "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          show(node)\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            close(node, timing: .afterPostedTurn)\n          }\n",
-      "replace": "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          #if DEVELOPMENT\n            if host?.seeded(\"presents-dialog-twice\") == true { duplicateAfterPresentation = node }\n          #endif\n          show(node)\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            #if DEVELOPMENT\n              if host?.seeded(\"ignores-dialog-close\") == true { continue }\n            #endif\n            close(node, timing: .afterPostedTurn)\n          }\n"
+      "find": "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            close(node, timing: .afterPostedTurn)\n          }\n",
+      "replace": "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          #if DEVELOPMENT\n            if host?.seeded(\"presents-dialog-twice\") == true { duplicateAfterPresentation = node }\n          #endif\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            #if DEVELOPMENT\n              if host?.seeded(\"ignores-dialog-close\") == true { continue }\n            #endif\n            close(node, timing: .afterPostedTurn)\n          }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1076,8 +1107,8 @@
         "steals-inline-dialog"
       ],
       "infrastructure": false,
-      "find": "  func row(_ id: UInt32) -> ExactSceneDialog? {\n    guard let r: ExactSceneDialog = host?.snapshot?.row(id, .dialog), r.commanded != 0 else {\n      return nil\n    }\n    return r\n",
-      "replace": "  func row(_ id: UInt32) -> ExactSceneDialog? {\n    guard let r: ExactSceneDialog = host?.snapshot?.row(id, .dialog),\n      r.commanded != 0 || host?.seeded(\"steals-inline-dialog\") == true\n    else { return nil }\n    return r\n"
+      "find": "    return dialog?.commanded == 0 ? nil : dialog\n",
+      "replace": "    return dialog?.commanded == 0 && host?.seeded(\"steals-inline-dialog\") != true ? nil : dialog\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1085,8 +1116,8 @@
         "unscoped-dialog-access"
       ],
       "infrastructure": false,
-      "find": "    guard let presented = presenter?.presentedViewController else { return false }\n    guard !presented.isBeingDismissed, controllerIDs[ObjectIdentifier(presented)] != nil else {\n",
-      "replace": "    guard let presented = presenter?.presentedViewController else { return false }\n    if host?.seeded(\"unscoped-dialog-access\") == true { return presenter === hostController() }\n    guard !presented.isBeingDismissed, controllerIDs[ObjectIdentifier(presented)] != nil else {\n"
+      "find": "    guard let presented = presenter?.presentedViewController, !presented.isBeingDismissed,\n      controllerIDs[ObjectIdentifier(presented)] != nil\n    else { return false }\n",
+      "replace": "    guard let presented = presenter?.presentedViewController else { return false }\n    if host?.seeded(\"unscoped-dialog-access\") == true { return presenter === hostController() }\n    guard !presented.isBeingDismissed, controllerIDs[ObjectIdentifier(presented)] != nil else {\n      return false\n    }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1114,8 +1145,8 @@
         "alert-allows-inert-action"
       ],
       "infrastructure": false,
-      "find": "      #endif\n      if projectsInert && s.inert(node) { return true }\n",
-      "replace": "      #endif\n      if projectsInert && !host.seeded(\"alert-allows-inert-action\") && s.inert(node) { return true }\n"
+      "find": "      return !s.inert(node)\n",
+      "replace": "      return host.seeded(\"alert-allows-inert-action\") || !s.inert(node)\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1123,8 +1154,8 @@
         "sheet-not-sheet"
       ],
       "infrastructure": false,
-      "find": "    controller.view = content\n    controller.modalPresentationStyle = r.kind == 3 ? .popover : .pageSheet\n    if let sheet = controller as? SheetController {\n",
-      "replace": "    controller.view = content\n    controller.modalPresentationStyle =\n      r.kind == 3 ? .popover : host.seeded(\"sheet-not-sheet\") ? .fullScreen : .pageSheet\n    if let sheet = controller as? SheetController {\n"
+      "find": "    controller.modalPresentationStyle = r.kind == 3 ? .popover : .pageSheet\n",
+      "replace": "    controller.modalPresentationStyle =\n      r.kind == 3 ? .popover : host.seeded(\"sheet-not-sheet\") ? .fullScreen : .pageSheet\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1132,8 +1163,8 @@
         "keeps-inactive-dialog"
       ],
       "infrastructure": false,
-      "find": "    #if NAVIGATION\n      let ids = s.all.filter { row($0) != nil && !s.inert($0) }\n    #else\n",
-      "replace": "    #if NAVIGATION\n      let ids = s.all.filter {\n        row($0) != nil && (host.seeded(\"keeps-inactive-dialog\") || !s.inert($0))\n      }\n    #else\n"
+      "find": "    #if NAVIGATION\n      return s.all.filter { row($0) != nil && !s.inert($0) }\n    #else\n",
+      "replace": "    #if NAVIGATION\n      return s.all.filter {\n        row($0) != nil && (host?.seeded(\"keeps-inactive-dialog\") == true || !s.inert($0))\n      }\n    #else\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1177,7 +1208,7 @@
       ],
       "infrastructure": false,
       "find": "  private func focusSheet(_ phase: String, _ target: UIView?) {\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n",
-      "replace": "  private func focusSheet(_ phase: String, _ target: UIView?) {\n    guard host?.seeded(\"skips-native-sheet-focus\") != true else { return }\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n"
+      "replace": "  private func focusSheet(_ phase: String, _ target: UIView?) {\n    if phase == \"close\", host?.seeded(\"skips-native-sheet-focus\") == true {\n      auditDialogFocus(\"close-skipped\", target?.accessibilityLabel.map { [$0] } ?? [])\n      return\n    }\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1193,8 +1224,8 @@
       "file": "Dialogs.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    let target = takePresented(id)\n    dismiss(id, controller, throughPresenter: controller.presentedViewController != nil)\n    if let target {\n",
-      "replace": "    let target = takePresented(id)\n    dismiss(\n      id, controller,\n      throughPresenter: !directSeed && controller.presentedViewController != nil)\n    if let target {\n"
+      "find": "    let target = presented.removeValue(forKey: id)\n    dismiss(id, controller, throughPresenter: controller.presentedViewController != nil)\n    if let target {\n",
+      "replace": "    let target = presented.removeValue(forKey: id)\n    dismiss(\n      id, controller,\n      throughPresenter: !directSeed && controller.presentedViewController != nil)\n    if let target {\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1237,8 +1268,8 @@
         "dialog-repeats-retirement-post"
       ],
       "infrastructure": false,
-      "find": "    where presented[target.target.node]?.target.generation != target.target.generation {\n      postRetirement(target)\n    }\n",
-      "replace": "    where presented[target.target.node]?.target.generation != target.target.generation {\n      postRetirement(target)\n      if host?.seeded(\"dialog-repeats-retirement-post\") == true { postRetirement(target) }\n    }\n"
+      "find": "    where presented[target.target.node]?.shown.target.generation != target.target.generation {\n      postRetirement(target)\n    }\n",
+      "replace": "    where presented[target.target.node]?.shown.target.generation != target.target.generation {\n      postRetirement(target)\n      if host?.seeded(\"dialog-repeats-retirement-post\") == true { postRetirement(target) }\n    }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1253,8 +1284,8 @@
         "dialog-keeps-stale-request"
       ],
       "infrastructure": false,
-      "find": "    let answer = decision(pending.0, pending.1)\n    let cascaded = pendingCascaded == completed\n",
-      "replace": "    let answer = decision(pending.0, pending.1)\n    if answer == nil && host?.seeded(\"dialog-keeps-stale-request\") == true { return }\n    let cascaded = pendingCascaded == completed\n"
+      "find": "    let answer = decision(request, id)\n    let cascaded = pendingCascaded == completed\n",
+      "replace": "    let answer = decision(request, id)\n    if answer == nil && host?.seeded(\"dialog-keeps-stale-request\") == true { return }\n    let cascaded = pendingCascaded == completed\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1269,8 +1300,8 @@
         "cancel-request-ignored"
       ],
       "infrastructure": false,
-      "find": "    guard let answer, answer.generation == presented[pending.1]?.target.generation else { return }\n    if answer.allowed != 0 { close(pending.1) }\n  }\n",
-      "replace": "    guard let answer, answer.generation == presented[pending.1]?.target.generation else { return }\n    if answer.allowed != 0 || host.seeded(\"cancel-request-ignored\") { close(pending.1) }\n  }\n"
+      "find": "    guard let answer, answer.generation == presented[id]?.shown.target.generation else { return }\n    if answer.allowed != 0 { close(id) }\n  }\n",
+      "replace": "    guard let answer, answer.generation == presented[id]?.shown.target.generation else { return }\n    if answer.allowed != 0 || host.seeded(\"cancel-request-ignored\") { close(id) }\n  }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1295,8 +1326,8 @@
         "field-forgets-pending-on-blur"
       ],
       "infrastructure": false,
-      "find": "    func textFieldDidEndEditing(_ field: UITextField) {\n      #if FIELD_KEYS\n",
-      "replace": "    func textFieldDidEndEditing(_ field: UITextField) {\n      if seeded(\"field-forgets-pending-on-blur\") { dirtyFields[UInt32(clamping: field.tag)] = nil }\n      #if FIELD_KEYS\n"
+      "find": "    func textFieldDidEndEditing(_ field: UITextField) {\n      endTextInputFocus(UInt32(clamping: field.tag), field)\n",
+      "replace": "    func textFieldDidEndEditing(_ field: UITextField) {\n      if seeded(\"field-forgets-pending-on-blur\") { dirtyFields[UInt32(clamping: field.tag)] = nil }\n      endTextInputFocus(UInt32(clamping: field.tag), field)\n"
     },
     {
       "file": "FieldEvents.swift",
@@ -1314,8 +1345,8 @@
         "field-reports-reverted-change"
       ],
       "infrastructure": false,
-      "find": "        let draft = changeDrafts.removeValue(forKey: id),\n        let owner = draft.owner\n      else { return }\n      let value = readTextInput(id, input)\n      if draft.original?.utf8.elementsEqual(value.utf8) == true {\n        settleFields()\n",
-      "replace": "        let draft = changeDrafts.removeValue(forKey: id),\n        let owner = draft.owner,\n        !seeded(\"field-drops-change\")\n      else { return }\n      let value = readTextInput(id, input)\n      if draft.original?.utf8.elementsEqual(value.utf8) == true\n        && !seeded(\"field-reports-reverted-change\")\n      {\n        settleFields()\n"
+      "find": "        let draft = changeDrafts.removeValue(forKey: id),\n        var shown = draft.owner\n      else { return }\n      let value = readTextInput(id, input)\n      if draft.original?.utf8.elementsEqual(value.utf8) == true {\n        settleFields()\n",
+      "replace": "        let draft = changeDrafts.removeValue(forKey: id),\n        var shown = draft.owner,\n        !seeded(\"field-drops-change\")\n      else { return }\n      let value = readTextInput(id, input)\n      if draft.original?.utf8.elementsEqual(value.utf8) == true\n        && !seeded(\"field-reports-reverted-change\")\n      {\n        settleFields()\n"
     },
     {
       "file": "Field.swift",
@@ -1332,8 +1363,8 @@
         "field-compares-live-bytes"
       ],
       "infrastructure": false,
-      "find": "  private func writeField(_ id: UInt32, _ field: UITextField, _ live: String, _ value: String) {\n    guard live != value else { return }\n    worked(\"field-write\", id)\n",
-      "replace": "  private func writeField(_ id: UInt32, _ field: UITextField, _ live: String, _ value: String) {\n    guard\n      live != value || (seeded(\"field-compares-live-bytes\") && !live.utf8.elementsEqual(value.utf8))\n    else { return }\n    worked(\"field-write\", id)\n"
+      "find": "    if equivalent || source != .assignment, known?.utf8.elementsEqual(live.utf8) == false { return }\n",
+      "replace": "    if (equivalent && !seeded(\"field-compares-live-bytes\")) || source != .assignment, known?.utf8.elementsEqual(live.utf8) == false { return }\n"
     },
     {
       "file": "Field.swift",
@@ -1351,8 +1382,8 @@
         "field-extra-work"
       ],
       "infrastructure": false,
-      "find": "    guard acknowledgement == nil else { return }\n    for (id, delivered) in dirtyFields where !queued.contains(id) {\n",
-      "replace": "    guard acknowledgement == nil else { return }\n    #if DEVELOPMENT\n      if seeded(\"field-extra-work\") || seeded(\"field-erases-undelivered\") {\n        for (id, value) in fieldValues {\n          guard let field = views[id] as? UITextField else { continue }\n          if seeded(\"field-extra-work\") {\n            worked(\"field-answer\", id)\n            _ = readField(id, field)\n          } else if field.markedTextRange == nil {\n            writeField(id, field, readField(id, field), value)\n          }\n        }\n      }\n    #endif\n    for (id, delivered) in dirtyFields where !queued.contains(id) {\n"
+      "find": "    guard acknowledgement == nil else { return }\n    for (id, edit) in dirtyFields where !queued.contains(id) {\n",
+      "replace": "    guard acknowledgement == nil else { return }\n    #if DEVELOPMENT\n      if seeded(\"field-extra-work\") || seeded(\"field-erases-undelivered\") {\n        for (id, value) in fieldValues {\n          guard let field = views[id] as? UITextField else { continue }\n          if seeded(\"field-extra-work\") {\n            worked(\"field-answer\", id)\n            _ = readTextInput(id, field)\n          } else if field.markedTextRange == nil {\n            writeTextInput(id, field, value, from: nil, source: .assignment)\n          }\n        }\n      }\n    #endif\n    for (id, edit) in dirtyFields where !queued.contains(id) {\n"
     },
     {
       "file": "Field.swift",
@@ -1361,8 +1392,8 @@
         "field-keeps-rejected"
       ],
       "infrastructure": false,
-      "find": "    settleFieldDelivery(id, field)\n    guard let value = fieldValues[id] else { return }\n    let live = readField(id, field)\n    guard delivered?.utf8.elementsEqual(live.utf8) != false else { return }\n    writeField(id, field, live, value)\n",
-      "replace": "    settleFieldDelivery(id, field)\n    guard let value = fieldValues[id], !seeded(\"field-keeps-rejected\") || delivered == nil else {\n      return\n    }\n    let live = readField(id, field)\n    if seeded(\"field-erases-newer\") && live == value { dirtyFields[id] = .some(live) }\n    guard\n      delivered?.utf8.elementsEqual(live.utf8) != false\n        || seeded(\"field-erases-newer\")\n    else { return }\n    writeField(id, field, live, value)\n"
+      "find": "      guard let value = fieldValues[id] else { continue }\n      writeTextInput(id, field, value, from: edit.text, source: edit.source)\n",
+      "replace": "      guard let value = fieldValues[id] else { continue }\n      if seeded(\"field-keeps-rejected\") && edit.source == .input { continue }\n      let erase = seeded(\"field-erases-newer\")\n      if erase && field.textInputText == value { dirtyFields[id] = (field.textInputText, .input) }\n      writeTextInput(id, field, value, from: erase ? nil : edit.text, source: edit.source)\n"
     },
     {
       "file": "Field.swift",
@@ -1377,8 +1408,8 @@
       "file": "Field.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      if self.dirtyFields[id] == nil {\n        self.dirtyFields[id] = .some(composition.settlementText)\n      }\n",
-      "replace": "      if self.dirtyFields[id] == nil {\n        self.dirtyFields[id] = .some(writesDuringSelection ? nil : composition.settlementText)\n      }\n"
+      "find": "        self.dirtyFields[id] = (composition.settlementText, source)\n",
+      "replace": "        self.dirtyFields[id] = (writesDuringSelection ? nil : composition.settlementText, source)\n"
     },
     {
       "file": "Field.swift",
@@ -1394,8 +1425,8 @@
         "field-placeholder-colour"
       ],
       "infrastructure": false,
-      "find": "        field.attributedPlaceholder = nil\n        field.placeholder = value\n        if r.coloured != 0 {\n          field.attributedPlaceholder = NSAttributedString(\n",
-      "replace": "        field.attributedPlaceholder = nil\n        field.placeholder = seeded(\"field-placeholder\") ? \"wrong\" : value\n        if r.coloured != 0 && !seeded(\"field-placeholder-colour\") {\n          field.attributedPlaceholder = NSAttributedString(\n"
+      "find": "    (attributedPlaceholder, placeholder) = (nil, value)\n    if let colour {\n",
+      "replace": "    (attributedPlaceholder, placeholder) = (nil, textInputHost?.seeded(\"field-placeholder\") == true ? \"wrong\" : value)\n    if let colour, textInputHost?.seeded(\"field-placeholder-colour\") != true {\n"
     },
     {
       "file": "Field.swift",
@@ -1407,8 +1438,8 @@
         "field-return"
       ],
       "infrastructure": false,
-      "find": "        }\n        field.autocapitalizationType = field_capitalization(r.capitalization)\n        field.inputView = r.keyboard == 1 ? UIView(frame: .zero) : nil\n        field.keyboardType = field_keyboard(r.keyboard)\n        field.returnKeyType = field_returnkey(r.returnkey)\n        field.textContentType = fieldContent(r.content)\n        field.autocorrectionType = r.correction_off != 0 ? .no : .default\n        field.spellCheckingType = r.spelling_off != 0 ? .no : .default\n",
-      "replace": "        }\n        field.autocapitalizationType =\n          seeded(\"field-capitalization\") ? .none : field_capitalization(r.capitalization)\n        field.inputView = r.keyboard == 1 ? UIView(frame: .zero) : nil\n        field.keyboardType = seeded(\"field-keyboard\") ? .phonePad : field_keyboard(r.keyboard)\n        field.returnKeyType = seeded(\"field-return\") ? .go : field_returnkey(r.returnkey)\n        field.textContentType = seeded(\"field-content\") ? .URL : fieldContent(r.content)\n        field.autocorrectionType =\n          r.correction_off != 0 && !seeded(\"field-correction\") ? .no : .default\n        field.spellCheckingType = r.spelling_off != 0 ? .no : .default\n"
+      "find": "    let correction = secure ? (.none, .no, .no) : (cap, corr, spell)\n",
+      "replace": "    let cap: UITextAutocapitalizationType = textInputHost?.seeded(\"field-capitalization\") == true ? .none : cap\n    let kb: UIKeyboardType = textInputHost?.seeded(\"field-keyboard\") == true ? .phonePad : kb\n    let ret: UIReturnKeyType = textInputHost?.seeded(\"field-return\") == true ? .go : ret\n    let content: UITextContentType? = textInputHost?.seeded(\"field-content\") == true ? .URL : content\n    let corr: UITextAutocorrectionType = textInputHost?.seeded(\"field-correction\") == true ? .default : corr\n    let correction = secure ? (.none, .no, .no) : (cap, corr, spell)\n"
     },
     {
       "file": "Field.swift",
@@ -1416,8 +1447,8 @@
         "field-drops-marked"
       ],
       "infrastructure": false,
-      "find": "    field.textColor = ink.map { packedControlColour($0.light, $0.dark) } ?? .label\n    var readsValue = true\n",
-      "replace": "    field.textColor = ink.map { packedControlColour($0.light, $0.dark) } ?? .label\n    if seeded(\"field-drops-marked\") { field.unmarkText() }\n    var readsValue = true\n"
+      "find": "    applyTextInputDirection(id, input)\n  }\n",
+      "replace": "    applyTextInputDirection(id, input)\n    if seeded(\"field-drops-marked\"), let field { field.unmarkText() }\n  }\n"
     },
     {
       "file": "Field.swift",
@@ -1425,8 +1456,8 @@
         "field-skips-bound-change"
       ],
       "infrastructure": false,
-      "find": "      let previous = fieldValues[id]\n      if previous?.utf8.elementsEqual(value.utf8) != true {\n        fieldValues[id] = value\n",
-      "replace": "      let previous = fieldValues[id]\n      if previous?.utf8.elementsEqual(value.utf8) != true\n        && !(previous != nil && seeded(\"field-skips-bound-change\"))\n      {\n        fieldValues[id] = value\n"
+      "find": "    guard fieldValues[id]?.utf8.elementsEqual(value.utf8) != true else { return }\n    let previous = fieldValues.updateValue(value, forKey: id)\n",
+      "replace": "    guard fieldValues[id]?.utf8.elementsEqual(value.utf8) != true else { return }\n    if fieldValues[id] != nil && seeded(\"field-skips-bound-change\") { return }\n    let previous = fieldValues.updateValue(value, forKey: id)\n"
     },
     {
       "file": "Field.swift",
@@ -1434,8 +1465,8 @@
         "field-drops-postponed"
       ],
       "infrastructure": false,
-      "find": "            composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true\n          if postponed {\n",
-      "replace": "            composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true\n            && !seeded(\"field-drops-postponed\")\n          if postponed {\n"
+      "find": "    let postponed = marked && composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true\n    if postponed {\n",
+      "replace": "    let postponed = marked && composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true\n        && !seeded(\"field-drops-postponed\")\n    if postponed {\n"
     },
     {
       "file": "Field.swift",
@@ -1444,8 +1475,8 @@
         "field-resets-selection"
       ],
       "infrastructure": false,
-      "find": "      }\n    }\n  }\n",
-      "replace": "      }\n    }\n    if seeded(\"field-resets-selection\") {\n      field.selectedTextRange = field.textRange(\n        from: field.beginningOfDocument, to: field.beginningOfDocument)\n    }\n    if seeded(\"field-loses-responder\") { field.resignFirstResponder() }\n  }\n"
+      "find": "    guard textInputReadsValue(node.flags) else { return }\n",
+      "replace": "    defer {\n      if seeded(\"field-resets-selection\") {\n        input.selectedTextRange = input.textRange(from: input.beginningOfDocument, to: input.beginningOfDocument)\n      }\n      if seeded(\"field-loses-responder\") { input.resignFirstResponder() }\n    }\n    guard textInputReadsValue(node.flags) else { return }\n"
     },
     {
       "file": "Field.swift",
@@ -1454,8 +1485,8 @@
         "field-target-generation-zero"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    let target = ExactSceneTarget(\n      revision: snapshot.header.revision, node: id, generation: n.generation)\n    guard let session else {\n      #if DEVELOPMENT\n        if allowed { textSink?(target) }\n      #endif\n",
-      "replace": "    #endif\n    var target = ExactSceneTarget(\n      revision: snapshot.header.revision, node: id,\n      generation: seeded(\"field-target-generation-zero\") ? 0 : n.generation)\n    guard let session else {\n      #if DEVELOPMENT\n        if allowed && !seeded(\"field-receipt-needs-session\") { textSink?(target) }\n      #endif\n"
+      "find": "      && permitsEdit(n.flags)\n    let target = ExactSceneTarget(\n      revision: snapshot.header.revision, node: id, generation: n.generation)\n    guard let session else {\n      #if DEVELOPMENT\n        if allowed {\n",
+      "replace": "      && permitsEdit(n.flags)\n    var target = ExactSceneTarget(\n      revision: snapshot.header.revision, node: id,\n      generation: seeded(\"field-target-generation-zero\") ? 0 : n.generation)\n    guard let session else {\n      #if DEVELOPMENT\n        if allowed && !seeded(\"field-receipt-needs-session\") {\n"
     },
     {
       "file": "Field.swift",
@@ -1472,8 +1503,8 @@
         "field-repeats-composition-end"
       ],
       "infrastructure": false,
-      "find": "              if field.markedTextRange == nil { textFieldDidChangeSelection(field) }\n              return\n            } else {\n",
-      "replace": "              if field.markedTextRange == nil { textFieldDidChangeSelection(field) }\n              if !seeded(\"field-repeats-composition-end\") { return }\n            } else {\n"
+      "find": "          if input.markedTextRange == nil { textInputDidChangeSelection(input) }\n          return\n        }\n",
+      "replace": "          if input.markedTextRange == nil { textInputDidChangeSelection(input) }\n          if !seeded(\"field-repeats-composition-end\") { return }\n        }\n"
     },
     {
       "file": "Field.swift",
@@ -1481,8 +1512,8 @@
         "field-awaits-inactive-blur"
       ],
       "infrastructure": false,
-      "find": "          }\n          if n.flags & SceneFlag.fieldChange != 0 && !field.isEditing,\n            let owner = snapshot.shown(target)\n          {\n",
-      "replace": "          }\n          if n.flags & SceneFlag.fieldChange != 0 && !field.isEditing\n            && !seeded(\"field-awaits-inactive-blur\"), let owner = snapshot.shown(target)\n          {\n"
+      "find": "      if !input.textInputIsEditing, let owner = snapshot.shown(target) {\n",
+      "replace": "      if !input.textInputIsEditing && !seeded(\"field-awaits-inactive-blur\"), let owner = snapshot.shown(target) {\n"
     },
     {
       "file": "Field.swift",
@@ -1490,8 +1521,8 @@
         "field-repeats-composition-end"
       ],
       "infrastructure": false,
-      "find": "      if !marked { textFieldDidChangeSelection(field) }\n      if repeated { return }\n    }\n",
-      "replace": "      if !marked { textFieldDidChangeSelection(field) }\n      if repeated && !seeded(\"field-repeats-composition-end\") { return }\n    }\n"
+      "find": "      if !marked { textInputDidChangeSelection(input) }\n      if repeated { return }\n    }\n",
+      "replace": "      if !marked { textInputDidChangeSelection(input) }\n      if repeated && !seeded(\"field-repeats-composition-end\") { return }\n    }\n"
     },
     {
       "file": "FieldSubmit.swift",
@@ -1509,8 +1540,8 @@
         "field-accessory-without-submit"
       ],
       "infrastructure": false,
-      "find": "    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,\n      pad, submits\n    else {\n",
-      "replace": "    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,\n      pad || seeded(\"field-accessory-on-text\"), submits || seeded(\"field-accessory-without-submit\")\n    else {\n"
+      "find": "    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,\n      field.textContentType != .oneTimeCode, pad, submits\n    else {\n",
+      "replace": "    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,\n      field.textContentType != .oneTimeCode, pad || seeded(\"field-accessory-on-text\"), submits || seeded(\"field-accessory-without-submit\")\n    else {\n"
     },
     {
       "file": "FieldSubmit.swift",
@@ -1580,8 +1611,8 @@
         "scope-resolves-image-in-window"
       ],
       "infrastructure": false,
-      "find": "        guard style.tint == 1 else { return nil }\n        return packedControlColour(style.light, style.dark)\n      }\n",
-      "replace": "        guard style.tint == 1 else { return nil }\n        let colour = packedControlColour(style.light, style.dark)\n        return seeded(\"scope-resolves-image-in-window\")\n          ? colour.resolvedColor(with: traitCollection) : colour\n      }\n"
+      "find": "      return packedControlColour(style.light, style.dark)\n",
+      "replace": "      let colour = packedControlColour(style.light, style.dark)\n      return seeded(\"scope-resolves-image-in-window\")\n        ? colour.resolvedColor(with: traitCollection) : colour\n"
     },
     {
       "file": "ImageHost.swift",
@@ -1589,22 +1620,22 @@
         "image-requests-before-frame"
       ],
       "infrastructure": false,
-      "find": "      (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))\n      ? n.frame.size : nil\n",
-      "replace": "      (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))\n        && !seeded(\"image-requests-before-frame\")\n      ? n.frame.size : nil\n"
+      "find": "      (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))\n",
+      "replace": "      (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))\n        && !seeded(\"image-requests-before-frame\")\n"
     },
     {
       "file": "ImageHost.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy\n    ) { [weak self, weak view] size in\n",
-      "replace": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize, lazy: lazy\n    ) { [weak self, weak view] size in\n"
+      "find": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil\n    ) { [weak self, weak view] size in\n",
+      "replace": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil\n    ) { [weak self, weak view] size in\n"
     },
     {
       "file": "ImageHost.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "          source_count: 0)\n      #endif\n",
-      "replace": "          source_count: 0)\n      #endif\n      #if RESIDENT\n        if size != nil && argument(\"--host-seed\")?.hasSuffix(\"previous-image-report\") == true {\n          self.heldImageReport = (r, source)\n          return\n        }\n      #endif\n"
+      "find": "      self.queueImageSize(session, revision, id, n.generation, source, size)\n",
+      "replace": "      #if RESIDENT\n        if let size, argument(\"--host-seed\")?.hasSuffix(\"previous-image-report\") == true {\n          let record = ExactSceneNaturalImageSize(\n            session: session, revision: revision, node: id, generation: n.generation,\n            width: Float(size.width), height: Float(size.height), source_offset: 0, source_count: 0)\n          self.heldImageReport = (record, source)\n          return\n        }\n      #endif\n      self.queueImageSize(session, revision, id, n.generation, source, size)\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1619,8 +1650,8 @@
       "file": "ImageLoader.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    }\n    guard image.bytes <= decodedLimit else { return }\n    while decodedBytes + image.bytes > decodedLimit, !decodedOrder.isEmpty {\n      if let old = decoded.removeValue(forKey: decodedOrder.removeFirst()) {\n",
-      "replace": "    }\n    guard image.bytes <= decodedLimit || unboundedSeed else { return }\n    while !unboundedSeed, decodedBytes + image.bytes > decodedLimit, !decodedOrder.isEmpty {\n      if let old = decoded.removeValue(forKey: decodedOrder.removeFirst()) {\n"
+      "find": "    guard image.bytes <= decodedLimit else { return }\n    trimDecodedCache(to: decodedLimit - image.bytes)\n",
+      "replace": "    if !unboundedSeed {\n      guard image.bytes <= decodedLimit else { return }\n      trimDecodedCache(to: decodedLimit - image.bytes)\n    }\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1628,8 +1659,8 @@
         "image-key-without-scale"
       ],
       "infrastructure": false,
-      "find": "  private func key(_ url: URL, _ pixels: CGSize, _ fit: UInt32, _ scale: CGFloat) -> NSString {\n    return \"\\(url.absoluteString):\\(pixels.width)x\\(pixels.height):\\(fit):\\(scale)\" as NSString\n",
-      "replace": "  private func key(_ url: URL, _ pixels: CGSize, _ fit: UInt32, _ scale: CGFloat) -> NSString {\n    #if DEVELOPMENT\n      if seed == \"image-key-without-scale\" {\n        return \"\\(url.absoluteString):\\(pixels.width)x\\(pixels.height):\\(fit)\" as NSString\n      }\n    #endif\n    return \"\\(url.absoluteString):\\(pixels.width)x\\(pixels.height):\\(fit):\\(scale)\" as NSString\n"
+      "find": "  func remoteCacheKey(_ url: URL, _ pixels: CGSize, _ fit: UInt32, _ scale: CGFloat) -> NSString {\n    return \"\\(url.absoluteString):\\(pixels.width)x\\(pixels.height):\\(fit):\\(scale)\" as NSString\n",
+      "replace": "  func remoteCacheKey(_ url: URL, _ pixels: CGSize, _ fit: UInt32, _ scale: CGFloat) -> NSString {\n    #if DEVELOPMENT\n      if seed == \"image-key-without-scale\" {\n        return \"\\(url.absoluteString):\\(pixels.width)x\\(pixels.height):\\(fit)\" as NSString\n      }\n    #endif\n    return \"\\(url.absoluteString):\\(pixels.width)x\\(pixels.height):\\(fit):\\(scale)\" as NSString\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1644,8 +1675,8 @@
         "image-duplicate-request"
       ],
       "infrastructure": false,
-      "find": "    if let flight = flights[url] {\n      flight.detached = false\n      flight.lastCacheDemand = (pixels, fit, scale)\n      flight.demands[ticket] = demand\n",
-      "replace": "    if let flight = flights[url] {\n      #if DEVELOPMENT\n        if seed == \"image-duplicate-request\" {\n          requests += 1\n          requestCounts[url.absoluteString, default: 0] += 1\n          session.dataTask(with: url).resume()\n        }\n      #endif\n      flight.detached = false\n      flight.lastCacheDemand = (pixels, fit, scale)\n      flight.demands[ticket] = demand\n"
+      "find": "    if let flight = flights[url] {\n      flight.demands[ticket] = demand\n",
+      "replace": "    if let flight = flights[url] {\n      #if DEVELOPMENT\n        if seed == \"image-duplicate-request\" {\n          requests += 1\n          requestCounts[url.absoluteString, default: 0] += 1\n          session.dataTask(with: url).resume()\n        }\n      #endif\n      flight.demands[ticket] = demand\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1671,8 +1702,8 @@
         "image-status-refused"
       ],
       "infrastructure": false,
-      "find": "        if !tickets.isEmpty {\n          let accepted = result\n          #if DEVELOPMENT\n            if case .success(let image) = accepted {\n",
-      "replace": "        if !tickets.isEmpty {\n          #if DEVELOPMENT\n            let accepted =\n              self.seed == \"image-status-refused\" && statusError != nil\n              ? Result<LoadedImage, Error>.failure(statusError!) : result\n            if case .success(let image) = accepted {\n"
+      "find": "        if cacheOnly || !tickets.isEmpty {\n          let accepted = result\n          #if DEVELOPMENT\n            if case .success(let image) = accepted {\n",
+      "replace": "        if cacheOnly || !tickets.isEmpty {\n          #if DEVELOPMENT\n            let accepted =\n              self.seed == \"image-status-refused\" && statusError != nil\n              ? Result<LoadedImage, Error>.failure(statusError!) : result\n            if case .success(let image) = accepted {\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1685,8 +1716,8 @@
       "file": "ImageLoader.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "            if statusError == nil, (self.delivered?.count ?? 0) < 1024 {\n              self.rememberDelivery(url)\n            }\n",
-      "replace": "            if statusError == nil, (self.delivered?.count ?? 0) < 1024 {\n              #if DEVELOPMENT\n                if self.seed != \"image-forgets-delivery\" {\n                  self.rememberDelivery(url)\n                }\n              #else\n                self.rememberDelivery(url)\n              #endif\n            }\n"
+      "find": "              if statusError == nil, (self.delivered?.count ?? 0) < 1024 {\n                self.rememberDelivery(url)\n              }\n",
+      "replace": "              if statusError == nil, (self.delivered?.count ?? 0) < 1024 {\n                #if DEVELOPMENT\n                  if self.seed != \"image-forgets-delivery\" {\n                    self.rememberDelivery(url)\n                  }\n                #else\n                  self.rememberDelivery(url)\n                #endif\n              }\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1742,8 +1773,8 @@
       "file": "ImageView.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,\n    onNatural: ((CGSize?) -> Void)? = nil\n",
-      "replace": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, seed: String = \"\", initialSize: CGSize? = nil, lazy: Bool = false,\n    onNatural: ((CGSize?) -> Void)? = nil\n"
+      "find": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, onNatural: ((CGSize?) -> Void)? = nil\n",
+      "replace": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, seed: String = \"\", initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, onNatural: ((CGSize?) -> Void)? = nil\n"
     },
     {
       "file": "ImageView.swift",
@@ -1767,8 +1798,8 @@
         "image-clear-unreported"
       ],
       "infrastructure": false,
-      "find": "      }\n      if source.isEmpty { onNatural?(nil) }\n      if kind == 2 {\n",
-      "replace": "      }\n      if source.isEmpty && !seeded(\"image-clear-unreported\") { onNatural?(nil) }\n      if kind == 2 {\n"
+      "find": "      if source.isEmpty { onNatural?(nil) }\n",
+      "replace": "      if source.isEmpty && !seeded(\"image-clear-unreported\") { onNatural?(nil) }\n"
     },
     {
       "file": "ImageView.swift",
@@ -1776,8 +1807,8 @@
         "image-fit-swapped"
       ],
       "infrastructure": false,
-      "find": "  private func updateMode() {\n    let mode: UIView.ContentMode\n    switch fit {\n    case 2: mode = .scaleAspectFit\n",
-      "replace": "  private func updateMode() {\n    let chosen = seeded(\"image-fit-swapped\") ? (fit == 2 ? 3 : fit == 3 ? 2 : fit) : fit\n    let mode: UIView.ContentMode\n    switch chosen {\n    case 2: mode = .scaleAspectFit\n"
+      "find": "  private func updateMode() {\n    let mode: UIView.ContentMode\n    switch fit {\n",
+      "replace": "  private func updateMode() {\n    let chosen = seeded(\"image-fit-swapped\") ? (fit == 2 ? 3 : fit == 3 ? 2 : fit) : fit\n    let mode: UIView.ContentMode\n    switch chosen {\n"
     },
     {
       "file": "ImageView.swift",
@@ -1843,13 +1874,13 @@
       "replace": "    let r: ExactSceneEffect? = s.row(id, .effect)\n    let alpha = seeded(\"css-alpha\") ? CGFloat(1) : CGFloat(r?.opacity ?? 1)\n    if let view = views[id] {\n      if view.alpha != alpha { view.alpha = alpha }\n      let (cssPtr, cssAuto) = (seeded(\"css-pointer\"), seeded(\"css-pointer-auto\"))\n      if !nativeSearchField(view) && !(gated && r == nil && !cssPtr && !cssAuto) {\n        let interactive = cssPtr || (!(cssAuto && r?.interactive == 1) && r?.interactive != 0)\n        #if HOVER\n"
     },
     {
-      "file": "NativeAppearance.swift",
+      "file": "Button.swift",
       "seeds": [
         "css-disabled-dims"
       ],
       "infrastructure": false,
-      "find": "        if let button = view as? SceneButton {\n          let styled = r?.disabled_styled == 1\n          (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (\n",
-      "replace": "        if let button = view as? SceneButton {\n          let styled = r?.disabled_styled == 1 && !seeded(\"css-disabled-dims\")\n          (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (\n"
+      "find": "      let disabledStyled =\n        (node?.flags ?? 0) & SceneFlag.disabled != 0\n        && (snapshot.row(id, .effect) as ExactSceneEffect?)?.disabled_styled == 1\n",
+      "replace": "      let disabledStyled =\n        (node?.flags ?? 0) & SceneFlag.disabled != 0\n        && (snapshot.row(id, .effect) as ExactSceneEffect?)?.disabled_styled == 1\n        && !seeded(\"css-disabled-dims\")\n"
     },
     {
       "file": "NativeInput.swift",
@@ -1866,8 +1897,8 @@
         "appends-unbound-tab"
       ],
       "infrastructure": false,
-      "find": "        groups[entry.outlet, default: []].append(entry)\n      }\n      return groups\n",
-      "replace": "        groups[entry.outlet, default: []].append(entry)\n      }\n      #if DEVELOPMENT\n        if seeded(\"appends-unbound-tab\"),\n          let outlet = snapshot?.all.first(where: { groups[$0] != nil })\n        {\n          groups[outlet]! += (snapshot?.entries ?? []).filter { $0.node == 0 && $0.outlet == 0 }\n        }\n      #endif\n      return groups\n"
+      "find": "    return groups\n",
+      "replace": "    #if NATIVE_HINTS && DEVELOPMENT\n      if seeded(\"appends-unbound-tab\"),\n        let outlet = snapshot?.all.first(where: { groups[$0] != nil })\n      {\n        groups[outlet]! += (snapshot?.entries ?? []).filter { $0.node == 0 && $0.outlet == 0 }\n      }\n    #endif\n    return groups\n"
     },
     {
       "file": "Navigation.swift",
@@ -1875,8 +1906,15 @@
         "mixes-outlets"
       ],
       "infrastructure": false,
-      "find": "  func entriesForPop(_ outlet: UInt32, column: UInt32? = nil) -> [ExactSceneEntry] {\n    let rows = (entryGroups()[outlet] ?? []).filter { $0.visit < Self.placeholderVisitBit }\n",
-      "replace": "  func entriesForPop(_ outlet: UInt32, column: UInt32? = nil) -> [ExactSceneEntry] {\n    #if DEVELOPMENT\n      if seed == \"mixes-outlets\" {\n        return snapshot!.entries.filter {\n          ($0.outlet == viewportOutlet || $0.node == 0) && $0.visit < Self.placeholderVisitBit\n        }\n      }\n    #endif\n    let rows = (entryGroups()[outlet] ?? []).filter { $0.visit < Self.placeholderVisitBit }\n"
+      "find": "  func entriesForPop(_ outlet: UInt32, column: UInt32? = nil) -> [ExactSceneEntry] {\n    (entryGroups()[outlet] ?? []).filter {\n",
+      "replace": "  func entriesForPop(_ outlet: UInt32, column: UInt32? = nil) -> [ExactSceneEntry] {\n    #if DEVELOPMENT\n      if seed == \"mixes-outlets\" {\n        return snapshot!.entries.filter {\n          ($0.outlet == viewportOutlet || $0.node == 0) && $0.visit < Self.placeholderVisitBit\n        }\n      }\n    #endif\n    return (entryGroups()[outlet] ?? []).filter {\n"
+    },
+    {
+      "file": "Navigation.swift",
+      "seeds": [],
+      "infrastructure": true,
+      "find": "group.map(modalEntryController)",
+      "replace": "group.map { modalEntryController($0, forcesBackTitle: true) }"
     },
     {
       "file": "Navigation.swift",
@@ -1885,8 +1923,8 @@
         "resets-tab-stack"
       ],
       "infrastructure": false,
-      "find": "    for (outlet, group) in groups {\n      for entry in group {\n        stacks[outlet, default: []].append(modalEntryController(entry))\n      }\n    }\n",
-      "replace": "    for (outlet, group) in groups {\n      #if DEVELOPMENT\n        let resets =\n          seeded(\"resets-tab-stack\") && group.count > 1\n          && group.last.flatMap { controllers[$0.visit] }.map { c in\n            navigation[outlet]?.viewControllers.contains(c) == false\n          } == true\n      #endif\n      for entry in group {\n        stacks[outlet, default: []].append(modalEntryController(entry, forcesBackTitle: true))\n      }\n      #if DEVELOPMENT\n        if resets { stacks[outlet]?.removeLast() }\n        if seeded(\"blank-tab-top\") { stacks[outlet, default: []].append(UIViewController()) }\n      #endif\n    }\n"
+      "find": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      stacks[outlet] = group.map { modalEntryController($0, forcesBackTitle: true) }\n    }\n",
+      "replace": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      #if DEVELOPMENT\n        let resets =\n          seeded(\"resets-tab-stack\") && group.count > 1\n          && group.last.flatMap { controllers[$0.visit] }.map { c in\n            navigation[outlet]?.viewControllers.contains(c) == false\n          } == true\n      #endif\n      stacks[outlet] = group.map { modalEntryController($0, forcesBackTitle: true) }\n      #if DEVELOPMENT\n        if resets { stacks[outlet]?.removeLast() }\n        if seeded(\"blank-tab-top\") { stacks[outlet, default: []].append(UIViewController()) }\n      #endif\n    }\n"
     },
     {
       "file": "Navigation.swift",
@@ -1894,8 +1932,8 @@
         "stages-retained-pop"
       ],
       "infrastructure": false,
-      "find": "          let layer = outgoing.viewIfLoaded?.layer,\n          departingLayers.contains(layer),\n          let stack = stacks[outlet], !stack.isEmpty,\n",
-      "replace": "          let layer = outgoing.viewIfLoaded?.layer,\n          departingLayers.contains(layer) || seeded(\"stages-retained-pop\"),\n          let stack = stacks[outlet], !stack.isEmpty,\n"
+      "find": "      departingLayers.contains(layer), nav.viewControllers.dropLast().elementsEqual(stack)",
+      "replace": "      departingLayers.contains(layer) || seeded(\"stages-retained-pop\"), nav.viewControllers.dropLast().elementsEqual(stack)"
     },
     {
       "file": "Navigation.swift",
@@ -1910,8 +1948,8 @@
       "file": "Navigation.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "  }\n  func modalEntryController(_ entry: ExactSceneEntry) -> UIViewController {\n    #if NATIVE_HINTS\n",
-      "replace": "  }\n  func modalEntryController(_ entry: ExactSceneEntry, forcesBackTitle: Bool = false)\n    -> UIViewController\n  {\n    #if NATIVE_HINTS\n"
+      "find": "  }\n  func modalEntryController(_ entry: ExactSceneEntry) -> UIViewController {\n    if let existing = controllers[entry.visit] {\n",
+      "replace": "  }\n  func modalEntryController(_ entry: ExactSceneEntry, forcesBackTitle: Bool = false)\n    -> UIViewController\n  {\n    if let existing = controllers[entry.visit] {\n"
     },
     {
       "file": "Navigation.swift",
@@ -1919,8 +1957,8 @@
         "forces-back-title"
       ],
       "infrastructure": false,
-      "find": "      modalController.view = content\n      controllers[entry.visit] = modalController\n",
-      "replace": "      modalController.view = content\n      if forcesBackTitle && seeded(\"forces-back-title\") {\n        modalController.navigationItem.backButtonTitle = \"Back\"\n      }\n      controllers[entry.visit] = modalController\n"
+      "find": "    modalController.view = content\n    controllers[entry.visit] = modalController\n",
+      "replace": "    modalController.view = content\n    if forcesBackTitle && seeded(\"forces-back-title\") {\n      modalController.navigationItem.backButtonTitle = \"Back\"\n    }\n    controllers[entry.visit] = modalController\n"
     },
     {
       "file": "Navigation.swift",
@@ -1928,8 +1966,8 @@
         "skips-guarded-pop-animation"
       ],
       "infrastructure": false,
-      "find": "      guard let nav = navigation[outlet] else { continue }\n      nav.popViewController(animated: !UIAccessibility.isReduceMotionEnabled)\n      #if DEVELOPMENT\n",
-      "replace": "      guard let nav = navigation[outlet] else { continue }\n      nav.popViewController(\n        animated: !UIAccessibility.isReduceMotionEnabled && !seeded(\"skips-guarded-pop-animation\"))\n      #if DEVELOPMENT\n"
+      "find": "      let animated = !UIAccessibility.isReduceMotionEnabled\n      nav.popViewController(animated: animated)\n",
+      "replace": "      let animated = !UIAccessibility.isReduceMotionEnabled\n      nav.popViewController(animated: animated && (modal || !seeded(\"skips-guarded-pop-animation\")))\n"
     },
     {
       "file": "Applier.swift",
@@ -1973,8 +2011,8 @@
         "keeps-back-action"
       ],
       "infrastructure": false,
-      "find": "      #if DEVELOPMENT\n        worked(\"back-guard-update\", entry.node)\n",
-      "replace": "      #if DEVELOPMENT\n        if !guarded && seeded(\"keeps-back-action\") { return }\n        worked(\"back-guard-update\", entry.node)\n"
+      "find": "      worked(\"back-guard-update\", entry.node)\n",
+      "replace": "      if !guarded && seeded(\"keeps-back-action\") { return }\n      worked(\"back-guard-update\", entry.node)\n"
     },
     {
       "file": "Navigation.swift",
@@ -1989,20 +2027,11 @@
     {
       "file": "Navigation.swift",
       "seeds": [
-        "forces-back-title"
-      ],
-      "infrastructure": false,
-      "find": "      controller.view = content\n      controllers[entry.visit] = controller\n",
-      "replace": "      controller.view = content\n      if seeded(\"forces-back-title\") { controller.navigationItem.backButtonTitle = \"Back\" }\n      controllers[entry.visit] = controller\n"
-    },
-    {
-      "file": "Navigation.swift",
-      "seeds": [
         "stack-in-own-entry"
       ],
       "infrastructure": false,
-      "find": "      let placed =\n        snapshot?.entries.contains(where: { $0.node == outlet }) == true ? nil : placement(outlet)\n      var frame = bounds\n",
-      "replace": "      let placed =\n        snapshot?.entries.contains(where: { $0.node == outlet }) == true\n          && !seeded(\"stack-in-own-entry\") ? nil : placement(outlet)\n      var frame = bounds\n"
+      "find": "      let placed = entryByNode[outlet] == nil ? placement(outlet) : nil\n      var frame = bounds\n",
+      "replace": "      let placed = entryByNode[outlet] == nil || seeded(\"stack-in-own-entry\") ? placement(outlet) : nil\n      var frame = bounds\n"
     },
     {
       "file": "Navigation.swift",
@@ -2010,8 +2039,8 @@
         "repeats-cover-read"
       ],
       "infrastructure": false,
-      "find": "            let cover = readCover()\n          #else\n",
-      "replace": "            let cover = readCover()\n            if countCoverWork && seeded(\"repeats-cover-read\") { _ = readCover() }\n          #else\n"
+      "find": "          let cover = readCover()\n",
+      "replace": "          let cover = readCover()\n          #if DEVELOPMENT && OBSERVATION\n            if countCoverWork && seeded(\"repeats-cover-read\") { _ = readCover() }\n          #endif\n"
     },
     {
       "file": "Navigation.swift",
@@ -2037,8 +2066,8 @@
         "lifts-stack-outside-wrapper"
       ],
       "infrastructure": false,
-      "find": "        }\n        var target = placed?.0 ?? self\n        if installing || navigationAncestors[outlet] == nil {\n",
-      "replace": "        }\n        var target = seeded(\"lifts-stack-outside-wrapper\") ? self : placed?.0 ?? self\n        if installing || navigationAncestors[outlet] == nil {\n"
+      "find": "        }\n        var target = placed?.0 ?? self\n        if navigationAncestors[outlet] == nil {\n",
+      "replace": "        }\n        var target = seeded(\"lifts-stack-outside-wrapper\") ? self : placed?.0 ?? self\n        if navigationAncestors[outlet] == nil {\n"
     },
     {
       "file": "Navigation.swift",
@@ -2087,8 +2116,8 @@
         "skips-order"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    if let snapshot = snapshot {\n      for id in mountOrder(snapshot.all) {\n",
-      "replace": "    #endif\n    if !seeded(\"skips-order\"), let snapshot = snapshot {\n      for id in mountOrder(snapshot.all) {\n"
+      "find": "    if let snapshot, !orderParents.isEmpty {\n      for id in mountOrder(snapshot.all) {\n",
+      "replace": "    if !seeded(\"skips-order\"), let snapshot, !orderParents.isEmpty {\n      for id in mountOrder(snapshot.all) {\n"
     },
     {
       "file": "Navigation.swift",
@@ -2096,8 +2125,8 @@
         "leaves-loose-paint-behind"
       ],
       "infrastructure": false,
-      "find": "          #if APPEARANCE\n            if let layer = layers[id] {\n              view.layer.superlayer?.insertSublayer(layer, below: view.layer)\n",
-      "replace": "          #if APPEARANCE\n            if let layer = layers[id], !seeded(\"leaves-loose-paint-behind\") {\n              view.layer.superlayer?.insertSublayer(layer, below: view.layer)\n"
+      "find": "          #if APPEARANCE\n            if let layer = layers[id], !groupedPaint(self, id) {\n              view.layer.superlayer?.insertSublayer(layer, below: view.layer)\n",
+      "replace": "          #if APPEARANCE\n            if let layer = layers[id], !groupedPaint(self, id), !seeded(\"leaves-loose-paint-behind\") {\n              view.layer.superlayer?.insertSublayer(layer, below: view.layer)\n"
     },
     {
       "file": "Navigation.swift",
@@ -2105,8 +2134,8 @@
         "ignores-pop-outlet"
       ],
       "infrastructure": false,
-      "find": "    let matched: (outlet: UInt32, column: UInt32?)? =\n      navigation.first(where: { $0.value === navigationController })\n      .map { (outlet: $0.key, column: splitColumnCount($0.key) > 1 ? 0 : nil) }\n      ?? splitColumnOwner(navigationController).map { (outlet: $0.outlet, column: $0.column) }\n",
-      "replace": "    let matched: (outlet: UInt32, column: UInt32?)? =\n      navigation.first(where: {\n        $0.value === navigationController || seeded(\"ignores-pop-outlet\")\n      }).map { (outlet: $0.key, column: splitColumnCount($0.key) > 1 ? 0 : nil) }\n      ?? splitColumnOwner(navigationController).map { (outlet: $0.outlet, column: $0.column) }\n"
+      "find": "    if let outlet = navigation.first(where: { $0.value === navigationController })?.key {\n",
+      "replace": "    if let outlet = navigation.first(where: { $0.value === navigationController || seeded(\"ignores-pop-outlet\") })?.key {\n"
     },
     {
       "file": "Navigation.swift",
@@ -2127,13 +2156,13 @@
       "replace": "        let count = Int(dismissModal?.1 ?? 1)\n        for _ in 0..<max(1, count) { sink(seed == \"wrong-pop-outlet\" ? outlet &+ 1 : outlet) }\n        return\n"
     },
     {
-      "file": "Navigation.swift",
+      "file": "ModalPresent.swift",
       "seeds": [
         "allows-guarded-swipe"
       ],
       "infrastructure": false,
-      "find": "      let guarded = topViewController?.navigationItem.routeBackAction != nil\n      if guarded || interactivePopGestureRecognizer?.delegate is PopGuard {\n",
-      "replace": "      let guarded = topViewController?.navigationItem.routeBackAction != nil\n      #if DEVELOPMENT\n        if argument(\"--applier-seed\") == \"allows-guarded-swipe\" { return }\n      #endif\n      if guarded || interactivePopGestureRecognizer?.delegate is PopGuard {\n"
+      "find": "      let guarded = topViewController?.navigationItem.routeBackAction != nil\n",
+      "replace": "      let guarded = topViewController?.navigationItem.routeBackAction != nil\n      #if DEVELOPMENT\n        if argument(\"--applier-seed\") == \"allows-guarded-swipe\" { return }\n      #endif\n"
     },
     {
       "file": "Reports.swift",
@@ -2154,7 +2183,16 @@
       ],
       "infrastructure": false,
       "find": "    #if RESIDENT\n      return exact_host_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n    #elseif IMAGE_REPORTS\n      return exact_images_scrolled(session, identity, &target, offset, maximum, completed)\n    #else\n      return exact_session_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n    #endif\n  }\n",
-      "replace": "    #if RESIDENT\n      if argument(\"--host-seed\") != \"uses-core-scroll-target\" {\n        return exact_host_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n      }\n    #elseif IMAGE_REPORTS\n      if !seeded(\"uses-core-scroll-target\") {\n        return exact_images_scrolled(session, identity, &target, offset, maximum, completed)\n      }\n    #endif\n    return exact_session_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n  }\n"
+      "replace": "    #if RESIDENT\n      if argument(\"--host-seed\") != \"uses-core-scroll-target\" {\n        return exact_host_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n      }\n    #elseif IMAGE_REPORTS\n      if !seeded(\"uses-core-scroll-target\") {\n        #if DEVELOPMENT && FIELD\n          worked(\"image-scroll-post\", target.node)\n        #endif\n        return exact_images_scrolled(session, identity, &target, offset, maximum, completed)\n      }\n    #endif\n    #if DEVELOPMENT && FIELD\n      worked(\"core-scroll-post\", target.node)\n    #endif\n    return exact_session_scrolled(\n        session, identity, publicationGeneration, &target, offset, maximum, completed)\n  }\n"
+    },
+    {
+      "file": "Snap.swift",
+      "seeds": [
+        "coasting-pager-keeps-touch"
+      ],
+      "infrastructure": false,
+      "find": "    return gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n",
+      "replace": "    return argument(\"--applier-seed\") != \"coasting-pager-keeps-touch\" && gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1\n"
     },
     {
       "file": "Snap.swift",
@@ -2162,8 +2200,26 @@
         "css-snap"
       ],
       "infrastructure": false,
-      "find": "    return s.snapAreas.target(id, port, proposed, range: range, visible: visible)\n",
-      "replace": "    if seeded(\"css-snap\") { return CGPoint(x: proposed.x + 17, y: proposed.y) }\n    return s.snapAreas.target(id, port, proposed, range: range, visible: visible)\n"
+      "find": "    if view?.snapDragOrigin != nil {\n",
+      "replace": "    if view?.snapDragOrigin != nil && !seeded(\"css-snap\") {\n"
+    },
+    {
+      "file": "Snap.swift",
+      "seeds": [
+        "css-snap"
+      ],
+      "infrastructure": false,
+      "find": "      guard !scroll.isPagingEnabled else { return }\n",
+      "replace": "      guard !scroll.isPagingEnabled || seeded(\"css-snap\") else { return }\n"
+    },
+    {
+      "file": "Snap.swift",
+      "seeds": [
+        "css-snap"
+      ],
+      "infrastructure": false,
+      "find": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: view?.snapDragOrigin)\n",
+      "replace": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: view?.snapDragOrigin)\n    if view?.snapDragOrigin == nil, seeded(\"css-snap\") { target.pointee.x += 17 }\n"
     },
     {
       "file": "Style.swift",
@@ -2180,8 +2236,8 @@
         "box-swallows-press"
       ],
       "infrastructure": false,
-      "find": "    n.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0\n      && !hasGestureBridge(box)\n  {\n",
-      "replace": "    n.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0\n      && !hasGestureBridge(box)\n      && !host.seeded(\"box-swallows-press\")\n  {\n"
+      "find": "    return ignoresTouch(node) ? nil : hitSelf()\n",
+      "replace": "    return ignoresTouch(node) && box.host?.seeded(\"box-swallows-press\") != true ? nil : hitSelf()\n"
     },
     {
       "file": "Style.swift",
@@ -2200,8 +2256,8 @@
         "moves-scroll-clip"
       ],
       "infrastructure": false,
-      "find": "        scroll.clipsToBounds && r.x == 0 && r.y == 0 && CGFloat(r.width) == view.bounds.width\n          && CGFloat(r.height) == view.bounds.height\n      {\n",
-      "replace": "        scroll.clipsToBounds && r.x == 0 && r.y == 0 && CGFloat(r.width) == view.bounds.width\n          && CGFloat(r.height) == view.bounds.height && !seeded(\"moves-scroll-clip\")\n          && !seeded(\"always-masks-paint\")\n      {\n"
+      "find": "        scroll.clipsToBounds && r.x == 0 && r.y == 0\n          && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)\n          && CGFloat(r.height) == view.bounds.height\n      {\n",
+      "replace": "        scroll.clipsToBounds && r.x == 0 && r.y == 0\n          && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)\n          && CGFloat(r.height) == view.bounds.height && !seeded(\"moves-scroll-clip\")\n          && !seeded(\"always-masks-paint\")\n      {\n"
     },
     {
       "file": "Style.swift",
@@ -2209,8 +2265,8 @@
         "moves-scroll-clip"
       ],
       "infrastructure": false,
-      "find": "    (mask.frame, mask.path) = (\n      bounds,\n      CGPath(\n",
-      "replace": "    (mask.frame, mask.path) = (\n      seeded(\"moves-scroll-clip\") ? CGRect(origin: .zero, size: bounds.size) : bounds,\n      CGPath(\n"
+      "find": "    mask.frame = bounds\n",
+      "replace": "    mask.frame = seeded(\"moves-scroll-clip\") ? CGRect(origin: .zero, size: bounds.size) : bounds\n"
     },
     {
       "file": "Style.swift",
@@ -2229,6 +2285,17 @@
       "infrastructure": false,
       "find": "  func labelInk(_ ink: ExactSceneTextColour?) -> UIColor {\n    guard let ink else { return .label }\n",
       "replace": "  func labelInk(_ ink: ExactSceneTextColour?) -> UIColor {\n    guard let ink, !seeded(\"ignores-ink-row\") else { return .label }\n"
+    },
+    {
+      "file": "Style.swift",
+      "seeds": [
+        "always-masks-paint",
+        "flattens-corners",
+        "rejects-rounded-pill"
+      ],
+      "infrastructure": false,
+      "find": "    if solidDirect, let view = views[id], view is SceneBox || view is UILabel,\n",
+      "replace": "    if solidDirect, !seeded(\"always-masks-paint\"), !seeded(\"flattens-corners\"),\n      !seeded(\"rejects-rounded-pill\"), let view = views[id], view is SceneBox || view is UILabel,\n"
     },
     {
       "file": "Style.swift",
@@ -2296,8 +2363,8 @@
         "drops-test-identifiers"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    let cursor = exact_session_identifiers(\n",
-      "replace": "    #endif\n    guard !seeded(\"drops-test-identifiers\") else { return }\n    let cursor = exact_session_identifiers(\n"
+      "find": "    #endif\n    var state = (host: self, pending: [UInt32]())\n",
+      "replace": "    #endif\n    guard !seeded(\"drops-test-identifiers\") else { return }\n    var state = (host: self, pending: [UInt32]())\n"
     },
     {
       "file": "TestIdentifiers.swift",
@@ -2348,15 +2415,15 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n    let (key, cache) = (\n",
-      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (dropUL ? 1 << 58 : 0)\n    let (key, cache) = (\n"
+      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n    let cache = typoCache\n",
+      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (dropUL ? 1 << 58 : 0)\n    let cache = typoCache\n"
     },
     {
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    let next = (ObjectIdentifier(cache), text, key, white)\n",
-      "replace": "    let next = (ObjectIdentifier(cache), text, key, collapse ? white : UInt32.max)\n"
+      "find": "    let next = (ObjectIdentifier(cache), key, white)\n",
+      "replace": "    let next = (ObjectIdentifier(cache), key, collapse ? white : UInt32.max)\n"
     },
     {
       "file": "Typography.swift",
@@ -2369,8 +2436,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "        built.merge(textDecoration(dec)) { _, new in new }\n        if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }\n",
-      "replace": "        built.merge(textDecoration(dec)) { _, new in new }\n        if dropUL { built[.underlineStyle] = 0 }\n        if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }\n"
+      "find": "      attributes?.merge(textDecoration(dec)) { _, new in new }\n      if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }\n",
+      "replace": "      attributes?.merge(textDecoration(dec)) { _, new in new }\n      if dropUL { attributes?[.underlineStyle] = 0 }\n      if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }\n"
     },
     {
       "file": "Typography.swift",
@@ -2386,8 +2453,8 @@
         "viewport-never-insets"
       ],
       "infrastructure": false,
-      "find": "      let never = cover && !hasScrollInsetBar(route)\n      let policy: UIScrollView.ContentInsetAdjustmentBehavior = never ? .never : .automatic\n",
-      "replace": "      let never =\n        (cover && !hasScrollInsetBar(route) && !seeded(\"measure-caltrain-home-automatic-insets\"))\n        || seeded(\"viewport-never-insets\")\n      let policy: UIScrollView.ContentInsetAdjustmentBehavior = never ? .never : .automatic\n"
+      "find": "      let never = cover && !hasScrollInsetBar(route)\n",
+      "replace": "      let never =\n        (cover && !hasScrollInsetBar(route) && !seeded(\"measure-caltrain-home-automatic-insets\"))\n        || seeded(\"viewport-never-insets\")\n"
     },
     {
       "file": "Viewport.swift",
@@ -2395,8 +2462,8 @@
         "viewport-loses-scroll-origin"
       ],
       "infrastructure": false,
-      "find": "      let rebase = moved || (write && !created && policy == .automatic)\n",
-      "replace": "      let rebase = (moved || (write && !created && policy == .automatic)) && !seeded(\"viewport-loses-scroll-origin\")\n"
+      "find": "        scroll.contentOffset = restored\n",
+      "replace": "        scroll.contentOffset = rebase && seeded(\"viewport-loses-scroll-origin\")\n          ? CGPoint(x: restored.x, y: restored.y + 1) : restored\n"
     },
     {
       "file": "Viewport.swift",
@@ -2433,8 +2500,8 @@
         "safe-area-zero"
       ],
       "infrastructure": false,
-      "find": "    guard size != viewport || font != self.font || insets != viewportInsets else { return nil }\n    let sample = ExactSafeAreaInsets(\n      top: Float(insets.top), right: Float(insets.right),\n      bottom: Float(insets.bottom), left: Float(insets.left))\n    func send() -> Int32 {\n",
-      "replace": "    guard size != viewport || font != self.font || insets != viewportInsets else { return nil }\n    var sent = seeded(\"safe-area-zero\") ? UIEdgeInsets.zero : insets\n    #if DEVELOPMENT\n      if seeded(\"safe-area-invalid\"), !publish { sent.top = -1 }\n      if seeded(\"safe-area-mixed-rotation\"), publish,\n        (size.width > size.height) != (viewport.width > viewport.height)\n      {\n        sent = viewportInsets\n      }\n    #endif\n    let sample = ExactSafeAreaInsets(\n      top: Float(sent.top), right: Float(sent.right),\n      bottom: Float(sent.bottom), left: Float(sent.left))\n    func send() -> Int32 {\n"
+      "find": "    let changed = size != viewport || font != self.font || insets != viewportInsets\n    let sample = ExactSafeAreaInsets(\n      top: Float(insets.top), right: Float(insets.right),\n      bottom: Float(insets.bottom), left: Float(insets.left))\n    #if DEVELOPMENT\n",
+      "replace": "    let changed = size != viewport || font != self.font || insets != viewportInsets\n    var sent = seeded(\"safe-area-zero\") ? UIEdgeInsets.zero : insets\n    #if DEVELOPMENT\n      if seeded(\"safe-area-invalid\"), !publish { sent.top = -1 }\n      if seeded(\"safe-area-mixed-rotation\"), publish,\n        (size.width > size.height) != (viewport.width > viewport.height)\n      {\n        sent = viewportInsets\n      }\n    #endif\n    let sample = ExactSafeAreaInsets(\n      top: Float(sent.top), right: Float(sent.right),\n      bottom: Float(sent.bottom), left: Float(sent.left))\n    #if DEVELOPMENT\n"
     },
     {
       "file": "Viewport.swift",
@@ -2442,8 +2509,8 @@
         "safe-area-duplicate"
       ],
       "infrastructure": false,
-      "find": "    let result = send()\n    guard result >= 0 else { return sessionError() }\n",
-      "replace": "    let result = send()\n    #if DEVELOPMENT\n      if seeded(\"safe-area-duplicate\") && result > 0 {\n        _ = send()\n      }\n    #endif\n    guard result >= 0 else { return sessionError() }\n"
+      "find": "    guard let result = response else { return nil }\n    guard result >= 0 else { return sessionError() }\n",
+      "replace": "    guard let result = response else { return nil }\n    #if DEVELOPMENT\n      if seeded(\"safe-area-duplicate\") && result > 0 {\n        if changed { operationWork[\"viewport-updates\", default: 0] += 1 }\n        _ = sendViewportSample(self, session, size, font, sample, changed)\n      }\n    #endif\n    guard result >= 0 else { return sessionError() }\n"
     },
     {
       "file": "Wake.swift",

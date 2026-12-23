@@ -1,23 +1,14 @@
-//! A grouped list (LLP 1084): `list listStyle="inset-grouped"`. Its children are `section`s; a
-//! section's leading `header` and trailing `footer` are its texts and everything between them
-//! its rows. Contract checks that shape and writes the list's look as a user-agent sheet:
-//! rows prepended to the author's, so a class or an attribute of the author's replaces any of
-//! them. The web, macOS and Linux draw that sheet; iOS draws the platform's own list over the
-//! same nodes (`GroupedListIOS.swift`). The sheet holds no number of a platform's look (LLP
-//! 1115.002 D6, D8.4): each is a metric of the kernel's schema (`metrics`, a column a
-//! platform), named here and read by the kernel as its value on the platform the plan runs
-//! on. So one plan is UIKit's measured list where a host paints it as iOS has it (52-point
-//! rows in 26-point cards) and grouped `Form` on the Mac (36-point rows in 10-point cards, at
-//! most 704 points wide). What stays written here is the sheet's structure: which box is a
-//! flex row, which part grows, which row is separated. A row spans its card and is
-//! `border-box`, the platform's insets its padding (LLP 1084 D7), so a row as wide as its
-//! card stays inside it. The separator under a row is no border but the platform's
-//! decoration, which the sheet asks for (`groupedRowSeparator`) and each host draws
-//! (`Kernel::grouped_separator`, the web's page sheet).
+//! Contract expands a grouped list into sections with a header, a card of rows and a
+//! footer (LLP 1084). The sheet precedes classes and authored attributes so either
+//! can override its defaults. Each host supplies the metric values (LLP 1115.002 D6).
+//! Rows span the card. Their padding is inside that width and the host draws the
+//! separator as decoration without adding a layout box.
 
 pub(crate) mod actions;
 mod cell;
 mod inputs;
+mod inset;
+pub(crate) use inset::{list_bottom, sheet, CARD_INSET};
 mod lines;
 mod messages;
 pub(crate) use messages::folds;
@@ -203,18 +194,22 @@ pub(crate) fn split(attrs: &[Attr]) -> (Vec<Attr>, Option<Vec<Attr>>) {
     if !attrs.iter().any(|a| a.name.starts_with(MARK)) {
         return (Vec::new(), None);
     }
-    let (sheet, rest): (Vec<Attr>, Vec<Attr>) = attrs
-        .iter()
-        .cloned()
-        .partition(|a| a.name.starts_with(MARK));
-    let sheet = sheet
-        .into_iter()
-        .filter(|a| ![BUTTON_CONTEXT, SEPARATED, actions::ACTION_MARK].contains(&a.name.as_str()))
-        .map(|a| Attr {
-            name: a.name[MARK.len()..].to_owned(),
-            ..a
-        })
-        .collect();
+    let mut sheet = Vec::new();
+    let mut rest = Vec::with_capacity(attrs.len());
+    for a in attrs {
+        if let Some(stripped) = a.name.strip_prefix(MARK) {
+            if ![BUTTON_CONTEXT, SEPARATED, actions::ACTION_MARK].contains(&a.name.as_str()) {
+                sheet.push(Attr {
+                    name: stripped.to_owned(),
+                    value: a.value.clone(),
+                    span: a.span,
+                    written: a.written,
+                });
+            }
+        } else {
+            rest.push(a.clone());
+        }
+    }
     (sheet, Some(rest))
 }
 fn s(name: &str, value: &str, span: Span) -> Attr {
@@ -232,12 +227,15 @@ fn mv(metric_name: &str, span: Span) -> Expr {
     Expr::Str(metric(metric_name), span)
 }
 
-pub(crate) fn covers_viewport(roots: &[Node]) -> bool {
+// A computed fit can change after launch. Already cleared sides read zero.
+pub(crate) fn may_cover_viewport(roots: &[Node]) -> bool {
     let Some(Node::Element { attrs, .. }) = roots.first() else {
         return false;
     };
-    attrs.iter().any(|a| {
-        a.name == "viewport-fit" && matches!(&a.value, Expr::Str(value, _) if value == "cover")
+    attrs.iter().any(|a| match (a.name.as_str(), &a.value) {
+        ("viewport-fit", Expr::Str(value, _)) => value == "cover",
+        ("viewport-fit", _) => true,
+        _ => false,
     })
 }
 
@@ -253,10 +251,15 @@ pub(crate) fn list_rows(style: &'static str, span: Span, cover: bool, attrs: &[A
         m("background-color", ground, span),
         s("listStyle", style, span),
     ];
+    if let Some((_, value)) = list_bottom(Some(style), span) {
+        sheet.push(attr("padding-bottom", value, span));
+    }
     if cover {
         sheet.extend(side_rows(attrs, &[], span));
     }
-    split(&sheet).0
+    let mut rows = split(&sheet).0;
+    rows.extend(attrs.iter().filter(|a| a.name != CARD_INSET).cloned());
+    rows
 }
 
 /// A direct projection wins. Otherwise a class choice supplies a
@@ -366,7 +369,7 @@ impl ClassRows<'_> {
 /// group the web draws; UIKit's section). `class` finds the rows a section's
 /// `class` gives it.
 pub(crate) fn sections(
-    style: &'static str,
+    list: inset::Sheet,
     children: &[Node],
     class: ClassRows<'_>,
     declaration_arms: &HashSet<(u32, u8)>,
@@ -379,7 +382,7 @@ pub(crate) fn sections(
             // share its body with others, or come after nothing.
             let first = i == 0 && matches!(child, Node::Element { .. });
             over(child, &mut |node| {
-                section(style, node, first, class, declaration_arms)
+                section(list, node, first, class, declaration_arms)
             })
         })
         .collect()
@@ -407,7 +410,7 @@ fn shown_or_hidden(value: &Expr) -> bool {
 }
 
 fn section(
-    style: &'static str,
+    list: inset::Sheet,
     node: &Node,
     first: bool,
     class: ClassRows<'_>,
@@ -425,6 +428,7 @@ fn section(
         unreachable!("`over` passes elements")
     };
     let span = *span;
+    let style = list.style;
     if tag != "section" {
         return err(
             "lower-grouped-list",
@@ -607,15 +611,10 @@ fn section(
             unreachable!("a header or footer is an element")
         };
         let span = *span;
-        let edge = match style {
-            "inset-grouped" => "label-inset",
-            "grouped" => "label-inset-edge",
-            _ => "label-inset-plain",
-        };
         let mut rows = vec![
             s("box-sizing", "border-box", span),
-            m("padding-left", edge, span),
-            m("padding-right", edge, span),
+            list.padding("padding-left", span),
+            list.padding("padding-right", span),
         ];
         rows.extend(if footer {
             [
@@ -682,7 +681,10 @@ fn section(
         _ => (None, None),
     };
     if let Some(edge) = edge {
-        group.extend([m("margin-left", edge, span), m("margin-right", edge, span)]);
+        group.extend([
+            list.margin("margin-left", edge, span),
+            list.margin("margin-right", edge, span),
+        ]);
     }
     // No card, no card corners to clip a header image to; their curve is the platform's (the Mac's continuous).
     if let Some(corner) = corner.filter(|_| !cardless) {
@@ -1019,20 +1021,13 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
         };
     }
     let stack = text_stack(class.cx, children);
-    // A stack of lines in the row (an author's `column` that is not the
-    // subtitle cell) keeps the cell's margins, as a hand-built cell pins its
-    // content to its content view's: the subtitle cell's space above and
-    // below (15 on iOS), as a `column` row has it. On the stack, not the row,
-    // so a taller part beside it (an avatar with its own margins) sets the
-    // height as before; a row whose author wrote its vertical padding has
-    // said the space. Without them its first line touched the card and its
-    // last the separator. Where the row itself is padded (the Mac's), the
-    // stack's share is nothing.
+    // Where the row itself is padded (`row-padding-block`), a stack's own
+    // `lines-padding-block` is zero; skip it when the author wrote row padding.
     let lines = !stack
         && !attrs.iter().any(|a| {
             matches!(
                 a.name.as_str(),
-                "padding" | "padding-top" | "padding-bottom"
+                "padding" | "padding-block" | "padding-top" | "padding-bottom"
             )
         });
     let row_height = mv("row-min-height", span);
@@ -1050,15 +1045,16 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
         } else {
             attr("min-height", row_height, span)
         },
-        m("padding-top", "row-padding-block", span),
-        m("padding-bottom", "row-padding-block", span),
+    ];
+    sheet.extend(cell::row_padding(class.cx, attrs, children, class, span));
+    sheet.extend([
         s("font-size", BODY, span),
         attr("color", tint(ink), span),
         s("text-align", "start", span),
         // A word longer than its line breaks rather than running over the
         // value beside it, as a UILabel's does.
         s("overflow-wrap", "break-word", span),
-    ];
+    ]);
     // The standard cell's labels hyphenate (UIListContentConfiguration's text has a
     // hyphenationFactor of 1, iOS 27: "Guest Ander-son"). An author's own content is a custom
     // cell's, whose UILabel's factor is 0: CSS's `manual`.
@@ -1307,6 +1303,7 @@ fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
                 s("object-fit", "contain", at),
                 m("margin-right", "symbol-gap", at),
                 n("flex-shrink", 0.0, at),
+                m("color", "symbol-tint", at),
                 attr("-exact-tint-color", tint(mv("symbol-tint", at)), at),
             ],
         ),

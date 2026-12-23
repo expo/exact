@@ -593,15 +593,23 @@ fn font_resets_write_both_inherited_variants() {
 
 fn tone_value(ty: &str, expr: &str) -> Vec<LowerError> {
     let source = format!("component App\n  state muted = true\n  state raw = \"soft\"\n  view\n    audio-panel tone={expr}\n");
-    let file = contract_syntax::parse(&source).unwrap();
+    package_view(
+        &source,
+        contract_lower::DeclaredView {
+            extension: "audio".into(),
+            props: [("tone".into(), ty.into())].into(),
+            ..Default::default()
+        },
+    )
+    .err()
+    .unwrap_or_default()
+}
+
+fn package_view(source: &str, view: contract_lower::DeclaredView) -> Result<Plan, Vec<LowerError>> {
+    let file = contract_syntax::parse(source).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
     let mut options = contract_lower::LowerOptions::default();
-    let view = contract_lower::DeclaredView {
-        extension: "audio".into(),
-        props: [("tone".into(), ty.into())].into(),
-        ..Default::default()
-    };
     options.declared_views.insert("audio-panel".into(), view);
     contract_lower::lower_all_with_options(
         &checked,
@@ -614,8 +622,58 @@ fn tone_value(ty: &str, expr: &str) -> Vec<LowerError> {
         options,
         None,
     )
-    .err()
-    .unwrap_or_default()
+    .map(|(plan, _)| plan)
+}
+
+#[test]
+fn typed_view_events_check_the_payload_after_child_captures() {
+    let source = r#"type Sample = { x: number }
+component App:
+  view:
+    Child(offset=3)
+component Child(offset: number):
+  state x = 0
+  action down(e: Sample):
+    x = offset + e.x
+  view:
+    audio-panel(down=down)
+"#;
+    let check = |source: &str, extension: &str| {
+        package_view(
+            source,
+            contract_lower::DeclaredView {
+                extension: extension.into(),
+                events: std::sync::Arc::new([("down".into(), vec!["Sample".into()])].into()),
+                ..Default::default()
+            },
+        )
+    };
+    for (src, captures) in [(source.replace("offset + ", ""), 0), (source.into(), 1)] {
+        let plan = check(&src, "local/audio").unwrap();
+        let h = &plan.handlers[0];
+        let (event, bound) = plan.view_event(h).unwrap();
+        assert_eq!(event, "down");
+        assert_eq!(bound.len, captures);
+        assert_eq!(plan.action(h.action).params.len, captures + 1);
+    }
+    let ignores_payload = source
+        .replace("down(e: Sample)", "down")
+        .replace(" + e.x", "");
+    check(&ignores_payload, "audio").unwrap();
+    for (src, id) in [
+        (
+            source.replace("e: Sample", "e: number").replace("e.x", "e"),
+            "lower-handler-type",
+        ),
+        (ignores_payload, "lower-handler-arity"),
+        (
+            source.replace("e: Sample", "e: Sample, extra: number"),
+            "lower-handler-arity",
+        ),
+    ] {
+        let errors = check(&src, "local/audio").unwrap_err();
+        assert_eq!(errors[0].id, id, "{errors:?}");
+    }
 }
 
 #[test]
@@ -686,5 +744,251 @@ fn a_conditional_range_error_survives_an_inactive_zero_denominator() {
             expected.map(|line| (line, "forma-param-range")).as_slice(),
             "{text}"
         );
+    }
+}
+
+#[test]
+fn grouped_row_padding_applies_to_nested_rows_and_respects_authored_boxes() {
+    use exact_kernel_style::{PropId, StyleId};
+    use exact_plan::{BindingKind, Code, Opcode, StrId};
+
+    let source = r##"style FixedHeight
+  height=68
+style Tight
+  padding-block=4
+component App
+  state fixed = false
+  view
+    list listStyle="inset-grouped"
+      section
+        row gap=12 testId="nested"
+          row flex=1 gap=10 align-items="center"
+            image "symbol:star" width=24 height=24
+            column
+              text "Steps"
+              text "42"
+          row flex=1 gap=10 align-items="center"
+            image "symbol:heart" width=24 height=24
+            column
+              text "Streak"
+              text "7"
+        row testId="plain"
+          text "Title"
+        row testId="subtitle-row"
+          column testId="subtitle-col"
+            text "Title"
+            text "Detail"
+        row height=68 testId="fixed-68"
+          text "Tall"
+        row height=44 testId="fixed-44"
+          text "Compact"
+        row class=FixedHeight testId="fixed-class"
+          text "Class height"
+        row testId="boxed-sub-row"
+          column testId="boxed-sub-col" background-color="#eeeeee"
+            text "Title"
+            text "Detail"
+        row padding-block=4 testId="pad-block"
+          text "Block"
+        row padding=8 testId="pad-all"
+          text "All"
+        row padding-top=6 testId="pad-top"
+          text "Top only"
+        row class=Tight testId="pad-class"
+          text "Class pad"
+        row height=(fixed ? 68 : none) testId="cond-fixed"
+          text "Conditional"
+"##;
+    let (plan, _) = lower_all_with_design(source, None).expect("grouped list compiles");
+
+    let const_str = |code: Code| -> Option<&str> {
+        let (bytes, _) = plan.read_code(plan.code(code));
+        if bytes.len() == 6 && bytes[0] == Opcode::Str as u8 && bytes[5] == Opcode::Return as u8 {
+            Some(plan.str(StrId(u32::from_le_bytes(bytes[1..5].try_into().ok()?))))
+        } else {
+            None
+        }
+    };
+    let const_num = |code: Code| -> Option<f64> {
+        let (bytes, _) = plan.read_code(plan.code(code));
+        if bytes.len() == 10 && bytes[0] == Opcode::Number as u8 && bytes[9] == Opcode::Return as u8
+        {
+            Some(f64::from_le_bytes(bytes[1..9].try_into().ok()?))
+        } else {
+            None
+        }
+    };
+    let node_by_id = |id: &str| -> usize {
+        plan.nodes
+            .iter()
+            .position(|node| {
+                node.bindings.iter().any(|bid| {
+                    let row = plan.bindings.get(bid.0 as usize).unwrap();
+                    row.kind == BindingKind::Prop
+                        && row.id == PropId::TestId as u16
+                        && const_str(row.expr) == Some(id)
+                })
+            })
+            .unwrap_or_else(|| panic!("missing node with testId={id:?}"))
+    };
+    let last_style = |id: &str, style: StyleId| {
+        let node = plan.nodes.get(node_by_id(id)).unwrap();
+        node.bindings
+            .iter()
+            .map(|bid| plan.bindings.get(bid.0 as usize).unwrap())
+            .filter(|row| row.kind == BindingKind::Style && row.id == style as u16)
+            .last()
+    };
+
+    for id in ["nested", "plain", "subtitle-row"] {
+        for side in [StyleId::PaddingTop, StyleId::PaddingBottom] {
+            let binding = last_style(id, side).unwrap_or_else(|| panic!("{id} missing {side:?}"));
+            assert!(!binding.written, "{id} {side:?} should come from sheet");
+            assert_eq!(
+                const_str(binding.expr),
+                Some("-exact-grouped-row-padding-block"),
+                "{id} {side:?}"
+            );
+        }
+    }
+    for side in [StyleId::PaddingTop, StyleId::PaddingBottom] {
+        let binding = last_style("subtitle-col", side).expect("subtitle-col padding");
+        assert!(!binding.written);
+        assert_eq!(
+            const_str(binding.expr),
+            Some("-exact-grouped-lines-padding-block")
+        );
+    }
+    for id in [
+        "fixed-68",
+        "fixed-44",
+        "fixed-class",
+        "boxed-sub-row",
+        "boxed-sub-col",
+    ] {
+        for side in [StyleId::PaddingTop, StyleId::PaddingBottom] {
+            assert!(
+                last_style(id, side).is_none(),
+                "{id} should omit {side:?} when an authored box is present"
+            );
+        }
+    }
+    for (id, expected) in [("pad-block", 4.0), ("pad-all", 8.0), ("pad-class", 4.0)] {
+        for side in [StyleId::PaddingTop, StyleId::PaddingBottom] {
+            let binding = last_style(id, side).unwrap_or_else(|| panic!("{id} missing {side:?}"));
+            assert!(binding.written, "{id} {side:?} should stay authored");
+            assert_eq!(const_num(binding.expr), Some(expected), "{id} {side:?}");
+        }
+    }
+    let top = last_style("pad-top", StyleId::PaddingTop).expect("pad-top top");
+    assert!(top.written);
+    assert_eq!(const_num(top.expr), Some(6.0));
+    let bottom = last_style("pad-top", StyleId::PaddingBottom).expect("pad-top bottom");
+    assert!(!bottom.written);
+    assert_eq!(
+        const_str(bottom.expr),
+        Some("-exact-grouped-row-padding-block")
+    );
+    for side in [StyleId::PaddingTop, StyleId::PaddingBottom] {
+        let binding =
+            last_style("cond-fixed", side).unwrap_or_else(|| panic!("cond-fixed {side:?}"));
+        assert!(!binding.written);
+        assert_eq!(
+            const_str(binding.expr),
+            None,
+            "conditional box should keep conditional {side:?}"
+        );
+    }
+}
+
+#[test]
+fn safe_area_ignore_switches_edges_without_inverting_none_or_allowing_route_alignment() {
+    let source = |fallback: &str| {
+        format!(
+            r#"component App
+  state wide = true
+  state hero = false
+  view
+    main:
+      column navigationKey="feed" -exact-safe-area-ignore=(wide ? "container left right" : hero ? "top" : "{fallback}")
+"#
+        )
+    };
+    let (plan, _) = lower_all_with_design(&source("none"), None).unwrap();
+    for policy in ["auto", "container left right", "container keyboard top"] {
+        assert!(plan.strings.iter().any(|s| s == policy), "{policy}");
+    }
+    for invalid in ["container bottom align bottom", "container top top"] {
+        assert!(lower_all_with_design(&source(invalid), None).is_err());
+    }
+}
+
+#[test]
+fn safe_area_padding_keeps_reservations_separate_from_owner_clearance() {
+    let lower = |attrs: &str| {
+        lower_all_with_design(
+            &format!(
+                "component App\n  view\n    main\n      column -exact-safe-area-padding={attrs}"
+            ),
+            None,
+        )
+    };
+    for valid in [
+        "0",
+        r#""20px""#,
+        r#""0 1px 2px 3.25px""#,
+        r#""auto 0""#,
+        r#""auto 1023.984375px 0 auto""#,
+    ] {
+        assert!(lower(valid).is_ok(), "{valid}");
+    }
+    for invalid in [
+        r#""-1px""#,
+        r#""10%""#,
+        r#""var(--exact-safe-area-inset-top)""#,
+        r#""1px 0 0 0 0""#,
+        r#""auto 1024px""#,
+        r#""auto 1""#,
+        r#""autopx""#,
+        r#""auto 0 auto 0 auto""#,
+        r#""20px" navigationKey="route""#,
+        r#""20px" -exact-safe-area-ignore="container""#,
+    ] {
+        assert!(lower(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn additional_safe_area_takes_signed_literal_edges_without_mixing_padding() {
+    let lower = |attrs: &str| {
+        lower_all_with_design(
+            &format!(
+                "component App\n  view\n    main\n      column -exact-additional-safe-area={attrs}"
+            ),
+            None,
+        )
+    };
+    for valid in [
+        "0",
+        r#""0 0 -20px 0" -exact-safe-area-ignore="container bottom""#,
+        r#""-512px 511.984375px 0 -0.5px""#,
+        r#""-20px" navigationKey="route""#,
+    ] {
+        assert!(lower(valid).is_ok(), "{valid}");
+    }
+    for invalid in [
+        r#""20""#,
+        r#""auto""#,
+        r#""10%""#,
+        r#""512px""#,
+        r#""-512.02px""#,
+        r#""NaNpx""#,
+        r#""infpx""#,
+        r#""var(--exact-safe-area-inset-top)""#,
+        r#""1px 0 0 0 0""#,
+        r#""20px" -exact-safe-area-padding="2px""#,
+        r#""20px" navigationKey="route" -exact-safe-area="none""#,
+    ] {
+        assert!(lower(invalid).is_err(), "{invalid}");
     }
 }

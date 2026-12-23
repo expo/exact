@@ -1,6 +1,5 @@
 //! A scalar region has no structural dependency on a write it can make.
 use super::*;
-use exact_core_engine::SsrViewId;
 use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, EventKind, NodesId, SlotsId};
 
@@ -11,19 +10,6 @@ fn reads_frame(op: &exact_plan::bytecode::Instruction) -> bool {
     )
 }
 
-fn visible(runner: &DevStyleSnapshot) -> Vec<SsrViewId> {
-    let mut pending = runner.roots();
-    let mut nodes = vec![];
-    while let Some(id) = pending.pop() {
-        if runner.inactive(id) {
-            continue;
-        }
-        let n = runner.view_node(id).unwrap();
-        pending.extend(n.child_nodes().map(|c| c.id));
-        nodes.push(id);
-    }
-    nodes
-}
 pub(super) fn script(
     plan: &Plan,
     runner: &DevStyleSnapshot,
@@ -37,7 +23,7 @@ pub(super) fn script(
     }
     let mut handlers = vec![];
     let mut written = BTreeSet::new();
-    let visible = visible(runner);
+    let visible = runner.visible_views(|_, _| false);
     let unique = |site| emitted.is_none_or(|sites| sites.get(&site) == Some(&true));
     for &view in &visible {
         let site = runner.view_site(view).ok_or("region site")?;
@@ -128,8 +114,7 @@ pub(super) fn script(
     }
     for &view in &visible {
         let site = runner.view_site(view).unwrap();
-        for id in plan.node(site).bindings.iter() {
-            let b = plan.binding(id);
+        for b in crate::plan::bindings(plan, &plan.node(site)) {
             let reads = active::access(plan, b.expr, Opcode::LoadSlot);
             if reads.is_disjoint(&written) {
                 continue;
@@ -159,8 +144,7 @@ pub(super) fn script(
     let mut urls = Vec::new();
     for view in visible {
         let site = runner.view_site(view).unwrap();
-        for id in plan.node(site).bindings.iter() {
-            let binding = plan.binding(id);
+        for binding in crate::plan::bindings(plan, &plan.node(site)) {
             if crate::url_inputs::reads(plan, binding.expr, false).is_none() {
                 continue;
             }
@@ -200,6 +184,10 @@ pub(super) fn script(
         }
         js.push_str(&crate::routes::href_helper(plan)?);
         for (site, value) in urls {
+            if !plan.facts.route_options.external_paths.is_empty() {
+                js.push_str(&format!(r#"{{const a=r.querySelector('[data-k="n{}"]'),s={value};a.setAttribute('href',routeHref(s));a.dataset.exactLocal=+(s!==a.getAttribute('href'));}}"#,site.0));
+                continue;
+            }
             js.push_str(&format!(
                 "r.querySelector('[data-k=\"n{}\"]').setAttribute('href',routeHref({value}));",
                 site.0
@@ -227,7 +215,7 @@ pub(super) fn script(
     if let [(i, _)] = locals.as_slice() {
         if scope.turns || resource::transactional(plan) {
             js.push_str(&format!(
-                "let next;const write=(_,v)=>{{next=v;}};function turn(body){{const saved=s{i};next=saved;try{{body();if(next!==saved){{s{i}=next;render();}}return 'Accepted';}}catch(error){{s{i}=saved;turn.error=error;return 'CommitRefused';}}}}"
+                "let nextSlot;const write=(_,v)=>{{nextSlot=v;}};function turn(body){{const saved=s{i};nextSlot=saved;try{{body();if(nextSlot!==saved){{s{i}=nextSlot;render();}}return 'Accepted';}}catch(error){{s{i}=saved;turn.error=error;return 'CommitRefused';}}}}"
             ));
         } else {
             js.push_str(&format!(
@@ -235,11 +223,7 @@ pub(super) fn script(
             ));
         }
     } else {
-        let values = locals
-            .iter()
-            .map(|(i, _)| format!("s{i}"))
-            .collect::<Vec<_>>()
-            .join(",");
+        let values = crate::resource::comma(locals.iter().map(|(i, _)| format!("s{i}")));
         js.push_str(&format!(
             "const read=()=>[{values}],restore=v=>{{[{values}]=v}};"
         ));
@@ -282,8 +266,7 @@ fn native_navigation(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, Str
         .iter()
         .filter(|h| h.event == EventKind::Navigate)
     {
-        let ops = exact_plan::bytecode::instructions(plan.code(plan.action(handler.action).body))
-            .collect::<Result<Vec<_>, _>>()
+        let ops = crate::plan::decode(plan, plan.action(handler.action).body)
             .map_err(|e| format!("{e:?}"))?;
         if ops.iter().any(|op| super::writes_router(plan, op))
             && !super::forwards_link(plan, handler)

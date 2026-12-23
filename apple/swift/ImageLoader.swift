@@ -1,4 +1,3 @@
-import ImageIO
 import UIKit
 
 final class LoadedImage {
@@ -32,26 +31,33 @@ final class ImageLoader {
     var revalidating: ImageDiskCache.CachedEntry?
     var retryCount = 0
     var inSession = false
-    var detached = false
-    var lastCacheDemand: (pixels: CGSize, fit: UInt32, scale: CGFloat)?
+    var noStore = false
+    // Keep the gap visible until headers arrive, even if another view has joined.
+    var detachedDemand: Demand?, visibleDeparture: Demand?
+    var diskOnly = false
+    var detached: Bool { detachedDemand != nil && demands.isEmpty }
   }
   let session: URLSession
   let diskCache: ImageDiskCache
   let delegate: ImageSessionDelegate
   let scheduler: ImageDecodeScheduler
   let backoffEnabled: Bool
+  weak var landing: UIScrollView?
+  var landingBounds = CGRect.zero
+  var slowSite: (host: String?, deadline: TimeInterval)?
+  let nearby = NearbyImageInterests()
+  var lastLookahead: (list: UInt32, revision: UInt64, forward: Bool)?
   var flights: [URL: Flight] = [:]
-  var prefetching: Set<URL> = []
   let fetchLock = NSLock()
   var activeNetworkFetches = 0
   var pendingNetworkFetches: [(URL, Flight, ImageDiskCache.CachedEntry?)] = []
   let maxConcurrentNetworkFetches = 24
-  let maxConcurrentLookaheadFetches = 6
+  let maxConcurrentLookaheadFetches: Int
   private var assetFlights:
     [NSString: (jobId: UUID, waiters: [UUID: (Result<LoadedImage, Error>) -> Void])] = [:]
   var failureBackoff = ImageFailureBackoff()
   var priorityRebalancePending = false
-  private var delivered: NSMutableSet?
+  private(set) var delivered: NSMutableSet?
   private var decoded: [NSString: LoadedImage] = [:]
   private var decodedOrder: [NSString] = []
   private(set) var decodedBytes = 0
@@ -64,20 +70,10 @@ final class ImageLoader {
       decodedOrder.removeAll { $0 == key }
     }
     guard image.bytes <= decodedLimit else { return }
-    while decodedBytes + image.bytes > decodedLimit, !decodedOrder.isEmpty {
-      if let old = decoded.removeValue(forKey: decodedOrder.removeFirst()) {
-        decodedBytes -= old.bytes
-      }
-    }
+    trimDecodedCache(to: decodedLimit - image.bytes)
     decoded[key] = image
     decodedOrder.append(key)
     decodedBytes += image.bytes
-  }
-  private func touch(_ key: NSString) {
-    if let idx = decodedOrder.firstIndex(of: key), idx + 1 < decodedOrder.count {
-      decodedOrder.remove(at: idx)
-      decodedOrder.append(key)
-    }
   }
   func setDecodedLimit(_ bytes: Int) {
     dispatchPrecondition(condition: .onQueue(.main))
@@ -95,18 +91,18 @@ final class ImageLoader {
   }
   func lookupDecoded(_ key: NSString) -> LoadedImage? {
     guard let cached = decoded[key] else { return nil }
-    touch(key)
+    if let idx = decodedOrder.firstIndex(of: key), idx + 1 < decodedOrder.count {
+      decodedOrder.remove(at: idx)
+      decodedOrder.append(key)
+    }
     return cached
   }
+  // The cache and coalesced decodes share a key that distinguishes display scales.
   func remoteCacheKey(_ url: URL, _ pixels: CGSize, _ fit: UInt32, _ scale: CGFloat) -> NSString {
-    key(url, pixels, fit, scale)
-  }
-  // The cache and a flight's coalesced decode share this key; a backing at one display scale is not another's.
-  private func key(_ url: URL, _ pixels: CGSize, _ fit: UInt32, _ scale: CGFloat) -> NSString {
     return "\(url.absoluteString):\(pixels.width)x\(pixels.height):\(fit):\(scale)" as NSString
   }
   private func key(_ url: URL, _ demand: Demand) -> NSString {
-    key(url, demand.pixels, demand.fit, demand.scale)
+    remoteCacheKey(url, demand.pixels, demand.fit, demand.scale)
   }
   #if DEVELOPMENT
     var beforeDecode: ((URL) -> Void)?
@@ -123,11 +119,6 @@ final class ImageLoader {
       requestCounts[url.absoluteString, default: 0] += 1
       statsLock.unlock()
     #endif
-  }
-  func cachedAssetImage(named name: String, pixels: CGSize) -> CGImage? {
-    dispatchPrecondition(condition: .onQueue(.main))
-    let (cacheKey, _) = assetKey(name, pixels)
-    return lookupDecoded(cacheKey)?.image.cgImage
   }
   func assetKey(_ name: String, _ pixels: CGSize) -> (NSString, Int) {
     let styleRaw = UITraitCollection.current.userInterfaceStyle.rawValue
@@ -148,7 +139,7 @@ final class ImageLoader {
     self.backoffEnabled = backoffEnabled
     self.diskCache = ImageDiskCache(partition: partition)
     self.scheduler = ImageDecodeScheduler(maxConcurrent: maxConcurrentDecodes)
-    let del = ImageSessionDelegate(maxBytes: 16 * 1024 * 1024)
+    let del = ImageSessionDelegate(maxBytes: ImageDiskCache.encodedLimit)
     self.delegate = del
     let config = URLSessionConfiguration.ephemeral
     config.urlCache = nil
@@ -158,8 +149,8 @@ final class ImageLoader {
     config.timeoutIntervalForRequest = 20
     config.timeoutIntervalForResource = 60
     config.httpMaximumConnectionsPerHost = 12
-    // Cap concurrent remote network tasks in flight inside URLSession so off-screen lookahead
-    // rows don't flood the server queue ahead of visible rows on choppy LTE.
+    // Reserve a quarter of the connections for visible images.
+    maxConcurrentLookaheadFetches = config.httpMaximumConnectionsPerHost * 3 / 4
     session = URLSession(configuration: config, delegate: del, delegateQueue: nil)
     memoryObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -168,7 +159,7 @@ final class ImageLoader {
     foregroundObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.willEnterForegroundNotification,
       object: nil, queue: .main
-    ) { [weak self] _ in self?.clearFailureBackoff() }
+    ) { [weak self] _ in self?.failureBackoff.clearAll() }
   }
   deinit {
     memoryObserver.map(NotificationCenter.default.removeObserver)
@@ -177,11 +168,10 @@ final class ImageLoader {
   }
   @discardableResult func load(
     _ url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat = 1,
-    priority: ImagePriority = .visible,
+    priority: ImagePriority = .visible, ticket: UUID = UUID(),
     done: @escaping (Result<LoadedImage, Error>) -> Void
   ) -> UUID {
     dispatchPrecondition(condition: .onQueue(.main))
-    let ticket = UUID()
     let demand = Demand(pixels: pixels, fit: fit, scale: scale, priority: priority, done: done)
     let cacheKey = key(url, demand)
     if let cached = lookupDecoded(cacheKey) {
@@ -189,8 +179,6 @@ final class ImageLoader {
       return ticket
     }
     if let flight = flights[url] {
-      flight.detached = false
-      flight.lastCacheDemand = (pixels, fit, scale)
       flight.demands[ticket] = demand
       refreshPriority(flight)
       decodeNext(url, flight)
@@ -206,12 +194,11 @@ final class ImageLoader {
       return ticket
     }
     if priority >= .visible {
-      evictDetachedFlightIfNeeded(maxDetached: 12)
+      evictDetachedFlightIfNeeded()
     }
     let flight = Flight()
     flight.trackedPriority = priority
     flight.inSession = delivered?.contains(url as NSURL) == true
-    flight.lastCacheDemand = (pixels, fit, scale)
     flight.demands[ticket] = demand
     flights[url] = flight
     beforeLookup(url)
@@ -224,36 +211,10 @@ final class ImageLoader {
   // One decode per key at a time: picks the highest-priority pending demand first (`LLP 1240.003` D1).
   func decodeNext(_ url: URL, _ flight: Flight) {
     guard flights[url] === flight, !flight.decoding, let data = flight.data else { return }
-    if flight.demands.isEmpty {
-      if flight.detached, flight.statusError == nil, !flight.fromDisk,
-        let cached = flight.lastCacheDemand
-      {
-        flight.detached = false
-        flight.decoding = true
-        let response = flight.response
-        let cacheKey = self.key(url, cached.pixels, cached.fit, cached.scale)
-        flight.decodeJobId = scheduler.enqueue(priority: .prefetch) {
-          let result = Result {
-            try Self.decode(data, pixels: cached.pixels, fit: cached.fit, scale: cached.scale)
-          }
-          if case .success = result {
-            self.diskCache.store(url, response: response, data: data)
-          }
-          DispatchQueue.main.async {
-            flight.decoding = false
-            flight.decodeJobId = nil
-            if case .success(let loaded) = result {
-              self.failureBackoff.clear(url)
-              self.remember(loaded, cacheKey)
-              if (self.delivered?.count ?? 0) < 1024 {
-                self.rememberDelivery(url)
-              }
-            }
-            self.decodeNext(url, flight)
-          }
-        }
-        return
-      }
+    let cacheOnly = flight.detached && flight.statusError == nil && !flight.fromDisk
+    let fallback = cacheOnly ? flight.detachedDemand : nil
+    flight.detachedDemand = nil
+    guard !flight.demands.isEmpty || cacheOnly else {
       if !flight.cancellationPosted { flights.removeValue(forKey: url) }
       return
     }
@@ -261,30 +222,32 @@ final class ImageLoader {
     #if DEVELOPMENT
       beforeDecode?(url)
     #endif
-    guard let first = flight.demands.values.max(by: { $0.priority < $1.priority }) else {
+    guard let first = flight.demands.values.max(by: { $0.priority < $1.priority }) ?? fallback
+    else {
       flight.decoding = false
       return
     }
     let key = self.key(url, first)
     let statusError = flight.statusError
     let priority = first.priority
-    let fromDisk = flight.fromDisk
+    let store = !flight.fromDisk && !flight.noStore && statusError == nil
     let response = flight.response
     let work = {
       let result = Result {
-        try Self.decode(data, pixels: first.pixels, fit: first.fit, scale: first.scale)
+        try ImageDiskCache.decodeRemote(
+          data, pixels: first.pixels, fit: first.fit, scale: first.scale)
       }.mapError { statusError ?? $0 }
-      if !fromDisk, statusError == nil, case .success = result {
+      if store, case .success = result {
         self.diskCache.store(url, response: response, data: data)
       }
       DispatchQueue.main.async {
         flight.decoding = false
         flight.decodeJobId = nil
+        flight.cancellationPosted = false
         let tickets = flight.demands.compactMap { ticket, demand in
           self.key(url, demand) == key ? ticket : nil
         }
-        // Waiters that all cancelled during the decode leave nothing in the cache.
-        if !tickets.isEmpty {
+        if cacheOnly || !tickets.isEmpty {
           let accepted = result
           #if DEVELOPMENT
             if case .success(let image) = accepted {
@@ -293,24 +256,31 @@ final class ImageLoader {
           #endif
           if case .success(let loaded) = accepted {
             self.failureBackoff.clear(url)
-            self.remember(loaded, key)
-            // Further URLs use normal HTTP freshness after decoded eviction.
-            if statusError == nil, (self.delivered?.count ?? 0) < 1024 {
-              self.rememberDelivery(url)
+            // LLP 1240.003 D2: only an image that a visible view asked for counts as delivered.
+            if !flight.noStore, !tickets.isEmpty || !flight.diskOnly {
+              self.remember(loaded, key)
+              if statusError == nil, (self.delivered?.count ?? 0) < 1024 {
+                self.rememberDelivery(url)
+              }
             }
           } else if let err = statusError {
-            if self.scheduleTransientRetryIfEligible(
-              url, flight, statusCode: (err as NSError).code, response: response)
-            {
-              return
-            }
+            let code = (err as NSError).code
+            guard
+              !self.scheduleTransientRetryIfEligible(
+                url, flight, statusCode: code, response: response)
+            else { return }
             if self.backoffEnabled {
               self.failureBackoff.recordFailure(
                 for: url, statusCode: (err as NSError).code,
                 now: ProcessInfo.processInfo.systemUptime)
             }
           }
-          for ticket in tickets { flight.demands.removeValue(forKey: ticket)?.done(accepted) }
+          for ticket in tickets {
+            guard let demand = flight.demands.removeValue(forKey: ticket) else { continue }
+            // A callback may request this URL again before decodeNext retires the flight.
+            if flight.noStore && flight.demands.isEmpty { self.flights.removeValue(forKey: url) }
+            demand.done(accepted)
+          }
         }
         self.decodeNext(url, flight)
       }
@@ -320,46 +290,28 @@ final class ImageLoader {
     #endif
     flight.decodeJobId = scheduler.enqueue(priority: priority, work: work)
   }
-  func refreshPriority(_ flight: Flight) {
-    let nextPriority = flight.demands.values.lazy.map(\.priority).max() ?? .prefetch
-    flight.lock.lock()
-    let promoted = nextPriority == .visible && flight.trackedPriority != .visible
-    flight.trackedPriority = nextPriority
-    let task = flight.task
-    flight.lock.unlock()
-    task?.priority = nextPriority.taskPriority
-    // A queued image can use a visible slot without waiting for a fetch to finish.
-    if promoted && task == nil {
-      DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.drainNetworkFetches() }
-    }
-    if let jobId = flight.decodeJobId {
-      scheduler.updatePriority(jobId, to: nextPriority)
-    }
-  }
   func cancel(_ url: URL, _ ticket: UUID) {
     dispatchPrecondition(condition: .onQueue(.main))
-    guard let flight = flights[url], flight.demands.removeValue(forKey: ticket) != nil else {
+    guard let flight = flights[url], let demand = flight.demands.removeValue(forKey: ticket) else {
       return
     }
-    if !flight.demands.isEmpty {
-      refreshPriority(flight)
-      return
+    if demand.priority == .visible {
+      flight.visibleDeparture = demand
+      if !flight.demands.isEmpty {
+        DispatchQueue.main.async { [weak flight] in
+          if flight?.cancellationPosted == false { flight?.visibleDeparture = nil }
+        }
+      }
     }
+    guard flight.demands.isEmpty else { return refreshPriority(flight) }
     guard !flight.cancellationPosted else { return }
     flight.cancellationPosted = true
     DispatchQueue.main.async { [weak self, weak flight] in
       guard let self, let flight, self.flights[url] === flight else { return }
       flight.cancellationPosted = false
-      if flight.demands.isEmpty {
-        if flight.shouldPreserveInFlight(activeDetached: self.detachedFlightCount()) {
-          flight.detached = true
-          refreshPriority(flight)
-          return
-        }
-        flight.cancelAndTakeTask()?.cancel()
-        if let jobId = flight.decodeJobId { self.scheduler.cancel(jobId) }
-        self.flights.removeValue(forKey: url)
-      }
+      let last = flight.visibleDeparture ?? demand
+      flight.visibleDeparture = nil
+      if flight.demands.isEmpty { self.releaseUnusedFlight(url, flight, keeping: last) }
     }
   }
   private func rememberDelivery(_ url: URL) {
@@ -375,29 +327,25 @@ final class ImageLoader {
   ) -> (NSString, UUID)? {
     dispatchPrecondition(condition: .onQueue(.main))
     let (cacheKey, maxBucket) = assetKey(name, pixels)
-    if let cached = lookupDecoded(cacheKey) {
+    let appFile = name.utf8.starts(with: "app:/".utf8)
+    if !appFile, let cached = lookupDecoded(cacheKey) {
       done(.success(cached))
       return nil
     }
     let ticket = UUID()
-    if var existing = assetFlights[cacheKey] {
+    // A replacement may arrive even while an earlier read of the same path is in flight.
+    let flightKey = appFile ? ticket.uuidString as NSString : cacheKey
+    if var existing = assetFlights[flightKey] {
       existing.waiters[ticket] = done
-      assetFlights[cacheKey] = existing
+      assetFlights[flightKey] = existing
       scheduler.updatePriority(existing.jobId, to: priority)
-      return (cacheKey, ticket)
+      return (flightKey, ticket)
     }
     let traits = UITraitCollection.current
     let jobId = scheduler.enqueue(priority: priority) { [weak self] in
       let result: Result<LoadedImage, Error> = Result {
-        if let url = Bundle.main.url(forResource: name, withExtension: nil),
-          let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let (cg, natural) = try? ImageDiskCache.decodeImage(
-            source,
-            limit: {
-              min(CGFloat(maxBucket), max($0.width, $0.height))
-            })
-        {
-          return LoadedImage(cg, natural: natural, mode: .automatic)
+        if let loaded = try ImageDiskCache.decodeAsset(name, appFile: appFile, bucket: maxBucket) {
+          return loaded
         }
         guard let image = UIImage(named: name, in: .main, compatibleWith: traits) else {
           throw NSError(domain: "bundled image \(name) is missing", code: 1)
@@ -415,17 +363,17 @@ final class ImageLoader {
       }
       DispatchQueue.main.async {
         guard let self else { return }
-        if case .success(let loaded) = result {
+        if !appFile, case .success(let loaded) = result {
           // Always cache completed bundled-asset decodes even if scrolling outpaced the waiter,
           // so subsequent rows referencing the same bundled JPEG hit cache immediately.
           self.remember(loaded, cacheKey)
         }
-        guard let entry = self.assetFlights.removeValue(forKey: cacheKey) else { return }
+        guard let entry = self.assetFlights.removeValue(forKey: flightKey) else { return }
         for waiter in entry.waiters.values { waiter(result) }
       }
     }
-    assetFlights[cacheKey] = (jobId, [ticket: done])
-    return (cacheKey, ticket)
+    assetFlights[flightKey] = (jobId, [ticket: done])
+    return (flightKey, ticket)
   }
   func cancelAsset(_ key: NSString, _ ticket: UUID) {
     dispatchPrecondition(condition: .onQueue(.main))
@@ -438,10 +386,5 @@ final class ImageLoader {
     } else {
       assetFlights[key] = entry
     }
-  }
-  static func decode(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws
-    -> LoadedImage
-  {
-    try ImageDiskCache.decodeRemote(data, pixels: pixels, fit: fit, scale: scale)
   }
 }

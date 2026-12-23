@@ -4,8 +4,7 @@
 //! and zero bytes to non-terminal mobile and web builds (P9).
 
 use super::*;
-use exact_core_plan::{CarryReport, PlanRef, TerminalCarry};
-use exact_plan::Value;
+use exact_core_plan::{CarryReport, TerminalCarry};
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -99,9 +98,8 @@ where
 
     fn construct_terminal_sibling(&self, plan: Plan, id: u64) -> Result<Self, String> {
         Self::build_shell(
-            PlanRef::new(plan),
+            Admitted::new(plan, self.links)?,
             id,
-            self.links,
             |_| self.window.sibling(),
             self.host.sibling(),
         )
@@ -143,6 +141,8 @@ where
         self.view.entries = entries;
         #[cfg(any(exact_wakelock, feature = "development"))]
         self.wake.open();
+        #[cfg(any(exact_orientationlock, feature = "development"))]
+        self.orientation.open();
         self.session = Some(session);
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {

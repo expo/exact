@@ -13,13 +13,17 @@ use std::{
 #[derive(Default)]
 struct Sources {
     camera: bool,
+    clipboard: bool,
     files: BTreeMap<String, Vec<u8>>,
     packages: Vec<String>,
 }
 
 impl Sources {
     fn collect(root: &Path, plan: &Plan) -> Result<Self, String> {
-        let mut out = Self::default();
+        let mut out = Self {
+            clipboard: exact_core_link::app_clipboard_writer(plan, &root.join("app.json"))?,
+            ..Self::default()
+        };
         let release = local::inspect(root, plan, Target::Linux)?;
         if !release.protocol_routes.is_empty() {
             return Err("Linux modules do not support protocol callbacks".into());
@@ -46,7 +50,7 @@ impl Sources {
             }
             out.packages.push(name);
         }
-        if out.packages.is_empty() {
+        if out.packages.is_empty() && !out.clipboard {
             return Err("no Linux packages selected".into());
         }
         out.files.insert(
@@ -164,7 +168,7 @@ panic = "unwind"
 strip = true
 "#;
 
-fn sdk_identity(root: &Path) -> std::io::Result<[u8; 32]> {
+pub(super) fn sdk_identity(root: &Path) -> std::io::Result<[u8; 32]> {
     // Cargo checks the vendored sources against Provider.lock. The SDK owns
     // the remaining sources, including the shared engine and kernel tables.
     let mut entries = fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;
@@ -191,9 +195,8 @@ fn sdk_identity(root: &Path) -> std::io::Result<[u8; 32]> {
     Ok(digest.finalize().into())
 }
 
-fn build_dir(root: &Path, sdk: [u8; 32]) -> std::path::PathBuf {
-    root.join("target/exact-linux/modules")
-        .join(exact_delivery::encode_hex(sdk))
+fn build_dir(root: &Path, sdk: [u8; 32]) -> std::io::Result<(std::path::PathBuf, fs::File)> {
+    exact_native_cache::workspace(&root.join("target/exact-linux/modules/v1"), sdk, 4)
 }
 
 #[test]
@@ -211,7 +214,7 @@ fn seeded_sdk_replacement_cannot_reuse_the_previous_presenter_build() {
             .unwrap()
             .set_modified(std::time::SystemTime::UNIX_EPOCH)
             .unwrap();
-        build_dir(root, sdk_identity(&sdk).unwrap())
+        build_dir(root, sdk_identity(&sdk).unwrap()).unwrap().0
     };
     let first = write(b"pub const REVISION: u8 = 1;");
     assert_ne!(write(b"pub const REVISION: u8 = 2;"), first);
@@ -242,11 +245,14 @@ pub(super) fn link(
         Transport::Reads => ("reads", "reads.lock"),
         Transport::Sends => ("sends", "sends.lock"),
     };
-    let (features, lock) = if sources.camera {
-        (format!(r#"{extra}", "camera"#), format!("camera-{lock}"))
-    } else {
-        (extra.to_owned(), lock.to_owned())
-    };
+    let mut features = extra.to_owned();
+    let mut lock = lock.to_owned();
+    for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {
+        if needed {
+            features.push_str(&format!(r#"", "{name}"#));
+            lock = format!("{name}-{lock}");
+        }
+    }
     let manifest = MANIFEST.replace("TRANSPORT", &features).replace(
         "HOSTPATH",
         &toml::Value::String(host.to_str().ok_or("Linux SDK path needs UTF-8")?.into()).to_string(),
@@ -283,11 +289,8 @@ pub(super) fn link(
     fs::write(cwd.join("Cargo.toml"), manifest).map_err(io)?;
     fs::write(cwd.join("Cargo.lock"), lock).map_err(io)?;
     fs::write(cwd.join("rust-toolchain.toml"), toolchain).map_err(io)?;
-    let target = build_dir(root, version);
-    fs::create_dir_all(&target).map_err(io)?;
+    let (target, _lease) = build_dir(root, version).map_err(io)?;
     let target = target.canonicalize().map_err(io)?;
-    let build = fs::File::create(target.join("build.lock")).map_err(io)?;
-    build.lock().map_err(io)?;
     let mut cargo = Command::new("cargo");
     cargo
         .current_dir(cwd)

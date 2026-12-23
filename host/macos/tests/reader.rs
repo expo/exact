@@ -121,6 +121,14 @@ fn seeded_reader_reports_load_without_granting_guest_messages() {
         let plan = contract::compile(&app).unwrap();
         assert!(admit_plan(&plan, dir.path(), false).is_err());
     }
+    for handler in ["navigate", "navigatesuccess"] {
+        let app = source.replace("load=reveal", &format!("load=reveal {handler}=reveal"));
+        let plan = contract::compile(&app).unwrap();
+        let errors = admit_plan(&plan, dir.path(), false).unwrap_err();
+        let message = &errors[0].message;
+        assert!(message.contains(&format!("`{handler}=`")), "{message}");
+        assert!(!message.contains("data:text/html"), "{message}");
+    }
 }
 
 #[test]
@@ -203,12 +211,28 @@ fn seeded_local_policy_is_single_use_and_drops_stale_decisions() {
     use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("policy");
+    // An app-owned provider makes ExactModules importable without the package embed stubs.
     assert!(Command::new("xcrun")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
             "swiftc",
             "-swift-version",
             "6",
+            "-emit-module",
+            "-module-name",
+            "ExactModules",
+            "../../modules/apple-runtime/ExactModules.swift",
+            "-emit-module-path",
+        ])
+        .arg(dir.path().join("ExactModules.swiftmodule"))
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("xcrun")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["swiftc", "-swift-version", "6", "-I",])
+        .arg(dir.path())
+        .args([
             "../../modules/packages/webview/swift/ExactWebView.swift",
             "tests/ReaderPolicy.swift",
             "-o"

@@ -80,6 +80,25 @@ extension ExactMacAppDelegate {
     move(60)
     check("first", 60)
     expectFront("first", 0xe4ec_f8ff)
+    let initial = list.sectionHeaders.bindings
+    precondition(initial > 0)
+    for height: CGFloat in [209, 150] {
+      precondition(host.performAccessiblePress(find("expand")!))
+      wait { list.frame.height == height }
+      check("first", 60)
+      expectFront("first", 0xe4ec_f8ff)
+      let extra = list.sectionHeaders.bindings - initial
+      if extra != 0 { fatalError("list height alone caused \(extra) header rebuilds") }
+    }
+    for color: UInt32 in [0xfde4_d9ff, 0xe4ec_f8ff] {
+      precondition(host.performAccessiblePress(find("tint")!))
+      wait {
+        let paint: ExactScenePaint? = snapshot.row(list.nodeId, .paint)
+        return paint?.background_light == color
+      }
+      check("first", 60)
+      expectFront("first", color)
+    }
     let second = slot("second")
     check("second", second.minY)
     toggle(false)
@@ -110,6 +129,26 @@ extension ExactMacAppDelegate {
           $0.cornerRadius == 10 && $0.backgroundColor == packedNSColor(rgba).cgColor
         })
       else { fatalError("grouped card lost the window tint in \(mode)") }
+      let lines =
+        layer.sublayers?.compactMap { $0 as? CAShapeLayer }.filter {
+          $0.fillColor == packedNSColor((rgba & 0xffff_ff00) | 12).cgColor
+        } ?? []
+      guard lines.count == 1, let path = lines.first?.path else {
+        fatalError("missing grouped separators")
+      }
+      let rows = snapshot.children(cardID).compactMap { snapshot.node($0)?.frame }
+      precondition(rows.count == 5)
+      for (index, row) in rows.enumerated() {
+        let y = row.maxY + 0.5
+        let expected = index == 0 || index == 3
+        for x in [CGFloat(9.5), 10.5, frame.width - 10.5, frame.width - 9.5] {
+          let inside = x > 10 && x < frame.width - 10
+          precondition(path.contains(CGPoint(x: x, y: y)) == (expected && inside))
+        }
+        if index + 1 < rows.count {
+          precondition(abs(rows[index + 1].minY - row.maxY - 1) < 0.01)
+        }
+      }
       precondition(card.frame == frame)
       check("first", clip.bounds.minY + 13)
       expectFront("first", 0xe4ec_f8ff)
@@ -119,6 +158,20 @@ extension ExactMacAppDelegate {
     let end = snapshot.node(snapshot.parent(header("first")))!.frame.maxY
     move(end - 5)
     check("first", end - first.height)
+    let inset = list.contentInsets
+    list.contentInsets.top = second.minY - end + first.height + 8
+    window.layoutIfNeeded()
+    for from in [end - 5, slot("third").minY + 45] {
+      move(from)
+      move(second.minY + 1)
+      precondition(clip.bounds.minY < end - first.height)
+      check("first", end - first.height)
+      check("second", second.minY + 1)
+      host.refreshAllAppearances()
+      check("first", end - first.height)
+    }
+    list.contentInsets = inset
+    window.layoutIfNeeded()
     move(second.minY + 55)
     check("second", clip.scrollPosition.y)
     expectFront("second", 0xffee_ddff)
@@ -148,6 +201,28 @@ extension ExactMacAppDelegate {
       let origin = host.placement(list.nodeId, in: snapshot).2.y
       let edge = grid.snap(origin + bottom + growth) - grid.snap(origin)
       check("third", min(resizeOffset, edge - host.views[header("third")]!.frame.height))
+    }
+    // The clip keeps the signed margin. The header stays below the toolbar.
+    move(60)
+    let zero = NSEdgeInsets()
+    list.additionalSafeAreaInsets = NSEdgeInsets(top: 32, left: 0, bottom: 0, right: 0)
+    list.setNavigationInsets(primary: true, creditLimit: zero)
+    window.layoutIfNeeded()
+    let band = list.safeAreaInsets.top
+    precondition(band >= 32)
+    for top: CGFloat in [0, 9, 32] {
+      let paid = NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+      list.setNavigationInsets(primary: true, creditLimit: paid, padding: paid)
+      for margin: CGFloat in [-12, -60, 0] {
+        let content = NSEdgeInsets(top: margin, left: 0, bottom: 0, right: 0)
+        list.setScrollPolicy(
+          MacScrollPolicy(manual: true, automaticIndicators: false, content: content, track: zero))
+        window.layoutIfNeeded()
+        move(90)
+        precondition(clip.contentInsets.top == max(0, band - top + margin))
+        check("first", clip.bounds.minY + band)
+        expectFront("first", 0xe4ec_f8ff)
+      }
     }
     print("Verified pinned section positions, hits, paints, insets and section resizing")
   }

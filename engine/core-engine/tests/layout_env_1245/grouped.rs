@@ -1,6 +1,33 @@
 use super::*;
 use exact_kernel_style::style::metrics::Column;
 
+pub(super) fn uikit(plan: &Plan, inputs: exact_core_engine::HostInputs) -> CoreEngine {
+    with_row_inset(plan, inputs, 20.)
+}
+
+fn with_row_inset(
+    plan: &Plan,
+    mut inputs: exact_core_engine::HostInputs,
+    inset: f32,
+) -> CoreEngine {
+    inputs.column = Column::Ios;
+    let links = exact_core_plan::Links {
+        uikit_row_inset: Some(exact_core::layout_seam::point_units(inset).unwrap()),
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::DYNAMIC.in_column(Column::Web)
+    };
+    CoreEngine::product(plan, 1, inputs, links).unwrap()
+}
+
+fn press_toggle(engine: &mut CoreEngine) {
+    let node = node_id(engine, "toggle");
+    assert_eq!(
+        engine.post(exact_engine_api::Event::Press { node }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+}
+
 fn list(style: &str, attrs: &str) -> (CoreEngine, Snapshot, ContentOwnerId) {
     list_in(style, attrs, Column::Web)
 }
@@ -58,12 +85,13 @@ component App:
 
 #[test]
 fn grouped_list_pays_the_remaining_sides_once_inside_its_width() {
-    for style in ["inset-grouped", "grouped", "plain", ""] {
-        let attrs = if style.is_empty() {
-            r#"width="100%" class=Cards"#
-        } else {
-            r#"width="100%""#
-        };
+    for (style, attrs) in [
+        ("inset-grouped", r#"width="100%""#),
+        ("inset-grouped", r#"width="100%" cardInset=8"#),
+        ("grouped", r#"width="100%""#),
+        ("plain", r#"width="100%""#),
+        ("", r#"width="100%" class=Cards"#),
+    ] {
         let (mut engine, mut scene, owner) = list(style, attrs);
         let port = node_id(&mut engine, "list");
         let initial = node_frame(&mut engine, &scene, "row").2;
@@ -261,9 +289,7 @@ fn grouped_list_reinstates_defaults_when_a_class_drops_its_padding() {
         for step in 0..3 {
             let custom = step == 1;
             if step > 0 {
-                let node = node_id(&mut engine, "toggle");
-                engine.post(exact_engine_api::Event::Press { node });
-                assert_eq!(engine.run(), Verdict::Accepted);
+                press_toggle(&mut engine);
             }
             sync_snapshot(&mut engine, &mut scene);
             let edge = engine
@@ -418,6 +444,89 @@ fn check_controller_margins(column: Column) {
 }
 
 #[test]
+fn inset_section_labels_follow_the_card_and_keep_authored_edges() {
+    for inset in [16., 20., 17.5] {
+        check_label_inset(inset);
+    }
+}
+
+fn check_label_inset(inset: f32) {
+    let plan = compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner":
+          list listStyle="inset-grouped" width="100%" height=480:
+            section:
+              header position="sticky" top=0 testId="header":
+                text "Metadata" testId="heading"
+              row:
+                text "Map" testId="label"
+              footer testId="footer":
+                text "Notes below" testId="note"
+            section:
+              header padding-left=7 testId="custom":
+                text "Choices" testId="override"
+              row:
+                text "More"
+"#,
+    );
+    let mut engine = with_row_inset(&plan, host(sample_at(466., 678.).viewport()), inset);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let owner = mounted(&mut engine, &scene, "owner");
+    let report = OwnerSample {
+        width: 466.,
+        height: 678.,
+        cover: 1,
+        safe_area: SafeAreaInsets {
+            left: 0.,
+            right: 84.,
+            top: 0.,
+            bottom: 34.,
+        },
+    };
+    for margins in [Some([20., 0.]), Some([0., 20.]), Some([16., 16.]), None] {
+        if let Some(sides) = margins {
+            assert_eq!(
+                engine.update_controller(owner, report, None, sides),
+                Verdict::Accepted
+            );
+        } else {
+            assert_eq!(engine.update_owner(owner, None), Verdict::Accepted);
+        }
+        sync_snapshot(&mut engine, &mut scene);
+        let [left, right] = margins.unwrap_or([16., 16.]);
+        for (parent, text, start) in [
+            ("header", "heading", left + inset),
+            ("footer", "note", left + inset),
+            ("custom", "override", 7.),
+        ] {
+            let frame = node_frame(&mut engine, &scene, parent);
+            let (x, _, w, _) = node_frame(&mut engine, &scene, text);
+            assert_eq!(x, start, "{text} at {margins:?}");
+            assert_eq!(
+                frame.2 - x - w,
+                right + inset,
+                "{text} trailing at {margins:?}"
+            );
+        }
+        assert_eq!(node_frame(&mut engine, &scene, "label").0, inset);
+        if let Some(sides) = margins {
+            assert_eq!(
+                engine.update_controller(owner, report, None, sides),
+                Verdict::Idle
+            );
+        }
+    }
+}
+
+#[test]
 fn ordinary_lists_ignore_reported_controller_minimums() {
     for (column, style) in [
         (Column::Web, "grouped"),
@@ -446,7 +555,7 @@ fn ordinary_lists_ignore_reported_controller_minimums() {
 }
 
 #[test]
-fn controller_starts_a_headerless_first_section_at_the_list_origin() {
+fn controller_sets_the_opening_gap_only_for_a_headerless_first_section() {
     for style in ["inset-grouped", "grouped"] {
         for (attrs, start) in [("", 0.), ("margin-top=12", 12.), ("class=Space", 7.)] {
             let plan = compile(&format!(
@@ -497,14 +606,39 @@ component App:
                     ..Default::default()
                 },
             };
-            let result = engine.update_controller(owner, report, None, [20., 0.]);
-            assert!(matches!(result, Verdict::Accepted | Verdict::Idle));
-            sync_snapshot(&mut engine, &mut scene);
-            assert_eq!(
-                positions(&scene),
-                (start, original.1),
-                "{style} {attrs}, initial {original:?}"
-            );
+            for top in [35., 0., 35., -1., f32::NAN] {
+                let margins = exact_engine_api::ControllerMargins {
+                    left: 20.,
+                    right: 0.,
+                    first_section_top: top,
+                };
+                for repeat in [false, true] {
+                    let pass = engine.viewport_layout_pass();
+                    let result = engine.update_controller_native(
+                        owner,
+                        report,
+                        None,
+                        margins,
+                        Default::default(),
+                        Default::default(),
+                    );
+                    if !top.is_finite() || top < 0. {
+                        assert_eq!(result, Verdict::AppRefused);
+                        assert_eq!(engine.viewport_layout_pass(), pass);
+                        break;
+                    }
+                    assert!(matches!(result, Verdict::Accepted | Verdict::Idle));
+                    if repeat {
+                        assert_eq!(engine.viewport_layout_pass(), pass);
+                    }
+                    sync_snapshot(&mut engine, &mut scene);
+                    assert_eq!(
+                        positions(&scene),
+                        (if attrs.is_empty() { top } else { start }, original.1),
+                        "{style} {attrs}, initial {original:?}"
+                    );
+                }
+            }
             assert!(matches!(
                 engine.update_owner(owner, Some(report)),
                 Verdict::Accepted | Verdict::Idle
@@ -529,9 +663,7 @@ fn keyboard_dismissal_follows_the_scroll_owner_through_edits() {
         let other = node_id(&mut engine, "favorites");
         for step in 0..3 {
             if step != 0 {
-                let node = node_id(&mut engine, "toggle");
-                engine.post(exact_engine_api::Event::Press { node });
-                assert_eq!(engine.run(), Verdict::Accepted);
+                press_toggle(&mut engine);
                 sync_snapshot(&mut engine, &mut scene);
             }
             let extent = scene.row::<exact_scene::ScrollExtent>(port);
@@ -595,9 +727,7 @@ component App:
     let mut natural = None;
     for step in 0..3 {
         if step != 0 {
-            let node = node_id(&mut engine, "toggle");
-            engine.post(exact_engine_api::Event::Press { node });
-            assert_eq!(engine.run(), Verdict::Accepted);
+            press_toggle(&mut engine);
         }
         sync_snapshot(&mut engine, &mut scene);
         let frame = node_frame(&mut engine, &scene, "first");
@@ -719,149 +849,6 @@ component App
     }
 }
 
-const ROUTE_SCROLL: &str = r#"
-routes nav:
-  home "/"
-style Flush:
-  padding-right=0
-style Ordinary:
-  background-color="white"
-component App:
-  state custom = false
-  action toggle:
-    custom = !custom
-  view:
-    main navigationKey=`${top(nav).id}` viewport-fit="cover" width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` navigationScroll="photos" position="absolute" inset=0 testId="owner":
-          scroll id="photos" testId="port" width="100%" height=300 class=(custom ? Flush : Ordinary):
-            column padding-left=26 padding-right=26:
-              view testId="cards" height=500
-          scroll id="other" testId="other" height=80:
-            view width=900 height=60
-          button "Toggle" testId="toggle" press=toggle
-"#;
-
-#[test]
-fn named_route_scroll_pays_local_sides_without_widening_the_document() {
-    let plan = compile(ROUTE_SCROLL);
-    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(636., 440.).viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    let owner = mounted(&mut engine, &scene, "owner");
-    let port = node_id(&mut engine, "port");
-    let other = node_id(&mut engine, "other");
-    for (left, right, toggle, paid) in [
-        (0., 62., false, 62.),
-        (0., 62., true, 0.),
-        (18., 42., false, 0.),
-        (18., 42., true, 42.),
-        (0., 0., false, 0.),
-    ] {
-        if toggle {
-            let node = node_id(&mut engine, "toggle");
-            assert_eq!(
-                engine.post(exact_engine_api::Event::Press { node }),
-                Verdict::Queued
-            );
-            assert_eq!(engine.run(), Verdict::Accepted);
-        } else {
-            let sample = OwnerSample {
-                width: 636.,
-                height: 440.,
-                cover: 1,
-                safe_area: SafeAreaInsets {
-                    left,
-                    right,
-                    top: 78.,
-                    bottom: 21.,
-                },
-            };
-            assert!(matches!(
-                engine.update_owner(owner, Some(sample)),
-                Verdict::Accepted | Verdict::Idle
-            ));
-        }
-        sync_snapshot(&mut engine, &mut scene);
-        let clearance = engine
-            .scroll_clearance(scene.header.revision, port)
-            .unwrap();
-        assert_eq!(
-            [clearance.credit.left, clearance.credit.right],
-            [left, paid]
-        );
-        assert_eq!([clearance.padding.top, clearance.padding.bottom], [0., 0.]);
-        assert_eq!(node_frame(&mut engine, &scene, "port").2, 636.);
-        assert_eq!(
-            node_frame(&mut engine, &scene, "cards").2,
-            636. - 52. - left - paid
-        );
-        let secondary = engine
-            .scroll_clearance(scene.header.revision, other)
-            .unwrap();
-        assert_eq!([secondary.padding.left, secondary.padding.right], [0., 0.]);
-    }
-}
-
-#[test]
-fn named_route_scroll_leaves_explicit_sides_and_overflow_to_the_app() {
-    let plain = ROUTE_SCROLL.replace("class=(custom ? Flush : Ordinary)", "EXTRA");
-    let scroll = |attrs: &str| plain.replace("EXTRA", attrs);
-    for (source, expected) in [
-        (scroll(""), [30., 62.]),
-        (scroll("padding-top=7 padding-bottom=13"), [30., 62.]),
-        (scroll("padding-left=5"), [5., 62.]),
-        (scroll("padding-inline=9"), [9., 9.]),
-        (scroll(r#"overflow-x="scroll""#), [0., 0.]),
-        (
-            scroll("class=Ordinary").replace(r#"background-color="white""#, r#"overflow-x="auto""#),
-            [0., 0.],
-        ),
-        (scroll("").replace(r#"viewport-fit="cover""#, ""), [0., 0.]),
-        (
-            scroll("").replace(
-                r#"navigationScroll="photos""#,
-                r#"navigationScroll="other""#,
-            ),
-            [0., 0.],
-        ),
-    ] {
-        let plan = compile(&source);
-        let mut engine = CoreEngine::new(&plan, 1, host(sample_at(636., 440.).viewport())).unwrap();
-        engine.open("/").unwrap();
-        let mut scene = Snapshot::default();
-        sync_snapshot(&mut engine, &mut scene);
-        let owner = mounted(&mut engine, &scene, "owner");
-        let sample = OwnerSample {
-            width: 636.,
-            height: 440.,
-            cover: 1,
-            safe_area: SafeAreaInsets {
-                left: 30.,
-                right: 62.,
-                top: 78.,
-                bottom: 21.,
-            },
-        };
-        assert!(matches!(
-            engine.update_owner(owner, Some(sample)),
-            Verdict::Accepted | Verdict::Idle
-        ));
-        sync_snapshot(&mut engine, &mut scene);
-        let port = node_id(&mut engine, "port");
-        let p = engine
-            .scroll_clearance(scene.header.revision, port)
-            .unwrap()
-            .padding;
-        assert_eq!([p.left, p.right], expected, "{source}");
-        if source.contains("padding-top=7") {
-            assert_eq!([p.top, p.bottom], [7., 13.]);
-            assert_eq!(node_frame(&mut engine, &scene, "port").3, 300.);
-        }
-    }
-}
-
 #[test]
 fn grouped_headers_leave_ios_leading_to_the_host() {
     use std::{cell::Cell, rc::Rc};
@@ -905,19 +892,8 @@ component App:
             font,
         };
         let mut inputs = host(at(17.));
-        inputs.column = Column::Ios;
         inputs.platform = Box::new(label.clone());
-        // The device uses shared layout metrics and UIKit typography.
-        let links = exact_core_plan::Links {
-            #[cfg(exact_native)]
-            native: Some(
-                &const { exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>() },
-            ),
-            #[cfg(not(exact_native))]
-            native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
-            ..exact_core_link::DYNAMIC.in_column(Column::Web)
-        };
-        let mut engine = CoreEngine::product(&plan, 1, inputs, links).unwrap();
+        let mut engine = uikit(&plan, inputs);
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
         sync_snapshot(&mut engine, &mut scene);
@@ -930,6 +906,45 @@ component App:
             height
         };
         assert_eq!(label.0.take(), Some((33., larger)), "{outer} / {local}");
+    }
+}
+
+#[test]
+fn grouped_row_label_clears_the_controller_edge_and_leading_symbol() {
+    let plan = compile(
+        r#"
+component App:
+  view:
+    column flex=1:
+      list listStyle="inset-grouped" height=360:
+        section:
+          row testId="first":
+            text "Map" testId="title"
+          row testId="second":
+            image "symbol:sf/star" testId="star"
+            text "Favorites" testId="favorite"
+          row border-top-width=0 border-bottom-width=0 padding-left=31 testId="custom":
+            text "Trail" testId="trail"
+          row testId="last":
+            text "Notes" testId="notes"
+"#,
+    );
+    let inputs = host(Viewport {
+        width: 466.,
+        height: 678.,
+        font: 17.,
+    });
+    let mut engine = uikit(&plan, inputs);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for (name, x) in [
+        ("title", 20.),
+        ("favorite", 60.),
+        ("trail", 31.),
+        ("notes", 20.),
+    ] {
+        assert_eq!(node_frame(&mut engine, &scene, name).0, x, "{name}");
     }
 }
 
@@ -977,9 +992,8 @@ component App:
         } else {
             column
         };
-        let mut engine =
-            CoreEngine::product(&plan, 1, inputs, exact_core_link::DYNAMIC.in_column(column))
-                .unwrap_or_else(|err| panic!("{column:?} {err}"));
+        let mut engine = CoreEngine::product(&plan, 1, inputs, exact_core_link::dynamic(column))
+            .unwrap_or_else(|err| panic!("{column:?} {err}"));
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
         sync_snapshot(&mut engine, &mut scene);
@@ -997,9 +1011,435 @@ component App:
         let expected = ink("reference");
         let red = ink("red");
         assert!(expected.0.is_some(), "{column:?}");
+        if column == Column::Ios {
+            use exact_kernel_style::style::roles;
+            let role = roles::role(reference).and_then(roles::role_of).unwrap();
+            assert_eq!(expected, (Some((role.light, role.dark)), None));
+        }
         assert_ne!(expected, red);
         assert_eq!(ink("override"), red);
         assert_eq!(ink("heading"), expected, "{column:?}");
         assert_eq!(ink("pinned"), expected, "{column:?}");
+    }
+}
+
+#[test]
+fn grouped_row_padding_preserves_vertical_margins_for_nested_rows() {
+    for (column, list_style, pad, min_height, sub_gap) in [
+        (Column::Ios, "inset-grouped", 15., 52., 0.),
+        (Column::Web, "inset-grouped", 15., 52., 0.),
+        (Column::Mac, "plain", 10., 36., 3.),
+    ] {
+        let plan = compile(&format!(
+            r##"
+component App:
+  view:
+    column flex=1:
+      list listStyle="{list_style}" height=1200:
+        section:
+          row gap=12 testId="nested":
+            row flex=1 gap=10 align-items="center" testId="left":
+              image "symbol:star" width=24 height=24
+              column:
+                text "Steps"
+                text "42"
+            row flex=1 gap=10 align-items="center" testId="right":
+              image "symbol:heart" width=24 height=24
+              column:
+                text "Score"
+                text "99"
+          row testId="plain":
+            text "Title" testId="plain-title"
+          row testId="sub-row":
+            column testId="sub-col":
+              text "Title" testId="sub-title"
+              text "Detail" testId="sub-detail"
+          row height=68 testId="fixed":
+            view width=40 height=52 testId="fixed-child"
+          row testId="boxed-sub-row":
+            column testId="boxed-sub" background-color="#eeeeee" height=56:
+              text "Title"
+              text "Detail"
+          row padding-block=4 testId="pad-block":
+            row flex=1 testId="pad-block-child":
+              view width=24 height=50
+          row padding=8 testId="pad-all":
+            row flex=1 testId="pad-all-child":
+              view width=24 height=50
+          row background-color="#eeeeee" border-radius=8 testId="tinted":
+            view width=40 height=40 testId="tinted-child"
+          row background-color="#eeeeee" testId="tinted-sub-row":
+            column testId="tinted-sub-col":
+              text "Title" testId="tinted-sub-title"
+              text "Detail" testId="tinted-sub-detail"
+          row gap=12 testId="avatar-row":
+            view width=40 height=40 testId="avatar"
+            column:
+              text "Name"
+              text "Status"
+"##
+        ));
+        let at = |font| Viewport {
+            width: 390.,
+            height: 1200.,
+            font,
+        };
+        let mut inputs = host(at(17.));
+        inputs.column = column;
+        let mut engine =
+            CoreEngine::selected(&plan, 1, inputs, exact_core_link::dynamic_images(column))
+                .unwrap_or_else(|err| panic!("{column:?}: {err}"));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for font in [17., 33.] {
+            if font != 17. {
+                assert_eq!(engine.resize(at(font)), Verdict::Accepted);
+            }
+            sync_snapshot(&mut engine, &mut scene);
+
+            let nested = node_frame(&mut engine, &scene, "nested");
+            let left = node_frame(&mut engine, &scene, "left");
+            let right = node_frame(&mut engine, &scene, "right");
+            assert_eq!(left.1, pad, "{column:?} font={font} nested left top");
+            assert_eq!(right.1, pad, "{column:?} font={font} nested right top");
+            assert_eq!(
+                nested.3,
+                left.3 + 2. * pad,
+                "{column:?} font={font} nested height"
+            );
+            assert_eq!(
+                nested.3 - (left.1 + left.3),
+                pad,
+                "{column:?} font={font} nested bottom"
+            );
+            if font == 33. {
+                assert!(left.3 >= 66., "{column:?} AX nested content should scale");
+            }
+
+            let plain = node_frame(&mut engine, &scene, "plain");
+            let plain_title = node_frame(&mut engine, &scene, "plain-title");
+            assert_eq!(
+                plain.3,
+                (plain_title.3 + 2. * pad).max(min_height),
+                "{column:?} font={font} plain height"
+            );
+            assert_eq!(
+                plain_title.1,
+                (plain.3 - plain_title.3) / 2.,
+                "{column:?} font={font} plain centered"
+            );
+            assert!(plain_title.1 >= pad, "{column:?} font={font} plain top");
+            assert!(
+                plain.3 - (plain_title.1 + plain_title.3) >= pad,
+                "{column:?} font={font} plain bottom"
+            );
+
+            let sub_row = node_frame(&mut engine, &scene, "sub-row");
+            let sub_col = node_frame(&mut engine, &scene, "sub-col");
+            let sub_title = node_frame(&mut engine, &scene, "sub-title");
+            let sub_detail = node_frame(&mut engine, &scene, "sub-detail");
+            assert_eq!(
+                sub_col.3,
+                sub_title.3 + sub_detail.3 + sub_gap,
+                "{column:?} font={font} subtitle column avoids double padding"
+            );
+            assert_eq!(sub_col.1, pad, "{column:?} font={font} subtitle top");
+            assert_eq!(
+                sub_row.3,
+                sub_col.3 + 2. * pad,
+                "{column:?} font={font} subtitle row height"
+            );
+
+            let fixed = node_frame(&mut engine, &scene, "fixed");
+            let fixed_child = node_frame(&mut engine, &scene, "fixed-child");
+            assert_eq!(fixed.3, 68., "{column:?} font={font} fixed height");
+            assert_eq!(fixed_child.1, 8., "{column:?} font={font} fixed child y");
+
+            let boxed_sub_row = node_frame(&mut engine, &scene, "boxed-sub-row");
+            let boxed_sub = node_frame(&mut engine, &scene, "boxed-sub");
+            assert_eq!(boxed_sub_row.3, 56., "{column:?} font={font} boxed sub row");
+            assert_eq!(boxed_sub.1, 0., "{column:?} font={font} boxed sub y");
+
+            let pad_block = node_frame(&mut engine, &scene, "pad-block");
+            let pad_block_child = node_frame(&mut engine, &scene, "pad-block-child");
+            assert_eq!(pad_block_child.1, 4., "{column:?} font={font} pad-block y");
+            assert_eq!(pad_block.3, 58., "{column:?} font={font} pad-block height");
+
+            let pad_all = node_frame(&mut engine, &scene, "pad-all");
+            let pad_all_child = node_frame(&mut engine, &scene, "pad-all-child");
+            assert_eq!(pad_all_child.0, 8., "{column:?} font={font} pad-all x");
+            assert_eq!(pad_all_child.1, 8., "{column:?} font={font} pad-all y");
+            assert_eq!(pad_all.3, 66., "{column:?} font={font} pad-all height");
+
+            let tinted = node_frame(&mut engine, &scene, "tinted");
+            let tinted_child = node_frame(&mut engine, &scene, "tinted-child");
+            assert_eq!(
+                tinted.3,
+                40_f32.max(min_height),
+                "{column:?} font={font} tinted row omits block padding"
+            );
+            assert_eq!(
+                tinted_child.1,
+                (tinted.3 - 40.) / 2.,
+                "{column:?} font={font} tinted child y"
+            );
+
+            let tinted_sub_row = node_frame(&mut engine, &scene, "tinted-sub-row");
+            let tinted_sub_col = node_frame(&mut engine, &scene, "tinted-sub-col");
+            let tinted_sub_title = node_frame(&mut engine, &scene, "tinted-sub-title");
+            let tinted_sub_detail = node_frame(&mut engine, &scene, "tinted-sub-detail");
+            assert_eq!(
+                tinted_sub_col.3,
+                tinted_sub_title.3 + tinted_sub_detail.3 + sub_gap,
+                "{column:?} font={font} tinted subtitle col height"
+            );
+            assert_eq!(
+                tinted_sub_row.3,
+                tinted_sub_col.3.max(min_height),
+                "{column:?} font={font} tinted subtitle row omits block padding"
+            );
+            assert_eq!(
+                tinted_sub_col.1,
+                (tinted_sub_row.3 - tinted_sub_col.3) / 2.,
+                "{column:?} font={font} tinted subtitle col y"
+            );
+
+            let avatar_row = node_frame(&mut engine, &scene, "avatar-row");
+            let avatar = node_frame(&mut engine, &scene, "avatar");
+            if font == 17. {
+                assert_eq!(
+                    avatar_row.3,
+                    40. + 2. * pad,
+                    "{column:?} font={font} taller part pays row block padding"
+                );
+                assert_eq!(avatar.1, pad, "{column:?} font={font} avatar top");
+            } else {
+                assert!(
+                    avatar_row.3 > 40. + 2. * pad,
+                    "{column:?} font={font} AX avatar row grows with text"
+                );
+                assert!(avatar.1 >= pad, "{column:?} font={font} AX avatar top");
+            }
+        }
+    }
+}
+
+#[cfg(all(exact_canvas_images, not(exact_no_scene_colours)))]
+#[test]
+fn grouped_symbol_uses_the_row_metric_unless_coloured() {
+    let plan = compile(
+        r##"
+component App:
+  view:
+    main accent-color="#8844cc":
+      list listStyle="inset-grouped" height=260:
+        section:
+          link href="/first" min-height=52:
+            image "symbol:sf/book.closed" testId="lead"
+            text "Books"
+            image "symbol:forward-chevron" testId="arrow"
+          link href="/second" min-height=52:
+            image "symbol:sf/map" color="#cc4411" testId="explicit"
+            text "Map"
+            image "symbol:forward-chevron"
+"##,
+    );
+    let mut engine = uikit(&plan, host(sample_at(402., 874.).viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let mut ink = |key| {
+        let id = node_id(&mut engine, key);
+        let s = scene.row::<exact_scene::ImageStyle>(id).unwrap().0;
+        (s.tint, s.symbol_ink, s.light, s.dark)
+    };
+    assert_eq!(ink("explicit"), (1, 0, 0xcc4411ff, 0xcc4411ff));
+    let arrow = ink("arrow");
+    let lead = ink("lead");
+    assert_ne!(lead, arrow);
+    assert!(lead.1 > 0 && exact_kernel_style::style::roles::is_tint_role((lead.1 - 1) as u8));
+}
+
+#[test]
+fn grouped_image_size_belongs_to_the_cell_only_when_implicit() {
+    for (attrs, automatic) in [
+        ("", true),
+        (r##"color="#cc4411""##, true),
+        ("width=15", false),
+        ("height=14", false),
+        ("font-size=24", false),
+        ("font-weight=600", false),
+        (r#"object-fit="contain""#, false),
+    ] {
+        let plan = compile(&format!(
+            r#"
+component App:
+  view:
+    column:
+      image "symbol:sf/map"
+      list listStyle="inset-grouped" height=260:
+        section:
+          link href="/first":
+            image "symbol:sf/book.closed" {attrs}
+            text "Books"
+            image "symbol:forward-chevron"
+"#,
+        ));
+        let policy = exact_core_plan::presentation::resolve(&plan);
+        let images: Vec<_> = plan
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.node_type == exact_schema::NodeType::Image as u8)
+            .map(|(i, _)| {
+                policy
+                    .iter()
+                    .any(|(id, row)| *id == i as u32 && row.grouped_edges & 8 != 0)
+            })
+            .collect();
+        use exact_core_plan::AdmissionHost;
+        if matches!(
+            AdmissionHost::CURRENT,
+            AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+        ) {
+            assert_eq!(images, [false; 3], "{attrs}");
+        } else {
+            assert_eq!(images, [false, automatic, false], "{attrs}");
+        }
+    }
+}
+
+#[path = "grouped/card_inset.rs"]
+mod card_inset;
+#[path = "grouped/route_scroll.rs"]
+mod route_scroll;
+
+#[test]
+fn moving_the_safe_edge_keeps_the_pinned_section_and_skips_its_rows() {
+    for count in [8, 512] {
+        let plan = compile(&format!(
+            r#"
+routes nav:
+  home "/"
+component App:
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` width="100%" height="100%" testId="owner":
+          list listStyle="inset-grouped" flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top, 0px)":
+            section testId="section":
+              header position="sticky" top=0 testId="heading":
+                text "Landmarks"
+              for i in range({count}) key=i:
+                row min-height=44:
+                  text "Result"
+"#
+        ));
+        let mut engine = uikit(&plan, host(sample_at(466., 678.).viewport()));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let id = mounted(&mut engine, &scene, "owner");
+        let heading = node_id(&mut engine, "heading");
+        let mut natural = None;
+        for top in [106., 98., 47., 106.] {
+            let report = OwnerSample {
+                width: 466.,
+                height: 678.,
+                cover: 1,
+                safe_area: SafeAreaInsets {
+                    top,
+                    ..Default::default()
+                },
+            };
+            assert_eq!(
+                engine.update_controller(id, report, None, [16., 16.]),
+                Verdict::Accepted
+            );
+            if natural.is_some() {
+                let work = engine.work().unwrap().1;
+                assert!(
+                    work.child_visits <= 6,
+                    "{count} rows, {} visits",
+                    work.child_visits
+                );
+                assert_eq!(work.host_measurements, 0);
+            }
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(node_id(&mut engine, "heading"), heading);
+            assert_ne!(
+                scene.item(heading).unwrap().node.flags & exact_scene::flag::STICKYTOPHEADER,
+                0
+            );
+            assert_eq!(node_frame(&mut engine, &scene, "section").1, top);
+            let frame = node_frame(&mut engine, &scene, "heading");
+            assert_eq!(frame, *natural.get_or_insert(frame));
+        }
+    }
+}
+
+#[test]
+fn grouped_search_keeps_rows_under_header_motion() {
+    let plan = compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner" display="flex" flex-direction="column":
+          column flex=1 min-height=0 display="flex" flex-direction="column":
+            list listStyle="inset-grouped" flex=1 min-height=0 testId="list" box-sizing="border-box":
+              for k in range(64) key=k:
+                section:
+                  header position="sticky" top=0:
+                    text "Landmarks"
+                  for i in range(2) key=i:
+                    link href="/" display="flex" align-items="center":
+                      image "assets/thumb.jpg" width=48 height=48
+                      column flex=1:
+                        text "Mount Fuji"
+                        text "Asia"
+              section testId="end":
+                row testId="last":
+                  text "More results"
+"#,
+    );
+    let mut engine = uikit(&plan, host(sample_at(466., 678.).viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let owner = mounted(&mut engine, &scene, "owner");
+    let mut end = None;
+    for top in [106., 98., 47., 106.] {
+        let report = OwnerSample {
+            width: 466.,
+            height: 678.,
+            cover: 0,
+            safe_area: SafeAreaInsets {
+                top,
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            engine.update_controller(owner, report, None, [16., 16.]),
+            Verdict::Accepted
+        );
+        let work = engine.work().unwrap().1;
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "owner").1, top);
+        assert_eq!(node_frame(&mut engine, &scene, "list").3, 678. - top);
+        let section = node_frame(&mut engine, &scene, "end");
+        assert!(section.1 > 64. * 2. * 52.);
+        assert_eq!(section.2, 466.);
+        assert_eq!(node_frame(&mut engine, &scene, "last").2, 434.);
+        assert_eq!(*end.get_or_insert(section), section);
+        assert_eq!(work.host_measurements, 0);
+        assert!(
+            work.child_visits <= 4,
+            "{} visits at {top}",
+            work.child_visits
+        );
     }
 }

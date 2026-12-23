@@ -1,4 +1,5 @@
 use super::*;
+use inputs::lockfile_config;
 
 #[path = "catalogue_recipe_runner_tests.rs"]
 mod recipe_runner_tests;
@@ -269,26 +270,16 @@ fn catalogue_store_reuses_and_repairs_an_archive() {
 #[ignore = "reads the selected Cargo, Rust and iPhone SDK inputs"]
 fn catalogue_keys_select_the_changed_archive_inputs() {
     use std::time::Instant;
+    let base = Catalogue::load(false).unwrap();
+    assert_eq!(base.inputs.bypass, None);
+    assert_eq!(base.entries.len(), 50);
     let compare = |path: &str, expected: usize| {
         let started = Instant::now();
-        let base = Catalogue::load(false).unwrap();
-        assert!(
-            base.inputs.bypass.is_none(),
-            "catalogue bypassed for {path}: {:?}",
-            base.inputs.bypass
-        );
         let mut changed_inputs = 0;
         let edited = Catalogue::load_with(false, |file| {
             let mut bytes = fs::read(file)?;
             if file.ends_with(path) {
-                let edit: &[u8] = if path.ends_with(".toml") {
-                    b"\n# changed archive input\n"
-                } else if path.ends_with(".json") {
-                    b"\n "
-                } else {
-                    b"\n// changed archive input\n"
-                };
-                bytes.extend_from_slice(edit);
+                bytes.push(b'\n');
             }
             Ok(bytes)
         })
@@ -304,7 +295,6 @@ fn catalogue_keys_select_the_changed_archive_inputs() {
                 }
             }
         }
-        assert_eq!(base.entries.len(), 50);
         assert_eq!(changed_inputs, expected, "{path}");
         eprintln!(
             "{path}: {changed_inputs} misses, {} hits, {:?}",
@@ -313,6 +303,7 @@ fn catalogue_keys_select_the_changed_archive_inputs() {
         );
     };
 
+    compare("apple/inset_readers.rs", 50);
     compare("apple/transport/carrier.rs", 46);
     compare("apple/transport/tests/bridge.rs", 46);
     compare("scene/src/lib.rs", 50);
@@ -348,15 +339,10 @@ fn catalogue_keys_select_the_changed_archive_inputs() {
             .zip(&edited.entries)
             .filter(|(base, edited)| {
                 assert_eq!(base.archive, edited.archive);
-                let moved = base.key != edited.key;
-                if moved {
-                    assert_ne!(
-                        package(&base.args).unwrap(),
-                        "exact-num",
-                        "Cargo.lock {what} moved the independent archive"
-                    );
+                if package(&base.args).unwrap() == "exact-num" {
+                    assert_eq!(base.key, edited.key, "Cargo.lock {what}");
                 }
-                moved
+                base.key != edited.key
             })
             .count();
         assert_eq!(changed, expected, "Cargo.lock {what}");
@@ -680,6 +666,7 @@ fn catalogue_configuration_is_keyed_by_position_and_contents() {
             &|p| fs::read(p),
             Some(user.clone()),
             &inputs::compiler_loader(),
+            Some(&checkout.join("Cargo.lock")),
         )
         .unwrap()
     };
@@ -719,6 +706,9 @@ fn catalogue_configuration_is_keyed_by_position_and_contents() {
 
 #[test]
 fn catalogue_cargo_records_reject_an_undeclared_environment_input() {
+    for name in ["EXACT_CORE_LINKS", "EXACT_ORIGIN_CODE"] {
+        audit::check_build_environment(&format!("cargo:rerun-if-env-changed={name}")).unwrap();
+    }
     audit::check_build_environment(
         "cargo:rerun-if-env-changed=LIBC_BUILD_VERBOSE\ncargo::rerun-if-env-changed=RUSTC_BOOTSTRAP\n",
     ).unwrap();
@@ -751,7 +741,7 @@ fn catalogue_cargo_records_reject_an_undeclared_environment_input() {
         use std::ffi::OsStr;
         let roots = [Path::new("/toolchain"), Path::new("/sdk")];
         assert_eq!(
-            inputs::environment_bypass(OsStr::new(name), OsStr::new(value), roots),
+            inputs::environment_bypass(OsStr::new(name), OsStr::new(value), roots, None),
             Some(reason)
         );
     }
@@ -766,6 +756,45 @@ fn catalogue_cargo_records_reject_an_undeclared_environment_input() {
         &strings(&["rustc", "-p", "exact-scene", "--features", "native_headers"]),
     );
     assert_ne!(without, with);
+}
+
+pub(super) fn fixture_host() -> Result<String> {
+    run("rustc", &strings(&["-vV"]))?
+        .lines()
+        .find_map(|line| line.strip_prefix("host: ").map(str::to_owned))
+        .ok_or_else(|| "rustc -vV did not report a host".into())
+}
+
+pub(super) fn fixture_manifest(manifest: &Path) -> Vec<String> {
+    strings(&[
+        "--manifest-path",
+        manifest.to_str().unwrap(),
+        "--config",
+        &lockfile_config(&manifest.with_file_name("Cargo.lock")),
+    ])
+}
+
+pub(super) fn fixture_args(
+    manifest: &Path,
+    package: &str,
+    host: &str,
+    target: &Path,
+) -> Vec<String> {
+    let mut args = strings(&["rustc", "--offline"]);
+    args.extend(fixture_manifest(manifest));
+    args.extend(strings(&[
+        "-p",
+        package,
+        "--lib",
+        "--release",
+        "--crate-type",
+        "staticlib",
+        "--target",
+        host,
+        "--target-dir",
+        target.to_str().unwrap(),
+    ]));
+    args
 }
 
 #[test]
@@ -790,29 +819,8 @@ fn catalogue_miss_rebuilds_a_changed_source_with_an_old_timestamp() {
         )
         .unwrap();
     };
-    let host = run("rustc", &strings(&["-vV"]))
-        .unwrap()
-        .lines()
-        .find_map(|line| line.strip_prefix("host: ").map(str::to_owned))
-        .unwrap();
-    let args = |name: &str| {
-        strings(&[
-            "rustc",
-            "--offline",
-            "--lib",
-            "--release",
-            "--crate-type",
-            "staticlib",
-            "-p",
-            "timestamp-seed",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            &host,
-            "--target-dir",
-            directory.join(name).to_str().unwrap(),
-        ])
-    };
+    let host = fixture_host().unwrap();
+    let args = |name: &str| fixture_args(&manifest, "timestamp-seed", &host, &directory.join(name));
     let build = |name| {
         let mut args = args(name);
         compile_archive(&root(), &mut args, &inputs::compiler_loader(), None, &[]).unwrap();
@@ -1127,27 +1135,12 @@ fn catalogue_miss_refuses_an_unkeyed_include_and_build_script_file() {
         "fn main() { println!(\"cargo::rerun-if-changed=configuration.toml\"); }",
     )
     .unwrap();
-    let host = run("rustc", &strings(&["-vV"])).unwrap();
-    let host = host
-        .lines()
-        .find_map(|line| line.strip_prefix("host: "))
-        .unwrap();
-    let mut args = strings(&[
-        "rustc",
-        "--offline",
-        "--manifest-path",
-        manifest.to_str().unwrap(),
-        "-p",
+    let mut args = fixture_args(
+        &manifest,
         "catalogue-input-seed",
-        "--lib",
-        "--release",
-        "--crate-type",
-        "staticlib",
-        "--target",
-        host,
-        "--target-dir",
-        build.to_str().unwrap(),
-    ]);
+        &fixture_host().unwrap(),
+        &build,
+    );
     let output =
         compile_archive(&root(), &mut args, &inputs::compiler_loader(), None, &[]).unwrap();
     let audit = |omitted: Option<&Path>| {
@@ -1184,9 +1177,10 @@ fn catalogue_miss_refuses_an_unkeyed_include_and_build_script_file() {
 }
 
 #[test]
-fn catalogue_refuses_response_files_and_external_build_directories() {
+fn catalogue_refuses_untracked_cargo_inputs() {
     use std::ffi::OsStr;
     let roots = [Path::new("/toolchain"), Path::new("/sdk")];
+    let lock = Path::new("/app/Cargo.lock");
     for (name, value, reason) in [
         ("RUSTFLAGS", "-C link-arg=@flags.rsp", "response file flags"),
         (
@@ -1199,42 +1193,40 @@ fn catalogue_refuses_response_files_and_external_build_directories() {
             "/outside",
             "external Cargo build directory",
         ),
+        (
+            "CARGO_RESOLVER_LOCKFILE_PATH",
+            "/other/Cargo.lock",
+            "external Cargo lockfile",
+        ),
         ("ICU4X_DATA_DIR", "/outside", "external ICU data directory"),
     ] {
         assert_eq!(
-            inputs::environment_bypass(OsStr::new(name), OsStr::new(value), roots),
+            inputs::environment_bypass(OsStr::new(name), OsStr::new(value), roots, Some(lock)),
             Some(reason),
             "{name}"
         );
     }
-    for (recipe, expected) in [
+    let own = lockfile_config(lock);
+    let external = Some("unkeyed recipe Cargo configuration");
+    let response = Some("response file flags");
+    let recipe = |config: &str| strings(&["rustc", "--config", config]);
+    for (config, expected) in [
+        ("build.rustflags=['-C','link-arg=@flags.rsp']", response),
         (
-            strings(&["rustc", "--", "@flags.rsp"]),
-            Some("response file flags"),
-        ),
-        (
-            strings(&[
-                "rustc",
-                "--config",
-                "build.rustflags=['-C','link-arg=@flags.rsp']",
-            ]),
-            Some("response file flags"),
-        ),
-        (
-            strings(&["rustc", "--config", "build.build-dir='/outside'"]),
+            "build.build-dir='/outside'",
             Some("external Cargo build directory"),
         ),
-        (
-            strings(&[
-                "rustc",
-                "--config",
-                "build.rustflags=['--cfg','exact_native']",
-            ]),
-            None,
-        ),
+        ("build.rustflags=['--cfg','exact_native']", None),
+        (&own, None),
+        (&lockfile_config(Path::new("/other/Cargo.lock")), external),
+        (&format!("{own}\nnet.offline=true"), external),
     ] {
-        assert_eq!(inputs::recipe_bypass(&recipe), expected, "{recipe:?}");
+        assert_eq!(inputs::recipes_bypass(&[recipe(config)], lock), expected);
     }
+    let mixed = [recipe(&own), recipe(RELEASE_CONFIG)];
+    assert_eq!(inputs::recipes_bypass(&mixed, lock), external);
+    let flags = strings(&["rustc", "--", "@flags.rsp"]);
+    assert_eq!(inputs::recipes_bypass(&[flags], lock), response);
 }
 
 #[test]
@@ -1251,35 +1243,25 @@ fn catalogue_local_compile_keeps_cargo_intermediates_inside_its_build() {
     fs::write(directory.join("src/lib.rs"), "").unwrap();
     let own = directory.join("own");
     let outside = directory.join("outside");
-    let host = run("rustc", &strings(&["-vV"])).unwrap();
-    let host = host
-        .lines()
-        .find_map(|line| line.strip_prefix("host: "))
-        .unwrap();
-    let override_config = format!(
-        "build.build-dir={}",
-        toml::Value::String(outside.display().to_string())
-    );
-    let mut args = strings(&[
-        "rustc",
-        "--offline",
-        "--manifest-path",
-        manifest.to_str().unwrap(),
-        "-p",
+    let mut args = fixture_args(
+        &manifest,
         "catalogue-build-seed",
-        "--lib",
-        "--release",
-        "--crate-type",
-        "staticlib",
-        "--target",
-        host,
-        "--target-dir",
-        own.to_str().unwrap(),
+        &fixture_host().unwrap(),
+        &own,
+    );
+    args.extend(strings(&[
         "--config",
-        &override_config,
-    ]);
+        &format!(
+            "build.build-dir={}",
+            toml::Value::String(outside.display().to_string())
+        ),
+    ]));
     let mut seed = args.clone();
+    let external = outside.join("Cargo.lock");
+    seed.splice(1..1, strings(&["--config", &lockfile_config(&external)]));
     compile_archive(&root(), &mut seed, &inputs::compiler_loader(), None, &[]).unwrap();
+    assert!(directory.join("Cargo.lock").is_file());
+    assert!(!external.exists());
     assert!(
         outside.is_dir(),
         "Cargo ignored the external build directory seed"

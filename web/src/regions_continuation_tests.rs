@@ -9,6 +9,13 @@ fn seeded_final_continuation_checks_omitted_identifiers() {
         ("const f=`before${deliver}after`;", Some("deliver")),
         ("routeGates();", Some("routeGates")),
         ("release();", Some("release")),
+        ("const run=release=>release();", None),
+        ("const run=release=>release();release();", Some("release")),
+        ("const {id=deliver}=row;", Some("deliver")),
+        ("const {deliver: receive}=row;receive();", None),
+        ("requestFor();", Some("requestFor")),
+        ("encode();", Some("encode")),
+        ("carry();", Some("carry")),
         ("schedule();", Some("schedule")),
         ("send();", Some("send")),
         ("/* deliver(); */ // routeGates();\n", None),
@@ -45,12 +52,10 @@ fn seeded_final_continuation_checks_omitted_identifiers() {
             &script,
             &document,
             definition,
-            "",
             Handoff {
                 literal_build: false,
                 redirects: false,
                 timers: false,
-                covering: false,
                 keep_covering: false,
                 ..Default::default()
             },
@@ -100,7 +105,7 @@ fn seeded_region_loader_refuses_missing_and_duplicate_hooks() {
             )
             .unwrap()
             .contains(author_text));
-            for marker in ["/*region.kernel*/", "/*region.data*/"]
+            for marker in ["/*region.kernel*/", "/*region.data*/", "/*region.native*/"]
                 .into_iter()
                 .chain(source_row.map(|_| "/*region.source*/"))
                 .chain(
@@ -187,4 +192,39 @@ component App:
     let [detail, home] = [0, 1].map(|n| region.arms.iter().nth(n).unwrap());
     assert!(!included(&selected, None, Some(detail)));
     assert!(included(&selected, None, Some(home)));
+}
+
+#[test]
+fn browser_only_pane_guard_leaves_native_and_other_viewport_facts_live() {
+    let source = r#"type Facts = { prefersReducedMotion: bool, arrangementAvailable: bool }
+component App:
+  resource viewport = exactViewport() as shape Facts
+  derive panes = viewport.arrangementAvailable
+  view:
+    main:
+      if panes:
+        text "Arrangement"
+      else:
+        text "Authored"
+      if viewport.prefersReducedMotion:
+        text "Still"
+"#;
+    for (guard, count) in [
+        ("viewport.arrangementAvailable", 1),
+        ("viewport.prefersReducedMotion", 0),
+        ("!viewport.arrangementAvailable", 0),
+    ] {
+        let compiled =
+            contract::compile(&source.replace("viewport.arrangementAvailable", guard)).unwrap();
+        let plan = Plan::new(&compiled);
+        let arms = plan.baked_arms();
+        assert_eq!(arms.len(), count, "{guard}");
+        for (&region, &choice) in arms {
+            assert_eq!(choice, 1);
+            let region = compiled.region(region);
+            for arm in region.arms.iter() {
+                assert!(!crate::rust_snapshot::excludes_arm(&compiled, arm));
+            }
+        }
+    }
 }

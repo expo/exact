@@ -23,7 +23,8 @@ pub struct Intent {
     pub switch: Option<Weapon>,
 }
 impl Intent {
-    pub(crate) fn player(p: PlayerInput<'_>, dt: f32, current: Weapon) -> Self {
+    pub(crate) fn player(input: &Input, dt: f32, current: Weapon) -> Self {
+        let p = input.player(Player(0));
         let [x, y] = p.axis("look");
         Self {
             stick: p.axis("move"),

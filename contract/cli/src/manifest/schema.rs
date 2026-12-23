@@ -50,8 +50,76 @@ fn resolve(pointer: &str) -> Option<&'static Value> {
     rules.get(&name)?.get().pointer(&path[key.len()..])
 }
 
+impl super::Manifest {
+    /// JSON pointer to the Android minimum in an authored manifest.
+    pub const ANDROID_MINIMUM: &'static str = "/host/android/minSdkVersion";
+
+    /// The schema supplies the bounds. A local build can narrow them to the NDK it will use.
+    pub fn android_minimum(
+        config: &Value,
+        world: bool,
+        ndk_max: Option<u32>,
+    ) -> Result<u32, String> {
+        let requested = config.pointer(Self::ANDROID_MINIMUM);
+        let rule = resolve("/properties/host/properties/android/properties/minSdkVersion").unwrap();
+        let default = rule["minimum"].as_u64().unwrap() as u32;
+        let target = rule["maximum"].as_u64().unwrap() as u32;
+        let maximum = ndk_max.unwrap_or(target).min(target);
+        let minimum = if world {
+            resolve("/then/properties/host/properties/android/properties/minSdkVersion/const")
+                .and_then(Value::as_u64)
+                .unwrap() as u32
+        } else {
+            default
+        };
+        if maximum < minimum {
+            return Err(format!("The installed NDK supports up to API {maximum}. Install an NDK supporting API {minimum} through {target}."));
+        }
+        let Some(value) = requested else {
+            return Ok(minimum);
+        };
+        let selected = value.as_u64().and_then(|n| u32::try_from(n).ok());
+        if world && selected != Some(minimum) {
+            return Err(format!(
+                "Set host.android.minSdkVersion to the integer {minimum} for an embedded world."
+            ));
+        }
+        selected.filter(|n| (minimum..=maximum).contains(n)).ok_or_else(|| {
+            let reason = if maximum < target { " with the installed NDK" } else { "" };
+            format!("Set host.android.minSdkVersion to an integer from {minimum} to {maximum}{reason}. Omit the decimal point.")
+        })
+    }
+
+    /// Locate the authored JSON token even if the same text occurs elsewhere in the manifest.
+    pub fn android_minimum_span(bytes: &[u8]) -> Option<contract_syntax::Span> {
+        use serde_json::value::RawValue;
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut value = text;
+        for key in Self::ANDROID_MINIMUM.split('/').skip(1) {
+            let object: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
+            value = object.get(key)?.get();
+        }
+        let start = value.as_ptr() as usize - text.as_ptr() as usize;
+        let prefix = &text[..start];
+        let line = prefix.matches('\n').count() as u32 + 1;
+        let col = prefix.rsplit('\n').next()?.len() as u32 + 1;
+        Some(contract_syntax::Span::at(
+            line,
+            col,
+            col + value.len() as u32,
+            0,
+        ))
+    }
+}
+
 pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
     validate(value, &SCHEMA.root, "", issues);
+    if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
+        let world = value.pointer("/worlds/world").is_some();
+        if let Err(why) = super::Manifest::android_minimum(value, world, None) {
+            issues.add("manifest-value", super::Manifest::ANDROID_MINIMUM, why);
+        }
+    }
 }
 
 fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
@@ -160,7 +228,9 @@ fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
             issues.add(
                 "manifest-value",
                 at,
-                "Use a value allowed by the manifest schema.",
+                node["x-hint"]
+                    .as_str()
+                    .unwrap_or("Use a value allowed by the manifest schema."),
             );
         } else {
             issues
@@ -264,6 +334,10 @@ fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
         }
         for (key, member) in object {
             let pointer = format!("{at}/{}", segment(key));
+            // The minimum also depends on the top-level world declaration.
+            if pointer == super::Manifest::ANDROID_MINIMUM {
+                continue;
+            }
             if let Some(names) = node.get("propertyNames") {
                 validate(&Value::String(key.clone()), names, &pointer, issues);
             }
@@ -469,6 +543,75 @@ fn every_app_schema_pattern_compiles_including_auth_secret_lookaheads() {
     assert!(!secret.is_match("."));
     assert!(!secret.is_match(".."));
     assert!(!secret.is_match("oauth-token\n"));
+}
+
+/// `Manifest::read` applies the schema's `auth.callback` pattern and the manifest's own rules
+/// together, so one could admit more than another unseen. Each answers the corpus alone: a
+/// `callback` case by its shape, which the pattern and the rule both read, and a
+/// `callback-query` case by the names in its query, which no pattern can decode and count.
+#[cfg(test)]
+#[test]
+fn the_callback_pattern_and_the_manifest_rules_each_answer_the_corpus() {
+    let pattern = resolve("/properties/auth/oneOf")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find_map(|kind| kind.pointer("/properties/callback/pattern")?.as_str())
+        .expect("the PKCE callback pattern");
+    let pattern = pattern_regex(pattern).unwrap();
+    let cases: Vec<(String, bool, Value)> = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/account/pkce-cases.json"
+    ))
+    .unwrap();
+    let (mut hosts, mut queries) = (0, 0);
+    for (field, valid, callback) in &cases {
+        let shape = match field.as_str() {
+            "callback" => *valid,
+            "callback-query" => true,
+            _ => continue,
+        };
+        let callback = callback.as_str().unwrap();
+        assert_eq!(pattern.is_match(callback), shape, "pattern: {callback:?}");
+        assert_eq!(
+            super::auth::callback_ok(callback),
+            shape,
+            "rule: {callback:?}"
+        );
+        if shape {
+            let named = super::auth::callback_query(callback);
+            assert_eq!(named.is_ok(), *valid, "query: {callback:?}: {named:?}");
+        }
+        hosts += usize::from(*valid && callback.contains("://"));
+        queries += usize::from(!valid && field == "callback-query");
+    }
+    assert!(hosts > 0, "the corpus admits no callback with a host");
+    assert!(queries > 0, "the corpus refuses no callback for its query");
+}
+
+#[cfg(test)]
+#[test]
+fn native_identifiers_reject_misspellings_and_invalid_labels_at_their_keys() {
+    for (platform, key, bad) in [
+        ("ios", "bundleId", "org.bad_id"),
+        ("android", "applicationId", "org.bad-id"),
+    ] {
+        for (field, value) in [("id", "org.wrong"), (key, bad), (key, "org..app")] {
+            let manifest = serde_json::json!({
+                "app": {"id": "org.sample", "name": "Sample"},
+                "host": { (platform): { (field): value } }
+            });
+            let mut errors = Vec::new();
+            check(
+                &manifest,
+                &mut Issues::new(std::path::Path::new("app.json"), &mut errors),
+            );
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].pointer, format!("/host/{platform}/{field}"));
+            if field == "id" {
+                assert!(errors[0].remedy.contains(&format!("host.{platform}.{key}")));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

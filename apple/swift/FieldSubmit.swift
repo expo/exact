@@ -22,20 +22,37 @@ extension SessionView {
     let submits = (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit != 0
     let pad = field.keyboardType == .numberPad || field.keyboardType == .decimalPad
     guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,
-      pad, submits
+      field.textContentType != .oneTimeCode, pad, submits
     else {
       guard field.inputAccessoryView != nil else { return false }
       field.inputAccessoryView = nil
       return true
     }
-    if field.inputAccessoryView != nil { return false }
+    let title = nextFieldTitle.flatMap { field.returnKeyType == .next ? $0 : nil }
+    var action: Selector { #selector(UITextField.submitFromAccessory) }
+    func submitButton() -> UIBarButtonItem {
+      guard let title else {
+        return UIBarButtonItem(barButtonSystemItem: .done, target: field, action: action)
+      }
+      let button = UIBarButtonItem(title: title, style: .plain, target: field, action: action)
+      button.accessibilityLabel = title
+      return button
+    }
+    // The keyboard window does not inherit the field's accent color.
+    if let accessory = field.inputAccessoryView {
+      if accessory.tintColor != field.tintColor { accessory.tintColor = field.tintColor }
+      if nextFieldTitle != nil, let toolbar = accessory as? UIToolbar, var items = toolbar.items,
+        let item = items.last, item.action == action, item.title != title
+      {
+        items[items.count - 1] = submitButton()
+        toolbar.items = items
+      }
+      return false
+    }
     let toolbar = UIToolbar()
-    let done = UIBarButtonItem(
-      barButtonSystemItem: pad && submits ? .done : .cancel, target: field,
-      action: #selector(UITextField.submitFromAccessory))
-    toolbar.items = [
-      UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil), done,
-    ]
+    toolbar.tintColor = field.tintColor
+    let button = submitButton()
+    toolbar.items = [.init(barButtonSystemItem: .flexibleSpace, target: nil, action: nil), button]
     toolbar.sizeToFit()
     field.inputAccessoryView = toolbar
     return true
@@ -45,7 +62,7 @@ extension SessionView {
       let node = snapshot?.node(id), node.flags & SceneFlag.fieldSubmit != 0
     else { return }
     clearUnpostedFieldCapture(field)
-    if fieldValues[id] != nil { dirtyFields[id] = value }
+    if fieldValues[id] != nil { dirtyFields[id] = (value, .input) }
     objc_setAssociatedObject(field, SubmitObservation.key, value, .OBJC_ASSOCIATION_COPY_NONATOMIC)
   }
   func settleFieldDelivery(_ id: UInt32, _ field: UITextField) {

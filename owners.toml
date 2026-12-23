@@ -92,6 +92,10 @@ path = "contract"
 owner = "contract"
 
 [[owner]]
+path = "docs"
+owner = "contract"
+
+[[owner]]
 path = "forma"
 owner = "contract"
 
@@ -509,6 +513,10 @@ owner = "kernel"
 [[owner]]
 path = "text/android"
 owner = "kernel"
+
+[[owner]]
+path = "js/native-cache"
+owner = "data"
 
 [[owner]]
 path = "js/ts-build"

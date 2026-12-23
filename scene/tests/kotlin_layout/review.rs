@@ -2,16 +2,17 @@ use super::*;
 
 #[test]
 fn android_reader_requires_catalogue_and_explicit_row_root() {
-    let source = generator::read_table("tables/scene.json");
-    let (text, _) = generator::android_reader_from_source(source, &runtime());
+    let (text, fingerprint) = kotlin();
+    let mut source = generator::read_table("tables/scene.json");
+    source["phases"].as_array_mut().unwrap().swap(2, 3);
+    assert_ne!(fingerprint, generator::android_reader_from_source(source, &runtime()).1);
     assert!(text.contains("SCENE_CATALOGUE_FINGERPRINT"), "a schema number is insufficient");
     assert!(text.contains("listRowRoot: Boolean): Int"), "the row root must be supplied");
 }
 
 #[test]
 fn android_reader_validates_extents_and_preserves_unsigned_values() {
-    let source = generator::read_table("tables/scene.json");
-    let (text, _) = generator::android_reader_from_source(source, &runtime());
+    let (text, _) = kotlin();
     assert!(text.contains("fun generation(range: SceneReader.Range<SceneNode>, index: Int): UInt"));
     assert!(text.contains("fun session(range: SceneReader.Range<SceneHeader>, index: Int): ULong"));
     assert!(text.contains("fun rank(range: SceneReader.Range<ScenePaintOrder>, index: Int): Long"));
@@ -21,11 +22,24 @@ fn android_reader_validates_extents_and_preserves_unsigned_values() {
 
 #[test]
 fn android_reader_emits_tier_changes_for_rows_and_removals() {
-    let source = generator::read_table("tables/scene.json");
-    let (text, _) = generator::android_reader_from_source(source, &runtime());
+    let (text, _) = kotlin();
     assert!(text.contains("fun raisingNodes("));
     assert!(text.contains("SceneEntry.visit(entries, index)"));
     assert!(text.contains("heldEntry(SceneRemoval.key(removals, index))"));
+}
+
+#[test]
+#[should_panic(expected = "Entry must not raise the Android tier")]
+fn android_only_tier_cannot_depend_on_a_row_value() {
+    let mut source = generator::read_table("tables/scene.json");
+    let entry = source["tables"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["name"] == "Entry")
+        .unwrap();
+    entry["raises_unless"] = serde_json::json!({"presentation": 0});
+    generator::android_reader_from_source(source, &runtime());
 }
 
 #[test]

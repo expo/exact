@@ -550,7 +550,7 @@ fn abort_state_ignores_own_property_tampering() {
         assert_eq!(
             value.as_str().unwrap(),
             [
-                "TypeError:Cannot set property which has only a getter",
+                "TypeError:Cannot set property aborted of #<AbortSignal> which has only a getter",
                 "true:x:1",
                 "x",
                 "y",
@@ -1236,4 +1236,45 @@ fn seeded_a_pair_init_behind_more_proxies_than_it_follows_is_refused() {
         .unwrap();
     let value = Value::from_bytes(&out.value_bytes).unwrap();
     assert_eq!(value.as_str(), Some("1 true RangeError RangeError 0"));
+}
+
+#[test]
+fn btoa_and_atob_handle_binary_strings_and_web_errors() {
+    let module = compile_module(
+        "base64.ts",
+        r#"
+        function errorName(run: () => unknown): string {
+            try { run(); } catch (e) { return e.name; }
+            return "no error";
+        }
+        export function codecs(): string {
+            return [btoa(""), btoa("abc"), btoa("\xff"), btoa("\0a"), btoa(123),
+                errorName(() => btoa("\u0100")), errorName(() => btoa()),
+                atob("AP+A"), atob({toString() { return "YQ=="; }}), errorName(() => atob()),
+                btoa.length, atob.length, errorName(() => new btoa("a")), errorName(() => new atob("YQ=="))
+            ].join("|");
+        }
+    "#,
+    )
+    .unwrap();
+    let sig = CallSignature {
+        args: vec![],
+        result: Some(Shape::String),
+    };
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    for _ in 0..2 {
+        let out = engine
+            .call_stateless(&module, "codecs", &[], Some(&sig))
+            .unwrap();
+        assert_eq!(
+            Value::from_bytes(&out.value_bytes)
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            concat!(
+                "|YWJj|/w==|AGE=|MTIz|InvalidCharacterError|TypeError|",
+                "\0\u{ff}\u{80}|a|TypeError|1|1|TypeError|TypeError"
+            )
+        );
+    }
 }

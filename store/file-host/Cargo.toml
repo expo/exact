@@ -109,3 +109,11 @@ required-features = ["profile-reads"]
 name = "collection_probe"
 path = "tests/collection_probe.rs"
 required-features = ["profile-reads"]
+
+[[test]]
+name = "defect_store_durability_android"
+path = "tests/defect_store_durability_android.rs"
+
+[[test]]
+name = "defect_store_durability_ios_simulator"
+path = "tests/defect_store_durability_ios_simulator.rs"

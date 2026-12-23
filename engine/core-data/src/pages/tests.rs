@@ -78,6 +78,7 @@ fn malformed_gate_or_page_key_refuses_the_request_at_its_site() {
             &mut Constant,
             Demand::Observe,
             None,
+            None,
         );
         assert_eq!(result.err(), Some(Trap::Malformed { pc: 0 }.asking(site)));
     }
@@ -99,7 +100,7 @@ fn ten_app_calls_append_without_reading_the_prefix() {
             Demand::More
         };
         let ask = book
-            .ask(0, &plan, run, &mut Constant, demand, None)
+            .ask(0, &plan, run, &mut Constant, demand, None, None)
             .unwrap()
             .unwrap();
         let prepared = core
@@ -128,7 +129,15 @@ fn ten_app_calls_append_without_reading_the_prefix() {
                 );
                 // A simultaneous demand sees the staged page, including the last one.
                 let next = book
-                    .ask(0, &plan, run, &mut Constant, Demand::More, Some(&question))
+                    .ask(
+                        0,
+                        &plan,
+                        run,
+                        &mut Constant,
+                        Demand::More,
+                        Some(&question),
+                        None,
+                    )
                     .unwrap();
                 let pending = next.as_ref().map(|q| {
                     let state = &q.page_change().unwrap().state;
@@ -154,7 +163,7 @@ fn ten_app_calls_append_without_reading_the_prefix() {
     }
     assert_eq!(book.aggregate(0, None), Some(&Value::list(expected)));
     assert!(book
-        .ask(0, &plan, run, &mut Constant, Demand::More, None)
+        .ask(0, &plan, run, &mut Constant, Demand::More, None, None)
         .unwrap()
         .is_none());
 }
@@ -162,7 +171,14 @@ fn ten_app_calls_append_without_reading_the_prefix() {
 #[test]
 fn an_oversized_page_is_rejected_before_its_continuation_runs() {
     let plan = feed();
-    let mut pages = Pages::new(&plan, &plan.resource_pages[0], exact_core_eval::lower, 0).unwrap();
+    let mut pages = Pages::new(
+        &plan,
+        &plan.resource_pages[0],
+        exact_core_eval::lower,
+        0,
+        BTreeMap::new(),
+    )
+    .unwrap();
     pages.state.pending = Some(Request {
         generation: 0,
         index: 0,

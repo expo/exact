@@ -282,7 +282,8 @@ fn plan_uses_material_distinguishes_static_none_from_active_and_dynamic_material
     button "Go" appearance="auto" buttonStyle="glass" press=go
 "#,
     );
-    assert!(exact_core_link::plan_uses_material(&button_style));
+    assert!(!exact_core_link::plan_uses_material(&button_style));
+    assert!(exact_core_link::plan_uses_glass_button(&button_style));
 
     // Static glassInteractive=false without any active material stays inactive; true selects support.
     let inactive_interactive = compile(
@@ -817,17 +818,18 @@ fn uikit_selects_only_the_declared_press_cues() {
     let src = r#"component App:
   state heavy = false
   view:
-    button "Choose" -exact-press-haptic=(heavy ? "impact-heavy" : "selection")
+    button "Choose" -exact-press-haptic=CUE
 "#;
-    let plan = contract::compile(src).unwrap();
-    let links = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
-    assert!(
-        links.contains("PaintOp::press_haptic(5)") && links.contains("PaintOp::press_haptic(1)")
-    );
-    assert!(exact_core_link::emit_appkit(&plan, false, false, true, false).is_err());
-    let quiet =
-        contract::compile(&src.replace(r#"(heavy ? "impact-heavy" : "selection")"#, r#""none""#))
-            .unwrap();
+    let compile = |cue: &str| contract::compile(&src.replace("CUE", cue)).unwrap();
+    for first in ["impact-heavy", "selection"] {
+        let plan = compile(&format!(r#"(heavy ? "{first}" : "selection")"#));
+        let links = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+        assert!(links.contains("PaintOp::press_haptic(1)"));
+        let heavy = links.contains("PaintOp::press_haptic(5)");
+        assert_eq!(heavy, first == "impact-heavy");
+        assert!(exact_core_link::emit_appkit(&plan, false, false, true, false).is_err());
+    }
+    let quiet = compile(r#""none""#);
     let links = exact_core_link::emit_uikit(&quiet, false, false, false, false).unwrap();
     assert!(links.contains("native: None"));
 }
@@ -1446,26 +1448,12 @@ mod bodies;
 mod edges;
 #[path = "product_native/filters.rs"]
 mod filters;
+#[path = "product_native/gradients.rs"]
+mod gradients;
 #[path = "product_native/line_clamp.rs"]
 mod line_clamp;
-
-#[test]
-fn linear_background_needs_a_native_box_and_its_paint_table() {
-    let src = r#"component App:
-  view:
-    view width=80 height=40 background-image="linear-gradient(to top right, white, transparent)"
-"#;
-    let plan = contract::compile(src).unwrap();
-    assert!(exact_core_link::emit(&plan).is_err());
-    for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
-        let code = emit(&plan, false, false, true, false).unwrap();
-        assert!(code.contains("LinearFill"));
-        assert!(code.contains("corner: true"));
-        assert!(emit(&plan, false, false, false, false).is_err());
-        let text = contract::compile(&src.replace("view width", "text \"Title\" width")).unwrap();
-        assert!(emit(&text, false, false, true, false).is_err());
-    }
-}
+#[path = "product_native/open_border.rs"]
+mod open_border;
 
 #[test]
 fn clipboard_admission_is_selected_by_the_authored_operation() {

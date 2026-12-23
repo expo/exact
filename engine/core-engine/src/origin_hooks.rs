@@ -31,6 +31,10 @@ impl CoreEngine {
     ) -> Result<Self, String> {
         let plan = plan.into_plan();
         let links = exact_core_link::development(&plan, host.column, accounts);
+        // UIKit selects the clipboard adapter at build time after checking the grant.
+        #[cfg(target_os = "ios")]
+        let links = links
+            .with_clipboard_writer(accounts && exact_core_plan::clipboard_writer_required(&plan));
         Self::selected(plan, id, host, links)
     }
 
@@ -100,22 +104,31 @@ where
 
     /// Only actions that read geometry need the current root-relative frames.
     pub(super) fn sync_geometry_frames(&mut self) {
+        if let Some(session) = &mut self.session {
+            Self::refresh_frames(session, &mut self.view, &self.inspect, &self.admitted);
+        }
+    }
+
+    pub(super) fn refresh_frames(
+        session: &mut Session<DATA, SELECT>,
+        view: &mut PublicationState<SELECT>,
+        _inspect: &InspectionState,
+        admitted: &Admitted<DATA, SELECT>,
+    ) {
         use exact_core::scene_delta::StringProperty;
-        let Some(session) = &self.session else {
-            return;
-        };
-        if !session.needs_geometry(self.admitted.used()) {
+        let epoch = session.core().scene_base().head;
+        if !session.needs_geometry(admitted.used()) {
             return;
         }
         // A hostless session can run actions without ever taking a revision.
-        // Read the same settled boxes as a layout assertion in that case.
-        #[cfg(all(feature = "development", not(exact_core_product)))]
+        #[cfg(exact_engine_development)]
         let walked;
-        let tables = match &self.view.last {
-            Some(view) => &view.tables,
-            #[cfg(all(feature = "development", not(exact_core_product)))]
-            None if self.inspect.dev.is_some() => {
-                let Ok(Some(current)) = self.walk() else {
+        let tables = match &view.last {
+            Some(_) if view.frame_epoch == Some(epoch) => return,
+            Some(last) => &last.tables,
+            #[cfg(exact_engine_development)]
+            None if _inspect.dev.is_some() => {
+                let Ok(current) = Self::walked(session, view, _inspect.dev.as_deref()) else {
                     return;
                 };
                 walked = current;
@@ -123,46 +136,40 @@ where
             }
             None => return,
         };
-        let session = self.session.as_mut().expect("open session");
         let reader = session.reader();
-        let mut content_origins = std::collections::BTreeMap::new();
-        let mut frames = std::collections::BTreeMap::new();
-        for item in &tables.items {
-            let n = &item.node;
-            if let Some(row) = reader.resolve(n.node).and_then(|id| reader.get(id)) {
-                let parent = row.layout.and_then(|l| l.parent);
-                let (px, py) = parent
-                    .and_then(|p| content_origins.get(&p).copied())
-                    .unwrap_or_default();
-                let (x, y) = (px + n.x as f64, py + n.y as f64);
-                // The port stays in place. Only its children travel with the document.
-                let mut content = (x, y);
-                if n.flags & exact_scene::flag::SCROLLS != 0 {
-                    if let Some((top, _)) = session.observed_window_position(row.id) {
-                        content.1 -= top;
-                    } else {
-                        let offset = self.view.numbers.scroll_offset(row.id);
-                        if offset != 0.
-                            && session
-                                .core()
-                                .computed_style(row.id)
-                                .is_some_and(|style| Self::horizontal_scroll(&style))
-                        {
-                            content.0 -= offset;
-                        } else {
-                            content.1 -= offset;
-                        }
-                    }
-                }
-                content_origins.insert(row.id, content);
-                if let Ok(Some(id)) = row.properties.owned(StringProperty::Id) {
-                    if !id.is_empty() {
-                        frames.insert(id, [x, y, n.width as f64, n.height as f64]);
-                    }
-                }
-            }
+        let (layout, transformed) = tables.action_frames(|node| {
+            let row = reader.get(reader.resolve(node.node)?)?;
+            let name = row.properties.owned(StringProperty::Id).ok().flatten();
+            let travel = if node.flags & exact_scene::flag::SCROLLS != 0 {
+                Self::travel(session, &view.numbers, row.id)
+            } else {
+                [0.; 2]
+            };
+            Some((row.id, row.layout.and_then(|l| l.parent), name, travel))
+        });
+        session.set_action_frames(layout, transformed);
+        view.frame_epoch = view.last.as_ref().map(|_| epoch);
+    }
+
+    /// How far a scroller's content has travelled across and down.
+    pub(crate) fn travel(
+        session: &Session<DATA, SELECT>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        id: exact_core::SlotId,
+    ) -> [f64; 2] {
+        if let Some((top, _)) = session.observed_window_position(id) {
+            return [0., top];
         }
-        session.set_geometry_frames(frames);
+        let offset = numbers.scroll_offset(id);
+        let horizontal = offset != 0.
+            && session
+                .core()
+                .computed_style(id)
+                .is_some_and(|style| style.horizontal_scroll());
+        match horizontal {
+            true => [offset, 0.],
+            false => [0., offset],
+        }
     }
 
     /// Enable account mode on the open session and return its 32-hex-digit header seal.
@@ -196,20 +203,8 @@ where
                 .plan
                 .router
                 .is_some_and(|s| session.slot(s) != prev_router.as_ref());
-        if routed {
-            routing::reproject::<DATA, ROUTES, SELECT>(
-                &self.plan,
-                session,
-                self.window.split_geometry(),
-                &mut self.url,
-                &mut self.view.entries,
-                &self.view.covered,
-            );
-        }
-        let webpage_origin = self.window.webpage_origin.clone();
-        let (did_reset, opened) = Self::collect_window_commit(session, webpage_origin.as_deref());
-        self.view.status.changed(routed);
-        self.apply_window_commit(routed, did_reset, opened);
+        let windows = self.project_window(routed, false);
+        self.apply_changes(windows);
         Ok(())
     }
 
@@ -235,6 +230,19 @@ where
             .map_or_else(Vec::new, Session::failed_resources)
     }
 
+    /// The committed failure of a named send, including a reply that failed to decode.
+    pub fn failed_send(&self, name: &str) -> Option<String> {
+        let (_, Value::Option(Some(failure))) = self.session.as_ref()?.mutation_snapshot(name)?
+        else {
+            return None;
+        };
+        let message = match failure.as_ref() {
+            Value::Record(fields) => fields.get(1).and_then(Value::as_str),
+            _ => None,
+        };
+        Some(message.unwrap_or("failed").to_owned())
+    }
+
     /// Append a line to the open session's journal buffer.
     pub fn push_log(&mut self, line: String) {
         if let Some(session) = self.session.as_mut() {
@@ -256,24 +264,11 @@ where
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };
-        let index = self.log.forgotten + self.log.turns.len() as u64;
-        let webpage_origin = self.window.webpage_origin.clone();
+        let index = self.log.next_index();
         match session.write_slots(writes, journal_lines) {
             Ok(changed) => {
-                let routed = ROUTES && self.plan.router.is_some_and(|s| changed.contains(&s));
-                if routed {
-                    routing::reproject::<DATA, ROUTES, SELECT>(
-                        &self.plan,
-                        session,
-                        self.window.split_geometry(),
-                        &mut self.url,
-                        &mut self.view.entries,
-                        &self.view.covered,
-                    );
-                }
-                let (did_reset, opened) =
-                    Self::collect_window_commit(session, webpage_origin.as_deref());
-                self.view.status.changed(routed);
+                let windows = self.project_changes(&changed, false);
+                let session = self.session.as_ref().expect("committed session");
                 let recorded: Vec<Write> = changed
                     .into_iter()
                     .map(|id| {
@@ -285,7 +280,7 @@ where
                     })
                     .collect();
                 self.record(Cause::Deliver(ticket), Verdict::Accepted, recorded);
-                self.apply_window_commit(routed, did_reset, opened);
+                self.apply_changes(windows);
                 Verdict::Accepted
             }
             Err(error) => {
@@ -338,10 +333,7 @@ where
             }
         }
         if let Some(session) = self.session.as_mut() {
-            let rem = (cutoff_ms - session.now()).max(0.);
-            if rem > 0. {
-                let _ = session.advance(rem);
-            }
+            clock_arm::advance_to(session, cutoff_ms);
         }
         first_refusal.unwrap_or(Verdict::Accepted)
     }
@@ -409,73 +401,45 @@ where
         }
     }
 
-    /// Return all currently mounted scrollable (`List` or `ScrollView`) host node IDs in preorder.
-    pub fn scrollable(&self) -> Vec<u32> {
-        let Some(session) = self.session.as_ref() else {
-            return Vec::new();
-        };
-        let core = session.core();
-        let reader = session.reader();
-        let mut stack: Vec<_> = self.view.sites.roots.iter().copied().rev().collect();
-        let mut out = Vec::new();
-        while let Some(slot) = stack.pop() {
-            let is_scroll = self
-                .view
-                .sites
-                .site(core, slot)
-                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
-                .is_some_and(|(_, s)| {
-                    let kind = self.plan.node(exact_plan::NodesId(s.declaration)).node_type;
-                    kind == exact_core_plan::vocab::NodeType::List as u8
-                        || kind == exact_core_plan::vocab::NodeType::ScrollView as u8
-                });
-            if is_scroll {
-                if let Some(host_id) = reader.number(slot) {
-                    out.push(host_id);
-                }
-            }
-            let order = reader.child_order(slot);
-            for i in (0..order.len()).rev() {
-                if let Some(child) = order.get(i) {
-                    stack.push(child);
-                }
-            }
-        }
-        out
+    pub(super) fn mounted_slots<'a>(
+        &self,
+        reader: &'a exact_core::scene_delta::ReaderProjection,
+    ) -> impl Iterator<Item = exact_core::SlotId> + 'a {
+        let mut stack: Vec<_> = self.view.sites.roots.iter().rev().copied().collect();
+        std::iter::from_fn(move || {
+            let slot = stack.pop()?;
+            let children = reader.child_order(slot);
+            stack.extend((0..children.len()).rev().filter_map(|i| children.get(i)));
+            Some(slot)
+        })
     }
 
-    /// Return all currently mounted image (`NodeType::Image`) host node IDs in preorder.
-    pub fn image_nodes(&self) -> Vec<u32> {
+    fn mounted_nodes(&self, kinds: &[u8]) -> Vec<u32> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
         };
-        let core = session.core();
         let reader = session.reader();
-        let mut stack: Vec<_> = self.view.sites.roots.iter().copied().rev().collect();
-        let mut out = Vec::new();
-        while let Some(slot) = stack.pop() {
-            let is_image = self
-                .view
-                .sites
-                .site(core, slot)
-                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
-                .is_some_and(|(_, s)| {
-                    self.plan.node(exact_plan::NodesId(s.declaration)).node_type
-                        == exact_core_plan::vocab::NodeType::Image as u8
-                });
-            if is_image {
-                if let Some(host_id) = reader.number(slot) {
-                    out.push(host_id);
+        self.mounted_slots(&reader)
+            .filter_map(|slot| {
+                let (_, site) = self.view.sites.site(session.core(), slot)?;
+                if kinds.contains(&site.node_type) {
+                    reader.number(slot)
+                } else {
+                    None
                 }
-            }
-            let order = reader.child_order(slot);
-            for i in (0..order.len()).rev() {
-                if let Some(child) = order.get(i) {
-                    stack.push(child);
-                }
-            }
-        }
-        out
+            })
+            .collect()
+    }
+
+    /// Return mounted lists and scroll views in display order.
+    pub fn scrollable(&self) -> Vec<u32> {
+        use exact_core_plan::vocab::NodeType;
+        self.mounted_nodes(&[NodeType::List as u8, NodeType::ScrollView as u8])
+    }
+
+    /// Return mounted images in display order.
+    pub fn image_nodes(&self) -> Vec<u32> {
+        self.mounted_nodes(&[exact_core_plan::vocab::NodeType::Image as u8])
     }
 
     /// Replay a journaled event (preserving admitted observation generation mapping when active).
@@ -541,25 +505,16 @@ where
     #[doc(hidden)]
     pub fn finish_journal_replay(&mut self) -> bool {
         #[cfg(exact_native)]
-        {
-            if self.view.dialogs.discard_replay() {
-                if let Ok(fresh) = self
-                    .receiver
-                    .epoch
-                    .construction(self.view.scene.session())
-                    .stamp
-                    .scene_generation()
-                {
-                    self.view.generation = fresh;
-                    if let Ok(scene) = Scene::new(self.view.scene.session(), fresh) {
-                        self.view.scene = scene;
-                    }
-                }
-                return true;
+        if self.view.dialogs.selected {
+            let presentation = self.receiver.epoch.construction(self.view.scene.session());
+            if let Ok(fresh) = presentation.stamp.scene_generation() {
+                self.restore_scene_generation(fresh);
             }
-            return false;
+            self.view.dialogs.clear_open();
+            self.view.status.restart_presentation();
+            self.view.last = None;
+            return true;
         }
-        #[cfg(not(exact_native))]
         false
     }
 
@@ -568,7 +523,7 @@ where
         let encoded = self.plan().encode();
         let table = sites::DevelopmentSites::read(bytes, &encoded)?;
         self.inspect.sites = Some(table);
-        #[cfg(all(feature = "development", not(exact_core_product)))]
+        #[cfg(exact_engine_development)]
         self.install_dev_table(bytes, &encoded)?;
         Ok(())
     }
@@ -592,6 +547,58 @@ where
             }
         });
         Some(state)
+    }
+
+    /// The test identifier of one published host node, including a keyed row.
+    pub fn test_identifier(&self, node: u32) -> Option<&str> {
+        let slot = self.view.numbers.id(node)?;
+        self.session.as_ref()?.display_site(slot).1
+    }
+
+    /// Pair a revision with the mounted nodes whose test identifiers the host needs
+    /// to replace. An identifier can change without changing any scene table.
+    /// Pass the host's previous names for dynamic bindings. Literal names
+    /// need only the metadata sent when a node mounts.
+    pub fn take_revision_with_test_ids<'a>(
+        &mut self,
+        previous: Option<impl Fn(u32) -> Option<&'a str>>,
+    ) -> Result<Option<(Revision, Vec<u32>)>, String> {
+        let mut ids = Vec::new();
+        let next = self.take_revision_observing_edits(|engine| {
+            let Some(previous) = previous else { return };
+            if !engine.view.scene.based() {
+                return;
+            }
+            let session = engine.session.as_ref().expect("a booted session");
+            for slot in session.core().pending_edit_ids() {
+                let Some(node) = engine.view.numbers.held(slot) else {
+                    continue;
+                };
+                if previous(node) != session.display_site(slot).1 {
+                    ids.push(node);
+                }
+            }
+        })?;
+        if let Some(revision) = next {
+            return Ok(Some((revision, ids)));
+        }
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some((self.metadata_revision()?, ids)))
+    }
+
+    /// Give a host metadata change the same acknowledgement as a visible edit.
+    pub(super) fn metadata_revision(&mut self) -> Result<Revision, String> {
+        #[cfg(exact_native)]
+        let revision = self.view.scene.effect_revision()?;
+        #[cfg(not(exact_native))]
+        let revision = {
+            let last = self.view.last.as_ref().expect("an acknowledged projection");
+            self.view.scene.empty_delta(&last.tables.roots)?
+        };
+        self.freeze_revision(Some(&revision))?;
+        Ok(revision)
     }
 
     /// Whether a text edit for this displayed field target is waiting in the input queue.

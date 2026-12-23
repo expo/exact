@@ -9,7 +9,7 @@ fn macos_refuses_press_feedback_and_unsupported_keyframes_even_with_opacity_and_
         text "Tap"
 "#;
     let anim_src = r#"keyframes fadeIn:
-  from scale=0.5
+  from background-color="blue"
   to opacity=1
 
 component App:
@@ -113,10 +113,64 @@ component App:
         assert_eq!(swift.contains("enum MotionWire"), expected);
         assert_eq!(swift.contains("CAKeyframeAnimation"), expected);
     }
-    let bad =
-        contract::compile(&source.replace("from opacity=0", "from opacity=0 scale=0.5")).unwrap();
+    let bad = contract::compile(
+        &source.replace("from opacity=0", "from opacity=0 background-color=\"blue\""),
+    )
+    .unwrap();
     let errors = exact_macos::admit::admit_plan(&bad, dir.path(), false).unwrap_err();
     assert!(errors
         .iter()
         .any(|r| r.key.as_deref() == Some("host.macos.keyframe-animations")));
+}
+
+#[test]
+fn macos_admits_scale_alongside_planar_rotate_and_translate_keyframes() {
+    use exact_macos::{
+        build::{emit_links, select_for_plan},
+        MacosAppConfig,
+    };
+    let source = r#"keyframes spin:
+  from rotate="0deg" scale=0.5
+  to rotate="360deg"
+keyframes toast:
+  from opacity=0 translate="0px 8px"
+  to opacity=1 translate="0px 0px"
+keyframes away:
+  to opacity=0 translate="0% 50%" scale=0
+component App:
+  view:
+    column:
+      view width=20 height=20 animation="spin 800ms linear infinite"
+      view width=120 height=40 animation="toast 200ms ease-out both" -exact-exit-animation="away 150ms ease-in forwards"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let plan = contract::compile(source).unwrap();
+    exact_macos::admit::admit_plan(&plan, dir.path(), false)
+        .expect("scale, planar rotate and translate keyframes must be admitted on macOS");
+    let (_, swift) = emit_links(&select_for_plan(
+        &plan,
+        &MacosAppConfig::defaults_for("Motion"),
+        true,
+    ));
+    assert!(
+        swift.contains("CAValueFunction(name: .rotateZ)") && swift.contains("CAKeyframeAnimation")
+    );
+    for unsupported in [
+        source.replace("scale=0.5", "background-color=\"green\""),
+        source.replace("to opacity=0", "to opacity=0 background-color=\"red\""),
+    ] {
+        let plan = contract::compile(&unsupported).unwrap();
+        let errors = exact_macos::admit::admit_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|r| r.key.as_deref() == Some("host.macos.keyframe-animations")));
+    }
+    // Keyframes carry only planar angles. Contract refuses an axis before any host.
+    for axis in ["rotate=\"x 360deg\"", "transform=\"rotateX(360deg)\""] {
+        let source = source.replace("rotate=\"360deg\"", axis);
+        assert!(
+            contract::compile(&source).is_err(),
+            "{axis} must stay refused"
+        );
+    }
 }

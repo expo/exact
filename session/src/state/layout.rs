@@ -1,26 +1,52 @@
 use super::*;
 
 impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
-    pub(super) fn layout(&mut self, measures: &[(String, String)]) -> Result<Vec<f64>, String> {
-        let mut nodes = Vec::with_capacity(measures.len());
-        for (target, _) in measures {
-            let found = self.engine.sync(Question::Find {
-                test_id: target.clone(),
-            });
-            self.absorb(None);
-            match found {
-                Ok(Answered::Node(Some(node))) => nodes.push(node),
-                Ok(Answered::Node(None)) => return Err(format!("no node has test ID {target:?}")),
-                _ => return Err(format!("could not resolve test ID {target:?}")),
-            }
+    pub(super) fn configure_test(&mut self, op: Op) -> Answer {
+        if self.test_work.is_none() {
+            return Answer::Verdict(Verdict::AppRefused);
         }
+        match op {
+            Op::TestViewport(mut size, edges, folded, hinge, orientation) => {
+                size.font = self.engine.read_engine().viewport_sample().font;
+                self.resize(Op::TestViewport(size, edges, folded, hinge, orientation))
+            }
+            Op::TestPreference {
+                ref name,
+                ref value,
+            } => {
+                let verdict = self.engine.test_preference(name, value);
+                self.absorb(None);
+                if verdict == Verdict::Accepted {
+                    self.journal_call(op);
+                }
+                Answer::Verdict(verdict)
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    pub(super) fn resize(&mut self, op: Op) -> Answer {
+        let (verdict, arrival) = between::resize(&mut self.engine, &op, None);
+        self.absorb(None);
+        if verdict == Verdict::Accepted {
+            let record = Between::Resize(op, arrival);
+            self.between.push((self.journal.len(), record));
+        }
+        Answer::Verdict(verdict)
+    }
+
+    pub(super) fn layout(&mut self, measures: &[(String, String)]) -> Result<Vec<f64>, String> {
+        let nodes = measures
+            .iter()
+            .map(|(target, _)| self.test_node(target))
+            .collect::<Result<Vec<_>, _>>()?;
         let tables = self
             .engine
             .resolved()?
             .ok_or("open the app before reading layout")?;
-        let mut producer = exact_scene::Producer::new(1, 1)?;
-        producer.walked(tables)?;
-        let scene = producer.snapshot();
+        let selected = self.engine.read_engine().selected_tab_orders();
+        let scene = exact_scene::Snapshot::for_reading(tables, selected)?;
+        let scrolled = self.engine.scroll_offsets();
         nodes
             .into_iter()
             .zip(measures)
@@ -31,7 +57,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 if scene.navigation_covered(node) {
                     return Err(format!("{target:?} is covered by another route"));
                 }
-                let [x, y, w, h] = [x, y, w, h].map(f64::from);
+                let [mut x, mut y, w, h] = [x, y, w, h].map(f64::from);
+                // A scroller's content travels with its offset; its own box stays in place.
+                let mut at = node;
+                while let Some(parent) = scene.parent(at) {
+                    if let Some((_, [across, down])) = scrolled.iter().find(|s| s.0 == parent) {
+                        (x, y) = (x - across, y - down);
+                    }
+                    at = parent;
+                }
                 Ok(match dimension.as_str() {
                     "width" => w,
                     "height" => h,

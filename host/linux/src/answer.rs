@@ -10,6 +10,8 @@ pub(crate) enum Mail {
     /// The answer to the call with this number.
     Called(u64, Result<Vec<u8>, CallFailure>),
     Fetched(Capability, Reply),
+    #[cfg(feature = "loopback-stream")]
+    Records(crate::ndjson::Batch),
     /// What was typed for this field, or nothing if the keyboard was put away.
     Typed(u32, Option<String>),
 }
@@ -51,6 +53,17 @@ pub struct HttpAnswer {
 }
 
 impl HttpAnswer {
+    #[cfg(feature = "loopback-stream")]
+    pub(crate) fn reporter(&self) -> impl Fn(crate::ndjson::Batch) -> bool + Send + 'static {
+        let weak = self.mailbox.clone();
+        move |batch| {
+            weak.upgrade().is_some_and(|mail| {
+                mail.put(Mail::Records(batch));
+                true
+            })
+        }
+    }
+
     pub(crate) fn to(capability: Capability, mailbox: &Arc<Mailbox>) -> Self {
         Self {
             capability: Some(capability),
@@ -95,11 +108,8 @@ pub struct Answer {
 }
 
 impl Answer {
-    #[cfg(all(
-        target_os = "linux",
-        any(test, feature = "queries", feature = "providers")
-    ))]
-    pub(crate) fn key(&self) -> u64 {
+    /// The key passed to `Calls::cancel` if this call retires before its reply.
+    pub fn key(&self) -> u64 {
         self.call
     }
 
@@ -129,7 +139,7 @@ impl Answer {
     }
 
     pub(crate) fn fail_or(self, value: Result<Vec<u8>, String>, kind: CallFailureKind) {
-        self.complete(value.map_err(|message| CallFailure { kind, message }));
+        self.complete(value.map_err(|message| CallFailure::new(kind, message)));
     }
 
     pub(crate) fn complete(mut self, reply: Result<Vec<u8>, CallFailure>) {
@@ -143,7 +153,7 @@ impl Drop for Answer {
         if !self.given {
             let message = "the function dropped its answer without giving one".to_string();
             let kind = CallFailureKind::Unavailable;
-            let failure = CallFailure { kind, message };
+            let failure = CallFailure::new(kind, message);
             self.mailbox.put(Mail::Called(self.call, Err(failure)));
         }
     }

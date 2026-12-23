@@ -307,25 +307,30 @@ pub(crate) fn submission_message(message: &str, deny: Option<&Path>) -> Result<(
 
 /// Checks the working tree and the commit messages of `range`.
 pub fn check(options: &CheckOptions) -> Result<CheckReport, String> {
-    check_with(options, Units::load_blocking)
+    check_with(options, None, Units::load_blocking)
+}
+
+pub fn check_cached(options: &CheckOptions, cache: &Path) -> Result<CheckReport, String> {
+    check_with(options, Some(cache), Units::load_blocking)
 }
 
 #[cfg(test)]
 pub(crate) fn check_fixture(options: &CheckOptions) -> Result<CheckReport, String> {
-    check_with(options, Units::load)
+    check_with(options, None, Units::load)
 }
 
 fn check_with(
     options: &CheckOptions,
+    cache: Option<&Path>,
     discover: impl FnOnce(&Path, Option<Instant>) -> Result<Units, String>,
 ) -> Result<CheckReport, String> {
     let start = Instant::now();
     let root = options.root.canonicalize().map_err(|e| e.to_string())?;
     let units = discover(&root, None)?;
     let inputs = inputs::inventory(&root, None)?;
-    let mut report = check_inputs(options, &inputs, None, None, &crate::work::Work::default())?;
+    let mut report = check_inputs(options, &inputs, cache, None, &crate::work::Work::default())?;
     generators(&root, &inputs, &mut report, None)?;
-    report.declare(&units, &inputs, None)?;
+    report.declare(&units, &inputs, cache)?;
     report.wall_ms = start.elapsed().as_millis() as u64;
     Ok(report)
 }
@@ -347,7 +352,7 @@ pub(crate) fn check_inputs(
     };
     let identity =
         inputs::digest([deny_bytes.as_bytes(), env!("EXACT_LOOP_IMPLEMENTATION").as_bytes()]);
-    let key = inputs::content_key(inputs, &inputs.keys().cloned().collect(), &identity);
+    let key = inputs::content_key(inputs, &identity);
     let cached_path = cache.map(|c| c.join("revision-checks").join(format!("{key}.json")));
     let mut report = if let Some(saved) =
         cached_path.as_ref().map(|p| crate::read_json::<CheckReport>(p)).transpose()?.flatten()
@@ -370,19 +375,11 @@ pub(crate) fn check_inputs(
             patterns.scan(&format!("commits/{commit}"), &message, true, false, &mut report);
         }
     }
-    let mut reproduce: Vec<String> = vec!["scripts/gate".into(), "check".into()];
-    if let Some(range) = &options.range {
-        reproduce.extend(["--range".into(), range.clone()]);
-    }
-    reproduce.extend([
-        "--deny".into(),
-        options
-            .deny
-            .as_ref()
-            .map_or_else(|| "/dev/null".into(), |p| p.to_string_lossy().into_owned()),
-    ]);
+    let range = options.range.as_ref().map(|r| format!(" --range {r}")).unwrap_or_default();
+    let deny = options.deny.as_deref().unwrap_or(Path::new("/dev/null"));
+    let reproduce = format!("scripts/gate check{range} --deny {}", deny.display());
     for finding in &mut report.findings {
-        finding.command = reproduce.join(" ");
+        finding.command.clone_from(&reproduce);
     }
     report.passed = report.findings.is_empty();
     report.wall_ms = start.elapsed().as_millis() as u64;
@@ -479,7 +476,7 @@ fn inspect_inner(
         }
     }
     inputs::prefetch(report.findings.iter().filter_map(|f| inputs.get(&f.file)))?;
-    exemptions::apply(inputs, &mut report)?;
+    exemptions::apply(inputs, &mut report, &patterns.categories)?;
     if let Some(input) = inputs.get("owners.toml") {
         let owners = crate::owners::Owners::parse(
             std::str::from_utf8(input.bytes()?).map_err(|e| e.to_string())?,
@@ -512,19 +509,20 @@ fn inspect_file(
     let mut report = CheckReport::default();
     report.files_checked += 1;
     // Invalid UTF-8 cannot hide source text; binary assets are not source files.
-    let source = is_source(name, input.bytes()?);
-    let content = String::from_utf8_lossy(input.bytes()?);
+    let bytes = input.bytes()?;
+    let source = is_source(name, bytes);
+    if !source && is_binary(name) {
+        *report.binary_unchecked.entry(name.split('/').next().unwrap().into()).or_default() += 1;
+        return Ok(report);
+    }
+    let content = String::from_utf8_lossy(bytes);
     if source {
         report.source_files += 1;
         if content.lines().count() > 1500 {
             report.finding(name, 1501, "source-cap", "scripts/gate check");
         }
     }
-    if is_binary(name) && !source {
-        *report.binary_unchecked.entry(name.split('/').next().unwrap().into()).or_default() += 1;
-        return Ok(report);
-    }
-    if input.bytes()?.contains(&0) && !source && !is_text(name) {
+    if bytes.contains(&0) && !source && !is_text(name) {
         report.finding(name, 1, "unrecognized-nul", "scripts/gate check");
     }
     let basename = Path::new(name).file_name().unwrap().to_string_lossy();
@@ -540,11 +538,10 @@ fn inspect_file(
 }
 
 fn is_binary(name: &str) -> bool {
-    let extension =
-        Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or("");
     "wav der heic heif png jpg jpeg gif webp ico avif ttf otf woff woff2 wasm pdf zip gz mp3 mp4"
-        .split_whitespace()
-        .any(|e| e == extension)
+        .split(' ')
+        .any(|e| ext.eq_ignore_ascii_case(e))
 }
 
 fn is_text(name: &str) -> bool {
@@ -644,16 +641,13 @@ impl Patterns {
             legal: Regex::new(r"(?i)^\s*(?:(?://|/\*+|\*|#|--|<!--)\s*)?(?:Copyright\b|\(c\)|SPDX-License-Identifier:|Licensed under\b)").unwrap(),
             colors: Regex::new(r##"(?i)(?:#[0-9a-f]{3,8}\s*;|color\s*:\s*#[0-9a-f]{3,8}\b|["']#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})["'])"##).unwrap(),
             author: Regex::new(r"(?i)^Co-Authored-By: [^<>\r\n]+ <[^<>\s@]+@[^<>\s@]+>").unwrap(),
-            trailer: Regex::new(
-                r"(?i)^[A-Z][A-Z-]*: .+$",
-            )
-            .unwrap(),
+            trailer: Regex::new(r"(?i)^[A-Z][A-Z-]*: .+$").unwrap(),
         })
     }
 
     fn scan(&self, file: &str, text: &str, commit: bool, vendor: bool, report: &mut CheckReport) {
-        let lines: Vec<_> = text.lines().collect();
         let trailer_start = if commit {
+            let lines: Vec<_> = text.lines().collect();
             let end = lines.iter().rposition(|l| !l.trim().is_empty()).map_or(0, |i| i + 1);
             let start =
                 lines[..end].iter().rposition(|l| l.trim().is_empty()).map_or(end, |i| i + 1);
@@ -665,11 +659,11 @@ impl Patterns {
         } else {
             usize::MAX
         };
-        for (index, line) in lines.iter().enumerate() {
+        for (index, line) in text.lines().enumerate() {
             let masked = if commit && index >= trailer_start {
                 self.author.replace(line, "Co-Authored-By: ")
             } else {
-                std::borrow::Cow::Borrowed(*line)
+                std::borrow::Cow::Borrowed(line)
             };
             let line = masked.as_ref();
             let legal = vendor && self.legal.is_match(line);
@@ -710,10 +704,14 @@ impl Patterns {
 }
 
 fn reserved(domain: &str) -> bool {
-    let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+    let d = domain.trim_end_matches('.').as_bytes();
     ["example.com", "example.org", "example.net", "test", "example", "invalid", "localhost"]
-        .iter()
-        .any(|suffix| domain == *suffix || domain.ends_with(&format!(".{suffix}")))
+        .into_iter()
+        .any(|s| {
+            d.len().checked_sub(s.len()).is_some_and(|i| {
+                d[i..].eq_ignore_ascii_case(s.as_bytes()) && (i == 0 || d[i - 1] == b'.')
+            })
+        })
 }
 
 fn generators(
@@ -727,6 +725,7 @@ fn generators(
         return Ok(());
     }
     let view = tempfile::tempdir().map_err(|e| e.to_string())?;
+    inputs::prefetch(inputs.values().filter(|i| i.link.is_none()))?;
     let target = root.join("target/exact3-generators");
     for generator in table.generator {
         inputs::sync_snapshot(inputs, view.path())?;

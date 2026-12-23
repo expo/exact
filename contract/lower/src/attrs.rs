@@ -100,6 +100,26 @@ fn canonical_control_size(value: &mut Expr) {
     }
 }
 
+// Inlining leaves a typed `none` where an optional prop was omitted. Emit
+// the literal fallback alone for `??` and for a match that clears the row.
+// Keep the original attribute for validation and source locations.
+fn style_fallback(value: &Expr) -> Option<&Expr> {
+    let Expr::Match {
+        subject,
+        var,
+        some,
+        none,
+        ..
+    } = value
+    else {
+        return None;
+    };
+    let absent = matches!(&**subject, Expr::Typed(e, ..) if matches!(**e, Expr::None(_)));
+    let identity = matches!(&**some, Expr::Ident(name, _) if name == var);
+    let clear = matches!(**some, Expr::None(_));
+    (absent && (identity || clear) && matches!(**none, Expr::Str(..))).then_some(none)
+}
+
 impl Lowerer<'_> {
     fn encode_drag_list(
         &mut self,
@@ -200,7 +220,7 @@ impl Lowerer<'_> {
         &mut self,
         tag: &str,
         control: Option<&str>,
-        a: &Attr,
+        (a, siblings): (&Attr, &[Attr]),
         scope: &Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -398,6 +418,45 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        if let tags::AttrTarget::Prop(prop) = target {
+            use exact_kernel_style::safe_area::{
+                inset_value, MARGIN_PROPERTIES, SCROLL_PROPERTIES,
+            };
+            let scroll = SCROLL_PROPERTIES.contains(&prop);
+            if scroll
+                || MARGIN_PROPERTIES.contains(&prop)
+                || prop == exact_kernel_style::PropId::RespectsSystemMinimumLayoutMargins
+            {
+                if scroll && !matches!(tag, "scroll" | "list") {
+                    return err(
+                        "lower-attr-tag",
+                        format!("`{}` belongs to a scroll port", a.name),
+                        a.span,
+                    );
+                }
+                if let Expr::Str(word, _) = &a.value {
+                    if inset_value(prop, word).is_none() {
+                        let expected = match prop {
+                            exact_kernel_style::PropId::ScrollInsetAdjustment => {
+                                "automatic, scrollable-axes, always or never"
+                            }
+                            exact_kernel_style::PropId::ScrollIndicatorAdjustment => "auto or none",
+                            exact_kernel_style::PropId::LayoutMargins
+                            | exact_kernel_style::PropId::DirectionalLayoutMargins => {
+                                "one to four point or px lengths"
+                            }
+                            _ if !scroll => "true or false",
+                            _ => "one to four signed px lengths or zero",
+                        };
+                        return err(
+                            "lower-attr-value",
+                            format!("`{}` takes {expected}, or unset", a.name),
+                            a.span,
+                        );
+                    }
+                }
+            }
+        }
         if a.name == "document" && tag != "scroll" {
             return err(
                 "lower-attr-tag",
@@ -468,16 +527,7 @@ impl Lowerer<'_> {
                     if self.family_token(a, scope, locals, bindings)? {
                         return Ok(());
                     }
-                    let stacks = self.family_stacks(&a.value)?;
-                    let (code, ty) = self.typed_code(&stacks, scope, locals)?;
-                    // Validated literal choices contain stack ids or string clears.
-                    let literal = Self::literal_family_arms(&a.value);
-                    if ty != Ty::String
-                        && !(literal && matches!(ty, Ty::Number | Ty::Unknown))
-                        && !matches!(ty, Ty::Option(ref inner) if **inner == Ty::String)
-                    {
-                        return err("lower-attr-type", "`font-family` needs a string", a.span);
-                    }
+                    let code = self.family_code(a, scope, locals)?;
                     bindings.push(style_row(StyleId::FontFamily, code, a.written));
                     return Ok(());
                 }
@@ -513,20 +563,28 @@ impl Lowerer<'_> {
                     _ => None,
                 };
                 let a = written.as_ref().map_or(a, |m| &m[0]);
-                let code = if a.name == "-exact-safe-area-ignore" {
-                    self.check_style(a, rows, &Ty::String, font, scope)?;
-                    let Expr::Str(words, span) = &a.value else {
-                        unreachable!()
-                    };
-                    let value = if words
-                        .split_ascii_whitespace()
-                        .any(|s| matches!(s, "container" | "keyboard"))
+                let code = if a.name == "-exact-additional-safe-area" {
+                    let waiver = siblings
+                        .iter()
+                        .find(|b| b.name == "-exact-safe-area-ignore")
+                        .map(|b| values::safe_area_ignore(&b.value))
+                        .transpose()?;
+                    let controller = siblings.iter().any(|b| b.name == "navigationKey");
+                    let wire =
+                        values::additional(&a.value, waiver.as_ref().map(|w| &w.0), controller)?;
+                    self.typed_code(&wire, scope, locals)?.0
+                } else if a.name == "-exact-safe-area-padding" {
+                    self.typed_code(&values::safe_area_padding(&a.value)?, scope, locals)?
+                        .0
+                } else if a.name == "-exact-safe-area-ignore" {
+                    if siblings
+                        .iter()
+                        .any(|b| b.name == "-exact-additional-safe-area")
                     {
-                        words.clone()
-                    } else {
-                        format!("container keyboard {words}")
-                    };
-                    self.typed_code(&Expr::Str(value, *span), scope, locals)?.0
+                        return Ok(());
+                    }
+                    let (wire, _) = values::safe_area_ignore(&a.value)?;
+                    self.typed_code(&wire, scope, locals)?.0
                 } else if syntax == StyleSyntax::IntrinsicHeight {
                     let ty = contract_types::infer(&a.value, scope, &self.types.shapes)
                         .unwrap_or(Ty::Unknown);
@@ -536,8 +594,15 @@ impl Lowerer<'_> {
                     )?;
                     self.typed_code(&wire_value, scope, locals)?.0
                 } else {
+                    // Preserve a shared derive when it already supplies the whole binding.
+                    let value = match style_fallback(&a.value) {
+                        Some(fallback) if self.shared_expression(&a.value, scope)?.is_none() => {
+                            fallback
+                        }
+                        _ => values::style_binding(&a.value),
+                    };
                     let (code, ty) =
-                        self.typed_value(&a.value, scope, locals, syntax == StyleSyntax::Motion)?;
+                        self.typed_value(value, scope, locals, syntax == StyleSyntax::Motion)?;
                     self.check_style(a, rows, &ty, font, scope)?;
                     code
                 };
@@ -614,7 +679,7 @@ impl Lowerer<'_> {
                 }
                 // @ref LLP 1125 D8 — `midiinputs=[…]` as the prop carries it, joined by newlines.
                 if prop == exact_kernel_style::PropId::MidiInputs
-                    && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
+                    && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if t.is_string() || **t == Ty::Unknown)
                 {
                     asm.str(self.b.str("\n"));
                     asm.call(exact_plan::Stdlib::Join);
@@ -666,9 +731,55 @@ impl Lowerer<'_> {
 pub(super) fn check_owner_clearance(expanded: &[Attr]) -> Result<(), LowerError> {
     if let Some(a) = expanded
         .iter()
+        .find(|a| a.name == "-exact-additional-safe-area")
+    {
+        if expanded.iter().any(|b| {
+            matches!(
+                b.name.as_str(),
+                "navigationBack" | "-exact-safe-area" | "-exact-safe-area-padding"
+            ) || (b.name == "role" && matches!(&b.value, Expr::Str(role, _) if role=="tabpanel"))
+        }) {
+            return err(
+                "lower-attr-value",
+                "Use additional safe area on a route or descendant without safe-area padding",
+                a.span,
+            );
+        }
+    }
+    if let Some(a) = expanded
+        .iter()
+        .find(|a| a.name == "-exact-safe-area-padding")
+    {
+        if expanded.iter().any(|b| {
+            matches!(
+                b.name.as_str(),
+                "navigationKey" | "navigationBack" | "-exact-safe-area" | "-exact-safe-area-ignore"
+            ) || (b.name == "role" && matches!(&b.value, Expr::Str(role, _) if role=="tabpanel"))
+        }) {
+            return err(
+                "lower-attr-value",
+                "Reserve space on a descendant box and put the edge opt-out on its child",
+                a.span,
+            );
+        }
+    }
+    if let Some(a) = expanded
+        .iter()
+        .find(|a| a.name == "-exact-directional-layout-margins")
+    {
+        if expanded.iter().any(|b| b.name == "-exact-layout-margins") {
+            return err(
+                "lower-attr-value",
+                "Choose either physical or directional layout margins on a view",
+                a.span,
+            );
+        }
+    }
+    if let Some(a) = expanded
+        .iter()
         .find(|a| a.name == "-exact-safe-area-ignore")
     {
-        let aligned = matches!(&a.value, contract_syntax::Expr::Str(s, _) if exact_kernel_style::safe_area::Ignore::parse(s).is_some_and(|i| i.align_bottom));
+        let (_, aligned) = values::safe_area_ignore(&a.value)?;
         if (aligned && expanded.iter().any(|b| b.name == "navigationKey"))
             || expanded
                 .iter()

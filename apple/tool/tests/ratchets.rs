@@ -138,6 +138,71 @@ fn check_notes_overlap(unlocked_owner: bool, unlocked_contender: bool) -> Result
 }
 
 #[test]
+#[ignore = "links the default device session for a fixed text root"]
+fn fixed_text_release_omits_unused_engine_links() -> Result<()> {
+    let _builds = lock_byte_builds(BYTE_BUILD_LOCK, &|_| {})?;
+    let product = build::build(Options {
+        simulator: false,
+        development: false,
+        reference: false,
+    })?;
+    let map = product_link_map(&product)?;
+    check_collection_window("hello", &product, &map)?;
+    let mut unexpected = Vec::new();
+    for name in ledger::live_symbols(&map)? {
+        let name = String::from_utf8_lossy(name);
+        let unused = [
+            "splice_batches",
+            "coalesce_splices_batches",
+            "remove_gone",
+            "freeze_slots",
+            "initial_writes",
+            "apply_text_transform",
+        ]
+        .iter()
+        .any(|symbol| name.contains(symbol));
+        let placed = name.contains("producer") && name.contains("Placed");
+        let staged = name.contains("publication") && name.contains("Staged");
+        let unmount = name.contains("CollectionGroup") && name.contains("get_mut");
+        let insert_child = name.contains("CountedOrderTree") && name.contains("insert_in_turn");
+        let other_tables = [
+            "Entry",
+            "Heading",
+            "ScrollExtent",
+            "BorderPattern",
+            "TextStyle",
+        ];
+        let unrelated_row =
+            name.contains("checked_text") && other_tables.iter().any(|table| name.contains(table));
+        let all_tables = name.contains("each_side")
+            && ["Feed", "DiffEncode", "publisher"]
+                .iter()
+                .any(|visitor| name.contains(visitor));
+        if unused || placed || staged || unmount || insert_child || unrelated_row || all_tables {
+            unexpected.push(name);
+        }
+    }
+    assert!(unexpected.is_empty(), "fixed text retained {unexpected:#?}");
+    let text = build::catalogue_archive(false, "rust", "session")?;
+    catalogue_engine(&archive_symbols(&text), TEXT_ENGINE)?;
+    for group in [
+        "exact_core_regions",
+        "exact_core_route",
+        "exact_core_fetch",
+        "exact_layout",
+        "exact_layout_flex",
+        "exact_layout_grid",
+    ] {
+        assert_eq!(
+            product.ledger.get(&format!("rust:{group}")),
+            None,
+            "retained {group}"
+        );
+    }
+    ratchets::check_product("hello", &product)
+}
+
+#[test]
 #[ignore = "links the current device products and checks their measured bytes"]
 fn current_device_products_stay_within_their_ceilings() -> Result<()> {
     check_device_products(BYTE_BUILD_LOCK, None, false)
@@ -393,25 +458,32 @@ fn check_field_submit_product(
             "the single-field product must link {symbol}"
         );
     }
-    let map = std::fs::read(directory.join("link.map")).map_err(|error| error.to_string())?;
-    let notes = build::build_app(options, "notes")?;
-    observe(NotesBuild::BeforeRead);
-    let notes_map = std::fs::read(notes.bundle.parent().unwrap().join("link.map"))
-        .map_err(|error| error.to_string())?;
-    observe(NotesBuild::Read);
-    let has_return_delegate = |map: &[u8]| -> Result<bool> {
-        Ok(ledger::live_symbols(map)?.into_iter().any(|name| {
-            String::from_utf8_lossy(name).contains("SessionViewC21textFieldShouldReturn")
-        }))
+    let has_return_delegate = |product: &build::Product| -> Result<bool> {
+        // Swift can substitute part of the module name inside the method name.
+        let path = product.bundle.parent().unwrap().join("link.map");
+        let output = std::process::Command::new("xcrun")
+            .args(["swift-demangle", "--compact"])
+            .stdin(fs::File::open(path).map_err(|e| e.to_string())?)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
+        }
+        Ok(ledger::live_symbols(&output.stdout)?
+            .into_iter()
+            .any(|name| {
+                String::from_utf8_lossy(name).contains(".SessionView.textFieldShouldReturn(")
+            }))
     };
     assert!(
-        has_return_delegate(&map)?,
+        has_return_delegate(&product)?,
         "the Submit product must link the UIKit delegate"
     );
-    assert!(
-        !has_return_delegate(&notes_map)?,
-        "Notes must omit the UIKit Return delegate"
-    );
+    let notes = build::build_app(options, "notes")?;
+    observe(NotesBuild::BeforeRead);
+    let notes_delegate = has_return_delegate(&notes)?;
+    observe(NotesBuild::Read);
+    assert!(!notes_delegate, "Notes must omit the UIKit Return delegate");
     eprintln!(
         "field-submit: executable {} bytes",
         product.executable_bytes
@@ -477,34 +549,42 @@ fn input_entries(symbols: &str) -> Vec<&'static str> {
         .collect()
 }
 
-fn catalogue_runner(symbols: &str, source: &str) -> std::result::Result<(), String> {
-    let mut registry = Vec::new();
-    let mut runners = Vec::new();
-    for (object, symbol) in symbols.lines().filter_map(|line| line.split_once(": ")) {
-        if symbol == "_exact_links_create" {
-            registry.push(object);
-        }
-        if symbol.starts_with("<exact_runner::runner::Runner<")
-            && symbol.contains(">>::boot_inner::<")
-            && !symbol.contains("{closure")
-        {
-            runners.push((object, symbol));
-        }
-    }
-    match (registry.as_slice(), runners.as_slice()) {
-        ([registry], [(object, runner)]) if registry == object && runner.contains(source) => Ok(()),
-        _ => Err(format!(
-            "expected one {source} runner in the link registry object, found {runners:?}"
-        )),
+/// The text root accepts one literal. Every other archive can run dynamic plans.
+const EVERY_LINK_ENGINE: &str = "true, true, true, 4294967295";
+
+const TEXT_ENGINE: &str = "false, false, false, 0";
+
+/// The fixed entry or registry and its engine must come from the same object.
+fn catalogue_engine(symbols: &str, engine: &str) -> std::result::Result<(), String> {
+    let entry = if engine == TEXT_ENGINE {
+        ": _exact_session_create"
+    } else {
+        ": _exact_links_create"
+    };
+    let registry: Vec<_> = symbols
+        .lines()
+        .filter_map(|line| line.strip_suffix(entry))
+        .collect();
+    let engines = input_check::engines(symbols);
+    let elsewhere = symbols.lines().any(|line| {
+        line.contains("<exact_core_engine::CoreEngine<")
+            && !registry.iter().any(|object| line.starts_with(object))
+    });
+    if registry.len() == 1 && !elsewhere && engines.iter().eq([&engine]) {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected the engine CoreEngine<{engine}> alone in the one link registry object, found {engines:?} beside registries {registry:?}"
+        ))
     }
 }
 
 #[test]
 #[ignore = "the gate row prepares the device catalogues before running this check"]
 fn only_a_catalogue_for_lists_and_timers_exports_their_entries() {
-    let archive = build::catalogue_archive(false, "rust", "session").unwrap();
-    let directory = archive.ancestors().nth(4).unwrap();
-    let triple = archive.ancestors().nth(2).unwrap().file_name().unwrap();
+    let text = build::catalogue_archive(false, "rust", "session").unwrap();
+    let directory = text.ancestors().nth(4).unwrap();
+    let triple = text.ancestors().nth(2).unwrap().file_name().unwrap();
     let mut count = 0;
     let mut failures = Vec::new();
     for entry in directory.read_dir().unwrap().map(|entry| entry.unwrap()) {
@@ -524,27 +604,28 @@ fn only_a_catalogue_for_lists_and_timers_exports_their_entries() {
             }
             count += 1;
             let name = archive.file_stem().unwrap().to_str().unwrap();
-            let (source, expected) = match name {
-                "libexact_apple_session" | "libexact_apple_transport" => {
-                    ("Declared", &INPUT_ENTRIES[..0])
-                }
-                "libexact_apple_shown" | "libexact_apple_images_shown" => {
-                    ("CapturedInputs<false, true>", &INPUT_ENTRIES[..3])
-                }
+            let expected = match name {
+                "libexact_apple_session" | "libexact_apple_transport" => &INPUT_ENTRIES[..0],
+                "libexact_apple_shown" | "libexact_apple_images_shown" => &INPUT_ENTRIES[..3],
                 "libexact_apple_images"
                 | "libexact_apple_inputs"
                 | "libexact_apple_image_reports"
-                | "libexact_apple_vectors" => ("CapturedInputs<true, true>", &INPUT_ENTRIES[..]),
+                | "libexact_apple_vectors" => &INPUT_ENTRIES[..],
                 _ => {
                     failures.push(format!(
-                        "{}: declare the archive's expected runner and roots",
+                        "{}: declare the archive's expected roots",
                         archive.display()
                     ));
                     continue;
                 }
             };
             let symbols = archive_symbols(&archive);
-            if let Err(error) = catalogue_runner(&symbols, source) {
+            let (chosen, other) = if archive == text {
+                (TEXT_ENGINE, EVERY_LINK_ENGINE)
+            } else {
+                (EVERY_LINK_ENGINE, TEXT_ENGINE)
+            };
+            if let Err(error) = catalogue_engine(&symbols, chosen) {
                 failures.push(format!("{}: {error}", archive.display()));
             }
             let roots = input_entries(&symbols);
@@ -554,18 +635,20 @@ fn only_a_catalogue_for_lists_and_timers_exports_their_entries() {
                     archive.display()
                 ));
             }
-            let seed = format!("{symbols}\nseed.o: <exact_runner::runner::Runner<ExtraRunner>>::boot_inner::<Plan>");
-            if !catalogue_runner(&seed, source).is_err_and(|error| error.contains("ExtraRunner")) {
-                failures.push(format!("{} accepted an extra runner", archive.display()));
+            let seed = format!("{symbols}\nseed.o: <exact_core_engine::CoreEngine<{other}>>::open");
+            if !catalogue_engine(&seed, chosen).is_err_and(|error| error.contains(other)) {
+                failures.push(format!("{} accepted an extra engine", archive.display()));
             }
-            if catalogue_runner(&symbols, "WrongSource").is_ok() {
-                failures.push(format!("{} accepted a different source", archive.display()));
+            if catalogue_engine(&symbols, other).is_ok() {
+                failures.push(format!("{} accepted a different engine", archive.display()));
             }
         }
     }
     assert_eq!(count, 50, "{failures:#?}");
     assert!(failures.is_empty(), "{failures:#?}");
-    eprintln!("{count} Apple catalogue objects each define one selected runner; refused both seeds on each");
+    eprintln!(
+        "{count} Apple catalogue objects each define the one engine; refused both seeds on each"
+    );
 }
 
 // input-check runs the catalogue check on Cargo's archives; this crate runs its unit tests.

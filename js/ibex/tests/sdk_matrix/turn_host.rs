@@ -64,7 +64,7 @@ fn a_queued_microtask_that_throws_fails_the_call() {
         .call_with_turn_host(&module, "run", &[], None, &turn(Some(0)))
         .expect_err("the queued throw fails the call");
     assert!(
-        matches!(&fault, RuntimeFault::RuntimeError { detail } if detail.contains("queued boom")),
+        matches!(&fault, RuntimeFault::RuntimeError { detail, .. } if detail.contains("queued boom")),
         "{fault:?}"
     );
     let plain = engine(config(0))
@@ -157,7 +157,8 @@ fn the_engine_releases_the_host_when_a_call_returns() {
 /// call as a call without a turn host's does; with a seed each call draws the same values.
 #[test]
 fn a_call_draws_the_session_stream_unless_it_names_a_seed() {
-    let module = module("export function run() { return String(Math.random()); }");
+    let module = module("export function run() { return String(Math.random()); }")
+        .with_grants(exact_js_api::StatelessGrants::CRYPTO_RANDOM);
     let seeded = EngineConfig {
         agent_seed: Some(7),
         ..config(0)

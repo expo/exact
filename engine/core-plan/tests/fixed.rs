@@ -51,34 +51,26 @@ fn authored_argument_refusals_match_the_runner_before_a_turn() {
     let p=contract::compile("component App\n  state n = 0\n  action assign(v: number, note: string)\n    n = v\n  view\n    text n.toString()\n").unwrap();
     let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
     let before = s.reader();
-    for (args, expected) in [
-        (
-            vec![],
-            "Arity { action: \"assign\", expected: 2, actual: 0 }",
-        ),
-        (
-            vec![Value::str("n"), Value::str("")],
-            "ArgumentType { action: \"assign\", param: \"v\" }",
-        ),
-        (
-            vec![Value::Number(f64::INFINITY), Value::str("")],
-            "NonFiniteValue { name: \"v\" }",
-        ),
-        (
-            vec![
-                Value::Number(2.),
-                Value::from("x".repeat(exact_plan::strings::MAX_STRING + 1)),
-            ],
-            "StringTooLong { name: \"note\" }",
-        ),
-    ] {
-        assert_eq!(
-            format!("{:?}", s.action(ActionsId(0), &args).unwrap_err()),
-            expected
-        );
+    let turns = s.core().outcomes().len();
+    let mut refuse = |args: &[Value], expected| {
+        let err = s.action(ActionsId(0), args).unwrap_err();
+        assert_eq!(format!("{err:?}"), expected);
+        assert_eq!(s.core().outcomes().len(), turns);
         assert_eq!(s.reader().epoch(), before.epoch());
         assert_eq!(s.slot(exact_plan::SlotsId(0)), Some(&Value::Number(0.)));
-    }
+    };
+    refuse(&[], r#"Arity { action: "assign", expected: 2, actual: 0 }"#);
+    let wrong = [Value::str("n"), Value::str("")];
+    refuse(&wrong, r#"ArgumentType { action: "assign", param: "v" }"#);
+    let infinity = [Value::Number(f64::INFINITY), Value::str("")];
+    refuse(&infinity, r#"NonFiniteValue { name: "v" }"#);
+    let long = "x".repeat(exact_plan::strings::MAX_STRING + 1);
+    let args = [Value::Number(2.), long.into()];
+    refuse(&args, r#"StringTooLong { name: "note" }"#);
+    let unknown = ActionsId(1);
+    let err = s.action(unknown, &[]).unwrap_err();
+    assert_eq!(err, exact_core_plan::ActionError::UnknownAction(unknown));
+    assert_eq!(s.core().outcomes().len(), turns);
 }
 
 #[test]
@@ -159,6 +151,14 @@ fn an_invalid_computed_colour_clears_and_commits_the_runners_note() {
         "{:?}",
         core.journal()
     );
+    core.replace_design_plan(
+        exact_core_plan::PlanRef::new(p),
+        exact_core_link::dynamic(exact_core_plan::StyleColumn::Web),
+        &[first.node_at(0).unwrap().id],
+    )
+    .unwrap();
+    assert_eq!(core.journal().len(), 2);
+    assert_eq!(core.journal()[1], core.journal()[0]);
 }
 
 #[path = "fixtures/style_forms.rs"]
@@ -218,4 +218,60 @@ fn every_admitted_computed_value_commits_the_runners_whole_note() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn native_controls_and_captions_drop_inherited_ink() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core::style_ir::ComputedStyle;
+
+    for color in ["light-dark(#123456, #abcdef)", "-exact-label", "#123456"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column color="{color}":
+      text "Heading"
+      button:
+        text "Native"
+      button color="{color}":
+        text "Written"
+      input aria-label="Search"
+"#
+        ))
+        .unwrap();
+        let session = boot(
+            &plan,
+            1,
+            Constraints::new(320 * 64, 640 * 64),
+            exact_core_plan::StyleColumn::Web,
+        )
+        .unwrap();
+        let reader = session.reader();
+        let by_text = |label: &str| {
+            (0..reader.len())
+                .filter_map(|i| reader.node_at(i))
+                .find(|n| n.text == label)
+                .unwrap()
+                .layout
+                .unwrap()
+        };
+        let caption = by_text("Native");
+        let button = reader.get(caption.parent.unwrap()).unwrap().layout.unwrap();
+        let field = reader.node_at(reader.len() - 1).unwrap().layout.unwrap();
+        let initial = ComputedStyle::default();
+        for row in [button, caption, field] {
+            assert!(!row.text.colour() && !row.text.role_ink() && !row.text.paired_ink());
+            assert_eq!(
+                (row.color, row.dark),
+                (initial.color, initial.dark),
+                "{color}"
+            );
+        }
+        let heading = by_text("Heading");
+        let written = by_text("Written");
+        assert!(written.text.colour());
+        assert_eq!(written.text.role_ink(), heading.text.role_ink());
+        assert_eq!(written.text.paired_ink(), heading.text.paired_ink());
+        assert_eq!((written.color, written.dark), (heading.color, heading.dark));
+    }
 }

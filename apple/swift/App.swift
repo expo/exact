@@ -25,6 +25,12 @@ func afterFrameCommit(_ action: @escaping () -> Void) -> CFRunLoopObserver? {
 // With a scene manifest, UIKit sends URLs only to the scene delegate.
 @main
 final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
+  // Keep UIKit's C entry point visible to tools that launch the stamped host.
+  static func main() {
+    UIApplicationMain(
+      CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))
+  }
+
   private var exactApp: UnsafeMutableRawPointer?
   private var nextSessionId: UInt64 = 0
   private var didConnectWindow = false
@@ -72,7 +78,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let url =
       options.urlContexts.first?.url.absoluteString ?? activity.flatMap(activityLocation)
     guard let scene = scene as? UIWindowScene else { return }
-    let controller = ScreenController()
+    let controller = makeWindowScreen(scene)
     let restorable = supportsWindowRestoration(controller)
     let incoming: String?
     if restorable {
@@ -95,16 +101,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
     if restorable, incoming == nil || location == nil {
       controller.restorationActivity = session.stateRestorationActivity
-      if incoming == nil, controller.restorationActivity == nil {
+      if controller.restorationActivity?.userInfo?["rooted"] as? Bool == true {
+        controller.rootedLaunch = true
+        controller.isPrimaryScene = false
+      } else if incoming == nil, controller.restorationActivity == nil {
         controller.location = freshWindowLocation(controller)
       }
     }
     prepareAppTransport(controller)
+    observeWallClock(controller)
     #if FIELD_KEYS
       let window = KeyWindow(windowScene: scene)
     #else
       let window = UIWindow(windowScene: scene)
     #endif
+    applyWindowAccent(window)
     #if ACCEPTANCE
       configureAcceptanceWindow(window)
     #endif
@@ -128,6 +139,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   }
   func sceneWillEnterForeground(_ scene: UIScene) {
     guard let screen = window?.rootViewController as? ScreenController else { return }
+    refreshWallClock(screen)
     screen.sessions.forEach { $0.syncWindowAuthFence() }
     observeLaunchForeground(screen)
   }
@@ -208,12 +220,21 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
   dockedKeyboardFrame(in: host)?.minY
 }
 
-final class ScreenController: LaunchScreen {
+@MainActor private func observeWallClock(_: some UIViewController) {}
+@MainActor private func refreshWallClock(_: some UIViewController) {}
+
+@MainActor private func makeWindowScreen<T: UIScene>(_: T) -> ScreenController {
+  ScreenController()
+}
+
+class ScreenController: WindowScreen {
   var location = "exact3:///"
   var isPrimaryScene = true
   var rootedLaunch = false
   var restorationActivity: NSUserActivity?
   var sessions: [SessionView] = []
+  // The first session can paint before its sibling has been added.
+  var soleSession: SessionView? { count == 1 && sessions.count == 1 ? sessions.first : nil }
   #if RESIDENT
     var listener: ResidentListener?
   #endif
@@ -229,6 +250,7 @@ final class ScreenController: LaunchScreen {
   #endif
   private var count = 1
   #if OBSERVATION
+    var firstSlot = 0
     var observer: FrameObserver?
   #endif
   override func loadView() {
@@ -251,7 +273,11 @@ final class ScreenController: LaunchScreen {
     // Every later layout carries the platform's size, safe area and text size to the sessions.
     guard sessions.isEmpty else {
       #if VIEWPORT
-        sessions.forEach { fitViewport($0, cover: $0.viewportCover) }
+        for session in sessions {
+          let size = session.bounds.size
+          fitViewport(session, cover: session.viewportCover)
+          if session.bounds.size != size { flushWindowOwner(session) }
+        }
         return
       #else
         return resized(
@@ -317,18 +343,48 @@ final class ScreenController: LaunchScreen {
     }
   }
   #if VIEWPORT
+    // Document regions read this controller's layout margins.
+    override func viewLayoutMarginsDidChange() {
+      super.viewLayoutMarginsDidChange()
+      view.setNeedsLayout()
+    }
+    override func viewWillTransition(
+      to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
+    ) {
+      super.viewWillTransition(to: size, with: coordinator)
+      guard
+        rotatesViewport(from: view.bounds.size, to: size, transform: coordinator.targetTransform)
+      else {
+        if size != view.bounds.size {
+          coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.sessions.forEach { $0.flushWindowResize() }
+          })
+        }
+        return
+      }
+      for session in sessions where usesOwnerViewport(session) {
+        let prior = session.bounds.size
+        session.rotatingFrom = prior
+        coordinator.animate(alongsideTransition: nil) { [weak session] _ in
+          if session?.rotatingFrom == prior { session?.rotatingFrom = nil }
+        }
+      }
+    }
+
     func fitViewport(_ session: SessionView, cover: Bool) {
+      guard let idx = sessions.firstIndex(where: { $0 === session }) else { return }
       let raw =
         cover || usesOwnerViewport(session) ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
       let area = keepsViewportHeight(session) ? raw : keyboardAdjustedArea(raw)
-      let idx = sessions.firstIndex(where: { $0 === session }) ?? 0
       _ = session.resize(slot(idx, of: area))
     }
   #endif
   private func slot(_ index: Int, of area: CGRect) -> CGRect {
-    CGRect(
-      x: area.minX, y: area.minY + area.height * CGFloat(index) / CGFloat(count),
-      width: area.width, height: area.height / CGFloat(count))
+    #if OBSERVATION
+      let index = firstSlot + index
+    #endif
+    let h = area.height / CGFloat(count)
+    return CGRect(x: area.minX, y: area.minY + h * CGFloat(index), width: area.width, height: h)
   }
   func open(_ location: String) {
     sessions.forEach { $0.open(location) }
@@ -375,11 +431,33 @@ final class ScreenController: LaunchScreen {
       #if ALERTS
         if dialogues.coversAccessibility(of: dialogues.hostController()) { return [] }
       #endif
-      return appendTabBarAccessibility(self, rootAccessibilityCore(content))
+      guard let elements = rootAccessibilityCore(content) else { return [] }
+      return appendTabBarAccessibility(self, elements)
     }
     @inline(__always)
-    private func rootAccessibilityCore(_ content: () -> [Any]) -> [Any] {
+    private func rootAccessibilityCore(_ content: () -> [Any]) -> [Any]? {
       #if NAVIGATION
+        // A sheet can leave its presenter interactive. Use the mounted visit's
+        // published state, including any blocking sheet below an undimmed one.
+        var sheets = [UIView]()
+        for (group, nav) in modals.navigation where !nav.isBeingDismissed {
+          guard nav.presentingViewController?.presentedViewController === nav else { continue }
+          guard let root = nav.viewControllers.first, let sheet = nav.viewIfLoaded,
+            let tag = root.viewIfLoaded?.tag, let node = UInt32(exactly: tag),
+            let entry = entryByNode[node], entry.modal_group == group,
+            controllers[entry.visit] === root, entry.presenterLive
+          else { return nil }
+          sheets.append(sheet)
+        }
+        // UIKit asks each sheet for its own controls and viewless elements.
+        func page() -> [Any] {
+          if sheets.isEmpty { return content() }
+          return content().filter { element in
+            let container = (element as? UIAccessibilityElement)?.accessibilityContainer
+            guard let view = element as? UIView ?? container as? UIView else { return true }
+            return !sheets.contains { view.isDescendant(of: $0) }
+          }
+        }
         if !navigation.isEmpty, let snapshot {
           let controllers =
             mountOrder(snapshot.all).compactMap { navigation[$0] } + splitColumnNavs()
@@ -391,13 +469,7 @@ final class ScreenController: LaunchScreen {
             !view.isHidden && !view.accessibilityElementsHidden && view.alpha > 0.01
           }
           func mounted(_ view: UIView) -> Bool {
-            var current: UIView? = view
-            while let ancestor = current {
-              if ancestor === self { return true }
-              if !visible(ancestor) { return false }
-              current = ancestor.superview
-            }
-            return false
+            sequence(first: view, next: \.superview).first { $0 === self || !visible($0) } === self
           }
           for controller in controllers {
             guard let root = controller.viewIfLoaded, mounted(root) else { continue }
@@ -433,10 +505,12 @@ final class ScreenController: LaunchScreen {
               branch = parent
             }
           }
-          return bars + content()
+          return bars + page()
         }
+        return page()
+      #else
+        return content()
       #endif
-      return content()
     }
     #if !ACCESSIBILITY
       @inline(__always)
@@ -451,7 +525,16 @@ final class ScreenController: LaunchScreen {
             if at < 0 { return nil }
           }
           if spokenByParagraph(self, id, forAutomation) { return nil }
-          if snapshot.role(id) == .none {
+          let role = snapshot.role(id)
+          // The button already speaks its caption, even through layout-only wrappers.
+          if hasButtonCaptions(snapshot) && !forAutomation && (role == .text || role == .heading) {
+            var parent = snapshot.parent(id)
+            while let ancestor = UInt32(exactly: parent) {
+              if snapshot.role(ancestor) == .button { return nil }
+              parent = snapshot.parent(ancestor)
+            }
+          }
+          if role == .none {
             if let view = views[id], isNativeViewHook(self, view) || isSystemPicker(self, view) {
               return view
             }
@@ -464,17 +547,18 @@ final class ScreenController: LaunchScreen {
             return entry
           }
           if let view = views[id] { return view }
-          guard let (parent, frame) = placement(id) else {
+          guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {
             return nil
           }
           #if NOTES && DEVELOPMENT && !RESIDENT
             let element = ComparedAccessibilityElement(id, parent: parent)
           #else
-            let element = UIAccessibilityElement(accessibilityContainer: parent)
+            let element = rowAccessElement(self, node, parent)
           #endif
+          element.isAccessibilityElement = role != .list && role != .listitem
           element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
           element.accessibilityLabel = snapshot.name(id)
-          element.accessibilityTraits = snapshot.role(id).traits
+          element.accessibilityTraits = role.traits(for: node.kind)
           element.accessibilityFrameInContainerSpace =
             frame.origin.x.isFinite && frame.origin.y.isFinite && frame.size.width.isFinite
               && frame.size.height.isFinite ? frame : .zero
@@ -487,7 +571,16 @@ final class ScreenController: LaunchScreen {
   }
 #endif
 #if NAVIGATION || ALERTS
-  final class SceneContent: UIView {
+  extension UIViewController {
+    var inPresentedSheet: Bool {
+      // UIKit can supply sheet configuration before anything is presented.
+      guard let nav = navigationController else { return false }
+      return nav.presentingViewController?.presentedViewController === nav
+        && nav.presentationController is UISheetPresentationController
+    }
+  }
+
+  final class SceneContent: SceneContentBase {
     weak var host: SessionView? {
       didSet {
         if let host { bindLinkDestination(host, self) }
@@ -497,7 +590,7 @@ final class ScreenController: LaunchScreen {
       // An adopted route or presented sheet can inherit its controller's style after host layout.
       override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
-        if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
           host?.scheduleAppearanceRefresh()
         }
       }
@@ -508,9 +601,30 @@ final class ScreenController: LaunchScreen {
       }
     #endif
     #if NAVIGATION
+      override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window == nil, let host,
+          let nav = (next as? UIViewController)?.navigationController,
+          let group = host.modals.group(of: nav),
+          let root = host.snapshot?.entries.first(where: { $0.modal_group == group }),
+          root.presentation == ScenePresentation.sheet.rawValue,
+          let generation = host.snapshot?.node(root.node)?.generation
+        else { return }
+
+        // UIKit can detach a sheet without reporting dismissal. A covered sheet also
+        // leaves the window, but keeps its presenter after the transition.
+        let owner = host.modals.dismissalOwners[group] ?? (root.visit, root.node, generation)
+        DispatchQueue.main.async { [weak host, weak nav] in
+          guard let host, let nav, host.modals.navigation[group] === nav,
+            nav.presentingViewController == nil, nav.viewIfLoaded?.window == nil
+          else { return }
+          host.finishSheetDismissal(group, owner)
+        }
+      }
+
       override func layoutSubviews() {
         super.layoutSubviews()
-        if let host { sceneContentDidLayoutHook(host, self) }
+        if let host { sceneContentDidLayoutHook(host, self, layout: true) }
       }
       override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()
@@ -521,27 +635,21 @@ final class ScreenController: LaunchScreen {
         if let host { sceneContentDidLayoutHook(host, self) }
       }
     #endif
+    private func exposedElements(_ read: (SessionView) -> [Any]) -> [Any]? {
+      #if ALERTS
+        if host?.dialogues.coversAccessibility(of: next as? UIViewController) == true { return [] }
+      #endif
+      return host.map(read)
+    }
     override var accessibilityElements: [Any]? {
-      get {
-        #if ALERTS
-          if host?.dialogues.coversAccessibility(of: next as? UIViewController) == true {
-            return []
-          }
-        #endif
-        return host?.accessibleContent(UInt32(tag))
-      }
+      get { exposedElements { $0.accessibleContent(UInt32(tag)) } }
       set { super.accessibilityElements = newValue }
     }
     #if TEST_IDENTIFIERS
       @available(iOS 17.0, *)
       override var automationElements: [Any]? {
         get {
-          #if ALERTS
-            if host?.dialogues.coversAccessibility(of: next as? UIViewController) == true {
-              return []
-            }
-          #endif
-          return host.map {
+          exposedElements {
             containerAutomationList(self, $0.accessibleContent(UInt32(tag), forAutomation: true))
           }
         }
@@ -553,41 +661,36 @@ final class ScreenController: LaunchScreen {
 
 @inline(__always)
 private func appSceneDelegate<T: UIResponder>(_ ordinary: T.Type) -> AnyClass { ordinary }
-@inline(__always)
-private func ensureSharedExactApp<T: UIResponder>(
-  _: T, _ slot: inout UnsafeMutableRawPointer?
-) -> UnsafeMutableRawPointer? { nil }
-@inline(__always)
-private func destroySharedExactApp<T: UIResponder>(_: T, _ slot: inout UnsafeMutableRawPointer?) {}
-@inline(__always)
-private func floatingSearchEditor<T: UIViewController>(_: T) -> UIView? { nil }
-@inline(__always)
-private func appendTabBarAccessibility<T: UIView>(_: T, _ base: [Any]) -> [Any] { base }
-@inline(__always)
-private func sceneContentDidLayoutHook<T: UIView>(_: T, _: UIView) {}
-@inline(__always) private func keepsViewportHeight<T: UIView>(_: T) -> Bool { false }
-@inline(__always)
+private func ensureSharedExactApp(_: some UIResponder, _ slot: inout UnsafeMutableRawPointer?)
+  -> UnsafeMutableRawPointer?
+{ nil }
+private func destroySharedExactApp(_: some UIResponder, _ slot: inout UnsafeMutableRawPointer?) {}
+private func floatingSearchEditor(_: some UIViewController) -> UIView? { nil }
+private func appendTabBarAccessibility(_: some UIView, _ base: [Any]) -> [Any] { base }
+@MainActor
+private func rowAccessElement<T: UIView, N>(_: T, _: N, _ parent: UIView) -> UIAccessibilityElement
+{
+  UIAccessibilityElement(accessibilityContainer: parent)
+}
+private func applyWindowAccent(_: some UIView) {}
+private func sceneContentDidLayoutHook(_: some UIView, _: UIView, layout: Bool = false) {}
+private func keepsViewportHeight(_: some UIView) -> Bool { false }
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
-@inline(__always) private func usesOwnerViewport<T: UIView>(_: T) -> Bool { false }
-@inline(__always)
+private func flushWindowOwner(_: some UIView) {}
+private func usesOwnerViewport(_: some UIView) -> Bool { false }
 private func prepareKeyboardHost<S: UIViewController>(_: S) {}
-@inline(__always)
 private func recordKeyboardLayout<S: UIViewController>(_: S, _: CGRect, _: CGFloat?) {}
-@inline(__always)
 private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
 
-@inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always) private func spokenByParagraph<T: UIView>(_: T, _: UInt32, _: Bool) -> Bool {
-  false
-}
+private func hasButtonCaptions<T>(_: T) -> Bool { false }
+private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
+private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { false }
 
 @inline(__always) private func sceneLocation<T: UIViewController>(
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
-@inline(__always) private func isSystemPicker<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always) private func supportsWindowRestoration<T: UIViewController>(_: T) -> Bool {
-  false
-}
+private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
+private func supportsWindowRestoration(_: some UIViewController) -> Bool { false }
 
 @inline(__always) private func freshWindowLocation<T: UIViewController>(_: T) -> String {
   "exact3:///"

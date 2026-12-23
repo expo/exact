@@ -33,6 +33,13 @@ pub(crate) enum BinarySelection {
     EmbeddedOnly,
 }
 
+/// The selected release and the activation that selected it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Selection {
+    pub release: ActiveRelease,
+    activation: u64,
+}
+
 pub struct Delivery {
     pub(crate) root: PathBuf,
     owner: BlobDigest,
@@ -93,7 +100,7 @@ impl Delivery {
         Ok((store, launch))
     }
 
-    fn open_locked(
+    pub(crate) fn open_locked(
         root: &Path,
         envelope: BinaryEnvelope,
         embedded: EmbeddedBundle,
@@ -244,14 +251,41 @@ impl Delivery {
     }
 
     pub fn select_launch(&self) -> Result<ActiveRelease> {
+        Ok(self.selection()?.release)
+    }
+
+    pub fn selection(&self) -> Result<Selection> {
         let (_lock, boot, binary) = self.lock_selection(None)?;
-        Ok(self.launch_selection(&boot, &binary))
+        Ok(Selection {
+            release: self.launch_selection(&boot, &binary),
+            activation: boot.activation,
+        })
+    }
+
+    /// One published chain serves every install. Entries up to the held root
+    /// are skipped when they are consecutive versions of this owner that end at
+    /// that root's exact bytes, and the rest verify from the held root.
+    pub fn stage_published_update(
+        &mut self,
+        update: SignedUpdate<'_>,
+        schema_version: u32,
+    ) -> Result<ReleaseId> {
+        self.stage(update, schema_version, true)
     }
 
     pub fn stage_update(
         &mut self,
         update: SignedUpdate<'_>,
         schema_version: u32,
+    ) -> Result<ReleaseId> {
+        self.stage(update, schema_version, false)
+    }
+
+    fn stage(
+        &mut self,
+        update: SignedUpdate<'_>,
+        schema_version: u32,
+        published: bool,
     ) -> Result<ReleaseId> {
         #[cfg(test)]
         let verifier = tests::ObservedVerifier(self.hooks.during_signature.as_deref());
@@ -263,13 +297,26 @@ impl Delivery {
             self.commit_initialization()?;
             trust
         };
-        let root = match verify_root_chain(
-            &trust,
-            update.now,
-            update.root_chain,
-            &verifier,
-            Default::default(),
-        ) {
+
+        let verify = |state, chain| {
+            verify_root_chain(state, update.now, chain, &verifier, Default::default())
+        };
+        let mut roots = update.root_chain;
+        if published && roots.len() <= exact_trust::MAX_ROOT_STEPS {
+            // An entry before the held root is parsed and never verified or adopted: the held
+            // root is the anchor, and a publication can leave the entry out (LLP 1172.014 E3).
+            let earlier = |(back, root): (usize, &&[u8])| {
+                exact_trust::parse_root(root).is_ok_and(|(_, root)| {
+                    Some(root.version) == trust.root_version.checked_sub(back as u64 + 1)
+                        && (&root.domain, &root.channel) == (&trust.domain, &trust.channel)
+                })
+            };
+            let held = roots.iter().position(|r| *r == trust.root_bytes);
+            let skip = held.filter(|&end| roots[..end].iter().rev().enumerate().all(earlier));
+            roots = &roots[skip.map_or(0, |end| end + 1)..];
+        }
+
+        let root = match verify(&trust, roots) {
             Ok(root) => root,
             Err(error) => {
                 if let Some(prefix) = error.rotated_root {
@@ -392,6 +439,19 @@ impl Delivery {
         Ok(id)
     }
 
+    /// Read verified bytes for host-specific admission before selecting a release.
+    pub fn staged_asset(&self, id: ReleaseId, name: &str) -> Result<crate::Asset> {
+        let (stage, _, _, _) = self.blob_checkpoint(id)?;
+        let dir = self.release_directory(id.manifest_sha256)?;
+        let pin = pin(&dir)?;
+        let manifest = Self::manifest_in(&dir, id.manifest_sha256, stage.manifest_bytes)?;
+        let asset = Generation::installed(&self.root, manifest.assets, pin).open_asset(name)?;
+        if self.blob_checkpoint(id)?.0 != stage {
+            return Err(Error::StaleRelease);
+        }
+        Ok(asset)
+    }
+
     pub fn missing_blobs(&self, id: ReleaseId) -> Result<Vec<Blob>> {
         let (stage, _, _, _) = self.blob_checkpoint(id)?;
         let missing =
@@ -458,6 +518,17 @@ impl Delivery {
         })
     }
 
+    /// Publish only if the selection observed before the transfer is still current.
+    pub fn activate_if_current_at(
+        &mut self,
+        id: ReleaseId,
+        schema_version: u32,
+        expected: Selection,
+        now: impl FnOnce() -> Option<u64>,
+    ) -> Result<()> {
+        self.activate_checked(id, schema_version, Some(expected), now)
+    }
+
     /// Samples Unix time after verifying the candidate and its recovery.
     pub fn activate_at(
         &mut self,
@@ -465,10 +536,27 @@ impl Delivery {
         schema_version: u32,
         now: impl FnOnce() -> Option<u64>,
     ) -> Result<()> {
+        self.activate_checked(id, schema_version, None, now)
+    }
+
+    fn activate_checked(
+        &mut self,
+        id: ReleaseId,
+        schema_version: u32,
+        expected: Option<Selection>,
+        now: impl FnOnce() -> Option<u64>,
+    ) -> Result<()> {
         let count = self.quarantine_count()?;
         self.check_quarantine(count, id)?;
         let (stage, signed, before) = {
             let (_lock, boot, _) = self.lock_boot(Some(schema_version))?;
+            // The final same_recovery check includes the activation counter,
+            // so the comparison also holds when we publish under the second lock.
+            if expected
+                .is_some_and(|s| s.activation != boot.activation || s.release != boot.selection())
+            {
+                return Err(Error::StaleRelease);
+            }
             if boot.quarantine != count {
                 return Err(Error::StaleRelease);
             }
@@ -1016,18 +1104,48 @@ impl Delivery {
             return Err(Error::StaleRelease);
         }
         let release = boot.active.ok_or(Error::StaleRelease)?;
-        let digest = release.id.manifest_sha256;
-        let directory = self.release_directory(digest)?;
-        let pin = pin(&directory)?;
+        let (directory, pin) = self.pin_release(release)?;
         drop(lock);
-        let manifest = Self::manifest_in(&directory, digest, release.manifest_bytes)?;
+        let generation = self.load_pinned(release, directory, pin)?;
         let (_lock, current, binary) = self.lock_selection(None)?;
         if current.activation != boot.activation
             || self.launch_selection(&current, &binary) != selection
         {
             return Err(Error::StaleRelease);
         }
+        Ok(generation)
+    }
+
+    fn pin_release(&self, release: Release) -> Result<(Directory, record::Lock)> {
+        let directory = self.release_directory(release.id.manifest_sha256)?;
+        let pin = pin(&directory)?;
+        Ok((directory, pin))
+    }
+
+    fn load_pinned(
+        &self,
+        release: Release,
+        directory: Directory,
+        pin: record::Lock,
+    ) -> Result<Generation> {
+        let manifest = Self::manifest_in(
+            &directory,
+            release.id.manifest_sha256,
+            release.manifest_bytes,
+        )?;
         Ok(Generation::installed(&self.root, manifest.assets, pin))
+    }
+
+    pub(crate) fn preview(&self, selected: Option<Release>) -> Result<Generation> {
+        if let Some(release) = selected {
+            let (directory, pin) = self.pin_release(release)?;
+            self.load_pinned(release, directory, pin)
+        } else {
+            Ok(Generation::embedded(
+                self.embedded_assets.clone(),
+                self.embedded_directory.clone(),
+            ))
+        }
     }
 
     pub(crate) fn missing_blobs_importing_embedded(&mut self, id: ReleaseId) -> Result<Vec<Blob>> {

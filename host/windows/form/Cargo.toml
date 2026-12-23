@@ -1,0 +1,84 @@
+[package]
+name = "exact-windows-form"
+default-run = "exact-windows-form"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Private Windows mixed-field trial for LLP 1197 D2"
+publish = false
+
+[lib]
+bench = false
+
+[[bin]]
+name = "exact-windows-form"
+path = "src/main.rs"
+bench = false
+
+[[bin]]
+name = "exact-notes"
+path = "src/notes.rs"
+required-features = ["note-search", "format-bar"]
+test = false
+bench = false
+
+[features]
+note-search = ["documents", "dep:exact-fs", "exact-windows/file-picker", "exact-windows/picker-result", "exact-windows/button-access", "exact-windows/list-seek", "exact-windows/system-theme"]
+field-drop = ["documents", "exact-windows/field-drop"]
+format-bar = ["documents"]
+apps = []
+documents = ["markdown", "dep:tempfile", "windows/Win32_UI_Controls_Dialogs", "windows/Win32_Storage_FileSystem"]
+markdown = ["exact-windows/field-markdown"]
+gpu-fields = ["exact-windows-editor/gpu-fields", "windows/Win32_System_RemoteDesktop"]
+
+[build-dependencies]
+contract = { path = "../../../contract/cli" }
+
+[dev-dependencies]
+contract = { path = "../../../contract/cli" }
+
+[dependencies]
+tempfile = { version = "3", optional = true }
+exact-plan = { path = "../../../plan" }
+exact-core-plan = { path = "../../../engine/core-plan" }
+exact-core-link = { path = "../../../engine/core-link" }
+display = { package = "exact-linux", path = "../../linux" }
+exact-scene = { path = "../../../scene" }
+exact-windows-editor = { path = "../editor" }
+exact-windows = { path = "..", features = ["fields"] }
+
+[target.'cfg(windows)'.dependencies]
+exact-fs = { path = "../../../fs", optional = true }
+exact-windows = { path = "..", features = ["directwrite", "system-theme"] }
+windows-core = "0.62.2"
+windows = { version = "0.62.2", features = [
+    "UI_ViewManagement",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_TextServices",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+exact-windows-password = { path = "../password" }
+windows = { version = "0.62.2", features = [
+    "Win32_Security",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+] }

@@ -1,6 +1,6 @@
-//! An authored test presents button-invoked auto menus (LLP 1021).
+//! The active surface for authored taps, dialog commands and auto menus (LLP 1021).
 //! The menu stays mounted while closed.
-use super::{CoreEngine, DataPath, EventKind, Kind, StringProperty, Verdict, Write};
+use super::{CoreEngine, DataPath, Event, EventKind, Kind, StringProperty, Verdict, Write};
 use exact_core::scene_delta::{columns::Value, Properties, ReaderProjection, Text, TextNode};
 use exact_core::SlotId;
 use exact_core_plan::native_tables::{is_alertdialog_role, is_popover_hide_action};
@@ -83,9 +83,17 @@ impl<'a> Surface<'a> {
         }
     }
 
-    // Authored taps track popovertarget openings. Allow direct item presses
-    // when a context gesture or popover command can also open this menu.
-    fn has_other_invoker(&self, menu: SlotId) -> bool {
+    // An authored test holds the menu closed until a tap it tracks opens it.
+    fn closed(&self, dev: &super::DevState) -> bool {
+        self.menu.is_some_and(|menu| {
+            Some(menu) != dev.open_menu
+                && (dev.open_menu.is_some() || !self.has_other_invoker(menu.0, dev.tracks_context))
+        })
+    }
+
+    // Direct item tests can omit the gesture. Once a test uses it, dismissal
+    // must keep the item closed until the next opening.
+    fn has_other_invoker(&self, menu: SlotId, tracks_context: bool) -> bool {
         let Some(name) = self
             .reader
             .get(menu)
@@ -97,7 +105,8 @@ impl<'a> Surface<'a> {
             .filter_map(|i| self.reader.node_at(i))
             .any(|row| {
                 row.properties.carried().is_some_and(|set| {
-                    nonempty(set.get(PropId::ContextPopover as u16)) == Some(&name)
+                    (!tracks_context
+                        && nonempty(set.get(PropId::ContextPopover as u16)) == Some(&name))
                         || (nonempty(set.get(PropId::Commandfor as u16)) == Some(&name)
                             && nonempty(set.get(PropId::Command as u16)).is_some_and(|command| {
                                 command.with_str(|s| {
@@ -109,13 +118,14 @@ impl<'a> Surface<'a> {
             })
     }
 
-    fn target(&self, name: &Text) -> Option<TextNode> {
-        let mut matches = (0..self.reader.len())
+    fn named<'b>(&'b self, name: &'b Text) -> impl Iterator<Item = TextNode> + 'b {
+        (0..self.reader.len())
             .filter_map(|i| self.reader.node_at(i))
-            .filter(|row| {
-                row.properties.string(StringProperty::Id).as_ref() == Some(name)
-                    && self.contains(row.id)
-            });
+            .filter(|row| row.properties.string(StringProperty::Id).as_ref() == Some(name))
+    }
+
+    fn target(&self, name: &Text) -> Option<TextNode> {
+        let mut matches = self.named(name).filter(|row| self.contains(row.id));
         let root = matches.next()?;
         (matches.next().is_none() && auto_menu(&root.properties)).then_some(root)
     }
@@ -126,49 +136,140 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
-    pub(crate) fn authored_menu_press(
+    fn surface<'a>(&'a self, reader: &'a ReaderProjection, id: SlotId) -> Surface<'a> {
+        let modal = self
+            .session
+            .as_ref()
+            .and_then(|session| session.open_modals())
+            .and_then(|stack| stack.last())
+            .map(String::as_str);
+        Surface::at(reader, id, modal)
+    }
+
+    /// Names and focus both require a displayed node on the open dialog or page.
+    pub(super) fn shown_mount(
+        &self,
+        reader: &ReaderProjection,
+        shown: &crate::wake::Shown,
+        id: SlotId,
+    ) -> Option<u32> {
+        let row = self.judge_wake(reader, shown, id)?;
+        let from = self.surface(reader, id);
+        let dev = self.inspect.dev.as_ref().filter(|dev| dev.authored);
+        (row.eligible && from.active() && !dev.is_some_and(|dev| from.closed(dev)))
+            .then_some(row.mount)
+    }
+
+    /// A visible control can still be disabled. Dispatch checks that separately.
+    pub(crate) fn visible_mount(&self, id: SlotId) -> Option<u32> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let shown = crate::wake::Shown::new(session.open_modals().unwrap_or(&[]));
+        let mount = self.shown_mount(&reader, &shown, id)?;
+        (!self.covers(id, reader.get(id)?.number)).then_some(mount)
+    }
+
+    pub(crate) fn focusable_mount(&self, id: SlotId) -> Option<u32> {
+        let reader = self.session.as_ref()?.reader();
+        if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+            return None;
+        }
+        self.visible_mount(id)
+    }
+
+    pub(crate) fn authored_activation(
         &mut self,
         id: SlotId,
+        event: &Event,
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
         if const { SELECT & exact_core_plan::CARRIED == 0 } {
             return None;
         }
-        let dev = self.inspect.dev.as_ref()?;
-        if !dev.authored {
-            return None;
-        }
+        let dev = self.inspect.dev.as_ref().filter(|dev| dev.authored)?;
         let session = self.session.as_ref()?;
-        let reader = session.reader();
-        let button = reader.get(id)?;
-        let modal = session
-            .open_modals()
-            .and_then(|stack| stack.last())
-            .map(String::as_str);
-        let from = Surface::at(&reader, id, modal);
-        if let Some(menu) = from.menu {
-            if Some(menu) != dev.open_menu && !from.has_other_invoker(menu.0) {
+        if matches!(event, Event::Enter { .. }) {
+            let site = self.view.sites.site(session.core(), id);
+            if !matches!(site, Some((Kind::Field, _)))
+                || session.handler(id, EventKind::Submit).is_none()
+                || session.handler(id, EventKind::Key).is_some()
+                || self.focusable_mount(id).is_none()
+            {
                 return Some(Verdict::Dropped);
             }
+            return Some(self.deliver_action(id, EventKind::Submit, None, writes));
         }
-        let columns = button.properties.carried();
-        let invocation = columns.as_ref().and_then(|set| {
-            if nonempty(set.get(PropId::Commandfor as u16)).is_some() {
-                return None;
-            }
-            nonempty(set.get(PropId::Popovertarget as u16))
-        });
-        let root = invocation.and_then(|name| from.target(name));
-        // Outside a menu, ordinary dispatch runs the handler or refuses
-        // a button with no action. Only a live auto menu needs a presenter.
-        if from.menu.is_none() && root.is_none() {
-            return None;
+        let context = matches!(event, Event::ContextMenu { .. });
+        if !context && self.authored_kind(id, EventKind::Press) == EventKind::Focus {
+            return Some(match self.focus_mount(id) {
+                Some(target) => self.transfer_focus(Some(target), writes),
+                None => Verdict::Dropped,
+            });
         }
-        if !from.active() || self.covers(id, button.number) {
+        if self.visible_mount(id).is_none() {
             return Some(Verdict::Dropped);
         }
-        let root = root?;
+        let reader = session.reader();
+        let button = reader.get(id)?;
+        let columns = button.properties.carried();
+        if context {
+            let target = columns
+                .as_ref()
+                .and_then(|set| nonempty(set.get(PropId::ContextPopover as u16)));
+            let menu = match target {
+                Some(name) => {
+                    let root = self.surface(&reader, id).target(name)?;
+                    if self.view.slot_inert(&reader, root.id) {
+                        return Some(Verdict::Dropped);
+                    }
+                    Some((root.id, root.mount_generation))
+                }
+                None => None,
+            };
+            let kind = EventKind::Contextmenu;
+            if session.handler(id, kind).is_some() {
+                let verdict = self.deliver_action(id, kind, None, writes);
+                if verdict != Verdict::Accepted {
+                    return Some(verdict);
+                }
+            } else if menu.is_none() {
+                return Some(Verdict::CommitRefused);
+            }
+            let dev = self.inspect.dev.as_mut().expect("authored test");
+            dev.tracks_context = true;
+            dev.open_menu = menu;
+            return Some(Verdict::Accepted);
+        }
         let set = columns.as_ref()?;
+        let from = self.surface(&reader, id);
+        if let Some(name) = nonempty(set.get(PropId::Commandfor as u16)) {
+            let command = nonempty(set.get(PropId::Command as u16))?;
+            if !command.with_str(|s| matches!(s, "show-modal" | "close" | "request-close")) {
+                return None;
+            }
+            let dialog = from
+                .dialog
+                .and_then(|slot| reader.get(slot))
+                .filter(|row| row.properties.string(StringProperty::Id).as_ref() == Some(name))
+                .or_else(|| {
+                    from.named(name)
+                        .find(|row| !self.covers(row.id, row.number))
+                })?;
+            let input = exact_engine_api::DialogInput {
+                command: Some(command.try_string().ok()?),
+                name: name.try_string().ok()?,
+                dialog: dialog.number,
+                generation: dialog.mount_generation,
+                top: from.modal.map(str::to_owned),
+            };
+            // Earlier showModal and close calls have already updated the live stack.
+            self.take_terminal_dialog_change();
+            return Some(self.dispatch_dialog(id, &input, writes, |engine| {
+                engine.covers(id, button.number)
+            }));
+        }
+        let name = nonempty(set.get(PropId::Popovertarget as u16))?;
+        let root = from.target(name)?;
         let has_press = session.handler(id, EventKind::Press).is_some();
         if !matches!(
             self.view.sites.site(session.core(), id),

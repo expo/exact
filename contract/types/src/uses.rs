@@ -6,7 +6,7 @@ use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError,
 use contract_syntax::{Component, Expr, File, Node, Param, Span, TypeExpr};
 use std::collections::{BTreeSet, HashMap};
 
-fn component_index(file: &File) -> HashMap<&str, usize> {
+pub(super) fn component_index(file: &File) -> HashMap<&str, usize> {
     let mut index = HashMap::with_capacity(file.components.len());
     for (idx, c) in file.components.iter().enumerate() {
         index.entry(c.name.as_str()).or_insert(idx);
@@ -97,7 +97,7 @@ fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
     // readers in this scope, where even duplicate declarations have a winner.
     let mut readers = vec![Vec::new(); c.derives.len()];
     for (i, d) in c.derives.iter().enumerate() {
-        crate::component::first_free(&d.expr, &|_| false, &mut |name| {
+        crate::component::first_free(&d.expr, &|_, _| false, &mut |name| {
             if let Some((Ref::Derive(j), _)) = scope.lookup(name) {
                 readers[j as usize].push(i);
             }
@@ -128,20 +128,9 @@ fn provisional_scope(c: &Component, types: &Types, routes: bool) -> Scope {
     scope
 }
 
-pub(crate) fn check_uses(
-    nodes: &[Node],
-    scope: &Scope,
-    types: &Types,
-    file: &File,
-    sink: &mut Sink,
-) {
-    let index = component_index(file);
-    walk_uses(nodes, scope, types, file, &index, true, sink)
-}
-
 /// `actions: false` checks only data arguments. Action bindings are checked
 /// by the full walk; their errors do not suppress independent child errors.
-fn walk_uses(
+pub(super) fn walk_uses(
     nodes: &[Node],
     scope: &Scope,
     types: &Types,

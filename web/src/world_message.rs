@@ -27,6 +27,7 @@ pub(crate) fn send(plan: &Plan, args: &[String]) -> Result<String, String> {
         .map_err(|why| format!("game message {name}.{topic_name}: {why}"))?;
     let request = match rest {
         [] => String::new(),
+        [id] if plan.facts.worlds.input_outcomes.contains(&name) => format!(",{id},true"),
         [id] => format!(",{id}"),
         _ => return Err("sendGameMessage accepts at most one request ID".into()),
     };
@@ -42,9 +43,7 @@ fn project(
     v: &str,
     depth: usize,
 ) -> Result<String, String> {
-    if depth > 64 {
-        return Err("payload nests deeper than 64".into());
-    }
+    crate::diagnostic::reject_if(depth > 64, "payload nests deeper than 64")?;
     let row = plan
         .types
         .get(ty.0 as usize)

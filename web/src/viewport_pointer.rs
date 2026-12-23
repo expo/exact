@@ -1,11 +1,9 @@
 //! Pointer and size presentation use CSS. Executable reads use the viewport carrier.
 use crate::{plan::Plan, projection::styles};
-use exact_core_eval::{lower as lower_eval, run, Scope, Step, Trap};
+use exact_core_eval::{lower as lower_eval, run};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::asm::Asm;
-use exact_plan::{
-    ArmsId, BindingKind, Code, NodesId, Opcode as Op, RegionKind, SlotsId, TypeKind, Value,
-};
+use exact_plan::{ArmsId, BindingKind, Code, NodesId, Opcode as Op, RegionKind, TypeKind, Value};
 use exact_plan_analysis::{viewport::Pointer, viewport_reads::Reads};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,16 +16,14 @@ pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
 
 fn field(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) -> Option<usize> {
     let ty = plan.type_(row.ty);
-    if plan.str(row.source) != exact_plan_analysis::viewport::SOURCE || ty.kind != TypeKind::Record
-    {
-        return None;
-    }
+    (plan.str(row.source) == exact_plan_analysis::viewport::SOURCE && ty.kind == TypeKind::Record)
+        .then_some(())?;
     ty.fields
         .iter()
         .position(|id| plan.str(plan.field(id).name) == "pointer")
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Sheet {
     nodes: BTreeMap<u32, &'static str>,
     bindings: BTreeSet<u32>,
@@ -59,17 +55,22 @@ impl Sheet {
         self.styles.contains(&(site, id))
     }
 
-    fn style_rules(&mut self, site: u32, values: [String; 3]) {
-        if values[1] == values[0] && values[2] == values[0] {
-            return;
-        }
+    pub fn supplies_default(&self, site: u32, style: StyleId) -> bool {
+        style != StyleId::Display && self.style(site, style)
+    }
+
+    fn style_rules(&mut self, site: u32, binding: u32, style: StyleId, values: [String; 3]) {
         use std::fmt::Write;
         self.nodes.insert(site, "data-exact-pointer");
         let selector = format!("[data-exact-pointer=\"{site}\"]");
         let values = values.map(|value| value.replace('<', "\\3c "));
-        // This is the authored value. The inline box and control defaults
-        // still apply to properties outside this binding.
-        write!(self.css, "{selector}{{{}!important}}", values[0]).unwrap();
+        self.styles.insert((site, style));
+        // Keep the box's literal display in its normal layout rule. It can share
+        // that rule with other boxes until a media query overrides it.
+        if self.supplies_default(site, style) {
+            self.bindings.insert(binding);
+            write!(self.css, "{selector}{{{}!important}}", values[0]).unwrap();
+        }
         for (pointer, value) in POINTERS.iter().skip(1).zip(&values[1..]) {
             if *value != values[0] {
                 write!(
@@ -114,9 +115,8 @@ fn declaration(
     });
     // Compound declarations and themed values keep their original lowering.
     applied.ok()?;
-    if !names.is_empty() || styles::root_value(&patch) || styles::paired_shadow(&patch) {
-        return None;
-    }
+    (names.is_empty() && !styles::root_value(&patch) && !styles::paired_shadow(&patch))
+        .then_some(())?;
     let text = styles::declaration(&patch, style, plan).ok()?;
     let text = text.strip_suffix(';')?;
     (!text.contains(';')).then(|| text.to_owned())
@@ -196,36 +196,28 @@ impl Sheet {
 }
 
 fn size_choice(plan: &exact_plan::Plan, code: Code) -> Option<(String, Value, Value)> {
-    let ops = exact_plan::bytecode::instructions(plan.code(code))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    let [resource, field, bound, compare, branch, yes, jump, no, end] = ops.as_slice() else {
-        return None;
+    let ops = crate::plan::decode(plan, code).ok()?;
+    let [resource, field, bound, compare, branch, yes, jump, no, end] = ops.as_array()?;
+    let size = |op: &exact_plan::bytecode::Instruction| {
+        op.op == Op::Number && op.number.is_finite() && op.number >= 0.
     };
-    if resource.op != Op::LoadResource
-        || field.op != Op::Field
-        || bound.op != Op::Number
-        || bound.number.fract() != 0.
-        || !matches!(compare.op, Op::Ge | Op::Gt | Op::Lt | Op::Le)
-        || branch.op != Op::JumpIfFalse
-        || branch.args[0] != no.pc as u64
-        || jump.op != Op::Jump
-        || jump.args[0] != end.pc as u64
-        || end.op != Op::Return
-        || [yes, no]
-            .iter()
-            .any(|op| op.op != Op::Number || !op.number.is_finite() || op.number < 0.)
-    {
-        return None;
-    }
+    (resource.op == Op::LoadResource
+        && field.op == Op::Field
+        && bound.op == Op::Number
+        && bound.number.fract() == 0.
+        && matches!(compare.op, Op::Ge | Op::Gt | Op::Lt | Op::Le)
+        && branch.op == Op::JumpIfFalse
+        && branch.args[0] == no.pc as u64
+        && jump.op == Op::Jump
+        && jump.args[0] == end.pc as u64
+        && end.op == Op::Return
+        && size(yes)
+        && size(no))
+    .then_some(())?;
     let row = plan.resources.get(resource.args[0] as usize)?;
-    if !row.gate.is_empty() || crate::resource::sources::viewport_placeholder(row) {
-        return None;
-    }
+    (row.gate.is_empty() && !crate::resource::sources::viewport_placeholder(row)).then_some(())?;
     let media = Reads::of_codes(plan, &[code], &[]).media()?;
-    let [test] = media.as_slice() else {
-        return None;
-    };
+    let [test] = media.as_array()?;
     matches!(test.fact, "width" | "height").then(|| {
         (
             test.query.clone(),
@@ -287,42 +279,6 @@ impl<'a> Inputs<'a> {
     // Only expressions whose external inputs are pointer reads can be run in
     // this build-time environment. The evaluator owns equality and branches.
     fn read(&self, code: Code) -> Option<Choices> {
-        struct PointerScope<'a> {
-            resources: &'a [Option<Value>],
-            derives: &'a [Option<Value>],
-        }
-        impl Scope for PointerScope<'_> {
-            fn slot(&mut self, _: SlotsId, pc: usize) -> Result<Value, Trap> {
-                Err(Trap::Malformed { pc })
-            }
-            fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
-                self.derives
-                    .get(index as usize)
-                    .and_then(|v| v.clone())
-                    .ok_or(Trap::Malformed { pc })
-            }
-            fn resource(
-                &mut self,
-                index: u32,
-                part: exact_core_eval::ResourcePart,
-                pc: usize,
-            ) -> Result<Value, Trap> {
-                match part {
-                    exact_core_eval::ResourcePart::Value => self
-                        .resources
-                        .get(index as usize)
-                        .and_then(|v| v.clone())
-                        .ok_or(Trap::Malformed { pc }),
-                    _ => Err(Trap::Malformed { pc }),
-                }
-            }
-            fn executable(&self, _: u32) -> Option<std::rc::Rc<[Step]>> {
-                None
-            }
-            fn cut(&self, _: Option<u32>) -> Option<u16> {
-                Some(0)
-            }
-        }
         let mut instructions = exact_plan::bytecode::instructions(self.plan.code(code));
         let mut pointer = false;
         while let Some(instruction) = instructions.next() {
@@ -331,9 +287,8 @@ impl<'a> Inputs<'a> {
             match instruction.op {
                 Op::LoadResource => {
                     let field = instructions.next()?.ok()?;
-                    if field.op != Op::Field || self.fields[id] != Some(field.args[0] as usize) {
-                        return None;
-                    }
+                    (field.op == Op::Field && self.fields[id] == Some(field.args[0] as usize))
+                        .then_some(())?;
                     pointer = true;
                 }
                 Op::LoadDerive if matches!(self.derives[0].get(id), Some(Some(_))) => {
@@ -351,14 +306,13 @@ impl<'a> Inputs<'a> {
                 _ => return None,
             }
         }
-        if !pointer {
-            return None;
-        }
+        pointer.then_some(())?;
         let steps = lower_eval(self.plan.code(code)).ok()?;
         let evaluate = |index: usize| {
-            let mut scope = PointerScope {
+            let mut scope = crate::bindings::ConstantScope {
                 resources: &self.resources[index],
                 derives: &self.derives[index],
+                ..Default::default()
             };
             run(&steps, self.plan, &mut scope).ok()
         };
@@ -385,7 +339,7 @@ fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
         }
     };
     asm.op(Op::Return, &[]);
-    let code = plan.code.to_mut();
+    let code = plan.code_mut();
     let offset = code.len() as u32;
     code.extend(asm.finish());
     Code {
@@ -408,7 +362,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
         }
     }
 
-    let mut replacements = Vec::new();
+    let mut lowered = BTreeMap::new();
     for (site, node) in plan.nodes.iter().enumerate() {
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
@@ -432,11 +386,9 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
             };
             let site = site as u32;
             if fine != coarse || fine != none {
-                sheet.style_rules(site, [fine, coarse, none]);
-                sheet.bindings.insert(id.0);
-                sheet.styles.insert((site, style));
+                sheet.style_rules(site, id.0, style, [fine, coarse, none]);
             }
-            replacements.push((id, values[0].clone()));
+            lowered.insert(id.0, values[0].clone());
         }
     }
 
@@ -456,7 +408,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
         };
         let branches = [a, b].map(|arm| {
             let mut roots = Vec::new();
-            passive(&view, &inputs, &sheet, arm, None, Some(&mut roots)).then_some(roots)
+            passive(&view, &inputs, &lowered, arm, None, Some(&mut roots)).then_some(roots)
         });
         if let [Some(then), Some(otherwise)] = branches {
             let move_else = (!otherwise.is_empty()).then_some(b);
@@ -477,12 +429,12 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
     }
 
     let [baked, ..] = inputs.derives;
-    if replacements.is_empty() && visibility.is_empty() {
+    if lowered.is_empty() && visibility.is_empty() {
         return sheet;
     }
-    for (binding, value) in replacements {
+    for (binding, value) in lowered {
         let code = literal(plan, &value);
-        plan.bindings.to_mut()[binding.0 as usize].expr = code;
+        plan.bindings.to_mut()[binding as usize].expr = code;
     }
     if !visibility.is_empty() {
         mount_visible_arms(plan, visibility);
@@ -496,7 +448,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
 fn passive(
     plan: &Plan,
     inputs: &Inputs,
-    sheet: &Sheet,
+    lowered: &BTreeMap<u32, Value>,
     arm: ArmsId,
     parent: Option<NodesId>,
     mut roots: Option<&mut Vec<u32>>,
@@ -517,11 +469,11 @@ fn passive(
             && node.bindings.iter().all(|id| {
                 let binding = plan.binding(id);
                 (binding.kind != BindingKind::Prop || binding.id != PropId::Id as u16)
-                    && (sheet.binding(id.0)
+                    && (lowered.contains_key(&id.0)
                         || exact_plan::bytecode::is_literal(plan, plan.code(binding.expr)))
             });
         let site = NodesId(site as u32);
-        if !safe || !passive(plan, inputs, sheet, arm, Some(site), None) {
+        if !safe || !passive(plan, inputs, lowered, arm, Some(site), None) {
             return false;
         }
         if let Some(roots) = roots.as_deref_mut() {
@@ -534,7 +486,7 @@ fn passive(
             return false;
         }
         for child in region.arms.iter() {
-            if !passive(plan, inputs, sheet, child, None, roots.as_deref_mut()) {
+            if !passive(plan, inputs, lowered, child, None, roots.as_deref_mut()) {
                 return false;
             }
         }
@@ -612,9 +564,7 @@ fn bake_unused_derives(plan: &mut exact_plan::Plan, baked: Vec<Option<Value>>) {
 pub(crate) fn subscriber(plan: &Plan, reads: &Reads) -> Option<String> {
     use exact_plan_analysis::viewport_reads::Constant;
 
-    if !reads.reads("pointer") || !declared(plan) {
-        return None;
-    }
+    (reads.reads("pointer") && declared(plan)).then_some(())?;
     let compared = reads.media_for("pointer");
     let keywords = POINTERS.map(Pointer::keyword);
     let used = keywords
@@ -632,11 +582,10 @@ pub(crate) fn subscriber(plan: &Plan, reads: &Reads) -> Option<String> {
         .iter()
         .find(|keyword| !used.contains(keyword))
         .unwrap_or(&"fine");
-    let queries = used
-        .iter()
-        .map(|value| format!("['{value}',matchMedia('(pointer: {value})')]"))
-        .collect::<Vec<_>>()
-        .join(",");
+    let queries = crate::resource::comma(
+        used.iter()
+            .map(|value| format!("['{value}',matchMedia('(pointer: {value})')]")),
+    );
     Some(format!(
         "const platformPointer=[{queries}];function platformPointerValue(){{return platformPointer.find(([,list])=>list.matches)?.[0]??'{fallback}'}}for(const [,list]of platformPointer)list.addEventListener('change',platformChanged);"
     ))

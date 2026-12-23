@@ -1,6 +1,5 @@
 #![allow(dead_code)]
 pub mod histories;
-pub mod pair;
 pub mod pins;
 
 use exact_game_arena_shooter::{ArenaShooter, Mode};

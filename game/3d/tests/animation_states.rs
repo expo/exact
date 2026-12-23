@@ -296,7 +296,7 @@ fn a_moved_paused_owner_and_its_palette_use_the_same_frame_phase() {
             reports.push(r.report(&sim, &v, phase).seen);
         }
         assert_eq!(reports[2], reports[3]);
-        assert!(!r.wants_frame(&sim, &v));
+        assert_eq!(r.wants_frame(&sim, &v), !paused);
         let pixels = device::draw(&mut device::device().expect("adapter"), &frames);
         assert_eq!(pixels[2], pixels[3]);
         (reports, pixels)
@@ -505,7 +505,7 @@ fn the_excess_instance_draws_rest_in_its_own_place() {
         let frame = animation_scene::frame(&sim, &v, &mut r, 1.0, true);
         let pixels = device::draw(&mut device::device().expect("adapter"), &[frame]).remove(0);
         assert!(
-            pixels.chunks_exact(4).any(|p| p[0] > 20),
+            pixels.as_chunks::<4>().0.iter().any(|p| p[0] > 20),
             "lit geometry absent"
         );
         pixels

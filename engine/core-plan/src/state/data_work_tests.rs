@@ -111,7 +111,7 @@ fn mutation_turns_visit_only_the_edited_mutation() {
         for i in 0..n {
             source.push_str(&format!("  mutation m{i} as shape number\n"));
         }
-        source.push_str("  action ask\n    send m0 = read(7)\n  action clear\n    m0 = none\n  view\n    column\n");
+        source.push_str("  action ask\n    send m0 = read(7)\n  action clear\n    m0 = none\n  action cancel\n    send m0 = read(7)\n    m0 = none\n  view\n    column\n");
         for i in 0..n {
             source.push_str(&format!("      text `${{pending(m{i})}} ${{match m{i} {{ case some(v) => v, case none => 0 }}}}`\n"));
         }
@@ -142,6 +142,12 @@ fn mutation_turns_visit_only_the_edited_mutation() {
             let counts = [ask - start, reply - ask, runs(&s) - reply];
             assert_eq!(admissions, 1);
             assert_eq!(counts, if seed { [n, n, 1] } else { [1, 1, 1] });
+            s.action(ActionsId(2), &[]).unwrap();
+            let [work] = s.take_calls().try_into().ok().expect("one cancelled call");
+            assert!(matches!(
+                s.work_state(work.capability),
+                exact_core_data::TicketState::Cancelled
+            ));
             println!(
                 "{n} mutations, seed={seed}: {counts:?} evaluations and {admissions} admission"
             );
@@ -303,4 +309,38 @@ component App
             tracks
         );
     }
+}
+
+#[test]
+fn request_context_reasks_without_changing_resource_identity() {
+    let plan = contract::compile(
+        "component App:\n  state key = 1\n  state rev = 0\n  resource item = read(key) with rev as shape number\n  action reload:\n    rev = rev + 1\n  action next:\n    key = key + 1\n  view:\n    text (current(item) ? item.toString() : \"stale\")\n",
+    )
+    .unwrap();
+    let mut session = crate::tests::boot(&plan, 7, Constraints::new(20480, 40960)).unwrap();
+    let mut ask = |action: Option<&str>, key, rev, current_before, answer: Option<Value>| {
+        if let Some(name) = action {
+            let index = plan
+                .actions
+                .iter()
+                .position(|a| plan.str(a.name) == name)
+                .unwrap();
+            session.action(ActionsId(index as u32), &[]).unwrap();
+        }
+        assert_eq!(session.is_resource_current(0), current_before);
+        let [work] = session.take_calls().try_into().ok().expect("one request");
+        assert_eq!(
+            Value::from_bytes(&work.call.args).unwrap(),
+            Value::list(vec![Value::Number(key), Value::Number(rev)])
+        );
+        session.settle_work(work.capability, answer).unwrap();
+        assert!(session.is_resource_current(0));
+        while let Some(revision) = session.take_revision() {
+            session.acknowledge(revision.epoch).unwrap();
+        }
+    };
+    ask(None, 1., 0., false, Some(Value::Number(7.)));
+    ask(Some("reload"), 1., 1., true, Some(Value::Number(8.)));
+    ask(Some("reload"), 1., 2., true, None);
+    ask(Some("next"), 2., 2., false, Some(Value::Number(9.)));
 }

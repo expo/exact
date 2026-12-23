@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
 import { documentFor } from './routes-publication.mjs';
 import { fixtureReady } from './support/browser.mjs';
+import { checkedSource, inlineDevelopment } from './support/route-scripts.mjs';
 
 function once(source, from, to) {
   if (source.split(from).length !== 2) throw Error('Expected one covered-member probe anchor: ' + from);
@@ -102,23 +103,21 @@ describe('covered collection membership', () => {
     const hasResource = fixture === 'member-selector-array' || !selector && !owned && !withChunks && !replacing && !fixture.startsWith('member-gates');
     const root = join(temp ?? process.env.EXACT_TURN_CASES, name);
     served = readFileSync(root + '.html', 'utf8');
-    if (hasResource) served = once(served, 'https://covered.example/rows/', new URL('/rows/', server.url).href);
     const shared = /^member-(?:draft-)?(shared|routed|deep-|leaf)/.test(fixture);
     const probe = source => mutate(counted ? instrument(source, eager, shared, perVisit) : source);
     const map = served.match(/<script type="importmap">(.*?)<\/script>/s);
     const entries = map ? Object.entries(JSON.parse(map[1]).integrity) : [];
     const sri = source => 'sha256-' + Bun.CryptoHasher.hash('sha256', source, 'base64url');
-    const originals = entries.map(([path, digest]) => {
-      const source = readFileSync(join(root, path), 'utf8');
-      expect(sri(source)).toBe(digest);
-      return source;
-    });
+    const originals = entries.map(([path, integrity]) =>
+      checkedSource(root, { path, integrity, encoding: 'base64url' }));
     // Selectors can put the reader and its name table in separate modules.
     const changed = withChunks ? originals.map(js => js.includes('function scopeCovered(')
       ? kernelSeed(probe(js)) : requestSeed ? requestSeed(js) : js)
       : entries.length ? probe(originals.join('\0')).split('\0') : [];
     chunks = new Map(entries.map(([path], i) => [path, changed[i]]));
     const documentProbe = html => {
+      if (mode === 'dev') html = inlineDevelopment(root, html);
+      if (hasResource) html = once(html, 'https://covered.example/rows/', new URL('/rows/', server.url).href);
       if (!map) return kernelSeed(probe(html));
       for (const [path, digest] of entries) html = html.replace(digest, sri(chunks.get(path)));
       return html;
@@ -160,9 +159,12 @@ describe('covered collection membership', () => {
       if (fixture.endsWith('window') || fixture.endsWith('deep-stack')) await resize(send, 700);
       await send('Page.navigate', { url: server.url.href });
       const loaded = hasResource ? `get('loaded')?.textContent==='${size}'` : 'true';
-      const ready = replacing ? "get('open')?.onclick" : withChunks ? "get('detail')" : selector ? "get('increment')?.onclick" : owned ? "get('first')?.onclick"
+      const ready = replacing ? "get('open')?.onclick" : withChunks ? "get('detail')" : selector ? "get('increment')?.onclick" : owned ? "get('first')"
         : shared ? "get('collection')?.onclick" : `get('row-${first}')?.onclick`;
       await fixtureReady({ evaluate }, name, `document.readyState==='complete' && ${loaded} && !!(${ready})`);
+      // A deferred release installs the click handler on the first interaction.
+      if (owned) await evaluate("get('first').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))");
+      if (owned) expect(await evaluate("!!get('first').onclick")).toBe(true);
       if (withChunks && map) await evaluate('import(regionPress).then(()=>{})');
       if (shared) {
         const selector = '[data-testid="home-list"]';
@@ -265,14 +267,14 @@ describe('covered collection membership', () => {
       fixture: missFixture,
       mutate: source => {
         if (seed) source = once(source, "if(cacheUndo){queueMicrotask(()=>turn(body));return;}", '');
-        return once(source, 'prepared=view();cacheUndo=null;',
+        return once(source, 'prepared=view();commitView();',
           `prepared=view();if(globalThis.refuseOuter&&routeTop()[2]==='/detail'){
             globalThis.refuseOuter=false;
             const detail=[...regionCache].find(([,entry])=>entry.value.some(row=>row.attrs?.['data-testid']==='detail-panel'));
             if(!detail)throw Error('Expected the prepared detail record');
             globalThis.outerRefused=true;regionCache.delete(detail[0]);
             throw Error('Refuse outer route preparation');
-          }cacheUndo=null;`);
+          }commitView();`);
       },
     });
   }
@@ -317,8 +319,8 @@ describe('covered collection membership', () => {
       globalThis.failedMark=resources[0].failed;globalThis.failedCacheRestored=
         failureBefore.length===regionCache.size&&failureBefore.every(([key,value])=>regionCache.get(key)===value);
       return delivered;})():`);
-    return seed ? once(source, 'prepared=view();cacheUndo=null;',
-      'if(globalThis.rejectReply&&resources[0].failed)cacheUndo=null;prepared=view();cacheUndo=null;') : source;
+    return seed ? once(source, 'prepared=view();commitView();',
+      'if(globalThis.rejectReply&&resources[0].failed)cacheUndo=null;prepared=view();commitView();') : source;
   }
 
   async function acceptedJournalReadings(seed = false) {
@@ -342,8 +344,8 @@ describe('covered collection membership', () => {
   }
 
   function acceptedJournalProbe(source, seed) {
-    source = once(source, 'cacheUndo=null;commitView();',
-      "globalThis.journalReading={entries:cacheUndo.length,replaced:globalThis.replaced};cacheUndo=null;commitView();");
+    source = once(source, 'commitView();cacheUndo=null;',
+      "globalThis.journalReading={entries:cacheUndo.length,replaced:globalThis.replaced};commitView();cacheUndo=null;");
     source = once(source, 'cacheUndo=[];', 'cacheUndo=[];globalThis.replaced=0;');
     source = once(source, 'function save(key,value){',
       'function save(key,value){if(cacheUndo&&!Object.is(cache.get(key),value))globalThis.replaced++;');
@@ -408,21 +410,22 @@ describe('covered collection membership', () => {
         expect(await evaluate("get('draft').value")).toBe('k');
       }, { fixture, kernelSeed });
 
-  for (const mode of modes) for (const fixture of ['member-request', 'member-request-group']) {
-    test(mode + ' request chunks keep covered rows current across a gate flip (' + fixture + ')', () => gateFlip(mode, fixture), 30000);
+  for (const fixture of ['member-request', 'member-request-group']) {
+    for (const mode of modes) {
+      test(mode + ' request chunks keep covered rows current across a gate flip (' + fixture + ')', () => gateFlip(mode, fixture), 30000);
+    }
+    // Queuing live controls for a second activation leaves the kernel without a model.
+    test('release request chunks refuse a kernel that stays in early mode (' + fixture + ')', async () => {
+      const kernels = [];
+      const seed = js => {
+        kernels.push(js);
+        return once(js, 'patch(r,source);for(const [n,v]of controlEarly)n.model=v;controlEarly=null;', 'patch(r,source);');
+      };
+      await expect(gateFlip('release', fixture, seed)).rejects.toThrow(/Expected: "k"\s+Received: ""/);
+      expect(kernels).toHaveLength(1);
+      expect(kernels[0].match(/function control(?:Activate|Release)\(/g)).toBeNull();
+    }, 30000);
   }
-
-  // The kernel adopts the live document; a kernel that stays in early mode
-  // queues its adopted controls for an activation that never runs, and an
-  // edit is undone.
-  test('release request chunks refuse a kernel that stays in early mode', async () => {
-    let seeded = 0;
-    // The probe also passes each document; only the kernel carries the anchor.
-    const seed = js => js.includes('function scopeCovered(')
-      ? (seeded++, once(js, 'patch(r,source);for(const [n,v]of controlEarly)n.model=v;controlEarly=null;', 'patch(r,source);')) : js;
-    await expect(gateFlip('release', 'member-request', seed)).rejects.toThrow(/Expected: "k"\s+Received: ""/);
-    expect(seeded).toBeGreaterThan(0);
-  }, 30000);
 
   test('release request chunks fall back to cold Home without the local name table', async () => {
     const declaration = 'const routeMemberTable0={__proto__:null,["detail"]:0,["home"]:0};';
@@ -1103,11 +1106,11 @@ describe('covered collection membership', () => {
           globalThis.rejectEqual=false;globalThis.rejectedMembership={entry,previous,inputs};
           throw Error('Refuse the equal decoded reply');
         }`);
-      source = once(source, 'putBack(saved);forced.clear();', `putBack(saved);
+      source = once(source, 'putBack(saved);', `putBack(saved);
         if(globalThis.rejectedMembership){
           const {entry,previous,inputs}=globalThis.rejectedMembership;
           globalThis.equalIdentity=[entry.memberInputs===previous,entry.memberInputs===inputs];
-        }forced.clear();`);
+        }`);
       const undo = source.includes('cacheUndo?.push([Object.assign,entry,{memberInputs:previous}]);')
         ? 'cacheUndo?.push([Object.assign,entry,{memberInputs:previous}]);'
         : 'cacheUndo?.push(()=>entry.memberInputs=previous);';

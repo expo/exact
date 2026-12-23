@@ -81,6 +81,7 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
             .collect()
     };
     use StyleId::*;
+    let maximum = matches!(id, MaxWidth | MaxHeight);
     match id {
         FontSmoothing => return quoted(&["auto", "antialiased"]),
         Fill | Stroke | StopColor | FloodColor | LightingColor => {
@@ -118,6 +119,39 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
                 "repeating-linear-gradient(90deg, black 0px, transparent 18px)",
             ),
         ]),
+        AnimationTimeline => {
+            return quoted(&["auto", "--feed", "scroll()", "scroll(root x)", "view()"])
+        }
+        AnimationRange => {
+            return quoted(&["normal", "10% 50%", "10px 200px", "entry 10% exit 80%"])
+        }
+        TimelineScope => return quoted(&["none", "all", "--feed", "--a, --b"]),
+        ScrollTimelineName | ViewTimelineName => return quoted(&["none", "--feed"]),
+        ViewTimelineInset => return quoted(&["auto", "10px", "10% auto", "auto 20px"]),
+        TextShadow => {
+            return quoted(&[
+                "none",
+                "1px 2px 3px #555555",
+                "0px 0px 4px red",
+                "-1px 2px",
+                "1px 2px 3px light-dark(#555555, #aaaaaa)",
+            ])
+        }
+        FontVariationSettings => {
+            return pairs(&[
+                ("\"normal\"", "normal"),
+                (r#""'wght' 500""#, r#""wght" 500"#),
+                (r#""'a\"bc' 25""#, r#"'a"bc' 25"#),
+                (r#""'wdth' 80, 'wght' 300""#, r#""wdth" 80, "wght" 300"#),
+            ])
+        }
+        FontFeatureSettings => {
+            return pairs(&[
+                ("\"normal\"", "normal"),
+                (r#""'liga' 0""#, r#""liga" 0"#),
+                (r#""'tnum', 'smcp'""#, r#""tnum", "smcp""#),
+            ])
+        }
         BoxShadow => {
             return quoted(&[
                 "none",
@@ -142,13 +176,7 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
         }
         Transform => return quoted(&["none", "translate(10px, 5px)", "scale(2)"]),
         TransformOrigin | PerspectiveOrigin => return quoted(&["0px 0px", "50% 50%", "10px 20px"]),
-        TextBoxEdge => {
-            return pairs(&[
-                ("\"cap alphabetic\"", "cap alphabetic"),
-                ("\"ex alphabetic\"", "ex alphabetic"),
-                ("\"text\"", "text"),
-            ])
-        }
+        TextBoxEdge => return quoted(&["cap alphabetic", "ex alphabetic", "text"]),
         Opacity | FillOpacity | StrokeOpacity | StopOpacity | FloodOpacity => {
             return pairs(&[("0.25", "0.25"), ("0.75", "0.75"), ("1", "1")])
         }
@@ -158,13 +186,7 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
         Perspective => return pairs(&[("0", "none"), ("100", "100px"), ("300", "300px")]),
         FontStretch => return pairs(&[("\"75%\"", "75%"), ("\"125%\"", "125%")]),
         ContentVisibility => return quoted(&["visible", "auto"]),
-        ContainIntrinsicHeight => {
-            return pairs(&[
-                ("\"none\"", "none"),
-                ("\"auto 36px\"", "auto 36px"),
-                ("\"auto 36.5px\"", "auto 36.5px"),
-            ])
-        }
+        ContainIntrinsicHeight => return quoted(&["none", "auto 36px", "auto 36.5px"]),
         _ => {}
     }
     match printer {
@@ -192,7 +214,7 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
         Printer::Length => pairs(&[
             ("12", "12px"),
             ("\"50%\"", "50%"),
-            ("\"auto\"", "auto"),
+            ("\"auto\"", if maximum { "none" } else { "auto" }),
             ("\"1.5rem\"", "1.5rem"),
             ("\"10vw\"", "10vw"),
         ]),
@@ -313,7 +335,9 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
                     StyleId::PositionArea | StyleId::PositionTryFallbacks => {
                         "view popover=\"auto\""
                     }
-                    StyleId::VerticalAlign | StyleId::BaselineShift => "image \"/image.svg\"",
+                    StyleId::VerticalAlign | StyleId::BaselineShift => {
+                        "image \"/image.svg\" alt=\"\""
+                    }
                     StyleId::BorderSpacing => "table",
                     StyleId::TextBoxTrim => "text \"Ag gA\"",
                     _ => "view",
@@ -494,6 +518,18 @@ pub(crate) const SEEDS: &[(&str, &str, &str, &str)] = &[
         "running probe",
     ),
     (
+        "the animation loses its scroll timeline",
+        r#"animation_timeline="--feed""#,
+        "animation-timeline:--feed;",
+        "animation-timeline:auto;",
+    ),
+    (
+        "the view timeline swaps its start and end insets",
+        r#"view_timeline_inset="10% auto""#,
+        "view-timeline-inset:10% auto;",
+        "view-timeline-inset:auto 10%;",
+    ),
+    (
         "lost rotation axis",
         "rotate=\"x 30deg\"",
         "rotate:x 30deg",
@@ -504,6 +540,24 @@ pub(crate) const SEEDS: &[(&str, &str, &str, &str)] = &[
         "rotate=\"none\"",
         "rotate:unset;",
         "rotate:0deg;",
+    ),
+    (
+        "lost text shadow",
+        r#"text_shadow="1px 2px 3px #555555""#,
+        "1px 2px 3px #555555ff",
+        "none",
+    ),
+    (
+        "wrong variation axis",
+        r#"font_variation_settings="'wght' 500""#,
+        "wght",
+        "wdth",
+    ),
+    (
+        "enabled ligatures",
+        r#"font_feature_settings="'liga' 0""#,
+        r#""liga" 0"#,
+        r#""liga" 1"#,
     ),
     (
         "lost foreground blur",
@@ -604,6 +658,7 @@ fn styles_cases_for_the_browser() {
         .filter_map(|id| match disposition(*id) {
             Disposition::Behaviour(why) => Some(json!({"style": id.name(), "behaviour": why})),
             Disposition::NotYet(why) => Some(json!({"style": id.name(), "not_yet": why})),
+            Disposition::IgnoredMotion => Some(json!({"style": id.name(), "behaviour": "accepted without playback"})),
             Disposition::MergedInto(owner) => Some(json!({"style": id.name(), "behaviour": format!("printed with {}", super::styles::css_name(owner))})),
             Disposition::Print(..) => None,
         })

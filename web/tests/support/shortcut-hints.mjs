@@ -13,7 +13,7 @@ const source = `component App:
       button "Open" press=open
       button "Read help" aria-controls="instructions"
       text "${'Use the preview controls to zoom in or out. '.repeat(12)}" id="instructions" role="tooltip" popover="manual" max-width=160
-      dialog id="settings":
+      dialog id="settings" aria-label="Settings":
         button "Zoom out" testId="zoom" aria-controls="visual" aria-keyshortcuts="Control+Z Meta+Z" press=zoom
         text "Zoom out" id="visual" role="tooltip" popover="manual"
         button "Help" testId="help" aria-describedby="detail"
@@ -100,10 +100,10 @@ export async function shortcutHints(build, visit) {
   });
 }
 
-async function visitHints(build, visit, name, contract, run) {
+async function visitHints(build, visit, name, contract, run, policy = {}) {
   const manifest = {name:'Hints', app:{id:'dev.exact.hints',name:'Hints'}, web_shortcuts:{}, web_tooltips:{
     focus_delay_ms:100, hover_delay_ms:380, follow_on_resize:true, pointer_center_max_width:160,
-    placement:'below', viewport_inset:6, dismiss_on_keydown:true,
+    placement:'below', viewport_inset:6, dismiss_on_keydown:true, ...policy,
   }};
   const {result,out} = build(name, contract, false, {'app.json':JSON.stringify(manifest)});
   expect(result.exitCode, result.stdout.toString()).toBe(0);
@@ -215,6 +215,53 @@ export async function followingHints(build, visit) {
   });
 }
 
+export async function pointerPolicies(build, visit) {
+  const contract = `component App:
+  view:
+    column:
+      button "A" width=200 height=40 aria-controls="first"
+      text "First" id="first" role="tooltip" popover="manual"
+      button "B" width=200 height=40
+      view width=600 height=120 testId="background"
+`;
+  for (const drag of [false, true]) for (const background of [false, true]) {
+    const policy = {ignore_drags:drag, dismiss_on_background_move:background};
+    await visitHints(build, visit, `pointer-policy-${drag}-${background}`, contract, async (page, tip) => {
+      const a = page.getByRole('button', {name:'A'});
+      const box = await a.boundingBox();
+      expect(await page.evaluate(() => document.elementFromPoint(20, 500) === document.documentElement)).toBe(true);
+      for (const y of [150, 500]) {
+        await page.mouse.move(10, 150);
+        for (const visible of [false, true]) {
+          await page.getByRole('button', {name:'B'}).focus();
+          await page.keyboard.press('Shift+Tab');
+          await page.clock.runFor(visible ? 100 : 50);
+          expect(await tip.count()).toBe(visible ? 1 : 0);
+          if (visible) {
+            const target = y === 500 ? page.locator('html') : page.getByTestId('background');
+            await target.dispatchEvent('pointerover', {pointerType:'mouse', clientX:20, clientY:y});
+            expect(await tip.count()).toBe(1);
+          }
+          await page.mouse.move(visible ? 30 : 20, y);
+          await page.clock.runFor(100);
+          expect(await tip.count()).toBe(background ? 0 : 1);
+          expect(await a.evaluate(n => n === document.activeElement)).toBe(true);
+        }
+      }
+
+      await page.mouse.down();
+      await page.mouse.move(box.x + 30, box.y + 20);
+      await page.clock.runFor(380);
+      expect(await tip.count()).toBe(drag ? 0 : 1);
+      await page.mouse.up();
+      await page.mouse.move(10, 500);
+      await page.mouse.move(box.x + 30, box.y + 20);
+      await page.clock.runFor(380);
+      expect(await tip.allTextContents()).toEqual(['First']);
+    }, policy);
+  }
+}
+
 export async function pointerHints(build, visit, engine) {
   const contract = `component App:
   view:
@@ -294,7 +341,7 @@ export async function dialogHints(build, visit) {
   view:
     column:
       button "Open" aria-keyshortcuts="Control+O" press=open
-      dialog id="settings":
+      dialog id="settings" aria-label="Settings":
         button "Close" width=200 height=40 aria-controls="hint"
         text "Close" id="hint" role="tooltip" popover="manual"
 `;

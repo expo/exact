@@ -21,7 +21,6 @@ Start with [`GUIDE.md`](GUIDE.md) when writing a game. It takes an author from t
 | `exact-game-2d` | `2d` | Sprites: the `Sprite` look, an `Atlas` a game provides as bytes, and the `Sprites` producer that draws them as one batch of one quad. |
 | `exact-game-mesh` | `mesh` | Unlit meshes of several parts: a `Model` a game registers as data, the `Mesh` and `PartTint` looks, and the `Meshes` producer, whose parts' materials every owner of a model shares. |
 | `exact-game-tiles` | `tiles` | Paged 8 by 8 tile chunks, text legends, collision queries, kinematic obstacles and the atlas producer. |
-| `exact-game-net` | `net` | Ordered controls for two to four players, prediction and batch reconciliation. |
 | `exact-game-replay` | `replay` | Recorded capsules, replay and rollback input delivery. |
 | `exact-game-spatial` | `spatial` | Deterministic spatial indexing, refreshes and queries. |
 | `exact-game-clips` | `clips` | Clips: channels of keys over ticks and markers, in a `Library` resource; a `Playing` the tick runs (`advance`: markers, root motion), `sample` and a `Cursor` for presentation, `Fading` crossfades, `Blending` blend spaces, `Spring`, and the retarget of a `Track`. |
@@ -40,7 +39,7 @@ Start with [`GUIDE.md`](GUIDE.md) when writing a game. It takes an author from t
 | `exact-game-native` | `native` | The native host: `Host` (one `Sim`, its `Renderer` and views, driven by plain calls), the `Clock`, a world thread that ticks, draws and presents serially, a window whose thread only forwards, and held runs of a script with no window. |
 
 No cargo features, no `build.rs`, no other dependency but the device's commands (`../gpu/device`), and in the render core's tests the executor that draws them (`../gpu/wgpu`). A capability is its own crate.
-The native host alone depends on the executor (`../gpu/wgpu`) and a window library (`winit`); no crate a page links depends on it.
+The native host alone depends on the executor (`../gpu/wgpu`) and a window library (`winit`). Its optional `save-on-signals` feature enables `run_saving_on_signals` and adds `signal-hook` and `libc` on Unix. No crate a page links depends on the native host.
 
 ## Commands (from the repository's root; at most four build jobs)
 

@@ -58,7 +58,14 @@ fn seeded_mac_uses_one_carrier_only_for_app_sources() {
             assert_eq!(header.contains("exact_mac_calls_pump"), expected);
             assert_eq!(swift.contains("MacCalls.start("), expected);
             assert_eq!(swift.contains("app.ibc"), expected);
+            assert!(!header.contains("exact_http_sender_install"));
             if expected {
+                assert!(swift.contains("func installIbexHTTP"));
+                let mut http = selected.clone();
+                http.archive_plan.app_http = true;
+                let (linked, code) = emit_links(&http);
+                assert!(linked.contains("exact_http_sender_install"));
+                assert!(!code.contains("func installIbexHTTP"));
                 assert!(!selected.no_std);
             }
         }
@@ -190,12 +197,24 @@ fn seeded_store_package_must_be_the_apps_own_library() {
     )
     .unwrap();
     fs::write(app.join("store.rs"), "").unwrap();
+    let check = || admit_plan(&plan, app, false);
+    for rust in [
+        r#"{"module":["journal-data"]}"#,
+        r#"[{"package":"journal-data"}]"#,
+        r#"{"module":{"package":"journal-data"}},"rust":null"#,
+    ] {
+        fs::write(
+            app.join("app.json"),
+            format!(r#"{{"host":{{"macos":{{"store":true}}}},"rust":{rust}}}"#),
+        )
+        .unwrap();
+        check().expect("only a string at /rust/module/package selects a library");
+    }
     fs::write(
         app.join("app.json"),
         r#"{"host":{"macos":{"store":true}},"rust":{"module":{"package":"journal-data"}}}"#,
     )
     .unwrap();
-    let check = || admit_plan(&plan, app, false);
     assert!(check().unwrap_err()[0].message.contains("Cargo.toml"));
     let manifest = app.join("Cargo.toml");
     fs::write(
@@ -290,6 +309,8 @@ fn local_packages_deliver_a_typed_event_and_answer_a_call() {
         exact_macos::build::build_or_stamp_dev_host_generation(app.path(), &cache, Some(generation))
     };
     let first = build(1).unwrap();
+    let decision = || fs::read(cache.join("host-decision.json")).unwrap();
+    let original = decision();
     let receipt = |product: &exact_macos::MacosProduct| {
         fs::read(product.bundle.join("Contents/Resources/ExactModules.json")).unwrap()
     };
@@ -302,12 +323,23 @@ fn local_packages_deliver_a_typed_event_and_answer_a_call() {
     fs::write(&provider, "not valid Swift").unwrap();
     let refusal = build(2).unwrap_err();
     assert!(refusal.contains("LocalOther"), "{refusal}");
+    assert_eq!(decision(), original);
     fs::write(&provider, source.replace("visible", "updated")).unwrap();
     let edited = build(3).unwrap();
     assert!(fs::read(&object).unwrap() == host);
     assert!(receipt(&edited) != receipt(&first));
     verify_view(app.path(), &edited, None, "updated");
     verify_view(app.path(), &first, None, "visible");
+    let report = |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).unwrap();
+    let before = report(&original);
+    let after = report(&decision());
+    assert_eq!(before["native_cache"]["scope"], "shared");
+    assert_eq!(
+        before["native_cache"]["core_slot"].as_str().unwrap().len(),
+        64
+    );
+    assert_eq!(after["native_cache"], before["native_cache"]);
+    assert_eq!(after["plan"], edited.plan_digest);
 }
 
 #[cfg(target_os = "macos")]
@@ -485,4 +517,110 @@ fn cold_protocol_link_reaches_the_routed_provider() {
     let app = tempfile::tempdir().unwrap();
     local_fixture::cold_route(app.path(), "macos");
     exercise(app, None, false);
+}
+
+#[cfg(target_os = "macos")]
+use serde_json::{json, Value};
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+#[path = "../../../apple/tool/tests/carrier/server.rs"]
+mod server;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a release app and opens an AppKit window"]
+fn the_list_worker_reports_a_lost_write_without_retrying() {
+    use std::time::Duration;
+    let mut server = server::Server::new();
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state rows = range(80)
+  mutation saved as shape string
+  action go:
+    send saved = save()
+  task start mount:
+    after(100, go)
+  view:
+    column:
+      text match saved { case some(t) => t, case none => "pending" }
+      list virtualized=true listStyle="none" width=240 height=160 estimated-item-height=40:
+        for i in rows key=`row-${i}`:
+          row height=40:
+            text `Item ${i}`
+"#,
+    )
+    .unwrap();
+    let origin = &server.origin;
+    let cases = [
+        ("POST", "item"),
+        ("PUT", "item"),
+        ("DELETE", "item"),
+        ("PATCH", "item"),
+        ("PUT", ""),
+        ("DELETE", ""),
+        ("GET", ""),
+        ("HEAD", ""),
+        ("OPTIONS", ""),
+    ];
+    let mut expected = Vec::new();
+    let mut source = format!(
+        r#"import {{ fetch }} from "exact:http";
+export const grants = "net.fetch {origin}";
+export function save(): string {{
+"#
+    );
+    for (method, body) in cases {
+        expected.push(("/save".to_owned(), json!(method), json!(body.as_bytes())));
+        expected.push((format!("/error/{method}"), json!("GET"), json!([])));
+        source.push_str(&format!(
+            r#"  try {{ return fetch("{origin}/save", "{method}", "{body}"); }}
+  catch {{ fetch("{origin}/error/{method}"); }}
+"#
+        ));
+    }
+    source.push_str("  return 'saved';\n}");
+    fs::write(app.path().join("app.ts"), source).unwrap();
+    let (plan, _) = compile_app_plan(app.path()).unwrap();
+    let config = exact_macos::MacosAppConfig::load(app.path()).unwrap();
+    assert!(exact_macos::build::select_for_plan(&plan, &config, true).worker_engine);
+    let product = exact_macos::build_app(
+        app.path(),
+        &exact_macos::MacosBuildOptions {
+            unsigned: true,
+            release: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for _ in 0..3 {
+        let mut child = std::process::Command::new(&product.executable)
+            .arg("--exact-background")
+            .spawn()
+            .unwrap();
+        let mut calls = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while let Some((path, mut socket)) =
+            server.next_within(deadline.saturating_duration_since(std::time::Instant::now()))
+        {
+            let request = server.received.last().unwrap();
+            calls.push((
+                path.clone(),
+                request["method"].clone(),
+                request["body"].clone(),
+            ));
+            if path.starts_with("/error/") {
+                server::Server::answer(&mut socket, 200, b"saved");
+                if path == expected.last().unwrap().0 {
+                    break;
+                }
+            }
+        }
+        if child.try_wait().unwrap().is_none() {
+            child.kill().unwrap();
+        }
+        child.wait().unwrap();
+        assert_eq!(calls, expected);
+    }
 }

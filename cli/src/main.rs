@@ -11,11 +11,8 @@ fn main() {
     if let Err(error) = parts() {
         std::process::exit(refused(error));
     }
-    match std::env::args_os()
-        .nth(1)
-        .as_deref()
-        .and_then(|s| s.to_str())
-    {
+    let first = std::env::args_os().nth(1);
+    match first.as_deref().and_then(std::ffi::OsStr::to_str) {
         #[cfg(unix)]
         Some("--session") => return session::main(),
         Some("--static-web") => return static_web::main(),
@@ -29,13 +26,15 @@ fn main() {
 // This is executable composition; operation handlers retain their existing inputs.
 fn parts() -> exact_toolchain::Result<()> {
     use exact_toolchain::Use;
-    let args = match std::env::args_os()
+    let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT") else {
+        return Ok(());
+    };
+    let Ok(args) = std::env::args_os()
         .skip(1)
-        .map(|s| s.into_string())
+        .map(std::ffi::OsString::into_string)
         .collect::<std::result::Result<Vec<_>, _>>()
-    {
-        Ok(args) => args,
-        Err(_) => return Ok(()),
+    else {
+        return Ok(());
     };
     if !args.first().is_some_and(|s| s == "--static-web")
         && !args.iter().find(|s| !s.starts_with('-')).is_some_and(|s| {
@@ -53,11 +52,6 @@ fn parts() -> exact_toolchain::Result<()> {
                 && (r.verb != "build" || !r.flag("plan"))
                 && r.cwd.join("app.contract").is_file()
         });
-    let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT") else {
-        return Ok(());
-    };
-    let root = std::path::PathBuf::from(root);
-    let core = exact_toolchain::manifest(&root)?;
     // A bootstrap that names no app launched this command in its app: the command's own
     // directory is the one a part is separated from and whose record admits a complete one
     // (a command that opens nothing asks for no part, and its app is not read).
@@ -65,7 +59,9 @@ fn parts() -> exact_toolchain::Result<()> {
     let usage = if (args.first().is_some_and(|s| s == "--static-web")
         && static_web::parse(&args[1..]).is_ok())
         || opening.as_ref().is_some_and(|(_, r)| {
-            (r.verb == "dev" && r.host != Some("macos"))
+            (r.verb == "dev"
+                && r.host != Some("macos")
+                && !(r.host == Some("ios") && r.flag("once")))
                 || (r.verb == "build" && matches!(r.host, None | Some("web")))
         }) {
         Use::WebBuild
@@ -74,32 +70,11 @@ fn parts() -> exact_toolchain::Result<()> {
     } else {
         Use::Hostless
     };
-    #[cfg(unix)]
-    if usage == Use::Browser {
-        let unset = "set CHROME to an installed Chrome or Chromium executable";
-        let missing = |why: &str| exact_toolchain::Refusal::new("toolchain.browser-missing", why);
-        let chrome = std::env::var_os("CHROME").ok_or_else(|| missing(unset))?;
-        use std::os::unix::fs::PermissionsExt;
-        let candidates = if std::path::Path::new(&chrome).components().count() > 1 {
-            vec![std::path::PathBuf::from(&chrome)]
-        } else {
-            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-                .map(|p| p.join(&chrome))
-                .collect()
-        };
-        if !candidates.iter().any(|p| {
-            p.metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        }) {
-            let none = "CHROME names no executable; set it to an installed Chrome or Chromium";
-            return Err(missing(none));
-        }
-    }
-    exact_toolchain::install_core_parts(&root, &core, usage, &own.unwrap_or_default())?;
-    Ok(())
+    exact_cli::install_parts(root.as_ref(), usage, &own.unwrap_or_default())
 }
 
 fn refused(error: exact_toolchain::Refusal) -> i32 {
+    use exact_diag::{ids, Applicability, Diagnostic, Fix};
     use exact_op::{Envelope, Outcome, Receipt};
     let args: Vec<String> = std::env::args_os()
         .skip(1)
@@ -109,9 +84,17 @@ fn refused(error: exact_toolchain::Refusal) -> i32 {
         .ok()
         .and_then(|cwd| exact_cli::parse::parse(&exact_cli::grammar(), &args, &cwd).ok());
     let diagnostic = if error.code == "toolchain.browser-missing" {
-        exact_diag::Diagnostic::new(exact_diag::ids::CLI_HOST_UNSUPPORTED, error.to_string())
+        Diagnostic::new(ids::CLI_HOST_UNSUPPORTED, error.to_string())
             .lost("No browser started.")
             .host_fact("web", "an installed browser is required")
+    } else if error.code == "toolchain.invalid-root" {
+        Diagnostic::new(ids::BUILD_HOST_UNAVAILABLE, error.reason)
+            .actual(error.code)
+            .fix(Fix::command(
+                "Check the host after correcting EXACT_TOOLCHAIN_ROOT",
+                Applicability::None,
+                ["exact", "setup", "--check", "--json"],
+            ))
     } else {
         exact_cli::internal(&error.to_string(), None)
     };
@@ -124,7 +107,7 @@ fn refused(error: exact_toolchain::Refusal) -> i32 {
             argv: exact_cli::parse::CommandLine::new(&args).argv,
             input: parsed
                 .as_ref()
-                .map(|(_, r)| r.input())
+                .map(|(op, r)| op.receipt_input(r))
                 .unwrap_or(serde_json::Value::Null),
             elapsed_ms: 0,
         },

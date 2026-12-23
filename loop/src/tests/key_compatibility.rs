@@ -262,17 +262,27 @@ struct Sources<'a> {
     receipts: &'a str,
     gate: &'a str,
     units: &'a str,
+    lock: &'a str,
     evidence: &'a str,
     process: &'a str,
 }
 
-const SOURCES: Sources<'static> =
-    Sources { receipts: RECEIPTS, gate: GATE, units: UNITS, evidence: EVIDENCE, process: PROCESS };
+const SOURCES: Sources<'static> = Sources {
+    receipts: RECEIPTS,
+    gate: GATE,
+    units: UNITS,
+    lock: LOCK,
+    evidence: EVIDENCE,
+    process: PROCESS,
+};
 
 fn compatibility_digest(sources: Sources<'_>) -> String {
-    let Sources { receipts, gate, units, evidence, process } = sources;
+    let Sources { receipts, gate, units, lock, evidence, process } = sources;
     digest(
         [
+            (receipts, "\nfn feed("),
+            (receipts, "\nimpl CargoManifestCache {"),
+            (units, "\nfn parse_inherited_keys("),
             (receipts, "\nfn key_hash("),
             (receipts, "\n    pub(crate) fn load_with("),
             (receipts, "\nconst CONTROL_PATHS:"),
@@ -289,7 +299,8 @@ fn compatibility_digest(sources: Sources<'_>) -> String {
             (units, "\npub(crate) fn control("),
             (units, "\npub(crate) fn file_unit("),
             (units, "\n    pub(crate) fn reads_unit_file("),
-            (LOCK, "\npub(crate) fn project("),
+            (lock, "\npub(crate) fn graph("),
+            (lock, "\npub(crate) fn project("),
             (gate, "\npub(crate) fn text("),
             (gate, "\npub(crate) fn build_command("),
             (gate, "\npub(crate) fn prepare_part_only_builds("),
@@ -350,6 +361,10 @@ fn receipt_compatibility_is_guarded() {
     let receipts = |from: &str, to: &str| RECEIPTS.replace(from, to);
     let gate = |from: &str, to: &str| GATE.replace(from, to);
     let changed = [
+        (UNITS.replace("name.ends_with(\"dependencies\")", "name == \"dependencies\""), "units"),
+        (receipts("hash.update(bytes);", "hash.update([]);"), "receipts"),
+        (receipts("ws.remove(\"exclude\")", "ws.remove(\"members\")"), "receipts"),
+        (receipts("self.members.contains", "self.excluded.contains"), "receipts"),
         (receipts("[GATE_VERSION, command", "[command, GATE_VERSION"), "receipts"),
         (
             receipts(
@@ -360,6 +375,7 @@ fn receipt_compatibility_is_guarded() {
         ),
         (gate("if failure.is_none()", "if failure.is_some()"), "gate"),
         (UNITS.replace("saturating_mul(10)", "saturating_mul(11)"), "units"),
+        (LOCK.replace("format!(\"{:?}\", (key, dependencies))", "format!(\"{key}\")"), "lock"),
         (
             EVIDENCE.replace("\"ok\" => self.passed.push(name),", "_ => self.passed.push(name),"),
             "evidence",
@@ -397,6 +413,7 @@ fn receipt_compatibility_is_guarded() {
             "receipts" => RECEIPTS,
             "gate" => GATE,
             "units" => UNITS,
+            "lock" => LOCK,
             "evidence" => EVIDENCE,
             _ => PROCESS,
         };
@@ -408,6 +425,7 @@ fn receipt_compatibility_is_guarded() {
             "receipts" => sources.receipts = source,
             "gate" => sources.gate = source,
             "units" => sources.units = source,
+            "lock" => sources.lock = source,
             "evidence" => sources.evidence = source,
             _ => sources.process = source,
         }

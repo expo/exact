@@ -144,6 +144,36 @@ fn unsupported_filters_name_the_supported_export_setting() {
 
 #[test]
 #[cfg(debug_assertions)]
+fn embedded_images_get_different_advice_than_missing_or_malformed_uris() {
+    let (json, bin) = models::split(&models::textured("paint.png", true));
+    for (source, expected) in [
+        ("", "expected text"),
+        (r#""uri":42"#, "expected text"),
+        (r#""uri":42,"bufferView":0"#, "expected text"),
+        (
+            r#""bufferView":0,"mimeType":"image/png""#,
+            "re-export the model with a relative PNG URI for the embedded image",
+        ),
+    ] {
+        let mut input = inputs();
+        let bytes = models::glb(&json.replace(r#""uri":"paint.png""#, source), bin.clone());
+        let direct = exact_game_asset_bake::gltf::bake(&bytes, "triangle.glb")
+            .err()
+            .unwrap();
+        input.files[0].1 = bytes;
+        let errors = bake(&input, &Memo::default(), Seeds::default())
+            .err()
+            .unwrap();
+        assert!(errors[0].file.ends_with("triangle.glb"));
+        for fault in [&direct, &errors[0].fault] {
+            assert_eq!(fault.id, "A-model");
+            assert_eq!(fault.message, expected, "image source {source}");
+        }
+    }
+}
+
+#[test]
+#[cfg(debug_assertions)]
 fn missing_bad_and_unmapped_pictures_refuse_with_file_and_fix() {
     let mut input = inputs();
     input.files[0].1 = models::textured("paint.png", true);
@@ -184,7 +214,7 @@ fn float_rgb_colours_are_clamped_and_gain_alpha() {
     let baked =
         exact_game_asset_bake::gltf::bake(&models::float_colours(), "triangle.glb").unwrap();
     let r = ModelRecord::read(&baked.record).unwrap();
-    for v in r.vertices().chunks_exact(36) {
+    for v in r.vertices().as_chunks::<36>().0 {
         assert_eq!(&v[24..28], &[0, 255, 128, 255]);
     }
 }
@@ -242,8 +272,10 @@ fn mirrored_nodes_reverse_winding_and_use_the_inverse_normal_transform() {
     );
     let indices: Vec<_> = r
         .indices()
-        .chunks_exact(4)
-        .map(|v| u32::from_le_bytes(v.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|v| u32::from_le_bytes(*v))
         .collect();
     assert_eq!(indices, [0, 2, 1]);
     let matrix = models::triangle("", ",\"matrix\":[-2,0,0,0,0,3,0,0,0,0,4,0,1,2,3,1]");
@@ -253,8 +285,13 @@ fn mirrored_nodes_reverse_winding_and_use_the_inverse_normal_transform() {
         "",
         ",\"matrix\":[0,-2,0,0,-3,0,0,0,0,0,4,0,1,2,3,1]",
     ));
-    for row in bin[36..72].chunks_exact_mut(12) {
-        for (chunk, value) in row.chunks_exact_mut(4).zip([2.0f32, 3.0, 4.0]) {
+    for row in bin[36..72].as_chunks_mut::<12>().0 {
+        for (chunk, value) in row
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip([2.0f32, 3.0, 4.0])
+        {
             chunk.copy_from_slice(&value.to_le_bytes());
         }
     }
@@ -267,7 +304,7 @@ fn mirrored_nodes_reverse_winding_and_use_the_inverse_normal_transform() {
         .into_iter()
         .flat_map(f32::to_le_bytes)
         .collect();
-    for vertex in r.vertices().chunks_exact(36) {
+    for vertex in r.vertices().as_chunks::<36>().0 {
         assert_eq!(&vertex[12..24], expected);
     }
 }
@@ -356,14 +393,19 @@ fn external_models_bake() {
         });
     }
     for picture in pictures {
-        input.files.push((
-            picture.path.clone(),
-            std::fs::read(root.join(&picture.path)).unwrap(),
-        ));
+        let path = root.join(&picture.path);
+        match std::fs::read(&path) {
+            Ok(bytes) => input.files.push((picture.path, bytes)),
+            // Let the bake name each model that references the missing picture.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => panic!("{}: {e}", path.display()),
+        }
     }
     let start = std::time::Instant::now();
-    let baked =
-        bake(&input, &Memo::default(), Seeds::default()).unwrap_or_else(|e| panic!("{e:?}"));
+    let baked = bake(&input, &Memo::default(), Seeds::default()).unwrap_or_else(|errors| {
+        let messages: Vec<_> = errors.iter().map(ToString::to_string).collect();
+        panic!("{}", messages.join("\n"));
+    });
     println!(
         "CORPUS_FULL elapsed={:?} records={} bytes={} decoded={}\n{}",
         start.elapsed(),

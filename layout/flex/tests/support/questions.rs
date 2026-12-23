@@ -483,7 +483,7 @@ fn column_text_work(
             .iter()
             .filter(|r| r.starts_with("Intrinsic"))
             .count(),
-        count
+        count * intrinsic_asks(keyword)
     );
     assert_eq!(children(&result).len(), count);
     assert!(children(&result)
@@ -496,8 +496,23 @@ fn column_text_work(
     counts
 }
 
-fn column_text_within_work_bound(items: usize, [intrinsic, total]: [usize; 2]) -> bool {
-    intrinsic == items && total <= 3 * items
+/// An automatic width asks for max-content first and, since each 80 px text
+/// overflows the 65 px offer, then for both sizes. A keyword asks for both at once.
+fn intrinsic_asks(keyword: Option<IntrinsicSizeKeyword>) -> usize {
+    if keyword.is_none() {
+        2
+    } else {
+        1
+    }
+}
+
+fn column_text_within_work_bound(
+    items: usize,
+    keyword: Option<IntrinsicSizeKeyword>,
+    [intrinsic, total]: [usize; 2],
+) -> bool {
+    let asks = intrinsic_asks(keyword);
+    intrinsic == asks * items && total <= (asks + 2) * items
 }
 
 #[test]
@@ -512,6 +527,7 @@ fn column_text_uses_at_most_three_questions_per_item() {
             ] {
                 assert!(column_text_within_work_bound(
                     items,
+                    keyword,
                     column_text_work(items, force_general, false, keyword)
                 ));
             }
@@ -525,6 +541,7 @@ fn column_text_work_seed_refuses_a_repeated_intrinsic_question() {
         for keyword in [None, Some(IntrinsicSizeKeyword::MinContent)] {
             assert!(!column_text_within_work_bound(
                 items,
+                keyword,
                 column_text_work(items, false, true, keyword)
             ));
         }
@@ -693,6 +710,37 @@ fn fixed_container_visits_each_item_once() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn vertical_columns_ask_orthogonal_items_for_their_inline_contribution() {
+    for mode in [WritingMode::VerticalLr, WritingMode::VerticalRl] {
+        let parent = BoxStyle {
+            writing: Writing {
+                mode,
+                ..Default::default()
+            },
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Baseline,
+            size: [LengthValue::Auto; 2],
+            ..container()
+        };
+        let child = BoxStyle {
+            display: Display::Block,
+            ..Default::default()
+        };
+        let (tree, root) = flat(parent, &[child]);
+        let (result, requests) = observe(
+            tree,
+            root,
+            registry(),
+            Solver::Flex,
+            ConstraintSpace::default(),
+        );
+        assert!(requests[0].starts_with("Intrinsic"), "{requests:#?}");
+        assert_eq!(children(&result)[0].1.width, px(80.));
+        assert_eq!(children(&result)[0].1.height, px(25.));
     }
 }
 

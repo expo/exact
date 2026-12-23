@@ -348,6 +348,48 @@ fn text_styles_presented() -> Result<()> {
 }
 
 #[test]
+fn an_opt_out_alone_needs_no_appearance_presenter() {
+    for (style, appearance) in [
+        ("", false),
+        (r#"user-select="none""#, false),
+        (r#"user-select="text""#, true),
+        (r##"user-select="none" background-color="#123456""##, true),
+    ] {
+        for body in [
+            format!("column {style}:\n      text \"Caption\""),
+            format!("text \"Caption\" {style}"),
+        ] {
+            let plan =
+                contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
+            assert_eq!(
+                exact_apple_tool::selection::appearance(&plan),
+                appearance,
+                "{body}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hidden_text_alone_does_not_link_appearance() {
+    for (style, expected) in [
+        ("", false),
+        (r#"visibility="hidden""#, false),
+        (r##"background-color="#445566""##, true),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    scroll height=64:\n      text \"Caption\" {style}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(
+            exact_apple_tool::selection::appearance(&plan),
+            expected,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn selectable_prose_requires_passive_uikit_text_or_a_box() {
     for (content, accepted) in [
         (
@@ -356,6 +398,20 @@ fn selectable_prose_requires_passive_uikit_text_or_a_box() {
         ),
         (r#"text "One" user-select="text""#, true),
         (r#"text "One" user-select="none""#, true),
+        ("column user-select=\"none\":\n      text \"Caption\"", true),
+        (
+            "column user-select=\"text\":\n      text:\n        text \"One\"\n        text \"Two\" user-select=\"none\"",
+            false,
+        ),
+        (
+            "column user-select=\"text\":\n      text user-select=\"none\":\n        text \"One\"\n        text \"Two\"",
+            true,
+        ),
+        (
+            "column user-select=\"text\":\n      row user-select=\"none\":\n        text \"Caption\"\n      text \"Body\"",
+            true,
+        ),
+        ("column tabindex=0 user-select=\"none\":\n      text \"Caption\"", false),
         (r#"text "One" user-select="all""#, false),
         (r#"input aria-label="Name" user-select="text""#, false),
     ] {

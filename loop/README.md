@@ -453,7 +453,10 @@ that line and every other trailer are scanned.
 `loop/tables/privacy-exemptions.toml` declares intended fixture shapes by file
 or directory, category, optional line regex and reason. Each row reports its
 exempted line count; a row matching no finding fails as `unused-exemption` at
-its own header line.
+its own header line. The site’s public product labels, icon names and
+protocol literals use anchored patterns for the named file. If a local
+checkout lacks the external list, it checks for stale rows only in categories
+it can scan. The queue requires all categories and checks every row.
 
 The external deny-list uses category, tab, Rust regex, one rule per line,
 matched case-insensitively, with hash-prefixed comments. `EXACT3_PRIVACY_DENY`,
@@ -609,6 +612,18 @@ traversal and the existing work of discovering inputs and looking up receipts.
 
 ## Hourly
 
+### Windows desktop checks
+
+On a dedicated Windows 11 desktop, start the Linux dispatcher from the
+Windows Subsystem for Linux in a checkout accessible to Windows Cargo.
+The Windows desktop units run `cargo.exe` with the native MSVC toolchain.
+Set `EXACT_WINDOWS_DESKTOP=1` only for an unlocked test session with Japanese
+input, English spelling and color emoji. The tests send system input and
+use the clipboard. Set `EXACT_WINDOWS_GPU=1` for hardware graphics checks,
+including still capture of a test window.
+These units reserve `windows-desktop` and run tests serially. Missing capabilities
+appear as unmet requirements. The editing cost checks run without a desktop.
+
 ### Seeded defects
 
 The Linux `defects-census` inventories the grid in `defects/defects.toml` and the
@@ -638,9 +653,11 @@ then `prepare`, the derived Cargo build and the check, under hourly's deadlines.
 Its preparation and check see the row's platform in `EXACT_DEFECTS_PLATFORM`, so a
 unit that serves several platforms may run that platform's leg alone. A unit shared
 by several rows of one platform runs once, and once for each platform whose rows name
-it. Only a check that exits zero and prints
-`seed refused: <seed> :: <diagnostic>` qualifies; for an active row the
-diagnostic must contain `expect`.
+it. A check qualifies only if it exits zero and prints
+`seed refused: <seed> :: <diagnostic>` at the start of a line. An active row's
+diagnostic must contain `expect`. With one test thread, Rust's test harness
+prints the test name without a newline. In Rust probes, call `eprintln!()`
+before printing the witness so it starts on its own line.
 
 The runner writes one JSON line per selected row, even on a refusal. Each record
 carries the status (`qualified`, `refused`, `unavailable`, `interrupted` or
@@ -845,7 +862,9 @@ A package with a build script whose inputs are not declared is selected by every
 
 The hourly dispatcher derives compilation and execution from each declared command.
 It compiles recognized Cargo test, build, run and clippy commands alone with JSON
-artifact output. Preparations stay attached to their checks: a row that prepares
+artifact output. For these builds, a command that sets `RUSTFLAGS` drops any
+inherited `CARGO_ENCODED_RUSTFLAGS` so Cargo compiles the declared configuration.
+Preparations stay attached to their checks: a row that prepares
 inputs runs its preparation and check together under declared build ownership. Identical compilation arguments share one build within the
 invocation; each declared filter still executes. Test filters and harness arguments are retained. Tests run
 from the package manifest directory with its Cargo package variables, Rustup toolchain selection, binary paths and

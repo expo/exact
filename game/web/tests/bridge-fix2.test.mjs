@@ -25,7 +25,7 @@ function credits(seed, liveClock) {
   const ran = variable(worker, wt, 'ran').replace(seed ? ' && wasm.next_tick(pointer) > inputThrough.at' : /$^/, '');
   return new Function(`
     const away = null, attend = () => {};
-    const BRIDGE = true, SOUND = false, pointer = 0, messagesIn = { add: 'U8' }, input = {}, levels = new Set();
+    const BRIDGE = true, SOUND = false, MARKS = false, pointer = 0, messagesIn = { add: 'U8' }, input = {}, levels = new Set();
     let inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n }, tick = 0n, paused = true, held = ${!liveClock}, suspended = false, failed = false, stopped = false, recovering = false, repaint = false;
     const packets = [], queued = [], wasm = { next_tick: () => tick };
     const record = (type, data) => ({ type, ...data }), postMessage = m => packets.push(m);
@@ -64,6 +64,7 @@ function receiver(options, seed = false) {
   const codec = new Function((awaitCodec).replaceAll('export ', '') + '\nreturn { encode, decode };')();
   const onmessage = new Function('options', 'pending', 'posted', 'decode', 'schema', `
     const BRIDGE = true, EMBED = !!options.onPacket, sends = new Map(), { publications, messagesOut, bridgeWire } = schema;
+    const FRAME_RATE = false, mountClose = ${variable(host, ht, 'mountClose')};
     let failed = false;
     const request = type => { posted.push(type); return Promise.resolve(); }, record = (_, data) => data;
     const report = ${variable(host, ht, 'report')}; const failure = ${failure}; return ${body};

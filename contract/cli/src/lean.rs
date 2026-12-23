@@ -298,6 +298,7 @@ impl Emitter<'_> {
 
     fn program(&mut self, name: &str) -> Result<(), CompileError> {
         let root = self.root();
+        self.check_mutations()?;
         let types = &self.checked.types;
         let ct = &types.components[0];
         let mut o = String::new();
@@ -630,6 +631,16 @@ impl Emitter<'_> {
         Ok(format!("[{}]", resources.join(",\n    ")))
     }
 
+    fn check_mutations(&self) -> Result<(), CompileError> {
+        if let Some((_, span)) = self.root.mutations.iter().find_map(|m| m.failed.as_ref()) {
+            return Err(refuse(
+                "Lean cannot represent `on failed(e)`. Check the handler with a hostless test",
+                *span,
+            ));
+        }
+        Ok(())
+    }
+
     fn mutations_list(&self, root: &Component, ct: &contract_types::ComponentTypes) -> String {
         let mutations: Vec<String> = root
             .mutations
@@ -809,7 +820,10 @@ impl Emitter<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 format!("(.list [{}])", items.join(", "))
             }
-            Expr::Some(inner, _) => format!("(.some {})", self.expr(inner)?),
+            Expr::Some(inner, _) => match shapes.expand_optional_chain(inner) {
+                Some(chain) => self.expr(&chain)?,
+                None => format!("(.some {})", self.expr(inner)?),
+            },
             Expr::Template(parts, _) => {
                 let ps = parts
                     .iter()

@@ -92,6 +92,8 @@ pub enum Refused {
     Bound,
     /// A model-picture pool has no encoding supported by this device.
     UnsupportedEncoding,
+    /// An animated model's nodes and joints exceed the matrix rows per instance.
+    AnimationRows,
 }
 
 impl Refused {
@@ -118,18 +120,21 @@ impl Refused {
             Absent => "E0837",
             Bound => "E0838",
             UnsupportedEncoding => "E0839",
+            AnimationRows => "E0840",
         }
     }
 
     pub const fn fix(self) -> &'static str {
+        use Refused::*;
         match self {
-            Refused::Version => "bake the assets again with this build's tool",
-            Refused::Absent => "serve every record the catalogue names beside it, or bake again",
-            Refused::Bound => {
-                "raise the bytes written a frame (`layer_bound`), or use a narrower picture"
-            }
-            Refused::UnsupportedEncoding => {
+            Version => "bake the assets again with this build's tool",
+            Absent => "serve every record the catalogue names beside it, or bake again",
+            Bound => "raise the bytes written a frame (`layer_bound`), or use a narrower picture",
+            UnsupportedEncoding => {
                 "bake an RGBA8 fallback or a compressed variant this device supports"
+            }
+            AnimationRows => {
+                "set `rows` in `animated_models` or `socket_models` to at least `node_count() + joint_count()` for every model"
             }
             _ => "this is not a record the bake wrote; bake the assets again",
         }
@@ -339,10 +344,9 @@ pub(crate) fn decoded_size(width: u32, height: u32, seeds: Seeded) -> Result<u64
 
 /// Whether `bytes` holds exactly `size` bytes (or, under the seed, anything).
 pub(crate) fn sized(bytes: &[u8], size: u64, seeds: Seeded) -> Result<(), Refused> {
-    match bytes.len() as u64 == size || seeds.has(ReadSeed::LengthUnchecked) {
-        true => Ok(()),
-        false => Err(Refused::Length),
-    }
+    (bytes.len() as u64 == size || seeds.has(ReadSeed::LengthUnchecked))
+        .then_some(())
+        .ok_or(Refused::Length)
 }
 
 fn header(bytes: &[u8], kind: u8, size: usize, seeds: Seeded) -> Result<(), Refused> {
@@ -358,10 +362,7 @@ fn header(bytes: &[u8], kind: u8, size: usize, seeds: Seeded) -> Result<(), Refu
     if bytes[5] != VERSION && !seeds.has(ReadSeed::VersionUnchecked) {
         return Err(Refused::Version);
     }
-    match bytes.len() < size {
-        true => Err(Refused::Short),
-        false => Ok(()),
-    }
+    (bytes.len() >= size).then_some(()).ok_or(Refused::Short)
 }
 
 /// Reads a picture record's header and rectangles.
@@ -534,7 +535,7 @@ impl<'a> PictureRecord<'a> {
             }
             return Ok(());
         }
-        for (o, i) in out.chunks_exact_mut(4).zip(&self.body[y * w..][..w]) {
+        for (o, i) in std::iter::zip(out.as_chunks_mut::<4>().0, &self.body[y * w..][..w]) {
             let at = usize::from(*i) * 4;
             o.copy_from_slice(&self.palette[at..at + 4]);
         }
@@ -661,7 +662,7 @@ impl SoundRecord<'_> {
 /// than 256.
 pub fn palette(pixels: &[u8]) -> Option<Vec<[u8; 4]>> {
     let (mut sorted, mut used, mut last) = (Vec::new(), Vec::new(), None);
-    for p in pixels.chunks_exact(4) {
+    for p in pixels.as_chunks::<4>().0 {
         let c = [p[0], p[1], p[2], p[3]];
         if last == Some(c) {
             continue;
@@ -712,8 +713,8 @@ pub fn write_picture(
         entries.iter().for_each(|e| out.extend(e));
         let mut sorted: Vec<([u8; 4], u8)> = entries.into_iter().zip(0..=255).collect();
         sorted.sort_unstable();
-        let index = |p: &[u8]| sorted[sorted.partition_point(|s| s.0[..] < *p)].1;
-        out.extend(pixels.chunks_exact(4).map(index));
+        let index = |p: &[u8; 4]| sorted[sorted.partition_point(|s| s.0 < *p)].1;
+        out.extend(pixels.as_chunks::<4>().0.iter().map(index));
     } else {
         let n = width as usize * 4;
         out.extend(pixels.get(..n).unwrap_or(pixels));

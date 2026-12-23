@@ -1,12 +1,22 @@
 // Insets precede one aligned reveal in the same command batch. The target supplies
 // its margin and each enclosing scroll view supplies its own padding.
 struct MacReveal {
+  private var relative: (id: UInt32, x: Float?)?
   private var owner: UInt32 = 0
   private var edges: [UInt32: NSEdgeInsets] = [:]
 
   @MainActor mutating func apply(_ host: SessionView, _ arg: UInt32, _ kind: UInt32) {
+    let previous = relative
+    relative = nil
     let length = CGFloat(Int32(bitPattern: arg)) / 64
     switch kind {
+    case 54: relative = (arg, nil)
+    case 55:
+      guard let previous, previous.x == nil else { return }
+      relative = (previous.id, Float(bitPattern: arg))
+    case 56:
+      guard let previous, let x = previous.x else { return }
+      scrollMacTarget(host, previous.id, x, Float(bitPattern: arg))
     case 48: owner = arg
     case 49: edges[owner, default: NSEdgeInsets()].top = length
     case 50: edges[owner, default: NSEdgeInsets()].right = length
@@ -17,6 +27,22 @@ struct MacReveal {
       edges.removeAll(keepingCapacity: true)
     }
   }
+}
+
+// Resolve each delta after the previous command has moved the native clip.
+// Its range already includes the safe edges left to AppKit.
+@MainActor private func scrollMacTarget(_ host: SessionView, _ id: UInt32, _ x: Float, _ y: Float) {
+  guard x.isFinite, y.isFinite, let snapshot = host.snapshot, snapshot.node(id) != nil,
+    !snapshot.inert(id), let scroll = host.views[id] as? SceneScrollView,
+    !scroll.isHiddenOrHasHiddenAncestor, let window = scroll.window, window === macInputWindow(host)
+  else { return }
+  let clip = scroll.contentView
+  let range = clip.scrollRange
+  let current = clip.scrollPosition
+  let next = CGPoint(
+    x: min(range.width, max(0, current.x + CGFloat(x))),
+    y: min(range.height, max(0, current.y + CGFloat(y))))
+  if next != current { scroll.revealPosition(next) }
 }
 
 // Walk scene parents so a layout-only row can be revealed without giving it a view.
@@ -46,10 +72,10 @@ struct MacReveal {
       let clip = scroll.contentView
       let range = clip.scrollRange
       let current = clip.scrollPosition
-      // Logical zero already includes the clip's leading inset. The
-      // remaining obstruction is the part paid by document padding.
+      // Logical zero includes the clip's leading inset. A negative margin
+      // can remove part of that clearance even without document padding.
       let inset = clip.contentInsets
-      let credit = scroll.scrollerInsets
+      let credit = scroll.documentCredit
       let port = CGSize(
         width: max(0, clip.bounds.width - inset.left - inset.right - credit.left - credit.right),
         height: max(0, clip.bounds.height - inset.top - inset.bottom - credit.top - credit.bottom))
@@ -73,10 +99,14 @@ struct MacReveal {
       }
       next.x = min(range.width, max(0, next.x))
       next.y = min(range.height, max(0, next.y))
+      scroll.discardDeferredPlacement(leavingEnd: scroll.leavesMeasuredEnd(at: next.y))
       if next != current {
         // A distant virtual window has no intermediate rows to animate through.
-        if smooth && abs(current.y - next.y) < port.height && abs(current.x - next.x) < port.width {
+        if smooth, abs(current.y - next.y) < port.height, abs(current.x - next.x) < port.width,
+          let clip = clip as? RangeClipView
+        {
           let origin = CGPoint(x: range.minX + next.x, y: range.minY + next.y)
+          clip.alignRevealStart(in: scroll, range: range)
           clip.animator().setBoundsOrigin(origin)
         } else {
           scroll.revealPosition(next)
@@ -88,6 +118,27 @@ struct MacReveal {
     }
     rect = rect.offsetBy(dx: CGFloat(ancestor.x), dy: CGFloat(ancestor.y))
     parent = snapshot.parent(key)
+  }
+}
+
+extension RangeClipView {
+  // AppKit cancels a bounds animation if the first display moves the clip onto a pixel.
+  func alignRevealStart(in scroll: NSScrollView, range: CGRect) {
+    let current = bounds
+    var start = scroll.backingAlignedRect(current, options: .alignAllEdgesNearest).origin
+    guard start != current.origin else { return }
+    let inside = scroll.backingAlignedRect(range, options: .alignAllEdgesInward)
+    // Keep a resting clip in range when a pixel fits. Leave elastic travel to AppKit.
+    if current.minX >= range.minX, current.minX <= range.maxX, inside.minX <= range.maxX {
+      start.x = min(inside.maxX, max(inside.minX, start.x))
+    }
+    if current.minY >= range.minY, current.minY <= range.maxY, inside.minY <= range.maxY {
+      start.y = min(inside.maxY, max(inside.minY, start.y))
+    }
+    // If one axis contains no pixel, clamping it would cancel motion on both axes.
+    super.scroll(to: start)
+    // Aligning the moved clip can still change the last digit, which cancels the animation too.
+    super.scroll(to: scroll.backingAlignedRect(bounds, options: .alignAllEdgesNearest).origin)
   }
 }
 

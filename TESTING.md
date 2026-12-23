@@ -15,10 +15,13 @@ How to write, change and speed up a test in this repository so that it stays tru
 
 ## What runs
 
+- **Register new integration suites.** In `contract`, `exact-core`, `exact-core-engine` and `exact-painted`, Cargo does not discover new test files automatically. For `tests/example.rs`, add `mod example;` to `tests/all.rs` and run `cargo test -p <package> --test all example::`. If the suite installs a global allocator or changes process-wide state, give it a separate `[[test]]` in `Cargo.toml`. For example, `column` in `exact-core-engine` changes the metric column for the whole process.
 - **A changed path selects the units that name it.** A unit names the paths whose change selects it in `paths`, or its Cargo package in `package` (`loop/tables/units/`). For a unit to run when what its tests read changes, name what they read outside its package in its `paths`.
 - **Run the units a change selects**, not the whole repository: `scripts/gate` does. Everything not blocking runs hourly, and a failure there is attributed to its commit.
 
 ## Waiting
+
+For [remote Windows tests](llp/1197.001-reusing-ssh-for-windows-tests.research.md), run the wait on Windows. Share one SSH connection across the batch and copy the results together. Opening a connection on every poll can leave the test running when the next connection fails.
 
 - **Wait on events rather than sleeping for a duration.** A fixed sleep is too long on a fast machine and too short on a slow one. Wait on:
   - Rust: a channel, a condition variable, a count to observe.

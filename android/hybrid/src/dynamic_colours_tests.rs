@@ -384,6 +384,30 @@ fn unscoped_platform_accent_overlay_contrasts_and_updates_without_scene_admissio
         Some(0xFF00_0000),
         "Kind::Field without authored bg must contrast against light SurfaceContainerHighest, not outer Primary"
     );
+
+    // Bare Kind::Field (`FIELDBARE`) without authored bg paints transparent, so AccentColorText
+    // contrasts against the outer dark forest Primary (`OnPrimary` = white), not SurfaceContainerHighest.
+    let mut bare_field_node = mk_node(3, Kind::Field, 0, 0);
+    bare_field_node.flags = exact_scene::flag::FIELDBARE;
+    rev_field.header.revision = 5;
+    rev_field.nodes[2] = bare_field_node;
+    let mut bare_field_snap = Snapshot::default();
+    bare_field_snap.apply(&rev_field).unwrap();
+    let mut bare_field_ink = None;
+    crate::dynamic_colours::apply_text_roles(
+        &bare_field_snap,
+        3,
+        false,
+        false,
+        sess.dynamic_colours.palette.as_ref(),
+        false,
+        &mut bare_field_ink,
+    );
+    assert_eq!(
+        bare_field_ink,
+        Some(0xFFFF_FFFF),
+        "bare Kind::Field without authored bg must contrast against outer Primary, not SurfaceContainerHighest"
+    );
 }
 
 #[cfg(all(exact_dynamic_colours, exact_native, exact_scene_admission))]
@@ -497,20 +521,16 @@ fn unpainted_inner_accent_scope_preserves_outer_platform_on_primary_and_transpar
 
     // Node 5 has transparent non-zero RGB #FFFFFF00 + Glass in dark mode: fallback applies dark glass fill -> white ink.
     let mut bg = 0xFFFF_FF00u32;
-    let (mut t, mut r, mut b, mut l) = (0.0, 0.0, 0.0, 0.0);
-    let (mut bt, mut br, mut bb, mut bl) = (0, 0, 0, 0);
-    crate::material::apply_material_fallback(
-        &rev.materials[0],
+    let (mut borders, mut colors, mut radii) = ([0.0; 4], [0; 4], [0.0; 4]);
+    crate::material::apply_paint_fallbacks(
+        &snap,
+        5,
+        &snap.item(5).unwrap().node,
         true,
         &mut bg,
-        &mut t,
-        &mut r,
-        &mut b,
-        &mut l,
-        &mut bt,
-        &mut br,
-        &mut bb,
-        &mut bl,
+        &mut borders,
+        &mut colors,
+        &mut radii,
     );
     assert_ne!(
         bg & 0xFF,

@@ -1,6 +1,6 @@
 use exact_gpu_device::{
     BindingKind, ShaderBindingReflection, ShaderEntryReflection, ShaderKey, ShaderReflection,
-    Stages, VertexFormat, VertexLayout,
+    Stages, VertexInput,
 };
 use naga::{
     AddressSpace, Binding, ImageClass, ImageDimension, Module, ScalarKind, ShaderStage,
@@ -8,7 +8,6 @@ use naga::{
     proc::Layouter,
     valid::{Capabilities, ModuleInfo, ValidationFlags, Validator},
 };
-use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const TRANSLATOR: &str = exact_gpu_manifest::SHADER_TRANSLATOR;
 
@@ -33,8 +32,8 @@ impl Shader {
             .map_err(|e| e.emit_to_string(wgsl))?;
         let mut layout = Layouter::default();
         layout.update(module.to_ctx()).map_err(|e| e.to_string())?;
-        let mut entries = Vec::new();
-        let mut workgroup_sizes = Vec::new();
+        let mut entries = Vec::with_capacity(module.entry_points.len());
+        let mut workgroup_sizes = Vec::with_capacity(module.entry_points.len());
         for (i, ep) in module.entry_points.iter().enumerate() {
             let (stage, workgroup_size) = match ep.stage {
                 ShaderStage::Vertex => (Stages::Vertex, [0, 0, 0]),
@@ -51,7 +50,6 @@ impl Shader {
                 _ => continue,
             };
             let usage = info.get_entry_point(i);
-            let filtered = filtered_texture_globals(&module, &ep.function);
             let mut bindings = Vec::new();
             for (h, var) in module.global_variables.iter() {
                 let Some(br) = var.binding else { continue };
@@ -62,7 +60,8 @@ impl Shader {
                     var.space,
                     &module.types[var.ty].inner,
                     layout[var.ty].size,
-                    filtered.contains(&h),
+                    // At an entry point Naga includes sampling through all helper arguments.
+                    usage.sampling_set.iter().any(|pair| pair.image == h),
                 )
                 .map_err(|reason| match reason {
                     Some(msg) => format!("{}: group {} binding {}: {msg}", ep.name, br.group, br.binding),
@@ -82,24 +81,17 @@ impl Shader {
             bindings.sort_by_key(|b| (b.group, b.binding));
             let mut vertex_inputs = Vec::new();
             if stage == Stages::Vertex {
-                let mut input = |binding: &Option<Binding>| {
-                    if let Some(Binding::Location { location, .. }) = binding {
-                        vertex_inputs.push(*location);
-                    }
-                };
                 for arg in &ep.function.arguments {
-                    input(&arg.binding);
-                    if let TypeInner::Struct { members, .. } = &module.types[arg.ty].inner {
-                        for member in members {
-                            input(&member.binding);
-                        }
-                    }
+                    for_each_location(&module, &arg.binding, arg.ty, |v| {
+                        vertex_inputs.push(VertexInput::new(v.location, v.kind));
+                    })?;
                 }
                 vertex_inputs.sort_unstable();
                 vertex_inputs.dedup();
             }
+            let name = ep.name.clone();
             entries.push(ShaderEntryReflection {
-                name: ep.name.clone(),
+                name,
                 stage,
                 bindings,
                 vertex_inputs,
@@ -107,110 +99,14 @@ impl Shader {
             workgroup_sizes.push(workgroup_size);
         }
         let key = exact_gpu_manifest::shader_text_key(wgsl);
+        let reflection = ShaderReflection { key, entries };
         Ok(Self {
             module,
             info,
-            reflection: ShaderReflection { key, entries },
+            reflection,
             workgroup_sizes,
         })
     }
-}
-
-fn resolve_image_global(
-    func: &naga::Function,
-    expr: naga::Handle<naga::Expression>,
-    arg_globals: &[Option<naga::Handle<naga::GlobalVariable>>],
-) -> Option<naga::Handle<naga::GlobalVariable>> {
-    match func.expressions[expr] {
-        naga::Expression::GlobalVariable(gv) => Some(gv),
-        naga::Expression::FunctionArgument(idx) => arg_globals.get(idx as usize).copied().flatten(),
-        naga::Expression::Load { pointer } => resolve_image_global(func, pointer, arg_globals),
-        _ => None,
-    }
-}
-
-type CallVisitKey = (
-    naga::Handle<naga::Function>,
-    Vec<Option<naga::Handle<naga::GlobalVariable>>>,
-);
-
-fn walk_block_for_calls(
-    module: &Module,
-    func: &naga::Function,
-    block: &naga::Block,
-    arg_globals: &[Option<naga::Handle<naga::GlobalVariable>>],
-    visited: &mut BTreeSet<CallVisitKey>,
-    filtered: &mut BTreeSet<naga::Handle<naga::GlobalVariable>>,
-) {
-    for stmt in block.iter() {
-        match stmt {
-            naga::Statement::Block(b) => {
-                walk_block_for_calls(module, func, b, arg_globals, visited, filtered);
-            }
-            naga::Statement::If { accept, reject, .. } => {
-                walk_block_for_calls(module, func, accept, arg_globals, visited, filtered);
-                walk_block_for_calls(module, func, reject, arg_globals, visited, filtered);
-            }
-            naga::Statement::Switch { cases, .. } => {
-                for case in cases {
-                    walk_block_for_calls(module, func, &case.body, arg_globals, visited, filtered);
-                }
-            }
-            naga::Statement::Loop {
-                body, continuing, ..
-            } => {
-                walk_block_for_calls(module, func, body, arg_globals, visited, filtered);
-                walk_block_for_calls(module, func, continuing, arg_globals, visited, filtered);
-            }
-            naga::Statement::Call {
-                function,
-                arguments,
-                ..
-            } => {
-                let callee_args: Vec<_> = arguments
-                    .iter()
-                    .map(|&arg| resolve_image_global(func, arg, arg_globals))
-                    .collect();
-                if visited.insert((*function, callee_args.clone())) {
-                    walk_function_for_sampling(
-                        module,
-                        &module.functions[*function],
-                        &callee_args,
-                        visited,
-                        filtered,
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn walk_function_for_sampling(
-    module: &Module,
-    func: &naga::Function,
-    arg_globals: &[Option<naga::Handle<naga::GlobalVariable>>],
-    visited: &mut BTreeSet<CallVisitKey>,
-    filtered: &mut BTreeSet<naga::Handle<naga::GlobalVariable>>,
-) {
-    for (_, expr) in func.expressions.iter() {
-        if let naga::Expression::ImageSample { image, .. } = expr
-            && let Some(gv) = resolve_image_global(func, *image, arg_globals)
-        {
-            filtered.insert(gv);
-        }
-    }
-    walk_block_for_calls(module, func, &func.body, arg_globals, visited, filtered);
-}
-
-fn filtered_texture_globals(
-    module: &Module,
-    entry: &naga::Function,
-) -> BTreeSet<naga::Handle<naga::GlobalVariable>> {
-    let mut filtered = BTreeSet::new();
-    let mut visited = BTreeSet::new();
-    walk_function_for_sampling(module, entry, &[], &mut visited, &mut filtered);
-    filtered
 }
 
 pub(crate) fn binding_kind(
@@ -235,62 +131,49 @@ pub(crate) fn binding_kind(
             TypeInner::Image {
                 dim: ImageDimension::D2,
                 arrayed,
-                class:
+                class,
+            },
+        ) => {
+            let kind = match (*arrayed, class) {
+                (
+                    a,
                     ImageClass::Sampled {
                         kind: ScalarKind::Float,
                         multi: false,
                     },
-            },
-        ) => (
-            if *arrayed {
-                TextureArray
-            } else if filtered {
-                Texture
-            } else {
-                TextureUnfilterable
-            },
-            0,
-        ),
-        (
-            AddressSpace::Handle,
-            TypeInner::Image {
-                dim: ImageDimension::D2,
-                arrayed: false,
-                class:
+                ) => {
+                    if a {
+                        TextureArray
+                    } else if filtered {
+                        Texture
+                    } else {
+                        TextureUnfilterable
+                    }
+                }
+                (
+                    false,
                     ImageClass::Sampled {
                         kind: ScalarKind::Uint,
                         multi: false,
                     },
-            },
-        ) => (TextureUint, 0),
-        (
-            AddressSpace::Handle,
-            TypeInner::Image {
-                dim: ImageDimension::D2,
-                arrayed: false,
-                class: ImageClass::Depth { multi: false },
-            },
-        ) => (DepthTexture, 0),
-        (
-            AddressSpace::Handle,
-            TypeInner::Image {
-                dim: ImageDimension::D2,
-                arrayed: false,
-                class: ImageClass::Storage { format, access },
-            },
-        ) => {
-            if access.contains(StorageAccess::LOAD) {
-                return Err(Some(
-                    "read-write storage texture is unsupported; use write-only storage texture",
-                ));
-            }
-            if *access != StorageAccess::STORE {
-                return Err(None);
-            }
-            let kind = match format {
-                StorageFormat::Rgba16Float => StorageTextureWriteRgba16Float,
-                StorageFormat::R32Float => StorageTextureWriteR32Float,
-                StorageFormat::Rgba8Unorm => StorageTextureWriteRgba8Unorm,
+                ) => TextureUint,
+                (false, ImageClass::Depth { multi: false }) => DepthTexture,
+                (false, ImageClass::Storage { format, access }) => {
+                    if access.contains(StorageAccess::LOAD) {
+                        return Err(Some(
+                            "read-write storage texture is unsupported; use write-only storage texture",
+                        ));
+                    }
+                    if *access != StorageAccess::STORE {
+                        return Err(None);
+                    }
+                    match format {
+                        StorageFormat::Rgba16Float => StorageTextureWriteRgba16Float,
+                        StorageFormat::R32Float => StorageTextureWriteR32Float,
+                        StorageFormat::Rgba8Unorm => StorageTextureWriteRgba8Unorm,
+                        _ => return Err(None),
+                    }
+                }
                 _ => return Err(None),
             };
             (kind, 0)
@@ -316,68 +199,14 @@ pub fn shader_key(wgsl: &str) -> Result<ShaderKey, String> {
     Ok(reflect_wgsl(wgsl)?.0)
 }
 
-/// Refuses a layout whose attribute at a location a vertex entry reads has another numeric
-/// type than that input, before the layout is sealed with the shader. Both bakes apply it,
-/// so a layout either platform accepts serves the same vertex entries on each.
-pub(crate) fn vertex_types(module: &Module, layouts: &[&[VertexLayout]]) -> Result<(), String> {
-    let kind = |ty: naga::Handle<naga::Type>| match module.types[ty].inner {
-        TypeInner::Scalar(s) | TypeInner::Vector { scalar: s, .. } => Some(s.kind),
-        _ => None,
-    };
-    let mut inputs = BTreeMap::new();
-    for ep in module
-        .entry_points
-        .iter()
-        .filter(|e| e.stage == ShaderStage::Vertex)
-    {
-        let mut add = |binding: &Option<Binding>, ty| {
-            if let Some(Binding::Location { location, .. }) = binding {
-                inputs.insert((ep.name.clone(), *location), kind(ty));
-            }
-        };
-        for arg in &ep.function.arguments {
-            add(&arg.binding, arg.ty);
-            if let TypeInner::Struct { members, .. } = &module.types[arg.ty].inner {
-                for member in members {
-                    add(&member.binding, member.ty);
-                }
-            }
-        }
-    }
-    for attribute in layouts
-        .iter()
-        .flat_map(|l| l.iter())
-        .flat_map(|v| &v.attributes)
-    {
-        // Exhaustive, so an appended format is classified before it is accepted.
-        let format = match attribute.format {
-            VertexFormat::Uint32 => ScalarKind::Uint,
-            VertexFormat::Float32
-            | VertexFormat::Float32x2
-            | VertexFormat::Float32x3
-            | VertexFormat::Float32x4
-            | VertexFormat::Unorm8x4 => ScalarKind::Float,
-        };
-        for ((entry, location), input) in &inputs {
-            if *location == attribute.location && *input != Some(format) {
-                return Err(format!(
-                    "vertex attribute {:?} at location {location} disagrees with entry {entry}'s input {input:?}; fix: match the attribute format to the shader input",
-                    attribute.format
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Each entry point's user-defined inputs and outputs between stages, from its arguments and
-/// result, with struct members flattened.
-#[cfg(any(feature = "vulkan", target_os = "windows"))]
-pub(crate) fn interfaces(
-    module: &naga::Module,
-) -> Result<Vec<exact_gpu_manifest::vulkan::StageInterface>, String> {
-    use exact_gpu_manifest::vulkan::{ScalarKind, StageInterface, Varying};
-    let varying = |binding: &Option<Binding>, ty: naga::Handle<naga::Type>, out: &mut Vec<_>| {
+fn for_each_location(
+    module: &Module,
+    binding: &Option<Binding>,
+    ty: naga::Handle<naga::Type>,
+    mut visit: impl FnMut(exact_gpu_manifest::vulkan::Varying),
+) -> Result<(), String> {
+    use exact_gpu_manifest::vulkan::{ScalarKind, Varying};
+    let mut varying = |binding: &Option<Binding>, ty: naga::Handle<naga::Type>| {
         let Some(Binding::Location { location, .. }) = binding else {
             return Ok(());
         };
@@ -400,33 +229,41 @@ pub(crate) fn interfaces(
                 ));
             }
         };
-        out.push(Varying {
+        visit(Varying {
             location: *location,
             kind,
             components,
         });
         Ok(())
     };
-    let flatten = |binding: &Option<Binding>, ty, out: &mut Vec<_>| -> Result<(), String> {
-        if let TypeInner::Struct { members, .. } = &module.types[ty].inner {
-            for m in members {
-                varying(&m.binding, m.ty, out)?;
-            }
-            Ok(())
-        } else {
-            varying(binding, ty, out)
+    if let TypeInner::Struct { members, .. } = &module.types[ty].inner {
+        for m in members {
+            varying(&m.binding, m.ty)?;
         }
-    };
-    let mut all = Vec::new();
+        Ok(())
+    } else {
+        varying(binding, ty)
+    }
+}
+
+/// Each entry point's user-defined inputs and outputs between stages.
+#[cfg(any(feature = "vulkan", target_os = "windows"))]
+pub(crate) fn interfaces(
+    module: &naga::Module,
+) -> Result<Vec<exact_gpu_manifest::vulkan::StageInterface>, String> {
+    use exact_gpu_manifest::vulkan::StageInterface;
+    let mut all = Vec::with_capacity(module.entry_points.len());
     for ep in &module.entry_points {
         let mut interface = StageInterface::default();
         if ep.stage == ShaderStage::Fragment {
             for arg in &ep.function.arguments {
-                flatten(&arg.binding, arg.ty, &mut interface.inputs)?;
+                for_each_location(module, &arg.binding, arg.ty, |v| interface.inputs.push(v))?;
             }
         }
         if let Some(result) = &ep.function.result {
-            flatten(&result.binding, result.ty, &mut interface.outputs)?;
+            for_each_location(module, &result.binding, result.ty, |v| {
+                interface.outputs.push(v)
+            })?;
         }
         interface.inputs.sort();
         interface.outputs.sort();
@@ -435,18 +272,22 @@ pub(crate) fn interfaces(
     Ok(all)
 }
 
-/// Validates a complete WGSL shader module at build time (`P18`).
-pub fn validate_wgsl(name: &str, source: &str) -> Result<(), String> {
-    let module = naga::front::wgsl::parse_str(source).map_err(|error| {
+fn check_wgsl(kind: &str, name: &str, source: &str, bad: &str) -> Result<(), String> {
+    let module = naga::front::wgsl::parse_str(source).map_err(|e| {
         format!(
-            "shader `{name}`, WGSL diagnostic: {}",
-            error.emit_to_string(source)
+            "{kind} `{name}`, WGSL diagnostic: {}",
+            e.emit_to_string(source)
         )
     })?;
     Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(&module)
-        .map_err(|error| format!("shader `{name}` has an invalid module: {error}"))?;
+        .map_err(|e| format!("{kind} `{name}` has an invalid {bad}: {e}"))?;
     Ok(())
+}
+
+/// Validates a complete WGSL shader module at build time (`P18`).
+pub fn validate_wgsl(name: &str, source: &str) -> Result<(), String> {
+    check_wgsl("shader", name, source, "module")
 }
 
 /// Validates a post-effect fragment snippet signature and WGSL body at build time (`P18`).
@@ -454,16 +295,7 @@ pub fn validate_effect_snippet(name: &str, source: &str) -> Result<(), String> {
     let check = format!(
         "{source}\nfn exact_check_signature() {{ let exact_value: vec4f = effect(vec4f(0.0), vec4f(0.0), vec2f(0.0), vec2f(0.0), array<vec4f, 8>()); }}"
     );
-    let module = naga::front::wgsl::parse_str(&check).map_err(|error| {
-        format!(
-            "effect `{name}`, WGSL diagnostic: {}",
-            error.emit_to_string(&check)
-        )
-    })?;
-    Validator::new(ValidationFlags::all(), Capabilities::all())
-        .validate(&module)
-        .map_err(|error| format!("effect `{name}` has an invalid signature or module: {error}"))?;
-    Ok(())
+    check_wgsl("effect", name, &check, "signature or module")
 }
 
 #[cfg(test)]

@@ -1,0 +1,255 @@
+// Run `bun run gen` in docs/site first. Pass the route name to the same
+// page lookup the site uses. The browser suite checks URLs and interactions.
+use site, recipePages, archivedLabelOf, latestSwitchHref, archivedSwitchHref, sidebarLabel, groupHasCurrent, overviewItem, groupHeading from "./components/navigation.contract"
+
+type RouteParams = {
+  slug: string,
+}
+
+type RouteState = {
+  name: string,
+  params: RouteParams,
+}
+
+routes nav:
+  index "/":
+    recipe "/recipes/:slug"
+    lookup "/:name"
+  notfound
+
+component App:
+  derive route = top(nav)
+  derive current = RouteState(
+    name=(route.name == "lookup" ? route.params.name : route.name),
+    params=RouteParams(slug=route.params.slug)
+  )
+  members "./components/navigation.contract"
+  derive nextIsFirstRecipe = match first(recipePages) { case some(p) => page.next.href == p.path, case none => false }
+  view:
+    column:
+      text archivedLabelOf(site, page.version) testId="archive"
+      text latestSwitchHref(site, page.path, page.version) testId="latest"
+      for v in site.archived key=v.id:
+        text archivedSwitchHref(v, page.path, page.version) testId=`version-${v.id}`
+      for t in activeTabs key=t.id:
+        text t.href testId=`tab-${t.id}`
+      for g in activeGroups.filter(x => x.tab == tab) key=g.id:
+        text groupHeading(g, activeGroups) testId=`heading-${g.title}`
+        for i in g.items key=i.id:
+          text sidebarLabel(i.title) testId=`nav-${i.route}`
+          if i.children > 0 && groupHasCurrent(i, g.items, page.slug):
+            text overviewItem(i).href testId=`overview-${i.route}`
+      for c in page.crumbs key=c.title:
+        text c.href testId=`crumb-${c.title}`
+
+test "the root selects the landing page":
+  at "/home"
+  expect state isPlaceholder == true
+  expect state isHome == false
+  expect state page.path == "/"
+
+test "the documentation home is a distinct page":
+  at "/docs"
+  expect state isHome == true
+  expect state isPlaceholder == false
+  expect state page.path == "/docs"
+
+test "an unknown route has no previous or next page":
+  at "/absent"
+  expect state missing == true
+  expect state page.slug == "notfound"
+  expect state page.prev.href == ""
+  expect state page.next.href == ""
+
+test "home links to the current versions of all three tabs":
+  at "/docs"
+  expect text "tab-home" == "/docs"
+  expect text "tab-learn" == "/docs/learn/contract-for-humans"
+  expect text "tab-reference" == "/docs/reference/cli"
+
+test "the home sidebar offers the getting started guides and agent resources":
+  at "/docs"
+  expect tree has "nav-startHere"
+  expect tree has "nav-startHereSite"
+  expect tree has "nav-agents"
+  expect tree missing "nav-contractForHumans"
+  expect tree missing "nav-exact2RecipeAfterAWrite"
+
+test "the first guide starts the home tab":
+  at "/startHere"
+  expect state page.prev.href == ""
+  expect state page.next.href == "/docs/start-site"
+  expect text "crumb-Home" == "/docs"
+
+test "the website guide links to the adjacent guides and its Markdown":
+  at "/startHereSite"
+  expect state page.prev.href == "/docs/start"
+  expect state page.next.href == "/docs/migrate"
+  expect state page.markdownPath == "/docs/start-site.md"
+
+test "the Contract lookup card ends the Home tab":
+  at "/contractCard"
+  expect state page.prev.href == "/docs/agents"
+  expect state page.next.href == ""
+  expect state tab == "home"
+
+test "the Learn tab opens with the guide overview":
+  at "/contractForHumans"
+  expect state tab == "learn"
+  expect state page.prev.href == ""
+  expect state page.next.href == "/docs/learn/contract-for-humans/your-first-component"
+  expect text "overview-contractForHumans" == "/docs/learn/contract-for-humans"
+
+test "the Learn sidebar and breadcrumb place the Contract guide in Core":
+  at "/contractForHumans"
+  expect text "heading-Core" == "Core"
+  expect tree has "crumb-Core"
+  expect text "nav-contractForHumans" == "A guide for humans"
+  expect text "heading-Platforms" == "Platforms"
+
+test "a section of a split guide is its own page":
+  at "/docsLearnContractForHumansResourcesAndMutations"
+  expect state page.path == "/docs/learn/contract-for-humans/resources-and-mutations"
+  expect text "nav-docsLearnContractForHumansResourcesAndMutations" == "Resources and mutations"
+
+test "a section opens its parent and carries its breadcrumb":
+  at "/docsLearnContractForHumansValuesAndTypes"
+  expect state page.title == "Values and types"
+  expect text "crumb-Contract: a guide for humans" == "/docs/learn/contract-for-humans"
+  expect text "overview-contractForHumans" == "/docs/learn/contract-for-humans"
+
+test "a sibling guide leaves the Contract group closed":
+  at "/typescript"
+  expect tree has "nav-contractForHumans"
+  expect tree missing "overview-contractForHumans"
+  expect tree missing "nav-startHereSite"
+
+test "a guide ends at the next guide in its tab":
+  at "/docsLearnContractForHumansTimeAndLocalization"
+  expect state page.next.href == "/docs/learn/typescript"
+
+test "the last Learn page has no link into Reference":
+  at "/store"
+  expect state tab == "learn"
+  expect state page.next.href == ""
+
+test "Reference groups its guides and puts the CLI in CLI & config":
+  at "/commands"
+  expect state tab == "reference"
+  expect text "heading-CLI & config" == "CLI & config"
+  expect text "heading-Language & UI" == "Language & UI"
+  expect text "heading-Web & games" == "Web & games"
+  expect tree has "crumb-CLI & config"
+  expect tree has "nav-diagnostics"
+  expect tree missing "nav-platforms"
+
+test "the CLI overview opens the first group of commands":
+  at "/commands"
+  expect state page.prev.href == ""
+  expect state page.next.href == "/docs/reference/cli/help-and-feedback"
+  expect state page.path == "/docs/reference/cli"
+  expect text "overview-commands" == "/docs/reference/cli"
+
+test "latest pages have no archive label":
+  at "/startHere"
+  expect state activeVersion == "latest"
+  expect text "archive" == ""
+
+test "an archived start page uses its own label and tab destinations":
+  at "/exact2StartHere"
+  expect state activeVersion == "exact2"
+  expect text "archive" == "Exact 2"
+  expect text "tab-home" == "/docs/exact2/start"
+  expect text "tab-learn" == "/docs/exact2/learn/contract-for-humans"
+  expect text "tab-reference" == "/docs/exact2/reference/controls"
+
+test "the archive keeps the earlier start guide and recipes together":
+  at "/exact2StartHere"
+  expect text "nav-exact2StartHere" == "Building an app with Exact"
+  expect tree has "nav-exact2RecipeAfterAWrite"
+  expect tree missing "nav-startHere"
+
+test "the archive keeps its overview and first chapter together":
+  at "/exact2ContractForHumans"
+  expect text "heading-Learn" == "Contract"
+  expect state page.next.href == "/docs/exact2/learn/contract-for-humans/run-an-app"
+  expect text "overview-exact2ContractForHumans" == "/docs/exact2/learn/contract-for-humans"
+
+test "the archive finds a split chapter in the Learn pages":
+  at "/docsExact2LearnContractForHumansRunAnApp"
+  expect state page.title == "Run an app"
+  expect text "overview-exact2ContractForHumans" == "/docs/exact2/learn/contract-for-humans"
+  expect tree missing "nav-contractForHumans"
+
+test "the archive finds a recipe and drops its prefix in the sidebar":
+  at "/exact2RecipeAfterAWrite"
+  expect state page.path == "/docs/exact2/recipes/after-a-write"
+  expect text "nav-exact2RecipeAfterAWrite" == "After a write"
+
+test "a recipe label keeps the spelling of app.json":
+  at "/exact2RecipeAppJson"
+  expect text "nav-exact2RecipeAppJson" == "app.json, assets and modules"
+
+test "the archive finds a split reference page":
+  at "/docsExact2ReferenceContractGrammarLexicalRules"
+  expect state page.title == "Lexical rules"
+  expect state tab == "reference"
+  expect text "heading-Reference" == ""
+  expect text "overview-exact2ContractGrammar" == "/docs/exact2/reference/contract-grammar"
+
+test "switching to the archive preserves the website guide":
+  at "/startHereSite"
+  expect text "version-exact2" == "/docs/exact2/start-site"
+
+test "switching to Latest preserves the website guide":
+  at "/exact2StartHereSite"
+  expect text "latest" == "/docs/start-site"
+
+test "a split section keeps its path in the archive":
+  at "/docsLearnContractForHumansValuesAndTypes"
+  expect text "version-exact2" == "/docs/exact2/learn/contract-for-humans/values-and-types"
+
+test "an archived section returns to its matching Latest page":
+  at "/docsExact2LearnContractForHumansValuesAndTypes"
+  expect text "latest" == "/docs/learn/contract-for-humans/values-and-types"
+
+test "Agent resources links to its neighbours and falls back to the archived start guide":
+  at "/agents"
+  expect state page.prev.href == "/docs/migrate"
+  expect state page.next.href == "/docs/agents/contract-card"
+  expect text "version-exact2" == "/docs/exact2/start"
+
+test "an archive-only chapter falls back to the latest start guide":
+  at "/docsExact2LearnContractForHumansRunAnApp"
+  expect text "latest" == "/docs/start"
+
+test "switching from the docs landing page opens the archived start guide":
+  at "/docs"
+  expect text "version-exact2" == "/docs/exact2/start"
+
+test "an unknown route in a split archive group stays missing":
+  at "/docsExact2ReferenceAbsent"
+  expect state missing == true
+  expect state page.path == ""
+  expect state activeVersion == "latest"
+
+test "the recipes index sits in the Learn tab before the first recipe":
+  at "/recipes"
+  expect state tab == "learn"
+  expect state page.path == "/docs/recipes"
+  expect text "heading-Recipes" == "Recipes"
+  expect state nextIsFirstRecipe == true
+
+test "a Latest recipe resolves by slug and switches to its Exact 2 copy":
+  at "/recipes/tabs"
+  expect state missing == false
+  expect state tab == "learn"
+  expect state page.path == "/docs/recipes/tabs"
+  expect state page.slug == "recipeTabs"
+  expect text "nav-recipeTabs" == "Tabs"
+  expect text "version-exact2" == "/docs/exact2/recipes/tabs"
+
+test "an unknown recipe slug stays missing":
+  at "/recipes/absent"
+  expect state missing == true
+  expect state page.slug == "notfound"

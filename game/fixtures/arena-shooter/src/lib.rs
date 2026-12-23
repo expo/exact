@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 pub mod arena;
 pub mod bots;
-pub mod online;
 use bots::Brain;
 mod fighter;
 pub mod round;
@@ -26,13 +25,12 @@ pub enum Mode {
     #[default]
     Duel,
     FreeForAll,
-    TwoPlayers,
 }
 impl Mode {
     pub fn fighters(self) -> u8 {
         match self {
             Self::Range => 4,
-            Self::Duel | Self::TwoPlayers => 2,
+            Self::Duel => 2,
             Self::FreeForAll => 8,
         }
     }
@@ -145,7 +143,7 @@ impl Game for ArenaShooter {
     }
     fn setup(w: &mut World, args: &Args) {
         let mode = args.mode;
-        let count = if mode == Mode::TwoPlayers || args.opponents == 0 {
+        let count = if args.opponents == 0 {
             mode.fighters()
         } else {
             args.opponents.min(24) + 1
@@ -159,7 +157,7 @@ impl Game for ArenaShooter {
             let e = fighter::spawn(w, slot);
             w.insert(e, Score::default());
             place(w, e, mode.spawn(slot));
-            if slot > 1 && mode != Mode::TwoPlayers {
+            if slot > 1 {
                 w.insert(
                     e,
                     Brain {
@@ -189,9 +187,8 @@ impl Game for ArenaShooter {
                 choices.spots = arena::cover_points();
             }
             for &actor in &choices.all {
-                let intent = if w.get::<Brain>(actor.e).is_none() {
-                    let player = input.player(Player(actor.f.slot - 1));
-                    Intent::player(player, w.dt(), actor.c.weapon)
+                let intent = if actor.f.slot == 1 {
+                    Intent::player(input, w.dt(), actor.c.weapon)
                 } else {
                     bots::think(w, actor, &choices.all, &choices.spots)
                 };

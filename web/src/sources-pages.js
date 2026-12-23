@@ -187,7 +187,7 @@ function pageList(input,decode,charge,maximum=Infinity,path){
 /*page-app{*/
 function releasePageApp(entry){
   entry.started=true;
-  const current=()=>!hidden&&resources[entry.resource].active===entry;
+  const current=()=>/*page.login*/!hidden&&resources[entry.resource].active===entry;
   const source=resources[entry.resource].source;
   const settle=answer=>{
     if(!current())return;
@@ -205,6 +205,6 @@ function releasePageApp(entry){
     try{decoded=row.decode(value);}
     catch(error){return settle({failure:['shape',source+': '+$appMessage(error),'']});}
     settle({value:decoded});
-  },error=>settle({failure:['error',source+': '+$appMessage(error),'']}));
+  },error=>settle({failure:[$appCode(error),source+': '+$appMessage(error),'']}));
 }
 /*}else{*//*}page-app*/

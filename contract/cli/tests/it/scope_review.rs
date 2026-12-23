@@ -29,6 +29,36 @@ fn plan(root: &std::path::Path) -> String {
 }
 
 #[test]
+fn route_errors_name_the_declared_component_and_all_required_slots() {
+    let dir = Dir::new("route-slots");
+    dir.write(
+        "page.contract",
+        "component Home(@head: view, @footer: view):\n  view:\n    column:\n      @head\n      @footer\n",
+    );
+    let root = dir.write(
+        "app.contract",
+        r#"use Home as Page from "./page.contract"
+routes nav:
+  home "/" Page
+  notfound Home
+component App:
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    text "404"
+"#,
+    );
+    let err = contract::compile_path(&root).err().unwrap();
+    assert_eq!(err.id, "type-missing-slot");
+    assert_eq!(
+        err.message,
+        "`Home` needs `@head`, `@footer`. Routes cannot fill named slots. Declare `@head?: view`, `@footer?: view`"
+    );
+}
+
+#[test]
 fn animation_keywords_are_never_keyframes_names() {
     let dir = Dir::new("keywords");
     dir.write(
@@ -439,6 +469,61 @@ fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
     assert!(p.locale.is_none() && p.locales.is_empty());
     dir.write("strings/ar.json", r#"{"hi":"مرحبا"}"#);
     assert!(contract::compile_path(&root).unwrap().locale.is_some());
+}
+
+#[test]
+fn previews_check_and_render_translated_prop_defaults() {
+    let dir = Dir::new("preview-default");
+    dir.write("strings/en.json", r#"{"greeting":"Hello"}"#);
+    let root = dir.write(
+        "app.contract",
+        r#"component App
+  view
+    Row(label="App")
+component Row(label: string = t("greeting"))
+  view
+    text label
+preview "Override":
+  Row(label="Custom")
+preview "Default":
+  Row()
+"#,
+    );
+    let report = contract::verify_previews_path_json(&root, None, None).unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+    for (i, label) in ["Custom", "Hello"].iter().enumerate() {
+        assert_eq!(
+            report["previews"][i]["a11y_tree"][0]["label"], *label,
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn default_catalog_lowers_fixed_messages_as_literals() {
+    let dir = Dir::new("fixed-messages");
+    dir.write(
+        "strings/en.json",
+        r#"{"purpose.camera":"Camera","braces":"\\{name\\}","greeting":"Hi {name}"}"#,
+    );
+    let root = dir.0.join("app.contract");
+    let compile = |expr: &str| {
+        let source = format!("component App:\n  view:\n    text {expr}\n");
+        contract::compile_path_source(&root, &source).unwrap()
+    };
+    let camera = r#"t("purpose.camera")"#;
+    for (call, literal) in [(camera, r#""Camera""#), (r#"t("braces")"#, r#""{name}""#)] {
+        assert_eq!(compile(call).encode(), compile(literal).encode(), "{call}");
+    }
+
+    let filled = compile(r#"t("greeting", name="Sam")"#);
+    assert_eq!(filled.localized("en", "greeting"), Some("Hi {name}"));
+    dir.write("strings/fr.json", r#"{"purpose.camera":"Appareil photo"}"#);
+    let translated = compile(camera);
+    assert_eq!(
+        translated.localized("fr", "purpose.camera"),
+        Some("Appareil photo")
+    );
 }
 
 #[test]

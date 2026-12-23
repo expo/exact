@@ -24,6 +24,7 @@ import UIKit
   // The controller can change without a paint delta. Reuse the current scene's
   // colors and paint only the surfaces whose ownership has changed.
   host.modals.inspectorFills = (entry == nil ? nil : owner, route, scroll)
+  refreshInspectorCards(host, row?.scroll ?? 0, force: false)
   if old.route != route {
     if old.route != 0 { host.style(old.route) }
     if route != 0 { host.style(route) }
@@ -33,3 +34,31 @@ import UIKit
     if scroll != 0 { host.style(scroll) }
   }
 }
+
+// In a sheet the controller owns the bands outside the safe rectangle.
+// Only the compiler's solid page background continues through them.
+@MainActor func paintInspectorSheet(_ host: SessionView, _ id: UInt32) {
+  guard let entry = host.entryByNode[id], entry.modal_group != 0,
+    entry.presentation == ScenePresentation.sheet.rawValue
+      || entry.presentation == ScenePresentation.inspector.rawValue,
+    let row = host.chrome(id), row.implicit_backgrounds & 1 != 0,
+    host.modals.inspectorFills.route != id,
+    let content = host.controllers[entry.visit]?.viewIfLoaded
+  else { return }
+  var color: UIColor = .systemBackground
+  if let layer = host.independentPaint(id) ?? host.views[id]?.layer,
+    !layer.isHidden, layer.opacity == 1, layer.cornerRadius == 0, layer.mask == nil,
+    let fill = opaqueGroundColor(of: layer, in: sheetGroundTraits(host, content))
+  {
+    color = fill
+  }
+  if content.backgroundColor != color { content.backgroundColor = color }
+}
+
+@MainActor @inline(__always) private func sheetGroundTraits<T: UIView>(
+  _ host: T, _: UIView
+) -> UITraitCollection {
+  host.traitCollection
+}
+
+@inline(__always) private func refreshInspectorCards<T: UIView>(_: T, _: UInt32, force: Bool) {}

@@ -14,8 +14,9 @@ export async function open(canvas, options = {}) {
   const buttons = BRIDGE && new Set();
   const sends = BRIDGE && new Map();
   let capacity;
-  const released = () => {
-    if (capacity && !failed && !closing && !options.signal?.aborted) capacity.resolve();
+  const releaseSend = id => {
+    if (!sends.delete(id) || !capacity) return;
+    if (!failed && !closing && !options.signal?.aborted) capacity.resolve();
     capacity = undefined;
   };
   let sequence = 0, failed = false, suspended = false, facts, media, closing, onFrame;
@@ -40,12 +41,7 @@ export async function open(canvas, options = {}) {
     if (EMBED && (mountClose.retired || (mountClose.stop && (data?.type !== 'reply' || data.id !== mountClose.stop)))) return;
     try { data = record(data.type, data); } catch (error) { failure(String(error)); return; }
     if (FRAME_RATE && data.type === 'frameStats') return closing || failed || onFrame?.(data.value);
-    if (BRIDGE && data.type === 'inputTaken') {
-      const before = sends.size;
-      for (const id of sends.keys()) if (id <= data.through) sends.delete(id);
-      if (sends.size < before) released();
-      return;
-    }
+    if (BRIDGE && data.type === 'inputTaken') return sends.forEach((_, id) => id <= data.through && releaseSend(id));
     if (BRIDGE && data.type === 'published') {
       try {
         const packet = []; let complete = false;
@@ -94,23 +90,26 @@ export async function open(canvas, options = {}) {
     options.signal?.addEventListener('abort', cancelled, { once: true });
     if (options.signal?.aborted) { cancelled(); throw Error('mount cancelled'); }
   }
+  const editing = target => target.isContentEditable || target.closest?.('input, textarea, select');
+  const outside = event => event.defaultPrevented || editing(event.target) || (['Space', 'Enter'].includes(event.code) && event.target.closest?.('button, a[href]'));
   PAGE_KEYS_SETUP
   /* PAGE_KEYS */
   const postInput = (kind, e) => request('input', { kind, at: Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now() }).catch(failure);
   const cancel = (id, e) => { const pointer = contacts.get(id); if (!pointer) return; contacts.delete(id); postInput({ name: 'Pointer', 0: { ...pointer, phase: { name: 'Cancel' } } }, e); };
   const release = e => { for (const id of contacts.keys()) cancel(id, e); for (const action of new Set(BRIDGE ? [...held].map(code => keys[code]).concat([...buttons]) : [...held].map(code => keys[code]))) postInput({ name: 'Released', 0: action }, e); held.clear(); BRIDGE && buttons.clear(); };
   listen(BRIDGE ? options.keyTarget ?? canvas : canvas, 'keydown', event => {
-    if (BRIDGE && (event.defaultPrevented || event.target.isContentEditable || event.target.closest?.('input, textarea, select') || (['Space', 'Enter'].includes(event.code) && event.target.closest?.('button, a[href]')))) return;
+    if (BRIDGE && outside(event)) return;
     const action = keys[event.code]; if (!action) return; event.preventDefault();
-    if (!held.has(event.code)) { const already = [...held].some(code => keys[code] === action); held.add(event.code); if (BRIDGE) { if (buttons.has(action)) return; } if (!already) postInput({ name: 'Pressed', 0: action }, event); }
+    if (!event.repeat && !held.has(event.code)) { const already = [...held].some(code => keys[code] === action); held.add(event.code); if (BRIDGE) { if (buttons.has(action)) return; } if (!already) postInput({ name: 'Pressed', 0: action }, event); }
   });
-  listen(BRIDGE ? options.keyTarget ?? canvas : canvas, 'keyup', event => {
-    const action = keys[event.code]; if (!action || !held.delete(event.code)) return; event.preventDefault();
-    if (![...held].some(code => keys[code] === action) && (!BRIDGE || !buttons.has(action))) postInput({ name: 'Released', 0: action }, event);
-  });
+  const releaseKey = (code, e) => {
+    const action = keys[code];
+    if (held.delete(code) && ![...held].some(c => keys[c] === action) && (!BRIDGE || !buttons.has(action))) postInput({ name: 'Released', 0: action }, e);
+  };
+  listen(BRIDGE ? options.keyTarget ?? canvas : canvas, 'keyup', e => { if (held.has(e.code)) { e.preventDefault(); releaseKey(e.code, e); } });
+  if (BRIDGE) listen(options.keyTarget ?? canvas, 'focusin', e => { if (editing(e.target)) for (const code of held) releaseKey(code, e); });
   if (BRIDGE) listen(options.keyTarget ?? canvas, 'focusout', event => { if (!(options.keyTarget ?? canvas).contains(event.relatedTarget)) release(event); }); else listen(canvas, 'blur', release); listen(window, 'blur', release);
   listen(canvas, 'lostpointercapture', e => cancel(e.pointerId, e));
-  // One contact at a time: while one is held, another pointer's events are not sent, so a second finger neither moves nor ends the first's.
   for (const [event, phase] of [['pointerdown', 'Down'], ['pointermove', 'Move'], ['pointerup', 'Up'], ['pointercancel', 'Cancel']]) listen(canvas, event, e => {
     if (contacts.size && !contacts.has(e.pointerId)) return;
     if (event === 'pointerdown') { canvas.focus(); canvas.setPointerCapture(e.pointerId); }
@@ -141,7 +140,7 @@ export async function open(canvas, options = {}) {
   /* PAGE_DEVICES_GAMEPAD */
   let resizing = false;
   const resized = () => {
-    if (resizing || closing) return;
+    if (resizing || closing || (EMBED && options.signal?.aborted)) return;
     const next = size(); if (JSON.stringify(next) === JSON.stringify(facts) || !next.width || !next.height) return;
     facts = next; request('resize', { facts: next }).catch(failure);
   };
@@ -153,14 +152,11 @@ export async function open(canvas, options = {}) {
       if (!Object.keys(next).length) return { maxPixelRatio: scaled.max, renderScale: scaled.factor, ratio: facts.ratio };
       const chosen = checkScale(next.maxPixelRatio === undefined ? scaled.max : next.maxPixelRatio, next.renderScale === undefined ? scaled.factor : next.renderScale), nextFacts = size(chosen);
       if (!nextFacts.width || !nextFacts.height) fail('zero canvas size; fix: size canvas before renderScale');
-      // During a scale request the observer still sees the previous density.
-      // Remeasure after the reply, including layout changes during a refusal.
+      // Remeasure layout at the accepted density even when the worker refuses a change.
       resizing = true;
       try {
-        if (JSON.stringify(nextFacts) !== JSON.stringify(facts)) {
-          await request('resize', { facts: nextFacts });
-          facts = nextFacts;
-        }
+        if (JSON.stringify(nextFacts) !== JSON.stringify(facts)) await request('resize', { facts: nextFacts });
+        facts = nextFacts;
         Object.assign(scaled, chosen);
       } finally {
         resizing = false;
@@ -189,26 +185,23 @@ export async function open(canvas, options = {}) {
       press: name => action(name, true), release: name => action(name, false),
       send: (topic, value) => {
         if (closing) return Promise.reject(Error('session closed; fix: open a new game'));
-        const refusal = (code, message) => Object.assign(Error(`${topic}: ${message}`), { code, topic });
-        const blocked = (limit, message) => {
-          capacity ??= Promise.withResolvers();
-          throw Object.assign(refusal('game.input-capacity', message), { limit, ready: capacity.promise });
-        };
-        if (!Object.hasOwn(messagesIn, topic)) throw refusal('game.invalid-input', 'unknown topic; fix: declare its shape');
-        if (sends.size >= 64) blocked('messages', '64 messages wait for a tick; fix: wait for a tick');
+        const refusal = (message, limit) => Object.assign(Error(`${topic}: ${message}`), { topic }, limit
+          ? { code: 'game.input-capacity', limit, ready: (capacity ??= Promise.withResolvers()).promise }
+          : { code: 'game.invalid-input' });
+        if (!Object.hasOwn(messagesIn, topic)) throw refusal('unknown topic; fix: declare its shape');
+        if (sends.size >= 64) throw refusal('64 messages wait for a tick; fix: wait for a tick', 'messages');
         const available = 65536 - [...sends.values()].reduce((a, b) => a + b, 0);
         let payload, size;
         try {
           size = encodedSize(value, messagesIn[topic], 65536);
           if (size <= available) payload = [...encode(value, messagesIn[topic])];
         } catch (error) {
-          const message = error instanceof TypeError ? `${error.message}; fix: use the declared message shape` : String(error?.message ?? error);
-          throw refusal('game.invalid-input', message);
+          throw refusal(error instanceof TypeError ? `${error.message}; fix: use the declared message shape` : String(error?.message ?? error));
         }
-        if (size > available) blocked('bytes', 'payload budget for this tick; fix: wait for a tick');
+        if (size > available) throw refusal('payload budget for this tick; fix: wait for a tick', 'bytes');
         const id = sequence + 1;
         sends.set(id, size);
-        return request('input', { kind: { name: 'Message', 0: { topic, payload } }, at: performance.now() }).catch(error => { if (sends.delete(id)) released(); throw error; });
+        return request('input', { kind: { name: 'Message', 0: { topic, payload } }, at: performance.now() }).catch(error => { releaseSend(id); throw error; });
       },
     } : {}),
     ...(LOOKS ? { looks: bytes => request('looks', { bytes: [...bytes] }) } : {}),

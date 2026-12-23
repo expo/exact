@@ -2,32 +2,37 @@ import UIKit
 
 final class ScopedPaintLayer: CALayer {
   weak var traitOwner: UIView?
-  var paintedScheme: UIUserInterfaceStyle?
+  var paintedTraits: UITraitCollection?
 }
 
 func resetPooledLayerScope(_ layer: CALayer) {
   if let scoped = layer as? ScopedPaintLayer {
     scoped.traitOwner = nil
-    scoped.paintedScheme = nil
+    scoped.paintedTraits = nil
   }
 }
 
 extension SceneBox {
   // A sheet can finish applying its appearance after its controller repaints.
   func refreshScopedPaint(after previous: UITraitCollection?) {
-    let scheme = traitCollection.userInterfaceStyle
     let id = UInt32(truncatingIfNeeded: tag)
-    guard previous?.userInterfaceStyle != scheme, let host,
-      let layer = host.layers[id] as? ScopedPaintLayer, layer.traitOwner === self
+    guard traitCollection.hasDifferentColorAppearance(comparedTo: previous), let host,
+      host.views[id] === self
     else { return }
-    host.refreshScopedPaint(id, layer, for: self)
+    if let layer = host.layers[id] as? ScopedPaintLayer, layer.traitOwner === self {
+      host.refreshScopedPaint(id, layer, for: self)
+    } else if host.layers[id] == nil {
+      host.refreshDirectPaint(id)
+    }
   }
 }
 
 extension SessionView {
   // UIKit can deliver the owner's new traits before or after the scope walk.
   func refreshScopedPaint(_ id: UInt32, _ layer: ScopedPaintLayer, for owner: UIView) {
-    guard layer.paintedScheme != owner.traitCollection.userInterfaceStyle else { return }
+    guard owner.traitCollection.hasDifferentColorAppearance(comparedTo: layer.paintedTraits) else {
+      return
+    }
     worked("scope-paint", id)
     style(id)
   }
@@ -45,6 +50,18 @@ extension SessionView {
 
   func presentColourScopes(_ revision: Revision, mounted: [UInt32]) {
     guard let snapshot else { return }
+    func accent(_ scope: ExactSceneColourScope?) -> UIColor? {
+      let tint: UIColor?
+      switch SceneScopeAccent(rawValue: scope?.accent ?? 0)! {
+      case .inherit: tint = nil
+      case .auto:
+        tint = UIColor { [weak self] traits in
+          (self?.window?.tintColor ?? .systemBlue).resolvedColor(with: traits)
+        }
+      case .rgba: tint = packedControlColour(scope!.light, scope!.dark)
+      }
+      return tint
+    }
     var removed = Set(
       revision.removals.filter { $0.table == SceneTable.colourscope.rawValue }
         .map { UInt32(truncatingIfNeeded: $0.key) })
@@ -84,15 +101,7 @@ extension SessionView {
         if #available(iOS 17, *) { view.updateTraitsIfNeeded() }
         appearanceChanges.append(id)
       }
-      let tint: UIColor?
-      switch SceneScopeAccent(rawValue: scope?.accent ?? 0)! {
-      case .inherit: tint = nil
-      case .auto:
-        tint = UIColor { [weak self] traits in
-          (self?.window?.tintColor ?? .systemBlue).resolvedColor(with: traits)
-        }
-      case .rgba: tint = packedControlColour(scope!.light, scope!.dark)
-      }
+      let tint = accent(scope)
       #if IMAGES
         if let image = view as? SceneImageView {
           image.scopeTint = tint
@@ -101,13 +110,51 @@ extension SessionView {
       #endif
       view.tintColor = tint
     }
+    // A navigation controller can mount a route outside its logical ancestors.
+    // Bridge the nearest accent once at that boundary. UIKit handles descendants.
+    if !ids.isEmpty {
+      for entry in entryByNode.values {
+        var changed = ids.contains(entry.node)
+        var parent = snapshot.parent(entry.node)
+        var inherited: ExactSceneColourScope?
+        while let id = UInt32(exactly: parent) {
+          changed = changed || ids.contains(id)
+          if installedColourScopes.contains(id),
+            let scope: ExactSceneColourScope = snapshot.row(id, .colourscope),
+            SceneScopeAccent(rawValue: scope.accent) != .inherit
+          {
+            inherited = scope
+            break
+          }
+          parent = snapshot.parent(id)
+        }
+        if changed { routeScopeRoot(self, entry.visit)?.tintColor = accent(inherited) }
+      }
+    }
     // UIKit resolves dynamic colours on views. A CALayer stores resolved CGColors.
     for id in snapshot.subtree(appearanceChanges) {
       worked("scope-visit", id)
-      guard let layer = layers[id] as? ScopedPaintLayer else { continue }
+      if let view = views[id] { refreshGradient(view) }
+      guard let layer = layers[id] as? ScopedPaintLayer, layer.traitOwner != nil else {
+        if let box = views[id] as? SceneBox, layers[id] == nil {
+          if #available(iOS 17, *) { box.updateTraitsIfNeeded() }
+          refreshDirectPaint(id)
+          if mountedRoots.first == id { updateViewportGround() }
+        }
+        refreshScopedShadow(self, id)
+        continue
+      }
       let owner = views[id] ?? placement(id)?.0 ?? self
       if #available(iOS 17, *) { owner.updateTraitsIfNeeded() }
       refreshScopedPaint(id, layer, for: owner)
     }
+    refreshScopedHatches(self, ids)
   }
 }
+
+@MainActor func sheetGroundTraits(_ host: SessionView, _ content: UIView) -> UITraitCollection {
+  content.traitCollection
+}
+
+@inline(__always) private func refreshScopedShadow<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func refreshScopedHatches<T: UIView>(_: T, _: Set<UInt32>) {}
