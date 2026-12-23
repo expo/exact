@@ -1232,8 +1232,8 @@ fn seeded_starred_note_uses_only_the_displayed_results_in_conversation_order() {
 fn seeded_starred_note_counts_utf8_and_headers_without_truncating() {
     let body = "茶".repeat(16_384);
     let room = 65_536 - body.len() - "## You (#1)\n\n\n\n## You (#2)\n\n\n".len();
-    for extra in [0, 1] {
-        let last = "a".repeat(room + extra - "🐦".len()) + "🐦";
+    for (ending, extra) in [("bird", 0), ("bird", 1), ("🐦", 0), ("🐦", 1)] {
+        let last = "a".repeat(room + extra - ending.len()) + ending;
         let input = serde_json::json!({"messages":[
             {"role":"user","content":body}, {"role":"user","content":last}
         ]});
@@ -1248,7 +1248,7 @@ fn seeded_starred_note_counts_utf8_and_headers_without_truncating() {
             press(&mut app, "save-stars");
             let text = rx.try_recv().unwrap();
             assert_eq!(text.len(), 65_536);
-            assert!(text.ends_with("🐦\n"));
+            assert!(text.ends_with(&format!("{ending}\n")));
         } else {
             assert!(app.host.find("save-stars").is_none());
             assert!(app.host.text("stars-limit").unwrap().contains("64 KiB"));
