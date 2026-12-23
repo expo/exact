@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import kotlin.math.abs
@@ -96,6 +97,33 @@ internal fun shouldResyncSheetAfterLayout(
     lastAvailH: Int,
 ): Boolean = availW != lastAvailW || availH != lastAvailH
 
+@Suppress("DEPRECATION")
+internal fun WindowManager.LayoutParams.configureSheet(apiLevel: Int) {
+    flags = flags or WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+        WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+    // A floating dialog can still fit its window to the bars before the decor sees them.
+    if (apiLevel >= 30) {
+        fitInsetsTypes = 0
+    } else {
+        flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
+        softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+    }
+}
+
+@Suppress("DEPRECATION")
+internal fun WindowInsets.sheetInsets() = if (Build.VERSION.SDK_INT >= 30) {
+    getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+} else {
+    systemWindowInsets
+}
+
+// Extend only the card background into the backdrop's padding. Detents measure the content.
+internal fun FrameLayout.LayoutParams.setSheetHeight(contentHeight: Int, navigation: Int) {
+    height = contentHeight + navigation
+    bottomMargin = -navigation
+}
+
 internal fun readHostSheetBoundsAndInsets(
     activity: Activity,
     backdrop: FrameLayout?,
@@ -105,39 +133,18 @@ internal fun readHostSheetBoundsAndInsets(
     val decor = activity.window?.decorView
     var hostW = decor?.width ?: 0
     var hostH = decor?.height ?: 0
-    var insetL = 0
-    var insetT = 0
-    var insetR = 0
-    var insetB = 0
+    var insets = backdrop?.rootWindowInsets ?: decor?.rootWindowInsets
     if (Build.VERSION.SDK_INT >= 30) {
         val wm = activity.windowManager.currentWindowMetrics
         if (hostW <= 0) hostW = wm.bounds.width()
         if (hostH <= 0) hostH = wm.bounds.height()
-        val insets = backdrop?.rootWindowInsets ?: decor?.rootWindowInsets ?: wm.windowInsets
-        val sys = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-        insetL = sys.left
-        insetT = sys.top
-        insetR = sys.right
-        insetB = sys.bottom
-    } else {
-        val insets = backdrop?.rootWindowInsets ?: decor?.rootWindowInsets
-        if (insets != null) {
-            @Suppress("DEPRECATION")
-            run {
-                insetL = insets.systemWindowInsetLeft
-                insetT = insets.systemWindowInsetTop
-                insetR = insets.systemWindowInsetRight
-                insetB = insets.systemWindowInsetBottom
-            }
-        }
+        if (insets == null) insets = wm.windowInsets
     }
     if (backdrop != null && backdropInsetsApplied) {
-        insetL = backdrop.paddingLeft
-        insetT = backdrop.paddingTop
-        insetR = backdrop.paddingRight
-        insetB = backdrop.paddingBottom
+        return intArrayOf(hostW, hostH, backdrop.paddingLeft, backdrop.paddingTop, backdrop.paddingRight, backdrop.paddingBottom)
     }
-    return intArrayOf(hostW, hostH, insetL, insetT, insetR, insetB)
+    val sys = insets?.sheetInsets()
+    return intArrayOf(hostW, hostH, sys?.left ?: 0, sys?.top ?: 0, sys?.right ?: 0, sys?.bottom ?: 0)
 }
 
 /**
@@ -611,9 +618,12 @@ internal class SheetCardLayout(
         anim?.cancel()
     }
 
+    private fun detentHeightPx(): Int =
+        ((layoutParams?.height?.takeIf { it > 0 } ?: height) - paddingBottom).coerceAtLeast(1)
+
     fun animateToHeightPx(targetHeightPx: Int) {
         cancelHeightAnimator()
-        val currentH = (layoutParams?.height?.takeIf { it > 0 } ?: height).coerceAtLeast(1)
+        val currentH = detentHeightPx()
         if (!settleAnim.begin(currentH, targetHeightPx, ValueAnimator.areAnimatorsEnabled())) {
             onApplyHeightPx(targetHeightPx)
             return
@@ -726,7 +736,7 @@ internal class SheetCardLayout(
                     prevRawY = downRawY
                     prevEventTimeMs = ev.eventTime
                     velocityYPxPerSec = 0f
-                    startHeightPx = (layoutParams?.height?.takeIf { it > 0 } ?: height).coerceAtLeast(1)
+                    startHeightPx = detentHeightPx()
                     currentDragHeightPx = startHeightPx
                     trackingDrag = true
                     isDraggingDetent = false

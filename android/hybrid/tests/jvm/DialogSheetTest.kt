@@ -1,5 +1,7 @@
 package exact.android
 
+import android.view.WindowManager
+import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -263,6 +265,25 @@ internal fun testDialogSheetDetentsAndGrabber() {
         resolveSheetAvailableWidthPx(0, 0, 0, 1080, 40, 60, 1080),
         "first-show width excludes horizontal system bars",
     )
+
+    val window = WindowManager.LayoutParams()
+    window.configureSheet(36)
+    val drawsBars = WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+    requireHybridEquals(drawsBars, window.flags and drawsBars, "the dialog draws behind navigation")
+    requireHybridEquals(0, window.fitInsetsTypes, "the full window reaches the display edge")
+
+    val legacy = WindowManager.LayoutParams().apply { configureSheet(29) }
+    requireHybridEquals(drawsBars, legacy.flags and drawsBars, "legacy drawing behind navigation")
+    @Suppress("DEPRECATION")
+    requireHybridEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, legacy.softInputMode, "legacy IME")
+
+    val frame = FrameLayout.LayoutParams(1080, 0)
+    for ((bottom, navigation) in listOf(63 to 63, 800 to 63, 126 to 126, 0 to 0)) {
+        frame.setSheetHeight(400, navigation)
+        val edge = 2424 - bottom - frame.bottomMargin
+        requireHybridEquals(2424 - bottom - 400, edge - frame.height, "content clears the larger inset once")
+        if (bottom == navigation) requireHybridEquals(2424, edge, "the sheet fills the navigation inset")
+    }
 
     // 8. Scene revision updating sheet height cancels an in-flight settle animator.
     val settleAnim = SheetSettleAnimationController()

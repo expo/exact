@@ -1077,7 +1077,7 @@ internal class ExactDialogHost(
         val clamped = hPx.coerceAtLeast(1)
         if (clamped == record.lastCardH) return
         val lp = (card.layoutParams as? FrameLayout.LayoutParams) ?: return
-        lp.height = clamped
+        lp.setSheetHeight(clamped, card.paddingBottom)
         card.layoutParams = lp
         record.lastCardH = clamped
     }
@@ -1090,7 +1090,7 @@ internal class ExactDialogHost(
         dialog.setCanceledOnTouchOutside(false)
 
         val backdrop = FrameLayout(activity).apply {
-            setBackgroundColor(Color.TRANSPARENT)
+            if (spec.kind == 1) clipToPadding = false
         }
         val detentState = if (spec.kind == 1) SheetDetentState() else null
         var recordRef: PresentedDialog? = null
@@ -1178,17 +1178,16 @@ internal class ExactDialogHost(
         )
         recordRef = record
         record.sheetBackdrop?.setOnApplyWindowInsetsListener { v, insets ->
-            if (Build.VERSION.SDK_INT >= 30) {
-                val sys = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-                v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
-            } else {
+            val sys = insets.sheetInsets()
+            v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+            if (spec.kind == 1) {
                 @Suppress("DEPRECATION")
-                v.setPadding(
-                    insets.systemWindowInsetLeft,
-                    insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight,
-                    insets.systemWindowInsetBottom,
-                )
+                val navigation = if (Build.VERSION.SDK_INT >= 30) {
+                    insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+                } else {
+                    minOf(insets.stableInsetBottom, sys.bottom)
+                }
+                card.setPadding(0, 0, 0, navigation)
             }
             record.backdropInsetsApplied = true
             if (presented[record.spec.node] === record) {
@@ -1238,15 +1237,12 @@ internal class ExactDialogHost(
                 return@let
             }
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            win.attributes = win.attributes.apply { configureSheet(Build.VERSION.SDK_INT) }
+            win.applyEdgeToEdge(Color.TRANSPARENT)
+            // Three-button navigation can still tint the bar from the dialog theme.
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= 35) win.navigationBarColor = Color.TRANSPARENT
             win.setDimAmount(DEFAULT_SHEET_DIM)
-            if (Build.VERSION.SDK_INT >= 30) {
-                @Suppress("DEPRECATION")
-                win.setDecorFitsSystemWindows(false)
-            } else {
-                @Suppress("DEPRECATION")
-                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            }
         }
         record.sheetBackdrop?.setOnClickListener {
             if (presented[record.spec.node] === record &&
@@ -1351,10 +1347,12 @@ internal class ExactDialogHost(
             }
             val keepRunningAnim = applyHeight && !detentsChanged && card.isAnimatingToHeight(hPx)
             val targetH = if (applyHeight && !keepRunningAnim) hPx else record.lastCardH.coerceAtLeast(1)
-            if (wPx != record.lastCardW || targetH != record.lastCardH || gravity != record.lastCardGravity) {
-                val lp = (card.layoutParams as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(wPx, targetH)
+            val lp = card.layoutParams as FrameLayout.LayoutParams
+            if (wPx != record.lastCardW || targetH != record.lastCardH ||
+                gravity != record.lastCardGravity || lp.bottomMargin != -card.paddingBottom
+            ) {
                 lp.width = wPx
-                lp.height = targetH
+                lp.setSheetHeight(targetH, card.paddingBottom)
                 lp.gravity = gravity
                 card.layoutParams = lp
                 if (POPOVERS && spec.popover) record.dialog.window?.setLayout(wPx, targetH)
@@ -1394,6 +1392,10 @@ internal class ExactDialogHost(
                         bottomRadiusPx, bottomRadiusPx,
                         bottomRadiusPx, bottomRadiusPx,
                     )
+                }
+                if (spec.kind == 1) {
+                    val dark = if (surfaceBg == Color.TRANSPARENT) darkMode else Color.luminance(surfaceBg) < 0.18f
+                    record.dialog.window?.applySystemBarAppearance(dark)
                 }
                 record.lastSurfaceBg = surfaceBg
                 record.lastTopRadius = topRadiusPx

@@ -269,7 +269,7 @@ fn dump_tree(serial: &str) -> Vec<AxNode> {
 fn wait_for_tree(
     serial: &str,
     timeout: Duration,
-    pred: impl Fn(&[AxNode]) -> bool,
+    mut pred: impl FnMut(&[AxNode]) -> bool,
 ) -> Result<Vec<AxNode>, Vec<AxNode>> {
     let deadline = Instant::now() + timeout;
     let mut last = Vec::new();
@@ -294,6 +294,32 @@ fn tap(serial: &str, x: i32, y: i32) {
     let ys = y.to_string();
     let (ok, out, err) = adb(serial, &["shell", "input", "tap", &xs, &ys]);
     assert!(ok, "adb input tap {x} {y} failed: {out} {err}");
+}
+
+fn assert_sheet_edge(serial: &str, expected: [u8; 3]) {
+    // The keyboard can finish sliding out after the editor loses focus.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let capture = Command::new("adb")
+            .args(["-s", serial, "exec-out", "screencap"])
+            .output()
+            .expect("capture the sheet");
+        assert!(capture.status.success());
+        let raw = capture.stdout;
+        let width = u32::from_le_bytes(raw[..4].try_into().unwrap()) as usize;
+        // Sample the last row inside the sheet width, below the navigation controls.
+        let row = &raw[raw.len() - width * 4..];
+        let band = &row[4 * (width * 2 / 5)..4 * (width * 3 / 5)];
+        if band.chunks_exact(4).all(|p| p[..3] == expected) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "sheet edge {:?}, expected {expected:?}",
+            &band[..3]
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -532,7 +558,8 @@ fn android_real_ime_composition_and_seeded_regressions() {
     let app = IME_PROBE_APP
         .replace(
             "  action toggle:",
-            r#"  action mountBlur:
+            r#"  state dark = false
+  action mountBlur:
     shown = true
     blur()
   action blurSearch:
@@ -548,16 +575,17 @@ fn android_real_ime_composition_and_seeded_regressions() {
     blur("query")
   action done:
     close("editor")
+    dark = true
     focus("compose")
   action toggle:"#,
         )
         .replace("input value=query", "input id=\"search\" value=query")
         .replace("input value=draft", "input id=\"compose\" value=draft")
-        + r#"      row:
+        + r##"      row:
         button "Blur" press=mountBlur testId="mount-blur"
         button "Blur search" press=blurSearch testId="blur-search"
       button "Open editor" press=openEditor testId="open-editor"
-      dialog id="editor" closedby="any" width=320 height=200:
+      dialog id="editor" closedby="any" width=320 height=200 background-color=(dark ? "#203040" : "#ffffff"):
         column:
           input id="other" aria-label="Other" height=48
           input id="query" input=edit aria-label="Query" testId="query" height=48
@@ -565,7 +593,7 @@ fn android_real_ime_composition_and_seeded_regressions() {
             button "Hide keyboard" press=dismissKeyboard testId="hide-keyboard"
             button "Blur query" press=blurQuery testId="blur-query"
           button "Done" press=done testId="done"
-"#;
+"##;
     fs::write(app_dir.join("app.contract"), app).expect("write app.contract");
 
     let apk = stage.path().join("ime-probe-app.apk");
@@ -685,23 +713,30 @@ fn android_real_ime_composition_and_seeded_regressions() {
             .expect("missing dialog action")
             .center();
         tap(&serial, x, y);
-        tree = wait_for_tree(&serial, Duration::from_secs(10), |nodes| {
-            find_by_id(nodes, editor).is_some_and(|n| n.focused == focused)
+        // Android reports focus before the sheet moves. A tap at the old
+        // button position can type a letter on the keyboard instead.
+        let mut previous = None;
+        let ime = format!("mInputShown={focused}");
+        tree = wait_for_tree(&serial, Duration::from_secs(20), |nodes| {
+            let Some(field) = find_by_id(nodes, editor) else {
+                return false;
+            };
+            field.focused == focused
                 && adb(&serial, &["shell", "dumpsys", "input_method"])
                     .1
-                    .contains(if focused {
-                        "mInputShown=true"
-                    } else {
-                        "mInputShown=false"
-                    })
+                    .contains(&ime)
+                && (editor != "query" || previous.replace(field.bounds) == Some(field.bounds))
         })
         .unwrap_or_else(|last| panic!("focus and keyboard after {button}: {last:#?}"));
         if button == "hide-keyboard" {
+            assert_sheet_edge(&serial, [255; 3]);
             assert_eq!(
                 find_by_id(&tree, editor).unwrap().text,
                 "123",
                 "the same action must leave an unbound editor alone"
             );
+        } else if button == "blur-query" {
+            assert_sheet_edge(&serial, [32, 48, 64]);
         }
     }
 
