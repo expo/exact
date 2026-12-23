@@ -55,8 +55,8 @@ extension ExactMacAppDelegate {
         "\(name) \(control(name).bounds.size): the ring mask covers \(mask.filter { $0 > 127 }.count) pixels, the button \(expected.filter { $0 > 127 }.count), and \(wrong) differ"
       )
     }
-    func checkPainted(_ name: String) {
-      let view = control(name)
+    func checkPainted(_ name: String, like twin: String? = nil) {
+      let view = control(twin ?? name)
       view.updateLayer()
       check(name, alpha(view.bounds.size) { view.layer!.render(in: $0) })
     }
@@ -79,6 +79,7 @@ extension ExactMacAppDelegate {
     }
     window.layoutIfNeeded()
     for name in ["pill", "soft", "corners"] { checkPainted(name) }
+    checkPainted("panel", like: "side")
     checkRadius("clear", 16, .continuous)
     checkRadius("open", 5, .circular)
     checkRadius("capsule", 16, .continuous)

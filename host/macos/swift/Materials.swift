@@ -153,8 +153,12 @@ func isAppBackdropSubview(_ view: NSView) -> Bool {
   return (view as? MacMaterialView)?.behindField == false
 }
 
+// The corner radius of a backdrop that does not take it from the box's border.
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? {
-  (box.subviews.first as? MacMaterialView).flatMap { $0.behindField ? nil : $0.radius }
+  guard let backdrop = box.subviews.first as? MacMaterialView, !backdrop.behindField,
+    box.paint.map({ CGFloat($0.top_left_x) }) != backdrop.radius
+  else { return nil }
+  return backdrop.radius
 }
 
 // Reopening a panel usually creates new scene IDs. Keep only the two
