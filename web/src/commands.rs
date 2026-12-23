@@ -42,6 +42,7 @@ pub(crate) struct Selection {
     range: bool,
     popover: bool,
     pub(crate) context: bool,
+    pub(crate) picture: bool,
     element_command: bool,
     field_command: bool,
     outbound: bool,
@@ -205,6 +206,9 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.module_command |= name == "saveFile";
                     seen.element_command |=
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
+                    seen.picture |=
+                        matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
+                    seen.focus |= name == "requestPictureInPicture";
                     seen.outbound |= matches!(name, "openURL" | "share");
                     seen.field_command |= matches!(name, "format" | "setRangeText");
                     seen.focus |= seen.popover || seen.element_command || seen.field_command;
@@ -432,6 +436,27 @@ pub(crate) fn lower(
         )
     };
     match (name, args) {
+        ("requestPictureInPicture", [id]) => {
+            crate::media::picture_target(plan, handler.map(|site| site.node), id)?;
+            return Ok(format!(
+                "browserCommands.push([requestPicture,{id},{key}]);"
+            ));
+        }
+        ("requestPictureInPicture", _) => {
+            return Err(
+                "Use requestPictureInPicture(id) for video. Remove the image window options."
+                    .into(),
+            )
+        }
+        ("exitPictureInPicture", []) => {
+            if !plan
+                .view_nodes()
+                .any(|(site, node)| crate::media::url_video(plan, site, &node))
+            {
+                return Err("Use exitPictureInPicture() on a page with a video.".into());
+            }
+            return Ok("browserCommands.push([queuePicture]);".into());
+        }
         ("openURL", [url]) => {
             return Ok(format!(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
@@ -586,6 +611,7 @@ impl Selection {
     fn ordered(&self) -> bool {
         self.focus
             || self.blur
+            || self.picture
             || self.outbound
             || self.event_commands
             || self.post_message
@@ -734,6 +760,7 @@ pub(crate) fn wire(
             selection.geometry,
             selection.popover
                 || selection.context
+                || selection.picture
                 || selection.element_command
                 || selection.range
                 || selection.field_command,

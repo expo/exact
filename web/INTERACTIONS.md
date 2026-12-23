@@ -11,6 +11,39 @@ pixels with one finger and release. A line marks the threshold. Set
 or failure to allow another pull. Keep a refresh button for keyboard
 and mouse users.
 
+## Float a video
+
+Give a URL-backed `video` an `id` and call `requestPictureInPicture(id)` from a press. Keep the player mounted. The browser uses that same video in the floating window.
+
+```contract
+type Page = { pictureInPictureEnabled: bool }
+
+component App:
+  resource page = exactPage() as shape Page
+  state status = "Inline"
+  action start:
+    requestPictureInPicture("clip")
+  action stop:
+    exitPictureInPicture()
+  action entered:
+    status = "Floating"
+  action left:
+    status = "Inline"
+  action refused(reason: string):
+    status = reason
+  view:
+    column:
+      video "/clip.webm" id="clip" controls=true playsinline=true enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused
+      if page.pictureInPictureEnabled:
+        button "Float video" press=start
+        button "Return to page" press=stop
+      text status
+```
+
+`pictureInPictureEnabled` tells you whether the browser offers the API. A request can still fail, for example if the video has no metadata yet or the browser requires a fresh press. `pictureinpictureerror` receives the error name. Use the enter and leave events to update the readout even when the viewer uses the browser's own controls.
+
+Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one. Native apps read `false` for the capability and require the picture-in-picture commands and listeners to be omitted.
+
 ## Early input
 
 A person can type, tick a checkbox or press a button before a page's script runs. By default, Exact records early input on admitted pages and delivers it once the script runs. When an admitted page has a `press` or `submit` and its script is part of the page, edits and actions are delivered in order, and an action sees the values the controls showed at the time. Other pages still build and work, but Exact usually skips early presses and leaves controls alone until the script runs.

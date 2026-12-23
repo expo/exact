@@ -111,6 +111,46 @@ fn plain_toggle_button_passes_web_admission() {
 }
 
 #[test]
+fn seeded_picture_in_picture_requires_a_video_and_no_window_options() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = r#"component App:
+  state status = "Inline"
+  action start:
+    requestPictureInPicture("clip")
+  action entered:
+    status = "Floating"
+  view:
+    column:
+      video "/clip.webm" id="clip" enterpictureinpicture=entered
+      button "Start" press=start
+      text status
+"#;
+    let findings = exact_static_web::check_source(&entry, source);
+    assert!(findings.is_empty(), "{findings:?}");
+    for (invalid, detail) in [
+        (source.replace("video ", "audio "), "enterpictureinpicture"),
+        (
+            source
+                .replace("video ", "audio ")
+                .replace(" enterpictureinpicture=entered", ""),
+            "requestPictureInPicture",
+        ),
+        (
+            source.replace("\"clip\")", "\"clip\", presentation=\"window\", width=400)"),
+            "window",
+        ),
+    ] {
+        let findings = exact_static_web::check_source(&entry, &invalid);
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.message.contains(detail) && d.range.is_some()),
+            "{findings:?}"
+        );
+    }
+}
+
+#[test]
 fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
     let source = r#"component App:
   state count = 0

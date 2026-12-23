@@ -24,7 +24,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, exactBin;
+let temp, browser, session, server, mediaSite, nativeSite, pipSite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression) => {
@@ -105,6 +105,45 @@ beforeAll(async () => {
   );
   mediaSite = resolve(temp, 'media-site');
   buildWeb(mediaApp, mediaSite);
+
+  const pipApp = resolve(temp, 'pip-app');
+  mkdirSync(pipApp);
+  writeFileSync(resolve(pipApp, 'app.json'), readFileSync(resolve(mediaApp, 'app.json')));
+  writeFileSync(resolve(pipApp, 'app.contract'), `type Page = { pictureInPictureEnabled: bool }
+component App:
+  resource page = exactPage() as shape Page
+  state log = ""
+  state shown = true
+  action start:
+    requestPictureInPicture("clip")
+  action stop:
+    exitPictureInPicture()
+  action cyclePip:
+    requestPictureInPicture("clip")
+    exitPictureInPicture()
+    requestPictureInPicture("other")
+  action toggle:
+    shown = !shown
+  action entered:
+    log = log + "in "
+  action left:
+    log = log + "out "
+  action refused(reason: string):
+    log = log + reason + " "
+  view:
+    column:
+      if shown:
+        video "/clip.webm" id="clip" width=160 height=90 muted=true playsinline=true controls=true loop=true paused=false enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused
+      video "/clip.webm" id="other" width=160 height=90 disablepictureinpicture=true pictureinpictureerror=refused
+      text \`\${page.pictureInPictureEnabled}\` id="enabled"
+      text log id="log"
+      button "Start" press=start id="start"
+      button "Stop" press=stop id="stop"
+      button "Switch" press=cyclePip id="switch"
+      button "Toggle" press=toggle id="toggle"
+`);
+  pipSite = resolve(temp, 'pip-site');
+  buildWeb(pipApp, pipSite);
 
   // --- Fixture 2: App-owned native view & module (`modules/web/index.js` ABI 1) ---
   const nativeApp = resolve(temp, 'native-app');
@@ -221,8 +260,8 @@ component App
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix ? nativeSite : mediaSite;
+      const prefix = ['/native/', '/changed/', '/pip/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/pip/' ? pipSite : prefix ? nativeSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
       const full = resolve(siteRoot, clean);
@@ -349,6 +388,67 @@ test('web <video> dispatches playback events and releases media only when its sl
     `document.querySelector('[data-testid="v0"]').paused && document.querySelector('[data-testid="status"]').textContent.includes('pause;')`,
   );
 }, 60000);
+
+test('video picture in picture follows browser entry, exit, refusal and removal', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/pip/`,
+    'document.getElementById("enabled")?.textContent==="true" && document.getElementById("clip")?.readyState>=HTMLMediaElement.HAVE_METADATA');
+  const log = 'document.getElementById("log").textContent';
+  const recorded = text => fixtureReady({ evaluate }, text, `${log}===${JSON.stringify(text)}`);
+  async function press(id) {
+    const point = await evaluate(`(() => {
+      const box = document.getElementById("${id}").getBoundingClientRect();
+      return { x: box.x + box.width/2, y: box.y + box.height/2 };
+    })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    }
+  }
+
+  await evaluate('document.getElementById("start").click()');
+  await recorded('NotAllowedError ');
+  await press('start');
+  await recorded('NotAllowedError in ');
+  expect(await evaluate('document.pictureInPictureElement?.id')).toBe('clip');
+  await evaluate(`Object.defineProperty(document, 'visibilityState', {value:'hidden', configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'))`);
+  expect(await evaluate('document.pictureInPictureElement.paused')).toBe(false);
+  await press('stop');
+  await recorded('NotAllowedError in out ');
+  expect(await evaluate('document.getElementById("clip").paused')).toBe(true);
+  await evaluate("delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))");
+
+  // A later refusal must not cancel the exit queued behind the first request.
+  await press('switch');
+  const history = 'NotAllowedError in out in out InvalidStateError ';
+  await recorded(history);
+  expect(await evaluate('document.pictureInPictureElement')).toBeNull();
+
+  // Enter outside the app command, as the browser's own controls do.
+  await send('Runtime.evaluate', {
+    expression: 'document.getElementById("clip").requestPictureInPicture()', userGesture: true, awaitPromise: true,
+  });
+  await recorded(history + 'in ');
+  await press('toggle');
+  await recorded(history + 'in out ');
+  expect(await evaluate('document.pictureInPictureElement')).toBeNull();
+}, 30000);
+
+test('a browser without picture in picture reports false and one error', async () => {
+  await send('Page.enable');
+  const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'Object.defineProperty(document,"pictureInPictureEnabled",{value:false})',
+  });
+  try {
+    await openUrl(`http://127.0.0.1:${server.port}/pip/?disabled`, 'document.getElementById("clip")?.readyState>=HTMLMediaElement.HAVE_METADATA');
+    expect(await evaluate('document.getElementById("enabled").textContent')).toBe('false');
+    await evaluate('document.getElementById("start").click()');
+    await fixtureReady({ evaluate }, 'PiP refusal', 'document.getElementById("log").textContent==="NotSupportedError "');
+    expect(await evaluate('document.pictureInPictureElement')).toBeNull();
+  } finally {
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    await send('Page.disable');
+  }
+});
 
 test('the unchanged device adapter runs as an app-owned package beside a legacy widget', async () => {
   await openUrl(

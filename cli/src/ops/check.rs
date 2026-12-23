@@ -586,7 +586,24 @@ pub(super) fn check_source(
                         }
                         regions = app.regions;
                     }
-                    Err(message) => refuse(message, None, None, Default::default()),
+                    Err(message) => {
+                        refuse(message, None, None, Default::default());
+                        // Missing commands can mask the lack of a Linux media presenter.
+                        if plan
+                            .nodes
+                            .iter()
+                            .any(|node| node.node_type == exact_schema::NodeType::Video as u8)
+                        {
+                            refuse(
+                                "The Linux host has no media player.".into(),
+                                Some("node.video".into()),
+                                Some(
+                                    "Omit the player and its controls from the Linux entry.".into(),
+                                ),
+                                Default::default(),
+                            );
+                        }
+                    }
                 }
             }
         } else if host == "android" {

@@ -55,6 +55,7 @@ pub(crate) fn script(
     };
     let hover = kinds.contains(&E::Hover);
     let retire = (if cold { hover } else { plan_hover })
+        || events::picture_lifecycle(&kinds)
         || kinds.contains(&E::Beforeunload)
         || kinds.contains(&E::Resize)
         || kinds.contains(&E::Pointerdown);

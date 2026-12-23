@@ -636,3 +636,62 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
         assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn native_checks_explain_how_to_omit_picture_in_picture() {
+    let source = r#"component App:
+  state status = "Inline"
+  action start:
+    requestPictureInPicture("clip")
+  action stop:
+    exitPictureInPicture()
+  action entered:
+    status = "Floating"
+  action left:
+    status = "Inline"
+  action refused(reason: string):
+    status = reason
+  view:
+    column:
+      video "/clip.mp4" id="clip" playsinline=true enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused
+      button "Start" press=start
+      button "Stop" press=stop
+      text status
+"#;
+    for host in ["ios", "android", "macos", "linux"] {
+        let check = |src: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", src.as_bytes())],
+            )
+            .0
+        };
+        let out = check(source);
+        if host == "linux" {
+            let error = finding(&out, "node.video").unwrap();
+            assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
+            assert!(out
+                .findings
+                .iter()
+                .any(|d| d.message.contains("requestPictureInPicture")));
+            let fixed = check("component App:\n  view:\n    text \"Film\"\n");
+            assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+            continue;
+        }
+        for key in [
+            "command.requestPictureInPicture",
+            "command.exitPictureInPicture",
+            "handlers.event.enterpictureinpicture",
+            "handlers.event.leavepictureinpicture",
+            "handlers.event.pictureinpictureerror",
+        ] {
+            let error = finding(&out, key).unwrap();
+            assert!(
+                error.range.is_some() && error.message.contains("inline"),
+                "{host}: {error:?}"
+            );
+        }
+        let fixed = check("component App:\n  view:\n    video \"/clip.mp4\" playsinline=true\n");
+        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+    }
+}

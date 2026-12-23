@@ -11,8 +11,58 @@ function mediaErrorCode(el) {
   return (code && mediaErrorCodes[code]) || 'error';
 }
 
+/*picture{*/
+function currentPicture() {
+  return r.getRootNode().pictureInPictureElement;
+}
+
+function pictureError(el, reason) {
+  if (mediaMounted.has(el)) {
+    el.dispatchEvent(new CustomEvent('pictureinpictureerror', { detail: reason }));
+  }
+}
+
+function closePicture(el, st) {
+  if (currentPicture() !== el) return;
+  return st.closing ??= document.exitPictureInPicture()
+    .catch(error => pictureError(el, error.name))
+    .finally(() => { st.closing = null; });
+}
+
+/*}else{*//*}picture*/
+
+/*picture-command{*/
+function requestPicture(id, key) {
+  focusById(id, key, queuePicture);
+}
+
+// Start during the press. A later exit must see the result of that start.
+let pendingPicture;
+function queuePicture(el) {
+  async function run() {
+    const target = el ?? currentPicture();
+    const st = mediaStates.get(target);
+    if (!st) return;
+    if (!el) return closePicture(target, st);
+    if (el.localName !== 'video' || el.srcObject || !document.pictureInPictureEnabled || !el.requestPictureInPicture) {
+      return pictureError(el, 'NotSupportedError');
+    }
+    try {
+      await el.requestPictureInPicture();
+    } catch (error) {
+      pictureError(el, error.name);
+    }
+  }
+  const done = pendingPicture ? pendingPicture.then(run) : run();
+  pendingPicture = done;
+  done.then(() => {
+    if (pendingPicture === done) pendingPicture = null;
+  });
+}
+/*}else{*//*}picture-command*/
+
 function mediaInactive(el) {
-  if (mediaHidden || !el.isConnected || el.hidden) return true;
+  if (mediaHidden/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/ || !el.isConnected || el.hidden) return true;
   let cur = el;
   while (cur && cur !== document) {
     if (cur.inert || cur.hidden || cur.getAttribute?.('data-route-top') === 'false') return true;
@@ -52,6 +102,15 @@ function mediaState(el) {
     el.addEventListener('loadedmetadata', st.onMeta);
     mediaStates.set(el, st);
     mediaMounted.add(el);
+    /*picture{*/
+    if (el.localName === 'video') {
+      el.addEventListener('enterpictureinpicture', () => {
+        if (st.retired) closePicture(el, st);
+        else mediaSyncPlayback(el, st);
+      });
+      el.addEventListener('leavepictureinpicture', () => mediaSyncPlayback(el, st));
+    }
+    /*}else{*//*}picture*/
     if (!mediaVisibilityHooked && typeof document === 'object') {
       mediaVisibilityHooked = true;
       document.addEventListener('visibilitychange', () => {
@@ -68,6 +127,7 @@ function mediaSyncPlayback(el, st) {
   const props = st.props;
   const inactive = mediaInactive(el);
   if (inactive) {
+    /*picture{*/closePicture(el, st);/*}else{*//*}picture*/
     if (!el.paused) {
       el.pause();
       st.inactivePaused = true;
@@ -88,7 +148,7 @@ function mediaSyncPlayback(el, st) {
     return;
   }
   st.inactivePaused = false;
-  const paused = !!props.paused || st.visibilityBlocked;
+  const paused = !!props.paused || st.visibilityBlocked/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/;
   if (paused !== st.paused || props.src !== st.applied.src) {
     st.paused = paused;
     if (paused) {
@@ -176,6 +236,7 @@ function mediaUnmount(node) {
   const st = mediaStates.get(node);
   if (st) {
     st.retired = true;
+    /*picture{*/closePicture(node, st);/*}else{*//*}picture*/
     st.observer?.disconnect();
     st.observer = null;
     if (st.onMeta) node.removeEventListener('loadedmetadata', st.onMeta);
