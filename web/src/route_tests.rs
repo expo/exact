@@ -443,6 +443,8 @@ fn seeded_materials_publish_their_table_rows() {
     for unpainted in ["\"none\"", "(fixed ? \"glass\" : \"none\")"] {
         let html = publish(unpainted);
         assert!(!html.contains("material") && !html.contains("<script"));
+        // A button that cannot paint keeps the plain reset.
+        assert!(!publish_on("button press=flip", unpainted).contains("--exact-tint"));
     }
     assert_eq!(publish("(fixed ? \"none\" : \"glass\")"), glass);
 }

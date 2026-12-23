@@ -167,8 +167,12 @@ pub(crate) fn install_materials(plan: &Plan) -> String {
 pub(crate) fn pressable_reset(plan: &Plan, site: usize) -> String {
     use crate::projection::{props, RESET};
     let id = exact_kernel_style::PropId::BackgroundMaterial;
-    if !props::has_prop(plan, site, id) || props::literal(plan, site, id).as_deref() == Some("none")
-    {
+    let unpainted = props::binding(plan, site, id).is_none_or(|row| {
+        let fixed = crate::bindings::fixed_value(plan, row.expr);
+        fixed.is_some_and(|name| name.as_str() == Some("none"))
+            || props::literal(plan, site, id).as_deref() == Some("none")
+    });
+    if unpainted {
         return RESET.into();
     }
     let tint = "--exact-tint:initial;background:var(--exact-tint,none)";
