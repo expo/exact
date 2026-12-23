@@ -63,7 +63,7 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
     })
 }
 
-pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
+pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>(
     input: exact_plan::input::PlanView<'_>,
     lookup: impl Fn(&str) -> Option<Lower>,
     host: AdmissionHost,
@@ -77,7 +77,7 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         return Err("kernel schema digest differs; recompile the plan".into());
     }
     theme::in_batch(&links, p, || {
-        inspection::inspect_rows::<DATA, SELECT>(p, lookup, host, scan, links, site)
+        inspection::inspect_rows::<DATA, SELECT, DOCUMENT>(p, lookup, host, scan, links, site)
     })
 }
 
@@ -87,7 +87,7 @@ pub(super) fn inspect(
     scan: &mut code::Scan,
     links: Links,
 ) -> Result<Admission, String> {
-    inspect_selected::<true, { u32::MAX }>(
+    inspect_selected::<true, { u32::MAX }, false>(
         p.into(),
         lookup,
         links.admission_host(),
