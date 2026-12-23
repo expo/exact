@@ -566,6 +566,7 @@ class ExactCanvasView(
 
     private fun applyScrollStep(node: SceneNode, step: ScrollStepResult, syncOverlays: Boolean = true) {
         if (!LIST_PLACEMENT || node.id == activeScrollId) stopFling()
+        if (SCROLL_SNAP) scene.cancelSnapSettle(node, step.nextX != node.scrollX, step.nextY != node.scrollY)
         val report = node.moveScroll(step.nextX, step.nextY)
         scrolledLocally(node, syncOverlays)
         if (report) reports.offer(node, force = true)
@@ -1168,7 +1169,7 @@ class ExactCanvasView(
         }
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                if (SCROLL_SNAP && (!flinging || LIST_REVEALS && downHit?.landing != null)) scene.forgetSnapDrag()
+                if (SCROLL_SNAP && (!flinging || LIST_REVEALS && downHit?.landing != null)) scene.cancelSnapSettle()
                 stopScroll()
                 downX = event.x
                 downY = event.y

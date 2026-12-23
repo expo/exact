@@ -60,7 +60,7 @@ internal fun testScrollSnap() {
         scene.readSnap(id, 64, row)
     }
     fun drag(from: Int, px: Int, velocity: Float, expected: Int) {
-        scene.forgetSnapDrag()
+        scene.cancelSnapSettle()
         rail.moveScroll(from / density, 32f)
         scene.beginSnap(rail, true, scroller, density)
         release(px, velocity, expected)
@@ -72,13 +72,21 @@ internal fun testScrollSnap() {
     drag(675, 775, 8000f, 1350) // The card the drag leaves does not stop it.
     drag(674, 775, 8000f, 1350) // Nor when a pixel's rounding left it just short.
     drag(673, 775, 8000f, 675) // Two display pixels are outside the rounding allowance.
-    // A drag that interrupts a settle to 675 at 400 counts from 675. After the app moves the strip, it does not.
-    for ((offset, expected) in listOf(400 to 1350, 0 to 675)) {
+    fun interrupt(offset: Int, expected: Int) {
         rail.moveScroll(offset / density, 32f)
-        scroller.startScroll(400, 90, 275, 0)
+        scroller.startScroll(400, 90, scroller.finalX - 400, 0)
         scene.beginSnap(rail, true, scroller, density)
         release(450, 8000f, expected)
     }
+    drag(0, 100, 8000f, 675)
+    interrupt(400, 1350)
+    drag(0, 100, 2300f, 675) // The fling lands exactly on the stop without a correction.
+    interrupt(400, 1350)
+    drag(0, 100, 8000f, 675)
+    interrupt(0, 675) // The app moved the strip.
+    // Start at the middle card and drag back before flinging forward past it.
+    drag(675, 300, 8000f, 1350)
+    interrupt(400, 675) // A fling toward a normal card can still be stopped at the middle card.
     stop(3, 0)
     rail.moveScroll(120f, 32f)
     check(scroller.releaseScroll(scene, rail, true, 0f, 140, density))
@@ -115,6 +123,16 @@ internal fun testScrollSnap() {
     area(1, 1, 150f)
     check(scene.snapTarget(rail, false, 210f) == 210f)
     check(scene.snapTarget(rail, false, 260f) == 250f)
+    area(1, 1, 30f, 1)
+    rail.moveScroll(12f, 190f)
+    scene.beginSnap(rail, false, scroller, 1f)
+    rail.moveScroll(12f, 100f)
+    check(scroller.releaseScroll(scene, rail, false, 800f, 50, 1f))
+    check(scroller.finalY == 300) // Outside proximity, the native fling continues.
+    scroller.startScroll(12, 130, 0, 170)
+    rail.moveScroll(12f, 130f)
+    scene.beginSnap(rail, false, scroller, 1f)
+    requireHybridEquals(140f, scene.snapTarget(rail, false, 140f), "slow drag after a free fling")
     area(1, 1, 150f, 1)
     scene.beginSnap(rail, false, scroller, 1f)
     check(scene.snapTarget(rail, false, 300f) == 190f)

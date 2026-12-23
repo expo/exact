@@ -22,6 +22,7 @@ open class ScrollSnapHost : ExactPickerHost() {
     private val groups = HashMap<Int, MutableMap<Int, Area>>()
     private var dragOwner: Any? = null
     private var dragAcross = false
+    private var settling = false
     private var dragFrom = Float.NaN
     private var pixel = 0f
 
@@ -63,20 +64,23 @@ open class ScrollSnapHost : ExactPickerHost() {
         }
     }
 
-    internal fun forgetSnapDrag() {
-        dragOwner = null
+    // A write can move away and back between touch-down and axis lock.
+    internal fun cancelSnapSettle(node: SceneNode? = null, x: Boolean = true, y: Boolean = true) {
+        if (node != null && node.inputToken !== dragOwner) return
+        val written = if (dragAcross) x else y
+        if (written) settling = false
     }
 
     internal fun beginSnap(node: SceneNode, across: Boolean, scroller: OverScroller, density: Float) {
         val owner = node.inputIdentity()
         val offset = if (across) node.scrollX else node.scrollY
         dragFrom = offset
-        if (owner === dragOwner && across == dragAcross) {
+        if (settling && owner === dragOwner && across == dragAcross) {
             val at = if (across) scroller.currX else scroller.currY
             val end = if (across) scroller.finalX else scroller.finalY
-            // An app scroll between touch-down and axis lock supersedes the interrupted destination.
             if (at != end && at == (offset * density).roundToInt()) dragFrom = end / density
         }
+        settling = false
         dragOwner = owner
         dragAcross = across
         pixel = 1f / density
@@ -94,6 +98,7 @@ open class ScrollSnapHost : ExactPickerHost() {
         val sameDrag = dragOwner != null && dragOwner === node.inputToken && across == dragAcross
         var first = projected
         var nearest = projected
+        var nearestAlways = false
         var distance = Float.POSITIVE_INFINITY
         for (area in group.values) {
             val align = if (across) area.xAlign else area.yAlign
@@ -121,10 +126,16 @@ open class ScrollSnapHost : ExactPickerHost() {
             val delta = abs(target - projected)
             if (delta < distance || (delta == distance && target < nearest)) {
                 nearest = target
+                nearestAlways = area.stop
                 distance = delta
+            } else if (target == nearest && area.stop) {
+                nearestAlways = true
             }
         }
+        // Count an always stop once, even when the native fling lands on it exactly.
+        val snap = port.mandatory || distance <= length / 3
+        settling = first != projected || snap && nearestAlways
         if (first != projected) return first
-        return if (port.mandatory || distance <= length / 3) nearest else projected
+        return if (snap) nearest else projected
     }
 }
