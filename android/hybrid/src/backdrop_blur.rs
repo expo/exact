@@ -7,14 +7,15 @@ const BACKDROP_TAIL_MAGIC: u32 = 0x4558_4242;
 const PROGRESSIVE_BLUR: u32 = 37;
 
 impl crate::Session {
-    /// Append the whole `(node, radius in dp)` list when it differs from the last one sent. A whole
-    /// delta without the tail tells the canvas that no box blurs its backdrop.
+    /// Append the whole `(node, radius in dp)` list when it differs from the last one sent. A box of
+    /// radius zero is not in it. A whole delta without the tail tells the canvas that no box blurs
+    /// its backdrop.
     pub(crate) fn encode_backdrop_tail(&mut self, buf: &mut Vec<u8>, whole: bool) {
         let current: Vec<(u32, f32)> = self
             .snapshot
             .rows::<Material>()
             .iter()
-            .filter(|(_, (row, _))| row.material == PROGRESSIVE_BLUR)
+            .filter(|(_, (row, _))| row.material == PROGRESSIVE_BLUR && row.blur_radius > 0.0)
             .map(|(&id, (row, _))| (id as u32, row.blur_radius))
             .collect();
         let changed = current != self.sent_backdrops;

@@ -525,7 +525,7 @@ impl<'a> NodeContext<'a> {
         let label = range_rows::plain_label(plan, node_id, tag);
         for id in node.bindings.iter().chain(label.map(|l| l.text)) {
             let b = plan.binding(id);
-            if props::inert_binding(&b)
+            if props::inert_binding(plan, &b)
                 || label.is_some_and(|l| l.omits(&b))
                 || crate::markup::row::source_binding(row_markup.is_some(), &b)
             {

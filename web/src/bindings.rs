@@ -540,7 +540,7 @@ pub(crate) fn node_inputs<'a>(
     bindings
         .iter()
         .map(|id| plan.binding(id))
-        .filter(|b| !crate::mode::pin(b) && !crate::projection::props::inert_binding(b))
+        .filter(|b| !crate::mode::pin(b) && !crate::projection::props::inert_binding(plan, b))
         .map(|b| b.expr)
         .chain(crate::mode::inputs(plan, site))
         .chain(crate::projection::props::artwork::role_inputs(plan, site))

@@ -312,8 +312,9 @@ pub(crate) fn editor_scope(control: bool, editable: bool) -> Result<(), String> 
         Ok(())
     }
 }
-pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
+pub(crate) fn inert_binding(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
     hatch(binding)
+        || crate::materials::omitted_binding(plan, binding)
         || (binding.kind == exact_plan::BindingKind::Prop
             && (binding.id == PropId::FocusGuide as u16
                 || binding.id == PropId::GlassGroup as u16
@@ -677,10 +678,7 @@ pub(crate) fn attribute(
     if inert(id)
         || id == PropId::ScrollDocument && value.as_bool() == Some(false)
         || id == PropId::BackgroundMaterial
-            && matches!(
-                value.as_str(),
-                Some("glass" | "sidebar" | "none" | "progressive-blur")
-            )
+            && value.as_str().is_some_and(crate::materials::omitted_name)
     {
         return Ok(String::new());
     }
@@ -960,7 +958,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::BackgroundMaterial {
         crate::expr::finite(plan, code, scope, &mut |value| match value.as_str() {
-            Some("glass" | "sidebar" | "none" | "progressive-blur") => Ok(String::new()),
+            Some(name) if crate::materials::omitted_name(name) => Ok(String::new()),
             _ => Err("use an authored background-color for the web surface".into()),
         })?;
         return Ok("...{}".into());

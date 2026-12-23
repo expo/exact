@@ -428,18 +428,18 @@ pub(super) fn material_row_in(
             (2, (value as f32).clamp(0.0, 10000.0))
         };
     }
-    // `progressive-blur` (37) reads the authored radius; unset or non-positive uses 16 pt.
+    // `progressive-blur` (37) reads the authored radius; unset uses 16 pt, and zero or less draws no blur.
     if row.material == 37 {
         row.blur_radius = match set.get(PropId::ProgressiveBlurRadius as u16) {
             Some(Value::Float(bits)) => {
                 let v = f64::from_bits(*bits);
-                if v.is_finite() && v > 0.0 {
+                if v.is_finite() {
                     (v as f32).clamp(0.0, 100.0)
                 } else {
                     16.0
                 }
             }
-            Some(Value::Int(v)) if *v > 0 => (*v as f32).clamp(0.0, 100.0),
+            Some(Value::Int(v)) => (*v as f32).clamp(0.0, 100.0),
             _ => 16.0,
         };
     }

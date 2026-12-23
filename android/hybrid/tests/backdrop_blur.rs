@@ -90,3 +90,13 @@ fn the_tail_carries_each_box_and_its_radius() {
         assert_eq!(rows[0].1, radius, "{attr}");
     }
 }
+
+#[cfg(all(exact_native, exact_backdrop_blur))]
+#[test]
+fn a_radius_of_zero_or_less_draws_no_blur() {
+    for attr in [" progressiveBlurRadius=0", " progressiveBlurRadius=-4"] {
+        let mut session = boot(&blur_app(attr)).unwrap();
+        let delta = session.take_and_acknowledge_delta().expect("initial delta");
+        assert!(!delta.windows(4).any(|w| w == MAGIC), "{attr}");
+    }
+}

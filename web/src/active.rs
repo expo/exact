@@ -247,7 +247,7 @@ impl Active {
         let is_text_input = node.node_type == NodeType::TextInput as u8;
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
-            if crate::projection::props::inert_binding(&binding)
+            if crate::projection::props::inert_binding(plan, &binding)
                 || crate::projection::props::dataset(&binding)
                 || crate::bindings::fixed_style(plan, &binding)
             {
@@ -1186,7 +1186,7 @@ fn reach(plan: &Plan) -> Reached {
     for (_, node) in plan.view_nodes().filter(|(_, n)| visible(n.arm)) {
         codes.extend(
             crate::plan::bindings(plan, &node)
-                .filter(|b| !crate::projection::props::inert_binding(b))
+                .filter(|b| !crate::projection::props::inert_binding(plan, b))
                 .map(|b| b.expr),
         );
         codes.extend(crate::drawing::codes(plan, &node));
