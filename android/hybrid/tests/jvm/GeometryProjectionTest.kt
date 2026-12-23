@@ -696,6 +696,7 @@ internal fun testKeyboardMotion() {
         scene.nodes[id] = this
     }
     val root = node(1, 0).apply { clipEnabled = true }
+    scene.roots = intArrayOf(root.id)
     val bar = node(2, 1)
     val list = node(3, 1).apply {
         flags = FLAG_SCROLLS
