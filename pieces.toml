@@ -1554,6 +1554,7 @@ grow = [
   [48, "Rotate an authored hinge with its safe edges and preserve unequal panes on reload (LLP 1245.000 S1)."],
   [255, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
   [212, "Design checks can compare text lines with nearby elements in one presented browser frame without drawing the text again."],
+  [137, "Hostless tests can keep a mutation pending while the app handles a second press and then deliver the original reply."],
 ]
 
 [[piece]]
