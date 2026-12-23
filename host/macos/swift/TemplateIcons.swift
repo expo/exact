@@ -42,11 +42,16 @@ func macTemplateIcon(_ name: String, _ points: CGFloat, tint: NSColor? = nil) ->
   let image = NSImage(size: size, flipped: true) { rect in
     guard let context = NSGraphicsContext.current?.cgContext else { return false }
     context.concatenate(icon.viewBoxTransform(rect.size))
-    context.setFillColor((tint ?? .black).cgColor)
+    // Shapes can overlap, so a translucent tint covers the finished icon once.
+    let color = (tint ?? .black).cgColor
+    context.setAlpha(color.alpha)
+    context.beginTransparencyLayer(auxiliaryInfo: nil)
+    context.setFillColor(color.copy(alpha: 1) ?? color)
     for case let shape? in icon.nodes.map(\.shape) {
       context.addPath(shape.path)
       context.fillPath(using: shape.evenOdd ? .evenOdd : .winding)
     }
+    context.endTransparencyLayer()
     return true
   }
   image.isTemplate = tint == nil

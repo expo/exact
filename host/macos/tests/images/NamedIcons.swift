@@ -9,7 +9,7 @@ extension ExactMacAppDelegate {
       else { fatalError("missing \(name)") }
       return view
     }
-    // Compare the frame, its hole, the dot and the empty margin of shape.svg.
+    // Compare the frame, its hole, the dot and the empty margin of shape.svg. It fills the dot twice.
     func check(_ name: String, _ image: NSImage?, _ size: CGSize?, tint: NSColor? = nil) {
       guard let image else { fatalError("\(name) has no image") }
       let (w, h) = (120, 80)
@@ -25,17 +25,20 @@ extension ExactMacAppDelegate {
         let at = (Int((y + 1) * 10) * w + Int((x + 2) * 10)) * 4
         return (0..<4).map { bytes[at + $0] }
       }
+      let color = (tint ?? .black).usingColorSpace(.sRGB)!
+      let alpha = color.alphaComponent * 255
       let filled = [pixel(0.5, 3), pixel(6, 3), pixel(8.5, 1)]
       let empty = [pixel(3, 3), pixel(-1, 3), pixel(8.5, 5)]
-      guard filled.allSatisfy({ $0[3] == 255 }), empty.allSatisfy({ $0[3] == 0 }) else {
+      guard filled.allSatisfy({ abs(CGFloat($0[3]) - alpha) < 2 }), empty.allSatisfy({ $0[3] == 0 })
+      else {
         fatalError("\(name) drew \(filled) and left \(empty)")
       }
       if let size, abs(image.size.width - size.width) + abs(image.size.height - size.height) > 0.1 {
         fatalError("\(name) is \(image.size), expected \(size)")
       }
-      if let tint = tint?.usingColorSpace(.sRGB) {
-        let want = [tint.redComponent, tint.greenComponent, tint.blueComponent].map {
-          Int($0 * 255)
+      if tint != nil {
+        let want = [color.redComponent, color.greenComponent, color.blueComponent].map {
+          Int($0 * alpha)
         }
         guard zip(filled[0], want).allSatisfy({ abs(Int($0) - $1) < 3 }) else {
           fatalError("\(name) is \(filled[0]), expected \(want)")
@@ -67,6 +70,9 @@ extension ExactMacAppDelegate {
     check(
       "blue", symbol("blue"), CGSize(width: 18, height: 12),
       tint: NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+    check(
+      "veil", symbol("veil"), CGSize(width: 18, height: 12),
+      tint: NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 128 / 255))
     let items = window.toolbar?.items ?? []
     guard let action = items.first(where: { $0.label == "Bar" }) else {
       fatalError("the toolbar has \(items.map { "\($0.itemIdentifier.rawValue) \($0.label)" })")
