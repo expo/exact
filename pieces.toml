@@ -1468,6 +1468,7 @@ grow = [
   [69, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [9, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
   [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
+  [4, "A read-only date or time input keeps its value on iOS and macOS."],
 ]
 
 [[piece]]
