@@ -73,7 +73,9 @@ component App:
           text ("Save " + label) id="tip" role="tooltip" popover="hint"
 ```
 
-Hovering or focusing the button from the keyboard opens the row’s hint above the scrolling content. Leaving the button, moving focus away or pressing Escape dismisses it. The button keeps its press action. Touch does not start a hover timer. AppKit uses the system tooltip delay unless you supply the delay settings below.
+Hovering or focusing the button from the keyboard opens the row’s hint above the scrolling content. Leaving the button, moving focus away or pressing Escape dismisses it. The button keeps its press action. Touch does not start a hover timer.
+
+Set `web_tooltips.hover_delay_ms` and `web_tooltips.focus_delay_ms` in `app.json` to choose each delay. Both accept whole milliseconds from 0 through 65535. AppKit uses the system tooltip delay for each setting you omit. The other `web_tooltips` options below apply only on the web.
 
 On the web you can also give the hint `id="hint" role="tooltip" popover="manual"` and reference it from the control with `aria-describedby="hint"`. Inside a dialog, put both elements in that dialog. In a keyed list, give each row its own pair. The browser shows the hint near the pointer after 380 ms or centered on a keyboard-focused control after 180 ms.
 
@@ -91,7 +93,7 @@ With these settings, any key dismisses a pending or open hint and continues to i
 
 Set `web_tooltips.ignore_drags` to `true` to prevent hover hints from opening as you drag across controls. Set `web_tooltips.dismiss_on_background_move` to `true` to cancel a pending or visible keyboard hint when the pointer moves over the page background. Keyboard focus stays on the control. Both settings default to `false`.
 
-Set `web_tooltips.focus_delay_ms` and `hover_delay_ms` to choose each delay in milliseconds. With `follow_on_resize: true`, a focused or hovered hint follows its target while the viewport or target resizes. Set `pointer_center_max_width: 160` to center pointer hints on controls up to 160 CSS pixels wide. Wider controls use the pointer’s entry position.
+With `follow_on_resize: true`, a focused or hovered hint follows its target while the viewport or target resizes. Set `pointer_center_max_width: 160` to center pointer hints on controls up to 160 CSS pixels wide. Wider controls use the pointer’s entry position.
 
 ## Preview another app
 

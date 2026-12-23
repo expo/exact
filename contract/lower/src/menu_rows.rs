@@ -172,7 +172,7 @@ pub(crate) fn interest(view: &[Node]) -> Result<Option<contract_syntax::Span>, L
         while let Some(node) = pending.pop() {
             if matches!(
                 node,
-                Node::Each { .. } | Node::When { .. } | Node::Match { .. }
+                Node::Each { .. } | Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. }
             ) {
                 scopes.extend(node.child_lists());
                 continue;

@@ -321,6 +321,7 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
     }
     swift_sources!(swift; selected.archive_plan.interest => [include_str!("../swift/Interest.swift")]
         else r#"
+typealias MacInterestControl = MacChoiceBox
 struct MacInterest {
   var shown: UInt32? { nil }
   @inline(__always) func update(_ host: SessionView, _ hit: NSView?, keyboard: Bool) {}
@@ -845,6 +846,8 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
             "(host.dialogHostStorage as? MacDialogHost)?.presentedCount ?? 0", "0";
         "appOpenDialogsCount(_ host: SessionView) -> Int" =>
             "(host.dialogHostStorage as? MacDialogHost)?.openDialogCount ?? 0", "0";
+        "appHasDialogSurfaces(_ host: SessionView) -> Bool" =>
+            "((host.dialogHostStorage as? MacDialogHost)?.surfaceCount ?? 0) > 0", "false";
         "requestCloseAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.requestCloseDialog(dialogId) ?? false", "false";
         "requestCloseTopmostAppDialog(_ host: SessionView)" =>

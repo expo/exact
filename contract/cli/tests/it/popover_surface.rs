@@ -155,6 +155,29 @@ component App
 }
 
 #[test]
+fn interestfor_resolves_each_match_arm_separately() {
+    let app = r#"enum Mode = Edit | View
+component App:
+  state mode: Mode = Mode.Edit
+  view:
+    main:
+      match mode:
+        Edit:
+          column:
+            button "Edit" interestfor="tip"
+            text "Change" id="tip" popover="hint"
+        View:
+          column:
+            button "View" interestfor="tip"
+            text "Inspect" id="tip" popover="hint"
+"#;
+    contract::compile(app).unwrap();
+    let sibling = app.replace(r#""Inspect" id="tip""#, r#""Inspect" id="other""#);
+    let error = contract::compile(&sibling).unwrap_err();
+    assert!(error.message.contains("interestfor"), "{error}");
+}
+
+#[test]
 fn interestfor_names_a_tooltip_in_the_same_row() {
     let app = r#"component App:
   view:

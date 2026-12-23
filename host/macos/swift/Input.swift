@@ -381,9 +381,6 @@ final class ExactWindow: NSWindow {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if macVideoBlocksFocus(responder) { return false }
     let accepted = super.makeFirstResponder(responder)
-    if accepted, let host = sessionView {
-      host.interest.update(host, firstResponder as? NSView, keyboard: true)
-    }
     syncAppEditorKeys(self)
     return accepted
   }

@@ -114,7 +114,7 @@
         if (label) tip.setAttribute('data-tooltip-shortcut',label);
       }/*}else{*//*}chord*/
       /*interest{*/entry.showing = true;
-      if (tip.popover === 'hint') tip.setAttribute('data-exact-hint', '');
+      if (tip.matches('[popover=hint]')) tip.setAttribute('data-exact-hint', '');
       /*}else{*//*}interest*/tip.showPopover();
       position(entry);
       /*follow{*/tracking = requestAnimationFrame(trackPosition);

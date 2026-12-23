@@ -145,6 +145,7 @@ protocol MacAccessibilityLeaf: AnyObject {
 }
 
 typealias MacChoiceBox = SceneBoxView
+typealias MacInterestControl = MacChoiceBox
 
 let macHasTabRanks = false
 let macosHasTypography = false

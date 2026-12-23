@@ -1111,6 +1111,26 @@ component Panel(shown: bool)
 }
 
 #[test]
+fn interestfor_checks_the_shared_tooltip_settings() {
+    let parse = |settings| {
+        super::MacosAppConfig::parse_json(&format!(r#"{{"web_tooltips":{settings}}}"#), "hint")
+    };
+    for invalid in [
+        r#"{"hover_delay":100}"#,
+        r#"{"hover_delay_ms":-1}"#,
+        r#"{"focus_delay_ms":"120"}"#,
+        r#"{"focus_delay_ms":65536}"#,
+        "false",
+    ] {
+        let error = parse(invalid).unwrap_err();
+        assert!(error.contains("web_tooltips"), "{error}");
+    }
+    let config =
+        parse(r#"{"hover_delay_ms":0,"focus_delay_ms":65535,"placement":"below"}"#).unwrap();
+    assert_eq!(config.tooltip_delays, [Some(0), Some(65535)]);
+}
+
+#[test]
 fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
     let config = super::MacosAppConfig::parse_json(
         r#"{"web_tooltips":{"hover_delay_ms":475,"focus_delay_ms":150}}"#,

@@ -78,7 +78,7 @@ export async function intrinsicWidths(publish, visit) {
   });
 }
 
-export async function interestHints(build, visit, engine) {
+export async function interestHints(build, visit, engine, mounted) {
   const source = `component App:
   state rows: string[2] = ["a", "b"]
   state saved = ""
@@ -98,8 +98,9 @@ export async function interestHints(build, visit, engine) {
       button "Pin" interestfor="pin" popovertarget="pin"
       text "Pinned" id="pin" popover="hint"
 `;
-  const {result, out} = build('interest-' + engine, source, false, {
-    'app.json': JSON.stringify({name: 'Hints', app: {id: 'dev.exact.hints', name: 'Hints'}, web_tooltips: {hover_delay_ms: 500}}),
+  const {result, out} = build(`interest-${engine}-${mounted}`, source, false, {
+    'app.json': JSON.stringify({name: 'Hints', app: {id: 'dev.exact.hints', name: 'Hints'},
+      web_mounted_references: mounted, web_tooltips: {hover_delay_ms: 500}}),
   });
   expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
   await visit(readFileSync(out + '/index.html', 'utf8'), async (page, url) => {
@@ -108,6 +109,8 @@ export async function interestHints(build, visit, engine) {
     await page.goto(url.href);
     const open = page.locator(':popover-open');
     const second = page.getByRole('button', {name: 'b', exact: true});
+    // A browser can support popovers but reflect an unknown mode as manual.
+    await page.getByText('Save b').evaluate(tip => Object.defineProperty(tip, 'popover', {value: 'manual'}));
     const moveTo = async target => {
       const r = await target.boundingBox();
       await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
@@ -118,6 +121,7 @@ export async function interestHints(build, visit, engine) {
     expect(await open.count()).toBe(0);
     await page.clock.runFor(1);
     expect(await open.allTextContents()).toEqual(['Save b']);
+    expect(await open.evaluate(tip => getComputedStyle(tip).pointerEvents)).toBe('none');
     const clip = await page.getByTestId('clip').boundingBox(), tip = await open.boundingBox();
     expect(tip.y + tip.height).toBeGreaterThan(clip.y + clip.height);
     await page.mouse.move(400, 200);

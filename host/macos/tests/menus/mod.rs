@@ -561,7 +561,7 @@ fn interestfor_window() {
     .unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        r#"{"app":{"name":"Hints","id":"org.example.hints"},"web_tooltips":{"hover_delay_ms":200,"focus_delay_ms":120}}"#,
+        r#"{"app":{"name":"Hints","id":"org.example.hints"},"web_tooltips":{"hover_delay_ms":200}}"#,
     ).unwrap();
     exercise_window(
         app.path(),

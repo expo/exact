@@ -145,9 +145,13 @@ final class MacDialogHost {
   private var requestSeq: UInt64 = 0
   private(set) var presentedCount = 0
 
-  var openDialogCount: Int { openSheets.count + openAlerts.count + openPopovers.count }
+  var surfaceCount: Int { openSheets.count + openAlerts.count + openPopovers.count }
+  var openDialogCount: Int {
+    guard let hint = host?.interest.shown, openPopovers[hint] != nil else { return surfaceCount }
+    return surfaceCount - 1
+  }
   var openDialogIds: Set<UInt32> {
-    openDialogCount == 0 ? [] : Set(openSheets.keys).union(openAlerts.keys).union(openPopovers.keys)
+    surfaceCount == 0 ? [] : Set(openSheets.keys).union(openAlerts.keys).union(openPopovers.keys)
   }
   func isOpenDialog(_ id: UInt32) -> Bool {
     openSheets[id] != nil || openAlerts[id] != nil || openPopovers[id] != nil

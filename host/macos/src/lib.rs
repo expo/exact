@@ -176,11 +176,9 @@ impl MacosAppConfig {
         config.rust_package = value["rust"]["module"]["package"]
             .as_str()
             .map(str::to_owned);
-        config.tooltip_delays = ["hover_delay_ms", "focus_delay_ms"].map(|key| {
-            value["web_tooltips"][key]
-                .as_u64()
-                .and_then(|n| n.try_into().ok())
-        });
+        let tips = contract::TooltipSettings::from_manifest(&value)
+            .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
+        config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
         let app = &value["app"];
         let macos = &value["host"]["macos"];
         let field = |key: &str| app.get(key).unwrap_or_else(|| &value[key]);

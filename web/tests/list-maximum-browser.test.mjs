@@ -1457,10 +1457,10 @@ for (const dev of [false, true]) {
 }
 
 for (const engine of ['chromium', 'firefox', 'webkit']) {
-  test(`interestfor opens only the current row's tooltip in ${engine}`, async () => {
+  for (const mounted of [false, true]) test(`interestfor opens only the current row's tooltip in ${engine} (mounted=${mounted})`, async () => {
     const host = engine === 'chromium' ? browser : await suiteBrowser(engine);
     try {
-      await interestHints(build, (html, run) => visit(html, run, undefined, host), engine);
+      await interestHints(build, (html, run) => visit(html, run, undefined, host), engine, mounted);
     } finally {
       if (host !== browser) await host.close();
     }

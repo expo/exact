@@ -127,6 +127,7 @@ final class SessionView: SessionViewBase {
   private func retirePointerAndSheets() {
     viewport.stop()
     retireAppPresentations(self)
+    interest.dismiss(self)
     if let area = rootTrackingArea {
       pointerRoot.removeTrackingArea(area)
       rootTrackingArea = nil

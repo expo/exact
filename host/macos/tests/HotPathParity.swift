@@ -424,7 +424,7 @@ final class Snapshot {
 let macosHasScroll = true
 let macosHasRouter = false
 let macosHasDialogs = true
-func appOpenDialogsCount(_ host: SessionView) -> Int { 0 }
+func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
 let macosHasTestIdentifiers = false
 let macosHasHeading = true
 let macosHasMaterial = false
@@ -548,6 +548,7 @@ struct MacScrollGeometry { func schedule(_ h: SessionView, node: UInt32) {} }
 final class MacRowImages { var active = false }
 
 class MacChoiceBox: SceneBoxView {}
+typealias MacInterestControl = MacChoiceBox
 final class AppSceneControl: SceneControlView {}
 
 final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {

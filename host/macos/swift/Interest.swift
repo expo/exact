@@ -1,3 +1,26 @@
+// A sheet has its own responder chain, outside the document's window.
+class MacInterestControl: MacChoiceBox {
+  override func becomeFirstResponder() -> Bool {
+    guard super.becomeFirstResponder() else { return false }
+    if let host = enclosingSessionView() { host.interest.update(host, self, keyboard: true) }
+    return true
+  }
+
+  override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    if let host = enclosingSessionView() { host.interest.update(host, nil, keyboard: true) }
+    return true
+  }
+
+  override func keyDown(with event: NSEvent) {
+    if event.keyCode == 53, let host = enclosingSessionView(), window !== host.window {
+      if host.interest.dismiss(host) { return }
+      if appOpenDialogsCount(host) > 0, host.dispatchMacKeyEvent(event) { return }
+    }
+    super.keyDown(with: event)
+  }
+}
+
 // A row may be recycled between pointer entry and the end of the delay.
 final class MacInterest {
   private struct Pair: Equatable {
@@ -16,7 +39,7 @@ final class MacInterest {
 
   private var pointer, focus: Pair?
   private var fromKeyboard = false
-  private var timer: Timer?
+  private(set) var timer: Timer?
   private(set) var shown: UInt32?
 
   @MainActor func update(_ host: SessionView, _ hit: NSView?, keyboard: Bool) {
@@ -68,10 +91,9 @@ final class MacInterest {
 
   @discardableResult
   func dismiss(_ host: SessionView) -> Bool {
-    let pending = timer?.isValid == true
     timer?.invalidate()
     timer = nil
-    guard let id = shown else { return pending }
+    guard let id = shown else { return false }
     (host.dialogHostStorage as? MacDialogHost)?.dismissDialog(id, notifyClose: true)
     return true
   }
