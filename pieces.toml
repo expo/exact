@@ -1452,6 +1452,7 @@ grow = [
   [21, "Select the APNs delegate and dispatch local reminders and push operations independently (LLP 1209.003 D1)."],
   [15, "Keep scroll indicators on the current display while their page resizes during a fold (LLP 1123 D14)."],
   [7, "Apply signed route insets without replacing other contributions to the controller (LLP 1123 D11)."],
+  [69, "Bind overlay controls to the page’s content scroll view for native scroll edge effects (LLP 1123 D12)."],
 ]
 
 [[piece]]
