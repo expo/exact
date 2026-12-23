@@ -590,11 +590,18 @@ private `<activity>` with a fully qualified class name, explicit
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library or add components.
 
-A removal must match one declaration. Use the library manifest’s package
-as `tools:selector`. Required features cannot be removed. To keep an
-independent app permission, declare it in this file without the marker
-and approve it in `app.json` under `android.permissions`. Android grants
-the permission to the whole app, including its libraries.
+A removal must match one declaration. Copies of the same AAR count once.
+Use the library manifest’s package as `tools:selector` to distinguish
+libraries. Omit the selector for a unique match in an AAR without a
+package. Required features cannot be removed.
+
+To keep an independent app permission, declare it in this file without
+the marker and approve it in `app.json` under `android.permissions`.
+Android grants the permission to the whole app, including its libraries.
+To prompt with `context.requestPermission` after removing a library’s
+request, add the same `<uses-permission>` to the calling module’s
+`modules/<slug>/android/AndroidManifest.xml` and call from a `present`
+operation.
 
 Run `exact check android` or `exact build android --plan` to check selected
 module manifests and adjacent AARs. Neither runs Gradle. A full build also

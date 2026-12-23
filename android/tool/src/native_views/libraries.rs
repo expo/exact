@@ -4,6 +4,7 @@ use crate::Result;
 use approvals::{Approvals, APP};
 use exact_module_schema::{local, BundleContribution, ModuleSchema};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -33,10 +34,11 @@ struct Runtime {
 }
 
 impl Runtime {
-    fn publish(&self, dir: &Path, selected: &BTreeSet<BundleContribution>) -> Result<()> {
-        if self.artifacts.is_empty() {
-            return Ok(());
-        }
+    fn validate(
+        &self,
+        selected: &BTreeSet<BundleContribution>,
+        errors: &mut Vec<String>,
+    ) -> String {
         let mut seen = BTreeSet::new();
         let mut owners = BTreeMap::new();
         for artifact in &self.artifacts {
@@ -46,7 +48,7 @@ impl Runtime {
                 }
                 for class in &self.classes[digest] {
                     if let Some((first, path)) = owners.insert(class, (&artifact.via, member)) {
-                        bail!("duplicate Android class {class} in {first} ({path}) and {} ({member}). Use one shared JAR or mark the host runtime compileOnly.", artifact.via);
+                        errors.push(format!("duplicate Android class {class} in {first} ({path}) and {} ({member}). Use one shared JAR or mark the host runtime compileOnly.", artifact.via));
                     }
                 }
             }
@@ -55,16 +57,12 @@ impl Runtime {
         for item in selected {
             if let BundleContribution::AndroidActivity { name, .. } = item {
                 if !owners.contains_key(name) {
-                    bail!("Missing Android activity {name}. Supply its class in a selected library or remove its declaration.");
+                    errors.push(format!("Missing Android activity {name}. Supply its class in a selected library or remove its declaration."));
                 }
                 keep.push_str(&format!("-keep class {name} {{ public <init>(); }}\n"));
             }
         }
-        if !keep.is_empty() {
-            super::write(dir, "activities.pro", &keep)?;
-        }
-        let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("ExactLibraries.json"), bytes).map_err(|e| e.to_string())
+        keep
     }
 }
 
@@ -121,7 +119,7 @@ impl Libraries {
         if let Some(xml) = local::android_manifest(app)? {
             let mut requests = Requests::new();
             manifest(
-                (APP.into(), xml),
+                (APP.into(), xml, None),
                 0,
                 &mut requests,
                 &mut libs.refusals,
@@ -140,8 +138,17 @@ impl Libraries {
     }
 
     pub(super) fn publish(&mut self, dir: &Path) -> Result<Vec<BundleContribution>> {
+        let keep = self
+            .runtime
+            .validate(&self.approvals.selected, &mut self.refusals);
         self.check()?;
-        self.runtime.publish(dir, &self.approvals.selected)?;
+        if !keep.is_empty() {
+            super::write(dir, "activities.pro", &keep)?;
+        }
+        if !self.runtime.artifacts.is_empty() {
+            let bytes = serde_json::to_vec(&self.runtime).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join("ExactLibraries.json"), bytes).map_err(|e| e.to_string())?;
+        }
         Ok(std::mem::take(&mut self.approvals.selected)
             .into_iter()
             .collect())
@@ -194,11 +201,15 @@ impl Libraries {
                 if name.ends_with(".aar") {
                     let source = format!("{name}!/AndroidManifest.xml");
                     match crate::verify::aar_manifest(&data) {
-                        Ok(xml) => result.manifests.push((source, xml)),
+                        Ok(xml) => result.manifests.push((
+                            source,
+                            xml,
+                            Some(format!("{:x}", Sha256::digest(&data))),
+                        )),
                         Err(e) => result.refusals.push(format!("{name}: {e}")),
                     }
                 } else {
-                    result.manifests.push((name.into_owned(), data));
+                    result.manifests.push((name.into_owned(), data, None));
                 }
             }
         }
@@ -246,7 +257,7 @@ impl Libraries {
 
 type Requests = BTreeSet<(String, String)>;
 
-type Manifest = (String, Vec<u8>);
+type Manifest = (String, Vec<u8>, Option<String>);
 
 const ANDROID: &str = "http://schemas.android.com/apk/res/android";
 
@@ -257,7 +268,7 @@ fn manifest(
     errors: &mut Vec<String>,
     approvals: &mut Approvals,
 ) {
-    let (source, data) = input;
+    let (source, data, archive) = input;
     let mut refuse = |message: &str| {
         let line = format!("{source}: {message}");
         let unsafe_text = line.contains(char::is_control);
@@ -305,7 +316,7 @@ fn manifest(
             let name = node.attribute((ANDROID, "name")).unwrap_or("");
             return Err(format!("unsupported Android contribution {parent}{:?} {name}. Remove this element from the module manifest (LLP 1172.008.003 D2–D3).", node.tag_name()));
         }
-        approvals.element(&source, parent, node, requests)
+        approvals.element(&source, archive.as_deref(), parent, node, requests)
     };
     for node in root.children().filter(roxmltree::Node::is_element) {
         let tag = node.tag_name();
@@ -378,7 +389,7 @@ def refuse(source, problem, remedy):
     line = f'{source}: {problem}. {remedy}.'
     refusals.append(line if line.isprintable() else repr(line))
 
-def resources(z, source, data, xml):
+def resources(z, source, digest, xml):
     entries = [e for e in z.infolist() if e.filename.startswith('res/') and not e.is_dir()]
     if not entries:
         return
@@ -388,7 +399,6 @@ def resources(z, source, data, xml):
         return
     if not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*(?:[.][a-zA-Z_][a-zA-Z0-9_]*)+',namespace):
         refuse(source + '!/AndroidManifest.xml', 'expected an Android library package', 'Set a qualified package name')
-    digest = hashlib.sha256(data).hexdigest()
     pins.append(dict(key=namespace, digest=digest, via=source))
     base = out / '.resources' / digest
     extract = not base.exists() and not refusals
@@ -404,13 +414,14 @@ def resources(z, source, data, xml):
         with target.open('xb') as f:
             f.write(z.read(e))
 
-def library(source, data, via, module=None, version=None, product=False):
+def library(source, data, via, module=None, version=None, digest=None, product=False):
     jars = {}
+    digest = digest or hashlib.sha256(data).hexdigest()
     artifacts.append(dict(path=source, module=module, version=version, via=via,
-                          digest=hashlib.sha256(data).hexdigest(), jars=jars))
-    stage(source, data, jars, product)
+                          digest=digest, jars=jars))
+    stage(source, data, jars, digest, product)
 
-def stage(source, data, jars, product=False, member=None):
+def stage(source, data, jars, digest=None, product=False, member=None):
     if not member and Path(source).suffix not in ('.jar', '.aar'):
         return refuse(source, 'unsupported Android runtime artifact', 'Supply a JAR or AAR')
     try:
@@ -427,7 +438,7 @@ def stage(source, data, jars, product=False, member=None):
                 if product and all(n.startswith('META-INF/') for n in names):
                     return
                 return refuse(source, 'expected a compiled Android library', 'Supply a JAR with compiled classes')
-            digest = hashlib.sha256(data).hexdigest()
+            digest = digest or hashlib.sha256(data).hexdigest()
             jars[member or source] = digest
             classes[digest] = definitions
             if digest == host:
@@ -440,8 +451,8 @@ def stage(source, data, jars, product=False, member=None):
             refuse(source, 'expected unique Android library entries and manifest', 'Supply a valid AAR with AndroidManifest.xml')
         else:
             xml = z.read('AndroidManifest.xml')
-            manifests.append((source + '!/AndroidManifest.xml', list(xml)))
-            resources(z, source, data, xml)
+            manifests.append((source + '!/AndroidManifest.xml', list(xml), digest))
+            resources(z, source, digest, xml)
         for entry in z.infolist():
             n = entry.filename
             if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:
@@ -482,22 +493,24 @@ def locked(graph):
             raise ValueError('expected locked SHA-256 for metadata and binary of ' + dep['via'])
         if dep['module'] == kotlin and not host:
             raise ValueError(dep['via'] + ' requires KOTLIN_STDLIB. Supply the host runtime.')
-        library(path.name, data, dep['via'], *key)
+        library(path.name, data, dep['via'], *key, digest=digest)
     product = Path(graph['product'])
     library(product.name, product.read_bytes(), 'android/SDK/' + product.name, product=True)
 
 runtime = os.environ.get('KOTLIN_STDLIB')
 if runtime and not host:
+    if not Path(runtime).is_file():
+        sys.exit('Missing kotlin-stdlib.jar. Install Kotlin or set KOTLIN_STDLIB to the host runtime JAR.')
     data = Path(runtime).read_bytes()
     host = hashlib.sha256(data).hexdigest()
     with zipfile.ZipFile(io.BytesIO(data)) as jar:
         manifest = jar.read('META-INF/MANIFEST.MF').decode()
         version = re.search(r'^Implementation-Version: (\S+)', manifest, re.M)
     library('kotlin-stdlib.jar', data, 'KOTLIN_STDLIB', kotlin,
-            version.group(1).split('-release-')[0] if version else 'unknown')
+            version.group(1).split('-release-')[0] if version else 'unknown', digest=host)
 for path in map(Path, sys.argv[4:]):
     if path.name == 'AndroidManifest.xml':
-        manifests.append((path.name, list(path.read_bytes())))
+        manifests.append((path.name, list(path.read_bytes()), None))
     else:
         library(path.name, path.read_bytes(), 'android/' + path.name)
 if (scratch/'graph.json').is_file():

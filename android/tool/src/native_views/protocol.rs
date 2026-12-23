@@ -77,7 +77,6 @@ pub(crate) fn verify(
 ) -> Result<()> {
     const ACTIVITY: &str = "          E: activity ";
     let invalid = "unexpected Android protocol intent filter in packaged manifest";
-    let check_launcher = !routes.is_empty();
     let mut saw_launcher = false;
     let mut lines = tree.lines().peekable();
     let mut in_activity = false;
@@ -85,7 +84,7 @@ pub(crate) fn verify(
         let element = line.trim_start();
         if element.starts_with("E: ") && line.len() - element.len() <= 10 {
             in_activity = line.starts_with(ACTIVITY);
-            if check_launcher && in_activity {
+            if in_activity {
                 let mut block = format!("{line}\n");
                 while let Some(attr) = lines.next_if(|s| s.starts_with("            A: ")) {
                     block.push_str(attr);
@@ -100,9 +99,7 @@ pub(crate) fn verify(
                 if (in_activity && saw_launcher)
                     || exported != Some(vec![if in_activity { "true" } else { "false" }])
                 {
-                    return Err(
-                        "Android protocol filters require the exported launch activity".into(),
-                    );
+                    return Err(format!("Set android:exported to true only for {activity}, the Android protocol launcher, and to false for every other activity."));
                 }
                 saw_launcher |= in_activity;
             }

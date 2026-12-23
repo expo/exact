@@ -244,6 +244,42 @@ with zipfile.ZipFile("widgets.aar","w") as z:
 }
 
 #[test]
+fn seeded_removal_counts_each_distinct_archive_once() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let request = r#"<uses-permission xmlns:android="http://schemas.android.com/apk/res/android" android:name="example.LOCATION"/>"#;
+    fs::create_dir(root.join("android")).unwrap();
+    fs::write(root.join("android/AndroidManifest.xml"), r#"<manifest
+        xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:tools="http://schemas.android.com/tools">
+        <uses-permission android:name="example.LOCATION" tools:node="remove" tools:selector="example.map"/>
+    </manifest>"#).unwrap();
+    aar(&root, "one", "example.map", "R.txt", "", request);
+    fs::copy(
+        root.join("modules/one/android/widgets.aar"),
+        root.join("modules/two/android/other.aar"),
+    )
+    .unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    let out = tmp.path().join("shared");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    assert!(!fs::read_to_string(out.join("AndroidManifest.xml"))
+        .unwrap()
+        .contains("example.LOCATION"));
+    aar(&root, "one", "example.map", "R.txt", "", &request.repeat(2));
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(error.contains("matched 3 declarations"), "{error}");
+    // Two archives can contain identical manifest bytes.
+    aar(&root, "one", "example.map", "R.txt", " ", request);
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(error.contains("matched 2 declarations"), "{error}");
+    assert_eq!(
+        stage_android_native_views(&plan, &root, &tmp.path().join("ambiguous")).unwrap_err(),
+        error
+    );
+}
+
+#[test]
 fn seeded_aar_minimum_cannot_raise_the_app_minimum() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
@@ -518,17 +554,30 @@ import zipfile
 one = Path("modules/one/android/core-3.5.3.jar")
 with zipfile.ZipFile(one, "w") as jar:
     jar.writestr("vendor/Decoder.class", b"shared")
+    jar.writestr("vendor/Encoder.class", b"shared")
 with zipfile.ZipFile("modules/two/android/sdk.aar", "w") as aar:
     aar.writestr("AndroidManifest.xml", "<manifest/>")
     aar.writestr("libs/core.jar", one.read_bytes())
 with zipfile.ZipFile("modules/two/android/different.jar", "w") as jar:
     jar.writestr("vendor/Decoder.class", b"other")
+    jar.writestr("vendor/Encoder.class", b"other")
+manifest = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application><activity android:name="vendor.Missing" android:exported="false"/></application>
+</manifest>'''
+Path("android").mkdir()
+Path("android/AndroidManifest.xml").write_text(manifest)
+with zipfile.ZipFile("modules/one/android/extra.aar", "w") as aar:
+    aar.writestr("AndroidManifest.xml", manifest.replace("</manifest>",
+        '<uses-permission android:name="vendor.LOCATION"/></manifest>'))
 "#,
         ],
     );
     let err = stage_android_native_views(&plan, &root, &out).unwrap_err();
     for expected in [
-        "vendor.Decoder",
+        "vendor.LOCATION",
+        "Missing Android activity vendor.Missing",
+        "duplicate Android class vendor.Decoder",
+        "duplicate Android class vendor.Encoder",
         "local/one",
         "core-3.5.3.jar",
         "local/two",
@@ -537,6 +586,7 @@ with zipfile.ZipFile("modules/two/android/different.jar", "w") as jar:
         assert!(err.contains(expected), "{err}");
     }
     assert!(!out.exists());
+    fs::remove_file(root.join("modules/one/android/extra.aar")).unwrap();
     fs::remove_file(root.join("modules/two/android/different.jar")).unwrap();
     stage_android_native_views(&plan, &root, &out).unwrap();
     let inventory = inventory(&out);
@@ -547,7 +597,7 @@ with zipfile.ZipFile("modules/two/android/different.jar", "w") as jar:
     assert_eq!(local[1]["jars"]["libs/core.jar"], *jar);
     assert_eq!(
         inventory["classes"][jar.as_str().unwrap()],
-        serde_json::json!(["vendor.Decoder"])
+        serde_json::json!(["vendor.Decoder", "vendor.Encoder"])
     );
     assert!(out.join(format!("{}.jar", jar.as_str().unwrap())).is_file());
 }

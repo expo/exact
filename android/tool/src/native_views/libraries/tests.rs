@@ -44,7 +44,7 @@ fn seeded_aar_minimum_preserves_decimal_spellings() {
         let mut errors = Vec::new();
         let source = "widgets.aar!/AndroidManifest.xml".to_owned();
         manifest(
-            (source, xml.into()),
+            (source, xml.into(), Some("widgets".into())),
             29,
             &mut Requests::new(),
             &mut errors,
@@ -223,6 +223,24 @@ fn seeded_aar_permissions_keep_their_sources_across_archives_and_packages() {
 }
 
 #[test]
+fn seeded_missing_host_kotlin_names_the_setting_without_a_traceback() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new("python3")
+        .args(["-I", "-c", super::STAGE])
+        .arg(tmp.path())
+        .args([super::KOTLIN, ""])
+        .env("KOTLIN_STDLIB", tmp.path().join("absent.jar"))
+        .output()
+        .unwrap();
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        error.contains("KOTLIN_STDLIB") && !error.contains("Traceback"),
+        "{error}"
+    );
+}
+
+#[test]
 fn seeded_library_manifest_requires_the_apps_exact_approval() {
     use std::fs;
     let (tmp, plan) = resource_app();
@@ -284,11 +302,6 @@ with zipfile.ZipFile("store.aar", "w") as z:
     );
     fs::write(&app, approved.replace("example.store", "example.other")).unwrap();
     refused("matched 0 declarations");
-    fs::write(&app, &approved).unwrap();
-    let second = root.join("modules/two/android/store.aar");
-    fs::copy(dir.join("store.aar"), &second).unwrap();
-    refused("matched 2 declarations");
-    fs::remove_file(second).unwrap();
     fs::write(&app, approved.replace("9.1.0", "8.0.0")).unwrap();
     refused("example.version");
     fs::write(&app, &approved).unwrap();
@@ -307,6 +320,28 @@ with zipfile.ZipFile("store.aar", "w") as z:
     )
     .unwrap();
     refused("Cannot remove uses-feature");
+    let missing = |s: &str| s.replace("example.ProxyV2", "example.Missing");
+    fs::write(&app, missing(&approved)).unwrap();
+    library(&missing(xml));
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    let error = stage_android_native_views(&plan, &root, &out).unwrap_err();
+    assert!(
+        error.contains("Missing Android activity example.Missing"),
+        "{error}"
+    );
+    assert!(!out.exists());
+
+    library(&xml.replace(r#"package="example.store""#, ""));
+    fs::write(&app, &approved).unwrap();
+    refused("matched 0 declarations");
+    fs::write(
+        &app,
+        approved.replace(r#"tools:selector="example.store""#, ""),
+    )
+    .unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    stage_android_native_views(&plan, &root, &tmp.path().join("unscoped")).unwrap();
+
     fs::write(&app, &approved).unwrap();
     library(xml);
     crate::check_manifests(&plan, &root, 29).unwrap();

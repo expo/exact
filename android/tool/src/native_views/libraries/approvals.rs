@@ -9,10 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const APP: &str = "android/AndroidManifest.xml";
 const TOOLS: &str = "http://schemas.android.com/tools";
 
+// A declaration is identified by its archive digest and position, even across providers.
+type Matches = BTreeSet<(String, usize)>;
+
 #[derive(Default)]
 pub(super) struct Approvals {
     allowed: BTreeMap<String, BundleContribution>,
-    removals: BTreeMap<(String, Option<String>), usize>,
+    removals: BTreeMap<(String, Option<String>), Matches>,
     packages: BTreeSet<String>,
     pub(super) selected: BTreeSet<BundleContribution>,
     pub(super) pending_sdk: bool,
@@ -20,8 +23,9 @@ pub(super) struct Approvals {
 
 impl Approvals {
     pub(super) fn check(&self, errors: &mut Vec<String>) {
-        for ((key, selector), count) in &self.removals {
-            if *count != 1 && !(*count == 0 && self.pending_sdk) {
+        for ((key, selector), matches) in &self.removals {
+            let count = matches.len();
+            if count != 1 && !(count == 0 && self.pending_sdk) {
                 let from = selector
                     .as_ref()
                     .map_or(String::new(), |s| format!(" from {s}"));
@@ -34,6 +38,7 @@ impl Approvals {
     pub(super) fn element(
         &mut self,
         source: &str,
+        archive: Option<&str>,
         parent: &str,
         mut node: Node,
         requests: &mut Requests,
@@ -44,8 +49,7 @@ impl Approvals {
             .root_element()
             .attribute("package")
             .unwrap_or("");
-        let archive = source.ends_with("!/AndroidManifest.xml");
-        if archive && !package.is_empty() {
+        if archive.is_some() && !package.is_empty() {
             self.packages.insert(package.into());
         }
         if parent == "queries/" && node.tag_name() != "package".into() {
@@ -97,7 +101,7 @@ impl Approvals {
             }
             if self
                 .removals
-                .insert((key.clone(), selector.map(str::to_owned)), 0)
+                .insert((key.clone(), selector.map(str::to_owned)), Matches::new())
                 .is_some()
             {
                 return Err(format!("Duplicate removal for {key}. Keep one marker."));
@@ -117,16 +121,15 @@ impl Approvals {
             return Ok(());
         }
         let mut remove = false;
-        for ((label, selector), count) in &mut self.removals {
-            if archive
-                && label == &key
-                && !package.is_empty()
-                && selector.as_deref().is_none_or(|s| s == package)
-            {
+        if let Some(digest) = archive {
+            for ((label, selector), matches) in &mut self.removals {
+                if label != &key || selector.as_deref().is_some_and(|s| s != package) {
+                    continue;
+                }
                 if remove || matches!(contribution, AndroidFeature { required: true, .. }) {
                     return Err(format!("Cannot remove {key}. Keep required features and use at most one matching marker."));
                 }
-                *count += 1;
+                matches.insert((digest.into(), node.range().start));
                 remove = true;
             }
         }
