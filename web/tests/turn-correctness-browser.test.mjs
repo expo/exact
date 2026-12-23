@@ -107,12 +107,15 @@ async function enclosed(evaluate,send){
   const point=await evaluate(`(()=>{const b=get('press-${name}')?.getBoundingClientRect();return b?{x:b.x+b.width/2,y:b.y+b.height/2}:null;})()`);
   if(point)for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
   for(const url of trail)await evaluate(`document.body.routeCheck.move('push','${url}')`);
-  dividers.push(await evaluate(`[...document.querySelectorAll('[role=separator]')].map(n=>n.closest('[role=tabpanel]')?.id)`));
+  dividers.push(await evaluate(`[...document.querySelectorAll('[role=separator]')].map(n=>{
+   const panel=n.closest('[role=tabpanel]');
+   return [panel.id, panel.querySelectorAll('[data-route-list]').length, n.getBoundingClientRect().x + n.offsetWidth/2];
+  })`));
  }
  const visits=await evaluate('document.body.routeCheck.frame().visits.map(([,url])=>url)');
  return {states,dividers,visits,last:await read()};
 }
-const wantedEnclosed={visits:['/','/second','/second?folder=2','/second/note'],dividers:[['panel-second'],['panel-first']],states:[[[false,'visible','0'],null],[[true,'hidden','0'],[false,'visible','0']],[[false,'visible','1'],[true,'hidden','1']]],last:[[false,'visible','2'],[true,'hidden','1']]};
+const wantedEnclosed={visits:['/','/second','/second?folder=2','/second/note'],dividers:[[['panel-second',1,80]],[['panel-first',1,80]]],states:[[[false,'visible','0'],null],[[true,'hidden','0'],[false,'visible','0']],[[false,'visible','1'],[true,'hidden','1']]],last:[[false,'visible','2'],[true,'hidden','1']]};
 test('the active split tab takes clicks and owns its divider in both directions',async()=>{
  expect(await page('enclosed',enclosed)).toEqual(wantedEnclosed);
 });

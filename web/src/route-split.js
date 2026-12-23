@@ -5,16 +5,20 @@ function routeSplitObserve(host){
   routeSplitRo?.disconnect();
   routeSplitHostEl=host;
   routeSplitMeasuredW=null;
-  if(!host||typeof ResizeObserver!=='function')return;
-  routeSplitRo??=new ResizeObserver(([e])=>{
-    const w=e.contentBoxSize?.[0]?.inlineSize??e.target.clientWidth;
-    if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;routeSplitDeclCommit();}
-  });
-  routeSplitRo.observe(host);
+  if(typeof ResizeObserver==='function'){
+    routeSplitRo??=new ResizeObserver(entries=>{
+      const e=entries[entries.length-1];
+      const w=e?.contentBoxSize?.[0]?.inlineSize??routeSplitHostEl.clientWidth;
+      if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;routeSplitDeclCommit();}
+    });
+    routeSplitRo.observe(host);
+  }
 }
-function routeSplitWidth(){return routeSplitMeasuredW??routeSplitHostEl?.clientWidth??0;}
-function routeSplitCleanup(){routeSplitObserve(null);}
-/*split-resize{*/const routeSplitUserW=new Map();let routeSplitRail=null;
+function routeSplitWidth(){
+  return routeSplitMeasuredW??((routeSplitHostEl??r).clientWidth||0);
+}
+function routeSplitCleanup(){if(routeSplitRo){routeSplitRo.disconnect();routeSplitRo=null;}routeSplitHostEl=null;routeSplitMeasuredW=null;}
+/*split-resize{*/const routeSplitUserW=new Map(),routeSplitKept=new WeakMap();let routeSplitRail=null;
 function routeSplitStorageKey(name){return routeSplitKeyPrefix+(typeof routeEmbedStorageKey==='string'&&routeEmbedStorageKey?routeEmbedStorageKey+':':'')+name;}
 function routeSplitLoadW(name,defW){
   if(routeSplitUserW.has(name))return routeSplitUserW.get(name);
@@ -27,13 +31,17 @@ function routeSplitSaveW(name,w){
   routeSplitUserW.set(name,w);
   try{localStorage.setItem(routeSplitStorageKey(name),String(Math.round(w)));}catch{}
 }
+function routeSplitRestore(node){
+  const kept=routeSplitKept.get(node);
+  if(kept)for(const [name,value]of kept)node.style.setProperty(name,value);
+}
 function routeSplitClamp(pref,spec,w,otherSum){
   const lo=spec[2],hi=Math.max(lo,Math.min(spec[3],w-otherSum-240));
   return Math.max(lo,Math.min(hi,pref));
 }
 function routeSplitSyncRail(host,activeCols,w,fold,modal){
   if(fold||modal||!activeCols.some(c=>c.spec[3]>c.spec[2])){
-    if(routeSplitRail&&routeSplitRail.parentElement)routeSplitRail.style.display='none';
+    routeSplitRail?.remove();
     return;
   }
   if(routeSplitRail?.parentElement!==host){
@@ -42,7 +50,6 @@ function routeSplitSyncRail(host,activeCols,w,fold,modal){
     routeSplitRail.dataset.routeSplitRail='';
     host.appendChild(routeSplitRail);
   }
-  routeSplitRail.style.display='';
   const stale=new Set(routeSplitRail.children);
   for(const col of activeCols){
     if(!(col.spec[3]>col.spec[2]))continue;
@@ -212,17 +219,19 @@ routeSplitMedia.addEventListener('change',({matches})=>{
 });
 /*split-decl{*/function routeSplitDeclCommit(){
   routeSplitPanes.length=0;
-  const stack=nav.stack;
-  const byVisit=new Map();
-  let fallback;
+  const stack=nav.stack,byVisit=new Map();
   for(const node of routeSplitNodes.keys()){
     if(!node.isConnected){routeSplitNodes.delete(node);continue;}
-    fallback??=node.parentElement;
     const m=/,"(\d+):0"\]\]$/.exec(node.dataset.k||'');
     if(m)byVisit.set(Number(m[1]),node);
   }
-  const visit=stack.findLast(([id])=>byVisit.has(id));
-  const host=byVisit.get(visit?.[0])?.parentElement??fallback??r;
+  const root=byVisit.get(stack.find(([id])=>byVisit.has(id))?.[0]),host=root?.parentElement??r;
+  /*split-tabs{*/const current=new Set(stack.map(([id])=>id));
+  for(const [id,node]of byVisit)if(node.dataset.routeTop==='false'&&!current.has(id)){
+    delete node.dataset.routeList;
+    delete node.dataset.routeMin;
+    routeSplitInert(node,true);
+  }/*}else{*//*}split-tabs*/
   routeSplitObserve(host);
   const w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
   const modal=typeof routeSplitModal==='function'&&routeSplitModal();
@@ -243,12 +252,12 @@ routeSplitMedia.addEventListener('change',({matches})=>{
     }
   }
   const maxCol=cols.length?Math.max(...cols):0;
-  const hasEmpty=!!(host&&host.querySelector(':scope>[data-route-split-empty]'));
+  const hasEmpty=!!root?.matches(':has(~[data-route-split-empty])');
   const activeWidths=new Map();
   /*split-resize{*/let totalBase=0;/*}else{*//*}split-resize*/
   for(let i=0;i<stack.length;i++){
     const spec=routeSplits[stack[i][1]];
-    const hasDetail=i===stack.length-1?hasEmpty:cols[i]<maxCol;
+    const hasDetail=i===stack.length-1?hasEmpty:cols[i]<cols[i+1];
     if(!hasDetail||!spec||modal||(!fold&&w<spec[1]))continue;
     activeWidths.set(i,spec[0]);
     /*split-resize{*/totalBase+=spec[3]>spec[2]?spec[2]:spec[0];/*}else{*//*}split-resize*/
@@ -272,10 +281,14 @@ routeSplitMedia.addEventListener('change',({matches})=>{
     const c=cols[i],name=stack[i][1],spec=routeSplits[name];
     node.dataset.routeCol=String(c);
     const colW=activeWidths.get(i);
-    if(colW===undefined&&i!==stack.length-1)continue;
-    byVisit.delete(stack[i][0]);
-    if(spec){node.dataset.routeList=String(spec[0]);node.dataset.routeMin=String(spec[1]);}
-    else{delete node.dataset.routeList;delete node.dataset.routeMin;}
+    const isTop=i===stack.length-1;
+    if(colW!==undefined||isTop&&spec){
+      node.dataset.routeList=String(spec[0]);
+      node.dataset.routeMin=String(spec[1]);
+    }else{
+      delete node.dataset.routeList;
+      delete node.dataset.routeMin;
+    }
     if(colW!==undefined){
       node.style.setProperty('--exact-col-offset',offset+'px');
       node.style.setProperty('--exact-col-width',colW+'px');
@@ -283,22 +296,17 @@ routeSplitMedia.addEventListener('change',({matches})=>{
       offset+=colW;
       /*split-resize{*/activeCols.push({name,spec,curW:colW,otherSum:totalAllocated-colW,endOffset:offset});/*}else{*//*}split-resize*/
       routeSplitPanes.push(node);
+      routeSplitInert(node,false);
     }else{
       delete node.dataset.routeSplitFoldHide;
-      node.style.setProperty('--exact-detail-offset',offset+'px');
+      if(isTop){node.style.setProperty('--exact-detail-offset',offset+'px');routeSplitInert(node,false);}
+      else routeSplitInert(node,true);
     }
-    routeSplitInert(node,false);
   }
-  /* Other mounted visits are covered or belong to an inactive tab. */
-  for(const pane of byVisit.values()){
-    if(pane.dataset.routeCol===undefined)continue;
-    delete pane.dataset.routeList;
-    delete pane.dataset.routeMin;
-    delete pane.dataset.routeSplitFoldHide;
-    routeSplitInert(pane,true);
-  }
-  if(host&&host.style)host.style.setProperty('--exact-detail-offset',offset+'px');
+  host.style?.setProperty?.('--exact-detail-offset',offset+'px');
   routeSplitShown=routeSplitPanes.length>0;
-  /*split-resize{*/if(host)routeSplitSyncRail(host,activeCols,w,fold,modal);/*}else{*//*}split-resize*/
+  /*split-resize{*/for(const node of [host,...routeSplitNodes.keys()])if(node.style?.getPropertyValue)
+    routeSplitKept.set(node,['--exact-col-offset','--exact-col-width','--exact-detail-offset'].map(name=>[name,node.style.getPropertyValue(name)]));
+  routeSplitSyncRail(host,activeCols,w,fold,modal);/*}else{*//*}split-resize*/
 }
 /*split-fold{*/routeFoldMedia.addEventListener('change',routeSplitDeclCommit);/*}else{*//*}split-fold*//*}else{*//*}split-decl*/
