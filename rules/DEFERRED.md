@@ -33,7 +33,8 @@ Without one of the two, a reviewer refuses the change.
 - **watchOS and tvOS app hosts.** They follow the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   watchOS counter and tvOS scorekeeper to use the shared runtime without a shipping app,
-  plus their focused checks. Other work and checks specific to these hosts remain deferred.
+  plus their focused checks. The watchOS app host entry below asks to admit the watch app.
+  Other work and checks specific to these hosts remain deferred.
   The macOS and Windows waivers below cover staged app-host work.
 - **Linux desktop alpha.** An owner waiver on 2026-12-14 admits staged Linux desktop
   work and its focused checks. The first target is Ubuntu x86-64 with `apps/notes`
@@ -454,6 +455,13 @@ Without one of the two, a reviewer refuses the change.
   native `aarch64-apple-darwin` AppKit `.app` bundles over `exact-apple-session` and `exact-scene`
   in hardware-measured vertical slices (`1a` -> `1b` -> `1c` -> `2` -> `3`), keeping `apple/swift/`
   ratchets and iOS `apps/hello` bytes at `+0 B` (`P9`).
+- **watchOS app host**
+  ([LLP 1126.002](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md) D1–D10; owner waiver
+  requested 2026-12-23, not yet granted): lifts the watchOS app-host deferral, with the checks specific to that host,
+  for the watch app that `exact build ios` embeds for an app's `watch` entry. The watch host lane
+  builds it in the stages of LLP 1126.002 §4, consumed by the watch entries of
+  `apps/caltrain` and an authenticator app, keeping iOS `apps/hello` bytes at `+0 B` (`P9`). tvOS
+  app-host work stays deferred.
 - **App-owned native views and modules (`LLP 1024`) and Web `<video>` / `<audio>` playback (`LLP 1042`)**
   (owner waiver 2026-12-11): enables app-owned custom hyphenated elements declared in `app.json`
   `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple
