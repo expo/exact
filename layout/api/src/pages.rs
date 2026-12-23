@@ -95,6 +95,7 @@ pub struct Pages<V> {
     /// The primary page number and page index a lookup last resolved: a box's tables
     /// are read many times in a row on one page. `remove_page` forgets it.
     recent: core::cell::Cell<(u32, u32)>,
+    dense: bool,
 }
 
 /// No primary page number: they are below `PRIMARY_LIMIT`.
@@ -109,6 +110,7 @@ impl<V> Default for Pages<V> {
             live: 0,
             overflow: 0,
             recent: core::cell::Cell::new(NO_RECENT),
+            dense: false,
         }
     }
 }
@@ -760,6 +762,14 @@ impl NodeMarks {
 }
 
 impl<V> Pages<V> {
+    /// Sequential ids fill later pages during resizes. Only page zero can serve a tiny view.
+    pub(crate) fn dense() -> Self {
+        Self {
+            dense: true,
+            ..Self::default()
+        }
+    }
+
     #[inline(never)]
     #[cold]
     fn push_page(&mut self, number: u128) -> usize {
@@ -768,11 +778,12 @@ impl<V> Pages<V> {
             let cap = if index == 0 { 4 } else { PAGES_PER_CHUNK };
             self.chunks.push(Vec::with_capacity(cap));
         }
-        let cap = if self
-            .chunks
-            .last()
-            .and_then(|c| c.last())
-            .is_some_and(|prev| prev.number.checked_add(1) == Some(number) && prev.live >= 64)
+        let cap = if (self.dense && number != 0)
+            || self
+                .chunks
+                .last()
+                .and_then(|c| c.last())
+                .is_some_and(|prev| prev.number.checked_add(1) == Some(number) && prev.live >= 64)
         {
             PAGES_PER_CHUNK
         } else {
