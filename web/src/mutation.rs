@@ -375,14 +375,16 @@ pub(crate) fn script(
         js.push(']');
     }
     js.push(';');
-    let header_failures =
-        !plan.mutation_failures.is_empty() && plan.fetches.iter().any(|f| !f.headers.is_empty());
+    let preparation_failures = !plan.mutation_failures.is_empty()
+        && plan.fetches.iter().any(|f| {
+            !f.headers.is_empty() || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
+        });
     if crate::resource::sources::extended(plan) {
         let mut helpers = crate::resource::sources::helpers(plan);
-        if header_failures {
+        if preparation_failures {
             helpers.patch(
                 "throw Error('the header `'",
-                "throw new InvalidHeader('the header `'",
+                "throw new RequestFailure('the header `'",
             )?;
         }
         js.push_str(&helpers);
@@ -511,7 +513,11 @@ pub(crate) fn script(
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
         if delivery && !plan.mutation_failures.is_empty() {
-            host::failure_actions(&mut template, header_failures, !plan.resources.is_empty())?;
+            host::failure_actions(
+                &mut template,
+                preparation_failures,
+                !plan.resources.is_empty(),
+            )?;
         }
         if development && !crate::admission::auth::declared(plan) {
             template.patch("crypto.randomUUID()", PREVIEW_ID)?;

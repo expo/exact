@@ -278,7 +278,7 @@ pub(super) fn page_request_template(plan: &Plan, writes: bool, managed: bool) ->
 // that send without overwriting a later answer or cancelling a retry (LLP 1172.013 E11).
 pub(super) fn failure_actions(
     template: &mut String,
-    headers: bool,
+    preparation: bool,
     resources: bool,
 ) -> Checked<()> {
     template.patch_all(&[
@@ -301,9 +301,9 @@ pub(super) fn failure_actions(
         "mutation.active.length+(mutation.completed?.length||0)>=64",
     )?;
     template.after("m.waiting=[];", "if(m.completed)m.completed=[];")?;
-    if headers {
-        // A bad argument settles synchronously, before the next send can supersede it.
-        // Leave the action on the ordinary completion queue, with no transport ticket.
+    if preparation {
+        // Request preparation can fail before the next send supersedes this one.
+        // Queue its handler without issuing a transport ticket.
         template.patch_all(&[
             ("head.request=requestFor(source,args);", ""),
             ("mutation.active.push(head);", "startSend(mutation,head);"),
@@ -316,7 +316,11 @@ pub(super) fn failure_actions(
     }
     let script =
         crate::routes::select_template(include_str!("mutation-failures.js"), "refresh", resources);
-    template.push_script(&crate::routes::select_template(&script, "headers", headers));
+    template.push_script(&crate::routes::select_template(
+        &script,
+        "preparation",
+        preparation,
+    ));
     Ok(())
 }
 

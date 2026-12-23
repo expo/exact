@@ -2,6 +2,7 @@ import {expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {webPublisher} from './support/browser.mjs';
 
@@ -9,14 +10,16 @@ function exercise(fixture, run) {
   return exerciseSource(readFileSync(new URL(`./routes/${fixture}.contract`, import.meta.url)), [[], ['--dev']], run);
 }
 
-async function exerciseSource(source, builds, run) {
+const edits = {name:'Edits', app:{id:'dev.exact.edits', name:'Edits'}};
+
+async function exerciseSource(source, builds, run, manifest = edits) {
   const dir = mkdtempSync(join(tmpdir(), 'exact-routed-edit-'));
   let browser;
   try {
     const app = join(dir, 'app');
     mkdirSync(app);
     writeFileSync(join(app, 'app.contract'), source);
-    writeFileSync(join(app, 'app.json'), JSON.stringify({name:'Edits', app:{id:'dev.exact.edits', name:'Edits'}}));
+    writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
     browser = await suiteBrowser();
     for (const flags of builds) {
       const out = join(dir, flags.length ? 'development' : 'release');
@@ -34,6 +37,7 @@ async function exerciseSource(source, builds, run) {
         page.on('pageerror', error => errors.push(error.message));
         await run(page, {
           serve,
+          file: pathToFileURL(join(out, 'index.html')).href,
           click: name => page.getByRole('button', {name, exact:true}).click(),
           show: text => page.getByText(text, {exact:true}).waitFor(),
           edit: name => page.getByRole('textbox', {name, exact:true}),
@@ -496,25 +500,29 @@ test('a mounted counter survives a render that does not read it', () =>
     expect(await value.textContent()).toBe('1');
   }), 45000);
 
-test('two invalid sends each run a failure handler after the sending turn', async () => {
-  const source = `source save(title: string) -> bool:
+const invalidSave = (mode = 'newest') => `source save(title: string) -> bool:
   url "https://save.example/write"
   header "X-Title" "{title}"
 
 component App:
   state handled = 0
-  mutation saved as shape bool
+  mutation saved as shape bool${mode === 'parallel' ? ' parallel' : ''}
     on failed(e):
       saved = none
       handled = handled + 1
   action save:
     send saved = save("a\\nb")
+  action hold:
+    send saved = save("title")
   view:
     column:
       button "Save" press=save
+      button "Hold" press=hold testId="hold"
       text \`\${failed(saved)} / \${handled}\` testId="status"
 `;
-  await exerciseSource(source, [[], ['--dev']], async (page, {show}) => {
+
+test('two invalid sends each run a failure handler after the sending turn', async () => {
+  await exerciseSource(invalidSave(), [[], ['--dev']], async (page, {show}) => {
     const sent = [];
     await page.route('https://save.example/**', route => {
       sent.push(route.request().url());
@@ -528,5 +536,100 @@ component App:
     })).toBe('true / 0');
     await show('false / 2');
     expect(sent).toEqual([]);
+  });
+}, 30000);
+
+for (const mode of ['newest', 'parallel']) {
+  test(`${mode} refuses the 65th outstanding send until failure handlers run`, async () => {
+    await exerciseSource(invalidSave(mode), [['--dev']], async page => {
+      await page.route('https://save.example/**', route => route.abort());
+      await page.goto('https://app.test/');
+      const active = mode === 'parallel' ? 1 : 0;
+      expect(await page.evaluate(active => {
+        const {exact} = document.body;
+        exact.deferLanding = true;
+        if (active) document.querySelector('[data-testid=hold]').click();
+        const save = () => document.querySelector('button').click();
+        for (let i = active; i < 64; i++) save();
+        const full = exact.verdict;
+        save();
+        const overflow = exact.verdict;
+        exact.land();
+        const drained = document.querySelector('[data-testid=status]').textContent;
+        save();
+        return [full, overflow, drained, exact.verdict];
+      }, active)).toEqual(['Accepted', 'CommitRefused', `false / ${64 - active}`, 'Accepted']);
+    });
+  }, 30000);
+}
+
+test('a detached root cannot run a queued failure handler', async () => {
+  await exerciseSource(invalidSave(), [['--dev']], async page => {
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const root = document.body;
+      root.exact.deferLanding = true;
+      root.querySelector('button').click();
+      root.remove();
+      root.exact.land();
+      return root.querySelector('[data-testid=status]').textContent;
+    })).toBe('true / 0');
+  });
+}, 30000);
+
+test('a new login discards queued failures from the previous login', async () => {
+  const manifest = JSON.parse(readFileSync(new URL('./auth-cookie/app.json', import.meta.url)));
+  const source = 'type Account = { state: string, subject: string, error: string }\n' +
+    invalidSave().replace('  state handled', '  resource account = exactAccount() as shape Account\n  state handled') +
+    '      text account.subject\n';
+  await exerciseSource(source, [['--dev']], async (page, {show}) => {
+    let login = 0;
+    await page.route('https://app.test/auth/session', route => route.fulfill({
+      json:{state:'signed-in', subject:'reader' + ++login, error:''},
+      headers:{'Cache-Control':'no-store', 'Exact-Login':'a'.repeat(22) + login},
+    }));
+    await page.goto('https://app.test/');
+    await show('reader1');
+    expect(await page.evaluate(() => {
+      document.querySelector('button').click();
+      const queued = document.querySelector('[data-testid=status]').textContent;
+      dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
+      dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
+      return queued;
+    })).toBe('true / 0');
+    await show('reader2');
+    expect(await page.evaluate(() => {
+      document.querySelector('button').click();
+      document.body.exact.land();
+      return document.querySelector('[data-testid=status]').textContent;
+    })).toBe('false / 1');
+  }, manifest);
+}, 30000);
+
+test('a missing serving origin queues a refusal for the send', async () => {
+  const source = `source save() -> bool:
+  origin serving
+  url "/write"
+  method "POST"
+
+component App:
+  state reason = ""
+  mutation saved as shape bool
+    on failed(e):
+      reason = e.code + " / " + e.message
+  action save:
+    send saved = save()
+  view:
+    column:
+      button "Save" press=save
+      text \`\${failed(saved)} / \${reason}\` testId="status"
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {file}) => {
+    await page.goto(file);
+    expect(await page.evaluate(() => {
+      document.querySelector('button').click();
+      return document.querySelector('[data-testid=status]').textContent;
+    })).toBe('true / ');
+    await page.getByText('true / refused / save: This source needs a serving HTTP(S) origin.').waitFor();
   });
 }, 30000);

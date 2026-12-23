@@ -256,6 +256,8 @@ fn seeded_failure_handlers_need_unique_delivery_and_landing_hooks() {
     for hook in [
         "if(success&&mutation.then)mutation.due=sample();",
         "result=turn(m.then);",
+        "if(hidden)return verdict='Accepted';",
+        "if(mutation.mode==='queue'",
         "mutation.active.length>=64",
         "head.request=requestFor(source,args);",
     ] {

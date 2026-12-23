@@ -18,15 +18,20 @@ function runReply(m) {
   });
 }
 
-/*headers{*/
-class InvalidHeader extends Error {}
+/*preparation{*/
+class RequestFailure extends Error {
+  constructor(message, code = 'error') {
+    super(message);
+    this.code = code;
+  }
+}
 
 function startSend(m, head) {
   try {
     head.request = requestFor(head.source, head.args);
   } catch (error) {
-    if (!m.failed || !(error instanceof InvalidHeader)) throw error;
-    const failure = ['error', sourceNames[head.source] + ': ' + error.message, ''];
+    if (!m.failed || !(error instanceof RequestFailure)) throw error;
+    const failure = [error.code, sourceNames[head.source] + ': ' + error.message, ''];
     if (conclude(m, head.number)) m.failure = failure;
     recordReply(m, failure);
     /*refresh{*/reconcile(head.mutation);/*}else{*//*}refresh*/
@@ -35,4 +40,4 @@ function startSend(m, head) {
   m.failure = null;
   m.active.push(head);
 }
-/*}else{*//*}headers*/
+/*}else{*//*}preparation*/
