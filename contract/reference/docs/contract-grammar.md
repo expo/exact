@@ -177,7 +177,15 @@ On a status outside 200–299, Exact reads only the JSON object's own top-level
 members. A nonempty string in `reason` wins. Otherwise Exact tries the named
 field. A nonempty string supplies both `code` and `reason`. If neither qualifies,
 `code` is `"error"` and `reason` is `""`. Only successful replies use the
-`pointer` and result shape. Without a domain code, `failure(x).code` uses one of the six
+`pointer` and result shape.
+
+For a `graphql` source, a nonempty `errors` list in a 2xx reply is a failure
+even if the reply includes `data`. Exact reads the first error's
+`extensions.code`, then `extensions.errorCode`. The first nonempty string
+supplies both `code` and `reason`. If neither qualifies, `code` is `"error"`
+and `reason` is `""`.
+
+Without a domain code, `failure(x).code` uses one of the six
 [infrastructure codes](../../../data/seam/src/failure.rs) below.
 
 | Code | When |
@@ -234,8 +242,16 @@ indent one member per line. The first member on a line may take a leading `|`.
 `Router`, `Tab`, `Entry`, `Params`, and `SharedFiles` are introduced by routes. The compiler
 also declares `Geometry` (geometry reads), `Failure` (`failure(x)`'s
 `{ code: string, message: string, reason: string }`), `MarkdownSelection` (the `select`
-payload) and `Picked` (a file input's `change` payload). None of these is
-constructible. The actual sources are [`format.json`](../../../plan/tables/format.json),
+payload). Apps cannot construct these records.
+
+The `change` action of a file input receives a `Picked[]`. To pass a photo to
+an action that takes one `Picked`, supply all seven fields, as in
+`Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=10, width=none, height=none, duration=none)`.
+Use `none` for unknown measurements. Building or updating a `Picked` record
+does not read the file or grant access to it. An action can share the name
+`Picked` and take positional arguments. A `fn` must have a different name.
+
+The actual sources are [`format.json`](../../../plan/tables/format.json),
 [`engine/stdlib`](../../../engine/stdlib/src/lib.rs),
 [`engine/core-eval`](../../../engine/core-eval/src/calls.rs), and the compiler's type/lowering
 modules. A function available in JavaScript, CSS, Swift, or a data module does
@@ -383,6 +399,8 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
 | `back` | Closes the top dialog or sheet, or returns from a pushed route. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
+| `defer send SLOT` | Keeps replies to the named mutation pending. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending. | `defer send saved` |
+| `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |
 | `clock data` | Lands the replies that are ready. | `clock data` |
 | `clock settle` | Lands replies and runs the work due within a millisecond, up to 16 rounds. | `clock settle` |
 | `clock +MS` | Moves the clock forward, firing the timers on the way. | `clock +5000` |
