@@ -14,7 +14,7 @@ use alloc::{
 #[cfg(not(exact_core_no_std))]
 pub mod app;
 #[cfg(not(exact_core_no_std))]
-pub use app::{ExactApp, NavSnapshot, WindowWaker, NAV_SNAPSHOT_SCHEMA};
+pub use app::{ExactApp, NAV_SNAPSHOT_SCHEMA, NavSnapshot, WindowWaker};
 mod border;
 pub use border::inset_rgba;
 mod carried;
@@ -41,9 +41,9 @@ pub use canonical::{CanonicalCore, CanonicalCoreOptions};
 pub mod style_snapshot;
 #[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
 pub use style_snapshot::{
-    project_static_snapshot, project_static_snapshot_at, project_static_snapshot_indexed,
     DevStyleSnapshot, IndexTables, PlanIndex, SsrCollection, SsrCollectionRow, SsrEvalOutcome,
-    SsrInstanceStep, SsrNode, SsrViewId,
+    SsrInstanceStep, SsrNode, SsrViewId, project_static_snapshot, project_static_snapshot_at,
+    project_static_snapshot_indexed,
 };
 #[cfg(exact_engine_development)]
 mod development;
@@ -55,8 +55,9 @@ pub use clock_arm::PostedInputs;
 pub use development::{Compiled, Declaration, Detail, Exclusion, Place, SelectionMount};
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
-    app_sources, back_guards_required, deferred_evaluation_order, derive_evaluation_order,
-    dialog_commands_required, has_app_sources, never_wakes, resource_evaluation_order, ActionHook,
+    ActionHook, app_sources, back_guards_required, deferred_evaluation_order,
+    derive_evaluation_order, dialog_commands_required, has_app_sources, never_wakes,
+    resource_evaluation_order,
 };
 pub use exact_engine_api::DEFAULT_VIEWPORT;
 #[cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
@@ -67,7 +68,7 @@ mod draw_resources;
 mod drawing;
 #[cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
 pub use drawing::{
-    requires_draws, CanvasBinding, CoreDrawing, DrawingCapability, DrawingPresentation,
+    CanvasBinding, CoreDrawing, DrawingCapability, DrawingPresentation, requires_draws,
 };
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
@@ -351,7 +352,7 @@ impl CoreEngine {
         host: HostInputs,
         allow_mask: u32,
     ) -> Result<Self, String> {
-        use exact_core_plan::{tabs, TABS};
+        use exact_core_plan::{TABS, tabs};
         let plan = plan.into_plan();
         let links = exact_core_link::dynamic(host.column);
         // Whether it declares a tab is its routes' to say, once.
@@ -652,7 +653,7 @@ where
         bytes: &[u8],
         account: Option<&str>,
     ) -> Result<String, Refusal> {
-        use exact_core_plan::kept::{has_kept_declared, KeptImage};
+        use exact_core_plan::kept::{KeptImage, has_kept_declared};
         if self.session.is_some() {
             return Err(Refusal {
                 reason: Reason::Table,
@@ -784,7 +785,7 @@ where
                     reason: Reason::UnknownRoute,
                     detail: url.into(),
                     fix: "open / for a plan without routes",
-                })
+                });
             }
         };
         if self.session.is_some() {
@@ -1059,21 +1060,37 @@ where
             }
         }
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        let activates = !cfg!(exact_host_appkit)
+        let origin = if !cfg!(exact_host_appkit)
             && queued.captured
             && queued.order == clock_arm::PostedOrder::Arrival
             && !self.plan.modules.is_empty()
-            && match input {
-                Event::Press { .. } => true,
+        {
+            use exact_engine_api::ContentOwnerId;
+            match *input {
+                Event::Press { node } => self
+                    .node_generation(node)
+                    .map(|generation| ContentOwnerId { node, generation }),
                 #[cfg(exact_native)]
-                Event::Native { kind, value, .. } => {
-                    *kind == exact_scene::NativeEvent::Submit
-                        || cfg!(exact_press_detail)
-                            && *kind == exact_scene::NativeEvent::Activate
-                            && !value.is_empty()
+                Event::Native {
+                    target,
+                    kind,
+                    ref value,
+                    ..
+                } if kind == exact_scene::NativeEvent::Submit
+                    || cfg!(exact_press_detail)
+                        && kind == exact_scene::NativeEvent::Activate
+                        && !value.is_empty() =>
+                {
+                    Some(ContentOwnerId {
+                        node: target.node,
+                        generation: target.generation,
+                    })
                 }
-                _ => false,
-            };
+                _ => None,
+            }
+        } else {
+            None
+        };
         let mut writes = Vec::new();
         let verdict = self.dispatch(input, &mut writes);
         #[cfg(exact_back_fence_active)]
@@ -1092,9 +1109,11 @@ where
         let arrival = None;
         let verdict = self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        if activates && verdict == Verdict::Accepted {
+        if let Some(origin) = origin.filter(|_| verdict == Verdict::Accepted) {
             let turn = self.log.turns.last().expect("recorded input");
-            self.calls.activated.extend(&turn.released);
+            self.calls
+                .activated
+                .extend(turn.released.iter().map(|&ticket| (ticket, origin)));
         }
         #[cfg(exact_engine_development)]
         if let Some((target, handler, old)) = dev_aimed {

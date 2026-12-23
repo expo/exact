@@ -60,7 +60,7 @@ impl SessionArchive {
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
             key_routes: crate::selection::window_keys(plan),
             shortcuts: crate::selection::shortcuts(plan),
-            button_hints: crate::selection::button_hints(plan),
+            button_hints: crate::selection::control_hints(plan),
             press_detail: plan.takes_mouse_record(),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
