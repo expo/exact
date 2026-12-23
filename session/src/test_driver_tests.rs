@@ -198,8 +198,7 @@ fn text_assertions_keep_only_authored_spaces_between_runs() {
     );
 }
 
-#[test]
-fn collection_tests_mount_selectable_text() {
+fn notes_app() -> Dir {
     let dir = Dir::fresh().unwrap();
     std::fs::write(
         dir.0.join("app.json"),
@@ -221,6 +220,12 @@ component Notes:
 "#,
     )
     .unwrap();
+    dir
+}
+
+#[test]
+fn collection_tests_mount_selectable_text() {
+    let dir = notes_app();
     std::fs::write(
         dir.0.join("app.test.contract"),
         r#"test "read the heading":
@@ -383,7 +388,7 @@ test "ordinary release"
   expect tree missing "failure"
 "#;
     let tests = parse(&dir.0, script, CompileMode::Development).unwrap();
-    let plan = crate::startup::ordinary(&dir.0, CompileMode::Development).unwrap();
+    let plan = crate::startup::suite_source(&dir.0, CompileMode::Development).unwrap();
     let suite = SuitePlan::new(plan, true, None);
     let carrier = crate::built_carrier();
     let app = TestApp {
@@ -1217,7 +1222,7 @@ test "second"
         rust: |_, _| Ok(None),
     };
     let mode = CompileMode::Authored;
-    let plan = crate::startup::ordinary(&dir.0, mode).unwrap();
+    let plan = crate::startup::suite_source(&dir.0, mode).unwrap();
     let suite = SuitePlan::new(plan, true, Some(build));
     let tests = parse(&dir.0, source, mode).unwrap();
     assert_eq!(tests.len(), 2);

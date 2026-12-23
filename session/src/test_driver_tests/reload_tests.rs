@@ -108,7 +108,7 @@ pub(super) fn single_test_reload(app: &Path, items: &str, build: crate::cli::App
 "#;
     std::fs::write(app.join("app.test.contract"), reload).unwrap();
     let tests = parse(app, reload, mode).unwrap();
-    let plan = crate::startup::ordinary(app, mode).unwrap();
+    let plan = crate::startup::suite_source(app, mode).unwrap();
     let mut uncached = SuitePlan::new(plan, true, Some(build));
     uncached.build.cache = None;
     let (at, error) = TestApp {
@@ -329,4 +329,33 @@ test "unknown name":
     assert_eq!(launch.lost.as_deref(), Some("Nothing ran."));
     assert!(launch.actual.is_none());
     assert_eq!(out.findings[3].lost.as_deref(), Some("The test failed."));
+}
+
+#[test]
+fn collection_cases_and_reloads_share_the_compilation() {
+    let dir = notes_app();
+    let tests = contract::tests(
+        r#"test "open":
+  expect text "heading" == "Notes"
+test "reopen":
+  reload
+  expect text "heading" == "Notes"
+"#,
+    )
+    .unwrap();
+    let plan = crate::startup::suite_source(&dir.0, CompileMode::Authored).unwrap();
+    let suite = SuitePlan::new(plan, true, None);
+    let carrier = crate::built_carrier();
+    let app = TestApp {
+        suite: Some(&suite),
+        ..TestApp::new(&dir.0, &carrier)
+    };
+    for test in tests {
+        let (run, _) = app.authored(&test).unwrap();
+        assert!(
+            run.failures.is_empty() && run.assertions.is_empty() && run.unknown.is_none(),
+            "{run:?}"
+        );
+        std::fs::write(dir.0.join("app.contract"), "invalid").unwrap();
+    }
 }
