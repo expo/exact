@@ -720,16 +720,18 @@ pub(super) fn zero_gutter_overflow(s: &BoxStyle) -> bool {
         && !(s.is_scroll_container() && s.align_items == AlignItems::Baseline)
 }
 
+/// The physical axes a scroll container scrolls from their end.
+#[inline]
+pub(super) fn scroll_axes(s: &BoxStyle) -> [bool; 2] {
+    let (reversed, column) = (s.flex_direction.is_reverse(), s.flex_direction.is_column());
+    [reversed && !column, reversed && column]
+}
+
 #[inline]
 pub(super) fn root_container_is_simple(tree: &dyn LayoutTree, node: NodeKey, s: &BoxStyle) -> bool {
     s.display == Display::Flex
         && s.writing == Writing::default()
         && matches!(s.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
-        && match s.flex_direction {
-            FlexDirection::Row | FlexDirection::Column => true,
-            FlexDirection::RowReverse => !s.is_scroll_container(),
-            FlexDirection::ColumnReverse => false,
-        }
         && zero_gutter_overflow(s)
         && s.block.is_none()
         && !s.uses_intrinsic_keyword(0)
@@ -887,11 +889,10 @@ pub(super) fn child_is_simple_inner(
             || (cs.flex_basis == LengthValue::Auto
                 && cs.size[a] == LengthValue::Auto
                 && cs.flex_grow == 0.
-                && !(cs.min_size[a] == LengthValue::Auto
-                    || cs.min_size[a].is_zero_px()
-                    || matches!(cs.min_size[a], LengthValue::Px(_)))
-                && !(a == 0
-                    && cs.display == Display::Block
+                && a == 0
+                && !(cs.min_size[0] == LengthValue::Auto
+                    || matches!(cs.min_size[0], LengthValue::Px(_)))
+                && !(cs.display == Display::Block
                     && block_has_only_abs_children(tree, cinfo.children)))
         {
             return SubtreeCheck::No;
@@ -1006,7 +1007,7 @@ pub(super) fn can_simple_flex_subtree(
         deny();
         return SubtreeCheck::No;
     }
-    let a = usize::from(s.flex_direction == FlexDirection::Column);
+    let a = usize::from(s.flex_direction.is_column());
     let mut has_in_flow = false;
     let mut has_abs = false;
     let mut max_h = 0u8;

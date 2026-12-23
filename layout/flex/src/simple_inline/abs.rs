@@ -1,7 +1,8 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
 use super::support::{
-    simple_childless_box, simple_max_content_width, SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
+    scroll_axes, simple_childless_box, simple_max_content_width, SubtreeCheck, ALLOW_BLOCK,
+    ALLOW_GRID,
 };
 use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
@@ -142,7 +143,7 @@ pub(super) fn place_simple_abs_children(
         let item = cold.place_absolute(ctx, &containing, (ch, solver), &abs, answer, child.size);
         placed.push_retained(item);
         if let Some(port) = port {
-            bounds.include_reachable(child.overflow, item.offset, port, [false; 2]);
+            bounds.include_reachable(child.overflow, item.offset, port, scroll_axes(parent));
         } else {
             bounds.include(child.overflow, item.offset);
         }
@@ -200,7 +201,7 @@ pub(super) fn solve_abs_only_flex(
     {
         budget.layout_work.child_questions += abs_count as u32;
     }
-    let scroll = bounds.finish(s, size, [false, false]);
+    let scroll = bounds.finish(s, size, scroll_axes(s));
     let overflow = scroll.as_deref().map_or_else(
         || bounds.border_overflow(size),
         |sc| sc.border_overflow(size),
@@ -259,8 +260,8 @@ fn aligned_without_stretch(cs: &BoxStyle) -> bool {
 /// The static position of a box with both insets of an axis automatic: the sole item of
 /// its flex container, aligned in the content box (CSS Flexbox 1 §4.1).
 fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: LayoutRect) -> OutOfFlow {
-    let a = usize::from(parent.flex_direction == FlexDirection::Column);
-    let reversed = parent.flex_direction == FlexDirection::RowReverse;
+    let a = usize::from(parent.flex_direction.is_column());
+    let reversed = parent.flex_direction.is_reverse();
     let mut align = [StaticAlignment::Near; 2];
     align[a] =
         Packing::justify(parent.justify_content, reversed).static_alignment(reversed, reversed);

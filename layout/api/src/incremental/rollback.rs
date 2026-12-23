@@ -234,6 +234,11 @@ impl LayoutJob {
         if let Some(mut obs) = current {
             obs.release_all(&self.state.arena);
         }
+        // An edit held below the box leaves its epoch, so a later layout of the turn may have
+        // cached answers at the epoch it has again.
+        if let Some(cache) = self.state.caches.get_mut(&key) {
+            cache.evict_older_epochs(Epoch(u64::MAX));
+        }
     }
 
     #[inline(never)]

@@ -189,3 +189,23 @@ fn an_edit_after_a_resize_in_one_turn_rolls_back() {
     assert_eq!((waiting(&job), width_of(&job, rows[3][1])), (0, px(53)));
     assert_edit_holds(&mut job, root, rows[3][1], 212);
 }
+
+/// The resize that waits as the turn starts is recorded by the turn's edit, and stands when
+/// the turn, laid out twice, is rolled back. No answer of the turn does.
+#[test]
+fn a_turn_laid_out_twice_after_a_resize_rolls_back() {
+    let (mut job, root, rows) = settled();
+    turn(&mut job, root, 212);
+    assert_eq!(waiting(&job), 24);
+    job.begin_txn();
+    job.txn_set_style(rows[3][1], sized(20., 10.));
+    revalidated_at(&mut job, root, 212);
+    job.txn_set_style(rows[0][1], sized(30., 10.));
+    revalidated_at(&mut job, root, 220);
+    assert_eq!(width_of(&job, rows[3][1]), px(20));
+    while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+    assert_eq!((waiting(&job), width_of(&job, rows[3][1])), (0, px(53)));
+    turn(&mut job, root, 220);
+    assert_eq!(width_of(&job, rows[3][1]), px(55));
+    assert_edit_holds(&mut job, root, rows[3][1], 220);
+}
