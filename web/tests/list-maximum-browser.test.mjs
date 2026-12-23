@@ -12,8 +12,9 @@ import { once } from './support/differential.mjs';
 
 import { intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
 import { dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
-import { componentPercent, functionIcons } from './support/component-values.mjs';
+import { componentPercent, functionIcons, imageAlternatives, symbolTests } from './support/component-values.mjs';
 import { registerPublications } from './support/publications.mjs';
+import { registerSiblingPaths } from './support/sibling-paths.mjs';
 import { appShortcuts } from './support/app-shortcuts.mjs';
 
 for (const engine of ['chromium','firefox']) for (const dev of [false,true]) {
@@ -215,6 +216,7 @@ component App:
 const read = (page, id) => page.getByTestId(id).textContent();
 
 registerPublications(build, visit, read, cli);
+registerSiblingPaths(build, visit, cli);
 for (const engine of ['chromium', 'firefox']) {
   test(`a native color well fills its cell and keeps keyboard focus in ${engine}`, async () => {
     const html = publish(`color-well-${engine}`, `component App:
@@ -598,7 +600,10 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
 });
 
 test('reused components preserve percentage widths through startup and updates', () => componentPercent(publish, visit));
+symbolTests(publish, visit);
+
 test('a function selects declared SVG artwork on startup and after a press', () => functionIcons(build, visit));
+test('file and symbol alternatives follow state through an empty label', () => imageAlternatives(publish, visit));
 
 test('numeric styles reject unknown units and keep the last valid width', async () => {
   const source = readFileSync(join(import.meta.dir, 'numeric-lengths.contract.in'), 'utf8');
