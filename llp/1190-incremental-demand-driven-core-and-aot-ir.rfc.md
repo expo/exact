@@ -1395,15 +1395,19 @@ Window hooks keep their own accounting. With a 91-item selection projected
 to flags, changing two flags skips 89 three-node rows even when the header
 appears or disappears (`selection_reuses_unchanged_items_beside_a_conditional_header`).
 
-A keyed item with one container can keep that container's children
-independently. A direct row of plain leaves keeps just the row's
-subscriptions. An item and any chain of conditions leading to its
-container occupy one span in the parent. Evaluate the conditions and
-container again when the item needs work. Place changed children in
-the container's own collection. In a route with 500 earlier messages,
-extending a reply skips the message loop. Each press runs 22 bindings
-and makes nine key comparisons
+During a whole render, a keyed item with one container can keep that
+container's children independently. A direct row of plain leaves keeps
+just the row's subscriptions. An item and any chain of conditions
+leading to its container occupy one span in the parent. Evaluate the
+conditions and container again when the item needs work. Place changed
+children in the container's own collection.
+
+When a route loop shares the region with an empty-state condition,
+extending a reply skips the loop over 500 earlier messages. Each press
+runs 22 bindings and makes nine key comparisons
 (`growing_a_reply_skips_the_previous_messages_inside_a_route`).
+When the route loop is the root's only content, the engine still
+renders each changed route entry in full.
 
 A change of item value, position or selected arm discards the saved
 children. A write to a local discards them at the frame that owns the
@@ -1420,10 +1424,10 @@ A window beside the loop keeps its own charge and subscriptions. In a
 A page label change skips a header and three two-node rows, including
 after replacing an item or reopening the arm
 (`a_guard_that_stays_on_the_same_arm_keeps_its_rows`).
-A component with one container can keep its children separately
-if its arguments are lazy or it has neither arguments nor local
-slots. A guarded call skips eight labels until the enclosing item
-changes under the same key
+A component call can keep children separately when its body has a
+single container as its root. The call must evaluate its arguments
+lazily or have neither arguments nor local slots. A guarded call
+skips eight labels until the enclosing item changes under the same key
 (`a_guarded_component_reuses_rows_until_the_enclosing_item_changes`).
 A window that can affect tab selection still supplies its rows’
 panel facts. Check reachable component definitions and slot fills at mount.

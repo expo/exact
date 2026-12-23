@@ -1150,10 +1150,6 @@ component App:
         assert!(scene.sides.texts.values().any(|(_, text)| text == reply));
         let bindings = after.bindings_run - before.bindings_run;
         let keys = after.keys_compared - before.keys_compared;
-        eprintln!(
-            "{reply}: {} nodes, {bindings} bindings, {keys} key comparisons",
-            scene.items.len()
-        );
         assert!(
             bindings < 32 && keys < 32,
             "{bindings} bindings, {keys} key comparisons"
