@@ -31,11 +31,90 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 31 of the 40 screen URLs. Nine still
-need routes in the shipping app. They are `bars`, `captures`, `dialog`,
-`extend`, `extended-layout`, `feedback`, `native-views`, `popover` and
-`reach`. A route counts here even when some of its cases still need
-comparison.
+On 2026-12-23, Duo Lab declares 36 of the 40 screen URLs. Four still
+need routes in the shipping app. They are `bars`, `feedback`,
+`native-views` and `reach`. A route counts
+here even when some of its cases still need comparison.
+
+## Captures (C41)
+
+In Combos, open Captures and choose Read in sheet. The first teal bar
+keeps the strip’s reading. The second follows the page’s navigation
+controller. The last follows the sheet. A measured zero hides the bar
+and leaves its label visible.
+
+The iPhone simulator restored the navigation inset from 85 to 62
+points while the sheet still displayed 85. On the folded Duo, the
+navigation inset went from 0 to 23 and back while the strip stayed
+at 82 and the sheet at 17. With the stack callback, the sheet tracks
+both changes. Close and reopen it to check the restored readings.
+
+The screen passes live values as typed props. Arbitrary CSS custom
+properties and their cycle fallback remain outside this comparison.
+
+## Extended layout (C38)
+
+In Combos, open Extended layout. Switch between All, None and Top.
+Toggle Under opaque bars. The bars here are translucent, so the toggle
+changes the preference without moving the text. A visibly opaque bar
+still needs a separate comparison.
+
+On the folded Duo simulator, the page occupied 0–678, 82–595 and
+0–595 points in the window. The first line stayed at 98. On the open
+Duo the page occupied 0–669, 82–586 and 0–586. The line stayed at 98.
+On the SE the line stayed at 90 as the page changed between 0–667,
+74–584 and 0–584. The iPhone test checks page and scroll identity,
+the guide, the reported bounds and a second settled sample. Ignoring
+the settings leaves the page under both bars when None is selected.
+
+## Image extension (C39)
+
+In Combos, open Extend. The sharp photos start at the top safe edge
+and end at the bottom safe edge. The upper photo stays 160 points tall
+and the lower one stays 120 points tall. Only the reflected paint
+reaches the bars. Open Edge Art and return. Check both edges again.
+
+`duo_extension_keeps_the_photo_inside_the_safe_guide` checks the
+two frames against UIKit, the single bitmap at each edge and the
+upper photo’s accessibility frame. One point beyond either image is
+outside the target. The lower example uses a photo. Extension of
+a gradient containing a scrolling list remains open.
+
+## Native popover on 2026-12-22 (C24b)
+
+Open Popover in Combos. Open below, close the panel and open above.
+The popover must follow the current button and keep its content clear
+of the arrow. Compare the panel with the popover controller and compare
+the presenter reading with the controller UIKit chose to present it.
+The panel releases both readings when dismissed.
+
+On the iOS 27.2 Duo simulator the panel measures 320 × 288 both folded
+and flat. Its four insets are zero. The presenter has 84 points at the
+right and 34 at the bottom. On the SE the presenter has 20 points at
+the top. The panel stays a popover on both devices.
+
+Choose Open adaptive panel. The medium sheet on the folded Duo has a
+450 × 390 allocation and a 374 × 356 safe rectangle. The right inset
+is 76 and the bottom inset is 34. On opening flat it becomes a
+320 × 457 popover with zero insets. At 130° the popover is 320 × 480.
+Folding back restores the sheet. The same controller and opener survive
+throughout. The SE sheet measures 375 × 362.5 and has no bottom inset.
+Check the mounted guide at each step since the system can change these
+sizes. Close the sheet and open the fixed panel again.
+
+## Document dialog and banner (C24b)
+
+In Combos, choose Top layer. Open the centered dialog. Its vertical
+insets should both be zero. Close it and show the banner. Compare its
+top edge with the session, including on a phone with a status bar.
+Hide the banner, open it again and tap its opener a second time.
+The modal blocks that button while the banner leaves it usable.
+`duo_document_dialog_and_banner_follow_the_session` checks these
+positions and taps against the mounted views.
+
+The iOS 27.2 SE simulator reports a 20-point top inset on the banner.
+The folded Duo reports 84 points on its right. Both report zero on
+the bottom of the banner and on every edge of the centered dialog.
 
 ## Geometry on 2026-12-22 (C35)
 
