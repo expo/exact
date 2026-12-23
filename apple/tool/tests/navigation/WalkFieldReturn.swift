@@ -451,6 +451,32 @@ extension FrameObserver {
       reading["navigation"] = controller(page.navigationController)
       reading["tab"] = controller(page.tabBarController)
     }
+    if steps.first?["check-margins"] != nil, #available(iOS 26.0, *) {
+      func edges(_ e: UIEdgeInsets) -> [CGFloat] { [e.top, e.right, e.bottom, e.left] }
+      var regions: [String: Any] = [:]
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key), id.hasPrefix("sa-margins-") else { continue }
+        switch id {
+        case "sa-margins-route", "sa-margins-plain", "sa-margins-preserving":
+          regions[id] = edges(view.edgeInsets(for: .margins()))
+          if id == "sa-margins-plain" {
+            let x = view.edgeInsets(for: .margins(cornerAdaptation: .horizontal))
+            let y = view.edgeInsets(for: .margins(cornerAdaptation: .vertical))
+            regions["sa-margins-corners"] = [y.top, x.right, y.bottom, x.left]
+          }
+        case "sa-margins-readable":
+          regions[id] = edges(view.edgeInsets(for: .readableContent()))
+          let frame = view.readableContentGuide.layoutFrame
+          let b = view.bounds
+          regions["sa-margins-guide"] = [
+            frame.minY - b.minY, b.maxX - frame.maxX, b.maxY - frame.maxY, frame.minX - b.minX,
+          ]
+        default: continue
+        }
+        regions[id + "-frame"] = rect(view.convert(view.bounds, to: window))
+      }
+      reading["viewRegions"] = regions
+    }
     if steps.first?["check-panes"] != nil {
       for (key, view) in h.views {
         guard let id = h.testIdentifier(key), id == "panes-top" || id == "panes-bottom",

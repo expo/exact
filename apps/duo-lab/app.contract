@@ -1,5 +1,5 @@
 use FittedPanes, Camera, Segments, Strip, Carousel, VerticalBar, BottomToolbar, InlineTitle, LargeTitle, PushedTitle, HeaderSearch, More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FittedScreen, FittedSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
-use ScrollPolicies, MovingEdge from "./scroll-policies.contract"
+use ScrollPolicies, MovingEdge, Margins from "./scroll-policies.contract"
 use ArrangementScreen from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 
@@ -12,6 +12,7 @@ routes nav:
   tab reflow "/reflow"
   tab combos "/combos":
     note "/combos/note"
+    view-margins "/safe-areas/margins"
     scroll-policies "/safe-areas/scroll-policies"
     more "/safe-areas/more"
     status-bar "/safe-areas/status-bar"
@@ -274,6 +275,8 @@ component DuoLab:
     nav = push(nav, path("status-bar"))
   action openMovingEdge:
     nav = push(nav, path("moving-edge"))
+  action openMargins:
+    nav = push(nav, path("view-margins"))
   action openScrollPolicies:
     nav = push(nav, path("scroll-policies"))
   action openNote:
@@ -542,6 +545,8 @@ component DuoLab:
                   seed=arrangementSeed,
                   openNext=openArrangement
                 )
+              if entry.name == "view-margins":
+                Margins(routeKey=`${entry.id}`)
               if entry.name == "scroll-policies":
                 ScrollPolicies(routeKey=`${entry.id}`)
               if entry.name == "more":
@@ -629,6 +634,7 @@ component DuoLab:
                           text "Push the note screen" font-size=16
                             font-weight=600
                             color="AccentColorText"
+                        button "Margins" press=openMargins buttonStyle="bordered" testId="open-margins"
                         button "Scroll Policies" press=openScrollPolicies buttonStyle="bordered" testId="open-scroll-policies"
                         button "Inline title" press=openInline buttonStyle="bordered" testId="open-nav-inline"
                         button "Large title" press=openLarge buttonStyle="bordered" testId="open-nav-large"

@@ -31,12 +31,38 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 20 of the 40 screen URLs. They are
+On 2026-12-22, Duo Lab declares 21 of the 40 screen URLs. They are
 `status-bar`, `nav-inline`, `nav-large`, `nav-search`, `nav-toolbar`, `more`,
-`vertical-bar`, `strip`, `carousel`, `camera`, `segments`, `panes`,
+`vertical-bar`, `strip`, `carousel`, `camera`, `segments`, `panes`, `margins`,
 `moving-edge`, `scroll-policies`, `fullscreen`,
 `sheet-nested`, `sheet-page`, `sheet-form`, `sheet-detents` and `sheet-fitted`.
 A route counts here even when some of its cases still need comparison.
+
+## View margins on 2026-12-22 (C34)
+
+Open Margins in Combinations. The first view touches the top of the
+page. The next view preserves its parent’s margins. The third view
+asks for 30 points on the leading edge and 5 on the trailing edge.
+Compare its text with the readable region, and read the guide separately.
+
+| iOS 27.2 simulator | Plain left | Left with corners | Inherited left | Readable left and right | Guide left and right |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Closed Duo | 0 | 2.3 | 20 | 59.5, 89 | 30, 89 |
+| Open Duo | 0 | 15 | 20 | 59.5, 89 | 30, 89 |
+| SE | 8 | 8 | 16 | 30, 17.5 | 30, 5 |
+
+The Duo’s right safe area is 84 points. The SE shows no extra corner
+inset. The reference case assumes at least one corner adds clearance.
+Require agreement with the mounted view on both axes, including an
+unchanged edge. A missing observation cannot satisfy either comparison.
+
+Tap Swap margins twice. On the Duo, the right side of the readable
+region moves from 89 to 114 and back. Its left side stays at 59.5.
+On the SE its sides exchange 30 and 17.5 points. During a live fold,
+the corner adjustment on the left changes from 2.3 to 15 and back
+while the chosen directional margins persist. After each swap at a
+fixed width, four seconds pass without a change in view measurements,
+layout revision or clock wake count.
 
 ## Fitted panes on 2026-12-22 (C24c)
 

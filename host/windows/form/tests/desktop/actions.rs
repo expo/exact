@@ -567,7 +567,7 @@ unsafe fn check_formatting(window: &Window) -> Result<()> {
                         .ends_with(shortcut)
                         .then(|| GetMenuItemID(menu, i))
                 })
-                .expect("missing task command")
+                .expect("missing formatting command")
         })
     };
     choose("Ctrl+Shift+Enter")?;
@@ -602,6 +602,16 @@ unsafe fn check_formatting(window: &Window) -> Result<()> {
     store.select_span(0..31)?;
     choose("Ctrl+Shift+T")?;
     assert_eq!(store.value()?, original);
+    store.select_span(9..15)?;
+    press(VK_K)?;
+    reflow::press_key(window, note, VK_K, true, false, 0x40000001)?;
+    assert_eq!(store.value()?, "City 🌳\n\n[Tea 🍵]() now");
+    assert_eq!(store.selection(), 18..18);
+    store.insert("menu.md")?;
+    store.select_span(10..16)?;
+    choose("Ctrl+K")?;
+    assert_eq!(store.value()?, original);
+    assert_eq!(store.selection(), 9..15);
     store.select_span(19..19)?;
     press(VK_B)?;
     assert_eq!(store.selection(), 21..21);
