@@ -1,4 +1,4 @@
-//! Locked 14-package Beta `@exact/*` roster registry, toolchain package resolver,
+//! Standard `@exact/*` package registry, toolchain package resolver,
 //! public release record sanitizer, and host-support table builder
 //! (LLP 1172.008 E7, E8, E10, E12, E13, E14; LLP 1209.003 D1).
 #![forbid(unsafe_code)]
@@ -13,8 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Expected total first-party `@exact/*` package count in the locked Beta roster (LLP 1209.003 D1).
-pub const ROSTER_PACKAGE_COUNT: usize = 14;
+pub const ROSTER_PACKAGE_COUNT: usize = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -50,7 +49,7 @@ pub struct ToolchainPackageEntry {
     pub toolchain_uri: String,
 }
 
-/// Complete toolchain manifest resolving all `@exact/*` packages from a pinned toolchain install.
+/// Toolchain manifest resolving standard packages from a pinned toolchain install.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolchainPackageManifest {
     pub toolchain_version: String,
@@ -58,7 +57,7 @@ pub struct ToolchainPackageManifest {
     pub packages: BTreeMap<String, ToolchainPackageEntry>,
 }
 
-/// Returns the locked 14 Beta `@exact/*` packages (LLP 1209.003 D1) with their tier and wave.
+/// Standard packages, including the locked Beta roster (LLP 1209.003 D1).
 pub fn all_roster_packages() -> Vec<RosterPackage> {
     use RolloutWave::*;
     use RosterTier::*;
@@ -78,6 +77,7 @@ pub fn all_roster_packages() -> Vec<RosterPackage> {
         entry(Tier1B, Wave1B, exact_pkg_local_server::schema()),
         // Wave 2
         entry(Tier1A, Wave2, exact_pkg_in_app_browser::schema()),
+        entry(Tier1A, Wave2, exact_pkg_maps::schema()),
         entry(Tier1A, Wave2, exact_pkg_keyboard::schema()),
     ]
 }
@@ -86,7 +86,7 @@ fn entry(tier: RosterTier, wave: RolloutWave, schema: ModuleSchema) -> RosterPac
     RosterPackage { tier, wave, schema }
 }
 
-/// Returns all validated first-party `ModuleSchema` declarations.
+/// Returns the first-party declarations.
 pub fn all_first_party_schemas() -> Vec<ModuleSchema> {
     all_roster_packages()
         .into_iter()
@@ -101,7 +101,7 @@ pub fn build_full_host_support_table() -> Result<HostSupportTable, Vec<SchemaErr
     HostSupportTable::generate(&refs)
 }
 
-/// Resolves all `@exact/*` packages from a pinned toolchain install with zero checkout `file:` URIs (E14).
+/// Resolves standard packages from a pinned toolchain install with zero checkout `file:` URIs (E14).
 pub fn build_toolchain_manifest(
     toolchain_version: &str,
     toolchain_digest: &str,

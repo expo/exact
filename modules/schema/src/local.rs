@@ -49,6 +49,18 @@ struct Interface {
     push_line: Option<u32>,
 }
 
+#[path = "../../packages/maps/src/schema.rs"]
+pub mod maps;
+pub use maps::PACKAGE_ID as MAPS;
+pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+
+/// Both app-owned packages and linked standard providers use this namespace.
+pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
+    plan.package_extensions()
+        .into_values()
+        .filter(|id| id.starts_with("local/"))
+}
+
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
 pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS, call `subscribePush()` from `@exact/notifications` for one registration result.";
 
@@ -58,6 +70,9 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
+    if id == MAPS_PROVIDER {
+        return format!("exact-{}", declared.to_ascii_lowercase());
+    }
     let slug = id.strip_prefix("local/").unwrap_or(id);
     format!("local-s{}-{slug}-{declared}", slug.len())
 }
@@ -618,7 +633,7 @@ const UNSUBSCRIBE: &str = "unsubscribePush";
 /// for target checks and exclude the provider from app source discovery.
 pub fn provider_interface(id: &str) -> &str {
     match id.strip_prefix("local/") {
-        Some(name @ (media::PACKAGE_ID | NOTIFICATIONS | browser::PACKAGE_ID)) => name,
+        Some(name @ (media::PACKAGE_ID | NOTIFICATIONS | MAPS | browser::PACKAGE_ID)) => name,
         _ => id,
     }
 }
