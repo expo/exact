@@ -468,6 +468,31 @@ and removing the margin restored 82 and 34. These samples check the
 settled content. The controlled test exercises the intermediate width
 and checks both native indicator properties.
 
+## Keyboard Tracking and Composer on 2026-12-22 (C29a, C33a)
+
+In Duo Lab, open Combinations and choose Keyboard Tracking. Focus the
+field, type and tap Hide. The field uses the local keyboard inset and
+returns to 8 points above the safe bottom. In Composer the route resizes
+instead. Type, tap Mine, scroll to the end and tap Send. The draft clears
+and focus stays in the field until Done. The list alone reaches under
+the side strip. The last row ends 12 points above the composer.
+
+| iOS 27.2 simulator | Field bottom at rest | Keyboard top and field bottom | Composer bottom at rest | List right | Accessible right |
+|---|---|---|---|---|---|
+| Duo cover | 636 | 374 | 644 | 466 | 382 |
+| Duo inner | 627 | 405 | 635 | 951 | 867 |
+
+Open and close the Duo with each field focused. The text and focus
+survived both round trips. The SE accepted text without a software
+keyboard. Its field stayed at 576 and its composer at 584. Floating
+keyboards and physical devices still need separate runs.
+
+The ignored navigation test `duo_composers_follow_the_keyboard_guide`
+needs a software keyboard. It compares the displayed guide and tracking
+flags with UIKit and checks the mounted controls against the page’s safe
+area. The two focused regression tests reject stale placement, a second
+inset, a lost gap and a list that clips its surface or exposes its text.
+
 ## Keyboard handoff during Back on 2026-12-22 (C25, C29, C29a)
 
 A UIKit navigation stack with two native fields exercised the keyboard

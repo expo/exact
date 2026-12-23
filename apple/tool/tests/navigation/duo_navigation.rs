@@ -642,3 +642,166 @@ fn ancestors(state: &Value, sheet: bool) {
     }
     assert!(state["controllerBars"][format!("{numbered}{}-bar", count + 1)].is_null());
 }
+
+fn follows_keys(field: Frame, safe: Frame, keyboard: Frame, resting_gap: f64) -> bool {
+    let floor = safe[1] + safe[3];
+    let top = if keyboard[1] < floor {
+        keyboard[1]
+    } else {
+        floor - resting_gap
+    };
+    field[3] > 0. && close(field[1] + field[3], top)
+}
+
+fn composer_edges(
+    owner: Frame,
+    safe: Frame,
+    bar: Frame,
+    list: Frame,
+    accessible: Frame,
+    last: Frame,
+) -> bool {
+    let right = |r: Frame| r[0] + r[2];
+    close(right(list), right(owner))
+        && close(bar[0], safe[0])
+        && close(right(bar), right(safe))
+        && ((close(right(safe), right(owner)) && accessible == [0.; 4])
+            || (close(accessible[0], list[0]) && close(right(accessible), right(safe))))
+        && close(last[0], list[0] + 12.)
+        && close(right(last), right(safe) - 12.)
+}
+
+#[test]
+fn composer_keeps_only_the_scroll_surface_under_the_side_strip() {
+    let owner = [0., 0., 466., 678.];
+    let safe = [0., 82., 382., 562.];
+    let bar = [0., 322., 382., 52.];
+    let list = [76., 132., 390., 190.];
+    let readable = [76., 132., 306., 190.];
+    let last = [88., 290., 282., 20.];
+    let fits = |scroll, visible, text| composer_edges(owner, safe, bar, scroll, visible, text);
+    assert!(fits(list, readable, last));
+    assert!(!fits(readable, readable, last));
+    assert!(!fits(list, list, last));
+    assert!(!fits(list, readable, [88., 290., 366., 20.]));
+}
+
+#[test]
+fn composer_rejects_double_clearance_the_previous_keyboard_and_a_lost_gap() {
+    let safe = [0., 82., 382., 562.];
+    let keys = [0., 376., 466., 302.];
+    let rest = [0., 644., 466., 34.];
+    let field = |bottom: f64| [16., bottom - 36., 250., 36.];
+    assert!(follows_keys(field(376.), safe, keys, 8.));
+    assert!(!follows_keys(field(342.), safe, keys, 8.));
+    assert!(follows_keys(field(636.), safe, rest, 8.));
+    assert!(!follows_keys(field(376.), safe, rest, 8.));
+    assert!(!follows_keys(field(644.), safe, rest, 8.));
+    assert!(follows_keys(field(644.), safe, rest, 0.));
+}
+
+#[test]
+#[ignore = "compares the mounted fields, list and tracking constraints with UIKit"]
+fn duo_composers_follow_the_keyboard_guide() -> Result<()> {
+    let steps = [
+        json!({"check-keyboard-layout":"yes","wait-for-clock":"settle"}),
+        json!({"focus":"Tracking field","wait-for-clock":"settle"}),
+        json!({"editor":"Tracking field","edit":"Duo","wait-for-clock":"settle"}),
+        json!({"press":"Hide","wait-for-clock":"settle"}),
+        json!({"open":"/safe-areas/composer","wait-for-clock":"settle"}),
+        json!({"focus":"Message","wait-for-clock":"settle"}),
+        json!({"editor":"Message","edit":"Fold","wait-for-clock":"settle"}),
+        json!({"press":"Mine","wait-for-clock":"settle"}),
+        json!({"scroll":"end","wait-for-clock":"settle"}),
+        json!({"press":"Send","wait-for-clock":"settle"}),
+        json!({"press":"Done","wait-for-clock":"settle"}),
+    ];
+    let states = duo_presentations("KeyboardTracking", "/safe-areas/keyboard-tracking", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for (i, state) in states.iter().enumerate().skip(1) {
+        let native = &state["keyboardLayout"];
+        let safe = frame(&native["safe"]);
+        let keys = frame(&native["keyboard"]);
+        let active = matches!(i, 2 | 3 | 6..=10);
+        assert_eq!(native["focused"], active, "step {i}");
+        assert_eq!(keys[1] < safe[1] + safe[3], active, "keyboard at step {i}");
+        let text = |id: &str| label(state, id)["text"].as_str().unwrap();
+        if i < 5 {
+            assert!(follows_keys(
+                frame(&native["sa-tracking-field"]),
+                safe,
+                keys,
+                8.
+            ));
+            assert_eq!(text("sa-tracking-field-verdict"), "holds");
+            assert_eq!(native["text"], if i >= 3 { "Duo" } else { "" });
+            let [x, y, w, h] = frame(&native["owner"]);
+            let guide = if active {
+                [keys[0] - x, keys[1] - y, keys[2], keys[3]]
+            } else {
+                [0., h, w, 0.]
+            };
+            assert!(matches_edges(text("sa-tracking-guide"), guide));
+            assert_eq!(
+                text("sa-tracking-docked"),
+                if active { "Docked Yes" } else { "Docked No" }
+            );
+            for group in ["near", "away"] {
+                let flags = text(&format!("sa-tracking-{group}"));
+                assert!(!flags.contains("unavailable"));
+                for (index, side) in ["top", "right", "bottom", "left"].iter().enumerate() {
+                    assert_eq!(native[group][index], flags.contains(side), "{group} {side}");
+                }
+            }
+            let caption = frame(&native["sa-tracking-caption"]);
+            let mode = frame(&native["sa-tracking-mode"]);
+            assert_eq!(native["near"][2], close(caption[1], mode[1]));
+        } else {
+            let [x, y, w, h] = frame(&native["sa-composer-field"]);
+            let send = frame(&native["sa-composer-send"]);
+            let done = frame(&native["sa-composer-done"]);
+            let trailing = send[0] + send[2];
+            assert!(close(trailing, done[0] + done[2]));
+            assert!(close(x + w + 8., send[0]));
+            // UIKit may flatten the row. Measure its padded extent from the mounted controls.
+            let bar = [x - 8., y - 8., trailing - x + 16., h + 16.];
+            let list = frame(&native["sa-composer-list"]);
+            let all = frame(&native["sa-composer-all"]);
+            let filter = frame(&native["sa-composer-filter"]);
+            let last = frame(&native["sa-composer-message-23"]);
+            assert_eq!(native["automatic"], true);
+            assert!(
+                composer_edges(
+                    frame(&native["owner"]),
+                    safe,
+                    bar,
+                    list,
+                    frame(&native["accessible"]),
+                    last
+                ),
+                "step {i}: {native}"
+            );
+            assert!(close(all[1], safe[1] + 8.));
+            assert!(close(list[1], all[1] + all[3] + 8.));
+            assert!(close(list[0], filter[0] + filter[2] + 8.));
+            assert!(follows_keys(bar, safe, keys, 0.));
+            assert!(close(list[1] + list[3], bar[1]));
+            assert_eq!(text("sa-composer-list-verdict"), "holds");
+            assert_eq!(text("sa-composer-composer-verdict"), "holds");
+            assert_eq!(text("sa-composer-controls-insets"), "0 0 0 0");
+            assert_eq!(text("sa-composer-pane-insets"), "0 0 0 0");
+            assert_eq!(
+                native["text"],
+                if (7..=9).contains(&i) { "Fold" } else { "" }
+            );
+            assert_eq!(
+                text("sa-composer-filter"),
+                if i < 8 { "All" } else { "Mine" }
+            );
+            if i == 9 {
+                assert!(close(last[1] + last[3] + 12., bar[1]));
+            }
+        }
+    }
+    Ok(())
+}

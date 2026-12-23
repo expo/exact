@@ -451,6 +451,49 @@ extension FrameObserver {
       reading["navigation"] = controller(page.navigationController)
       reading["tab"] = controller(page.tabBarController)
     }
+    if steps.first?["check-keyboard-layout"] != nil,
+      let root = window.rootViewController?.viewIfLoaded
+    {
+      let guide = root.keyboardLayoutGuide
+      let rtl = root.effectiveUserInterfaceLayoutDirection == .rightToLeft
+      let edges: [NSDirectionalRectEdge] = [
+        .top, rtl ? .leading : .trailing, .bottom, rtl ? .trailing : .leading,
+      ]
+      var layout: [String: Any] = [
+        "near": edges.map {
+          guide.constraints(activeWhenNearEdge: $0).contains(where: { $0.isActive })
+        },
+        "away": edges.map {
+          guide.constraints(activeWhenAwayFrom: $0).contains(where: { $0.isActive })
+        },
+      ]
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key),
+          id.hasPrefix("sa-tracking-") || id.hasPrefix("sa-composer-")
+        else { continue }
+        if id == "sa-composer-list", let list = view as? UIScrollView {
+          layout["accessible"] = rect(list.accessibilityFrame)
+          layout["automatic"] = list.contentInsetAdjustmentBehavior == .automatic
+        }
+        if id.hasSuffix("-field") || id == "sa-tracking-caption" || id == "sa-tracking-mode"
+          || id == "sa-composer-list" || id == "sa-composer-send" || id == "sa-composer-done"
+          || id == "sa-composer-message-23"
+          || id == "sa-composer-all" || id == "sa-composer-filter"
+        {
+          layout[id] = rect(view.convert(view.bounds, to: window))
+        }
+        guard id.hasSuffix("-field"), let edit = view as? UITextField,
+          let page = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
+        else { continue }
+        layout["focused"] = edit.isFirstResponder
+        layout["text"] = edit.text
+        layout["safe"] = rect(page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window))
+        layout["owner"] = rect(page.convert(page.bounds, to: window))
+        layout["keyboard"] = rect(root.convert(guide.layoutFrame, to: window))
+      }
+      reading["keyboardLayout"] = layout
+    }
     if steps.first?["check-ancestors"] != nil {
       var edges: [String: [CGFloat]] = [:]
       var widths: [String: CGFloat] = [:]
