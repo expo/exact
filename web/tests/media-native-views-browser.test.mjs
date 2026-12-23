@@ -24,11 +24,11 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, pipSite;
+let temp, browser, session, server, mediaSite, nativeSite, pipSite, routedSite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
-const evaluate = async (expression) => {
-  const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+const evaluate = async (expression, userGesture = false) => {
+  const result = await send('Runtime.evaluate', { expression, userGesture, returnByValue: true, awaitPromise: true });
   if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
   return result.result.value;
 };
@@ -148,6 +148,31 @@ component App:
 `);
   pipSite = resolve(temp, 'pip-site');
   buildWeb(pipApp, pipSite);
+  writeFileSync(resolve(pipApp, 'app.contract'), `routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+
+component App:
+  state shown = true
+  state log = ""
+  action next:
+    nav = go(nav, "/other")
+  action remove:
+    shown = false
+  action left:
+    log = log + "out "
+  view:
+    column:
+      if top(nav).name == "home":
+        if shown:
+          video "/clip.webm" id="clip" leavepictureinpicture=left
+        button "Remove" press=remove id="remove"
+        button "Next" press=next id="next"
+        text log id="log"
+`);
+  routedSite = resolve(temp, 'routed-site');
+  buildWeb(pipApp, routedSite);
 
   // --- Fixture 2: App-owned native view & module (`modules/web/index.js` ABI 1) ---
   const nativeApp = resolve(temp, 'native-app');
@@ -252,7 +277,7 @@ component App
   nativeSite = resolve(temp, 'native-site');
   buildWeb(nativeApp, nativeSite);
 
-  // Start HTTP server serving both sites + a real WebM clip generated once via Chrome canvas.
+  // Serve the routed app at its declared path and share the WebM clip across fixtures.
   let webmBytes = new Uint8Array(0);
   server = Bun.serve({
     hostname: '127.0.0.1',
@@ -265,7 +290,8 @@ component App
         });
       }
       const prefix = ['/native/', '/changed/', '/pip/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/pip/' ? pipSite : prefix ? nativeSite : mediaSite;
+      const siteRoot = prefix === '/pip/' ? pipSite : prefix ? nativeSite
+        : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
       const full = resolve(siteRoot, clean);
@@ -321,7 +347,7 @@ afterAll(async () => {
 });
 
 test('web <video> dispatches playback events and releases media only when its slide unmounts', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/`, `!!document.querySelector('[data-testid="v0"]')`);
+  await openUrl(`http://127.0.0.1:${server.port}/?gallery`, `!!document.querySelector('[data-testid="v0"]')`);
 
   // Initially paused=true, muted=true, poster rewritten to hashed asset URL.
   const initial = await evaluate(`(() => {
@@ -394,9 +420,7 @@ test('web <video> dispatches playback events and releases media only when its sl
 }, 60000);
 
 async function enterFromBrowser() {
-  await send('Runtime.evaluate', {
-    expression: 'document.getElementById("clip").requestPictureInPicture()', userGesture: true, awaitPromise: true,
-  });
+  await evaluate('document.getElementById("clip").requestPictureInPicture().then(() => true)', true);
 }
 
 test('video picture in picture follows browser entry, exit, refusal and removal', async () => {
@@ -468,6 +492,88 @@ test('removing a floating video finishes its exit before unloading or starting t
   expect(result).toEqual(['/clip.webm', 'exited', 'unload', 'request']);
   await fixtureReady({ evaluate }, 'second request refused after exit',
     'document.getElementById("log").textContent==="in out InvalidStateError "');
+});
+
+test('a removed player keeps its request queued behind another video’s exit', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/pip/?queued`, 'document.getElementById("other")?.readyState>=1');
+  const order = await evaluate(`(async () => {
+    const other = document.getElementById('other');
+    other.disablePictureInPicture = false;
+    await other.requestPictureInPicture();
+    const clip = document.getElementById('clip'), order = [];
+    other.addEventListener('leavepictureinpicture', () => order.push('left'));
+    clip.requestPictureInPicture = async () => {
+      order.push(clip.getAttribute('src'));
+      throw new DOMException('Denied', 'NotAllowedError');
+    };
+    const unloaded = new Promise(resolve => {
+      const load = clip.load.bind(clip);
+      clip.load = () => { order.push('unload'); load(); resolve(); };
+    });
+    document.getElementById('stop').click();
+    document.getElementById('start').click();
+    document.getElementById('toggle').click();
+    await unloaded;
+    return [...order, document.getElementById('log').textContent];
+  })()`, true);
+  expect(order).toEqual(['left', '/clip.webm', 'unload', 'NotAllowedError ']);
+});
+
+test('removal waits for browser entry even when the request resolves first', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/pip/?resolving`, 'document.getElementById("clip")?.readyState>=1');
+  const order = await evaluate(`(async () => {
+    const clip = document.getElementById('clip'), order = [];
+    const enter = clip.requestPictureInPicture.bind(clip);
+    // Let the command resolve before Chrome delivers the real presentation events.
+    clip.requestPictureInPicture = async () => { enter().catch(e => order.push(e.name)); };
+    const exit = document.exitPictureInPicture.bind(document);
+    document.exitPictureInPicture = async () => {
+      order.push(clip.getAttribute('src'));
+      await exit();
+      order.push('exited');
+    };
+    const unloaded = new Promise(resolve => {
+      const load = clip.load.bind(clip);
+      clip.load = () => { order.push('unload'); load(); resolve(); };
+    });
+    document.getElementById('start').click();
+    document.getElementById('toggle').click();
+    await unloaded;
+    return [...order, document.getElementById('log').textContent, !!document.pictureInPictureElement];
+  })()`, true);
+  expect(order).toEqual(['/clip.webm', 'exited', 'unload', 'in out ', false]);
+});
+
+test('the first turn on a route can remove a floating video and report one leave', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/`, 'document.getElementById("clip")?.readyState>=1');
+  await enterFromBrowser();
+  expect(await evaluate(`(async () => {
+    const clip = document.getElementById('clip');
+    const left = new Promise(resolve => clip.addEventListener('leavepictureinpicture', resolve));
+    document.getElementById('remove').click();
+    await left;
+    return [clip.isConnected, document.getElementById('log').textContent];
+  })()`)).toEqual([false, 'out ']);
+});
+
+test('a missing exit API and nameless rejections deliver string error names', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/pip/?errors`, 'document.getElementById("clip")?.readyState>=1');
+  await enterFromBrowser();
+  const log = await evaluate(`(async () => {
+    const clip = document.getElementById('clip');
+    document.exitPictureInPicture = undefined;
+    document.getElementById('stop').click();
+    delete document.exitPictureInPicture;
+    await document.exitPictureInPicture();
+    for (const error of ['denied', {name: 7}, null]) {
+      const refused = new Promise(resolve => clip.addEventListener('pictureinpictureerror', resolve, { once: true }));
+      clip.requestPictureInPicture = async () => { throw error; };
+      document.getElementById('start').click();
+      await refused;
+    }
+    return document.getElementById('log').textContent;
+  })()`);
+  expect(log).toBe('in NotSupportedError out UnknownError UnknownError UnknownError ');
 });
 
 test('removing a video during a rejected exit reports the failure once', async () => {

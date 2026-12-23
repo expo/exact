@@ -112,6 +112,31 @@ fn plain_toggle_button_passes_web_admission() {
 }
 
 #[test]
+fn one_picture_in_picture_listener_publishes_media_without_commands() {
+    for (event, argument, value) in [
+        ("enterpictureinpicture", "", "\"entered\""),
+        ("leavepictureinpicture", "", "\"left\""),
+        ("pictureinpictureerror", "(reason: string)", "reason"),
+    ] {
+        let html = published_html(&format!(
+            r#"component App:
+  state status = ""
+  action update{argument}:
+    status = {value}
+  view:
+    column:
+      video "/clip.webm" {event}=update
+      text status
+"#
+        ));
+        assert!(html.contains(event), "{event}");
+        assert!(html.contains("mediaSync("), "{event}");
+        assert!(html.contains("closePicture("), "{event}");
+        assert!(!html.contains("requestPictureInPicture("), "{event}");
+    }
+}
+
+#[test]
 fn seeded_picture_in_picture_requires_a_video_and_no_window_options() {
     let entry = root().join("apps/web-fixture/events/app.contract");
     let source = r#"component App:

@@ -13,11 +13,12 @@ function mediaErrorCode(el) {
 
 /*picture{*/
 function currentPicture() {
-  return r.getRootNode().pictureInPictureElement;
+  return r.getRootNode().pictureInPictureElement ?? null;
 }
 
-function pictureError(el, reason) {
-  const event = new CustomEvent('pictureinpictureerror', { detail: reason });
+function pictureError(el, name) {
+  const detail = typeof name === 'string' && name ? name : 'UnknownError';
+  const event = new CustomEvent('pictureinpictureerror', { detail });
   if (mediaMounted.has(el)) el.dispatchEvent(event);
   else el._pictureError?.(event);
 }
@@ -35,22 +36,25 @@ function queuePicture(run) {
 
 async function exitPicture(el) {
   if (el !== currentPicture()) return;
+  if (typeof document.exitPictureInPicture !== 'function') return pictureError(el, 'NotSupportedError');
   try {
     await document.exitPictureInPicture();
   } catch (error) {
-    pictureError(el, error.name);
+    pictureError(el, error?.name);
   }
 }
 
 function trackPictureExit(st, done) {
   st.closing = done;
-  done.then(() => { st.closing = null; });
+  done.then(() => { if (st.closing === done) st.closing = null; });
   return done;
 }
 
-function closePicture(el, st) {
-  if (st.closing) return st.closing;
-  if (el !== currentPicture() && !(st.retired && st.entering)) return;
+function closePicture(el, st, removing = false) {
+  if (!(removing && st.requests)) {
+    if (st.closing) return st.closing;
+    if (el !== currentPicture()) return;
+  }
   return trackPictureExit(st, queuePicture(() => exitPicture(el)));
 }
 
@@ -58,21 +62,27 @@ function closePicture(el, st) {
 
 /*picture-command{*/
 function requestPicture(id, key) {
-  focusById(id, key, el => queuePicture(async () => {
+  focusById(id, key, el => {
     const st = mediaStates.get(el);
     if (!st) return;
-    if (el.localName !== 'video' || el.srcObject || !document.pictureInPictureEnabled || !el.requestPictureInPicture) {
-      return pictureError(el, 'NotSupportedError');
-    }
-    st.entering = true;
-    try {
-      await el.requestPictureInPicture();
-    } catch (error) {
-      pictureError(el, error.name);
-    } finally {
-      st.entering = false;
-    }
-  }));
+    st.requests = (st.requests || 0) + 1;
+    queuePicture(async () => {
+      try {
+        if (el.localName !== 'video' || el.srcObject || !document.pictureInPictureEnabled || typeof el.requestPictureInPicture !== 'function') {
+          return pictureError(el, 'NotSupportedError');
+        }
+        // The browser can report entry in a later task than the successful request.
+        const entered = new Promise(resolve => { st.onEnter = resolve; });
+        await el.requestPictureInPicture();
+        if (el !== currentPicture()) await entered;
+      } catch (error) {
+        pictureError(el, error?.name);
+      } finally {
+        st.onEnter = null;
+        st.requests--;
+      }
+    });
+  });
 }
 
 function exitCurrentPicture() {
@@ -128,6 +138,7 @@ function mediaState(el) {
     /*picture{*/
     if (el.localName === 'video') {
       el.addEventListener('enterpictureinpicture', () => {
+        st.onEnter?.();
         if (st.retired) closePicture(el, st);
         else mediaSyncPlayback(el, st);
       });
@@ -263,7 +274,7 @@ function mediaUnmount(node) {
     st.observer = null;
     if (st.onMeta) node.removeEventListener('loadedmetadata', st.onMeta);
     /*picture{*/
-    const closing = closePicture(node, st);
+    const closing = closePicture(node, st, true);
     if (closing) {
       node.pause();
       closing.then(release);
@@ -273,8 +284,8 @@ function mediaUnmount(node) {
       // Pausing alone leaves the last frame and buffered ranges available on the detached element.
       node.removeAttribute('src');
       node.load();
+      mediaStates.delete(node);
     /*picture{*/}/*}else{*//*}picture*/
-    mediaStates.delete(node);
     mediaMounted.delete(node);
   }
   if (node.children) for (const child of node.children) mediaUnmount(child);
