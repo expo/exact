@@ -5,7 +5,22 @@ import UIKit
 }
 
 @MainActor class SelectableParagraph: UITextView {
-  func measuredStyle(_ host: SessionView, _ id: UInt32) -> (font: UIFont, height: CGFloat)? { nil }
+  func resetForReuse() {
+    if isFirstResponder { resignFirstResponder() }
+    isAccessibilityElement = true
+    accessibilityTraits = .staticText
+    selectedRange = NSRange()
+  }
+
+  func formatted(_ source: NSAttributedString, _ host: SessionView, _ id: UInt32, _ white: UInt32)
+    -> NSAttributedString
+  {
+    #if TYPOGRAPHY
+      return paragraphText(source, white)
+    #else
+      return source
+    #endif
+  }
 
   override init(frame: CGRect, textContainer: NSTextContainer?) {
     super.init(frame: frame, textContainer: textContainer)
@@ -41,20 +56,19 @@ import UIKit
 @MainActor func applySelectableParagraph(_ host: SessionView, _ id: UInt32, _ view: UIView) {
   guard let paragraph = view as? SelectableParagraph, let snapshot = host.snapshot else { return }
   let row = host.textStyle(id)
-  let measured = paragraph.measuredStyle(host, id)
-  let font = measured?.font ?? host.platformFont(id)
+  let font = host.platformFont(id)
+  let white = row?.whitespace ?? 0
   let a = row?.alignment ?? 0
   let alignment: NSTextAlignment = a == 0 ? .natural : textAlignment(a - 1)
   let text = snapshot.text(id)
   let links = ParagraphLinks(snapshot, id)
-  func linked(_ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
-    links.applying(.link, to: NSAttributedString(string: text, attributes: attributes))
+  func display(_ attributes: [NSAttributedString.Key: Any]) {
+    let source = links.applying(.link, to: NSAttributedString(string: text, attributes: attributes))
+    paragraph.display(paragraph.formatted(source, host, id, white))
   }
   let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
   #if TYPOGRAPHY
-    let white = row?.whitespace ?? 0
-    let height =
-      measured?.height ?? row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
+    let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)
     let container = paragraph.textContainer
     if container.maximumNumberOfLines != lines { container.maximumNumberOfLines = lines }
@@ -62,28 +76,18 @@ import UIKit
     var attributes = lineAttributes(
       font, height, alignment, mode, CGFloat(row?.spacing ?? 0),
       host.writingDirection(id), hyphenate: row?.hyphens == SceneKernelHyphens.auto.rawValue)
-    // A baseline offset shortens TextKit’s line fragment even with a fixed height.
-    if measured != nil { attributes.removeValue(forKey: .baselineOffset) }
     attributes.merge(textDecoration(row?.decoration ?? 0)) { _, new in new }
     attributes[.foregroundColor] = host.labelInk(ink)
-    paragraph.display(paragraphText(linked(attributes), white))
+    display(attributes)
   #else
     let style = NSMutableParagraphStyle()
     style.alignment = alignment
     style.lineBreakStrategy = []
-    if let measured {
-      style.minimumLineHeight = measured.height
-      style.maximumLineHeight = measured.height
-    }
-    paragraph.display(
-      linked([.font: font, .paragraphStyle: style, .foregroundColor: host.labelInk(ink)]))
+    display([.font: font, .paragraphStyle: style, .foregroundColor: host.labelInk(ink)])
   #endif
 }
 
 @MainActor func resetRecycledParagraph(_ host: SessionView, _ view: UIView) {
   guard let paragraph = view as? SelectableParagraph else { return }
-  if paragraph.isFirstResponder { paragraph.resignFirstResponder() }
-  paragraph.isAccessibilityElement = true
-  paragraph.accessibilityTraits = .staticText
-  paragraph.selectedRange = NSRange(location: 0, length: 0)
+  paragraph.resetForReuse()
 }

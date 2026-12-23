@@ -57,9 +57,10 @@ places content in their safe area and resizes the engine to that content rectang
 ## Styles and handles shared with web
 
 In a standalone iOS app, `overflow-wrap="anywhere"` selects Tier 2 for text
-measurement and drawing. On a standalone selectable label, UIKit draws
-the text using the measured font, line height and word breaks. Selection
-and Copy use the original string.
+measurement and drawing. On a standalone selectable label, UIKit uses
+each run’s measured font. An emoji can use a fallback font without
+changing the text beside it. Copy preserves the displayed text after
+whitespace processing and adds no line breaks where the label wraps.
 
 ```contract
 text "Copy this" user-select="text" font-family="monospace" overflow-wrap="anywhere"

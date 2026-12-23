@@ -13,3 +13,5 @@ component App:
         text "word verylongunbrokentoken" width=134 user-select="text" overflow-wrap="anywhere"
         text "https://example.org/very/long/path" width=151 user-select="text" overflow-wrap="anywhere"
         text "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" width=155 font-family="monospace" user-select="text" overflow-wrap="anywhere"
+        text (left == 0 ? "   word    \n  verylongunbrokentoken" : "Short") width=134 white-space="normal" user-select="text" overflow-wrap="anywhere"
+        text "😀Wide and thin iiiWWW" width=(left == 0 ? 115 : 310) font-family="monospace" user-select="text" overflow-wrap="anywhere"

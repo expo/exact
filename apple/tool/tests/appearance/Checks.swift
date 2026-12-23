@@ -84,9 +84,44 @@ final class AppearanceChecks {
   private var observation: NSKeyValueObservation?
   private func readSelection(_ host: SessionView) {
     let readers = host.views.values.compactMap { $0 as? UITextView }
-    check(readers.count == 3, "missing selectable labels")
+    let token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    let words = "word verylongunbrokentoken"
+    let mixed = "😀Wide and thin iiiWWW"
+    let labels = [words, "https://example.org/very/long/path", token, words, mixed]
+    check(readers.compactMap(\.text).sorted() == labels.sorted(), "changed selectable text")
     var samples: [String] = []
+    var wordBreaks: [Int]?
     for reader in readers {
+      guard let manager = reader.textLayoutManager, let delegate = manager.delegate else {
+        check(false, "missing measured breaks")
+        continue
+      }
+      if reader.text == words {
+        let breaks = (0..<reader.textStorage.length).filter { offset in
+          let location = manager.location(manager.documentRange.location, offsetBy: offset)!
+          return delegate.textLayoutManager?(
+            manager, shouldBreakLineBefore: location, hyphenating: false) == true
+        }
+        samples.append("word breaks \(breaks)")
+        check(breaks.first == 5, "first break at \(breaks)")
+        if let wordBreaks { check(wordBreaks == breaks, "whitespace shifted later breaks") }
+        wordBreaks = breaks
+      }
+      if reader.text == mixed {
+        let font = reader.textStorage.attribute(.font, at: 2, effectiveRange: nil) as? UIFont
+        samples.append("Latin font \(font?.fontName ?? "")")
+        check(
+          font?.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == true,
+          "lost monospace after emoji")
+      }
+      if reader.text == token {
+        let board = UIPasteboard.general
+        let before = board.changeCount
+        reader.selectedRange = NSRange(location: 0, length: reader.textStorage.length)
+        reader.copy(nil)
+        check(board.changeCount != before && board.string == token, "Copy changed the token")
+        reader.selectedRange = NSRange()
+      }
       reader.layoutIfNeeded()
       let size = reader.sizeThatFits(
         CGSize(width: reader.bounds.width, height: .greatestFiniteMagnitude))
@@ -121,6 +156,13 @@ final class AppearanceChecks {
       offsets.append(x)
       if x == 300 {
         self.observation = nil
+        let short = readers.first { $0.text == "Short" }
+        let wide = readers.first { $0.text == mixed }
+        self.check(
+          short != nil && short?.textLayoutManager?.delegate == nil, "old breaks on replacement")
+        self.check(
+          wide?.bounds.width == 310 && wide?.textLayoutManager?.delegate == nil,
+          "old breaks after widening")
         let moved = offsets.contains { $0 > 0 && $0 < 300 }
         self.check(moved != UIAccessibility.isReduceMotionEnabled, "date strip motion")
         self.writePaint([
