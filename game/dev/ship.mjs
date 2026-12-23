@@ -190,10 +190,13 @@ export async function shipMac(game, seams = {}) {
     await run(['/usr/bin/codesign', '--force', '--sign', '-', app], { cwd, env });
     await run(['/usr/bin/codesign', '--verify', '--strict', app], { cwd, env });
     const png = join(out, 'first.png');
-    // Opening the preview must not prime the player's archive or supply missing game files.
-    const preview = { HOME: env.HOME, PATH: '/usr/bin:/bin', EXACT_METAL_ARCHIVE_DIR: join(work, 'preview-cache') };
+    // Opening the preview must not prime the player's archive, supply missing game files,
+    // reach a save in the default folder or leave one beside the archive.
+    const home = join(work, 'preview-home');
+    mkdirSync(home);
+    const preview = { HOME: home, PATH: '/usr/bin:/bin', EXACT_METAL_ARCHIVE_DIR: join(work, 'preview-cache') };
     const child = Bun.spawn([bin, '--held', '--ticks', '2', '--size', '640x360', '--hash', '--screenshot', png],
-      { cwd: out, env: preview, stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
+      { cwd: home, env: preview, stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
     const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     process.stderr.write(stderr);
     const image = existsSync(png) && decodePng(readFileSync(png));

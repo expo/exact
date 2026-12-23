@@ -4,7 +4,7 @@
 // (LLP 1183.009 O6–O17, LLP 1229 D4 Slice 4).
 import { existsSync, mkdirSync, readFileSync, rmdirSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { scanPaths } from '../scripts/determinism.mjs';
 import * as builds from './build-cache.mjs';
@@ -805,7 +805,7 @@ export async function loadPageShellOptions(gameDir) {
   const keyMap = desc.keys && typeof desc.keys === 'object' ? desc.keys : {};
   const defaultArgs =
     typeof desc.start === 'function' ? desc.start({}) : desc.defaultArgs;
-  return { keyMap, defaultArgs, files: desc.files, htmlFile: desc.html };
+  return { keyMap, defaultArgs, files: desc.files, htmlFile: desc.html && posix.normalize(desc.html) };
 }
 
 // Coalesce edits while the compilers share one snapshot. Publish the Wasm and schema together.
