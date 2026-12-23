@@ -48,6 +48,25 @@ fn rows() -> Vec<(String, Stdlib, Vec<Value>, String)> {
 }
 
 #[test]
+fn clock_uses_only_the_linked_formats() {
+    let plan = plan(&["de"]);
+    let time = |locale: &str| {
+        let args = [
+            Value::Number(46_800_000.),
+            Value::Number(0.),
+            Value::str("short"),
+            Value::str(locale),
+        ];
+        call(&plan, Stdlib::FormatTime, &args).ok()
+    };
+    assert_eq!(time(""), Some(Value::str("1:00 PM")));
+    #[cfg(all(exact_core_product, not(exact_localized)))]
+    assert_eq!(time("de"), None);
+    #[cfg(any(not(exact_core_product), exact_localized))]
+    assert_eq!(time("de"), Some(Value::str("13:00")));
+}
+
+#[test]
 fn every_formatter_is_intl_s_in_each_locale() {
     let rows = rows();
     let mut tags: Vec<&str> = rows
