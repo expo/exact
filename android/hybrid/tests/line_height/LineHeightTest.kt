@@ -26,8 +26,9 @@ class LineHeightTest : Instrumentation() {
                 val draw = CanvasPrimitives(density, measurer, ExactVectorRenderer(context.assets), ExactThemeState())
                 val scene = measure(plan, measurer)
                 val nodes = scene.nodes.values.filter { it.kind == KIND_TEXT || it.kind == KIND_FIELD }
-                check(nodes.size == 15)
-                for (node in nodes) {
+                check(nodes.size == 19)
+                if (registry != null) checkNormalLines(draw, nodes, density, failures)
+                for (node in nodes.filter { ' ' in it.text }) {
                     val paint = measurer.drawPaintFor(node, if (node.hasTextColor) node.textColor else Color.BLACK)
                     val metrics = paint.fontMetricsInt
                     val natural = metrics.descent - metrics.ascent
@@ -35,11 +36,12 @@ class LineHeightTest : Instrumentation() {
                     check((gap > 0) == (registry != null && node.fontFamily == 8))
                     val frame = (node.height * density).roundToInt()
                     val width = node.width * density
-                    val pitch = if (node.lineHeight > 0f) (node.lineHeight * density).roundToInt() else natural
+                    val field = node.kind == KIND_FIELD
+                    val line = if (node.lineHeight > 0f || field) node.lineHeight else paint.normalLine
+                    val pitch = if (line > 0f) (line * density).roundToInt() else natural
                     val tight = pitch < natural
                     val lines = node.text.count { it == ' ' } + 1
                     if (registry != null && lines == 11 && density == 2f) check(natural == 36 && gap == 0)
-                    val field = node.kind == KIND_FIELD
                     val layout = if (field) {
                         editorLayout(node, paint, density, width.roundToInt(), frame, failures)
                     } else {
@@ -50,7 +52,7 @@ class LineHeightTest : Instrumentation() {
                     val correctPitch = (1 until layout.lineCount).all { i ->
                         layout.getLineBaseline(i) - layout.getLineBaseline(i - 1) == advance
                     }
-                    val heightDp = if (node.lineHeight > 0f) lines * node.lineHeight else layout.height / density
+                    val heightDp = if (line > 0f) lines * line else layout.height / density
                     val requested = (ceil(heightDp) * density).roundToInt()
                     val expected = if (tight) requested else maxOf(requested, layout.height)
                     if (!correctPitch || layout.lineCount != lines || frame != expected) {
@@ -62,6 +64,29 @@ class LineHeightTest : Instrumentation() {
         }
         val code = if (failures.isEmpty()) Activity.RESULT_OK else Activity.RESULT_CANCELED
         finish(code, Bundle().apply { putString("result", failures.joinToString("\n").ifEmpty { "passed" }) })
+    }
+
+    // At 32 dp Poppins has a normal line of 34 + 11 + 3 dp.
+    private fun checkNormalLines(
+        draw: CanvasPrimitives, nodes: List<SceneNode>, density: Float, failures: MutableList<String>,
+    ) {
+        val labels = nodes.filter { it.kind == KIND_TEXT && it.fontSize == 32f }.groupBy { it.text }
+        check(labels.size == 2)
+        for ((text, pair) in labels) {
+            check(pair.map { it.lineHeight }.toSet() == setOf(48f, 0f))
+            val (first, second) = pair.map { node ->
+                val width = node.width * density
+                val height = (node.height * density).roundToInt()
+                Bitmap.createBitmap(ceil(width).toInt(), height, Bitmap.Config.ARGB_8888).also {
+                    draw.drawTextFast(Canvas(it), node, width, Color.BLACK)
+                }
+            }
+            if (!first.sameAs(second)) {
+                failures.add("density=$density normal line of \"$text\": ${pair[1].height} dp, expected ${pair[0].height}")
+            }
+            first.recycle()
+            second.recycle()
+        }
     }
 
     private fun checkLabel(

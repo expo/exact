@@ -278,6 +278,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
+    sources.swift(hooks.custom_fonts, "fonts/NormalLine");
     Ok(hooks)
 }
 

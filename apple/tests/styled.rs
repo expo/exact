@@ -96,7 +96,7 @@ unsafe extern "C" fn offer(
     (*out).width = width;
     #[cfg(exact_native)]
     {
-        (*out).height = (*_paragraph).single_line_field as f32;
+        (*out).height = (*_paragraph).field as f32;
     }
 }
 
@@ -132,7 +132,7 @@ fn intrinsic_offers_survive_the_styled_callback() {
 
 #[cfg(exact_native)]
 #[test]
-fn only_a_single_line_editor_requests_field_height() {
+fn measurement_names_the_kind_of_editor() {
     let base = TextStyle::initial();
     let runs = [TextRun::new("same sample", base)];
     let request = Measurement {
@@ -146,7 +146,7 @@ fn only_a_single_line_editor_requests_field_height() {
     let platform = PlatformStyledMeasure(offer);
     assert_eq!(platform.measure(&request).height, 0.);
     assert_eq!(platform.measure_single_line_field(&request).height, 1.);
-    assert_eq!(platform.measure_field(&request).height, 0.);
+    assert_eq!(platform.measure_field(&request).height, 2.);
 }
 
 #[test]
@@ -224,9 +224,9 @@ fn with_styled_measurement_matches_reference_across_inline_and_overflow_paths() 
             exclusions: &[],
             atoms: Default::default(),
         };
-        for single_line in [false, true] {
-            let (exp_runs, exp_para, exp_arena, exp_width) = styled_measurement(&req, single_line);
-            with_styled_measurement(&req, single_line, |got_runs, got_para, got_arena, got_w| {
+        for field in 0..=2 {
+            let (exp_runs, exp_para, exp_arena, exp_width) = styled_measurement(&req, field);
+            with_styled_measurement(&req, field, |got_runs, got_para, got_arena, got_w| {
                 assert_eq!(got_runs, exp_runs.as_slice());
                 assert_eq!(*got_para, exp_para);
                 assert_eq!(got_arena, exp_arena.as_slice());
@@ -253,7 +253,7 @@ fn inline_limit_counts_utf8_bytes_and_both_styles() {
                 atoms: Default::default(),
             };
             let (expected, paragraph, arena, _) =
-                exact_apple_session::styled_measurement(&request, false);
+                exact_apple_session::styled_measurement(&request, 0);
             assert_eq!(expected[0].text_count as usize, text.len());
             assert_eq!(
                 paragraph.strut.variations_offset as usize,
@@ -264,7 +264,7 @@ fn inline_limit_counts_utf8_bytes_and_both_styles() {
             let (_, allocs, bytes, _) = allocations::measure(|| {
                 exact_apple_session::with_styled_measurement(
                     &request,
-                    false,
+                    0,
                     |runs, para, bytes, _| {
                         assert_eq!(runs, expected);
                         assert_eq!(*para, paragraph);

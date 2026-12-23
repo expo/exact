@@ -1001,6 +1001,7 @@ impl SwiftHooks {
         if self.custom_fonts {
             out.when(self.text_styles, "@inline(__always) func resolveCustomMeasureFontHook(_ measurer: StyledTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> UIFont? { measurerCustomFontsHost(for: measurer).resolveUIFont(family: family, size: size, weight: weight, slant: slant) }\n");
             out.when(self.worker_engine, "@inline(__always) func resolveWorkerCustomFontHook(_ measurer: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? { family >= 3 ? workerCustomFontsHost(for: measurer).resolveCTFont(family: family, size: size, weight: weight, slant: slant) : nil }\n");
+            out.when(self.worker_engine && self.typography, "func workerNormalLine(_: WorkerCoreTextMeasurer, _ font: CTFont) -> CGFloat? { normalLineHeight(font as UIFont) }\n");
         }
         self.emit_viewport_hooks(out);
         swift_sources! { out;

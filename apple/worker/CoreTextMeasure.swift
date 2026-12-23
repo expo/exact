@@ -255,6 +255,7 @@ final class WorkerCoreTextMeasurer {
         }
 
         let ctFont = resolveFont(run.style)
+        let fixedLH = fixedLH ?? workerNormalLine(self, ctFont)
         let label = attributed(text, ctFont, run.style.spacing)
         if let measured = workerSingleLabel(
           self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp, fixedLH,
@@ -288,6 +289,9 @@ final class WorkerCoreTextMeasurer {
     }
 
     // Multi-run fallback using pure CoreText CTFramesetter.
+    let line = workerNormalLine(self, resolveFont(runs[0].style))
+    let shared = runs.allSatisfy { workerNormalLine(self, resolveFont($0.style)) == line }
+    let fixedLH = fixedLH ?? (shared ? line : nil)
     let combined = CFAttributedStringCreateMutable(kCFAllocatorDefault, 0)!
     var maxAscender: CGFloat = 0
     var maxNaturalLH: CGFloat = 0
@@ -458,6 +462,7 @@ func measureWorkerCoreText(
 @inline(__always) private func workerTextAdvance<T: AnyObject>(_: T, _ width: CGFloat) -> CGFloat {
   ceil(width)
 }
+@inline(__always) private func workerNormalLine<T: AnyObject>(_: T, _: CTFont) -> CGFloat? { nil }
 @inline(__always) private func resolveWorkerCustomFontHook<T: AnyObject>(
   _: T, _: UInt32, _: CGFloat, _: UInt32, _: UInt32
 ) -> CTFont? { nil }

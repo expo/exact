@@ -1,12 +1,6 @@
 #![cfg(target_os = "macos")]
 
-//! iOS Simulator regression test for multiline `<text>` measurement with explicit `line-height`
-//! in `apple/swift/TextMeasureTypography.swift`.
-//!
-//! Verifies that `measureStyledText`'s `NSAttributedString.boundingRect` fast path matches
-//! `TypographyLabel.sizeThatFits` and rendered `TypographyLabel` line bands across wrapped
-//! multiline paragraphs, tall line heights, and tight line heights, paired with a W1 negative
-//! control seed that restores positive `baselineOffset` during measurement.
+//! Compare UIKit text measurement with the rendered label on an iOS simulator.
 
 use exact_apple_tool::simulator::{simctl, Simulator};
 use std::fs;
@@ -507,34 +501,6 @@ struct MultilineLineHeightMain {
     }
   }
 
-  static func naturalHeights() {
-    let heading = "Landmarks"
-    for size: Float in [17, 33] {
-      let font = UIFont.systemFont(ofSize: CGFloat(size))
-      for text in [heading, "A🧩Z", "Guest Anderson photographs extraordinary mountains near Yosemite"] {
-        let label = UILabel()
-        label.numberOfLines = 0
-        label.attributedText = NSAttributedString(string: text, attributes: [.font: font])
-        for width: Float in [137, 2200] {
-          let fit = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
-          let measured = measure(text, fontSize: size, lineHeight: nil, width: width)
-          check(measured.height == Float(fit.height),
-            "natural height \(text) size \(size) width \(width) measured \(measured.height) native \(fit.height)")
-        }
-      }
-    }
-
-    // Reuse the same request across display changes, including a return to the first screen.
-    let font = UIFont.systemFont(ofSize: 17)
-    let raw = (heading as NSString).size(withAttributes: [.font: font]).height
-    for scale: CGFloat in [3, 2, 1, 3] {
-      UITraitCollection(displayScale: scale).performAsCurrent {
-        let measured = measure(heading, fontSize: 17, lineHeight: nil, width: 2200)
-        check(measured.height == Float(ceil(raw * scale) / scale), "natural height at scale \(scale)")
-      }
-    }
-  }
-
   // Compare the label's ink with Core Text at the expected baseline or
   // unrestricted UIKit drawing. Include the rows outside the line box.
   static func inkEdge(_ label: UILabel, _ scale: CGFloat, baseline: CGFloat? = nil,
@@ -913,6 +879,7 @@ struct MultilineLineHeightMain {
     descenders()
     tallerBoxes()
     naturalHeights()
+    lineGap()
     preformattedPath()
     textBoxes()
     groupedParagraphs()
@@ -1010,7 +977,6 @@ fn multiline_line_height_measurement_matches_rendered_label() {
     let tm_src = tm_src.replace("CFStringTokenizerCreate(", "countTokenization(");
     let tmt_src =
         fs::read_to_string(repo_root().join("apple/swift/TextMeasureTypography.swift")).unwrap();
-    let typo_src = fs::read_to_string(repo_root().join("apple/swift/Typography.swift")).unwrap();
     let ts_src = fs::read_to_string(repo_root().join("apple/swift/TextStyle.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let tm_path = tmp.path().join("TextMeasurement.swift");
@@ -1022,14 +988,19 @@ fn multiline_line_height_measurement_matches_rendered_label() {
 
     fs::write(&tm_path, &tm_src).unwrap();
     fs::write(&tmt_path, &tmt_src).unwrap();
-    let box_src = fs::read_to_string(repo_root().join("apple/swift/TextBox.swift")).unwrap();
-    let selection =
-        fs::read_to_string(repo_root().join("apple/swift/TextSelectionLayout.swift")).unwrap();
-    let ink = fs::read_to_string(repo_root().join("apple/fonts/LineHeight.swift")).unwrap();
-    let typo_src = format!("{typo_src}\n{box_src}\n{selection}\n{ink}");
+    let typo_src: String = [
+        "swift/Typography",
+        "swift/TextBox",
+        "swift/TextSelectionLayout",
+        "fonts/LineHeight",
+        "fonts/NormalLine",
+    ]
+    .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
+    .join("\n");
     fs::write(&typo_path, &typo_src).unwrap();
     fs::write(&ts_path, &ts_src).unwrap();
-    fs::write(&harness_path, HARNESS).unwrap();
+    let harness = [HARNESS, include_str!("NaturalLines.swift")].concat();
+    fs::write(&harness_path, harness).unwrap();
     compile_swift(
         &[&tm_path, &tmt_path, &typo_path, &ts_path, &harness_path],
         &bin,
@@ -1084,6 +1055,22 @@ fn multiline_line_height_measurement_matches_rendered_label() {
             "insets.map { _ in CGFloat.zero }",
             "FAIL: padded text needs the full last line",
         ),
+        (
+            "font.leading > 0",
+            "font.leading > 99",
+            "FAIL: line gap over",
+        ),
+        (
+            "label.font, line, label",
+            "label.font, height, label",
+            "FAIL: line gap drew",
+        ),
+        (
+            "height ?? normalLineHeight(font)",
+            "height",
+            "FAIL: line gap below",
+        ),
+        ("if line != next {", "if false {", "FAIL: mixed line gap"),
     ] {
         let seed = typo_src.replace(find, replace);
         assert_ne!(seed, typo_src);

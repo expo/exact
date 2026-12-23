@@ -51,6 +51,13 @@ final class TextMeasurementResources {
         height = nil
       }
     #endif
+    #if FIELD && NATIVE_HINTS
+      // A text view already adds the line gap, without rounding the metrics.
+      let single = runs.count == 1 && p.field != 2
+    #else
+      let single = runs.count == 1
+    #endif
+    if height == nil, single { height = normalLineHeight(resolveFont(runs[0].style)) }
     // Keep authored line boxes fractional through layout. Rounding each paragraph
     // before stacking it would move every following baseline.
     func fittedHeight(_ value: CGFloat) -> Float {
@@ -117,10 +124,14 @@ final class TextMeasurementResources {
       attributes[style] = built
       return NSAttributedString(string: text, attributes: built)
     }
-    let content: NSAttributedString =
-      runs.count == 1
-      ? buildRun(runs[0])
-      : runs.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
+    func buildRuns() -> NSAttributedString {
+      runs.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
+    }
+    var content = runs.count == 1 ? buildRun(runs[0]) : buildRuns()
+    if height == nil, runs.count > 1, let line = normalLineHeight(content) {
+      (height, baseline) = (line, 0)
+      content = buildRuns()
+    }
     let paragraph = paragraphText(content, p.whitespace)
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
     let final = prewrap ? prewrappedLayout(paragraph) : paragraph

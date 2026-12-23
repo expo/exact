@@ -34,7 +34,16 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
         }
         val paint = paintFor(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val width = if (maxWidth.isFinite()) ceil(maxWidth * density).toInt() else Int.MAX_VALUE
-        measureLines(styledText(text, runs), paint, width, lineHeight, maxLines, out)
+        val styled = styledText(text, runs)
+        val pitch = if (lineHeight == 0f) normalLine(styled, paint) else lineHeight
+        measureLines(styled, paint, width, pitch, maxLines, out)
+    }
+
+    // Runs that agree on a normal line share it. Other paragraphs keep each run's own metrics.
+    override fun normalLine(text: CharSequence, paint: LabelPaint): Float {
+        if (text !is Spanned) return paint.normalLine
+        val lines = text.getSpans(0, text.length, InlineStyle::class.java).map { it.style.normalLine }
+        return lines.distinct().singleOrNull() ?: 0f
     }
 
     private fun styledText(text: String, runs: ByteArray): SpannableString {
@@ -56,7 +65,7 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
     }
 }
 
-internal class InlineStyle(private val style: TextPaint) : MetricAffectingSpan() {
+internal class InlineStyle(val style: LabelPaint) : MetricAffectingSpan() {
     override fun updateMeasureState(paint: TextPaint) {
         paint.textSize = style.textSize
         paint.letterSpacing = style.letterSpacing

@@ -486,8 +486,9 @@ internal class CanvasPrimitives(
                     else -> 0f
                 }
                 val ascent = drawPaint.ascent()
-                val shiftPx = if (node.lineHeight.isFinite() && node.lineHeight > 0f) {
-                    lineLeadingShiftPx(ascent, drawPaint.descent(), node.lineHeight * density)
+                val lineHeight = if (node.lineHeight > 0f) node.lineHeight else drawPaint.normalLine
+                val shiftPx = if (lineHeight > 0f) {
+                    lineLeadingShiftPx(ascent, drawPaint.descent(), lineHeight * density)
                 } else {
                     0f
                 }
@@ -496,9 +497,10 @@ internal class CanvasPrimitives(
             }
         }
         val layout = obtainLayout(node, wPx, color) { node.text }
-        if (node.lineHeight.isFinite() && node.lineHeight > 0f) {
-            val lp = layout.paint
-            val shiftPx = lineLeadingShiftPx(lp.ascent(), lp.descent(), node.lineHeight * density)
+        val lp = layout.paint as LabelPaint
+        val lineHeight = if (node.lineHeight > 0f) node.lineHeight else lp.normalLine
+        if (lineHeight > 0f) {
+            val shiftPx = lineLeadingShiftPx(lp.ascent(), lp.descent(), lineHeight * density)
             if (shiftPx != 0f) {
                 val save = canvas.save()
                 canvas.translate(0f, shiftPx)
@@ -534,7 +536,8 @@ internal class CanvasPrimitives(
         val lineWidth = if (node.singleLine && !node.ellipsize) {
             maxOf(widthInt, ceil(Layout.getDesiredWidth(text, drawPaint)).toInt())
         } else widthInt
-        val layout = measurer.layout(text, drawPaint, lineWidth, node.lineHeight, node.maxLines, align, node.ellipsize)
+        val lineHeight = if (node.lineHeight > 0f) node.lineHeight else measurer.normalLine(text, drawPaint)
+        val layout = measurer.layout(text, drawPaint, lineWidth, lineHeight, node.maxLines, align, node.ellipsize)
         node.cachedLayout = layout
         node.cachedLayoutWidthPx = widthInt
         return layout
