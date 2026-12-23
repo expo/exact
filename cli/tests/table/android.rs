@@ -708,4 +708,12 @@ fn linux_reports_only_the_failed_admission_step_for_video() {
     let (plain, _) = run("exact check linux", &[("app.contract", source)]);
     assert_eq!(plain.findings.len(), 1, "{:?}", plain.findings);
     assert!(finding(&plain, "node.video").unwrap().range.is_some());
+    let mixed = br#"component App:
+  view:
+    column:
+      audio "/song.mp3"
+      video "/clip.mp4"
+"#;
+    let (out, _) = run("exact check linux", &[("app.contract", mixed)]);
+    assert_eq!(finding_sites(&out, "node.video"), [("app.contract", 5)]);
 }

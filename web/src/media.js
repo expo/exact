@@ -13,7 +13,8 @@ function mediaErrorCode(el) {
 
 /*picture{*/
 function currentPicture() {
-  return r.getRootNode().pictureInPictureElement ?? null;
+  // A detached video leaves its shadow tree while the document still owns the window.
+  return r.getRootNode().pictureInPictureElement ?? document.pictureInPictureElement;
 }
 
 function pictureError(el, name) {
@@ -71,14 +72,17 @@ function requestPicture(id, key) {
         if (el.localName !== 'video' || el.srcObject || !document.pictureInPictureEnabled || typeof el.requestPictureInPicture !== 'function') {
           return pictureError(el, 'NotSupportedError');
         }
-        // The browser can report entry in a later task than the successful request.
-        const entered = new Promise(resolve => { st.onEnter = resolve; });
+        const settled = new Promise(resolve => { st.onPicture = resolve; });
         await el.requestPictureInPicture();
-        if (el !== currentPicture()) await entered;
+        if (el !== currentPicture()) {
+          // Give a queued browser event one task. A canceled presentation may send none.
+          globalThis.setTimeout(st.onPicture, 0);
+          await settled;
+        }
       } catch (error) {
         pictureError(el, error?.name);
       } finally {
-        st.onEnter = null;
+        st.onPicture = null;
         st.requests--;
       }
     });
@@ -137,12 +141,13 @@ function mediaState(el) {
     mediaMounted.add(el);
     /*picture{*/
     if (el.localName === 'video') {
-      el.addEventListener('enterpictureinpicture', () => {
-        st.onEnter?.();
-        if (st.retired) closePicture(el, st);
+      const pictureChanged = event => {
+        st.onPicture?.();
+        if (st.retired && event.type === 'enterpictureinpicture') closePicture(el, st);
         else mediaSyncPlayback(el, st);
-      });
-      el.addEventListener('leavepictureinpicture', () => mediaSyncPlayback(el, st));
+      };
+      el.addEventListener('enterpictureinpicture', pictureChanged);
+      el.addEventListener('leavepictureinpicture', pictureChanged);
     }
     /*}else{*//*}picture*/
     if (!mediaVisibilityHooked && typeof document === 'object') {

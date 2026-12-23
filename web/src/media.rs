@@ -284,5 +284,10 @@ mod tests {
         let app = std::path::PathBuf::from(std::env::var("EXACT_BROWSER_APP").unwrap());
         let out = std::path::PathBuf::from(std::env::var("EXACT_BROWSER_OUT").unwrap());
         crate::tests::publish(&app, &out);
+        if std::env::var("EXACT_BROWSER_EMBED").as_deref() == Ok("true") {
+            let build = crate::tests::options(&app, &out.join("embed"));
+            let result = crate::build_embed(&build, &Default::default());
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        }
     }
 }

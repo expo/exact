@@ -153,13 +153,19 @@ fn seeded_picture_in_picture_requires_a_video_and_no_window_options() {
 "#;
     let findings = exact_static_web::check_source(&entry, source);
     assert!(findings.is_empty(), "{findings:?}");
+    let audio = source.replace("video ", "audio ");
+    let player = audio.replace(" enterpictureinpicture=entered", "");
+    let exit = player.replace(
+        r#"requestPictureInPicture("clip")"#,
+        "exitPictureInPicture()",
+    );
     for (invalid, detail) in [
-        (source.replace("video ", "audio "), "enterpictureinpicture"),
+        (audio, "enterpictureinpicture"),
+        (player, "requestPictureInPicture"),
+        (exit, "exitPictureInPicture() on a page with a video"),
         (
-            source
-                .replace("video ", "audio ")
-                .replace(" enterpictureinpicture=entered", ""),
-            "requestPictureInPicture",
+            source.replace("video ", "for id in [\"a\", \"b\"] key=id:\n        video "),
+            "ambiguous",
         ),
         (
             source.replace("\"clip\")", "\"clip\", presentation=\"window\", width=400)"),

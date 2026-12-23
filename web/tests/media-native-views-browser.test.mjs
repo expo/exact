@@ -38,12 +38,12 @@ async function openUrl(url, readyExpr) {
   await fixtureReady({ evaluate }, url, `location.href===${JSON.stringify(url)}&&document.readyState==='complete'&&(${readyExpr})`);
 }
 
-function buildWeb(appDir, outDir) {
+function buildWeb(appDir, outDir, embed = false) {
   const res = Bun.spawnSync(
     ['cargo', 'test', '-q', '-p', 'exact-static-web', '--lib', 'media::tests::export_site_for_browser_test', '--', '--ignored'],
     {
       cwd: root,
-      env: { ...process.env, EXACT_BROWSER_APP: appDir, EXACT_BROWSER_OUT: outDir },
+      env: { ...process.env, EXACT_BROWSER_APP: appDir, EXACT_BROWSER_OUT: outDir, EXACT_BROWSER_EMBED: String(embed) },
       stdout: 'pipe',
       stderr: 'pipe',
     },
@@ -147,7 +147,7 @@ component App:
       button "Toggle" press=toggle id="toggle"
 `);
   pipSite = resolve(temp, 'pip-site');
-  buildWeb(pipApp, pipSite);
+  buildWeb(pipApp, pipSite, true);
   writeFileSync(resolve(pipApp, 'app.contract'), `routes nav:
   home "/" render=build
   other "/other" render=build
@@ -156,6 +156,10 @@ component App:
 component App:
   state shown = true
   state log = ""
+  action start:
+    requestPictureInPicture("clip")
+  action refused(reason: string):
+    log = log + reason + " "
   action next:
     nav = go(nav, "/other")
   action remove:
@@ -166,10 +170,11 @@ component App:
     column:
       if top(nav).name == "home":
         if shown:
-          video "/clip.webm" id="clip" leavepictureinpicture=left
+          video "/clip.webm" id="clip" leavepictureinpicture=left pictureinpictureerror=refused
+        button "Start" press=start id="start"
         button "Remove" press=remove id="remove"
         button "Next" press=next id="next"
-        text log id="log"
+      text log id="log"
 `);
   routedSite = resolve(temp, 'routed-site');
   buildWeb(pipApp, routedSite);
@@ -466,7 +471,8 @@ test('video picture in picture follows browser entry, exit, refusal and removal'
 }, 30000);
 
 test('removing a floating video finishes its exit before unloading or starting the next video', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/pip/?replace`, 'document.getElementById("clip")?.readyState>=1');
+  await openUrl(`http://127.0.0.1:${server.port}/pip/?replace`,
+    'document.getElementById("clip")?.readyState>=1 && document.getElementById("other")?.readyState>=1');
   await enterFromBrowser();
   const result = await evaluate(`(async () => {
     const clip = document.getElementById('clip'), order = [];
@@ -481,6 +487,7 @@ test('removing a floating video finishes its exit before unloading or starting t
     const load = clip.load.bind(clip);
     clip.load = () => { order.push('unload'); load(); };
     const other = document.getElementById('other');
+    other.disablePictureInPicture = false;
     const start = other.requestPictureInPicture.bind(other);
     other.requestPictureInPicture = () => { order.push('request'); started(); return start(); };
     document.getElementById('next').click();
@@ -488,10 +495,11 @@ test('removing a floating video finishes its exit before unloading or starting t
     release();
     await requested;
     return order;
-  })()`);
+  })()`, true);
   expect(result).toEqual(['/clip.webm', 'exited', 'unload', 'request']);
-  await fixtureReady({ evaluate }, 'second request refused after exit',
-    'document.getElementById("log").textContent==="in out InvalidStateError "');
+  await fixtureReady({ evaluate }, 'second video floating', 'document.pictureInPictureElement?.id==="other"');
+  expect(await evaluate('document.getElementById("log").textContent')).toBe('in out ');
+  await evaluate('document.exitPictureInPicture()');
 });
 
 test('a removed player keeps its request queued behind another video’s exit', async () => {
@@ -519,16 +527,20 @@ test('a removed player keeps its request queued behind another video’s exit', 
   expect(order).toEqual(['left', '/clip.webm', 'unload', 'NotAllowedError ']);
 });
 
-test('removal waits for browser entry even when the request resolves first', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/pip/?resolving`, 'document.getElementById("clip")?.readyState>=1');
-  const order = await evaluate(`(async () => {
-    const clip = document.getElementById('clip'), order = [];
-    const enter = clip.requestPictureInPicture.bind(clip);
-    // Let the command resolve before Chrome delivers the real presentation events.
-    clip.requestPictureInPicture = async () => { enter().catch(e => order.push(e.name)); };
+test('a shadow embed exits a detached picture before releasing its source', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/pip/?shadow`, 'true');
+  await evaluate(`(async () => {
+    const { mount } = await import('/pip/embed/index.js');
+    const host = document.body.appendChild(document.createElement('div'));
+    mount(host);
+    window.embed = host.shadowRoot;
+  })()`);
+  await fixtureReady({ evaluate }, 'shadow video', "embed.getElementById('clip')?.readyState>=1");
+  expect(await evaluate(`(async () => {
+    const clip = embed.getElementById('clip'), order = [];
     const exit = document.exitPictureInPicture.bind(document);
     document.exitPictureInPicture = async () => {
-      order.push(clip.getAttribute('src'));
+      order.push(clip.isConnected, clip.getAttribute('src'));
       await exit();
       order.push('exited');
     };
@@ -536,13 +548,38 @@ test('removal waits for browser entry even when the request resolves first', asy
       const load = clip.load.bind(clip);
       clip.load = () => { order.push('unload'); load(); resolve(); };
     });
-    document.getElementById('start').click();
-    document.getElementById('toggle').click();
+    embed.getElementById('start').click();
+    embed.getElementById('toggle').click();
     await unloaded;
-    return [...order, document.getElementById('log').textContent, !!document.pictureInPictureElement];
-  })()`, true);
-  expect(order).toEqual(['/clip.webm', 'exited', 'unload', 'in out ', false]);
+    return [...order, !!document.pictureInPictureElement, embed.getElementById('log').textContent];
+  })()`, true)).toEqual([false, '/clip.webm', 'exited', 'unload', false, 'in out ']);
 });
+
+for (const enters of [true, false]) {
+  test(`after a resolved request, removal handles ${enters ? 'entry in the next task' : 'no entry'}`, async () => {
+    await openUrl(`http://127.0.0.1:${server.port}/pip/?enter=${enters}`, 'document.getElementById("clip")?.readyState>=1');
+    const result = await evaluate(`(async () => {
+      const clip = document.getElementById('clip'), order = [];
+      clip.requestPictureInPicture = async () => {
+        if (${enters}) setTimeout(() => {
+          Object.defineProperty(document, 'pictureInPictureElement', {value:clip, configurable:true});
+          clip.dispatchEvent(new Event('enterpictureinpicture'));
+        }, 0);
+      };
+      document.exitPictureInPicture = async () => {
+        order.push(clip.getAttribute('src'));
+        delete document.pictureInPictureElement;
+      };
+      const other = document.getElementById('other');
+      const refused = new Promise(resolve => other.addEventListener('pictureinpictureerror', resolve));
+      document.getElementById('start').click();
+      document.getElementById('next').click();
+      await refused;
+      return [order, clip.isConnected, clip.getAttribute('src'), document.getElementById('log').textContent];
+    })()`);
+    expect(result).toEqual([enters ? ['/clip.webm'] : [], false, null, 'InvalidStateError ']);
+  });
+}
 
 test('the first turn on a route can remove a floating video and report one leave', async () => {
   await openUrl(`http://127.0.0.1:${server.port}/`, 'document.getElementById("clip")?.readyState>=1');
@@ -554,6 +591,22 @@ test('the first turn on a route can remove a floating video and report one leave
     await left;
     return [clip.isConnected, document.getElementById('log').textContent];
   })()`)).toEqual([false, 'out ']);
+});
+
+test('a route that lost its player receives neither a late failure nor the browser leave', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/`, 'document.getElementById("clip")?.readyState>=1');
+  await enterFromBrowser();
+  expect(await evaluate(`(async () => {
+    const clip = document.getElementById('clip');
+    const left = new Promise(resolve => clip.addEventListener('leavepictureinpicture', resolve));
+    let reject;
+    clip.requestPictureInPicture = () => new Promise((_, no) => { reject = no; });
+    document.getElementById('start').click();
+    document.getElementById('next').click();
+    reject(new DOMException('Denied', 'NotAllowedError'));
+    await left;
+    return [location.pathname, clip.isConnected, document.getElementById('log').textContent];
+  })()`)).toEqual(['/other', false, '']);
 });
 
 test('a missing exit API and nameless rejections deliver string error names', async () => {

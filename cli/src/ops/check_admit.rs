@@ -453,6 +453,9 @@ fn ranges_for_key(
                 let name = node_name?;
                 NodeType::from_wire(node.node_type)
                     .filter(|ty| ty.name().eq_ignore_ascii_case(name))?;
+                if name == "video" && exact_core_plan::native_tables::is_audio(ctx.plan, &node) {
+                    return None;
+                }
                 start()
             }
         })
