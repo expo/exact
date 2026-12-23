@@ -2316,6 +2316,7 @@ grow = [
   [1, "The shipping iOS session builds without warnings: the shared spacing reader is compiled only where something reads it."],
   [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
   [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
+  [34, "Android previews use the natural image ratio when a percentage height has no definite basis."],
 ]
 
 [[piece]]
@@ -3415,6 +3416,7 @@ grow = [
   [37, "Carry the view reader edge mask and generation through the layout driver (LLP 1263.000 D2)."],
   [12, "Track changes to the reporting axis in the existing layout flags (LLP 1172.002 E7)."],
   [2, "Carry the host’s local list margin with the controller allocation (LLP 1263.004 D6)."],
+  [7, "Android previews use the natural image ratio when a percentage height has no definite basis."],
 ]
 
 [[piece]]
@@ -4372,6 +4374,7 @@ grow = [
   [2318, "Draw pictures, scrolling areas and the window frame in the direct Wayland presenter, the default for plans it can show whole (LLP 1231.000 D3, LLP 1197 D1)."],
   [107, "Direct CPU presenters soften visible content beneath glass while keeping borders and labels sharp as the box scrolls."],
   [14, "Linux averages the pixels of a picture drawn much smaller than its size, so photo thumbnails do not shimmer."],
+  [28, "Place GTK text at the size the engine measured, so scrolling and resizing do not measure it again (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
