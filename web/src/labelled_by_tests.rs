@@ -864,23 +864,55 @@ component Field(title: string, prefix: string):
 
 #[test]
 fn shared_labels_cannot_overlap_a_light_dom_mount_prefix() {
-    let row = |key: &str, template: &str| {
-        let other =
-            format!("      for k in [\"{key}\"] key=k:\n        text \"Other\" id=`{template}`\n");
+    let row = |keys: &str, id: &str| {
+        let other = format!("      for k in {keys} key=k:\n        text \"Other\" id={id}\n");
         entries(&other, FIELD)
     };
-    for (key, template) in [
-        ("ex1", "${k}-a-label"),
-        ("x1-a-", "e${k}label"),
-        ("ex", "${k}12-a-label"),
+    for (keys, id) in [
+        (r#"["ex1"]"#, "`${k}-a-label`"),
+        (r#"["x1-a-"]"#, "`e${k}label`"),
+        (r#"["ex"]"#, "`${k}12-a-label`"),
+        (r#"["ex1-"]"#, "`${k}a-label`"),
+        (r#"["ex1-a-label"]"#, "k"),
+        (r#"["other", "ex1-a-label"]"#, "k"),
+        ("[1]", "`ex${k}-a-label`"),
     ] {
-        refused(
-            &row(key, template),
-            "non-constant id could take the same value",
-        );
+        refused(&row(keys, id), "non-constant id could take the same value");
     }
-    let (_temp, request) = fixture(&row("ex1", "${k}-other-a-label"));
-    prepare(&request).unwrap();
+    for valid in [
+        row(r#"["ex1"]"#, "`${k}-other-a-label`"),
+        row(r#"["x", "y"]"#, "`${k}-label`"),
+        row("[1, 2]", "`${k}-label`"),
+    ] {
+        let (_temp, mut request) = fixture(&valid);
+        for development in [false, true] {
+            request.development = development;
+            let site = prepare(&request).unwrap();
+            if !development {
+                assert!(!std::str::from_utf8(&site.files["index.html"])
+                    .unwrap()
+                    .contains("<script"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_changing_key_cannot_take_a_component_label() {
+    let source = form(
+        r#"for k in ["other"] key=(on ? "a-label" : k):
+        text "Other" id=(on ? "a-label" : k)
+      button "Flip" press=flip
+      Entry(labelID="a-label")
+      Entry(labelID="b-label")
+
+component Entry(labelID: string):
+  view:
+    column:
+      text "Name" id=labelID
+      input aria-labelledby=labelID"#,
+    );
+    refused(&source, "non-constant id could take the same value");
 }
 
 #[test]

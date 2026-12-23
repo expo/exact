@@ -2,7 +2,7 @@
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
 use exact_kernel_style::PropId;
-use exact_plan::{Code, NodesId, RegionKind};
+use exact_plan::{Code, NodesId, Opcode, RegionKind, Value};
 use std::collections::BTreeMap;
 
 const ALERT_PREFIX: &str = "_exact_alert_";
@@ -224,9 +224,45 @@ impl IdText {
     }
 }
 
+fn mount_prefix(parts: &[&str]) -> bool {
+    let mut bytes = parts.iter().flat_map(|part| part.bytes());
+    bytes.next() == Some(b'e')
+        && bytes.next() == Some(b'x')
+        && bytes.next().is_some_and(|b| b.is_ascii_digit())
+}
+
+// MountedIds checks every ID in an unconditional fixed row. That check
+// survives a light DOM mount only if every row ID takes the mount prefix.
+fn fixed_row(plan: &Plan, site: usize) -> bool {
+    let Some(arm) = plan.node(NodesId(site as u32)).arm else {
+        return false;
+    };
+    let row = plan.region(plan.arm(arm).region);
+    if row.arm.is_some()
+        || row.kind != RegionKind::Each
+        || !crate::plan::direct(plan, row.key).is_some_and(|op| op.op == Opcode::LoadItem)
+    {
+        return false;
+    }
+    let Some((prefix, suffix)) = keyed_template(plan, site, PropId::Id) else {
+        return false;
+    };
+    let Some(Value::List(keys)) = crate::expr::constant(plan, row.subject, &Scope::default())
+    else {
+        return false;
+    };
+    let safe = |key: &str| !mount_prefix(&[&prefix, key, &suffix]);
+    keys.iter().all(|key| match key {
+        // A number can complete the prefix only by supplying its first digit.
+        Value::Number(_) => safe("0"),
+        _ => key.as_str().is_some_and(safe),
+    })
+}
+
 #[derive(Default)]
 pub(crate) struct Declarations {
     candidates: std::cell::RefCell<BTreeMap<String, Vec<usize>>>,
+    fixed_rows: std::cell::RefCell<BTreeMap<usize, bool>>,
     dynamic: Vec<usize>,
     constants: BTreeMap<String, Vec<usize>>,
     open: Vec<(usize, IdText)>,
@@ -282,7 +318,7 @@ impl Declarations {
             .flat_map(CallIds::keys)
             .chain(self.constants.keys())
             .chain(prefixes);
-        if names.any(|s| matches!(s.as_bytes(), [b'e', b'x', b'0'..=b'9', ..])) {
+        if names.any(|s| mount_prefix(&[s])) {
             calls.clear();
         }
         calls
@@ -308,7 +344,13 @@ impl Declarations {
                     return Err(duplicate(plan, name, &[target, *other]));
                 }
                 None if text.could_be(name) || text.could_be_prefixed(name) => {
-                    return Err(ambiguous(name));
+                    let mut rows = self.fixed_rows.borrow_mut();
+                    if !*rows
+                        .entry(*other)
+                        .or_insert_with(|| fixed_row(&plan.unselected(), *other))
+                    {
+                        return Err(ambiguous(name));
+                    }
                 }
                 _ => {}
             }
@@ -690,17 +732,13 @@ pub(super) fn reference_target(
             return Ok(target);
         }
     }
-    let existing = existing_target(plan, Some(site), name);
-    // A visible constant can compete with a label in the current call.
-    // Keep the existing row lookup for keyed templates.
+    // A keyed template can match the name without naming the label in this call.
     let ids = declarations(plan);
-    if existing.is_err() || ids.constants.contains_key(name) {
-        if let Some((target, names)) = ids.label_ids(plan, site, id) {
-            ids.check_label(plan, target, names, name)?;
-            return Ok(target);
-        }
+    if let Some((target, names)) = ids.label_ids(plan, site, id) {
+        ids.check_label(plan, target, names, name)?;
+        return Ok(target);
     }
-    existing
+    existing_target(plan, Some(site), name)
 }
 
 pub(super) fn alert_id(plan: &Plan, site: usize) -> Result<String, String> {
