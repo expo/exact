@@ -10,4 +10,3 @@ internal inline fun MotionActivity.bindMotion(
     nowMs: () -> Long,
     drain: () -> Unit,
 ) {}
-internal inline fun MotionActivity.launchMotion(handle: Long) {}

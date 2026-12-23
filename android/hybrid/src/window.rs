@@ -118,14 +118,16 @@ macro_rules! window_constructor {
 }
 
 impl Session {
+    /// Report a changed motion preference. After a refusal the next report tries again.
     #[cfg(any(test, exact_reduced_motion))]
     pub(crate) fn set_reduced_motion(&mut self, reduced: bool, now_ms: u64) -> bool {
-        let mut sample = self.engine.viewport_sample();
-        if (sample.preferences & 1 != 0) == reduced {
+        let preferences = self.engine.viewport_sample().preferences;
+        if (preferences & 1 != 0) == reduced {
             return false;
         }
-        sample.preferences ^= 1;
-        if self.engine.resize_with_sample(sample) != exact_engine_api::Verdict::Accepted {
+        let verdict = self.engine.resize_preferences(preferences ^ 1);
+        if verdict != exact_engine_api::Verdict::Accepted {
+            self.error = format!("reduced motion refused: {verdict:?}");
             return false;
         }
         self.pump_loader(now_ms);
@@ -244,6 +246,8 @@ impl Session {
         }
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        #[cfg(any(test, exact_reduced_motion))]
+        engine.resize_preferences(inputs.reduced_motion.into());
         before_open(&mut engine)?;
         #[cfg(feature = "ibex-carrier")]
         let carrier = crate::core_engine::open_ibc_carrier(&engine, ibc)?;

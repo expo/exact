@@ -6,6 +6,63 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 #[test]
+fn reduced_motion_is_known_when_the_first_state_is_initialized() {
+    let plan = contract::compile(
+        r#"type Media = { prefersReducedMotion: bool }
+component App:
+  resource media = exactViewport() as shape Media
+  view:
+    Intro(still=media.prefersReducedMotion)
+component Intro(still: bool):
+  state launch = still
+  view:
+    text (launch ? "still" : "animate")
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let app = super::AndroidApp::from_bytes(&plan).unwrap();
+    for (reduced_motion, expected) in [(true, "still"), (false, "animate")] {
+        let inputs = || crate::BootInputs {
+            reduced_motion,
+            ..Default::default()
+        };
+        let insets = Default::default;
+        let measure = crate::FixedMeasure;
+        let shared = Session::new_in_app_with_hook(
+            &app,
+            1,
+            true,
+            false,
+            "/",
+            None,
+            inputs(),
+            viewport,
+            insets(),
+            measure,
+            || {},
+            |_| Ok(()),
+        );
+        let alone =
+            Session::boot_with_inputs(&plan, 1, viewport, insets(), crate::FixedMeasure, inputs());
+        for session in [shared, alone] {
+            let mut session = session.unwrap();
+            session.take_and_acknowledge_delta().unwrap();
+            let texts = session.snapshot().tables().sides.texts;
+            assert!(
+                texts.values().any(|(_, text)| text == expected),
+                "{texts:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn reduced_motion_reaches_the_first_frame_and_changes_without_a_resize() {
     let plan = contract::compile(
         r#"type Media = { prefersReducedMotion: bool }

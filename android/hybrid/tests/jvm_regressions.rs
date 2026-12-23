@@ -455,7 +455,6 @@ object PlainStubParityTest {
         assert!(!activity.contains("OpenUrlStubKt."));
         assert_eq!(activity.contains("exact.android.MotionActivity"), selected);
         assert_eq!(activity.contains("Method bindMotion"), selected);
-        assert_eq!(activity.contains("Method launchMotion"), selected);
         assert!(!activity.contains("java.lang.Object motion;"));
         if selected {
             let motion = run_checked(

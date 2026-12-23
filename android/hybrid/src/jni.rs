@@ -621,6 +621,8 @@ unsafe fn boot_inputs(
         ibc: ibc.map(|_| code),
         #[cfg(exact_material_type)]
         material: Some(material),
+        #[cfg(exact_reduced_motion)]
+        reduced_motion: raw::reduced_motion(env),
         ..Default::default()
     };
     Some((inputs, font, JniMeasure::new(env, measurer)?))

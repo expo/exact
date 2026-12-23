@@ -9,42 +9,30 @@ internal object MotionNative {
     @JvmStatic external fun set(handle: Long, reduced: Boolean, nowMs: Long): Boolean
 }
 
+/** Rust reads the setting as the session opens. The activity reports later changes. */
 open class MotionActivity : PageActivity() {
-    private lateinit var changed: (Boolean) -> Unit
-    private val initial = !ValueAnimator.areAnimatorsEnabled()
-    private var reduced = initial
+    private lateinit var report: () -> Unit
     private val listener = if (Build.VERSION.SDK_INT >= 33) {
-        ValueAnimator.DurationScaleChangeListener { refresh() }
+        ValueAnimator.DurationScaleChangeListener { report() }
     } else null
 
     internal fun bindMotion(owner: OwnerGate, handle: () -> Long, nowMs: () -> Long, drain: () -> Unit) {
-        changed = { next ->
+        report = {
             owner.execute {
                 val h = handle()
-                if (h != 0L && MotionNative.set(h, next, nowMs())) drain()
+                if (h != 0L && MotionNative.set(h, !ValueAnimator.areAnimatorsEnabled(), nowMs())) drain()
             }
         }
-    }
-
-    internal fun launchMotion(handle: Long) {
-        if (initial) MotionNative.set(handle, true, 0)
     }
 
     override fun onResume() {
         super.onResume()
         if (listener != null) ValueAnimator.registerDurationScaleChangeListener(listener)
-        refresh()
+        report()
     }
 
     override fun onPause() {
         if (listener != null) ValueAnimator.unregisterDurationScaleChangeListener(listener)
         super.onPause()
-    }
-
-    private fun refresh() {
-        val next = !ValueAnimator.areAnimatorsEnabled()
-        if (next == reduced) return
-        reduced = next
-        changed(next)
     }
 }

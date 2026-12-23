@@ -247,7 +247,6 @@ class ExactActivity : MotionActivity() {
                 sized = initialWindow
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
-                if (EXACT_REDUCED_MOTION) launchMotion(h)
                 if (bootDark) {
                     Native.setDark(h, true)
                 }
