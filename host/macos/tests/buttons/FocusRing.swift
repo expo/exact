@@ -113,9 +113,11 @@ extension ExactMacAppDelegate {
     }
     checkRadius("glass", 12, .continuous)
     press("quiet")
+    checkRadius("capsule", 4, .continuous)
     checkBackdrop(true)
     checkRadius("pill", 0, .continuous)
     press("quiet")
+    checkRadius("capsule", 16, .continuous)
     checkBackdrop(false)
     press("pill")
     checkPainted("pill")

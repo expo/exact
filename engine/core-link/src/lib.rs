@@ -1161,7 +1161,7 @@ fn style_entries(
             painted_edges.insert(b.id);
             open_edge = true;
         }
-        let edge = border_style || operand.is_some_and(|p| p.border_width_side().is_some());
+        let edge = operand.is_some_and(|p| p.paints_edge());
         let forms = exact_core_plan::guarded_forms::<STYLE_CHOICES>;
         let Some(forms) = forms(p, &b, parse_fn) else {
             if literal.is_none() {

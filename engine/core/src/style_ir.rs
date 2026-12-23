@@ -137,6 +137,13 @@ impl StylePropId {
         self.side(Self::BORDER_STYLE_TOP)
     }
 
+    /// A bound edge can change the painted shape without moving the box.
+    pub fn paints_edge(self) -> bool {
+        self == Self::CONTROL_CORNER_STYLE
+            || self.border_width_side().is_some()
+            || self.border_style_side().is_some()
+    }
+
     pub fn padding_side(self) -> Option<usize> {
         self.side(Self::PAD_TOP)
     }

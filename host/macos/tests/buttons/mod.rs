@@ -722,7 +722,7 @@ fn focus_rings_follow_the_shape_a_button_shows() {
         text "Panel"
       button testId="backdrop" aria-label="Backdrop" press=toggle width=120 height=48 border-radius=24 border-top-right-radius=(changed ? 24 : 0) border-bottom-right-radius=(changed ? 24 : 8) backgroundMaterial="sidebar"
       button testId="clear" aria-label="Clear" press=toggle width=32 height=32 border-radius=16 background-color="transparent"
-      button "Capsule" testId="capsule" press=toggle appearance="auto" buttonStyle="glass" -exact-corner-style="capsule" width=96 height=32
+      button "Capsule" testId="capsule" press=toggle appearance="auto" buttonStyle="glass" -exact-corner-style=(changed ? "small" : "capsule") width=96 height=32
       button "Glass" testId="glass" press=toggle appearance="auto" buttonStyle="glass" border-radius=(changed ? 4 : 12) width=96 height=32
       button "Open" testId="open" commandfor="sheet" command="show-modal"
       dialog id="sheet" width=320 height=180 aria-label="Sheet":
