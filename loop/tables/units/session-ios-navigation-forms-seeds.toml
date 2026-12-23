@@ -1,0 +1,10 @@
+check = "cargo test -p exact-session-ios --test navigation_forms"
+measured_ms = 319
+budget_ms = 700
+readings_ms = [319, 242, 248, 250, 251]
+
+gate = true
+
+paths = ["session/ios/Cargo.toml", "session/ios/src", "session/ios/tests/navigation_forms.rs", "session/ios/tests/support/navigation_forms.rs", "session/ios/tests/support/witness.rs", "apple/tool/tests/navigation_forms", "apps/navigation-forms"]
+
+reason = "The simulator journeys build copies of the app and the dialog fixture that are changed by exact text. The hostless tests refuse a change whose text no longer matches or no longer compiles, and check that one refused publication leaves both journeys observable."
