@@ -230,3 +230,29 @@ fn foreground_blur_preserves_passive_label_styles() {
         .unwrap_err()
         .contains("value.style.filter"));
 }
+
+#[test]
+fn uikit_blurs_a_static_decorative_fill() {
+    let emit = |extra: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      column width=30 height=30 filter="blur(10px)"{extra}
+      textarea outline="none" aria-label="Note"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        exact_core_link::emit_uikit(&plan, false, false, true, false)
+    };
+    for extra in ["", r##" background-color="#ff0000" border-radius=15"##] {
+        assert!(emit(extra).unwrap().contains("PaintOp::foreground_blur("));
+    }
+    for extra in [
+        ":\n        text \"Child\"",
+        " border-width=1",
+        " border-top-left-radius=5",
+    ] {
+        assert!(emit(extra).unwrap_err().contains("value.style.filter"));
+    }
+}

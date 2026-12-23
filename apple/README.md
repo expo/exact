@@ -68,6 +68,14 @@ With `anywhere`, a long token can shrink to a single character at minimum
 width. With `break-word`, the token can still wrap but contributes its
 unbroken width to the minimum.
 
+For a recording halo, blur a solid, childless box. Give it a literal
+filter and the same radius at every corner. A parent with
+`overflow="hidden"` clips the blur.
+
+```contract
+column width=30 height=30 background-color="#ff0000" border-radius=15 filter="blur(10px)"
+```
+
 A single `corner-shape="squircle"` or
 `corner-shape="-exact-continuous"` uses UIKit’s continuous corner curve with
 the authored radius. Use `round` for circular arcs. The continuous curve

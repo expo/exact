@@ -124,6 +124,38 @@ pub(super) fn native_paragraph<const SELECT: u32>(
     true
 }
 
+/// UIKit paints these fills directly on one box. A border or unequal
+/// radii would put part of the paint in a separate layer.
+pub(super) fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
+    use StyleId::*;
+    if n.node_type != NodeType::View as u8 || !n.handlers.is_empty() {
+        return false;
+    }
+    let mut corner = None;
+    let mut count = 0;
+    for b in node_bindings(p, n).filter(|b| b.written) {
+        match b.style_id() {
+            Some(Filter) if b.direct_text(p).is_some() => {}
+            Some(Width | Height | BackgroundColor | AlignSelf | Opacity) => {}
+            Some(
+                BorderRadiusTopLeft
+                | BorderRadiusTopRight
+                | BorderRadiusBottomRight
+                | BorderRadiusBottomLeft,
+            ) => {
+                let code = p.code_at(b.expr);
+                if corner.as_ref().is_some_and(|prev| prev != &code) {
+                    return false;
+                }
+                corner = Some(code);
+                count += 1;
+            }
+            _ => return false,
+        }
+    }
+    count == 0 || count == 4
+}
+
 /// A foreground text filter draws the label's own ink, including its font and colour.
 pub(super) fn foreground_text(
     plan: &Plan,

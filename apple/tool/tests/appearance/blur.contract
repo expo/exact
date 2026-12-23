@@ -6,3 +6,8 @@ component App:
           text "Meal" text-align="justify" font-size=32 color="#000000" filter="blur(2px)"
         column width="50%" align-items="center":
           text "Meal" text-align="justify" font-size=32 color="#000000"
+      row width="100%" margin-top=24:
+        column width="50%" align-items="center":
+          column width=30 height=30 background-color="#ff0000" border-radius=15 filter="blur(6px)"
+        column width="50%" align-items="center":
+          column width=30 height=30 background-color="#ff0000" border-radius=15

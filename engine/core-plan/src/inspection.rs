@@ -903,6 +903,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             }) {
                 if !is_leaf(i)
                     || (n.node_type != NodeType::Image as u8
+                        && !sites::foreground_box(p, &n)
                         && !sites::foreground_text(p, node_id, &linked))
                 {
                     site(AdmissionSite::Binding(id), "value.style.filter");

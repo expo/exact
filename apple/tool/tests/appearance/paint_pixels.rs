@@ -430,7 +430,7 @@ fn simple_box_pixels_match_the_masked_path() -> Result<()> {
 }
 
 #[test]
-#[ignore = "compares blurred and sharp Core Text glyphs on an owned simulator"]
+#[ignore = "compares blurred and sharp glyphs and fills on an owned simulator"]
 fn foreground_blur_reaches_the_core_text_renderer() -> Result<()> {
     let source = root().join("apple/tool/tests/appearance/blur.contract");
     let options = Options {
@@ -446,23 +446,33 @@ fn foreground_blur_reaches_the_core_text_renderer() -> Result<()> {
     let capture = tempfile::tempdir().map_err(|err| err.to_string())?;
     let path = capture.path().join("screen.png");
     let mut tones = [[0usize; 2]; 2];
+    let mut fills = tones;
     for _ in 0..SCREENSHOT_ATTEMPTS {
         simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
         let image = Pixels::read(&path)?;
         tones = [[0; 2]; 2];
+        fills = tones;
         for y in image.height / 3..image.height * 2 / 3 {
             for x in 0..image.width {
-                let shade = image.rgb(x, y)[0];
-                if shade < 224 {
-                    tones[usize::from(x >= image.width / 2)][usize::from(shade >= 32)] += 1;
+                let pixel = image.rgb(x, y);
+                let half = usize::from(x >= image.width / 2);
+                if pixel[0] < 224 {
+                    tones[half][usize::from(pixel[0] >= 32)] += 1;
+                } else if pixel[1] < 224 {
+                    fills[half][usize::from(pixel[1] >= 32)] += 1;
                 }
             }
         }
-        if tones[1][0] > 100 && tones[0][1] > 100 {
+        if tones[1][0] > 100 && tones[0][1] > 100 && fills[1][0] > 100 && fills[0][1] > 100 {
             break;
         }
     }
     device.stop(pid)?;
+    assert!(fills[1][0] > 100, "sharp fill never appeared: {fills:?}");
+    assert!(
+        fills[0][1] > fills[1][1] * 2,
+        "blurred fill edges: {fills:?}"
+    );
     let [blur, reference] = tones;
     assert!(reference[0] > 100, "sharp glyphs never appeared: {tones:?}");
     assert!(blur[1] > reference[1] * 2, "blurred edges: {tones:?}");
