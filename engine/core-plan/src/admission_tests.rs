@@ -5,6 +5,16 @@ use exact_plan::{BindingKind, BindingsId, BindingsRow, NodesId, TypeKind};
 use exact_schema::{NodeType, PropId, StyleId};
 
 #[test]
+fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
+    let web = Some(StyleColumn::Web);
+    let ios = Some(StyleColumn::Ios);
+    assert!(AdmissionHost::UIKit.uikit_viewport(web));
+    assert!(AdmissionHost::Portable.uikit_viewport(ios));
+    assert!(!AdmissionHost::Portable.uikit_viewport(web));
+    assert!(!AdmissionHost::AppKit.uikit_viewport(ios));
+}
+
+#[test]
 fn tier2_and_progress_scan_only_the_binding_body() {
     let mut plan = contract::compile(
         r#"component App:
