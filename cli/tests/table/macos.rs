@@ -113,6 +113,39 @@ component App:
 }
 
 #[test]
+fn frame_sizing_is_specific_to_web_previews() {
+    for value in ["auto", "content-height"] {
+        let source = format!(
+            r#"component App
+  view
+    iframe src="https://preview.example/message" sandbox="" frame-sizing="{value}"
+"#
+        );
+        let files: Files = &[
+            ("app.contract", source.as_bytes()),
+            (
+                "app.json",
+                br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+            ),
+        ];
+        let (web, _) = run("exact check web --strict", files);
+        assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+        for host in ["macos", "ios", "android", "linux"] {
+            let (out, _) = run(&format!("exact check {host}"), files);
+            assert_eq!(out.exit_code, 1, "{host}");
+            let error = finding(&out, "[lower-attr-tag]")
+                .unwrap_or_else(|| panic!("{host} {:?}", out.findings));
+            let range = error.range.as_ref().unwrap();
+            assert_eq!(&source[range.start..range.end], "frame-sizing");
+            assert!(
+                error.message.contains("Omit `frame-sizing` or target web"),
+                "{host} {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn press_detail_requires_a_host_that_counts_clicks() {
     let app = br#"component App:
   state count = 0
