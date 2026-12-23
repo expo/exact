@@ -82,7 +82,7 @@ pub fn build_target_origin_archive_with_options(
             (plan.images, "-img"),
             (plan.literal_colours, "-lit"),
             (plan.appkit_host, "-mac"),
-            (plan.mac_type_select, "-type-select"),
+            (flags.contains(&"exact_mac_type_select"), "-type-select"),
             (plan.geometry_observers, "-geometry"),
             (plan.button_hints, "-advisory"),
             (plan.debug_info, "-dbg"),

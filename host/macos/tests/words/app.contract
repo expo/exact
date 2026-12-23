@@ -38,7 +38,7 @@ component App:
     locked = true
   action edit(key: string):
     edits = edits + 1
-    edited = `${key}/${draft}/${blurred}`
+    edited = `${key}/${draft}/${blurred}/${selections}`
   action sort(key: string):
     descending = sortKey == key ? !descending : false
     sortKey = key
@@ -83,7 +83,7 @@ component App:
             textarea(testId="meaning", bind=detail, aria-label="Meaning", height=90)
             text `${sorts}/${selections}` testId="counts"
             text `${edits}/${edited}` testId="edits"
-            button "Lock" press=lock testId="lock"
+            button "Lock" press=lock testId="lock" tabindex=0
             button "Change reading" press=changeReading testId="reading"
             text `Query ${query}` testId="query"
             input value=draft change=commit blur=leave testId="draft" aria-label="Draft"

@@ -986,7 +986,9 @@ pub(super) fn keyboard_hints(
     let flags = explicit | (u32::from(retain) << 1) | (activation << 2);
     let hints = exact_scene::KeyboardHints::new(node, flags, rank);
     #[cfg(exact_mac_type_select)]
-    if let Some(reading) = column_text(carried, PropId::TypeSelect) {
+    if let Some(reading) =
+        column_text(carried, PropId::TypeSelect).filter(|s| !s.with_str(str::is_empty))
+    {
         crate::publication::insert(sides, hints, reading.try_string()?);
         return Ok(());
     }

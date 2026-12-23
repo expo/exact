@@ -16,6 +16,9 @@ pub fn appkit_workspace_refusal(
             repair: "Use a row selection button with `press` and without `href`, or remove `-exact-type-select` and use visible search text.".into(),
         });
     }
+    if table.columns.is_empty() {
+        return None;
+    }
     let id = table.unsupported_double_click(plan, true)?;
     Some(PresenterRefusal {
         sites: [AdmissionSite::Node(id)].into(),

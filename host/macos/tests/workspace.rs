@@ -385,9 +385,8 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
         let error = config.validate_workspace(&mutated).unwrap_err();
         assert!(error.contains("workspace.rows"), "{error}");
     }
-    let plain =
-        contract::compile(&source.replace(" -exact-type-select=w.reading dblclick=edit(w.id)", ""))
-            .unwrap();
+    let without_reading =
+        contract::compile(&source.replace(" -exact-type-select=w.reading", "")).unwrap();
     for root in [Some("vocabulary"), Some("words"), None] {
         if let Some(id) = root {
             config.workspace.as_mut().unwrap().rows = id.into();
@@ -401,7 +400,7 @@ fn seeded_workspace_table_requires_a_rectangular_keyed_page() {
                 .validate_workspace(&plan)
                 .unwrap_err()
                 .contains("-exact-type-select"));
-            &plain
+            &without_reading
         };
         config.validate_workspace(plan).unwrap();
         for release in [true, false] {
@@ -465,17 +464,16 @@ fn seeded_workspace_activation_requires_the_selection_button() {
     let header =
         contract::compile(&source.replace("button press=sort", "button dblclick=lock press=sort"))
             .unwrap();
-    for (plan, root) in [(&header, dir.as_path()), (&plan, bare.path())] {
-        let errors = exact_macos::admit_plan(plan, root, false).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e.message.contains("dblclick")
-                && e.guidance
-                    .as_deref()
-                    .is_some_and(|fix| fix.contains("Open"))
-                && !e.sites.is_empty()),
-            "{errors:?}"
-        );
-    }
+    exact_macos::admit_plan(&header, bare.path(), false).unwrap();
+    let errors = exact_macos::admit_plan(&header, &dir, false).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("dblclick")
+            && e.guidance
+                .as_deref()
+                .is_some_and(|fix| fix.contains("Open"))
+            && !e.sites.is_empty()),
+        "{errors:?}"
+    );
 }
 
 #[test]

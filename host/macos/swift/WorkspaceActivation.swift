@@ -12,6 +12,18 @@ extension MacDataTable {
   }
 }
 
+extension MacWorkspace {
+  func activateListRow(_ target: ExactSceneTarget) {
+    guard !showingTable, let host, let snapshot = host.snapshot,
+      let root = resolve(options.rows, in: host), let body = snapshot.children(root).last
+    else { return }
+    // Only the selection button is pressable directly inside a body cell.
+    let row = snapshot.parent(snapshot.parent(target.node))
+    guard snapshot.parent(row) == body else { return }
+    host.activateWorkspaceRow(target.node, generation: target.generation)
+  }
+}
+
 extension SessionView {
   func activateWorkspaceRow(_ id: UInt32, generation: UInt32) {
     flushPendingFocusOut()
