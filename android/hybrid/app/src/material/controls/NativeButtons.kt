@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
+import kotlin.math.roundToInt
 
 /** A canvas that draws its platform buttons in the scene's order, not above the scene. */
 abstract class ControlCanvas(context: Context) : ViewGroup(context) {
@@ -18,6 +19,16 @@ abstract class ControlCanvas(context: Context) : ViewGroup(context) {
     init {
         // The canvas has a window's first focus. The platform would highlight the whole page.
         defaultFocusHighlightEnabled = false
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        buttons?.attach()
+    }
+
+    override fun onDetachedFromWindow() {
+        buttons?.press?.detach()
+        super.onDetachedFromWindow()
     }
 
     override fun draw(canvas: Canvas) {
@@ -78,6 +89,13 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
     private val screen = IntArray(2)
     private var placing = false
 
+    /** Sends the press of a key. The canvas makes the same checks as for a screen reader. */
+    val press = NativePress(scene, canvas) { _, id, _ ->
+        canvas.accessibilityNodeProvider.performAction(id, AccessibilityNodeInfo.ACTION_CLICK, null)
+    }
+
+    fun attach() = press.attach(canvas, scene.focus)
+
     /** Match the views to the scene. The canvas calls this before it draws. */
     fun sync() {
         val active = canvas.isAnnouncementSurfaceActive()
@@ -126,36 +144,45 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
         val corners = FloatArray(8) { minOf(radii[it / 2] * density, Float.MAX_VALUE) }
         val save = canvas.save()
         canvas.clipPath(Path().apply { addRoundRect(0f, 0f, width, height, corners, Path.Direction.CW) })
-        // The view covers what the screen shows of the node, which can be scaled or cut off there.
-        canvas.scale(width / face.width, height / face.height)
         face.draw(canvas)
         canvas.restoreToCount(save)
     }
 
     inner class Face(private val nodeId: Int, private val generation: Int) : View(canvas.context) {
-        private var held: String? = null
+        private var release: (() -> Unit)? = null
+        private val seen = Rect()
 
         init {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             isFocusable = true
             standFor(nodeId)
-            // The canvas checks that the action is still there and sends the press, as for a screen reader.
             setOnClickListener {
-                if (node() != null && held == name()) {
-                    canvas.accessibilityNodeProvider.performAction(nodeId, AccessibilityNodeInfo.ACTION_CLICK, null)
-                }
+                release?.invoke()
+                release = null
             }
         }
 
         /** The scene can use an id again for another node, and a new scene has new objects. */
         fun node() = scene.nodes[nodeId]?.takeIf { it.generation == generation }
 
-        private fun name() = canvas.accessibilityNodeProvider.createAccessibilityNodeInfo(nodeId)
-            ?.let { "${it.contentDescription} ${it.text}" }
+        /** What tells this action from another one. Without words, it is what the action shows. */
+        private fun name(): List<String> {
+            val info = canvas.accessibilityNodeProvider.createAccessibilityNodeInfo(nodeId)
+            val words = listOf(info?.contentDescription, info?.text).map { it?.toString().orEmpty() }
+            return if (words.any { it.isNotEmpty() }) words else pictures(nodeId)
+        }
+
+        private fun pictures(id: Int): List<String> =
+            scene.nodes[id]?.let { node -> listOf(node.imageUrl) + node.children.flatMap(::pictures) }.orEmpty()
 
         /** A key that went down on one action must not press another that took its place. */
         override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
-            if (!isPressed) held = name()
+            val node = node()
+            if (node != null && event.activates && event.repeatCount == 0 && !isPressed) press.input(event.downTime) {
+                val name = name()
+                release = press.begin(node) { name() == name }
+                true
+            }
             return super.onKeyDown(code, event)
         }
 
@@ -169,10 +196,20 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
             canvas.invalidate()
         }
 
-        /** The scene decides where the view is drawn. Only the arrow keys go by this place. */
+        /**
+         * The scene decides where the view is drawn, so the highlight has the node's own size. Only the
+         * arrow keys go by the view's place.
+         */
         fun place() {
+            val node = scene.nodes.getValue(nodeId)
             val bounds = (canvas.accessibilityNodeProvider as CanvasAccessibility).absRects.getValue(nodeId).bounds
-            layout(bounds.left - screen[0], bounds.top - screen[1], bounds.right - screen[0], bounds.bottom - screen[1])
+            seen.set(0, 0, bounds.width(), bounds.height())
+            val left = bounds.left - screen[0]
+            val top = bounds.top - screen[1]
+            layout(left, top, left + (node.shownWidth * density).roundToInt(), top + (node.shownHeight * density).roundToInt())
         }
+
+        /** What the screen shows of the node, which can be scaled or cut off there. */
+        override fun getDrawingRect(rect: Rect) = rect.set(seen)
     }
 }

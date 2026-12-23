@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -11,6 +12,8 @@ import android.view.MotionEvent
 import android.view.View
 import exact.android.images.ImageStore
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -116,11 +119,26 @@ class NativeButtonsTest {
 
     private var down = 0L
 
-    private fun key(action: Int, code: Int = KeyEvent.KEYCODE_ENTER): List<Int> {
-        if (action == KeyEvent.ACTION_DOWN) down = SystemClock.uptimeMillis()
-        controls.dispatchKeyEvent(KeyEvent(down, SystemClock.uptimeMillis(), action, code, 0))
-        shadowOf(Looper.getMainLooper()).idle()
+    private fun key(action: Int, code: Int = KeyEvent.KEYCODE_ENTER, repeat: Int = 0, target: View = controls): List<Int> {
+        SystemClock.sleep(2)
+        if (action == KeyEvent.ACTION_DOWN && repeat == 0) down = SystemClock.uptimeMillis()
+        target.dispatchKeyEvent(KeyEvent(down, SystemClock.uptimeMillis(), action, code, repeat))
+        settle()
         return sent.toList().also { if (action == KeyEvent.ACTION_UP) sent.clear() }
+    }
+
+    /** A press waits until the window's focus events have arrived. */
+    private fun settle() {
+        val done = CountDownLatch(1)
+        checkNotNull(scene.focus.events).post { done.countDown() }
+        assertTrue(done.await(3, TimeUnit.SECONDS))
+        repeat(3) { shadowOf(Looper.getMainLooper()).idle() }
+    }
+
+    private fun leave() {
+        controller.windowFocusChanged(false)
+        controller.windowFocusChanged(true)
+        settle()
     }
 
     @Test fun aKeyPressesTheFocusedButton() {
@@ -139,20 +157,56 @@ class NativeButtonsTest {
         share.children = intArrayOf(word.id)
         share.label = ""
         update()
-        for (rename in listOf({ word.text = "Delete" }, { share.label = "Remove" })) {
+        val rename = { label: String, text: String -> share.label = label; word.text = text }
+        rename("A B", "")
+        for ((label, text) in listOf("" to "Delete", "Remove" to "", "A B" to "C", "A" to "B C")) {
             key(KeyEvent.ACTION_DOWN)
-            rename()
+            rename(label, text)
+            change()
+            assertEquals("Renamed to $label, $text", emptyList<Int>(), key(KeyEvent.ACTION_UP))
+        }
+
+        // An icon without a name is known by its picture.
+        val icon = scene.nodes.getValue(share.id + 1)
+        val picture = icon.imageUrl
+        rename("", "")
+        share.children = intArrayOf(icon.id)
+        update()
+        for (other in listOf("exact-vec:0,0,20,20,1:M0,0;L9,9;Z", picture)) {
+            key(KeyEvent.ACTION_DOWN)
+            icon.imageUrl = other
             change()
             assertEquals(emptyList<Int>(), key(KeyEvent.ACTION_UP))
         }
-        update()
+        key(KeyEvent.ACTION_DOWN)
+        assertEquals(listOf(share.id), key(KeyEvent.ACTION_UP))
         assertTrue(view.isFocused)
+
+        // A repeat of a held key, or another key, does not start the press again.
+        key(KeyEvent.ACTION_DOWN)
+        share.label = "Undo"
+        change()
+        key(KeyEvent.ACTION_DOWN, repeat = 1)
+        key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+        assertEquals(emptyList<Int>(), key(KeyEvent.ACTION_UP))
+        update()
 
         // Another window took the focus while the key was down.
         key(KeyEvent.ACTION_DOWN)
         controller.windowFocusChanged(false)
         assertEquals(emptyList<Int>(), key(KeyEvent.ACTION_UP))
         controller.windowFocusChanged(true)
+        settle()
+
+        // Another window had the focus after the key went down, but the view has not heard of it.
+        down = SystemClock.uptimeMillis()
+        SystemClock.sleep(2)
+        leave()
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            controls.dispatchKeyEvent(KeyEvent(down, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_ENTER, 0))
+        }
+        settle()
+        assertEquals(emptyList<Int>(), sent)
 
         // A modal in the same window covers the page.
         share.inert = true
@@ -267,6 +321,9 @@ class NativeButtonsTest {
         update()
         assertEquals(292, view.left)
         assertTrue(changed(40, 40))
+        assertEquals("The highlight is not the button's", listOf(48, 48), listOf(view.width, view.height))
+        val sight = Rect().also(view::getFocusedRect)
+        assertEquals("The arrow keys go by a part out of sight", Rect(0, 0, 28, 48), sight)
         bar.clipEnabled = false
 
         // What lies above the button in the scene lies above its highlight.
@@ -349,5 +406,9 @@ class NativeButtonsTest {
         update(surface)
         assertEquals("The page has the views of the sheet", emptyList<Int>(), ids())
         assertEquals(listOf(2, 4), views(surface).map { it.tag })
+        val own = views(surface).last()
+        assertTrue(own.requestFocusFromTouch())
+        key(KeyEvent.ACTION_DOWN, target = own)
+        assertEquals(listOf(share.id), key(KeyEvent.ACTION_UP, target = own))
     }
 }
