@@ -3,7 +3,11 @@
 //! Android translucent + hairline fallback, and dynamic state transitions).
 
 #[cfg(exact_native)]
+mod wire;
+
+#[cfg(exact_native)]
 mod material_tests {
+    use super::wire::{Mirror, MASK_PAINT};
     use exact_android::{FixedMeasure, Session};
     use exact_engine_api::{SafeAreaInsets, Viewport};
     use std::collections::HashMap;
@@ -40,6 +44,8 @@ component App
       row glassGroup="auto" gap=14
         box backgroundMaterial="glass" width=80 height=40
           text "AutoChild"
+      box backgroundMaterial=(showVeil ? "glass" : "none") -exact-glass-tint="rgba(180, 201, 211, 0.8)" background-color=(showVeil ? "transparent" : "rgba(180, 201, 211, 0.8)") width=120 height=48 testId="panel"
+      box backgroundMaterial="glass" -exact-glass-tint="#455667" width=120 height=48 testId="solid"
       button buttonStyle="glass" press=toggleVeil testId="glass-btn"
         text "GlassBtn"
       button buttonStyle="prominent-glass" press=toggleActive testId="prominent-btn"
@@ -61,17 +67,14 @@ component App
         panic!("node containing text `{label}` not found");
     }
 
-    fn decode_paint_rows(
-        scene: &mut super::wire::Mirror,
-        delta: &[u8],
-    ) -> HashMap<u32, (u32, f32, u32)> {
-        scene
+    fn painted(mirror: &mut Mirror, delta: &[u8]) -> HashMap<u32, (u32, f32, u32)> {
+        mirror
             .apply(delta)
             .masks
             .into_iter()
-            .filter(|(_, mask)| mask & super::wire::MASK_PAINT != 0)
+            .filter(|(_, mask)| mask & MASK_PAINT != 0)
             .map(|(id, _)| {
-                let node = &scene.nodes[&id];
+                let node = &mirror.nodes[&id];
                 (
                     id,
                     (
@@ -82,6 +85,46 @@ component App
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn glass_composites_literal_tints_again_when_the_parent_changes() {
+        let plan = compile_plan(
+            r##"
+component App:
+  state flip = false
+  action swap:
+    flip = !flip
+  view:
+    column background-color=(flip ? "#ffffff" : "#000000"):
+      box backgroundMaterial="glass" -exact-glass-tint="#ffffff40" testId="white" width=120 height=44
+      box backgroundMaterial="glass-clear" -exact-glass-tint="#00000040" testId="black" width=120 height=44
+      button press=swap:
+        text "Swap"
+"##,
+        );
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut scene = Mirror::default();
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let white = scene.by_test_id("white").unwrap();
+        let black = scene.by_test_id("black").unwrap();
+        assert_eq!(scene.nodes[&white].solid, 0xff40_4040);
+        assert_eq!(scene.nodes[&black].solid, 0xff00_0000);
+
+        let (id, generation) = find_by_text(&session, "Swap");
+        assert!(session.press(session.snapshot().header.revision, id, generation, 10));
+        let changed = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(changed.masks[&white], MASK_PAINT);
+        assert_eq!(changed.masks[&black], MASK_PAINT);
+        assert_eq!(scene.nodes[&white].solid, 0xffff_ffff);
+        assert_eq!(scene.nodes[&black].solid, 0xffbf_bfbf);
     }
 
     #[test]
@@ -100,8 +143,15 @@ component App
         .unwrap();
 
         let d1 = session.take_and_acknowledge_delta().expect("initial delta");
-        let mut scene = super::wire::Mirror::default();
-        let paint1 = decode_paint_rows(&mut scene, &d1);
+        let mut scene = Mirror::default();
+        let paint1 = painted(&mut scene, &d1);
+
+        let panel = scene.by_test_id("panel").unwrap();
+        let solid = scene.by_test_id("solid").unwrap();
+        assert_eq!(paint1[&panel].0, 0xccb4_c9d3);
+        let glass = exact_core_plan::vocab::material("glass").unwrap();
+        assert_eq!(scene.nodes[&panel].backdrop, glass.blur);
+        assert_eq!(scene.nodes[&solid].backdrop, 0.0);
 
         // 1. Explicit glass group (`glassGroup=12`) and automatic spacing group (`glassGroup="auto" gap=14`).
         let (pill_id, _) = find_by_text(&session, "Quick");
@@ -141,6 +191,7 @@ component App
         let initial_tint = pill_row.tint_light;
         assert_ne!(initial_tint, 0);
         // Verify Android MASK_PAINT fallback encodes translucent fill + 0.5pt hairline border.
+        assert_eq!(scene.nodes[&pill_id].backdrop, glass.blur);
         let (pill_bg1, pill_bt1, pill_bc1) = paint1[&pill_id];
         assert_ne!(
             pill_bg1, 0,
@@ -193,7 +244,7 @@ component App
         let d2 = session
             .take_and_acknowledge_delta()
             .expect("delta after tint toggle");
-        let paint2 = decode_paint_rows(&mut scene, &d2);
+        let paint2 = painted(&mut scene, &d2);
         let (pill_row_after, _) = session
             .snapshot()
             .row::<exact_scene::Material>(pill_id)
@@ -213,7 +264,9 @@ component App
         let d3 = session
             .take_and_acknowledge_delta()
             .expect("delta after veil toggle");
-        let paint3 = decode_paint_rows(&mut scene, &d3);
+        let paint3 = painted(&mut scene, &d3);
+        assert_eq!(paint3[&panel].0, paint1[&panel].0);
+        assert_eq!(scene.nodes[&panel].backdrop, 0.0);
         assert!(
             session
                 .snapshot()
@@ -236,7 +289,7 @@ component App
         let d4 = session
             .take_and_acknowledge_delta()
             .expect("delta after dark mode switch");
-        let paint4 = decode_paint_rows(&mut scene, &d4);
+        let paint4 = painted(&mut scene, &d4);
         let (_, _, pill_bc_dark) = paint4[&pill_id];
         assert_eq!(
             pill_bc_dark, 0x2EFF_FFFF,
@@ -296,8 +349,8 @@ component App
 
         // Host starts in Light mode (`dark == false`).
         let d1 = session.take_and_acknowledge_delta().expect("initial delta");
-        let mut scene = super::wire::Mirror::default();
-        let paint1 = decode_paint_rows(&mut scene, &d1);
+        let mut scene = Mirror::default();
+        let paint1 = painted(&mut scene, &d1);
 
         let (dark_glass_id, _) = find_by_text(&session, "DarkGlass");
         let (nested_light_id, _) = find_by_text(&session, "NestedLightGlass");
@@ -339,7 +392,7 @@ component App
         let d2 = session
             .take_and_acknowledge_delta()
             .expect("host dark delta");
-        let paint2 = decode_paint_rows(&mut scene, &d2);
+        let paint2 = painted(&mut scene, &d2);
         assert_eq!(paint2[&host_glass_id].0, glass_dark_argb);
         assert_eq!(paint2[&host_glass_id].2, 0x2EFF_FFFF);
         assert_eq!(paint2[&dark_glass_id].0, glass_dark_argb);
@@ -354,7 +407,7 @@ component App
             10
         ));
         if let Some(d_accent) = session.take_and_acknowledge_delta() {
-            let paint_accent = decode_paint_rows(&mut scene, &d_accent);
+            let paint_accent = painted(&mut scene, &d_accent);
             assert!(
                 !paint_accent.contains_key(&dark_glass_id),
                 "accent-only ColourScope update must not repaint unchanged descendants"
@@ -373,7 +426,7 @@ component App
         let d3 = session
             .take_and_acknowledge_delta()
             .expect("delta after dynamic color-scheme toggle");
-        let paint3 = decode_paint_rows(&mut scene, &d3);
+        let paint3 = painted(&mut scene, &d3);
         assert_eq!(paint3[&dark_glass_id].0, glass_light_argb);
         assert_eq!(paint3[&dark_glass_id].2, 0x1F00_0000);
         assert_eq!(paint3[&field_id].0, 0xFFF1_F5F9);
@@ -433,13 +486,13 @@ component App
         let d1 = session.take_and_acknowledge_delta().expect("initial delta");
         let (cap_id, cap_gen) = find_by_text(&session, "Capsule");
         let (sharp_id, _) = find_by_text(&session, "Sharp");
-        let mut scene = super::wire::Mirror::default();
+        let mut scene = Mirror::default();
         scene.apply(&d1);
         assert_eq!(scene.nodes[&cap_id].radii, [20.0; 4]);
         assert_eq!(scene.nodes[&sharp_id].radii, [0.0; 4]);
         assert!(session.press(session.snapshot().header.revision, cap_id, cap_gen, 10));
         let d2 = session.take_and_acknowledge_delta().expect("resize delta");
-        scene.apply(&d2);
+        assert_ne!(scene.apply(&d2).masks[&cap_id] & MASK_PAINT, 0);
         assert_eq!(scene.nodes[&cap_id].radii, [40.0; 4]);
     }
 }
@@ -480,9 +533,6 @@ fn android_selects_a_palette_for_styled_controls_only_when_needed() {
         assert_eq!(refused, needs, "{control}");
     }
 }
-
-#[cfg(exact_native)]
-mod wire;
 
 #[cfg(all(exact_native, exact_scene_admission, exact_dynamic_colours))]
 #[test]

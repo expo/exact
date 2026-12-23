@@ -73,9 +73,39 @@ component Save:
 
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
 - Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects.
-- The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate` and planar `rotate` tracks. Linux refuses an app that declares any `keyframes`.
+- The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. Linux refuses an app that declares any `keyframes`.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
+
+### Animation clocks
+
+An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS, macOS, Android and Linux refuse `animation-timeline`.
+
+```contract
+keyframes slide:
+  from translate="-100% 0"
+  to translate="0 0"
+
+component App:
+  view:
+    column(height=2000):
+      text(
+        "Slides in as you scroll",
+        position="sticky",
+        top=16,
+        animation="slide 1s linear both",
+        animation-timeline="scroll()"
+      )
+```
+
+Write a duration, such as `1s`, even though the scroll position sets the pace. Without one the animation has no length, so the text shows its final position and never moves.
+
+No host plays a custom clock yet. Contract has two ways to name one, and `contract build` accepts both:
+
+- `use Activity from "exact:motion"` brings in a shared clock for loading indicators, so that they keep the same beat.
+- `timeline Beat` at the top of a file declares your own.
+
+`exact check` refuses `animation-timeline=Activity` and `animation-timeline=Beat` on every host. Leave out `animation-timeline` to play the animation on the document's clock.
 
 ## Exit and layout animations
 
@@ -286,7 +316,8 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-attr-value` | All | A `transition` names a layout property, has more than 8 entries or gives a spring a duration, or an `animation` uses a spring. |
 | `lower-gesture-spec` | All | A `gesture` string does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)`, or `pan=` sits beside `detents(...)`. |
-| `web.static-required` | Web | An `:active` scale. |
+| `web.static-required` | Web | An `:active` scale, or `animation-timeline` with a custom clock. |
+| `style.animation_timeline` | iOS, macOS, Android, Linux | `animation-timeline` with any value. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `value.style.layout_transition` | Android | A layout transition on an element with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
@@ -295,6 +326,6 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
 | `table.looks` | iOS, macOS, Android, Linux | A `:hover` or `:focus-visible` style. |
-| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `scale` or `background-color`. |
+| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "unsupported Linux style Transition".
