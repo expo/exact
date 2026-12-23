@@ -175,8 +175,9 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       await resize(16);
       expect(await evaluate('entry.scrollTop')).toBe(0);
       // A taller line moves the caret without resizing the field.
-      await evaluate('entry.style.width = ""; entry.style.lineHeight = "32px"');
+      await evaluate('entry.style.width = ""');
       await resize(32);
+      await evaluate('entry.style.lineHeight = "32px"');
       await evaluate('entry.scrollTop = 220');
       await resize(32);
       const taller = visible(await resize(16), 512);
