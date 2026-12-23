@@ -203,13 +203,14 @@ internal class NativeTabs(
     private lateinit var defaults: Palette
     private var reopen = View.NO_ID
     private var surface = 0
+    /** The height of a hidden in-flow row, whose space the bar takes. */
+    var shared = 0
+        private set
 
     private fun update(bar: BottomNavigationView, next: List<Face>, row: SceneNode) {
-        // Let the hidden in-flow row occupy the same space as its replacement.
-        val margin = -(row.room * bar.resources.displayMetrics.density).roundToInt()
-        val layout = bar.layoutParams as LinearLayout.LayoutParams
-        if (layout.topMargin != margin) {
-            layout.topMargin = margin
+        val slot = (row.room * bar.resources.displayMetrics.density).roundToInt()
+        if (shared != slot) {
+            shared = slot
             bar.requestLayout()
         }
         bar.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
