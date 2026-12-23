@@ -1,5 +1,6 @@
 //! Single-hop transport and bounded, concurrent reads for a request document.
 use super::{io, Answer, Instant, Read, Reply, Request};
+use exact_core_engine::{CoreEngine, DataPath, HttpOwner};
 use exact_engine_api::FailureKind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -61,7 +62,7 @@ impl<'a> Budget<'a> {
 
     pub(super) fn wave<R: Read>(
         &mut self,
-        plan: &exact_plan::Plan,
+        engine: &CoreEngine,
         work: &[Request],
         fetch: &(impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync),
     ) -> Result<Vec<Reply>, Answer> {
@@ -77,7 +78,7 @@ impl<'a> Budget<'a> {
             .checked_sub(work.len())
             .ok_or_else(|| Answer::error(502, "GET request limit exceeded"))?;
         for request in work {
-            validate(plan, request)?;
+            validate(engine, request)?;
         }
         let start = (self.now)();
         let deadline = self.end.min(
@@ -87,14 +88,14 @@ impl<'a> Budget<'a> {
         );
         let send = |get: Get<'_>| {
             if (self.now)() >= deadline {
-                return Err(timeout());
+                return self.expired();
             }
             let reply = match fetch(get) {
                 Ok(response) => self.read(response, deadline)?,
                 Err(error) => failure(error),
             };
             if (self.now)() >= deadline {
-                return Err(timeout());
+                return self.expired();
             }
             Ok(reply)
         };
@@ -124,12 +125,17 @@ impl<'a> Budget<'a> {
         })
     }
 
+    fn expired(&self) -> Result<Reply, Answer> {
+        self.check()?;
+        Ok(failure(io::ErrorKind::TimedOut.into()))
+    }
+
     fn read(&self, mut response: Upstream<impl Read>, deadline: Instant) -> Result<Reply, Answer> {
         let mut body = Vec::new();
         let mut buffer = [0; 8192];
         loop {
             if (self.now)() >= deadline {
-                return Err(timeout());
+                return self.expired();
             }
             let left =
                 (self.limits.reply_bytes - body.len()).min(self.bytes.load(Ordering::Relaxed));
@@ -172,24 +178,31 @@ fn failure(error: io::Error) -> Reply {
     }
 }
 
-pub(super) fn validate(plan: &exact_plan::Plan, request: &Request) -> Result<(), Answer> {
-    let resource = plan
-        .resources
-        .iter()
-        .find(|r| plan.str(r.name) == request.target);
-    let fetch = resource
-        .and_then(|r| plan.fetch_named(plan.str(r.source)))
-        .ok_or_else(|| Answer::refused("Use a declared HTTP resource"))?;
+fn validate(engine: &CoreEngine, request: &Request) -> Result<(), Answer> {
+    let plan = engine.plan();
+    let fetch = match engine.http_owner(&request.capability) {
+        Some(HttpOwner::Resource(source)) => plan.fetch_named(source),
+        _ => None,
+    }
+    .ok_or_else(|| Answer::refused("Use a declared HTTP resource"))?;
     let url = url::Url::parse(&request.url).map_err(|e| Answer::refused(e.to_string()))?;
     if request.method != "GET" || !request.body.is_empty() {
         return Err(Answer::refused("Use a GET without a body"));
     }
+    // The compiler normalizes host case and default ports. The path and
+    // query must already be encoded exactly as the transport will send them.
+    let origin = plan.str(fetch.origin);
+    let tail = request
+        .url
+        .split_once("://")
+        .map(|(_, rest)| &rest[rest.find(['/', '?', '#']).unwrap_or(rest.len())..]);
     if !matches!(url.scheme(), "https" | "http")
-        || url.origin().ascii_serialization() != plan.str(fetch.origin)
+        || url.origin().ascii_serialization() != origin
+        || contract_types::normalize_http_origin(&request.url).as_deref() != Ok(origin)
         || url.fragment().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
-        || url.as_str() != request.url
+        || tail != Some(&url[url::Position::BeforePath..])
         || request.headers.iter().any(|(name, value)| {
             name.eq_ignore_ascii_case("host")
                 || name.contains(['\r', '\n'])

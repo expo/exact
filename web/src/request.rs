@@ -306,25 +306,28 @@ enum Policy {
 fn policy(plan: &Plan, routes: &RouteTables, sample: &str) -> Policy {
     // Launch includes the implicit root and every background tab. A redirect
     // can hold on its own guard before the engine commits a new URL.
-    let mut pending = Vec::new();
-    if !plan.route_guards.is_empty() {
-        pending.push(sample);
-    }
-    let mut visited = BTreeSet::new();
     let mut predicates = Vec::new();
-    while let Some(url) = pending.pop() {
-        let (router, refusal) = routes.table.launch(url, false);
+    if !plan.route_guards.is_empty() {
+        let (router, refusal) = routes.table.launch(sample, false);
         if let Some(error) = refusal {
             return Policy::Refuse(error.message);
         }
-        for entry in router.tabs.into_iter().flat_map(|tab| tab.stack) {
-            if !visited.insert(entry.name.clone()) {
+        let mut pending: Vec<_> = router
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.stack)
+            .filter_map(|entry| routes.table.index_named(&entry.name))
+            .collect();
+        let mut visited = BTreeSet::new();
+        while let Some(route) = pending.pop() {
+            if !visited.insert(route) {
                 continue;
             }
+            // Each row already includes its ancestor guards.
             for guard in &plan.route_guards {
-                if plan.str(plan.route(guard.route).name) == entry.name {
+                if guard.route.0 as usize == route {
                     predicates.push(guard.predicate);
-                    pending.push(plan.str(plan.route(guard.redirect_to).pattern));
+                    pending.push(guard.redirect_to.0 as usize);
                 }
             }
         }
@@ -404,7 +407,7 @@ fn settle<R: Read>(
         if work.is_empty() {
             return Ok(());
         }
-        let replies = budget.wave(engine.plan(), &work, fetch)?;
+        let replies = budget.wave(engine, &work, fetch)?;
         for (request, reply) in work.iter().zip(replies) {
             if !engine.accepts_reply(&request.capability) {
                 continue;

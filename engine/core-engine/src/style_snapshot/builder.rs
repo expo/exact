@@ -157,6 +157,11 @@ impl<'a> Builder<'a> {
         let items = self.index.children(parent, arm);
         out.reserve(items.len());
         for &item in items {
+            let scope = self
+                .eval
+                .failure_reads
+                .as_ref()
+                .map(|r| (r, r.begin(), out.len()));
             match item.unpack() {
                 Site::Node(id) => out.push(self.emit_node(NodesId(id), tuple, use_id)),
                 Site::Branch(id) => self.emit_region(RegionsId(id), tuple, use_id, out),
@@ -203,6 +208,9 @@ impl<'a> Builder<'a> {
                     self.frames_cached = saved_cached;
                     self.slot_links.extend(tail);
                 }
+            }
+            if let Some((reads, start, first)) = scope {
+                reads.finish(start, &out[first..]);
             }
         }
     }
@@ -394,11 +402,6 @@ impl<'a> Builder<'a> {
     ) -> ViewId {
         let id = self.next_id;
         self.next_id += 1;
-        let parent = self
-            .eval
-            .failure_reads
-            .as_ref()
-            .map(|reads| reads.view.replace(id));
         let row = self.plan.node(node_id);
         let node_type = NodeType::from_wire(row.node_type).unwrap_or(NodeType::View);
         self.ops.push(Op::CreateView { id, node_type });
@@ -557,9 +560,6 @@ impl<'a> Builder<'a> {
         }
         if let Some(prev) = prev_tuple {
             bridge::set_tuple(prev);
-        }
-        if let (Some(reads), Some(parent)) = (&self.eval.failure_reads, parent) {
-            reads.view.set(parent);
         }
         id
     }

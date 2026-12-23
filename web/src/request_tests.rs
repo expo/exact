@@ -377,9 +377,8 @@ type Reply"#
     assert_guard_allows_detail(&server(&source));
 }
 
-#[test]
-fn a_redirect_target_can_hold_the_requested_page() {
-    let source = guarded()
+fn redirect_chain() -> String {
+    guarded()
         .replace(
             "session.value == \"open\" else redirect login",
             "signedIn else redirect login",
@@ -388,8 +387,31 @@ fn a_redirect_target_can_hold_the_requested_page() {
         .replace(
             "render=client\n",
             "render=client:\n    when session.value == \"open\" else redirect list\n",
-        );
-    let server = server(&source);
+        )
+}
+
+#[test]
+fn a_redirect_follows_the_target_row_even_for_a_closed_pattern() {
+    let source = redirect_chain().replace(
+        "type Reply",
+        "  article \"/articles/:slug\" render=build pages=[\"intro\", \"guide\"]\n\ntype Reply",
+    );
+    let mut raw = contract::compile(&source).unwrap();
+    // Contract rejects required parameters on a guard target. Seed the row
+    // directly so the policy cannot use a pattern as a launch URL.
+    let routes = Routes::new(&raw).unwrap();
+    let article = exact_plan::RoutesId(routes.table.index_named("article").unwrap() as u32);
+    raw.route_guards[0].redirect_to = article;
+    raw.route_guards[1].route = article;
+    let Policy::Render(inputs) = policy(&Plan::new(&raw), routes.tables(), DETAIL) else {
+        panic!("walk the guard on the destination row");
+    };
+    assert_eq!(inputs, BTreeSet::from(["session".to_owned()]));
+}
+
+#[test]
+fn a_redirect_target_can_hold_the_requested_page() {
+    let server = server(&redirect_chain());
     for (value, target) in [("denied", "/"), ("open", "/login")] {
         let (answer, asked) = serve(&server, DETAIL, LIMITS, |_| ok(value));
         assert_eq!(asked, [SESSION], "{answer:?}");
@@ -543,6 +565,52 @@ fn seeded_post_never_reaches_the_fetcher() {
     );
     let answer = render_compiled(&server(&source), DETAIL, LIMITS, never).unwrap();
     assert!(answer.refusal.unwrap().contains("GET"));
+}
+
+#[test]
+fn keyed_members_can_share_a_source_with_another_resource() {
+    let source = edit(
+        "resource first = item(id) when detail as shape Reply else empty()",
+        r#"resource first = item(k) for k in ["a", "b"] as shape Reply"#,
+    )
+    .replace("extra(id, query)", "item(id)")
+    .replace(
+        "          text first.value testId=\"first\"",
+        "          for label in first key=label.value:\n            text label.value",
+    );
+    let limits = Limits {
+        requests: 3,
+        ..LIMITS
+    };
+    let (answer, asked) = serve(&server(&source), DETAIL, limits, |url| {
+        ok(url.rsplit('/').next().unwrap())
+    });
+    assert_eq!(document(answer), (200, "7 a b 7 List".into()));
+    assert_eq!(
+        asked,
+        [
+            ITEM,
+            "https://requests.example/api/item/a",
+            "https://requests.example/api/item/b"
+        ]
+    );
+}
+
+#[test]
+fn origins_ignore_host_case_and_the_default_port() {
+    let source = edit("requests.example/api/item", "Requests.example/api/item").replace(
+        "requests.example/api/extra",
+        "requests.example:443/api/extra",
+    );
+    let (answer, asked) = serve(&server(&source), DETAIL, LIMITS, |_| ok("yes"));
+    assert_eq!(document(answer), (200, "7 yes yes List".into()));
+    assert_eq!(
+        asked,
+        [
+            "https://Requests.example/api/item/7",
+            "https://requests.example:443/api/extra/7?q=blue"
+        ]
+    );
 }
 
 #[test]
@@ -837,7 +905,7 @@ fn changing_destinations_cannot_reset_limits() {
         );
         for id in 1..=3 {
             request.url = format!("https://requests.example/api/item/{id}");
-            let result = budget.wave(engine.plan(), std::slice::from_ref(&request), &|get| {
+            let result = budget.wave(&engine, std::slice::from_ref(&request), &|get| {
                 assert!(id < 3, "unexpected GET {}", get.url);
                 ok("value")
             });
@@ -870,6 +938,46 @@ fn byte_limits_apply_to_each_stream_and_the_whole_render() {
 }
 
 #[test]
+fn the_page_can_handle_a_fetch_timeout_before_the_render_deadline() {
+    let source = edit(
+        "text first.value testId=\"first\"",
+        r#"text (match failure(first) { case some(f) => f.code, case none => first.value })"#,
+    )
+    .replace(
+        "extra(id, query) when detail",
+        "extra(id, query) when failed(first)",
+    );
+    let server = server(&source);
+    let start = Instant::now();
+    for late_success in [false, true] {
+        let clock = Mutex::new(start);
+        let answer = server
+            .respond(
+                DETAIL,
+                LIMITS,
+                |get| match get.url {
+                    ITEM => {
+                        *clock.lock().unwrap() = get.deadline;
+                        if late_success {
+                            ok("late")
+                        } else {
+                            Err(io::ErrorKind::TimedOut.into())
+                        }
+                    }
+                    EXTRA => answers(EXTRA),
+                    _ => never(get),
+                },
+                || *clock.lock().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            document(answer),
+            (200, "7 timeout second-answer List".into())
+        );
+    }
+}
+
+#[test]
 fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     struct Stream<'a>(&'a AtomicU64);
@@ -897,7 +1005,7 @@ fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
                 fetch_timeout: second,
                 ..LIMITS
             },
-            504,
+            502,
         ),
         (render_limit, 504),
         // The byte refusal precedes the final clock check.
@@ -952,6 +1060,11 @@ fn only_encoded_single_hop_destinations_reach_transport() {
         .unwrap();
     engine.open(DETAIL).unwrap();
     let mut work = engine.take_work();
+    // A label change must leave the capability's declared origin intact.
+    work[0].target = "member[a]".into();
+    Budget::new(LIMITS, &Instant::now)
+        .wave(&engine, &work, &|get| answers(get.url))
+        .unwrap();
     for url in [
         "https://other.example/7",
         "https://requests.example/api/item/..",
@@ -959,14 +1072,14 @@ fn only_encoded_single_hop_destinations_reach_transport() {
     ] {
         work[0].url = url.into();
         let mut budget = Budget::new(LIMITS, &Instant::now);
-        assert!(budget.wave(engine.plan(), &work, &never).is_err());
+        assert!(budget.wave(&engine, &work, &never).is_err());
     }
     work[0].url = ITEM.into();
     work[0]
         .headers
         .push(("test".into(), "x\r\nInjected: yes".into()));
     assert!(Budget::new(LIMITS, &Instant::now)
-        .wave(engine.plan(), &work, &never)
+        .wave(&engine, &work, &never)
         .is_err());
     let (answer, asked) = serve(&server, DETAIL, LIMITS, |_| {
         Ok(Upstream {
@@ -1042,6 +1155,29 @@ fn failure_detail_reaches_the_selected_view() {
 }
 
 #[test]
+fn a_root_failure_read_needs_a_shown_branch() {
+    let source = retained_visits()
+        + r#"  view:
+    main:
+      if failed(first):
+        if query == "blue":
+          text "Unavailable"
+      text "Always"
+"#;
+    assert_selected_failure(&source, "Unavailable Always");
+
+    let component = retained_visits()
+        + r#"  view:
+    Badge(flag=failed(first))
+component Badge(flag: bool):
+  view:
+    text flag ? "Unavailable" : "OK"
+"#;
+    let (answer, _) = serve(&server(&component), DETAIL, LIMITS, first_offline);
+    assert_eq!(document(answer), (200, "Unavailable".into()));
+}
+
+#[test]
 fn only_a_selected_failure_read_handles_the_failure() {
     let source = edit(
         "  state count",
@@ -1100,6 +1236,33 @@ fn retained_visits() -> String {
 }
 
 #[test]
+fn failure_conditions_belong_to_the_visits_they_show() {
+    let source = retained_visits()
+        + r#"  derive unavailable = failed(first)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "detail" || unavailable:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "list":
+              Badge(flag=unavailable)
+            else:
+              if query == "blue" && unavailable:
+                text "Unavailable"
+              else:
+                text "Detail"
+component Badge(flag: bool):
+  view:
+    text flag ? "Covered failure" : "List"
+"#;
+    assert_selected_failure(&source, "Unavailable");
+    assert_selected_failure(
+        &source.replace(" navigationBack=\"back\"", ""),
+        "Unavailable",
+    );
+}
+
+#[test]
 fn covered_visits_do_not_handle_a_failed_read() {
     let source = retained_visits()
         + r#"  derive unavailable = failed(first)
@@ -1112,17 +1275,22 @@ fn covered_visits_do_not_handle_a_failed_read() {
           else:
             text (query == "blue" && unavailable) ? "Unavailable" : "Detail"
 "#;
-    let server = server(&source);
-    for (url, status) in [(DETAIL, 200), ("/items/7?q=red", 502)] {
-        let (answer, _) = serve(&server, url, LIMITS, |url| match url {
-            ITEM => Err(io::Error::other("offline")),
-            _ => ok("second"),
-        });
-        assert_eq!(answer.status, status, "{answer:?}");
-        if status == 200 {
-            assert_eq!(document(answer).1, "Unavailable");
-        }
+    assert_selected_failure(&source, "Unavailable");
+}
+
+fn first_offline(url: &str) -> Response {
+    match url {
+        ITEM => Err(io::Error::other("offline")),
+        _ => ok("second"),
     }
+}
+
+fn assert_selected_failure(source: &str, shown: &str) {
+    let server = server(source);
+    let render = |url| serve(&server, url, LIMITS, first_offline).0;
+    assert_eq!(document(render(DETAIL)), (200, shown.into()));
+    let covered = render("/items/7?q=red");
+    assert_eq!(covered.status, 502, "{covered:?}");
 }
 
 #[test]
@@ -1143,10 +1311,7 @@ fn an_unselected_panel_does_not_handle_a_failed_read() {
                 head title=(failed(first) ? "Unavailable" : "Private")
               text visit.name
 "#;
-    let (answer, _) = serve(&server(&source), DETAIL, LIMITS, |url| match url {
-        ITEM => Err(io::Error::other("offline")),
-        _ => ok("second"),
-    });
+    let (answer, _) = serve(&server(&source), DETAIL, LIMITS, first_offline);
     assert_eq!(answer.status, 502, "{answer:?}");
 }
 

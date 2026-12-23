@@ -151,12 +151,31 @@ fn row_or_bound_frame_at(frames: &[Rc<DevFrame>], depth: u16) -> Option<&FrameKi
         .nth(depth as usize)
 }
 
-// Navigation selection needs the finished tree. Keep the mounted reader
-// until projection can tell which visits contribute to the document.
+// A branch condition or component argument is evaluated before its nodes
+// exist. Attribute its reads to the roots it emits, then check navigation
+// selection on the completed tree.
+#[derive(Default)]
 struct FailureReads {
-    view: Cell<ViewId>,
+    pending: RefCell<Vec<usize>>,
     readers: RefCell<BTreeSet<(ViewId, usize)>>,
-    derive_views: Vec<Cell<ViewId>>,
+    scope: Cell<usize>,
+    derive_scopes: Vec<Cell<usize>>,
+}
+
+impl FailureReads {
+    fn begin(&self) -> usize {
+        self.scope.set(self.scope.get() + 1);
+        self.pending.borrow().len()
+    }
+
+    fn finish(&self, start: usize, roots: &[ViewId]) {
+        for resource in self.pending.borrow_mut().drain(start..) {
+            self.readers
+                .borrow_mut()
+                .extend(roots.iter().map(|&id| (id, resource)));
+        }
+        self.scope.set(self.scope.get() + 1);
+    }
 }
 
 /// Snapshot of committed session values used by [`DevScope`] during projection and `eval_at`.
@@ -240,7 +259,7 @@ impl EvalState {
     fn failure(&self, i: usize) -> Option<&Value> {
         let failure = self.failed_resources.get(i)?.as_ref()?;
         if let Some(reads) = &self.failure_reads {
-            reads.readers.borrow_mut().insert((reads.view.get(), i));
+            reads.pending.borrow_mut().push(i);
         }
         Some(failure)
     }
@@ -395,8 +414,8 @@ impl Scope for DevScope<'_> {
         } else if same_plan && d_row.owner.is_none() {
             // A covered view can cache a derive before its visible reader.
             if let Some(reads) = &self.state.failure_reads {
-                let view = reads.view.get();
-                if reads.derive_views[idx].replace(view) != view {
+                let scope = reads.scope.get();
+                if reads.derive_scopes[idx].replace(scope) != scope {
                     self.state.cached_derives.borrow_mut()[idx] = None;
                 }
             }
@@ -1124,9 +1143,8 @@ where
             if eval.failed_resources.iter().any(Option::is_some) {
                 eval.cached_derives.get_mut().fill(None);
                 eval.failure_reads = Some(Box::new(FailureReads {
-                    view: Cell::new(0),
-                    readers: RefCell::default(),
-                    derive_views: vec![Cell::new(0); authored.derives.len()],
+                    derive_scopes: vec![Cell::new(0); authored.derives.len()],
+                    ..FailureReads::default()
                 }));
             }
         }
@@ -1318,7 +1336,7 @@ impl RequestPlan {
                 .filter_map(|(i, failure)| failure.as_ref().map(|_| i))
                 .collect();
             for (view, resource) in reads.readers.into_inner() {
-                if unhandled.contains(&resource) && (view == 0 || !snapshot.inactive(view)) {
+                if unhandled.contains(&resource) && !snapshot.inactive(view) {
                     unhandled.remove(&resource);
                 }
             }
