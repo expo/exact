@@ -4423,6 +4423,7 @@ grow = [
   [186, "Name every painted colour once, for light, dark and contrast themes (LLP 1271.005 D4)."],
   [103, "Contain focus in a dialog and answer Escape (LLP 1271.005 D2)."],
   [93, "Read the date, zone, locale and platform for an app (LLP 1271.004 D2)."],
+  [206, "A server can compile a Contract once and export stills or video frames with matching pixels and accessibility trees without opening a display."],
 ]
 
 [[piece]]
