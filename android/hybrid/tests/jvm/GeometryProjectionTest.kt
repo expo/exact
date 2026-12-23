@@ -10,7 +10,54 @@ import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+internal fun testSiblingPaintOrder() {
+    val scene = SceneState()
+    val parent = SceneNode(1).apply {
+        width = 240f
+        height = 160f
+        children = intArrayOf(2, 3)
+    }
+    scene.nodes[1] = parent
+    for (id in parent.children) {
+        scene.nodes[id] = SceneNode(id).apply {
+            parentId = 1
+            width = 160f
+            height = 100f
+            flags = FLAG_PRESSABLE
+            label = if (id == 2) "Red" else "Blue"
+        }
+    }
+    fun apply(raised: Boolean, top: Int) {
+        val buf = ByteBuffer.allocate(80).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putLong(scene.revision + 1).putInt(1).put(0.toByte())
+        buf.putInt(1).putInt(1).putInt(0).putInt(0)
+        buf.putInt(1).putInt(1).put(MASK_CHILDREN.toByte())
+        if (raised) {
+            buf.putInt(Int.MIN_VALUE or 2).putInt(3).putInt(2).putInt(2).putInt(3)
+        } else {
+            buf.putInt(2).putInt(2).putInt(3)
+        }
+        repeat(4) { buf.putInt(0) }
+        parent.renderDirty = false
+        scene.applyDelta(buf.array().copyOf(buf.position()))
+        check(parent.renderDirty)
+        check(parent.readingChildren.contentEquals(intArrayOf(2, 3)))
+        requireHybridEquals(top, parent.children.last(), "painted last")
+        requireHybridEquals(top, hitTestScene(scene, 0, { null }, 100f, 60f).pressableId, "tap")
+        requireHybridEquals(top, CanvasAccessibility.hitVirtualAt(scene, 100f, 60f, 240f, 160f), "explore by touch")
+    }
+    apply(true, 2)
+    apply(false, 3)
+    apply(true, 2)
+    parent.reset(4)
+    check(parent.readingChildren.isEmpty())
+    val short = ByteBuffer.allocate(12)
+    check(!short.hasBothOrders(Int.MIN_VALUE or 2))
+    check(!short.hasBothOrders(Int.MIN_VALUE))
+}
+
 internal fun testRoundedBoxClips() {
+    checkClippedTextButton()
     val primitives = CanvasPrimitives(
         1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
     )
@@ -56,18 +103,120 @@ internal fun testRoundedBoxClips() {
     }
 }
 
-internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Float = 7f, id: Int = 1) {
+private fun checkClippedTextButton() {
+    val scene = SceneState()
+    scene.roots = intArrayOf(1)
+    val port = SceneNode(1).apply {
+        flags = FLAG_SCROLLS
+        width = 100f
+        height = 100f
+        contentHeight = 160f
+        scrollY = 40f
+        clipEnabled = true
+        clipW = width
+        clipH = height
+        children = intArrayOf(2)
+    }
+    scene.nodes[1] = port
+    scene.nodes[2] = SceneNode(2).apply {
+        parentId = 1
+        y = 40f
+        width = 100f
+        height = 24f
+        children = intArrayOf(3)
+    }
+    scene.nodes[3] = SceneNode(3).apply {
+        kind = KIND_TEXT
+        parentId = 2
+        flags = FLAG_PRESSABLE
+        role = ROLE_BUTTON
+        text = "Go"
+        width = 24f
+        height = 24f
+    }
+    val transform = GestureController.TransformState().apply { tx = 10f }
+    val sample: (Int) -> GestureController.TransformState? = { if (it == 1) transform else null }
+    fun expect(x: Float, y: Float, visible: Boolean) {
+        val hit = hitTestScene(scene, 0, sample, x, y)
+        requireHybridEquals(visible, hit.pressableId == 3, "text button at ($x, $y)")
+        for (native in listOf(false, true)) {
+            val id = CanvasAccessibility.hitVirtualAt(scene, x, y, 120f, 120f, sample, nativeViewsEnabled = native)
+            requireHybridEquals(visible, id == 3, "exploration at ($x, $y) with native views $native")
+        }
+    }
+    expect(15f, 5f, true)
+    port.radiusTL = 50f
+    expect(15f, 5f, false)
+    expect(30f, 20f, true)
+    transform.rotateDeg = 90f
+    transform.scale = 0.5f
+    expect(82.5f, 27.5f, false)
+    expect(75f, 35f, true)
+    port.clipEnabled = false
+    expect(82.5f, 27.5f, true)
+}
+
+internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Float = 7f, id: Int = 1, caret: Int? = null) {
     val buf = ByteBuffer.allocate(112).order(ByteOrder.LITTLE_ENDIAN)
     buf.putLong(revision + 1).putInt(1).put(0.toByte())
     buf.putInt(1).putInt(1).putInt(0).putInt(0)
     buf.putInt(1).putInt(id).put(MASK_META_STR.toByte())
     repeat(4) { buf.putInt(0) }
     buf.put(tag.toByte())
-    if (tag == 1 || tag == 3 || tag == 5 || tag == 6) buf.putInt(traits).putInt(0)
+    if (tag == 1 || tag == 3 || tag == 5 || tag == 6) {
+        buf.putInt(if (caret == null) traits else traits or (1 shl 20)).putInt(0)
+        if (caret != null) buf.putInt(caret)
+    }
     if (tag == 5 || tag == 6) buf.putFloat(4f).putFloat(20f)
     if (tag == 3 || tag == 4 || tag == 6) buf.putFloat(3f).putFloat(right).putFloat(5f).putFloat(19f)
     repeat(4) { buf.putInt(0) }
     applyDelta(buf.array().copyOf(buf.position()))
+}
+
+internal fun testWrappedLineSpacing() {
+    // Poppins at 32 dp and 460 dpi. Paint counts the 9 px gap in its return value.
+    val paint = object : android.text.TextPaint() {
+        var gap = 9
+
+        override fun getFontMetricsInt(out: android.graphics.Paint.FontMetricsInt?): Int {
+            out?.ascent = -97
+            out?.descent = 32
+            out?.leading = gap
+            return 129 + gap
+        }
+    }
+    val measurer = TextMeasurer(2.875f)
+    fun spacing(height: Float) = measurer.layout("One two three four", paint, 317, height, 0).spacingAdd
+    requireHybridEquals(9f, spacing(48f), "request 9 px extra for a 129 px advance")
+    requireHybridEquals(-11f, spacing(44f), "tight lines keep the gap in the spacing calculation")
+    requireHybridEquals(0f, spacing(0f), "normal spacing stays with the platform")
+    requireHybridEquals(0f, spacing(45f), "a rounded 129 px pitch needs no extra spacing")
+    val out = FloatArray(3)
+    multilineMetrics(90f, 1055, 5f, 20, 36, -36f, 12f, 20f, false, 2.625f, out)
+    requireHybridEquals(1055f / 2.625f, out[1], "keep the physical layout height")
+    multilineMetrics(90f, 446, 5f, 11, 27, -27f, 9f, 20.25f, false, 2f, out)
+    requireHybridEquals(223f, out[1], "eleven lines fit the requested frame")
+    paint.gap = 0
+    requireHybridEquals(9f, spacing(48f), "removing the gap preserves the requested line height")
+}
+
+internal fun testDrawPaintDecorations() {
+    val measurer = TextMeasurer(1f)
+    val label = SceneNode(1).apply { kind = KIND_TEXT }
+    fun paint(flags: Int): Paint {
+        label.textFlags = flags
+        return measurer.drawPaintFor(label, -1)
+    }
+    val plain = paint(0)
+    val strike = paint(8)
+    val under = paint(4)
+    val both = paint(12)
+    // A cached layout retains its paint while other labels draw in the same face and ink.
+    check(!plain.isUnderlineText && !plain.isStrikeThruText)
+    check(!strike.isUnderlineText && strike.isStrikeThruText)
+    check(under.isUnderlineText && !under.isStrikeThruText)
+    check(both.isUnderlineText && both.isStrikeThruText)
+    check(paint(0) === plain)
 }
 
 internal fun testLabelInsets() {
@@ -519,10 +668,12 @@ internal fun testFieldReveal() {
     inner.contentHeight = 585f
     inner.height = 280f
     check(reveal() && inner.scrollY == inner.maxScrollY)
-    scene.applyTextMetadata(6, id = field.id)
+    scene.applyTextMetadata(6, id = field.id, caret = 0)
     val padded = checkNotNull(field.fieldHints)
+    check(padded.caretColor == 0 && padded.traits == 0)
     check(padded.scrollMarginBottom == 20f && padded.top == 3f && padded.left == 19f)
     scene.applyTextMetadata(1, id = field.id)
+    check(checkNotNull(field.fieldHints).caretColor == null)
     inner.scrollY = 0f
     check(reveal() && inner.scrollY == 300f)
     field.fieldHints = FieldHints(0, 0, scrollMarginBottom = -10f)

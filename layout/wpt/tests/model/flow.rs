@@ -69,25 +69,12 @@ pub(super) fn only_child(doc: &Document<'_>, i: usize) -> Option<usize> {
 
 pub(super) fn local_absolute(
     doc: &Document<'_>,
-    styles: &[Resolved],
     computed: &[parity::Computed],
     i: usize,
 ) -> bool {
     let item = &computed[i].style;
-    // CSS Align 3 §4.4.1.2 can shift an overflowing box back toward the
-    // containing block. The solver represents center and unsafe center alike.
-    let style = &styles[i];
-    let known_alignment = [&style.abspos_align_self, &style.abspos_justify_self]
-        .into_iter()
-        .flatten()
-        .all(|s| {
-            matches!(s.as_str(), "auto" | "normal")
-                || s.starts_with("safe ")
-                || s.starts_with("unsafe ")
-        });
     item.position == Position::Absolute
         && item.inset.into_iter().all(LengthValue::is_nonneg_finite_px)
-        && (item.margin == [LengthValue::Auto; 4] || known_alignment)
         && doc.elements[i].parent.is_some_and(|p| {
             let parent = &computed[p].style;
             parent.position == Position::Relative
@@ -145,6 +132,28 @@ fn empty_log(doc: &Document<'_>, styles: &[Resolved], body: usize, i: usize) -> 
         && inline_spacing::plain_block(&styles[i])
         && log.children.is_empty()
         && doc.unique_id("log") == Some(i)
+}
+
+pub struct LineChecks {
+    pub unverified_rows: Vec<usize>,
+    pub split_runs: Vec<usize>,
+    pub plain_progress: bool,
+}
+
+pub(super) fn line_checks(doc: &Document<'_>, styles: &[Resolved], generated: bool) -> LineChecks {
+    // Later viewport checks reserve a single line of default serif text.
+    let plain_progress = doc.harness_log().is_none_or(|log| {
+        !generated
+            && inline_spacing::plain_block(&styles[0])
+            && ElementRef::Body
+                .resolve(doc)
+                .is_some_and(|body| styles[body].only_margins && empty_log(doc, styles, body, log))
+    });
+    LineChecks {
+        unverified_rows: Vec::new(),
+        split_runs: Vec::new(),
+        plain_progress,
+    }
 }
 
 fn independent_width(style: &Resolved, computed: &parity::Computed) -> bool {

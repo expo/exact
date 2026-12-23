@@ -38,6 +38,186 @@ async function storageChange(page, change) {
 }
 
 export function registerPublications(build, visit, read, cli) {
+  function splitPage(fields) {
+    // The paragraphs split the publication. The item links make the home page start lazily.
+    const fill = name => Array.from({length: 45}, (_, i) =>
+      `        text "${name} paragraph ${i}, long enough for a separate document."`).join('\n');
+    return `routes nav:
+  home "/"
+  item "/item/:id"
+  search "/search"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        link "Search" href="/search?q=shoes#results"
+${Array.from({length: 12}, (_, i) => `        link "Item ${i}" href="/item/${i}"`).join('\n')}
+${fill('Home')}
+      if top(nav).name == "item":
+        text top(nav).params.id testId="item"
+${fill('Item')}
+      if top(nav).name == "search":
+${fields}
+${fill('Search')}
+component Field(name: string):
+  view:
+    column:
+      text name
+      input aria-label=name
+`;
+  }
+
+  test('a split page opens with the rows and values selected by its address', async () => {
+    const source = splitPage(`        if searchParam(top(nav), "q") == "shoes":
+          link "Shoes" href="/item/7"
+        else:
+          text "No results"
+        text fragment(top(nav)) testId="section"
+        Field(name="First")
+        Field(name="Last")`);
+    const {result, out} = build('split-address', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
+    const search = '/search?q=shoes#results';
+    const home = readFileSync(join(out, 'index.html'), 'utf8');
+    expect(home).toContain('function _boot(');
+    await visit(home, async (page, url) => {
+      await page.goto(new URL('/item/7', url).href);
+      expect(await read(page, 'item')).toBe('7');
+      const checkSearch = async () => {
+        expect(page.url()).toBe(new URL(search, url).href);
+        expect(await read(page, 'section')).toBe('results');
+        expect(await page.locator('a[href="/item/7"]').allTextContents()).toEqual(['Shoes']);
+        expect(await page.locator('body').innerText()).not.toContain('No results');
+      };
+      // A browser can fill a field before the page's script runs.
+      await page.addInitScript(() => new MutationObserver((_, seen) => {
+        const field = document.querySelector('input');
+        if (!field) return;
+        seen.disconnect();
+        field.value = 'filled';
+      }).observe(document, {childList: true, subtree: true}));
+      await page.goto(new URL(search, url).href);
+      await checkSearch();
+      expect(await page.getByRole('textbox', {name: 'First'}).inputValue()).toBe('filled');
+      await page.reload();
+      await checkSearch();
+      await page.goto(url.href);
+      await page.evaluate(() => { window.openingDocument = document; });
+      await page.getByRole('link', {name: 'Search'}).click();
+      await page.waitForFunction(() => !navigation.transition);
+      expect(await page.evaluate(() => window.openingDocument === document)).toBe(true);
+      await checkSearch();
+    }, path => {
+      if (path === '/item/7') return new Response(Bun.file(join(out, 'routes/1.html')));
+      if (path === '/search') return new Response(Bun.file(join(out, 'search/index.html')));
+      if (path.startsWith('/regions/')) return new Response(Bun.file(join(out, path)));
+    });
+  });
+
+  test('materials paint alike from a split link and from the address', async () => {
+    const source = splitPage(`        column backgroundMaterial=(on ? "glass" : "none") backdrop-filter="blur(4px)" testId="glass":
+          text (on ? "On" : "Off")
+        column backgroundMaterial="sidebar" backdrop-filter="blur(4px)" testId="bar":
+          button press=toggle backgroundMaterial=(on ? "none" : "regular") testId="toggle":
+            text "Toggle"
+          button press=toggle backgroundMaterial="regular" background-color="#123456" testId="color":
+            text "Color"
+        column backgroundMaterial=(fixed ? "thin" : "none"):
+          text "Fixed"
+        text (searchParam(top(nav), "q") == "shoes" ? "Shoes" : "Other")`).replace('component App:\n', `component App:
+  state on = false
+  state fixed = false
+  action toggle:
+    on = !on
+`);
+    const {result, out} = build('split-materials', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const [home, search] = ['index.html', 'search/index.html'].map(file => readFileSync(join(out, file), 'utf8'));
+    expect(home).not.toContain('exact-material');
+    expect(search).not.toContain('=thin]');
+    const clear = ['rgba(0, 0, 0, 0)', 'none'];
+    const sidebar = ['rgba(238, 238, 238, 0.7)', 'blur(30px) saturate(1.8)'];
+    const regular = 'blur(30px) saturate(1)';
+    const color = ['rgb(18, 52, 86)', regular];
+    const off = [[clear[0], 'blur(4px)'], sidebar, ['rgba(255, 255, 255, 0.3)', regular], color];
+    const on = [['rgba(255, 255, 255, 0.7)', 'blur(20px) saturate(1.5)'], sidebar, clear, color];
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      const host = await suiteBrowser(engine);
+      try {
+        await visit(home, async (page, url) => {
+          const paint = () => page.evaluate(() => ['glass', 'bar', 'toggle', 'color'].map(id => {
+            const style = getComputedStyle(document.querySelector(`[data-testid=${id}]`));
+            return [style.backgroundColor, style.backdropFilter.replace('saturate(100%)', 'saturate(1)')];
+          }));
+          for (const link of [false, true]) {
+            await page.goto(new URL(link ? '/' : '/search', url).href);
+            await page.evaluate(() => { window.openingDocument = document; });
+            if (link) await page.getByRole('link', {name: 'Search'}).click();
+            for (const [text, expected] of [['Off', off], ['On', on], ['Off', off]]) {
+              await page.getByText(text, {exact: true}).waitFor();
+              expect(await paint(), `${engine} link=${link} ${text}`).toEqual(expected);
+              await page.getByTestId('toggle').click();
+            }
+            expect(await page.evaluate(() => window.openingDocument === document)).toBe(true);
+          }
+        }, path => {
+          if (path === '/search') return new Response(search, {headers: {'content-type': 'text/html'}});
+          if (path.startsWith('/regions/')) return new Response(Bun.file(join(out, path)));
+        }, host);
+      } finally {
+        await host.close();
+      }
+    }
+  });
+
+  test('a split page reads a query passed only to a shared component', async () => {
+    const source = splitPage(`        Field(name=searchParam(top(nav), "q"))
+        Field(name="Last")`);
+    const {result, out} = build('split-arguments', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
+    await visit(readFileSync(join(out, 'search/index.html'), 'utf8'), async (page, url) => {
+      await page.goto(new URL('/search?q=First', url).href);
+      expect(await page.getByRole('textbox', {name: 'First'}).count()).toBe(1);
+    });
+  });
+
+  test('a split page keeps early edits with their keys when the query reorders fields', async () => {
+    const source = splitPage(`        for name in (searchParam(top(nav), "q") == "shoes" ? ["B", "A", "New", "A"] : ["A", "B", "A", "Old"]) key=name:
+          Field(name=name)
+        for key, i in ["a\\u000c", "a\\u000c"] key=key:
+          Field(name=\`control\${i}\`)
+        for n in [0.0000001] key=n:
+          Field(name="small")`);
+    const {result, out} = build('split-keys', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
+    await visit(readFileSync(join(out, 'search/index.html'), 'utf8'), async (page, url) => {
+      await page.addInitScript(() => new MutationObserver((_, seen) => {
+        if (!document.querySelector('input[aria-label="small"]')) return;
+        seen.disconnect();
+        document.querySelectorAll('input').forEach((field, i) => {
+          field.value = 'draft ' + i;
+        });
+        const b = document.querySelector('input[aria-label="B"]');
+        b.focus();
+        b.setSelectionRange(1, 4, 'backward');
+      }).observe(document, {childList: true, subtree: true}));
+      await page.goto(new URL('/search?q=shoes', url).href);
+      expect(await page.locator('input').evaluateAll(fields =>
+        fields.map(f => [f.ariaLabel, f.value]))).toEqual([
+          ['B', 'draft 1'], ['A', 'draft 0'], ['New', ''], ['A', 'draft 2'],
+          ['control0', 'draft 4'], ['control1', 'draft 5'], ['small', 'draft 6'],
+        ]);
+      expect(await page.getByLabel('B', {exact: true}).evaluate(f =>
+        [document.activeElement === f, f.selectionStart, f.selectionEnd, f.selectionDirection]))
+        .toEqual([true, 1, 4, 'backward']);
+    });
+  });
+
   test('an auto popover dismisses visible and pending tooltips and receives Escape', async () => {
     const source = `component App:
   view:
@@ -1092,7 +1272,7 @@ component App:
             text searchParam(entry, "saved")
             button "Show" press=show
         if entry.name == "add":
-          column navigationKey=entry.id.toString() navigationPresentation=(entry.name == "add" ? "modal" : "") navigationDetent=(viewport.width >= 1000 ? "fit-content large" : viewport.width == 700 ? "medium large" : "large"):
+          column backgroundMaterial="sidebar" navigationKey=entry.id.toString() navigationPresentation=(entry.name == "add" ? "modal" : "") navigationDetent=(viewport.width >= 1000 ? "fit-content large" : viewport.width == 700 ? "medium large" : "large"):
             box testId="edges" padding-top="var(--exact-safe-area-inset-top)" padding-right="var(--exact-layout-margins-inset-right)" padding-bottom="var(--exact-safe-area-inset-bottom)" padding-left="var(--exact-safe-area-inset-left)"
             box testId="override" --exact-safe-area-inset-top="7px" padding-top="var(--exact-safe-area-inset-top)"
             input aria-label="Name" autofocus=true keydown=save testId="entry"
@@ -1107,6 +1287,8 @@ component App:
         const dialog = page.getByRole('dialog');
         expect(await dialog.getAttribute('aria-modal')).toBe('true');
         expect((await dialog.boundingBox()).height).toBeLessThan(100);
+        // A sheet keeps its opaque ground under a material.
+        expect(await dialog.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(255, 255, 255)');
         expect(await page.getByTestId('list').getAttribute('inert')).toBe('');
         await page.setViewportSize({width:480,height:640});
         await page.waitForSelector('[navigationdetent=large]');

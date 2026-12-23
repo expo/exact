@@ -388,6 +388,8 @@ enum Request {
 struct DirectoryCalls(mpsc::SyncSender<(Request, Answer)>, PicturePreview);
 
 impl Sources for DirectoryCalls {
+    const FULL_SCREEN: bool = true;
+    const DRAG_TEXT: bool = true;
     const COMMAND_BUTTONS: bool = true;
     const SCROLL_BUTTONS: bool = true;
     const ROOT_ARROWS: bool = true;
