@@ -1210,8 +1210,10 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     check(port.scrollY == 0f)
     drag(-64, across = 96)
     check(port.scrollY == 0f)
+    // Only the travel beyond the touch slop scrolls.
+    val slopDp = ViewConfiguration.get(context).scaledTouchSlop / density
     drag(-64)
-    check(abs(port.scrollY - 64f) < 1f) { "A drag from the field moved the form by ${port.scrollY}" }
+    check(abs(port.scrollY - (64f - slopDp)) < 1f) { "A drag from the field moved the form by ${port.scrollY}" }
     drag(64)
     check(abs(port.scrollY) < 1f)
     port.height = 200f
@@ -1225,8 +1227,9 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
             "Expected 20 dp below the ${height} dp editor at offset ${port.scrollY}"
         }
     }
+    val revealed = port.scrollY
     drag(32)
-    check(abs(port.scrollY - 76f) < 1f) { "Focus overrode a later drag" }
+    check(abs(revealed - port.scrollY - (32f - slopDp)) < 1f) { "Focus overrode a later drag" }
     fun tap(travel: Int, hold: SceneNode? = null) = with(Stroke(px(248).toFloat())) {
         send(MotionEvent.ACTION_DOWN, 0, 0)
         send(MotionEvent.ACTION_MOVE, 10, px(travel), returnToStart = true)
