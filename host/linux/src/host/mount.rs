@@ -131,11 +131,7 @@ where
             stale: true,
             deliveries: 0,
             search: |direction, from, stops| nearest(direction, from, stops.iter().copied()),
-            pictures: None,
-            #[cfg(feature = "web-reads")]
-            stills: false,
-            sampling: Default::default(),
-            given: HashMap::new(),
+            library: Default::default(),
             keyboard: None,
             typing: None,
             leave: None,

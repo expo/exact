@@ -171,6 +171,15 @@ pub type Leave = Box<dyn FnMut() -> bool>;
 /// or nothing to keep the one it gave last.
 pub type Pictures = Box<dyn FnMut(&str) -> Option<Picture>>;
 
+#[derive(Default)]
+struct Library {
+    provider: Option<Pictures>,
+    #[cfg(all(feature = "smooth-pictures", feature = "web-reads"))]
+    stills: bool,
+    sampling: crate::frame::Sampling,
+    cache: HashMap<String, Picture>,
+}
+
 /// One focus interval on a mounted field. The same widget can be
 /// focused again while a request to blur its previous edit is in flight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -302,12 +311,7 @@ pub struct Host<
     pub(crate) deliveries: u64,
     /// The focus search an arrow runs.
     search: Search,
-    /// The app's pictures, and the one it last gave for each image source.
-    pictures: Option<Pictures>,
-    #[cfg(feature = "web-reads")]
-    stills: bool,
-    pub(crate) sampling: crate::frame::Sampling,
-    given: HashMap<String, Picture>,
+    library: Library,
     /// The system's keyboard, where the system has one.
     keyboard: Option<Keyboard>,
     /// The field the system's keyboard is up for.
@@ -1067,34 +1071,31 @@ where
         Ok(())
     }
 
-    /// Use `pictures` as the app's pictures: each image the scene holds shows the picture
-    /// given for its source. An app that draws (a graph, a camera's frame) wakes the loop
-    /// when it has a new picture, and the session asks for it as it settles.
+    /// Replace the picture provider and forget its predecessor's pixels. Wake the
+    /// loop when a new picture is ready so the session asks for it as it settles.
     pub fn pictures_with(&mut self, pictures: Pictures) {
-        self.sampling = crate::frame::Sampling::Nearest;
-        self.pictures = Some(pictures);
+        self.stale |= !self.library.cache.is_empty();
+        self.library = Library::default();
+        self.library.provider = Some(pictures);
         self.refresh();
     }
 
-    /// Ask the app for the picture of each image source the scene holds, and forget the
-    /// pictures of sources it no longer holds.
+    /// Only a scene revision can drop a source here. It already needs a repaint.
     fn refresh(&mut self) {
-        let Some(pictures) = self.pictures.as_mut() else {
+        let Some(pictures) = self.library.provider.as_mut() else {
             return;
         };
         let nodes = self.companion.nodes.values();
         let mut held: Vec<&str> = nodes.filter_map(|m| m.image_source.as_deref()).collect();
         held.sort_unstable();
         held.dedup();
-        let before = self.given.len();
-        self.given
-            .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
-        self.stale |= self.given.len() != before;
-        #[cfg(feature = "web-reads")]
-        held.retain(|&source| !self.stills || !self.given.contains_key(source));
+        let cache = &mut self.library.cache;
+        cache.retain(|source, _| held.binary_search(&source.as_str()).is_ok());
+        #[cfg(all(feature = "smooth-pictures", feature = "web-reads"))]
+        held.retain(|&source| !self.library.stills || !cache.contains_key(source));
         for source in held {
             if let Some(picture) = pictures(source) {
-                self.given.insert(source.to_string(), picture);
+                cache.insert(source.to_string(), picture);
                 self.stale = true;
             }
         }

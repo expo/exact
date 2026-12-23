@@ -487,14 +487,14 @@ where
     #[cfg(feature = "smooth-pictures")]
     pub fn smooth_pictures_with(&mut self, pictures: Pictures) {
         self.pictures_with(pictures);
-        self.sampling = crate::frame::Sampling::Smooth;
+        self.library.sampling = crate::frame::Sampling::Smooth;
     }
 
     /// Ask for each source only until it has a picture, and again if it leaves and returns.
     #[cfg(all(feature = "smooth-pictures", feature = "web-reads"))]
     pub fn still_pictures_with(&mut self, pictures: Pictures) {
-        self.stills = true;
         self.smooth_pictures_with(pictures);
+        self.library.stills = true;
     }
 
     /// A platform that returns true for a node draws its face over the frame.
@@ -529,7 +529,7 @@ where
     ) -> Painted {
         paint_with::<HARDWARE>(
             &self.view(),
-            self.sampling,
+            self.library.sampling,
             &self.navigation,
             self.palette(),
             None,
@@ -561,7 +561,7 @@ where
         let previous = self.presented.as_ref().filter(|_| self.unshown.is_none());
         crate::paint::paint_static::<HARDWARE>(
             &self.view(),
-            self.sampling,
+            self.library.sampling,
             &self.navigation,
             self.palette(),
             pixels,
@@ -626,7 +626,7 @@ where
             typed: &self.typed,
             #[cfg(feature = "slider")]
             slider: self.slider_position(),
-            pictures: &self.given,
+            pictures: &self.library.cache,
             size: self.size,
         }
     }

@@ -291,6 +291,23 @@ fn a_new_picture_replaces_the_last_and_none_keeps_it() {
     host.settle().unwrap();
     assert!(host.stale(), "a new picture is to be shown");
     assert_eq!(at(&mut host, 0, 0), 0x80_8080);
+
+    host.pictures_with(Box::new(|_| None));
+    assert!(host.stale(), "the previous provider's picture must go");
+    assert_eq!(at(&mut host, 0, 0), 0xff_ffff);
+}
+
+#[test]
+#[cfg(all(feature = "smooth-pictures", feature = "web-reads"))]
+fn the_live_picture_keeps_updating_after_a_still() {
+    let (mut host, _) = boot(PAGE);
+    let mut still = Some(picture([GREY; 8]));
+    host.still_pictures_with(Box::new(move |_| Some(still.take().expect("read twice"))));
+    assert_eq!(at(&mut host, 0, 0), 0x80_8080);
+
+    let mut camera = [GREY, BLACK].map(|color| picture([color; 8])).into_iter();
+    host.pictures_with(Box::new(move |_| camera.next()));
+    assert_eq!(at(&mut host, 0, 0), 0x00_0000, "second camera frame");
 }
 
 #[test]
