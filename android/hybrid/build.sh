@@ -912,6 +912,12 @@ for f in "$host_dir"/*.kt; do
     if [ "$has_keyboard" = "1" ] && [ "$base" = "KeyboardMotionStub.kt" ]; then
         f="$host_dir/keyboard/KeyboardMotion.kt"
     fi
+    if [ "$has_field_sizing" = "1" ] && [ "$base" = "GrowingFieldStub.kt" ]; then
+        f="$host_dir/fields/GrowingField.kt"
+    fi
+    if [ "$has_fonts" = "1" ] && [ "$base" = "ExactFontRegistryStub.kt" ]; then
+        f="$host_dir/fonts/ExactFontRegistry.kt"
+    fi
     if [ -f "$nv_stage/src/ExactProtocol.kt" ] && [ "$base" = ExactProtocolStub.kt ]; then
         continue
     fi
@@ -930,9 +936,7 @@ for f in "$host_dir"/*.kt; do
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
-        "$has_fonts:ExactFontRegistryStub.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
-        "$has_field_sizing:GrowingFieldStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
         "$has_native_views:ExactNativeViewHostStub.kt"
@@ -988,9 +992,6 @@ if [ "$has_dialogs" = "1" ]; then
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetDetentState.kt" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetPredictiveBackState.kt"
 fi
-if [ "$has_field_sizing" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/fields/GrowingField.kt"
-fi
 if [ "$has_routes" = "1" ]; then
     set -- "$@" "$host_dir"/predictiveback/*.kt
 fi
@@ -1002,9 +1003,6 @@ if [ "$has_local_calls" = 1 ]; then
 fi
 if [ "$has_native_views" = "1" ]; then
     set -- "$@" "$host_dir"/nativeviews/*.kt
-fi
-if [ "$has_fonts" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"
 fi
 if [ "$has_images" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
