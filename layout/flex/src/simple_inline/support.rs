@@ -712,8 +712,8 @@ fn keeps_content_height(
         return false;
     };
     let s = ctx.tree.style(m.node);
-    // An edit replays this layout without the question that found the content height.
-    !cold.recording_obs()
+    // An edit can replay this layout without the question that found the content height.
+    (!cold.recording_obs() || cold.prev_of_this_run)
         && s.size[1] == LengthValue::Auto
         && s.max_size[1] == LengthValue::Auto
         && ctx.arena.with(prev, |f| {
