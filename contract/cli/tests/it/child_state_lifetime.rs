@@ -193,6 +193,25 @@ fn a_component_key_needs_a_frame_and_preserves_a_key_prop() {
 }
 
 #[test]
+fn a_refused_keyed_child_names_the_call_key() {
+    for (parent, id) in [
+        ("column a11y-merge=true", "lower-a11y-merge-dynamic-list"),
+        (
+            r#"button appearance="auto" press=edit"#,
+            "lower-button-style-attr",
+        ),
+    ] {
+        let src = KEYED_CARD.replace(
+            "    column:\n      Card",
+            &format!("    {parent}:\n      Card"),
+        );
+        let error = contract::compile(&src).unwrap_err();
+        assert_eq!(error.id, id, "{error}");
+        assert!(error.message.contains("key="), "{error}");
+    }
+}
+
+#[test]
 fn a_child_state_initializes_from_a_resource_a_derive_and_a_binding_everywhere() {
     let src = format!(
         r#"

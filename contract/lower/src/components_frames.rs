@@ -72,6 +72,7 @@ pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     ct: &ComponentTypes,
     classes: bool,
+    keyed: bool,
 ) -> Result<(bool, BTreeSet<&'a str>), &'static str> {
     let mut untyped = BTreeSet::new();
     let mut action_props = BTreeMap::new();
@@ -124,7 +125,8 @@ pub(crate) fn framed_candidate<'a>(
                 {
                     return Err("native-button");
                 }
-                if !FRAMED_BODY_TAGS.contains(&tag.as_str())
+                if !(FRAMED_BODY_TAGS.contains(&tag.as_str())
+                    || (keyed && crate::is_module_tag(tag)))
                     || (!in_svg && SVG_INNER_TAGS.contains(&tag.as_str()))
                     || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag.as_str()))
                 {
@@ -159,7 +161,11 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
         return None;
     }
     match &view[0] {
-        Node::Element { tag, .. } if FRAMED_ROOTS.contains(&tag.as_str()) => Some(tag.as_str()),
+        Node::Element { tag, .. }
+            if FRAMED_ROOTS.contains(&tag.as_str()) || crate::is_module_tag(tag) =>
+        {
+            Some(tag.as_str())
+        }
         Node::WithStyle { body, .. } => root_element_tag(body),
         _ => None,
     }
@@ -543,12 +549,7 @@ pub(crate) fn reachable_component_uses(
         .map(|c| vec![c.name.as_str()])
         .unwrap_or_default();
     if let Some(routes) = &file.routes {
-        stack.extend(
-            routes
-                .rows
-                .iter()
-                .filter_map(|row| row.component.as_deref()),
-        );
+        stack.extend(routes.components().map(|(name, _)| name));
     }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut pending = Vec::new();

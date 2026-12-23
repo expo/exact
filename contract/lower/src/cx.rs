@@ -31,6 +31,8 @@ pub enum StopMode {
 /// Optional controls passed into a lowering run (`LLP 1243.003` D1).
 #[derive(Clone, Default)]
 pub struct LowerOptions {
+    /// Evaluate constant delays against the same expansion that emitted their rows.
+    pub check_delays: Option<fn(&exact_plan::Plan, &[Span]) -> Result<(), Vec<crate::LowerError>>>,
     /// True only for an explicit Android publication or check.
     pub android_target: bool,
     /// Recheck named paths after expansion for opted-in web tables.
@@ -130,6 +132,8 @@ impl LowerReads {
 /// Per-compilation design/theme/icon/view state threaded explicitly through lowering and checks.
 #[derive(Default)]
 pub(crate) struct LowerCx {
+    /// The authored `after` for each row in `timer_delays`, in emission order.
+    pub delay_spans: Vec<Span>,
     pub android_target: bool,
     pub scene_names: bool,
     pub reserve_literals: bool,

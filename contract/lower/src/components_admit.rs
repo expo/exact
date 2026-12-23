@@ -752,7 +752,12 @@ pub(crate) fn prepare_with_expanded_tier(
         } else if stateless && typed && display_only(c, classes) {
             Ok((false, BTreeSet::new()))
         } else if allow_frames {
-            crate::components_frames::framed_candidate(c, ct, classes)
+            crate::components_frames::framed_candidate(
+                c,
+                ct,
+                classes,
+                keyed.contains(c.name.as_str()),
+            )
         } else if !typed {
             Err("incomplete-or-action-prop-types")
         } else {

@@ -393,6 +393,41 @@ fn a_constant_delay_is_checked_at_the_keyed_childs_task() {
 }
 
 #[test]
+fn an_inlined_delay_keeps_its_span_after_a_retained_call() {
+    let source = r#"component App:
+  view:
+    column:
+      First() key=1
+      Later()
+component First:
+  state n = 0
+  action act:
+    n = 1
+  task t mount:
+    after(3000, act)
+  view:
+    text n.toString()
+component Later:
+  state n = 0
+  action act:
+    n = 1
+  task t when n == 0:
+    after(100 - 100, act)
+  view:
+    text n.toString()
+"#;
+    let shared = source.replace("First() key=1", "First()\n      First()");
+    for src in [source, &shared] {
+        let error = contract::compile(src).unwrap_err();
+        assert_eq!(error.id, "lower-timer-interval");
+        assert_eq!(
+            src.lines().nth(error.span.line as usize - 1),
+            Some("    after(100 - 100, act)")
+        );
+    }
+}
+
+#[test]
 fn keyed_tasks_cannot_read_the_clock_at_commit() {
     let card = format!("fn clock() -> number = performanceNow()\n{KEYED_CARD}")
         .replace(

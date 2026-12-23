@@ -87,47 +87,20 @@ impl EvalScope for PureAssertScope<'_> {
 /// Leave a delay that depends on session input to the turn that arms the task.
 pub(crate) fn check_delays(
     plan: &Plan,
-    checked: &contract_types::Checked<'_>,
+    spans: &[Span],
 ) -> Result<(), Vec<contract_lower::LowerError>> {
     let mut scope = PureAssertScope::new(plan);
     scope.delay_depth = Some(0);
-    for row in &plan.timer_delays {
+    debug_assert_eq!(plan.timer_delays.len(), spans.len());
+    for (row, &span) in plan.timer_delays.iter().zip(spans) {
         let Ok(steps) = exact_core_eval::lower(plan.code(row.delay)) else {
             continue;
         };
         if let Ok(Value::Number(ms)) = exact_core_eval::run(&steps, plan, &mut scope) {
-            contract_lower::timer_interval(TaskKind::After, ms, || {
-                delay_span(plan, checked, row.timer)
-            })?;
+            contract_lower::timer_interval(TaskKind::After, ms, span)?;
         }
     }
     Ok(())
-}
-
-/// Selective inlining can move tasks out of the root. Resolve a refusal
-/// against the emitted timer's owner before looking up its declaration.
-fn delay_span(
-    plan: &Plan,
-    checked: &contract_types::Checked<'_>,
-    timer: exact_plan::TimersId,
-) -> Span {
-    let root = &checked.expanded.root;
-    let owner = plan
-        .component_def_timers
-        .iter()
-        .rev()
-        .find(|row| row.timers.start <= timer.0);
-    let component = if let Some(row) = owner {
-        let def = plan.str(plan.component_def(row.def).name);
-        let name = def.split_once('$').map_or(def, |(name, _)| name);
-        checked.file.components.iter().find(|c| c.name == name)
-    } else {
-        Some(root)
-    };
-    let name = plan.str(plan.timer(timer).name);
-    component
-        .and_then(|c| c.tasks.iter().find(|t| t.name == name))
-        .map_or(root.span, |t| t.timer.2)
 }
 
 /// Format an `exact_plan::Value` using canonical `exact_num::js` formatting for numbers.

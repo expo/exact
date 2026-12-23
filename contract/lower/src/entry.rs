@@ -191,7 +191,7 @@ pub fn lower_admitted(
     };
     lower_admitted_with_options(
         checked,
-        (root, manifest),
+        (Some(root), Some(manifest)),
         capture,
         profile,
         port,
@@ -208,7 +208,7 @@ pub fn lower_admitted(
 #[allow(clippy::too_many_arguments)]
 pub fn lower_admitted_with_options(
     checked: &Checked<'_>,
-    (root, manifest): (&Path, &serde_json::Value),
+    assets: (Option<&Path>, Option<&serde_json::Value>),
     capture: CaptureSites,
     profile: Profile,
     port: bool,
@@ -219,7 +219,6 @@ pub fn lower_admitted_with_options(
     capture_out: Option<&mut LowerCapture>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
     check_no_typed_holes(checked.file)?;
-    let assets = (Some(root), Some(manifest));
     if port && !checked.file.collections().is_empty() {
         return lower_admitted_port(
             checked,
@@ -464,6 +463,7 @@ fn lower_expanded<'a>(
     let ordinary = origin.is_none();
     let retry = (ordinary && full_ex.decided_arms && full_ex.unexpanded.is_empty())
         .then(|| options.clone());
+    let check_delays = options.check_delays;
     let mut cx = LowerCx::from_options(options);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
@@ -537,6 +537,9 @@ fn lower_expanded<'a>(
         warnings::refusals_view(&full_ex.root.view)
     };
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
+    if let Some(check) = check_delays {
+        check(&plan, &cx.delay_spans)?;
+    }
     // Check every declaration before dropping private entries. Collection
     // envelopes also refer to actions by id outside the ordinary plan.
     if ordinary {

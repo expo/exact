@@ -990,6 +990,7 @@ fn compile_file_lowered_with_holes<'a>(
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
+        check_delays: Some(vnext::check_delays),
         android_target,
         reserve_literals,
         declared_views: declared_views.clone(),
@@ -1003,7 +1004,7 @@ fn compile_file_lowered_with_holes<'a>(
     let mut capture_slot = (cx.retention.is_some() || lower_options.observe_icon_paths)
         .then(contract_lower::LowerCapture::default);
     let result = match analysis {
-        Ok(analysis) => {
+        Ok(_) => {
             vnext::eval_asserts(&checked)?;
             crate::assert_scenarios::eval_scenarios(&checked)?;
             let evaluated_pages = crate::route_pages::eval_route_pages(&checked)?;
@@ -1022,47 +1023,24 @@ fn compile_file_lowered_with_holes<'a>(
             } else {
                 &checked
             };
-            match (asset_root.zip(manifest), port, finalize_account) {
-                (Some(assets), _, finalize) => contract_lower::lower_admitted_with_options(
-                    lower_ref,
-                    assets,
-                    capture,
-                    profile,
-                    port,
-                    tier,
-                    warned.as_ref().map(|_| &mut lower_warnings),
-                    finalize,
-                    lower_options,
-                    capture_slot.as_mut(),
-                ),
-                (None, true, Some(finalize)) => {
-                    contract_lower::lower_with_collection_port_finalizing_account(
-                        lower_ref, &analysis, asset_root, capture, finalize,
-                    )
-                }
-                (None, true, None) => contract_lower::lower_with_collection_port_captured(
-                    lower_ref, &analysis, asset_root, capture,
-                ),
-                (None, false, _) => contract_lower::lower_all_with_options(
-                    lower_ref,
-                    &analysis,
-                    asset_root,
-                    capture,
-                    profile,
-                    warned.as_ref().map(|_| &mut lower_warnings),
-                    tier,
-                    lower_options,
-                    capture_slot.as_mut(),
-                )
-                .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
-            }
+            contract_lower::lower_admitted_with_options(
+                lower_ref,
+                (asset_root, manifest),
+                capture,
+                profile,
+                port,
+                tier,
+                warned.as_ref().map(|_| &mut lower_warnings),
+                finalize_account,
+                lower_options,
+                capture_slot.as_mut(),
+            )
             .map_err(|all| each(all, |e| e))
             .and_then(|built| {
                 let plan = match &built.0 {
                     LoweredPlan::Ordinary(p) => p,
                     LoweredPlan::Collection(p, _) => p.plan(),
                 };
-                crate::vnext::check_delays(plan, &checked).map_err(|all| each(all, |e| e))?;
                 for row in plan.resources.iter() {
                     if plan.str(row.source) != exact_plan_analysis::page::SOURCE {
                         continue;

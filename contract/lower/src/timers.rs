@@ -8,11 +8,7 @@ use contract_types::Scope;
 use exact_plan::{SequencesRow, Value};
 
 /// Apply the same interval rule to literals and to delays resolved at build time.
-pub fn timer_interval(
-    kind: TaskKind,
-    ms: f64,
-    at: impl FnOnce() -> Span,
-) -> Result<u32, Vec<LowerError>> {
+pub fn timer_interval(kind: TaskKind, ms: f64, at: Span) -> Result<u32, Vec<LowerError>> {
     if ms.is_finite() && ms.fract() == 0.0 && ms >= 1.0 && ms <= u32::MAX as f64 {
         return Ok(ms as u32);
     }
@@ -30,7 +26,7 @@ pub fn timer_interval(
     Err(err_one(
         "lower-timer-interval",
         format!("`{word}` needs a whole number of milliseconds, at least 1; given {ms}{hint}"),
-        at(),
+        at,
     ))
 }
 
@@ -118,11 +114,12 @@ impl Lowerer<'_> {
             } else if t.kind == TaskKind::Frame {
                 self.b.frame_timer(action)
             } else if let Expr::Number(ms, _) = &t.timer.0 {
-                let ms = timer_interval(t.kind, *ms, || t.timer.2)?;
+                let ms = timer_interval(t.kind, *ms, t.timer.2)?;
                 self.b.timer(ms, action, t.kind == TaskKind::After)
             } else {
                 check_duration(t)?;
                 let delay = self.expr_code(&t.timer.0, scope, 0).map_err(|e| vec![e])?;
+                self.cx.delay_spans.push(t.timer.2);
                 self.b.computed_after(delay, action)
             };
             let mut wait = 0;
