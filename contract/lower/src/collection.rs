@@ -204,12 +204,14 @@ fn string(a: &Attr) -> Option<&str> {
     }
 }
 
-fn tile_grid(attrs: &[Attr], children: &[Node]) -> bool {
-    let layout = match literal(attrs, "display").and_then(string) {
-        Some("grid") => literal(attrs, "grid-template-columns").is_some(),
+fn tile_grid(lower: &Lowerer<'_>, attrs: &[Attr], children: &[Node]) -> bool {
+    // The list already has its class rows before the inline attributes.
+    let list = |name: &str| attrs.iter().rev().find(|a| a.name == name);
+    let layout = match list("display").and_then(string) {
+        Some("grid") => list("grid-template-columns").is_some(),
         Some("flex") => {
-            literal(attrs, "flex-wrap").and_then(string) == Some("wrap")
-                && literal(attrs, "flex-direction").is_none_or(|a| string(a) == Some("row"))
+            list("flex-wrap").and_then(string) == Some("wrap")
+                && list("flex-direction").is_none_or(|a| string(a) == Some("row"))
         }
         _ => false,
     };
@@ -222,15 +224,41 @@ fn tile_grid(attrs: &[Attr], children: &[Node]) -> bool {
     else {
         return false;
     };
+    let class = lower
+        .class_rows(tile)
+        .ok()
+        .flatten()
+        .map(|(_, rows)| rows)
+        .unwrap_or_default();
+    let rows = || tile.iter().rev().chain(class.iter().rev());
+    let field = |name: &str| rows().find(|a| a.name == name);
     layout
-        && literal(attrs, "id").is_some_and(|id| string(id) != Some(""))
+        && list("id").is_some_and(|id| string(id) != Some(""))
         && tag != "dialog"
-        && literal(tile, "position")
-            .is_none_or(|a| matches!(string(a), Some("static" | "relative")))
+        && field("position").is_none_or(|a| matches!(string(a), Some("static" | "relative")))
+        && field("display").is_none_or(|a| matches!(string(a), Some("flex" | "grid" | "block")))
         && ["width", "height"].iter().all(|name| {
-            literal(tile, name)
+            field(name)
                 .and_then(|a| numeric_literal(&a.value))
                 .is_some_and(|n| n.is_finite() && n > 0.)
+        })
+        && rows().all(|a| {
+            let name = a.name.as_str();
+            let sizes_box = name.starts_with("padding")
+                || name.starts_with("border") && name.ends_with("width")
+                || matches!(
+                    name,
+                    "box-sizing"
+                        | "flex"
+                        | "flex-grow"
+                        | "flex-shrink"
+                        | "flex-basis"
+                        | "min-width"
+                        | "max-width"
+                        | "min-height"
+                        | "max-height"
+                );
+            !sizes_box || matches!(a.value, Expr::Number(..) | Expr::Str(..))
         })
 }
 
@@ -444,15 +472,15 @@ impl Lowerer<'_> {
                      Give it a height and one direct `for` keyed by a string. \
                      Set each row handle's `reorderFor` to the list's `id`.", reorder.span);
             }
-            if tag != "list" || !tile_grid(attrs, children) {
+            if tag != "list" || !tile_grid(self, attrs, children) {
                 return err("lower-reorder-collection",
                     "Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. \
                      Give the list an `id` and one direct `for` keyed by a string. \
-                     Wrap each tile in one in-flow element with a fixed numeric width and height. \
+                     Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep padding, border widths and sizing fixed. \
                      Set each handle's `reorderFor` to the list's `id`.", reorder.span);
             }
             if let Some(sites) = &mut self.sites {
-                sites.grid_reorder.get_or_insert(reorder.span);
+                sites.grid_reorder.insert(reorder.span);
             }
         }
         self.check_group(virtualized, attrs, children, scope)?;

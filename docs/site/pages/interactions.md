@@ -302,7 +302,7 @@ The web, iOS, Android, Linux and macOS support reordering within a list. On macO
 
 ### Reorder a grid of tiles on the web
 
-For a small grid, leave all the tiles mounted. Give the `list` one direct `for` with a unique string key per tile. Each iteration draws one element with the same numeric width and height as its neighbours. Leave `virtualized` and `reorderGroup` unset.
+For a small grid, leave all the tiles mounted. Give the `list` one direct `for` with a unique string key per tile. Each iteration draws one element in normal flow. Give the tiles the same numeric width and height, inline or in a shared style. Put any padding or borders that vary by tile on a child. Leave `virtualized` and `reorderGroup` unset.
 
 ```contract
 component App:

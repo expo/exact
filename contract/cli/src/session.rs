@@ -233,7 +233,7 @@ impl CompileSession {
                 path,
                 contract_lower::CaptureSites::Admission,
                 target != Some("android"),
-                target,
+                Some(target.unwrap_or("preview")),
             );
             if let Err(errors) = &compiled {
                 let sources = cx.diagnostic_sources.take().unwrap();

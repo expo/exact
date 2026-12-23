@@ -775,11 +775,14 @@ function bindReorder(w, root) {
   function tileGrid({row,from}, down) {
     const pitch = 100;
     const start = row.getBoundingClientRect();
+    const zoom = row.currentCSSZoom || 1;
     const tiles = [...from.children];
     const keys = tiles.map(key);
     const index = new Map(tiles.map((el,i)=>[el,i]));
     const source = index.get(row);
     let current = source, boxes, moved;
+    // A flex line can divide its spare pixel unevenly among equal tiles.
+    const near = (a,b)=>Math.abs(a-b)<1;
 
     function measure(list, rows) {
       if (source===undefined || !list.clientWidth || !list.clientHeight || rows.length!==tiles.length) return false;
@@ -790,7 +793,7 @@ function bindReorder(w, root) {
       for (const [i,el] of rows.entries()) {
         // A replaced key or a changed order invalidates the measured path.
         if (el!==tiles[i] || keys[i]===undefined || keys[i]!==key(el) ||
-            boxes[i].width!==start.width || boxes[i].height!==start.height) return false;
+            !near(boxes[i].width,start.width) || !near(boxes[i].height,start.height)) return false;
         w.m_order_row(intern(el), i, intern(keys[i]), i*pitch, pitch, i===source);
       }
       return true;
@@ -803,8 +806,8 @@ function bindReorder(w, root) {
       let best = current;
       let distance = Infinity;
       for (const [i,box] of boxes.entries()) {
-        if (top!==undefined && box.y!==top) continue;
-        const prior = boxes[current][axis]===box[axis];
+        if (top!==undefined && !near(box.y,top)) continue;
+        const prior = near(boxes[current][axis],box[axis]);
         const d = Math.abs(box[axis]-value) - (prior ? 2*hysteresis : 0);
         if (d<distance) {
           best = i;
@@ -819,8 +822,9 @@ function bindReorder(w, root) {
       if (kind>=5 && kind<=8) {
         const {x,y} = boxes[current];
         const sign = kind===5 || kind===7 ? -1 : 1;
-        const candidates = boxes.filter(p=>kind<7 ? (p.y-y)*sign>0 : p.y===y && (p.x-x)*sign>0);
-        candidates.sort((a,b)=>Math.abs(a.y-y)-Math.abs(b.y-y) || Math.abs(a.x-x)-Math.abs(b.x-x));
+        const candidates = boxes.filter(p=>kind<7 ? !near(p.y,y) && (p.y-y)*sign>0 :
+          near(p.y,y) && (p.x-x)*sign>0);
+        candidates.sort((a,b)=>near(a.y,b.y) ? Math.abs(a.x-x)-Math.abs(b.x-x) : (a.y-b.y)*sign);
         if (!candidates.length) return send(0);
         const next = boxes.indexOf(candidates[0]);
         const direction = Math.sign(next-current);
@@ -834,11 +838,12 @@ function bindReorder(w, root) {
       if (kind===2 || kind===3 || (kind===0 && moved && drag.pointer!=null)) {
         const dx = (e?.clientX ?? drag.x)-down.clientX;
         const dy = (e?.clientY ?? drag.y)-down.clientY;
-        // Test radial grip travel inside the original slot. Once lifted,
-        // only the measured destination determines the logical position.
-        if (kind===2 && drag.pressed===undefined) {
-          const count = send(kind,Math.min(Math.hypot(dx,dy),pitch/4));
-          if (count<=1) return count;
+        // Let the session test radial travel once, even if the first move
+        // arrives with the release. Project the gap on the next frame or up.
+        if (drag.pressed===undefined) {
+          const count = send(2,Math.min(Math.hypot(dx,dy),pitch/4));
+          if (kind===2) return count;
+          if (count<=1) return 0;
         }
         const band = nearest('y',start.y+dy);
         current = nearest('x',start.x+dx,boxes[band].y);
@@ -849,7 +854,7 @@ function bindReorder(w, root) {
     }
 
     function draw(data) {
-      const translate = (x,y)=>x+'px '+y+'px';
+      const translate = (x,y)=>x/zoom+'px '+y/zoom+'px';
       const target = boxes[current], origin = boxes[source];
       const lift = drag.pointer==null ? translate(target.x-origin.x,target.y-origin.y) :
         translate(start.x+drag.x-down.clientX-origin.x,start.y+drag.y-down.clientY-origin.y);
@@ -906,9 +911,12 @@ function bindReorder(w, root) {
       const scrollX=!movedX && width<el.scrollWidth, scrollY=!movedY && height<el.scrollHeight;
       if (!scrollX && !scrollY) continue;
       const page=el===document.scrollingElement, box=el.getBoundingClientRect();
-      const x=drag.x-(page ? 0 : box.left+el.clientLeft);
+      /*tiles{*/const zoom=el.currentCSSZoom || 1;
+      const x=page ? drag.x : (drag.x-box.left)/zoom-el.clientLeft;
+      const y=page ? drag.y : (drag.y-box.top)/zoom-el.clientTop;
+      /*}else{*/const x=drag.x-(page ? 0 : box.left+el.clientLeft);
       const y=drag.y-(page ? 0 : box.top+el.clientTop);
-      if (x<0 || x>width || y<0 || y>height) continue;
+      /*}tiles*/if (x<0 || x>width || y<0 || y>height) continue;
       const style=getComputedStyle(el);
       const allowed=overflow=>overflow==='auto' || overflow==='scroll' || page && overflow==='visible';
       let dx=scrollX && allowed(style.overflowX) ? w.m_order_scroll(x,width,dt) : 0;
@@ -916,7 +924,12 @@ function bindReorder(w, root) {
       if (dx*drag.directionX<0) dx=0;
       if (dy*drag.directionY<0) dy=0;
       if (!dx && !dy) continue;
-      const {scrollLeft,scrollTop}=el;
+      /*tiles{*/if (drag.grid) {
+        // A translated tile can extend the scroll range past the last row.
+        clear();
+        dirty=true;
+      }
+      /*}else{*//*}tiles*/const {scrollLeft,scrollTop}=el;
       el.scrollBy({left:dx,top:dy,behavior:'instant'});
       movedX ||= scrollLeft!==el.scrollLeft;
       movedY ||= scrollTop!==el.scrollTop;
@@ -934,7 +947,8 @@ function bindReorder(w, root) {
     }
     if (!root.contains(grip) || key(row)!==item || grip.dataset.reorderfor!==from.id ||
         (from.dataset.reordergroup||'')!==group || grip.closest('[inert],:disabled,[aria-disabled="true"]')) return stop();
-    if ((dirty || kind===3 || kind===9) && !measure()) return stop();
+    /*tiles{*/if (drag.grid && kind===0 && drag.pointer!=null) edgeScroll(from,performance.now()/1000-last);
+    /*}else{*//*}tiles*/if ((dirty || kind===3 || kind===9) && !measure()) return stop();
     const now = performance.now()/1000;
     const count = /*tiles{*/drag.grid ? drag.grid.step(kind,now,e) : /*}else{*//*}tiles*/w.m_order_sample(kind,intern(row),e?.clientX??0,e?.clientY??0,now);
     if (count===0) return stop();
@@ -962,7 +976,7 @@ function bindReorder(w, root) {
     }
     /*tiles{*/}
     /*}else{*//*}tiles*/if (kind===0 && drag.pointer!=null) {
-      edgeScroll(to,now-last);
+      /*tiles{*/if (!drag.grid) /*}else{*//*}tiles*/edgeScroll(to,now-last);
       last=now;
     }
     if (!frame) frame=requestAnimationFrame(()=>{frame=0;if (drag) sample(0);});
@@ -1012,7 +1026,7 @@ function bindReorder(w, root) {
     else if (!e.repeat && (e.key===' ' || e.key==='Enter')) sample(9);
   });
   on(root,'focusout',e=>{if (e.target===drag?.grip && drag.pointer==null) stop();});
-  on(root,'scroll',()=>{dirty=true;});
+  on(/*tiles{*/window/*}else{*/root/*}tiles*/,'scroll',()=>{dirty=true;});
   on(window,'resize',stop);
   on(window,'blur',e=>{if (e.target===window) stop();});
   return ()=>{stop();abort.abort();};

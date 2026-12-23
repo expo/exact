@@ -193,35 +193,44 @@ impl SourceMap {
             self.sources
                 .resolve(contract_lower::LowerError { id, message, span }.into())
         };
+        let mut errors = Vec::new();
+        if target != "web" {
+            errors.extend(sites.grid_reorder.iter().map(|&span| {
+                self.sources
+                    .resolve(crate::collection::grid_refusal(target, span).into())
+            }));
+        }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
                 "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
                  Share text with `text=` or a picture with `files=[\"#id\"]`."
             );
-            return Err(sites
-                .share_paths
-                .iter()
-                .map(|&span| refusal("share-file-target", span, message.clone()))
-                .collect());
+            errors.extend(
+                sites
+                    .share_paths
+                    .iter()
+                    .map(|&span| refusal("share-file-target", span, message.clone())),
+            );
         }
-        if let Some(span) = sites.grid_reorder.filter(|_| target != "web") {
-            return Err(vec![refusal(
-                "lower-reorder-collection", span,
-                format!("`{target}` cannot drag tiles with `reorderdrop`. Use a vertical `list virtualized=true` with a height and no grid or flex layout, or target web."),
-            )]);
+        let native = !matches!(target, "web" | "preview");
+        if let Some(span) = sites.backdrop.filter(|_| native) {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!(
+                    "`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."
+                ),
+            ));
         }
-        let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
-            (Some(span), _) if target != "web" => (
-                "lower-attr-tag", span,
-                format!("`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."),
-            ),
-            (_, Some(span)) if !matches!(target, "web" | "macos") => (
-                "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
-            ),
-            _ => return Ok(()),
-        };
-        Err(vec![refusal(id, span, message)])
+        if let Some(span) = sites.mouse_detail.filter(|_| native && target != "macos") {
+            errors.push(refusal("mouse-detail-target", span,
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS.")));
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {

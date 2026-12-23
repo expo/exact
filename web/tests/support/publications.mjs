@@ -883,6 +883,48 @@ component App:
         await mouse('mouseReleased',-108,0);
         await at('b',-108,0);
         expect(await tile('drops').textContent()).toBe('b/e,b/end,b/a,');
+
+        // A fast drag may cross slop only on release.
+        await mouse('mousePressed',-108,0);
+        await mouse('mouseReleased',-101,0);
+        expect(await tile('drops').textContent()).toBe('b/e,b/end,b/a,');
+        await mouse('mousePressed',-108,0);
+        await mouse('mouseReleased',0,0);
+        expect(await tile('drops').textContent()).toBe('b/e,b/end,b/a,b/c,');
+        // At 125% zoom the bottom edge sits at 160 viewport pixels.
+        const rail = await page.addStyleTag({content:'#tiles{height:128px;overflow:auto;zoom:1.25}'});
+        await mouse('mousePressed',27,0);
+        await mouse('mouseMoved',27,140);
+        await at('d',162,-100);
+        await at('b',27,140);
+        await page.keyboard.press('Escape');
+        await mouse('mouseReleased',27,140);
+        await rail.evaluate(node=>node.remove());
+
+        await page.addStyleTag({content:'body{min-height:200vh}'});
+        await mouse('mousePressed',0,0);
+        await mouse('mouseMoved',0,32);
+        await page.evaluate(() => scrollBy(0,80));
+        await at('b',0,32);
+        await at('d',108,-80);
+        await page.keyboard.press('Escape');
+        await mouse('mouseReleased',0,32);
+        await page.evaluate(() => scrollTo(0,0));
+
+        // Distributing one spare pixel makes the centre tile slightly wider.
+        await page.addStyleTag({content:`
+          #tiles{width:317px}
+          #tiles > *{flex-grow:1}
+          [data-testid=b]{margin-top:.1px}
+        `});
+        await grip.press('Space');
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('Enter');
+        expect(await tile('drops').textContent()).toEndWith('b/d,');
+        await mouse('mousePressed',108,0);
+        await mouse('mouseMoved',0,0);
+        await mouse('mouseReleased',0,0);
+        expect(await tile('drops').textContent()).toEndWith('b/d,b/c,');
       }, path => ['/motion.wasm','/exact-motion.mjs'].includes(path) ? new Response(Bun.file(join(out,path))) : undefined);
     });
     test(`a keyed list can reorder without a virtual rail (dev=${dev})`, async () => {
