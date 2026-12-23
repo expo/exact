@@ -5,6 +5,8 @@ use exact_kernel_style::PropId;
 use exact_plan::{Code, NodesId, RegionKind};
 use std::collections::BTreeMap;
 
+const ALERT_PREFIX: &str = "_exact_alert_";
+
 type MountedView = (
     exact_core_engine::SsrViewId,
     Vec<exact_core_engine::SsrInstanceStep>,
@@ -12,10 +14,22 @@ type MountedView = (
 
 #[derive(Default)]
 pub(crate) struct MountedIds {
-    pub(in crate::projection) references: Vec<(String, NodesId, PropId)>,
-    pub(in crate::projection) names: Vec<String>,
+    pub(super) references: Vec<(String, NodesId, PropId)>,
+    pub(super) names: BTreeMap<String, (usize, NodesId, PropId)>,
     pub(super) first_alert: BTreeMap<usize, exact_core_engine::SsrViewId>,
     pub(super) by_site: std::cell::OnceCell<std::collections::BTreeMap<usize, Vec<MountedView>>>,
+}
+
+impl MountedIds {
+    // A shared declaration can print once per call. Generated alert IDs
+    // have no declaration in the plan, even on a page without shared calls.
+    pub(super) fn declare(&mut self, plan: &Plan, name: String, site: NodesId, id: PropId) {
+        if !plan.facts.mounted_refs
+            && (!plan.component_defs.is_empty() || name.starts_with(ALERT_PREFIX))
+        {
+            self.names.entry(name).or_insert((0, site, id)).0 += 1;
+        }
+    }
 }
 
 pub(crate) fn arms(plan: &Plan, site: usize) -> Vec<exact_plan::ArmsId> {
@@ -555,7 +569,7 @@ pub(super) fn alert_id(plan: &Plan, site: usize) -> Result<String, String> {
         return Ok(text);
     }
     let Some(id) = binding(plan, site, PropId::Id) else {
-        return Ok(format!("_exact_alert_{site}"));
+        return Ok(format!("{ALERT_PREFIX}{site}"));
     };
     let name = text_constant(plan, site, id.expr)
         .ok_or("alert title id is not constant; give the title a constant id")?;

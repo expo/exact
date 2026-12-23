@@ -698,36 +698,102 @@ fn ordinary_settings_keep_direct_and_indirect_names() {
     );
 }
 
-#[test]
-fn repeated_alerts_reference_their_own_title_and_message() {
-    let (_temp, mut build) = fixture(
-        r#"component App:
-  view:
-    column:
-      for n in [1, 2] key=n:
+const ALERTS: &str = r#"      for n in [1, 2] key=n:
         dialog role="alertdialog":
           text "Delete note?"
           text "This cannot be undone."
           button "Cancel"
-"#,
-    );
+"#;
+
+const ENTRIES: &str = r#"      Entry(title="Front", labelID="a-label")
+      Entry(title="Back", labelID="b-label")
+"#;
+
+fn entries(before: &str, body: &str) -> String {
+    format!(
+        r#"component App:
+  view:
+    column:
+{before}{ENTRIES}{ALERTS}
+component Entry(title: string, labelID: string):
+  view:
+    column:
+      {body}
+"#
+    )
+}
+
+fn alert_targets(html: &str) -> std::collections::BTreeSet<&str> {
+    let mut ids = std::collections::BTreeSet::new();
+    for dialog in html.split("<dialog ").skip(1) {
+        let (attrs, body) = dialog.split_once('>').unwrap();
+        let mut parts = body.split(" id=\"").skip(1);
+        for attr in ["aria-labelledby", "aria-describedby"] {
+            let id = parts.next().unwrap().split_once('"').unwrap().0;
+            assert!(ids.insert(id), "duplicate alert id {id}");
+            assert_eq!(html.matches(&format!(r#" id="{id}""#)).count(), 1);
+            assert!(attrs.contains(&format!(r#"{attr}="{id}""#)), "{attrs}");
+        }
+    }
+    assert_eq!(ids.len(), 4);
+    ids
+}
+
+fn refused(source: &str, reason: &str) {
+    let (_temp, mut request) = fixture(source);
+    for development in [false, true] {
+        request.development = development;
+        crate::regressions_tests::refused(&request, reason);
+    }
+}
+
+#[test]
+fn repeated_alerts_reference_their_own_title_and_message() {
+    let source = format!("component App:\n  view:\n    column:\n{ALERTS}");
+    let (_temp, mut build) = fixture(&source);
     for development in [false, true] {
         build.development = development;
         let site = prepare(&build).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        let mut ids = std::collections::BTreeSet::new();
-        for dialog in html.split("<dialog ").skip(1) {
-            let (attrs, body) = dialog.split_once('>').unwrap();
-            let mut parts = body.split(" id=\"").skip(1);
-            for attr in ["aria-labelledby", "aria-describedby"] {
-                let id = parts.next().unwrap().split_once('"').unwrap().0;
-                assert!(ids.insert(id), "duplicate alert id {id}");
-                assert!(attrs.contains(&format!(r#"{attr}="{id}""#)), "{attrs}");
-            }
-        }
-        assert_eq!(ids.len(), 4);
+        let ids = alert_targets(html);
         assert!(ids.contains("_exact_alert_2") && ids.contains("_exact_alert_3"));
+        for id in ids {
+            let collision = format!("{source}      text \"Other\" id=\"{id}\"\n");
+            let (_temp, mut request) = fixture(&collision);
+            request.development = development;
+            crate::regressions_tests::refused(&request, "matches 2 elements");
+        }
     }
+}
+
+#[test]
+fn shared_calls_and_alerts_use_one_document_id_space() {
+    let labels = "      text \"Front\" id=\"a-label\"\n      text \"Back\" id=\"b-label\"\n";
+    let external = entries(labels, "input aria-labelledby=labelID");
+    let (_temp, mut request) = fixture(&external);
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(!html.contains("<script"));
+    for id in ["a-label", "b-label"] {
+        for attr in ["id", "aria-labelledby"] {
+            assert_eq!(html.matches(&format!(r#" {attr}="{id}""#)).count(), 1);
+        }
+    }
+    alert_targets(html);
+    request.development = true;
+    crate::regressions_tests::refused(&request, "id reference is not constant");
+
+    let labels = entries("", "text title id=labelID");
+    refused(&labels.replace("b-label", "a-label"), "matches 2 elements");
+    let local = entries(
+        "",
+        "text title id=labelID\n      input aria-labelledby=labelID",
+    );
+    refused(
+        &local.replace("b-label", "a-label"),
+        r#"id reference "a-label""#,
+    );
 }
 
 #[test]
