@@ -1,4 +1,4 @@
-@file:Suppress("NOTHING_TO_INLINE", "UNUSED_PARAMETER")
+@file:Suppress("UNUSED_PARAMETER")
 
 package exact.android
 
@@ -9,7 +9,8 @@ internal typealias ExactControls = FrameLayout
 typealias ControlNode = ChildOrder
 typealias ControlOwner = PlacementOwner
 
-// Inlining these would leave this file's name in every class that tests NATIVE_CONTROLS.
+// Callers test NATIVE_CONTROLS, so the compiler drops these calls. An inline function would leave
+// this file's name in the caller's debug map.
 internal var SceneNode.nativeControl: Boolean
     get() = false
     set(value) {}
@@ -17,17 +18,17 @@ internal var SceneState.controls: ExactControls?
     get() = null
     set(value) {}
 
-internal inline fun SceneState.indexControl(node: SceneNode) {}
-internal inline fun SceneState.forgetControl(id: Int) {}
-internal inline fun SceneState.forgetControls() {}
+internal fun SceneState.indexControl(node: SceneNode) {}
+internal fun SceneState.forgetControl(id: Int) {}
+internal fun SceneState.forgetControls() {}
 
-internal inline fun mountControls(
+internal fun mountControls(
     page: FrameLayout,
     scene: SceneState,
     canvas: ExactCanvasView,
     dispatch: (Long, Int, Int) -> Unit,
 ): ExactControls? = null
 
-internal inline fun ExactControls.sync() {}
-internal inline fun ExactControls.interrupt() {}
-internal inline fun ExactControls.clear() {}
+internal fun ExactControls.sync() {}
+internal fun ExactControls.interrupt() {}
+internal fun ExactControls.clear() {}
