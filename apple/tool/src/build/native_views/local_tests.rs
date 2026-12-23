@@ -78,6 +78,11 @@ component App:
 }
 
 #[test]
+fn the_shared_module_header_omits_ios_presentation_retirement() {
+    assert!(!super::super::calls::HEADER.contains("exact_app_modules_retire"));
+}
+
+#[test]
 fn swift_dispatch_preserves_underscores_in_argument_types() {
     for (op, args) in [
         ("load_items", "LocalMeter_Load_itemsArgs"),
