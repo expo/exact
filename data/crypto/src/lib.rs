@@ -89,9 +89,11 @@ impl AgentStream {
     }
 }
 
-/// A SHA-2 size for [`digest`] (LLP 1069.005 D1's three).
+/// A hash for [`digest`]: the four that Web Crypto's `digest` names (LLP 1069.005).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sha {
+    /// SHA-1: 20 bytes, for protocols that require it, such as TOTP.
+    Sha1,
     /// SHA-256: 32 bytes.
     Sha256,
     /// SHA-384: 48 bytes.
@@ -105,6 +107,7 @@ pub enum Sha {
 pub fn digest(sha: Sha, data: &[u8]) -> Vec<u8> {
     use sha2::Digest;
     match sha {
+        Sha::Sha1 => sha1::Sha1::digest(data).to_vec(),
         Sha::Sha256 => sha2::Sha256::digest(data).to_vec(),
         Sha::Sha384 => sha2::Sha384::digest(data).to_vec(),
         Sha::Sha512 => sha2::Sha512::digest(data).to_vec(),
@@ -176,7 +179,11 @@ mod tests {
     }
 
     #[test]
-    fn digests_are_the_sha2_vectors() {
+    fn digests_are_the_fips_180_vectors() {
+        assert_eq!(
+            hex(&digest(Sha::Sha1, b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
         assert_eq!(
             hex(&digest(Sha::Sha256, b"abc")),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

@@ -2359,6 +2359,7 @@ dependencies = [
 name = "exact-data-crypto"
 version = "0.1.0"
 dependencies = [
+ "sha1",
  "sha2 0.10.9",
 ]
 

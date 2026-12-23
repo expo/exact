@@ -525,7 +525,9 @@ fn make_subtle_digest_cb() -> CapCallback {
         } else {
             Cow::Borrowed("")
         };
-        let sha = if alg_str.eq_ignore_ascii_case("SHA-256") {
+        let sha = if alg_str.eq_ignore_ascii_case("SHA-1") {
+            Sha::Sha1
+        } else if alg_str.eq_ignore_ascii_case("SHA-256") {
             Sha::Sha256
         } else if alg_str.eq_ignore_ascii_case("SHA-384") {
             Sha::Sha384
