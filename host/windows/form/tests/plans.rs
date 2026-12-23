@@ -50,6 +50,19 @@ fn seeded_form_paragraph_keeps_the_measured_break_policy() {
 }
 
 #[test]
+fn seeded_joined_words_keep_one_line_and_its_weight() {
+    let marked = r##"      text width=300 font-weight=700 white-space="pre-wrap":
+        text "Find "
+        text "Ticket" background-color="#00ff00"
+        text " home"
+"##;
+    let page = load(&format!("{LETTER}{marked}")).unwrap().stage().unwrap();
+    let line = page.labels.last().unwrap();
+    assert_eq!((line.text.as_str(), line.weight), ("Find Ticket home", 700));
+    assert_eq!((line.area.w, line.width), (300, 300));
+}
+
+#[test]
 fn seeded_form_labels_reserve_the_lines_they_paint() {
     let subject = |text: &str, styles: &str| {
         let src = LETTER

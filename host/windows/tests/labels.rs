@@ -146,6 +146,7 @@ mod native {
             italic: false,
             rtl: false,
             space: exact_scene::text::WhiteSpace::PreWrap,
+            break_words: false,
         }
         .format(&factory)?;
         let text: Vec<_> = "🌊WWאבג\nWWWW WWWW WWWW WWWW WWWW WWWW"

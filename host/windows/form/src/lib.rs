@@ -467,7 +467,9 @@ impl Form {
             // Only pre-wrap opts into paragraphs. Live summaries keep one line.
             let wrap = label.white_space == WhiteSpace::PreWrap;
             let weight = if wrap {
-                let meta = self.host.companion().node(node);
+                // The words of a joined paragraph carry its weight.
+                let words = label.runs.first().map_or(node, |r| r.id);
+                let meta = self.host.companion().node(words);
                 meta.and_then(|m| m.paragraph)
                     .map(|p| p.weight)
                     .filter(|w| *w != 0)
