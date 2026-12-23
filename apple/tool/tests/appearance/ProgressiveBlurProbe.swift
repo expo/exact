@@ -20,9 +20,9 @@ func refreshGradient(_ view: UIView) {}
 
 /// Counts how often the box looks at what is behind it.
 final class CountingLayer: CALayer {
-  nonisolated(unsafe) static var drawn = 0
+  nonisolated(unsafe) var drawn = 0
   override func render(in context: CGContext) {
-    Self.drawn += 1
+    drawn += 1
     super.render(in: context)
   }
 }
@@ -32,7 +32,8 @@ final class CountingLayer: CALayer {
 struct ProgressiveBlurProbe {
   static let (width, height, box) = (120, 100, 80)
   /// Stands in for the system's Reduce Transparency setting.
-  static var reduced = false
+  final class Setting { var reduced = false }
+  static let system = Setting()
 
   static func main() {
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: width, height: height))
@@ -123,8 +124,8 @@ struct ProgressiveBlurProbe {
     let start = CACurrentMediaTime()
     pass(300)
     let most = Int((CACurrentMediaTime() - start) * 90) + 6
-    check(CountingLayer.drawn > 0, "the run loop never looked behind the box")
-    check(CountingLayer.drawn <= most, "\(CountingLayer.drawn) looks in the time of \(most)")
+    check(counter.drawn > 0, "the run loop never looked behind the box")
+    check(counter.drawn <= most, "\(counter.drawn) looks in the time of \(most)")
     counter.backgroundColor = UIColor.green.cgColor
     counter.bounds.size = CGSize(width: 2 * width, height: 2 * height)
     pass(60)
@@ -133,20 +134,20 @@ struct ProgressiveBlurProbe {
     // Two boxes must not keep each other awake.
     let second = blur(3, CGRect(x: 24, y: 0, width: 20, height: 12))
     pass(60)
-    CountingLayer.drawn = 0
+    counter.drawn = 0
     CFRunLoopRunInMode(.defaultMode, 0.5, false)
-    check(CountingLayer.drawn <= 4, "\(CountingLayer.drawn) looks at rest")
+    check(counter.drawn <= 4, "\(counter.drawn) looks at rest")
     second.removeFromSuperview()
     counter.removeFromSuperlayer()
 
     // With Reduce Transparency the box is opaque, as the system's own materials are.
-    reduced = true
+    system.reduced = true
     header.subviews[0].setNeedsLayout()
     pixel = draw()
     let solid = [2, box / 2, box - 1].map { contrast(pixel, $0) }
     check(solid == [0, 0, 0], "Reduce Transparency left the backdrop visible: \(solid)")
     check(pixel(48, 16) == SIMD3(255, 0, 0), "the opaque box covered its foreground")
-    reduced = false
+    system.reduced = false
     header.subviews[0].setNeedsLayout()
     pixel = draw()
     check(contrast(pixel, 2) < 24, "the blur did not return after Reduce Transparency")
