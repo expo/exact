@@ -201,6 +201,7 @@ pub struct Site {
     pub control: Option<StrId>,
     pub root: bool,
     pub clips: bool,
+    pub hidden: bool,
     pub placeholder_colour: Option<[u32; 2]>,
     pub press: bool,
     #[cfg(exact_native)]
@@ -268,6 +269,7 @@ impl Site {
         Self {
             declaration: id.0,
             node_type: node.node_type,
+            hidden: false,
             clips: axes(clips, p, &node) == [true, true],
             #[cfg(exact_native)]
             content_sizing: Self::growing_textarea(p, &node),

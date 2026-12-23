@@ -1,5 +1,5 @@
 //! Native scene readers consume the same published properties as the other hosts.
-use super::publication::{hidden_label, insert, side};
+use super::publication::{insert, side};
 use exact_core::{
     scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text, TextNode},
     scene_names::{HostRow, NodeNumbers, PublishedRows},
@@ -113,7 +113,7 @@ impl Navigation {
     pub fn extract(
         node: u32,
         row: &TextNode,
-        (kind, site): (Kind, Site),
+        site: Site,
         plan: &Plan,
         children: Option<Vec<u32>>,
     ) -> Result<NavUpdate, String> {
@@ -139,7 +139,7 @@ impl Navigation {
             matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
                 || matches!(c.get(PropId::Commandfor as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
         });
-        let node_type = if hidden_label(kind, site) {
+        let node_type = if site.hidden {
             NodeType::View
         } else {
             NodeType::from_wire(site.node_type).expect("admitted node kind")
@@ -207,7 +207,7 @@ impl Navigation {
         let update = Self::extract(
             host.node,
             &host.row,
-            site,
+            site.1,
             plan,
             Some(host.children.clone()),
         )?;

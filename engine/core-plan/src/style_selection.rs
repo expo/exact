@@ -157,11 +157,13 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
         }
     }
 
-    /// A paragraph can draw its descendants' glyphs. Only an independent label
-    /// can suppress its drawing and accessibility rows at its own site.
-    pub fn hidden_label(&self, node: &NodesRow) -> bool {
-        crate::visibility::passive_hidden_text(self.mounts.plan, node)
-            && self.mounts.independent(node)
+    /// A native caption or paragraph may draw its descendants as a single string.
+    pub fn hidden_content(&self, id: NodesId, leaf: &dyn Fn(NodesId) -> bool) -> bool {
+        let p = self.mounts.plan;
+        let node = p.node(id);
+        self.mounts.independent(&node)
+            && ((leaf(id) && crate::visibility::passive_hidden_text(p, &node))
+                || crate::visibility::measurement_box(p, id, leaf))
     }
 
     /// `Some(true)` means the host already honours the opt-out. For `Some(false)`,

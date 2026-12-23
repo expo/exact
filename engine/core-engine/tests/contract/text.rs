@@ -159,6 +159,54 @@ fn a_missing_hidden_text_reader_is_refused_before_open() {
 const SHORT_SCROLL: &str = "scroll height=32";
 
 #[test]
+fn hidden_measurement_boxes_keep_geometry_and_suppress_the_whole_label() {
+    use exact_engine_api::{Answered, Question};
+    for (position, y) in [(r#"position="absolute""#, 0.), ("", 1.)] {
+        let render = |style: &str| {
+            let plan = contract::compile(&format!(
+                r##"component App:
+  view:
+    column:
+      column {position} width=10 height=1 background-color="#ff0000" {style}:
+        text "Gap" aria-label="Private"
+      text "Today"
+"##
+            ))
+            .unwrap();
+            let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            received(&mut engine, &mut scene);
+            let tables = scene.tables();
+            let root = tables.roots[0];
+            let children = &scene.item(root).unwrap().children;
+            let space = children[0];
+            let label = scene.item(space).unwrap().children[0];
+            let frame = |id| {
+                let n = scene.item(id).unwrap().node;
+                [n.x, n.y, n.width, n.height]
+            };
+            assert_eq!(frame(space)[2..], [10., 1.]);
+            assert_eq!(frame(children[1])[1], y);
+            if style.is_empty() {
+                assert_eq!(scene.name(label).as_deref(), Some("Private"));
+                assert!(!tables.sides.paints.is_empty());
+            } else {
+                assert!(scene.inert(space) && scene.inert(label));
+                assert!(tables.sides.paints.is_empty());
+                assert!(!scene.reading_order().contains(&label));
+                assert_eq!(
+                    engine.sync(Question::Text { node: root }),
+                    Ok(Answered::Texts(vec!["Today".into()]))
+                );
+            }
+            [root, space, label, children[1]].map(frame)
+        };
+        assert_eq!(render(""), render(r#"visibility="hidden""#));
+    }
+}
+
+#[test]
 fn hidden_text_keeps_its_measured_space_without_paint_or_accessibility() {
     check_hidden_label("column");
     check_hidden_label(SHORT_SCROLL);
