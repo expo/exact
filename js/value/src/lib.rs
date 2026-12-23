@@ -21,6 +21,7 @@ pub use decode::{
 
 /// The encoded answer and, for a collection number, its exact decimal spelling.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(exact_field_defaults)]
 pub struct DefaultValue {
     bytes: Vec<u8>,
     number: Option<Box<str>>,
@@ -86,6 +87,7 @@ fn shape_eq(a: &Shape, b: &Shape, seen: &mut HashSet<(usize, usize)>) -> bool {
             }
             eq
         }
+        #[cfg(exact_field_defaults)]
         (Shape::Default(x, dx), Shape::Default(y, dy)) => dx == dy && shape_eq(x, y, seen),
         _ => false,
     }
@@ -153,6 +155,7 @@ pub enum Shape {
     /// A record: named fields in declared order.
     Record(RecordFields),
     /// A record field with a declared literal default.
+    #[cfg(exact_field_defaults)]
     Default(Arc<Shape>, Arc<DefaultValue>),
 }
 
@@ -171,6 +174,7 @@ impl PartialEq for Shape {
                 shape_eq(x, y, &mut seen)
             }
             (Shape::Record(x), Shape::Record(y)) => x == y,
+            #[cfg(exact_field_defaults)]
             (Shape::Default(x, dx), Shape::Default(y, dy)) => dx == dy && x == y,
             _ => false,
         }
@@ -261,12 +265,15 @@ impl<'a> PlanShapes<'a> {
                 rows.and_then(|rows| {
                     let mut fields = Vec::with_capacity(rows.len());
                     let mut max_child_depth = 0usize;
-                    for (id, f) in row.fields.iter().zip(rows) {
+                    for f in rows {
                         let (field_shape, child_depth) = self.build(f.ty, depth + 1)?;
                         max_child_depth = max_child_depth.max(child_depth + 1);
                         let name = self.plan.strings.get(f.name.0 as usize).ok_or_else(|| {
                             "a record's field name runs past the string table".to_string()
                         })?;
+                        #[cfg(exact_field_defaults)]
+                        let id = exact_plan::FieldsId((start + fields.len()) as u32);
+                        #[cfg(exact_field_defaults)]
                         let shape = if let Some(default) = self.plan.default_for(id) {
                             let value = self
                                 .plan
@@ -284,6 +291,8 @@ impl<'a> PlanShapes<'a> {
                         } else {
                             (*field_shape).clone()
                         };
+                        #[cfg(not(exact_field_defaults))]
+                        let shape = (*field_shape).clone();
                         fields.push((name.to_string(), shape));
                     }
                     Ok((Shape::Record(RecordFields::from(fields)), max_child_depth))
@@ -321,26 +330,23 @@ impl Shape {
         Shape::Record(RecordFields::new(fields))
     }
 
-    /// Unwrap a field's [`Shape::Default`] wrapper to its underlying shape.
+    /// Unwrap a field's default wrapper to its underlying shape.
     #[inline]
     pub fn without_default(&self) -> &Shape {
-        if exact_plan::table_id::DEFAULT_MASK == 0 {
-            return self;
+        #[cfg(exact_field_defaults)]
+        if let Shape::Default(inner, _) = self {
+            return inner.without_default();
         }
-        let mut shape = self;
-        while let Shape::Default(inner, _) = shape {
-            shape = inner;
-        }
-        shape
+        self
     }
 
     /// Whether this field has a declared literal default.
     #[inline]
     pub fn has_default(&self) -> bool {
-        exact_plan::table_id::DEFAULT_MASK != 0 && matches!(self, Shape::Default(..))
+        self.default_bytes().is_some()
     }
 
-    /// The declared literal default of a [`Shape::Default`] field, if any.
+    /// The field’s declared literal, if any.
     #[inline]
     pub fn default_value(&self) -> Option<Value> {
         Value::from_bytes(self.default_bytes()?).ok()
@@ -348,6 +354,7 @@ impl Shape {
 
     /// Bound collection decoders pass number tokens to the store before conversion.
     pub fn spelled_default(&self) -> Option<Value> {
+        #[cfg(exact_field_defaults)]
         if let Shape::Default(inner, value) = self {
             if let Some(text) = &value.number {
                 let number = Value::str(text);
@@ -361,16 +368,14 @@ impl Shape {
         self.default_value()
     }
 
-    /// The validated canonical default bytes of a [`Shape::Default`] field, if any.
+    /// Canonical bytes of the validated literal, if any.
     #[inline]
     pub fn default_bytes(&self) -> Option<&[u8]> {
-        if exact_plan::table_id::DEFAULT_MASK == 0 {
-            return None;
+        #[cfg(exact_field_defaults)]
+        if let Shape::Default(_, default) = self {
+            return Some(&default.bytes);
         }
-        match self {
-            Shape::Default(_, default) => Some(&default.bytes),
-            _ => None,
-        }
+        None
     }
 }
 
@@ -532,6 +537,7 @@ fn describe(shape: &Shape) -> String {
         Shape::Option(inner) => format!("null or {}", describe(inner)),
         Shape::List(_) => "an array".into(),
         Shape::Record(_) => "an object".into(),
+        #[cfg(exact_field_defaults)]
         Shape::Default(inner, _) => describe(inner),
     }
 }

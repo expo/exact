@@ -205,7 +205,7 @@ component App:
 
 Here `ticket.done` is `false`. A field can declare a matching `bool`, finite `number` or `string` literal as its default. The same rule applies to optional fields. For example, `points: number? = 3` gives an omitted field the value `some(3)`.
 
-Constructors, source answers and bound collections use the default only when the field is missing. An explicit JSON `null` means `none` for `T?` and fails for `T`. The generated TypeScript answer type and JSON Schema allow omission. The resulting record always has the field. Adding a default leaves stored rows subject to the usual migration checks.
+Constructors, JSON data files, source answers and bound collections use the default only when the field is missing. An explicit JSON `null` means `none` for `T?` and fails for `T`. The generated TypeScript answer type and JSON Schema allow omission. The resulting record always has the field. Adding a default leaves stored rows subject to the usual migration checks.
 
 Two records are equal when every field is equal. A trailing comma after the last field is optional. The page shows `Fix login` and `Closing changes it` because `closed` and `ticket` differ in `done`.
 

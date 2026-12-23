@@ -219,7 +219,7 @@ fn unique_records(shape: &Shape, bytes: usize) -> bool {
             return false;
         }
         *work -= 1;
-        match shape {
+        match shape.without_default() {
             Shape::Record(fields) => {
                 if checked.contains(fields.as_ptr() as usize) {
                     return true;
@@ -237,9 +237,7 @@ fn unique_records(shape: &Shape, bytes: usize) -> bool {
                 }
                 unique
             }
-            Shape::Option(inner) | Shape::List(inner) | Shape::Default(inner, _) => {
-                visit(inner, depth + 1, work, checked)
-            }
+            Shape::Option(inner) | Shape::List(inner) => visit(inner, depth + 1, work, checked),
             _ => true,
         }
     }

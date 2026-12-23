@@ -171,8 +171,8 @@ used	fetches.headers	12
 used	fetches.method	27
 used	fetches.params	45
 used	fetches.pointer	12
-appkit	used	handlers.error-target	2
 used	field_defaults.kind.bool	1
+appkit	used	handlers.error-target	2
 used	handlers.event.blur	9
 used	handlers.event.cancel	1
 used	handlers.event.change	4

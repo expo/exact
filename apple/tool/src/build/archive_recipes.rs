@@ -65,6 +65,14 @@ fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
     }
 }
 
+// A plan using either extension selects a per-app archive.
+const SHARED_READERS: &[&str] = &[
+    "--cfg",
+    "exact_literal_timers",
+    "--cfg",
+    "exact_no_field_defaults",
+];
+
 #[cfg(any(unix, test))]
 fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
     let mut recipes = Vec::new();
@@ -89,7 +97,7 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &["--cfg", "exact_literal_timers"]);
+            push_rustflags(&mut args, SHARED_READERS);
             push_rustflags(&mut args, release_size_flags(target, false));
             recipes.push(args);
         }

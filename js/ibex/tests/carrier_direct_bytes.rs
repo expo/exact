@@ -514,3 +514,49 @@ fn carrier_and_signatures_share_reused_nested_record_dag_before_first_call() {
         Value::Option(None)
     );
 }
+
+#[test]
+fn field_defaults_use_own_properties_without_reading_the_prototype() {
+    let mut builder = PlanBuilder::new(0, 0);
+    let number = builder.primitive(TypeKind::Number);
+    let text = builder.primitive(TypeKind::String);
+    let names = ["__proto__", "constructor", "toString", "label"];
+    let row = builder.record("Row", &names.map(|name| (name, text)));
+    for (i, name) in names.iter().enumerate() {
+        builder.field_default(exact_plan::FieldsId(i as u32), TypeKind::String, name);
+    }
+    builder.source("load", &[number], row);
+    let source = r#"
+        export function load(index: number) {
+            if (index === 0) return {};
+            if (index === 1) return Object.create({ get label() { throw Error("inherited") } });
+            let reads = 0;
+            const row = {
+                ["__proto__"]: "own",
+                get label() { return String(++reads); }
+            };
+            return index === 2 ? row : new Proxy(row, {});
+        }
+    "#;
+    let module = compile_module("load.ts", source).unwrap();
+    let mut carrier = IbexAppCarrier::from_plan(
+        builder.finish().unwrap(),
+        module.bytes,
+        EngineConfig::default(),
+    )
+    .unwrap();
+    for index in 0..4 {
+        let args = Value::list(vec![Value::Number(index as f64)]).to_bytes();
+        let reply = carrier.invoke_bytes("load", &args).unwrap().0;
+        let expected = if index < 2 {
+            names
+        } else {
+            ["own", "constructor", "toString", "1"]
+        };
+        assert_eq!(
+            reply,
+            Value::record(expected.map(Value::str).to_vec()).to_bytes(),
+            "case {index}"
+        );
+    }
+}

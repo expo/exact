@@ -255,7 +255,7 @@ fn resolve_enum_vocabs(file: &mut File, vocabs: &BTreeMap<String, crate::ast::vn
                     rewrite(t);
                 }
             }
-            rewrite_stmts(&mut a.body, &expression);
+            rewrite_stmts(&mut a.body, &|expr, _| expression(expr));
         }
         for st in &mut c.states {
             expression(&mut st.expr);
@@ -307,11 +307,17 @@ fn rewrite_expr_vocabs(e: &mut Expr, vocabs: &BTreeMap<String, crate::ast::vnext
     }
 }
 
-fn rewrite_stmts(stmts: &mut [Stmt], expression: &impl Fn(&mut Expr)) {
+fn rewrite_stmts(stmts: &mut [Stmt], rewrite: &impl Fn(&mut Expr, Option<crate::Span>)) {
+    let expression = |expr: &mut Expr| rewrite(expr, None);
     for st in stmts {
         match st {
             Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => expression(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+            Stmt::Command { args, span, .. } => {
+                for a in args {
+                    rewrite(a, Some(*span));
+                }
+            }
+            Stmt::Send { args, .. } => {
                 for a in args {
                     expression(a);
                 }
@@ -320,7 +326,7 @@ fn rewrite_stmts(stmts: &mut [Stmt], expression: &impl Fn(&mut Expr)) {
                 for a in args {
                     expression(a);
                 }
-                rewrite_stmts(body, expression);
+                rewrite_stmts(body, rewrite);
             }
             Stmt::If {
                 cond,
@@ -329,8 +335,8 @@ fn rewrite_stmts(stmts: &mut [Stmt], expression: &impl Fn(&mut Expr)) {
                 ..
             } => {
                 expression(cond);
-                rewrite_stmts(then, expression);
-                rewrite_stmts(otherwise, expression);
+                rewrite_stmts(then, rewrite);
+                rewrite_stmts(otherwise, rewrite);
             }
             Stmt::Match {
                 subject,
@@ -339,13 +345,13 @@ fn rewrite_stmts(stmts: &mut [Stmt], expression: &impl Fn(&mut Expr)) {
                 ..
             } => {
                 expression(subject);
-                rewrite_stmts(&mut some.1, expression);
-                rewrite_stmts(none, expression);
+                rewrite_stmts(&mut some.1, rewrite);
+                rewrite_stmts(none, rewrite);
             }
             Stmt::MatchArms { subject, arms, .. } => {
                 expression(subject);
                 for arm in arms {
-                    rewrite_stmts(&mut arm.body, expression);
+                    rewrite_stmts(&mut arm.body, rewrite);
                 }
             }
             Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}

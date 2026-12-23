@@ -112,6 +112,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .unwrap();
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert!(flags.contains("exact_literal_timers"), "{flags}");
+        assert!(flags.contains("exact_no_field_defaults"), "{flags}");
         for flag in [
             "exact_vectors",
             "exact_typography",

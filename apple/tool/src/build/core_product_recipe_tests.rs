@@ -546,3 +546,22 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
     assert!(!omits(&|plan| plan.development = true));
     assert!(!omits(&|plan| plan.appkit_host = true));
 }
+
+#[test]
+fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
+    for simulator in [false, true] {
+        assert!(archive_recipes(simulator)
+            .iter()
+            .all(|args| args.iter().any(|s| s.contains("exact_no_field_defaults"))));
+    }
+    for (default, per_app) in [("", false), (" = false", true)] {
+        let plan = contract::compile(&format!(
+            "type Row = {{ pin: bool{default} }}\ncomponent App:\n  resource row = load() as shape Row\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n"
+        )).unwrap();
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(selected.is_core(), per_app);
+    }
+}

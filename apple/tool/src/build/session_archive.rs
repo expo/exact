@@ -89,8 +89,7 @@ impl SessionArchive {
             features.push(format!("{prefix}ibex-carrier"));
         }
 
-        // Computed timers select a per-app core before session archive selection.
-        let mut flags = vec!["--cfg", "exact_literal_timers"];
+        let mut flags = super::SHARED_READERS.to_vec();
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [

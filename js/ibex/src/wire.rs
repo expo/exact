@@ -4,9 +4,11 @@
 //!   VM heap without building intermediate Rust `exact_plan::Value` trees.
 //! - Reads JS replies directly into canonical `exact_plan::Value` bytes using ordinary
 //!   ECMAScript `[[Get]]` (`ibex_vm::object::get_prop_result`), honoring getters, `Proxy` traps,
-//!   prototype chains, and `LLP 1198.001` D2 declared-order reads without enumerating `ownKeys`
-//!   in release builds.
+//!   and `LLP 1198.001` D2 declared-order reads. Only a field with a default tests ownership
+//!   before reading, so an inherited member cannot hide an omission.
 
+#[cfg(exact_field_defaults)]
+mod fields;
 mod strings;
 
 use exact_js_api::RuntimeFault;
@@ -625,6 +627,7 @@ fn min_elem_bytes(shape: Option<&Shape>) -> usize {
         Some(Shape::Bool) => 2,
         Some(Shape::String | Shape::List(_) | Shape::Record(_)) => 5,
         Some(Shape::Unit | Shape::Option(_)) | None => 1,
+        #[cfg(exact_field_defaults)]
         Some(Shape::Default(..)) => unreachable!("without_default unwraps Shape::Default"),
     }
 }
@@ -934,8 +937,11 @@ fn write_js_value(
                     }
                 }
                 let atom = vm.roots.atoms.intern(name);
-                let live_obj = vm.root_at(r_obj);
-                let prop = match get_prop_checked(vm, live_obj, atom) {
+                #[cfg(exact_field_defaults)]
+                let read = fields::read(vm, r_obj, atom, field_shape);
+                #[cfg(not(exact_field_defaults))]
+                let read = get_prop_checked(vm, vm.root_at(r_obj), atom);
+                let prop = match read {
                     Ok(v) => v,
                     Err(e) => {
                         vm.pop_roots(r_obj);
@@ -1061,6 +1067,7 @@ fn write_js_value(
                 ))
             }
         }
+        #[cfg(exact_field_defaults)]
         Some(Shape::Default(..)) => unreachable!("without_default unwraps Shape::Default"),
     }
 }

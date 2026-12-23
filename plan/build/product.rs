@@ -3,21 +3,35 @@
 mod code_links;
 
 pub fn selected(plan: &str) -> (bool, bool, bool) {
+    let selection = readers(plan);
+    println!("cargo:rustc-check-cfg=cfg(exact_field_defaults)");
+    if selection.2 {
+        println!("cargo:rustc-cfg=exact_field_defaults");
+    }
+    selection
+}
+
+fn readers(plan: &str) -> (bool, bool, bool) {
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
     println!("cargo:rerun-if-changed={plan}/build/product.rs");
     if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
-        let code = storage.strip_suffix(code_links::ORIGIN_DEFAULTS);
-        let flat = match code.unwrap_or(&storage) {
-            "flat" => true,
-            "paged" => false,
-            _ => panic!("regenerate the origin archive with flat or paged code"),
-        };
-        return (flat, true, code.is_some());
+        for paged in [false, true] {
+            for defaults in [false, true] {
+                if storage == code_links::archive(paged, defaults) {
+                    return (!paged, true, defaults);
+                }
+            }
+        }
+        panic!("regenerate the archive with flat or paged code");
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        return (false, true, true);
+        // Hello emits its links in the final crate, after its plan dependencies build.
+        println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
+        let dynamic = std::env::var_os("EXACT_ANDROID_PLAN").is_none()
+            && std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
+        return (false, true, dynamic);
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());

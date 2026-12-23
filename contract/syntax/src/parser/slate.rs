@@ -73,7 +73,7 @@ impl Parser<'_> {
             }
             TokenKind::Punct("[")
                 if self.at_punct("]")
-                    && matches!(ty, TypeExpr::List(..) | TypeExpr::BoundedList(..)) =>
+                    && matches!(scalar, TypeExpr::List(..) | TypeExpr::BoundedList(..)) =>
             {
                 return Err(refuse(
                     "`[]` defaults are reserved for a later release. Omit the default.",

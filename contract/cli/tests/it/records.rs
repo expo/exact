@@ -334,6 +334,29 @@ component App:
 }
 
 #[test]
+fn field_defaults_reach_nested_calls_sources_and_handlers() {
+    let source = r#"type Row = { n: number = 7 }
+type Box = { rows: Row[] }
+fn start() -> Box = Box(rows=[Row()])
+component App:
+  state n = Row().n
+  resource echoed = echo(Row()) as shape Row
+  derive rows = start().rows.map(r => Row())
+  action replace(next: Row):
+    n = next.n + Row().n
+  view:
+    column:
+      text `${n} ${echoed.n} ${rows.map(r => r.n.toString()).join(",")} ${(Row(n=0) with { n: Row().n }).n}` testId="result"
+      button press=replace(Row()) testId="press":
+        text "replace"
+"#;
+    let mut runner = boot(source);
+    assert_eq!(text(&runner, "result"), "7 7 7 7");
+    press(&mut runner, "press");
+    assert_eq!(text(&runner, "result"), "14 7 7 7");
+}
+
+#[test]
 fn field_defaults_are_checked_at_the_literal_even_on_unused_shapes() {
     for (ty, value, reason) in [
         ("bool", "true && false", "literal"),
@@ -347,6 +370,7 @@ fn field_defaults_are_checked_at_the_literal_even_on_unused_shapes() {
         ("number[4]", "[]", "later"),
         ("bool?", "none", "later"),
         ("bool[]", "[]", "later"),
+        ("bool[]?", "[]", "later"),
         ("bool[]", "[true]", "literal"),
         ("number", "1e400", "too large"),
     ] {

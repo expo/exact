@@ -9,10 +9,7 @@ pub(super) const START: &str = "_exact_apple_origin_start";
 
 /// Both the registry reader and the nested account reader use this archive's code storage.
 pub(super) fn select_code(cargo: &mut std::process::Command, archive: OriginArchive) {
-    let mut code = String::from(if archive.paged_code { "paged" } else { "flat" });
-    if archive.field_defaults {
-        code.push_str(exact_plan::code_links::ORIGIN_DEFAULTS);
-    }
+    let code = exact_plan::code_links::archive(archive.paged_code, archive.field_defaults);
     cargo.env("EXACT_ORIGIN_CODE", code);
 }
 

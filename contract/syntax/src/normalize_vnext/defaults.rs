@@ -1,7 +1,7 @@
 //! Shape literals take the declared default of each field they omit.
 
 use super::{rewrite_nodes, rewrite_stmts};
-use crate::ast::{AssertStep, Expr, File};
+use crate::ast::{AssertStep, CollectionOp, Expr, File, PropertyForm};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Defaults<'a> = BTreeMap<&'a str, Vec<(&'a str, &'a crate::FieldDefault)>>;
@@ -17,7 +17,20 @@ pub(super) fn fill_shape_field_defaults(file: &mut File) {
     for ((shape, field), value) in &vn.field_defaults {
         defaults.entry(shape).or_default().push((field, value));
     }
-    let fill = |expr: &mut Expr| fill_defaults_in_expr(expr, &defaults);
+    let fill = |expr: &mut Expr| fill_defaults_in_expr(expr, &defaults, None);
+    let collections = file.names.collections.as_deref();
+    let generated_key = |span| {
+        let collections = collections?;
+        let write = collections.writes.get(&span)?;
+        if write.op != CollectionOp::Add {
+            return None;
+        }
+        let decl = collections
+            .declarations
+            .iter()
+            .find(|c| c.name == write.target)?;
+        Some(decl.key.as_str())
+    };
     for value in vn.prop_defaults.values_mut() {
         fill(value);
     }
@@ -53,6 +66,27 @@ pub(super) fn fill_shape_field_defaults(file: &mut File) {
             fill(&mut binding.expr);
         }
         rewrite_nodes(&mut preview.body, &fill);
+    }
+    if let Some(routes) = &mut file.routes {
+        for row in &mut routes.rows {
+            if let Some(guard) = &mut row.guard {
+                fill(&mut guard.condition);
+            }
+            for field in &mut row.fields {
+                fill(&mut field.value);
+            }
+        }
+    }
+    for property in file
+        .properties
+        .iter_mut()
+        .chain(file.components.iter_mut().flat_map(|c| &mut c.properties))
+    {
+        for line in &mut property.lines {
+            if let PropertyForm::Expr(expr) = &mut line.form {
+                fill(expr);
+            }
+        }
     }
     for f in &mut file.fns {
         fill(&mut f.body);
@@ -94,16 +128,34 @@ pub(super) fn fill_shape_field_defaults(file: &mut File) {
                 fill(value);
             }
         }
+        for sequence in &mut c.sequences {
+            for expr in sequence.gate.iter_mut().chain(&mut sequence.key) {
+                fill(expr);
+            }
+            fill(&mut sequence.tracks);
+            for (_, value, _) in &mut sequence.options {
+                fill(value);
+            }
+        }
+        for clause in c
+            .requires
+            .iter_mut()
+            .chain(c.actions.iter_mut().flat_map(|a| &mut a.requires))
+        {
+            fill(&mut clause.expr);
+        }
         for action in &mut c.actions {
-            rewrite_stmts(&mut action.body, &fill);
+            rewrite_stmts(&mut action.body, &|expr, command| {
+                fill_defaults_in_expr(expr, &defaults, command.and_then(generated_key))
+            });
         }
         rewrite_nodes(&mut c.view, &fill);
     }
 }
 
-fn fill_defaults_in_expr(expr: &mut Expr, defaults: &Defaults<'_>) {
+fn fill_defaults_in_expr(expr: &mut Expr, defaults: &Defaults<'_>, generated_key: Option<&str>) {
     for child in expr.operands_mut() {
-        fill_defaults_in_expr(child, defaults);
+        fill_defaults_in_expr(child, defaults, None);
     }
     let Expr::Call(name, args, span) = expr else {
         return;
@@ -111,7 +163,9 @@ fn fill_defaults_in_expr(expr: &mut Expr, defaults: &Defaults<'_>) {
     let Some(fields) = defaults.get(name.as_str()) else {
         return;
     };
+    // An add supplies its own key. An explicitly written key still reaches the type checker.
     let mut present = BTreeSet::new();
+    present.extend(generated_key);
     for arg in args.iter() {
         let Expr::NamedArg(field, ..) = arg else {
             return;

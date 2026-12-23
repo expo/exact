@@ -460,7 +460,6 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    println!("cargo:rustc-check-cfg=cfg(exact_field_defaults)");
     let (flat, url, field_defaults) = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
@@ -482,7 +481,6 @@ fn main() {
     }
     // Leave the row type available to shared callers even in a product with no reader.
     let unlinked = if field_defaults {
-        println!("cargo:rustc-cfg=exact_field_defaults");
         None
     } else {
         let index = schema
