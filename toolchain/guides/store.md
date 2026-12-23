@@ -8,8 +8,9 @@ Nothing here uploads a package, changes store records or provisions a key.
 
 ## Prepare on a trusted checkout
 
-Run with Python 3.9 or newer. In each shell, set `out` to the absolute
-path of a directory outside the app. Use a fresh path under it for each
+Run with Python 3.9 or newer. For [GPU dependencies in Exact Build](#gpu-dependencies-for-exact-build),
+use Python 3.11 or newer. In each shell, set `out` to the absolute path
+of a directory outside the app. Use a fresh path under it for each
 export so you keep earlier inputs and receipts. Build from a known revision.
 
 In `app.json`, set `host.ios.bundleId` to match the provisioning profile
@@ -399,15 +400,20 @@ pins versions but carries no source. For example, unpack `jpeg-decoder`
 jpeg-decoder = { path = "vendor/jpeg-decoder", default-features = false }
 ```
 
-For standalone crates, put `[workspace]` in a new `gpu/vendor/Cargo.toml`.
-Otherwise Cargo can make the decoder a member of the app's GPU workspace
-and require `rayon` even with default features disabled.
+For Exact 2 apps with a generated `.exact/gpu/` workspace, run this
+command from that directory. It lists workspace members even if the
+offline cache lacks a dependency.
 
-For Exact 2 apps with a generated `.exact/gpu/` workspace, run
-`bun exact.mjs lock` in the app and commit `Cargo.gpu.lock` if written.
-Check that the decoder's entry has no `source` field. From `.exact/gpu/`, run
-`cargo metadata --locked --offline --format-version 1` and check that
-`workspace_members` lists only the app's crates.
+```sh
+cargo metadata --locked --offline --no-deps --format-version 1
+```
+
+If `workspace_members` includes the decoder, Cargo can require `rayon`
+even with default features disabled. For standalone vendored crates,
+put `[workspace]` in a new `gpu/vendor/Cargo.toml`. Run the check again
+and confirm that only the app's crates are members. From the app root,
+run `bun exact.mjs lock` and commit `Cargo.gpu.lock` if written. Check
+that the decoder's entry has no `source` field.
 
 Exact 2 looks up the GPU library by name. Use
 `<prefix>-gpu` as the package name in `gpu/Cargo.toml`. An authored host
@@ -415,14 +421,19 @@ crate supplies the prefix. Otherwise it comes from the lowercase,
 hyphenated `package.json` name or the app directory name. For example,
 the prefix `exact-build-seed` gives `exact-build-seed-gpu`.
 
-Use Python 3.11 or newer for `exact-build` with `gpu/Cargo.toml`. The
-local archive follows Cargo path dependencies in `gpu/vendor/<crate>/`
-or `vendor/<crate>/` inside the app. It includes the GPU lock and nested
-workspace manifest when present. For each crate, review `Cargo.toml`,
-`build.rs`, `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE` and the Rust and
-WGSL files under `src/`. Keep credentials out of these files. The helper
-reads the manifests without fetching crates or running Cargo.
-An archive alone cannot confirm that a hosted worker will build the app.
+The local `exact-build` archive follows relative Cargo paths to crates
+in `gpu/vendor/<crate>/` or `vendor/<crate>/`. It follows build dependencies
+and includes test dependencies only for GPU workspace members. It keeps
+`Cargo.gpu.lock` and `gpu/vendor/Cargo.toml` when used. For each crate,
+review `Cargo.toml`, `build.rs`, `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE`
+and visible `.rs` and `.wgsl` files under `src/`. Keep credentials out of
+these files.
+
+Use the full worker for crates that need `vendor/Cargo.toml`, library
+sources outside `src/` or extra assets such as a binary table read by
+`include_bytes!`. The archive excludes those inputs. The helper reads
+manifests without fetching crates or running Cargo. Verify the extracted
+sources locally before relying on an offline build.
 
 ## Prepare static update files
 

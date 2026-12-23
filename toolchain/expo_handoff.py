@@ -245,14 +245,24 @@ def gpu_dependencies(root, crate, files):
     data = source_bytes(root, name, files)
     try:
         manifest = tomllib.loads(data.decode())
+        kinds = ["dependencies", "build-dependencies"]
+        # Cargo locks test dependencies only for workspace members. A nested
+        # crate joins the GPU workspace unless it has a nearer workspace.
+        if crate == "gpu" or (crate.startswith("gpu/vendor/") and "workspace" not in manifest
+                              and "gpu/vendor/Cargo.toml" not in files):
+            kinds.append("dev-dependencies")
         for table in [manifest, *manifest.get("target", {}).values()]:
-            for kind in ("dependencies", "build-dependencies", "dev-dependencies"):
+            for kind in kinds:
                 for key, dep in table.get(kind, {}).items():
-                    if isinstance(dep, dict) and "path" in dep:
-                        path = posixpath.normpath(posixpath.join(crate, dep["path"]))
-                        check(re.fullmatch(VENDOR_CRATE, path),
-                              f"point {key} in {name} to a crate in gpu/vendor/ or vendor/ inside the app")
-                        yield path
+                    if not isinstance(dep, dict) or "path" not in dep:
+                        continue
+                    value = dep["path"]
+                    remedy = (f"set {key}.path in {name} to a relative path string "
+                              "pointing to a crate in gpu/vendor/ or vendor/ inside the app")
+                    check(isinstance(value, str) and not posixpath.isabs(value), remedy)
+                    path = posixpath.normpath(posixpath.join(crate, value))
+                    check(re.fullmatch(VENDOR_CRATE, path), remedy)
+                    yield path
     except (AttributeError, TypeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise ValueError(f"fix the Cargo manifest in {name} ({error})") from error
 
@@ -278,7 +288,7 @@ def gpu_sources(root, files):
         path = match[2]
         if path in {"Cargo.toml", "build.rs", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE"} or (
                 path.startswith("src/") and path.endswith((".rs", ".wgsl")) and
-                not any(p.startswith(".") or p == "target" for p in path.split("/"))):
+                not any(p.startswith(".") for p in path.split("/"))):
             selected.add(name)
     return selected & files.keys()
 
