@@ -125,8 +125,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     window.makeKeyAndVisible()
   }
   func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
-    (window?.rootViewController as? ScreenController)?.sessions.first?
-      .exportWindowRestorationActivity()
+    guard let controller = window?.rootViewController as? ScreenController,
+      supportsWindowRestoration(controller)
+    else { return nil }
+    // A background launch can end before the first layout creates a session.
+    guard let session = controller.sessions.first else { return controller.restorationActivity }
+    return session.exportWindowRestorationActivity()
   }
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
     guard let controller = window?.rootViewController as? ScreenController else { return }
