@@ -1057,7 +1057,7 @@ type LengthTemplate<'a> = (&'a str, &'a str, math::Source);
 
 #[path = "lengths.rs"]
 mod lengths;
-use lengths::Scope;
+use lengths::{open_results, Source};
 
 /// A choice can return a complete literal on one arm and a live calculation
 /// on another. Check and emit both with the same readers.
@@ -1067,7 +1067,6 @@ pub(super) fn open_lengths<'a>(
     index: usize,
     parse: exact_core_plan::StyleLink,
 ) -> Result<OpenLengths<'a>, &'static str> {
-    use exact_plan::{Opcode, StrId};
     let mut out = OpenLengths::default();
     if !binding
         .style_id()
@@ -1077,22 +1076,20 @@ pub(super) fn open_lengths<'a>(
         return Ok(out);
     }
     let font = binding.is_style(StyleId::FontSize);
-    open_results(plan, binding, |op, id, code, scope| {
-        if op == Opcode::Concat {
-            out.terms
-                .extend(lengths::template(plan, index, scope, code, font)?);
-        } else if !font {
-            let text = plan.str(StrId(id));
-            if let Some(name) = calc::math_function(text) {
-                let value = Value::str(text);
-                let Some(d @ Declaration::Set(_)) = parse(plan, binding, &value) else {
-                    return Err(name);
-                };
-                out.fixed.push((value, d));
-            }
+    for source in open_results(plan, binding.expr, index, font) {
+        let (false, Source::Literal(id)) = (font, source) else {
+            out.terms.extend(lengths::template(plan, source, font)?);
+            continue;
+        };
+        let text = plan.str(id);
+        if let Some(name) = calc::math_function(text) {
+            let value = Value::str(text);
+            let Some(d @ Declaration::Set(_)) = parse(plan, binding, &value) else {
+                return Err(name);
+            };
+            out.fixed.push((value, d));
         }
-        Ok(())
-    })?;
+    }
     Ok(out)
 }
 
@@ -1129,7 +1126,7 @@ pub(super) fn open_roles(
 
 /// Whether a caret can name a colour that the device chooses. A theme can fix it for a literal.
 /// The reader of an open value knows no such name.
-pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
+pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow, index: usize) -> bool {
     let mut found = false;
     let literal = exact_core_plan::binding_literal_value(plan, binding).is_some();
     let mut read = |value: &Value| {
@@ -1152,112 +1149,13 @@ pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
         Some(())
     });
     if closed.is_none() {
-        open_words(plan, binding, |word| read(&Value::str(word)));
+        for source in open_results(plan, binding.expr, index, false) {
+            if let Source::Literal(id) = source {
+                read(&Value::str(plan.str(id)));
+            }
+        }
     }
     found
-}
-
-/// The words an open value can take from its expression, from the state it reads, from the
-/// actions that set that state and from the arguments of their handlers. A word that only a
-/// predicate reads is not one of them. A word that a local keeps may be.
-fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
-    open_results(plan, binding, |op, id, _, _| {
-        if op == exact_plan::Opcode::Str {
-            word(plan.str(exact_plan::StrId(id)));
-        }
-        Ok::<_, std::convert::Infallible>(())
-    })
-    .unwrap();
-}
-
-fn open_results<E>(
-    plan: &Plan,
-    binding: &BindingsRow,
-    mut visit: impl FnMut(
-        exact_plan::Opcode,
-        u32,
-        &[exact_plan::bytecode::Instruction],
-        Scope,
-    ) -> Result<(), E>,
-) -> Result<(), E> {
-    use exact_plan::{bytecode, Opcode, TypeKind};
-    let may_name = |ty| !matches!(plan.type_(ty).kind, TypeKind::Number | TypeKind::Bool);
-    let mut bodies = vec![(binding.expr, None, Scope::Binding)];
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some((body, slot, scope)) = bodies.pop() {
-        if !seen.insert((body.offset, slot, scope)) {
-            continue;
-        }
-        let code = plan.code_at(body);
-        // Walk back from each return or write. A local carries a result only
-        // when one of its reads reaches that result, possibly via another local.
-        let ops: Vec<_> = bytecode::instructions(&code)
-            .map_while(Result::ok)
-            .collect();
-        let mut locals = Vec::new();
-        let mut carries = vec![false; code.len() + 1];
-        let mut result = false;
-        for (index, step) in ops.iter().enumerate().rev() {
-            let op = step.op;
-            let id = step.args[0] as u32;
-            let returned = result;
-            result = match op {
-                Opcode::Return => slot.is_none(),
-                Opcode::StoreSlot => slot == Some(id),
-                Opcode::DropLocal => {
-                    locals.push(false);
-                    result
-                }
-                Opcode::BindLocal => locals.pop().unwrap_or(false),
-                Opcode::Jump => carries.get(id as usize).copied().unwrap_or(false),
-                Opcode::Some | Opcode::JumpIfNone | Opcode::Unwrap => result,
-                _ => false,
-            };
-            carries[step.pc] = result;
-            if !returned {
-                continue;
-            }
-            match op {
-                Opcode::Str | Opcode::Concat => visit(op, id, &ops[..=index], scope)?,
-                Opcode::LoadLocal => {
-                    if let Some(used) = locals.get_mut(id as usize) {
-                        *used = true;
-                    }
-                }
-                Opcode::LoadDerive => {
-                    let row = &plan.derives[id as usize];
-                    if may_name(row.ty) {
-                        bodies.push((row.body, None, Scope::Arm(row.owner)));
-                    }
-                }
-                Opcode::LoadSlot => {
-                    let row = plan.slot(exact_plan::SlotsId(id));
-                    if !may_name(row.ty) {
-                        continue;
-                    }
-                    bodies.push((row.init, None, Scope::Arm(row.owner)));
-                    for (at, action) in plan.actions.iter().enumerate() {
-                        if action.writes.iter().any(|i| plan.write(i).slot.0 == id) {
-                            bodies.push((action.body, Some(id), Scope::Action(at)));
-                        }
-                    }
-                }
-                Opcode::LoadParam => {
-                    for handler in plan
-                        .handlers
-                        .iter()
-                        .filter(|h| Scope::Action(h.action.0 as usize) == scope)
-                    {
-                        if let Some(arg) = handler.args.iter().nth(id as usize) {
-                            bodies.push((plan.arg(arg).expr, None, Scope::Binding));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(())
 }
 
 /// A numeric padding expression can share a class choice with a local

@@ -125,6 +125,8 @@ pub enum Detail {
     Constant(u32),
     /// An upper bound on a count, such as the length of a bounded list.
     Upper(u32),
+    /// Byte offset of a string producer in a traced body.
+    Source(usize),
 }
 
 /// A literal has to belong to the destination enum.
@@ -383,7 +385,45 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
         mode: Expression,
         expected: Option<TypesId>,
         resume: Option<&mut Resume>,
+        resolve: impl FnMut(super::Instruction, Option<Operand>, usize) -> Option<Input>,
+    ) -> Option<Operand> {
+        self.walk::<PRODUCERS, false>(plan, code, mode, expected, resume, resolve, |_, _| {})
+    }
+
+    /// Inspect the inputs to each instruction of a lowered body. String
+    /// origins survive local reads and joins. Only this walk admits writes.
+    pub fn trace(
+        &mut self,
+        plan: &Plan,
+        code: &[u8],
+        mut read: impl FnMut(super::Instruction) -> Option<Input>,
+        inspect: impl FnMut(super::Instruction, &[Operand]),
+    ) -> Option<Operand> {
+        self.walk::<true, true>(
+            plan,
+            code,
+            Expression::Producer,
+            None,
+            None,
+            |step, _, _| read(step),
+            inspect,
+        )
+    }
+
+    /// Both alternatives of a string choice made by this walk.
+    pub fn choice(&self, index: usize) -> (Detail, Detail) {
+        self.choices[index]
+    }
+
+    fn walk<const PRODUCERS: bool, const TRACE: bool>(
+        &mut self,
+        plan: &Plan,
+        code: &[u8],
+        mode: Expression,
+        expected: Option<TypesId>,
+        resume: Option<&mut Resume>,
         mut resolve: impl FnMut(super::Instruction, Option<Operand>, usize) -> Option<Input>,
+        mut inspect: impl FnMut(super::Instruction, &[Operand]),
     ) -> Option<Operand> {
         let producer = match mode {
             Expression::Producer if PRODUCERS => true,
@@ -482,7 +522,24 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     _ => None,
                 };
             }
-            let value = match step.op {
+            if TRACE {
+                inspect(step, &stack);
+            }
+            let mut value = match step.op {
+                Op::StoreSlot | Op::Command | Op::CallActionProp | Op::Send if TRACE => {
+                    let n = match step.op {
+                        Op::StoreSlot => 1,
+                        Op::Send => step.args[2],
+                        _ => step.args[1],
+                    };
+                    stack.truncate(stack.len().checked_sub(n as usize)?);
+                    continue;
+                }
+                Op::Refresh | Op::RetryResource | Op::MoreResource if TRACE => continue,
+                Op::NativeProps if TRACE => {
+                    stack.truncate(stack.len().checked_sub(2 * arg as usize)?);
+                    (String, Plain)
+                }
                 Op::Bool => (Bool, Plain),
                 Op::Unit if producer => (Kind::Unit, Plain),
                 Op::Str => {
@@ -647,6 +704,9 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     continue;
                 }
                 Op::Return => {
+                    if TRACE && stack.is_empty() {
+                        stack.push((Kind::Unit, Plain));
+                    }
                     let [mut value] = stack[..] else { return None };
                     // An empty result has no element to inspect. Its declaration
                     // supplies the item type but cannot encode a zero maximum.
@@ -726,6 +786,15 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                 && matches!(value, (List | Optional, _) | (Record, Plain))
             {
                 return None;
+            }
+            if TRACE {
+                match value {
+                    (String, Plain | Typed(_)) => value.1 = Detail::Source(step.pc),
+                    (Optional, Scalar(String)) => {
+                        value.1 = self.payload((String, Detail::Source(step.pc)))
+                    }
+                    _ => {}
+                }
             }
             stack.push(value);
         }

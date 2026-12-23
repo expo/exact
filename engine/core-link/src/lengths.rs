@@ -1,170 +1,198 @@
-//! Read the operands of a returned template without evaluating its numeric input.
+//! Follow the strings that can reach a binding, including through state writes.
 use super::{calc, math, LengthTemplate};
 use exact_plan::{
-    bytecode::Instruction, ArmsId, Opcode as Op, Plan, Stdlib, StrId, TypeKind, TypesId,
+    bytecode::{
+        self,
+        stack::{Detail, Input, StackTypes},
+        Instruction,
+    },
+    ArmsId, Code, Opcode as Op, Plan, Stdlib, StrId, TypeKind,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Scope {
+enum Scope {
     Binding,
     Arm(Option<ArmsId>),
     Action(usize),
 }
 
 impl Scope {
-    fn element(self, plan: &Plan, index: usize, op: Op, depth: u64) -> Option<TypesId> {
-        let arm = match self {
-            Self::Arm(arm) => arm,
-            Self::Binding => {
-                plan.nodes
-                    .iter()
-                    .find(|n| n.bindings.iter().any(|b| b.0 as usize == index))?
-                    .arm
+    fn read(self, plan: &Plan, index: usize, step: Instruction) -> Option<Input> {
+        let load = |op, id: u32| {
+            Some(Input::Declared(match op {
+                Op::LoadSlot => plan.slots.get(id as usize)?.ty,
+                Op::LoadDerive => plan.derives.get(id as usize)?.ty,
+                Op::LoadResource => plan.resources.get(id as usize)?.ty,
+                _ => return None,
+            }))
+        };
+        let id = step.args[0] as u32;
+        match step.op {
+            Op::LoadItem | Op::LoadBound => {
+                let arm = match self {
+                    Self::Arm(arm) => arm,
+                    Self::Binding => {
+                        plan.nodes
+                            .iter()
+                            .find(|n| n.bindings.iter().any(|b| b.0 as usize == index))?
+                            .arm
+                    }
+                    Self::Action(_) => return None,
+                };
+                let region =
+                    exact_core_plan::guard_source::<true>(plan, arm, step.args[0], step.op)?;
+                Input::direct_payload(plan, region, step.op, load)
             }
-            Self::Action(_) => return None,
-        };
-        let region = exact_core_plan::guard_source::<true>(plan, arm, depth, op)?;
-        let code = plan.code_at(region.subject);
-        let ty = if let Some(id) = exact_core_plan::direct(&code, Op::LoadSlot) {
-            plan.slots[id as usize].ty
-        } else {
-            plan.derives[exact_core_plan::direct(&code, Op::LoadDerive)? as usize].ty
-        };
-        plan.type_(ty).elem
+            Op::LoadIndex => Some(Input::Known((TypeKind::Number, Detail::Plain))),
+            Op::LoadParam => {
+                let Self::Action(i) = self else { return None };
+                let param = plan.actions[i].params.iter().nth(id as usize)?;
+                Some(Input::Declared(plan.param(param).ty))
+            }
+            op if op != Op::LoadResource && exact_core_eval::reads_resource(op) => {
+                Some(Input::Known((TypeKind::Bool, Detail::Plain)))
+            }
+            op => load(op, id),
+        }
     }
 }
 
 #[derive(Clone, Copy)]
-enum Input {
-    Typed(TypesId),
-    Number,
-    Digits,
+pub(super) enum Source {
     Literal(StrId),
+    Load(Op, u32),
+    Digits,
     Prefix(StrId),
-    Complete(StrId, StrId),
-    Invalid(StrId),
+    Template(StrId, Option<StrId>),
     Other,
 }
 
-pub(super) fn template<'a>(
-    plan: &'a Plan,
-    index: usize,
-    scope: Scope,
-    code: &[Instruction],
-    font: bool,
-) -> Result<Option<LengthTemplate<'a>>, &'static str> {
-    use Input::*;
-    let typed = |ty: Option<TypesId>| ty.map_or(Other, Typed);
-    let mut locals = Vec::new();
-    let mut stack = Vec::new();
-    let mut branches = std::collections::BTreeMap::new();
-    let mut callback_end = 0;
-    for step in code {
-        if step.pc < callback_end {
+pub(super) fn open_results(plan: &Plan, expr: Code, index: usize, font: bool) -> Vec<Source> {
+    use Source::*;
+    let mut output = Vec::new();
+    let mut bodies = vec![(expr, None, Scope::Binding)];
+    let mut seen = BTreeSet::new();
+    while let Some((body, slot, scope)) = bodies.pop() {
+        if !seen.insert((body.offset, slot, scope)) {
             continue;
         }
-        // The other arm starts at the same depth. Contract gives both arms
-        // the same type. Each returned concatenation is checked separately.
-        if let Some(depth) = branches.remove(&step.pc) {
-            stack.resize(depth, Other);
+        let code = plan.code_at(body);
+        let mut types = StackTypes::<0>::default();
+        let mut origins = BTreeMap::new();
+        let mut results = Vec::new();
+        let value = types.trace(
+            plan,
+            &code,
+            |s| scope.read(plan, index, s),
+            |step, stack| {
+                let id = step.args[0] as u32;
+                let origin = match (step.op, stack) {
+                    (Op::LoadDerive | Op::LoadSlot | Op::LoadParam, _) => Load(step.op, id),
+                    (Op::StoreSlot, [.., value]) if slot == Some(id) => {
+                        results.push(*value);
+                        return;
+                    }
+                    (Op::Call, [.., (TypeKind::Number, _)])
+                        if Stdlib::from_wire(id as u8) == Some(Stdlib::ToString) =>
+                    {
+                        Digits
+                    }
+                    (Op::Concat, [.., (_, left), (_, right)]) => {
+                        match (source(*left, &origins), source(*right, &origins)) {
+                            (Literal(head), right) if font || matches!(right, Digits) => {
+                                Prefix(head)
+                            }
+                            (Prefix(head), Literal(tail)) => Template(head, Some(tail)),
+                            (Literal(head) | Prefix(head) | Template(head, _), _) => {
+                                Template(head, None)
+                            }
+                            _ => Other,
+                        }
+                    }
+                    _ => return,
+                };
+                origins.insert(step.pc, origin);
+            },
+        );
+        if slot.is_none() {
+            results.extend(value);
         }
-        let id = step.args[0] as usize;
-        let op = step.op;
-        let call = || Stdlib::from_wire(id as u8);
-        let pop = match op {
-            Op::JumpIfFalse | Op::JumpIfNone => {
-                if op == Op::JumpIfFalse {
-                    stack.pop();
+        if value.is_none() {
+            // Refuse any calculation whose operands the reader could not check.
+            for s in bytecode::instructions(&code)
+                .flatten()
+                .filter(|s| s.op == Op::Str)
+            {
+                let id = StrId(s.args[0] as u32);
+                output.push(if calc::math_function(plan.str(id)).is_some() {
+                    Template(id, None)
+                } else {
+                    Literal(id)
+                });
+            }
+        }
+        let mut visited = BTreeSet::new();
+        while let Some((kind, detail)) = results.pop() {
+            if kind == TypeKind::Option {
+                results.extend(types.element(plan, detail));
+                continue;
+            }
+            if let Detail::Choice(i) = detail {
+                if visited.insert(i) {
+                    let (a, b) = types.choice(i);
+                    results.extend([(kind, a), (kind, b)]);
                 }
-                branches.insert(id, stack.len());
                 continue;
             }
-            Op::Jump => continue,
-            Op::Pop | Op::StoreSlot => {
-                stack.pop();
-                continue;
-            }
-            Op::BindLocal => {
-                locals.push(stack.pop().unwrap_or(Other));
-                continue;
-            }
-            Op::DropLocal => {
-                locals.pop();
-                continue;
-            }
-            Op::Map | Op::Filter => {
-                callback_end = id;
-                1
-            }
-            Op::Call => call().map_or(0, |f| f.arity()),
-            Op::List => id,
-            Op::Record => plan.types[id].fields.len as usize,
-            _ => exact_core_eval::fixed_inputs(op).unwrap_or(0),
-        };
-        let start = stack.len().saturating_sub(pop);
-        let last = stack.last().copied().unwrap_or(Other);
-        let input = match op {
-            Op::Number
-            | Op::Add
-            | Op::Sub
-            | Op::Mul
-            | Op::Div
-            | Op::Rem
-            | Op::Neg
-            | Op::LoadIndex => Number,
-            Op::LoadSlot => Typed(plan.slots[id].ty),
-            Op::LoadDerive => Typed(plan.derives[id].ty),
-            Op::LoadResource => Typed(plan.resources[id].ty),
-            Op::Record => Typed(TypesId(id as u32)),
-            Op::LoadLocal => locals.get(id).copied().unwrap_or(Other),
-            Op::LoadItem | Op::LoadBound => typed(scope.element(plan, index, op, step.args[0])),
-            Op::LoadParam => match scope {
-                Scope::Action(i) => typed(
-                    plan.actions[i]
-                        .params
-                        .iter()
-                        .nth(id)
-                        .map(|p| plan.param(p).ty),
-                ),
-                _ => Other,
-            },
-            Op::Field => match last {
-                Typed(ty) => typed(
-                    plan.type_(ty)
-                        .fields
-                        .iter()
-                        .nth(id)
-                        .map(|f| plan.field(f).ty),
-                ),
-                _ => Other,
-            },
-            Op::Unwrap => match last {
-                Typed(ty) => typed(plan.type_(ty).elem),
-                _ => Other,
-            },
-            Op::Call if call() == Some(Stdlib::ToString) => match last {
-                Number => Digits,
-                Typed(ty) if plan.type_(ty).kind == TypeKind::Number => Digits,
-                _ => Other,
-            },
-            Op::Call if call().is_some_and(|f| f.returns() == "number") => Number,
-            Op::Str => Literal(StrId(id as u32)),
-            Op::Concat => match (stack.get(start).copied(), last) {
-                (Some(Literal(head)), right) if font || matches!(right, Digits) => Prefix(head),
-                (Some(Prefix(head)), Literal(tail)) => Complete(head, tail),
-                (Some(Literal(head) | Prefix(head) | Complete(head, _) | Invalid(head)), _) => {
-                    Invalid(head)
+            match source(detail, &origins) {
+                Load(Op::LoadDerive, id) => {
+                    let row = &plan.derives[id as usize];
+                    bodies.push((row.body, None, Scope::Arm(row.owner)));
                 }
-                _ => Other,
-            },
-            _ => Other,
-        };
-        stack.truncate(start);
-        stack.push(input);
+                Load(Op::LoadSlot, id) => {
+                    let row = plan.slot(exact_plan::SlotsId(id));
+                    bodies.push((row.init, None, Scope::Arm(row.owner)));
+                    for (at, action) in plan.actions.iter().enumerate() {
+                        if action.writes.iter().any(|i| plan.write(i).slot.0 == id) {
+                            bodies.push((action.body, Some(id), Scope::Action(at)));
+                        }
+                    }
+                }
+                Load(Op::LoadParam, id) => {
+                    for handler in plan
+                        .handlers
+                        .iter()
+                        .filter(|h| Scope::Action(h.action.0 as usize) == scope)
+                    {
+                        if let Some(arg) = handler.args.iter().nth(id as usize) {
+                            bodies.push((plan.arg(arg).expr, None, Scope::Binding));
+                        }
+                    }
+                }
+                origin => output.push(origin),
+            }
+        }
     }
-    let (head, tail) = match stack.pop() {
-        Some(Complete(head, tail)) => (head, Some(plan.str(tail))),
-        Some(Prefix(head) | Invalid(head)) => (head, None),
+    output
+}
+
+fn source(detail: Detail, origins: &BTreeMap<usize, Source>) -> Source {
+    match detail {
+        Detail::Literal(id) => Source::Literal(id),
+        Detail::Source(pc) => origins.get(&pc).copied().unwrap_or(Source::Other),
+        _ => Source::Other,
+    }
+}
+
+pub(super) fn template(
+    plan: &Plan,
+    source: Source,
+    font: bool,
+) -> Result<Option<LengthTemplate<'_>>, &'static str> {
+    let (head, tail) = match source {
+        Source::Template(head, tail) => (head, tail.map(|id| plan.str(id))),
+        Source::Prefix(head) => (head, None),
         _ => return Ok(None),
     };
     let prefix = plan.str(head);
