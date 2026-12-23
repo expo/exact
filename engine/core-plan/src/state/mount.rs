@@ -225,13 +225,15 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mut state = State {
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
+        #[cfg(not(exact_core_product))]
+        sent: admitted.watch_sends.then(Box::default),
         plan: Some(plan.clone()),
         settled_ms: now_ms,
         now_ms,
         routes,
         split_geometry: (p.router.is_some()).then_some(split_geom),
         run: Some(evaluator),
-        theme: links.theme,
+        theme: crate::theme::SessionTheme::of(links.theme, p),
         columns: links.selected_columns::<SELECT>(),
         derives: vec![None; settled_len],
         mutation_start: p.slots.len() + resource_slots,
@@ -689,9 +691,15 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let layout = PlanLoader::load(layout, &table).map_err(|e| format!("{e:?}"))?;
     let mut mounted = Sites::new(p, lower)?;
     let mut fields = Vec::with_capacity(order.len());
+    let datasets = core::cell::OnceCell::new();
     for &id in order {
         let mut bindings = Vec::new();
-        for index in p.node(id).bindings.iter() {
+        let node = p.node(id);
+        let at = Some(crate::Mounted {
+            node: &node,
+            datasets: &datasets,
+        });
+        for index in node.bindings.iter() {
             let b = p.binding(index);
             let Some(field) = crate::rule_of(&b, links.selected_columns::<SELECT>())
                 .or_else(|| {
@@ -705,7 +713,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         && (crate::theme::contextual(links)
                             || (SELECT & crate::PROPERTY_WORDS != 0
                                 && links.selected_columns::<SELECT>().is_some()
-                                && p.node(id).node_type == crate::vocab::NodeType::TextInput as u8))
+                                && node.node_type == crate::vocab::NodeType::TextInput as u8))
                     {
                         crate::theme::dynamic_control_field(p, &b)
                     } else {
@@ -738,7 +746,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     links
                         .styles
                         .ok_or("link the computed style")?
-                        .prepare(p, &b, paint)
+                        .prepare(p, &b, paint, at)
                         .ok_or_else(|| {
                             format!(
                                 "unrepresented style alternative for {}",
@@ -778,8 +786,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     style.publish(p, paint, turn, value.as_ref(), &mut journal, &refused_style)?;
                     Destination::Style(Box::new(style))
                 } else {
-                    let value = match links.theme {
-                        Some(t) => value.map(|v| (t.themed)(p, field, v)),
+                    let value = match &state.theme {
+                        Some(t) => value.map(|v| t.themed(p, field, v)),
                         None => value,
                     };
                     if let Err(err) = crate::field::publish::<SELECT>(

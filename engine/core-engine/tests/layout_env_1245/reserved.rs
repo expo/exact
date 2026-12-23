@@ -691,3 +691,318 @@ component App
         }
     }
 }
+
+#[test]
+fn signed_appkit_sheet_reports_preserve_raw_insets_and_withdraw_layout_clearance() {
+    let plan = compile(super::window::CHAIN);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let owner = mounted(&mut engine, &scene, "owner");
+    let inset = |top| SafeAreaInsets {
+        top,
+        ..Default::default()
+    };
+    let geometry = exact_engine_api::SheetGeometry {
+        pane: exact_engine_api::SegmentRect::new(0., 28., 320., 400.),
+        presenter_safe: inset(-7.),
+        ..Default::default()
+    };
+    for top in [39., 59., 19., -161., -20., 39.] {
+        let sample = OwnerSample {
+            width: 320.,
+            height: 400.,
+            cover: 0,
+            safe_area: inset(top),
+        };
+        assert_eq!(
+            engine.update_sheet(owner, sample, geometry),
+            Verdict::Accepted
+        );
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(
+            node_text(&mut engine, &scene, "answer"),
+            format!("true {top}")
+        );
+        assert_eq!(
+            node_text(&mut engine, &scene, "chain"),
+            format!("28 -1 -2 -2 {top} -7")
+        );
+        let clearance = top.max(0.);
+        assert_eq!(
+            node_frame(&mut engine, &scene, "owner"),
+            (0., clearance, 320., 400. - clearance)
+        );
+        let pass = engine.viewport_layout_pass();
+        assert_eq!(engine.update_sheet(owner, sample, geometry), Verdict::Idle);
+        for invalid in [f32::NAN, f32::NEG_INFINITY, f32::INFINITY, 401.] {
+            assert_eq!(
+                engine.update_sheet(
+                    owner,
+                    OwnerSample {
+                        safe_area: inset(invalid),
+                        ..sample
+                    },
+                    geometry
+                ),
+                Verdict::AppRefused
+            );
+        }
+        assert_eq!(engine.viewport_layout_pass(), pass);
+        assert!(engine.take_revision().unwrap().is_none());
+    }
+}
+
+#[test]
+fn signed_box_adjustment_changes_only_the_band_passed_to_children() {
+    let plan = compile(
+        r#"
+style AddBottom
+  -exact-additional-safe-area="0 0 20px 0"
+style TakeBottom
+  -exact-additional-safe-area="0 0 -20px 0"
+routes nav
+  home "/"
+component App
+  state mode = 0
+  action cycle
+    mode = (mode + 1) % 3
+  view
+    main width="100%" height="100%"
+      for page in stack(nav) key=page.id
+        column navigationKey=`${page.id}` position="absolute" inset=0 testId="page"
+          button "Cycle" press=cycle testId="cycle"
+          column flex=1
+          column height=90 -exact-safe-area-ignore="container bottom" class=(mode == 1 ? AddBottom : mode == 2 ? TakeBottom : none) testId="box"
+            column flex=1 -exact-safe-area-ignore="container bottom" padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 8px)" testId="child"
+              column flex=1 testId="probe"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "page");
+    for bottom in [34., 12., 0., 34.] {
+        let sample = OwnerSample {
+            width: 402.,
+            height: 874.,
+            cover: 0,
+            safe_area: SafeAreaInsets {
+                bottom,
+                ..Default::default()
+            },
+        };
+        assert!(matches!(
+            engine.update_owner(page, Some(sample)),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        for delta in [0., 20., -20.] {
+            let expected = (bottom + delta).max(0.);
+            let mut read = |id| {
+                let key = mounted(&mut engine, &scene, id);
+                engine.local_safe_area(key).unwrap().bottom
+            };
+            assert_eq!(read("box"), bottom);
+            assert_eq!(read("child"), expected);
+            let mut frame = |id| node_frame(&mut engine, &scene, id);
+            let (_, top, _, height) = frame("box");
+            assert_eq!((top, height), (784. - bottom, 90. + bottom));
+            assert_eq!(frame("child"), (0., 0., 402., height));
+            assert_eq!(
+                frame("probe").3,
+                height - expected - 8.,
+                "bottom {bottom} delta {delta}"
+            );
+            let node = node_id(&mut engine, "cycle");
+            assert_eq!(
+                engine.post(exact_engine_api::Event::Press { node }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+    }
+}
+
+#[test]
+fn route_adjustment_waits_for_the_native_report_without_charging_children_twice() {
+    let plan = compile(
+        r#"
+style AddTop
+  -exact-additional-safe-area="20px 0 0"
+style TakeTop
+  -exact-additional-safe-area="-20px 0 0"
+routes nav
+  home "/"
+component App
+  state mode = 0
+  action cycle
+    mode = (mode + 1) % 3
+  view
+    main width="100%" height="100%"
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` position="absolute" inset=0 class=(mode == 1 ? AddTop : mode == 2 ? TakeTop : none) testId="page"
+          column testId="probe" height=110 padding-top="var(--exact-safe-area-inset-top)"
+            button "Cycle" testId="cycle" press=cycle
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "page");
+    let sample = |top| OwnerSample {
+        width: 402.,
+        height: 874.,
+        cover: 1,
+        safe_area: SafeAreaInsets {
+            top,
+            ..Default::default()
+        },
+    };
+    let mut previous = 68.;
+    engine.update_owner(page, Some(sample(previous)));
+    sync_snapshot(&mut engine, &mut scene);
+    for top in [88., 48., 68.] {
+        let node = node_id(&mut engine, "cycle");
+        assert_eq!(
+            engine.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        let result = engine.run();
+        assert!(matches!(result, Verdict::Accepted | Verdict::Idle));
+        sync_snapshot(&mut engine, &mut scene);
+        #[cfg(exact_native)]
+        assert_eq!(
+            scene
+                .row::<exact_scene::ControllerMargins>(page.node)
+                .map(|p| p.0.additional_top),
+            (top != 68.).then_some(top - 68.)
+        );
+        let probe = mounted(&mut engine, &scene, "probe");
+        assert_eq!(engine.local_safe_area(probe).unwrap().top, previous);
+        assert_eq!(node_frame(&mut engine, &scene, "cycle").1, previous);
+        assert_eq!(
+            engine.update_owner(page, Some(sample(top))),
+            Verdict::Accepted
+        );
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(engine.local_safe_area(probe).unwrap().top, top);
+        assert_eq!(node_frame(&mut engine, &scene, "cycle").1, top);
+        assert_eq!(engine.update_owner(page, Some(sample(top))), Verdict::Idle);
+        previous = top;
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn textarea_reaches_the_owner_edge_without_spending_the_inset_twice() {
+    let source = r#"
+routes nav:
+  home "/"
+component App:
+  view:
+    main width="100%" height="100%":
+      for page in stack(nav) key=page.id:
+        column navigationKey=`${page.id}` position="absolute" inset=0 testId="page":
+          column flex=1 testId="body"
+          column testId="slot" height=88 flex-shrink=0 position="relative":
+            textarea aria-label="Note" testId="note" position="absolute" inset=0 box-sizing="border-box" appearance="none"
+              -exact-safe-area-ignore="POLICY"
+              padding=12 padding-bottom="PADDING"
+"#;
+
+    // A field that reaches without compensating has the same frame but exposes
+    // the last line. A field that stops short has the right text box alone.
+    for (policy, padding, reaches, clears) in [
+        (
+            "container bottom",
+            "calc(12px + var(--exact-safe-area-inset-bottom))",
+            true,
+            true,
+        ),
+        ("container bottom", "12px", true, false),
+        ("none", "12px", false, true),
+    ] {
+        let plan = compile(&source.replace("POLICY", policy).replace("PADDING", padding));
+        let mut engine = grouped::uikit(&plan, host(sample_at(466., 900.).viewport()));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let page = mounted(&mut engine, &scene, "page");
+        let field = mounted(&mut engine, &scene, "note");
+        for bottom in [34., 12.5, 0., 34.] {
+            let owner = OwnerSample {
+                width: 402.,
+                height: 678.,
+                cover: 0,
+                safe_area: SafeAreaInsets {
+                    bottom,
+                    ..Default::default()
+                },
+            };
+            assert_eq!(engine.update_owner(page, Some(owner)), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(mounted(&mut engine, &scene, "note"), field);
+            let safe_bottom = owner.height - bottom;
+            let slot = node_frame(&mut engine, &scene, "slot");
+            assert_eq!(slot, (0., safe_bottom - 88., owner.width, 88.));
+            assert_eq!(node_frame(&mut engine, &scene, "body").3, slot.1);
+            let (x, y, width, height) = node_frame(&mut engine, &scene, "note");
+            assert_eq!((x, y, width), (0., 0., owner.width));
+            let (insets, _) = scene.row::<exact_scene::FieldInsets>(field.node).unwrap();
+            assert_eq!([insets.top, insets.right, insets.left], [12.; 3]);
+            let revision = scene.header.revision;
+            let paid = engine
+                .scroll_clearance(revision, field.node)
+                .unwrap()
+                .credit;
+            assert_eq!(paid.bottom, if reaches && clears { bottom } else { 0. });
+            assert_eq!([paid.top, paid.right, paid.left], [0.; 3]);
+            assert!(engine.scroll_terms(revision, field.node).is_none());
+            let projected = engine.navigation_scroll_clearances();
+            if reaches && clears {
+                assert_eq!(projected.len(), 1);
+                assert_eq!(projected[0].0, field.node);
+                assert_eq!(projected[0].1.credit.bottom, bottom);
+            } else {
+                assert!(projected.is_empty());
+            }
+            let edge = slot.1 + height;
+            assert_eq!(edge, if reaches { owner.height } else { safe_bottom });
+            let text_bottom = edge - insets.bottom;
+            let expected = if clears { safe_bottom } else { edge };
+            assert_eq!(text_bottom, expected - 12.);
+            assert_eq!(engine.update_owner(page, Some(owner)), Verdict::Idle);
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn editor_projection_retains_a_zero_inset_without_a_padding_row() {
+    let plan = compile(
+        r#"
+component App:
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      textarea testId="note" aria-label="Note" appearance="none" padding=0 padding-bottom="var(--exact-safe-area-inset-bottom, 0px)"
+      input aria-label="Name" padding-bottom="var(--exact-safe-area-inset-bottom, 0px)"
+      text "Label" padding=20
+"#,
+    );
+    let mut engine = grouped::uikit(&plan, host(sample_at(466., 900.).viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let field = mounted(&mut engine, &scene, "note");
+    assert!(scene.row::<exact_scene::FieldInsets>(field.node).is_none());
+    let projected = engine.navigation_scroll_clearances();
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0].0, field.node);
+    assert_eq!(projected[0].1.edges, 4);
+    assert_eq!(projected[0].1.credit.bottom, 0.);
+}
