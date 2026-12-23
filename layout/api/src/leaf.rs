@@ -350,28 +350,31 @@ pub(crate) fn apply_block_offer(
     {
         return Ok(());
     }
-    let fills_block = match style.leaf_sizing {
+    let fills = match style.leaf_sizing {
         LeafSizing::Block { .. } => {
             space.ignore_own_size[0]
                 || resolve_length(style.size[0], space.percent_basis[0], tree.calc_table())?
                     .is_none()
         }
         LeafSizing::BlockText => {
-            style.float == FloatSide::None
-                && !space.ignore_own_size[0]
+            !space.ignore_own_size[0]
                 && resolve_length(style.size[0], space.percent_basis[0], tree.calc_table())?
                     .is_none()
         }
         _ => false,
     };
-    if fills_block
-        && tree
-            .parent(node)
-            .is_none_or(|p| matches!(tree.style(p).display, Display::Block | Display::InlineBlock))
-    {
+    if fills && fills_block(tree, node, style) {
         space.fixed[0] = Some((width, Definite(true)));
     }
     Ok(())
+}
+
+/// Whether a leaf's automatic inline size fills its offer, as a block's does in block flow.
+fn fills_block(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
+    (style.leaf_sizing != LeafSizing::BlockText || style.float == FloatSide::None)
+        && tree
+            .parent(node)
+            .is_none_or(|p| matches!(tree.style(p).display, Display::Block | Display::InlineBlock))
 }
 
 pub(crate) fn frame(kind: &QuestionKind, source: Option<Source>) -> Box<dyn SolverFrame> {
@@ -1177,6 +1180,74 @@ fn answer_complex(
             }
             known[axis] = known[axis].map(|v| clamp_bounds(axis, min, max, v));
         }
+    }
+    if has_ratio && style.leaf_sizing == LeafSizing::BlockText && !style.has_intrinsic_bounds(1) {
+        // The block solver's steps for a preferred ratio (CSS Sizing 4 §§5.1–5.2).
+        let mut size = known;
+        let mut grows = [false; 2];
+        if size == [None; 2] && !space.ignore_own_bounds[0] {
+            if style.min_size[1] != LengthValue::Auto {
+                min[0] = clamp_bounds(0, min, max, transfer(1, min[1])?);
+            }
+            if max[1] != U::MAX {
+                max[0] = max[0].min(transfer(1, max[1])?.max(min[0]));
+            }
+        }
+        let clamp = |a: usize, v: U| clamp_bounds(a, min, max, v);
+        if let ([None, Some(block)], false) = (size, space.ignore_own_size[0]) {
+            size[0] = Some(clamp(0, transfer(1, block)?));
+            grows[0] = style.automatic_content_minimum(0);
+        }
+        let content = if size[0].is_none() || grows[0] {
+            read(source, ctx, [None; 2])?.contributions[0]
+        } else {
+            answer.contributions[0]
+        };
+        let inline = |content: U| match size[0] {
+            Some(size) if grows[0] => size.max(clamp(0, content)),
+            Some(size) => size,
+            None => clamp(0, content),
+        };
+        let least = inline(content.min_content);
+        if intrinsic_query {
+            return Ok(FrameAnswer::Intrinsic(MinMaxSizes {
+                min_content: least + edges[0],
+                max_content: size[0].map_or_else(|| inline(content.max_content), |_| least)
+                    + edges[0],
+            }));
+        }
+        let width = match (size[0], available_inline) {
+            (None, Some(offer)) if fills_block(ctx.tree, ctx.node, style) => clamp(0, offer),
+            (None, Some(offer)) => inline(content.max_content.min(offer).max(content.min_content)),
+            (None, None) if space.available[0] == Available::MaxContent => {
+                inline(content.max_content)
+            }
+            _ => least,
+        };
+        let mut measured = read(source, ctx, [Some(width), None])?;
+        let height = match size[1] {
+            Some(height) => height,
+            None => {
+                let height = clamp(1, transfer(0, width)?);
+                if space.ratio_block_grows_to_content(style) {
+                    height.max(clamp(1, measured.size[1]))
+                } else {
+                    height
+                }
+            }
+        };
+        if measured.size != [width, height] {
+            measured = read(source, ctx, [Some(width), Some(height)])?;
+        }
+        return Ok(leaf_fragment(
+            ctx,
+            space,
+            style,
+            padding,
+            [width + edges[0], height + edges[1]],
+            measured.baseline,
+            known[1],
+        ));
     }
     let clamp = |a: usize, v: U| clamp_bounds(a, min, max, v);
     let size_for = |inline: U, block: U| -> Result<[U; 2], LayoutRefusal> {
