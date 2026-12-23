@@ -868,6 +868,16 @@ fn prepare_use<'a>(
         let wrappers = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx)?;
         ctx.extra_actions
             .extend(wrappers.into_iter().map(|a| (a, instance)));
+    } else {
+        for t in &c.tasks {
+            if t.gate.is_some() || t.key.is_some() {
+                let mut task = t.clone();
+                task.gate = t.gate.as_ref().map(|e| subst_expr(e, &mut child));
+                task.key = t.key.as_ref().map(|e| subst_expr(e, &mut child));
+                task.timer.0 = subst_expr(&t.timer.0, &mut child);
+                ctx.framed_tasks.push(task);
+            }
+        }
     }
     for st in &c.states {
         let expr = subst_expr(&st.expr, &mut child);

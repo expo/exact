@@ -542,7 +542,16 @@ pub(crate) fn reachable_component_uses(
         .first()
         .map(|c| vec![c.name.as_str()])
         .unwrap_or_default();
+    if let Some(routes) = &file.routes {
+        stack.extend(
+            routes
+                .rows
+                .iter()
+                .filter_map(|row| row.component.as_deref()),
+        );
+    }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut pending = Vec::new();
     while let Some(name) = stack.pop() {
         if !visited.insert(name) {
             continue;
@@ -554,12 +563,6 @@ pub(crate) fn reachable_component_uses(
             *counts.entry(target).or_default() += 1;
             stack.push(target);
         }
-    }
-
-    // A route screen can contain a keyed call without an authored call to the screen.
-    let mut keyed = BTreeSet::new();
-    let mut pending = Vec::new();
-    for c in &file.components {
         for node in Node::walk(&c.view).filter(|n| n.is_keyed_use()) {
             for child in Node::walk(std::slice::from_ref(node)) {
                 if let Node::Use { name, .. } = child {
@@ -568,6 +571,7 @@ pub(crate) fn reachable_component_uses(
             }
         }
     }
+    let mut keyed = BTreeSet::new();
     while let Some(name) = pending.pop() {
         if keyed.insert(name) {
             if let Some(c) = by_name.get(name) {

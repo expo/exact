@@ -97,6 +97,8 @@ pub fn inline(file: &File) -> Result<Vec<Node>, SyntaxError> {
 pub struct Expanded {
     /// The root, with the children's declarations appended.
     pub root: Component,
+    /// Keyed tasks with props substituted for clock analysis. Only their definitions emit timers.
+    pub framed_tasks: Vec<crate::ast::Task>,
     /// At-read instance expressions available for sharing during lowering.
     pub thunks: Vec<Thunk>,
     /// For each of `root.states`, what owns it.
@@ -540,6 +542,7 @@ fn expand_prepared(
         extra_resources: Vec::new(),
         extra_mutations: Vec::new(),
         extra_tasks: Vec::new(),
+        framed_tasks: Vec::new(),
         owned: Vec::new(),
         requests: BTreeMap::new(),
         route_entry: None,
@@ -603,6 +606,7 @@ fn expand_prepared(
     let errors = ctx.errors;
     let expanded = Expanded {
         root,
+        framed_tasks: ctx.framed_tasks,
         thunks: ctx.thunks,
         owners,
         instances: ctx.instances,
@@ -677,6 +681,7 @@ struct Ctx<'a> {
     extra_mutations: Vec<MutationDecl>,
     /// Component-owned `task`s lifted into the root (`owned::lift_tasks`).
     extra_tasks: Vec<crate::ast::Task>,
+    framed_tasks: Vec<crate::ast::Task>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
     /// `Expanded::requests`.

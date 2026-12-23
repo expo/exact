@@ -374,3 +374,50 @@ fn a_keyed_task_needs_one_supported_frame() {
     assert_eq!(err.id, "syntax-child-request-place");
     assert!(err.message.contains("component `key=`"), "{err}");
 }
+
+#[test]
+fn a_constant_delay_is_checked_at_the_keyed_childs_task() {
+    let source = KEYED_CARD
+        .replace("id == \"invalid\" ? 0 : 1000", "100 + 200")
+        .replace("check when id == \"invalid\"", "check when !revealed");
+    let runner = boot(contract::compile(&source).unwrap()).unwrap();
+    assert_eq!(runner.timer_due_ms(), Some(300.));
+    let bad = source.replace("100 + 200", "100 - 100");
+    let error = contract::compile(&bad).unwrap_err();
+    assert_eq!(error.id, "lower-timer-interval");
+    assert!(bad
+        .lines()
+        .nth(error.span.line as usize - 1)
+        .unwrap()
+        .contains("100 - 100"));
+}
+
+#[test]
+fn keyed_tasks_cannot_read_the_clock_at_commit() {
+    let card = format!("fn clock() -> number = performanceNow()\n{KEYED_CARD}")
+        .replace(
+            "  action reveal:",
+            "  derive now = clock()\n  action reveal:",
+        )
+        .replace("title=title", "title=performanceNow().toString()");
+    contract::compile(&card).unwrap();
+    for (gate, delay, id) in [
+        (
+            "when performanceNow() > 0",
+            "3000",
+            "analyze-task-gate-clock",
+        ),
+        ("key=now", "3000", "analyze-task-gate-clock"),
+        ("key=id", "clock()", "analyze-task-delay-clock"),
+        ("when title == \"first\"", "3000", "analyze-task-gate-clock"),
+    ] {
+        let source = card
+            .replace("hint mount", &format!("hint {gate}"))
+            .replace("3000, reveal", &format!("{delay}, reveal"));
+        assert_eq!(
+            contract::compile(&source).err().expect(gate).id,
+            id,
+            "{gate}"
+        );
+    }
+}

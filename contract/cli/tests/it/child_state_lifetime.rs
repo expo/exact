@@ -150,6 +150,15 @@ fn a_component_key_owns_the_child_and_its_descendants() {
 }
 
 #[test]
+fn an_unused_keyed_call_keeps_the_only_live_call_inline() {
+    let plain = KEYED_CARD.replace(" key=selected", "");
+    let unused = format!("{plain}\ncomponent Unused:\n  view:\n    Card(key=\"unused\") key=1\n");
+    let plan = contract::compile(&unused).unwrap();
+    assert!(plan.component_defs.is_empty());
+    assert!(plan.encode() == contract::compile(&plain).unwrap().encode());
+}
+
+#[test]
 fn a_component_key_checks_the_same_values_as_a_row_key() {
     let bad = KEYED_CARD.replace("key=selected", "key=[selected]");
     assert_eq!(contract::compile(&bad).unwrap_err().id, "type-each-key");
