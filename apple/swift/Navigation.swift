@@ -1449,3 +1449,22 @@ private func isRefreshControlHook(_: some UIView, _: UIView) -> Bool { false }
 
 func searchDetailStack(_: some UINavigationController, _: [UIViewController]) -> [UIViewController]?
 { nil }
+
+@MainActor func routePresentationOwner(
+  _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool
+) -> UIViewController? {
+  guard let page = host.controllers[entry.visit], let nav = page.navigationController,
+    nav.topViewController === page, !host.modals.isRetiring(nav)
+  else { return nil }
+  if entry.modal_group != 0 {
+    let group = entry.modal_group
+    guard host.modals.navigation[group] === nav,
+      !starting || host.modals.dismissalOwners[group] == nil,
+      nav.presentingViewController != nil
+    else { return nil }
+  }
+  if starting && (host.settledTop(nav) !== page || nav.presentedViewController != nil) {
+    return nil
+  }
+  return page
+}

@@ -102,9 +102,15 @@ pub struct Failure(Cause);
 enum Cause {
     Report(Value),
     PageLimit,
+    Retired,
 }
 
 impl Failure {
+    /// A withdrawn mutation releases its pending slot without running either handler.
+    pub fn retired() -> Self {
+        Self(Cause::Retired)
+    }
+
     pub fn page_limit() -> Self {
         Self(Cause::PageLimit)
     }
@@ -126,6 +132,7 @@ impl Failure {
     fn report(&self) -> &Value {
         match &self.0 {
             Cause::Report(value) => value,
+            Cause::Retired => unreachable!("a retired mutation has no failure report"),
             Cause::PageLimit => unreachable!("a page limit traps before staging its failure"),
         }
     }

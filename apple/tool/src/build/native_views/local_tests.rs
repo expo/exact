@@ -477,13 +477,13 @@ typealias SceneNativeEvent = ExactNativeAction
 func exact_app_modules_take(
     _ session: UnsafeMutableRawPointer, _ owner: UnsafeMutableRawPointer,
     _ activated: Bool,
-    _ issue: (UnsafeMutableRawPointer?, UInt64, UInt64, UInt64, UInt64, Bool,
+    _ issue: (UnsafeMutableRawPointer?, UInt64, UInt64, UInt64, UInt64, Bool, UInt32, UInt32,
               UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int) -> Void,
     _ cancel: (UnsafeMutableRawPointer?, UInt64) -> Void
 ) {
     let name: StaticString = "local/one.read"
     let args: StaticString = #"{"default":"retired"}"#
-    issue(owner, 42, 1, 1, 1, false, name.utf8Start, name.utf8CodeUnitCount,
+    issue(owner, 42, 1, 1, 1, false, 0, 0, name.utf8Start, name.utf8CodeUnitCount,
           args.utf8Start, args.utf8CodeUnitCount)
 }
 func exact_app_modules_live(_ session: UnsafeMutableRawPointer, _ id: UInt64) -> Bool { false }

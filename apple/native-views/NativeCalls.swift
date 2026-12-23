@@ -3,6 +3,10 @@ import Foundation
 import struct ExactModules.CallContext
 import enum ExactModules.ModuleCallError
 
+#if !os(macOS)
+  import UIKit
+#endif
+
 extension ExactSDKHost: ModuleServiceLifetime {}
 
 @MainActor func activateNativeModules(_ view: SessionView) {
@@ -14,7 +18,9 @@ extension SessionView {
     guard let session else { return }
     exact_app_modules_take(
       session, Unmanaged.passUnretained(self).toOpaque(), activated,
-      { raw, ticket, sessionID, generation, owner, gesture, name, size, bytes, length in
+      {
+        raw, ticket, sessionID, generation, owner, gesture, node, mount, name, size, bytes, length
+        in
         guard let raw, let name, let bytes else { return }
         let target = String(decoding: UnsafeBufferPointer(start: name, count: size), as: UTF8.self)
         let arguments = Data(bytes: bytes, count: length)
@@ -24,7 +30,7 @@ extension SessionView {
             sessionId: sessionID, generation: generation, owner: owner, requestId: ticket,
             origin: gesture ? .userGesture : .app, userActivation: gesture,
             foreground: view.window != nil)
-          view.startNativeRequest(context, target, arguments)
+          view.startNativeRequest(context, target, arguments, node, mount)
         }
       },
       { raw, ticket in
@@ -40,7 +46,7 @@ extension SessionView {
   }
 
   @MainActor private func startNativeRequest(
-    _ context: CallContext, _ target: String, _ arguments: Data
+    _ context: CallContext, _ target: String, _ arguments: Data, _ node: UInt32, _ mount: UInt32
   ) {
     guard let session else { return }
     let host = AppModuleHost.owned(by: self)
@@ -59,7 +65,12 @@ extension SessionView {
       else { return false }
       return exact_app_modules_live(session, id)
     }
-    services.begin(context, live: live)
+    #if os(macOS)
+      services.begin(context, live: live)
+    #else
+      let resolve = context.userActivation ? presentationOrigin(node, mount) : nil
+      services.begin(context, resolve: resolve, live: live)
+    #endif
     host.requests[id] = Task { @MainActor [weak self, weak host] in
       defer { services.retire(id) }
       guard let host, !Task.isCancelled else { return }
@@ -100,6 +111,12 @@ extension SessionView {
         AppModuleHost.attached(to: self) === host,
         host.requests.removeValue(forKey: id) != nil
       else { return }
+      #if !os(macOS)
+        guard services.ownsPresentation(id) else {
+          if exact_app_modules_retire(session, id) { self.take() }
+          return
+        }
+      #endif
       let accepted = result.withUnsafeBytes { bytes in
         exact_app_modules_reply(
           session, id, success, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
@@ -113,10 +130,19 @@ extension SessionView {
 func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {
   guard let host = AppModuleHost.attached(to: view) else { return }
   host.applied(accepted)
-  guard let session = view.session, !host.commands.isEmpty else { return }
+  guard let session = view.session else { return }
+  var changed = false
+  #if !os(macOS)
+    if accepted, let services = host.services as? ExactSDKHost,
+      let id = services.retireDetachedPresentation()
+    {
+      host.requests.removeValue(forKey: id)?.cancel()
+      changed = exact_app_modules_retire(session, id)
+    }
+  #endif
+  guard changed || !host.commands.isEmpty else { return }
   let commands = host.commands
   host.commands.removeAll()
-  var changed = false
   for (ticket, apply) in commands {
     guard exact_app_modules_live(session, ticket) else { continue }
     let success = accepted && apply()
@@ -129,3 +155,43 @@ func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {
     DispatchQueue.main.async { [weak view] in view?.take() }
   }
 }
+
+#if !os(macOS)
+  extension SessionView {
+    // Capture the controller before applying the press's edits. A later lookup
+    // may find a new visit or a reopened dialog at the same node number.
+    private func presentationOrigin(_ node: UInt32, _ generation: UInt32)
+      -> (Bool) -> UIViewController?
+    {
+      let owner = presentationOwner(node, generation, starting: false)
+      return { [weak self, weak owner] starting in
+        guard let self, let owner,
+          self.presentationOwner(node, generation, starting: starting) === owner
+        else { return nil }
+        return owner
+      }
+    }
+
+    private func presentationOwner(_ node: UInt32, _ generation: UInt32, starting: Bool)
+      -> UIViewController?
+    {
+      guard let snapshot, snapshot.node(node)?.generation == generation,
+        !starting || snapshot.acceptsTarget(node, generation: generation)
+      else { return nil }
+      var at = Int64(node)
+      while let id = UInt32(exactly: at) {
+        if let resolve = dialogPresentationOwner(self, id) { return resolve() }
+        if let entry = entryByNode[id] { return routePresentationOwner(self, entry, starting) }
+        at = snapshot.parent(id)
+      }
+      return window?.rootViewController
+    }
+  }
+
+  @MainActor private func dialogPresentationOwner(_: some UIView, _: UInt32)
+    -> (() -> UIViewController?)?
+  { nil }
+  @MainActor private func routePresentationOwner(_: some UIView, _: ExactSceneEntry, _: Bool)
+    -> UIViewController?
+  { nil }
+#endif

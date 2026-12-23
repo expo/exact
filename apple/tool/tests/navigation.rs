@@ -1132,3 +1132,85 @@ fn check_scroll_clearance(
     result?;
     deleted
 }
+
+#[test]
+#[ignore = "presents a UIKit picker from a nested route and retires the draft"]
+fn sheet_picker_respects_the_originating_action() -> Result<()> {
+    let dir = tempfile::tempdir_in(root().join("target")).unwrap();
+    let app = dir.path();
+    let module = app.join("modules/cropper");
+    fs::create_dir_all(module.join("ios")).unwrap();
+    let badge = root().join("apps/badge");
+    fs::copy(badge.join("app.json"), app.join("app.json")).unwrap();
+    fs::copy(
+        badge.join("modules/cropper/module.contract"),
+        module.join("module.contract"),
+    )
+    .unwrap();
+    fs::copy(
+        root().join("apple/tool/tests/navigation/Cropper.swift"),
+        module.join("ios/Cropper.swift"),
+    )
+    .unwrap();
+    let source = include_str!("navigation/nested-sheet.contract")
+        .replace("type Rect =", "use { edit, Crop } from \"local/cropper\"\ntype Rect =")
+        .replace("  action open:", r#"  state draft = 0
+  state outcome = "new"
+  mutation result as shape Crop then finish
+  mutation covered as shape Crop
+  action change:
+    draft = draft + 1
+  action attach:
+    send result = edit()
+  action finish:
+    match result:
+      some(value):
+        outcome = value.token == "" ? "cancelled" : value.size
+      none:
+        outcome = "empty"
+  action replace:
+    draft = 2
+    outcome = "new"
+  action open:
+    send covered = edit()"#)
+        .replace("            button press=options:", r#"            text (failed(covered) ? "Root refused" : "Root waiting")
+            button press=options:"#)
+        .replace("            column id=", r#"            column height=40
+            button "Change" press=change
+            if draft < 2:
+              button "Attach" press=attach
+              button "Replace" press=replace
+            else:
+              button "Attach new" press=attach
+            text `Draft ${draft} ${pending(result) ? "pending" : failed(result) ? "failed" : outcome}`
+            button "Dialog" commandfor="editor" command="show-modal"
+            dialog id="editor" aria-label="Editor" width=300 height=260:
+              column height=50
+              button "Add" press=attach
+              button "Close" commandfor="editor" command="close"
+            column id="#);
+    let path = app.join("app.contract");
+    fs::write(&path, source).unwrap();
+    let product = build::build_path(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "apple-navigation",
+        &path,
+        true,
+    )?;
+    let mut device = Simulator::named("sheet-picker")?;
+    let result = (|| -> Result<_> {
+        device.install(&product)?;
+        read_navigation(&mut device, &product, &["--nested-sheet", "picker"])
+    })();
+    let deleted = device.delete();
+    let row = result?;
+    deleted?;
+    eprintln!("{row}");
+    assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+    assert_eq!(row["geometry"].as_array().unwrap().len(), 2, "{row}");
+    Ok(())
+}
