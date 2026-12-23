@@ -210,8 +210,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   search. Limit the UTF-8 payload plus four bytes per name to 1 MiB.
   Keep pages available beyond either limit. Issue no entry keys,
   retire none and read no metadata or contents for this list.
-  Virtualize and filter the result in Contract. Escape keeps the
-  page usable. On selection, find the exact name in a fresh listing
+  Virtualize and filter the result in Contract. For a single
+  selection, reveal the exact name at its new position. Start at
+  the first name if the entry is missing or the filter changes.
+  Escape keeps the page selection after moving through the names.
+  On selection, find the exact name in a fresh listing
   before paging. Reveal it by its new key without opening it. Show
   an empty selection if the name disappeared. A name identifies
   the current entry only. [Check cancellation, insertion, removal,
