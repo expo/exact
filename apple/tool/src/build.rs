@@ -704,9 +704,8 @@ fn build_at(
             hooks.field_keys = is_resident || selection::window_keys(&plan);
             hooks.hover = is_resident || selection::listens(&plan, EventKind::Hover);
         }
-        let field_input = reloadable
-            || own.config.field_length
-            || selection::field_handles(&plan, EventKind::Input);
+        let limited = reloadable || own.config.field_length;
+        let field_input = limited || selection::field_handles(&plan, EventKind::Input);
         flags.field_input = field_input || flags.field_change || own.config.composition;
         hooks.select_gestures(&plan, &own, resident);
         own.config.gestures = hooks.gestures;

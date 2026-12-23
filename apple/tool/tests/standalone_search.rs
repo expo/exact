@@ -377,7 +377,14 @@ struct Runner {
     snap.hints[1]!.editor_events = 2
     compose()
     host.textInputDidChangeSelection(field)
+    // After a handled source, the run loop drains the main queue before it calls the observer.
+    var context = CFRunLoopSourceContext()
+    context.perform = { _ in }
+    let source = CFRunLoopSourceCreate(nil, 0, &context)!
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+    CFRunLoopSourceSignal(source)
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+    CFRunLoopSourceInvalidate(source)
     check(host.completions == ["helhel"], "report the limited composition as completed")
     snap.hints[1]!.editor_events = 0
 
