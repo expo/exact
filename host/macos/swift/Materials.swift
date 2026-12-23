@@ -101,12 +101,12 @@ private final class MacMaterialView: NSView {
       view.blendingMode = .withinWindow
       view.state = .followsWindowActiveState
       view.wantsLayer = true
+      view.layer?.cornerCurve = .continuous
       return view
     }
     if blur.material != style { blur.material = style }
     if let layer = blur.layer, layer.cornerRadius != radius {
       layer.cornerRadius = radius
-      layer.cornerCurve = .continuous
       layer.masksToBounds = radius > 0
     }
   }

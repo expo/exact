@@ -90,6 +90,11 @@ extension ExactMacAppDelegate {
     checkRadius("clear", 16, .continuous)
     checkRadius("open", 5, .circular)
     checkRadius("capsule", 16, .continuous)
+    if let blur = control("capsule").subviews.first?.subviews.first as? NSVisualEffectView {
+      require(
+        blur.layer?.cornerRadius == 16 && blur.layer?.cornerCurve == .continuous,
+        "the blur fallback lost the capsule curve")
+    }
     checkRadius("glass", 12, .continuous)
     press("quiet")
     checkRadius("pill", 0, .continuous)
