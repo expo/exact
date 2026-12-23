@@ -611,7 +611,7 @@ extension SessionView {
       if !whole && (previous !== view || (checkGlass && glass !== macGlassContent(view))) {
         movedParents.insert(id)
       }
-      if !fresh || (node.flags & SceneFlag.suppressFocusRing) != 0 {
+      if !fresh || macSuppressesFocusRing(node.flags) {
         syncMacFocusRing(view, node.flags)
       }
       if !fresh || macHasTitle(snapshot, id) { applyMacTitle(view, snapshot, id) }
@@ -1228,8 +1228,7 @@ extension SessionView {
 
       if let control = box as? SceneControlView {
         // AppKit keeps the focus ring's shape until the view moves or resizes.
-        if node.flags & SceneFlag.suppressFocusRing == 0, control.window?.firstResponder === control
-        {
+        if control.window?.firstResponder === control, !macSuppressesFocusRing(node.flags) {
           control.noteFocusRingMaskChanged()
         }
         bindDragLink(control, node, snapshot)
