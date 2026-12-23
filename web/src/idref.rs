@@ -1,4 +1,4 @@
-//! IDs and native references are proved from the expanded plan.
+//! Prove IDs and native references from plan sites and their component calls.
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
 use exact_kernel_style::PropId;
@@ -211,6 +211,108 @@ pub(crate) struct Declarations {
     dynamic: Vec<usize>,
     constants: BTreeMap<String, Vec<usize>>,
     open: Vec<(usize, IdText)>,
+    calls: std::cell::OnceCell<BTreeMap<usize, CallIds>>,
+}
+
+type CallIds = BTreeMap<String, usize>;
+
+impl Declarations {
+    // Only the same expression in the same body reads the same arguments on
+    // every call. Leave the declaration open for all other lookups.
+    fn label_ids(&self, plan: &Plan, site: usize, id: PropId) -> Option<(usize, &CallIds)> {
+        if id != PropId::AccessibilityLabelledBy || plan.component_defs.is_empty() {
+            return None;
+        }
+        let arm = plan.node(NodesId(site as u32)).arm?;
+        let code = plan.code(binding(plan, site, id)?.expr);
+        let &(target, _) = self.open.iter().find(|(target, _)| {
+            plan.node(NodesId(*target as u32)).arm == Some(arm)
+                && binding(plan, *target, PropId::Id).is_some_and(|b| plan.code(b.expr) == code)
+        })?;
+        Some((target, self.call_ids(plan).get(&target)?))
+    }
+
+    fn call_ids(&self, plan: &Plan) -> &BTreeMap<usize, CallIds> {
+        self.calls
+            .get_or_init(|| self.collect_ids(&plan.unselected()))
+    }
+
+    fn collect_ids(&self, plan: &Plan) -> BTreeMap<usize, CallIds> {
+        let callers = Scope::id_calls(plan);
+        let mut calls = BTreeMap::new();
+        let mut scopes = BTreeMap::new();
+        for &(site, _) in &self.open {
+            let Some(arm) = plan.node(NodesId(site as u32)).arm else {
+                continue;
+            };
+            let Some(copies) = scopes.entry(arm).or_insert_with(|| callers(arm)) else {
+                continue;
+            };
+            let code = binding(plan, site, PropId::Id).unwrap().expr;
+            if let Some(names) = call_texts(plan, copies, code) {
+                calls.insert(site, names);
+            }
+        }
+        // A light DOM mount skips its exN- prefix on names that already
+        // carry it. Either side of a collision could be a call argument.
+        let prefixes = self.open.iter().map(|(_, text)| match text {
+            IdText::Constant(s) | IdText::Edges { prefix: s, .. } => s,
+        });
+        let mut names = calls
+            .values()
+            .flat_map(CallIds::keys)
+            .chain(self.constants.keys())
+            .chain(prefixes);
+        if names.any(|s| matches!(s.as_bytes(), [b'e', b'x', b'0'..=b'9', ..])) {
+            calls.clear();
+        }
+        calls
+    }
+
+    fn check_label(
+        &self,
+        plan: &Plan,
+        target: usize,
+        names: &CallIds,
+        name: &str,
+    ) -> Result<(), String> {
+        if names.get(name) != Some(&1) {
+            return Err(repeated_target(name));
+        }
+        if let Some(&other) = self.constants.get(name).and_then(|sites| sites.first()) {
+            return Err(duplicate(plan, name, &[target, other]));
+        }
+        let calls = self.call_ids(plan);
+        for (other, text) in &self.open {
+            match calls.get(other) {
+                Some(calls) if *other != target && calls.contains_key(name) => {
+                    return Err(duplicate(plan, name, &[target, *other]));
+                }
+                None if text.could_be(name) => return Err(ambiguous(name)),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+fn call_texts(plan: &Plan, copies: &[Scope], code: Code) -> Option<CallIds> {
+    let mut names = CallIds::new();
+    for scope in copies {
+        let IdText::Constant(text) = crate::expr::id_text(plan, code, scope)? else {
+            return None;
+        };
+        // Host-generated IDs need not have an authored declaration.
+        if text.is_empty()
+            || text.starts_with("_exact_")
+            || text == "exact-root"
+            || text.bytes().any(|c| c == b'@' || c.is_ascii_whitespace())
+        {
+            return None;
+        }
+        *names.entry(text).or_default() += 1;
+    }
+    Some(names)
 }
 
 fn declarations<'a>(plan: &'a Plan) -> &'a Declarations {
@@ -323,6 +425,10 @@ fn repeated_target(name: &str) -> String {
     format!("id reference {name:?} target repeats with the same id in several copies; pass each copy a different constant prefix")
 }
 
+fn ambiguous(name: &str) -> String {
+    format!("id reference {name:?} non-constant id could take the same value; use a constant id or distinct literal prefix or suffix")
+}
+
 fn unique_constant(plan: &Plan, name: &str) -> Result<usize, String> {
     let declarations = declarations(plan);
     let sites = declarations
@@ -343,7 +449,7 @@ fn unique_constant(plan: &Plan, name: &str) -> Result<usize, String> {
         .iter()
         .any(|(_, text)| text.could_be(name))
     {
-        return Err(format!("id reference {name:?} non-constant id could take the same value; use a constant id or distinct literal prefix or suffix"));
+        return Err(ambiguous(name));
     }
     Ok(site)
 }
@@ -561,7 +667,15 @@ pub(super) fn reference_target(
             return Ok(target);
         }
     }
-    existing_target(plan, Some(site), name)
+    let existing = existing_target(plan, Some(site), name);
+    if existing.is_err() {
+        let ids = declarations(plan);
+        if let Some((target, names)) = ids.label_ids(plan, site, id) {
+            ids.check_label(plan, target, names, name)?;
+            return Ok(target);
+        }
+    }
+    existing
 }
 
 pub(super) fn alert_id(plan: &Plan, site: usize) -> Result<String, String> {
@@ -626,6 +740,11 @@ pub(super) fn expression(
             .flatten()
         {
             resolve(&text)?
+        } else if let Some((target, names)) = declarations(plan).label_ids(plan, site, id) {
+            for name in names.keys() {
+                declarations(plan).check_label(plan, target, names, name)?;
+            }
+            retained()?
         } else {
             let reference = crate::expr::lower(plan, binding.expr, scope)?;
             match crate::expr::finite(plan, binding.expr, scope, &mut |v| resolve(v.text())) {

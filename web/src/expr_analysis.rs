@@ -149,6 +149,10 @@ pub(super) fn proof_read(
             proof
         }
     };
+    // A cached prop can carry much more text than its printed derive name.
+    if let Some(super::IdText::Constant(text)) = id_text.as_deref() {
+        scope.spend(text.len())?;
+    }
     Ok(Entry {
         value,
         id_text,
@@ -172,7 +176,7 @@ pub(crate) fn id_text(plan: &Plan, code: Code, scope: &Scope) -> Option<super::I
     let mut scope = scope.clone();
     scope.alternatives = true;
     scope.prove_id_text = true;
-    scope.proof_derives = Some(Default::default());
+    scope.proof_derives.get_or_insert_default();
     scope.string_choices = false;
     scope.finite_items = false;
     lower_checked(plan, code, &scope, None, &mut false, None)
@@ -243,6 +247,45 @@ impl Scope {
 
     pub fn at_arm(plan: &Plan, arm: impl Into<Option<ArmsId>>) -> Self {
         Self::default().with_arms(plan, plan.lexical_arms(arm.into()))
+    }
+
+    // Only component carriers can lead back to unconditional calls. A loop or
+    // branch on any path leaves the declaration to the ordinary row checks.
+    pub(crate) fn id_calls<'a>(plan: &'a Plan) -> impl Fn(ArmsId) -> Option<Vec<Self>> + 'a {
+        fn calls(plan: &Plan, arm: Option<ArmsId>, root: &Scope) -> Option<Vec<Scope>> {
+            let Some(arm) = arm else {
+                return Some(vec![root.clone()]);
+            };
+            root.spend(plan.component_uses.len()).ok()?;
+            let mut scopes = Vec::new();
+            for call in &plan.component_uses {
+                let def = plan.component_def(call.def);
+                if def.arm != arm {
+                    continue;
+                }
+                for caller in calls(plan, plan.caller_arm(call), root)? {
+                    root.spend(
+                        std::mem::size_of::<Scope>()
+                            + def.props.len as usize * std::mem::size_of::<Proof>(),
+                    )
+                    .ok()?;
+                    let mut body = Scope::at_arm(plan, arm);
+                    body.budget.clone_from(&root.budget);
+                    let mut props = BTreeMap::new();
+                    // Prop text can complete an ID template without making the
+                    // prop a general constant for string operations.
+                    for (prop, arg) in def.props.iter().zip(call.args.iter()) {
+                        let text = id_text(plan, plan.arg(arg).expr, &caller);
+                        props.insert(prop.0, (None, text.map(Box::new)));
+                    }
+                    body.proof_derives = Some(Rc::new(RefCell::new(props)));
+                    scopes.push(body);
+                }
+            }
+            (!scopes.is_empty()).then_some(scopes)
+        }
+        let root = Self::default().probe();
+        move |arm| calls(plan, Some(arm), &root)
     }
 
     pub(crate) fn at_use(plan: &Plan, caller: &exact_plan::ComponentUsesRow) -> Self {

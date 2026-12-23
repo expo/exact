@@ -743,7 +743,17 @@ fn refused(source: &str, reason: &str) {
     let (_temp, mut request) = fixture(source);
     for development in [false, true] {
         request.development = development;
-        crate::regressions_tests::refused(&request, reason);
+        let result = crate::build_unmeasured(&request);
+        assert_eq!(result.exit_code, 1, "{source}");
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|d| d.id == "web.static-required" && d.message.contains(reason)),
+            "{source}\n{:?}",
+            result.findings
+        );
+        assert!(!request.out.exists());
     }
 }
 
@@ -786,14 +796,108 @@ fn shared_calls_and_alerts_use_one_document_id_space() {
 
     let labels = entries("", "text title id=labelID");
     refused(&labels.replace("b-label", "a-label"), "matches 2 elements");
-    let local = entries(
-        "",
-        "text title id=labelID\n      input aria-labelledby=labelID",
+}
+
+const FIELD: &str = "text title id=labelID\n      input aria-labelledby=labelID";
+
+#[test]
+fn shared_labels_resolve_each_call_and_keep_the_alert_targets() {
+    let combined = entries("", FIELD);
+    let source = combined.replace(ALERTS, "");
+    let heading = source.replace(
+        "text title id=labelID",
+        "Label(title=title, target=labelID)",
+    )
+        + "\ncomponent Label(title: string, target: string):\n  view:\n    h2 title id=target\n";
+    let forwarded = form(
+        r#"button "Flip" press=flip
+      Entry(title=(on ? "Updated" : "Front"), prefix="a")
+      Entry(title="Back", prefix="b")
+
+component Entry(title: string, prefix: string):
+  view:
+    column:
+      Field(title=title, prefix=prefix)
+
+component Field(title: string, prefix: string):
+  view:
+    column:
+      text title id=`${prefix}-label`
+      input aria-labelledby=`${prefix}-label`"#,
     );
-    refused(
-        &local.replace("b-label", "a-label"),
-        r#"id reference "a-label""#,
+    for valid in [&combined, &source, &heading, &forwarded] {
+        let (_temp, mut request) = fixture(valid);
+        for development in [false, true] {
+            request.development = development;
+            let site = prepare(&request).unwrap_or_else(|err| panic!("{valid}\n{err:?}"));
+            let body = std::str::from_utf8(&site.files["index.html"]).unwrap();
+            if !development && valid != &forwarded {
+                assert!(!body.contains("<script"));
+            }
+            if valid == &combined {
+                alert_targets(body);
+            }
+            let mut fields = body.split("<input ").skip(1);
+            for (id, name) in [("a-label", "Front"), ("b-label", "Back")] {
+                let target = format!(r#" id="{id}""#);
+                assert_eq!(body.matches(&target).count(), 1);
+                let (_, tag) = body.split_once(&target).unwrap();
+                let (_, label) = tag.split_once('>').unwrap();
+                assert!(label.starts_with(&format!("{name}</")), "{label}");
+                let input = fields.next().unwrap().split_once('>').unwrap().0;
+                assert!(
+                    input.contains(&format!(r#"aria-labelledby="{id}""#)),
+                    "{input}"
+                );
+            }
+            assert!(fields.next().is_none());
+        }
+    }
+}
+
+#[test]
+fn shared_labels_require_unconditional_calls_and_distinct_targets() {
+    let source = entries("", FIELD);
+    refused(&source.replace("b-label", "a-label"), "target repeats");
+    let other = entries("      text \"Other\" id=\"a-label\"\n", FIELD);
+    refused(&other, "distinct id");
+    let open = entries("      text \"Other\" id=name\n", FIELD).replacen(
+        "  view:",
+        "  state name = \"other\"\n  view:",
+        1,
     );
+    refused(&open, "non-constant id could take the same value");
+
+    let competing = entries(
+        "      Extra(target=\"a-label\")\n      Extra(target=\"other\")\n",
+        FIELD,
+    )
+        + "\ncomponent Extra(target: string):\n  view:\n    text \"Other\" id=target\n";
+    refused(&competing, "declared more than once");
+    for id in ["_exact_alert_2", "exact-root", "row@2", "ex1-b-label"] {
+        refused(
+            &source.replacen("a-label", id, 1),
+            "matches target sites []",
+        );
+    }
+    for invalid in [
+        entries("      text \"Other\" id=\"ex1-a-label\"\n", FIELD),
+        source.replace("id=labelID", "id=title"),
+        source.replacen(
+            "      Entry",
+            "      for n in [1, 2] key=n:\n        Entry",
+            1,
+        ),
+        source.replacen("      Entry", "      if true:\n        Entry", 1),
+        source.replace("text title", "if true:\n        text title"),
+        source.replace("\"a-label\"", "name").replacen(
+            "  view:",
+            "  state name = \"a-label\"\n  view:",
+            1,
+        ),
+    ] {
+        refused(&invalid, "matches target sites []");
+    }
 }
 
 #[test]
