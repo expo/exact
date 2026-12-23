@@ -13,12 +13,15 @@ internal class ExactExternalLink {
         nodeId: Int,
         gen: Int,
         nowMs: Long,
-        mouse: String,
     ) {
-        if (PRESS_DETAIL && mouse.isNotEmpty()) {
-            Native.nativeEvent(handle, rev, nodeId, gen, ACTIVATE, mouse, nowMs)
-        } else {
-            Native.press(handle, rev, nodeId, gen, nowMs)
-        }
+        Native.press(handle, rev, nodeId, gen, nowMs)
     }
+}
+
+@Suppress("UNUSED_PARAMETER")
+internal fun ExactExternalLink.dispatchPress(
+    activity: ExactActivity, appHandle: Long, handle: Long,
+    rev: Long, nodeId: Int, gen: Int, nowMs: Long, mouse: String,
+) {
+    Native.nativeEvent(handle, rev, nodeId, gen, ACTIVATE, mouse, nowMs)
 }

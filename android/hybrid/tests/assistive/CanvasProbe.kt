@@ -215,10 +215,10 @@ class CanvasProbe : Instrumentation() {
         val frames = CountDownLatch(if (ValueAnimator.areAnimatorsEnabled()) 4 else 2)
         var recordings = 0
         val counts = mutableListOf<Int>()
+        val scene = SceneState()
         lateinit var view: ExactCanvasView
         try {
             onMain {
-                val scene = SceneState()
                 scene.roots = intArrayOf(1)
                 scene.nodes[1] = SceneNode(1).apply {
                     flags = FLAG_SCROLLS
@@ -240,7 +240,7 @@ class CanvasProbe : Instrumentation() {
                     ExactVectorRenderer(activity.assets), ExactThemeState(),
                     onPress = { _, _, _ -> counts.add(0) }, onScrollReport = { _, _ -> },
                     onGestureCommit = { _, id, _, kind, payload ->
-                        check(id == 2 && kind == ACTIVATE)
+                        check(id == 2 && pointerPress(kind, payload))
                         counts.add(payload.removePrefix("0,0,0,").toInt())
                     },
                     onLocalScroll = {},
@@ -256,18 +256,21 @@ class CanvasProbe : Instrumentation() {
             }
             check(ready.await(5, TimeUnit.SECONDS)) { "Missing initial hardware frame" }
             val now = SystemClock.uptimeMillis()
-            fun tap(at: Long) {
-                for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                    val event = MotionEvent.obtain(at, at, action, 12f, 12f, 0)
-                    event.source = InputDevice.SOURCE_TOUCHSCREEN
-                    try {
-                        check(view.dispatchTouchEvent(event))
-                    } finally {
-                        event.recycle()
-                    }
+            fun touch(at: Long, action: Int, x: Float = 12f, source: Int = InputDevice.SOURCE_TOUCHSCREEN) {
+                val event = MotionEvent.obtain(at, at, action, x, 12f, 0)
+                event.source = source
+                try {
+                    check(view.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
                 }
             }
+            fun tap(at: Long) {
+                touch(at, MotionEvent.ACTION_DOWN)
+                touch(at, MotionEvent.ACTION_UP)
+            }
             onMain {
+                check(!pointerPress(ACTIVATE, "")) // An app-owned native view called events.press().
                 check(recordings > 0)
                 recordings = 0
                 view.viewTreeObserver.addOnDrawListener { frames.countDown() }
@@ -280,8 +283,27 @@ class CanvasProbe : Instrumentation() {
                 }
                 tap(now + 100)
                 check(view.accessibilityNodeProvider.performAction(2, AccessibilityNodeInfo.ACTION_CLICK, null))
-                tap(now + 100 + ViewConfiguration.getDoubleTapTimeout() + 1)
-                check(counts == listOf(1, 2, 0, 1)) { "Click counts $counts" }
+                val start = now + 101 + ViewConfiguration.getDoubleTapTimeout()
+                tap(start)
+                touch(start + 10, MotionEvent.ACTION_DOWN)
+                touch(start + 20, MotionEvent.ACTION_MOVE, 240f)
+                touch(start + 30, MotionEvent.ACTION_UP, 240f)
+                tap(start + 60)
+                touch(start + 70, MotionEvent.ACTION_DOWN)
+                touch(start + 80, MotionEvent.ACTION_CANCEL)
+                tap(start + 90)
+                touch(start + 100, MotionEvent.ACTION_DOWN, source = InputDevice.SOURCE_KEYBOARD)
+                touch(start + 110, MotionEvent.ACTION_UP, source = InputDevice.SOURCE_KEYBOARD)
+                tap(start + 120)
+                check(counts == listOf(1, 2, 0, 1, 1, 1, 0, 1)) { "Click counts $counts" }
+                if (ValueAnimator.areAnimatorsEnabled()) {
+                    scene.entries.add(SceneEntry(1, 1, 0, 0f, 200f, 0, 0, 0, 0, true, false, false, isBackTop = true))
+                    view.onPredictiveBackStarted(ExactPredictiveBack.EDGE_LEFT, 12f, false)
+                    tap(start + 140)
+                    view.cancelPredictiveBackImmediate()
+                    tap(start + 180)
+                    check(counts.size == 9 && counts.last() == 1) { "After predictive back: $counts" }
+                }
             }
             checkGlassPixels(activity)
         } finally {

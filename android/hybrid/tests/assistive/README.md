@@ -36,12 +36,12 @@ probe=android/hybrid/tests/assistive
 set --
 for file in "$host"/*.kt; do
     case "$file" in
-        */MaterialBackdropStub.kt|*/Tier2Shaper.kt|*/PressDetailStub.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
+        */ExactPredictiveBackStub.kt|*/MaterialBackdropStub.kt|*/Tier2Shaper.kt|*/PressDetailStub.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
     esac
     set -- "$@" "$file"
 done
 kotlinc -jvm-target 17 -classpath "$sdk" -d "$out/test.jar" "$@" \
-    "$host/press/PressDetail.kt" \
+    "$host/press/PressDetail.kt" "$host"/predictiveback/*.kt \
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \
     "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" "$host/scroll/RoundedClips.kt" \
     "$host/glass/MaterialBackdrop.kt" "$host/dialogs/SheetDetentState.kt" "$probe/CanvasProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt

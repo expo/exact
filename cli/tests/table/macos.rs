@@ -137,6 +137,72 @@ fn press_detail_requires_a_host_that_counts_clicks() {
         let (out, _) = run(cmd, files);
         assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
     }
+    let (linux, _) = run("exact check linux", files);
+    assert_eq!(linux.verdict, Verdict::Findings);
+    assert!(linux
+        .findings
+        .iter()
+        .any(|f| f.message.contains("mouse-detail-target")));
+}
+
+#[test]
+fn press_detail_requires_a_pointer_event_on_mobile() {
+    let alert = r#"dialog id="prompt" role="alertdialog" aria-label="Prompt":
+            button "Confirm" press=pick commandfor="prompt" command="close""#;
+    let menu = r#"button "Open" popovertarget="options"
+          column id="options" popover="auto" role="menu":
+            button "Item" press=pick popovertarget="options" popovertargetaction="hide""#;
+    let header = "header:\n            button \"Header\" press=pick";
+    let toolbar = r#"row role="toolbar" toolbarPlacement="bottom":
+            button "Toolbar" press=pick"#;
+    let check = |host, bar, content| {
+        let app = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.detail
+  action coordinate(e: MouseEvent):
+    count = e.clientX
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${{entry.id}}` navigationBar="{bar}":
+          {content}
+          button "Talk" press=pick
+"#
+        );
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", app.as_bytes())],
+        )
+        .0
+    };
+    for (host, content) in [
+        ("ios", alert),
+        ("android", alert),
+        ("ios", menu),
+        ("ios", header),
+        ("ios", toolbar),
+    ] {
+        let out = check(host, "auto", content);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("mouse-detail-target")
+                    && f.message.contains("button in the page")),
+            "{host} {content}: {:?}",
+            out.findings
+        );
+    }
+    for (bar, content) in [
+        ("none", header),
+        ("auto", &alert.replace("press=pick", "press=coordinate")),
+    ] {
+        let out = check("ios", bar, content);
+        assert_eq!(out.verdict, Verdict::Pass, "{content}: {:?}", out.findings);
+    }
 }
 
 #[test]

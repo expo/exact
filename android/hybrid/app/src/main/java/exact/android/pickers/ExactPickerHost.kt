@@ -103,6 +103,8 @@ internal fun SceneState.beginPicker(id: Int, gen: Int): PickerRequest? {
     return request
 }
 
+internal fun SceneState.isPicker(id: Int) = id in pickers
+
 internal fun SceneState.showPicker(
     activity: Activity,
     id: Int,

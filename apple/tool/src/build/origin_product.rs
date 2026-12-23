@@ -146,6 +146,7 @@ pub(super) fn product_archive(
                 paged: selected.paged_code,
                 origin,
                 button_hints: hooks.button_hints,
+                press_detail: hooks.press_detail,
             }),
             development,
         ),

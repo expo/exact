@@ -1199,7 +1199,9 @@ compile_host() {
     rm -f "$stage/classes/exact/android/SettingsStubKt.class" "$stage/classes/exact/android/ScrollSnapStubKt.class"
     rm -f "$stage/classes/exact/android/orientation/ScreenActivityStubKt.class" \
         "$stage/classes/exact/android/power/WakeActivityStubKt.class"
-    rm -f "$stage/classes/exact/android/PressDetailStubKt.class"
+    if [ "$has_press_detail" = 0 ]; then
+        rm -f "$stage/classes/exact/android/PressDetailStubKt.class" "$stage/classes/exact/android/ExactExternalLinkStubKt.class"
+    fi
     rm -f "$stage/classes/exact/android/PopoverStubKt.class"
     rm -f "$stage/classes/exact/android/RoundedClipsStubKt.class" "$stage/classes/exact/android/VirtualHitTestStubKt.class" \
         "$stage/classes/exact/android/InlineControlsStubKt.class"

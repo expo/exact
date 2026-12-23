@@ -14,7 +14,7 @@ use alloc::{
 #[cfg(not(exact_core_no_std))]
 pub mod app;
 #[cfg(not(exact_core_no_std))]
-pub use app::{ExactApp, NAV_SNAPSHOT_SCHEMA, NavSnapshot, WindowWaker};
+pub use app::{ExactApp, NavSnapshot, WindowWaker, NAV_SNAPSHOT_SCHEMA};
 mod border;
 pub use border::inset_rgba;
 mod carried;
@@ -41,9 +41,9 @@ pub use canonical::{CanonicalCore, CanonicalCoreOptions};
 pub mod style_snapshot;
 #[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
 pub use style_snapshot::{
+    project_static_snapshot, project_static_snapshot_at, project_static_snapshot_indexed,
     DevStyleSnapshot, IndexTables, PlanIndex, SsrCollection, SsrCollectionRow, SsrEvalOutcome,
-    SsrInstanceStep, SsrNode, SsrViewId, project_static_snapshot, project_static_snapshot_at,
-    project_static_snapshot_indexed,
+    SsrInstanceStep, SsrNode, SsrViewId,
 };
 #[cfg(exact_engine_development)]
 mod development;
@@ -55,9 +55,8 @@ pub use clock_arm::PostedInputs;
 pub use development::{Compiled, Declaration, Detail, Exclusion, Place, SelectionMount};
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
-    ActionHook, app_sources, back_guards_required, deferred_evaluation_order,
-    derive_evaluation_order, dialog_commands_required, has_app_sources, never_wakes,
-    resource_evaluation_order,
+    app_sources, back_guards_required, deferred_evaluation_order, derive_evaluation_order,
+    dialog_commands_required, has_app_sources, never_wakes, resource_evaluation_order, ActionHook,
 };
 pub use exact_engine_api::DEFAULT_VIEWPORT;
 #[cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
@@ -68,7 +67,7 @@ mod draw_resources;
 mod drawing;
 #[cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
 pub use drawing::{
-    CanvasBinding, CoreDrawing, DrawingCapability, DrawingPresentation, requires_draws,
+    requires_draws, CanvasBinding, CoreDrawing, DrawingCapability, DrawingPresentation,
 };
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
@@ -352,7 +351,7 @@ impl CoreEngine {
         host: HostInputs,
         allow_mask: u32,
     ) -> Result<Self, String> {
-        use exact_core_plan::{TABS, tabs};
+        use exact_core_plan::{tabs, TABS};
         let plan = plan.into_plan();
         let links = exact_core_link::dynamic(host.column);
         // Whether it declares a tab is its routes' to say, once.
@@ -653,7 +652,7 @@ where
         bytes: &[u8],
         account: Option<&str>,
     ) -> Result<String, Refusal> {
-        use exact_core_plan::kept::{KeptImage, has_kept_declared};
+        use exact_core_plan::kept::{has_kept_declared, KeptImage};
         if self.session.is_some() {
             return Err(Refusal {
                 reason: Reason::Table,

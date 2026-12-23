@@ -183,9 +183,17 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
     out
 }
 
+#[path = "press_detail.rs"]
+mod press_detail;
+
 impl SourceMap {
-    pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
-        let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
+    pub(crate) fn check_host_support(
+        &self,
+        plan: &exact_plan::Plan,
+        target: &str,
+    ) -> Result<(), Vec<CompileError>> {
+        let (plan, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
+        let sites = &map.sites;
         let refusal = |id, span, message| {
             self.sources
                 .resolve(contract_lower::LowerError { id, message, span }.into())
@@ -200,6 +208,15 @@ impl SourceMap {
                 .iter()
                 .map(|&span| refusal("share-file-target", span, message.clone()))
                 .collect());
+        }
+        if sites.mouse_detail.is_some() && matches!(target, "ios" | "android") {
+            if let Some((node, kind)) =
+                press_detail::unsupported(plan, &sites.mouse_detail_actions, target)
+            {
+                return Err(vec![refusal("mouse-detail-target", sites.nodes[node].span, format!(
+                    "On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use a button in the page."
+                ))]);
+            }
         }
         let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
             (Some(span), _) if target != "web" => (

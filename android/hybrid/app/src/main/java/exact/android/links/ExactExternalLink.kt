@@ -35,7 +35,7 @@ internal class ExactExternalLink {
         nodeId: Int,
         gen: Int,
         nowMs: Long,
-        mouse: String,
+        mouse: String = "",
     ) {
         val epochBefore = readAuthEpoch(appHandle)
         val extUrl = HrefNative.pressOrExternalHref(handle, rev, nodeId, gen, nowMs, mouse)

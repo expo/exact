@@ -1,20 +1,23 @@
 package exact.android
 
 import android.content.Context
-import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 
 internal const val PRESS_DETAIL = true
+internal const val ACTIVATE = 0
+
+internal fun pointerPress(kind: Int, payload: String) = kind == ACTIVATE && payload.isNotEmpty()
 
 // MotionEvent carries no click count. Compare successive downs like GestureDetector,
 // but count only releases the canvas actually dispatches, without delaying a single tap.
-internal class PressDetail(context: Context) {
+private class PressDetail(context: Context) {
     private val slop = ViewConfiguration.get(context).scaledDoubleTapSlop.toFloat()
-    private var x = 0f
-    private var y = 0f
+    private var downX = 0f
+    private var downY = 0f
     private var device = 0
-    private var source = 0
+    private var inputSource = 0
     private var tool = 0
     private var node = 0
     private var generation = 0
@@ -22,19 +25,19 @@ internal class PressDetail(context: Context) {
     private var count = 0
     private var prior = 0
 
-    fun observe(event: MotionEvent) {
+    fun observeTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val dx = event.x - x
-                val dy = event.y - y
+                val dx = event.x - downX
+                val dy = event.y - downY
                 prior = if (event.eventTime - up in 0L..ViewConfiguration.getDoubleTapTimeout().toLong() &&
-                    event.deviceId == device && event.source == source && event.getToolType(0) == tool &&
+                    event.deviceId == device && event.source == inputSource && event.getToolType(0) == tool &&
                     dx * dx + dy * dy < slop * slop
                 ) count else 0
                 count = 0
-                x = event.x
-                y = event.y
-                source = event.source
+                downX = event.x
+                downY = event.y
+                inputSource = event.source
                 device = event.deviceId
                 tool = event.getToolType(0)
             }
@@ -45,8 +48,7 @@ internal class PressDetail(context: Context) {
         }
     }
 
-    fun release(event: MotionEvent, id: Int, gen: Int): Int {
-        if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return 0
+    fun releaseCount(event: MotionEvent, id: Int, gen: Int): Int {
         count = if (node == id && generation == gen) prior + 1 else 1
         node = id
         generation = gen
@@ -54,3 +56,12 @@ internal class PressDetail(context: Context) {
         return count
     }
 }
+
+// The canvas owns this private ripple view for its lifetime.
+internal fun View.observeTouch(event: MotionEvent) {
+    val taps = tag as? PressDetail ?: PressDetail(context).also { tag = it }
+    taps.observeTouch(event)
+}
+
+internal fun View.releaseCount(event: MotionEvent, id: Int, gen: Int) =
+    (tag as PressDetail).releaseCount(event, id, gen)
