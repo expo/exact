@@ -508,7 +508,7 @@ fn use_contexts<'a>(
     };
     // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor)
     let mut stack: Vec<_> = (caller.view.iter().rev())
-        .map(|n| (n, n.is_keyed_use(), false, false, false))
+        .map(|n| (n, false, false, false, false))
         .collect();
     while let Some((n, plain, pop, merged, bad)) = stack.pop() {
         let (plain, pop, merged, bad) = match n {

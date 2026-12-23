@@ -34,6 +34,7 @@ mod use_node;
 mod vnext;
 
 pub use derives::resolved_derives;
+use owned::Gate;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 pub use vnext::is_popover;
@@ -648,11 +649,8 @@ struct Ctx<'a> {
     fill: Option<Rc<Fill>>,
     /// The region arms enclosing the current site, outermost first.
     arms: Vec<Owner>,
-    /// Beside `arms`, what shows each arm, read in the root's scope: an
-    /// `if`'s condition or its negation, or a view `match` arm's pattern
-    /// ([`vnext::inline_match_arms`]). `None` for a row, an optional `match`
-    /// arm or a tab panel, whose showing no root expression states.
-    gates: Vec<Option<Expr>>,
+    /// One gate per enclosing arm, in the same order as `arms`.
+    gates: Vec<Gate>,
     /// The names the enclosing view `match` arms bind.
     binders: Vec<String>,
     /// The first emitted element or region consumes the app's root position.
@@ -762,7 +760,9 @@ impl Ctx<'_> {
                         };
                         if seen.insert((index, popover)) {
                             let c = &self.file.components[index];
-                            if !c.states.is_empty() {
+                            if !c.states.is_empty()
+                                || (!c.tasks.is_empty() && owned::keyed_mount(self))
+                            {
                                 return true;
                             }
                             pending.push((&c.view, popover));
@@ -789,20 +789,14 @@ impl Ctx<'_> {
 
     /// Inline under arm `arm` of the region tagged `tag`, which `gate`
     /// shows: what a child used there declares, that arm's instance owns.
-    fn in_arm<T>(
-        &mut self,
-        tag: u32,
-        arm: u8,
-        gate: Option<Expr>,
-        f: impl FnOnce(&mut Self) -> T,
-    ) -> T {
+    fn in_arm<T>(&mut self, tag: u32, arm: u8, gate: Gate, f: impl FnOnce(&mut Self) -> T) -> T {
         self.push_arm(tag, arm, gate);
         let out = f(self);
         self.pop_arm();
         out
     }
 
-    fn push_arm(&mut self, tag: u32, arm: u8, gate: Option<Expr>) {
+    fn push_arm(&mut self, tag: u32, arm: u8, gate: Gate) {
         self.arms.push(Owner::Arm { tag, arm });
         self.gates.push(gate);
     }
@@ -889,13 +883,13 @@ fn inline_when(
         Some(false) => (&[], otherwise),
         None => (then, otherwise),
     };
-    ctx.push_arm(tag, 0, Some(cond.clone()));
+    ctx.push_arm(tag, 0, Gate::Shown(cond.clone()));
     let then = inline_nodes(then, subst, ctx);
     ctx.pop_arm();
     if let Some(prev) = prev_route {
         ctx.route_entry = prev;
     }
-    ctx.push_arm(tag, 1, Some(negated));
+    ctx.push_arm(tag, 1, Gate::Shown(negated));
     let otherwise = inline_nodes(otherwise, subst, ctx);
     ctx.pop_arm();
     out.push(Node::When {
@@ -910,16 +904,28 @@ fn inline_when(
 
 #[inline(never)]
 fn inline_each(
-    var: &str,
-    index: Option<&String>,
-    list: &Expr,
-    key: &Expr,
-    body: &[Node],
-    span: crate::Span,
+    node: &Node,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
+    let Node::Each {
+        var,
+        index,
+        list,
+        key,
+        body,
+        span,
+        ..
+    } = node
+    else {
+        unreachable!()
+    };
+    let gate = if node.is_keyed_use() {
+        Gate::Keyed
+    } else {
+        Gate::Local
+    };
     let tag = ctx.tag();
     let list = subst_expr(list, subst);
     let tabs = ctx.tabs;
@@ -929,16 +935,16 @@ fn inline_each(
     {
         ctx.tabs = false;
     }
-    let body = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(body, subst, ctx));
+    let body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
     ctx.tabs = tabs;
     out.push(Node::Each {
         tag,
-        var: var.to_string(),
-        index: index.cloned(),
+        var: var.clone(),
+        index: index.clone(),
         list,
         key: subst_expr(key, subst),
         body: body?,
-        span,
+        span: *span,
     });
     Ok(())
 }
@@ -954,8 +960,8 @@ fn inline_match(
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
     let tag = ctx.tag();
-    let body = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(&some.1, subst, ctx));
-    let none = ctx.in_arm(tag, 1, None, |ctx| inline_nodes(none, subst, ctx));
+    let body = ctx.in_arm(tag, 0, Gate::Local, |ctx| inline_nodes(&some.1, subst, ctx));
+    let none = ctx.in_arm(tag, 1, Gate::Local, |ctx| inline_nodes(none, subst, ctx));
     out.push(Node::Match {
         tag,
         subject: subst_expr(subject, subst),
@@ -1048,25 +1054,7 @@ fn inline_nodes(
                 span,
                 ..
             } => inline_when(cond, then, otherwise, *span, subst, ctx, &mut out),
-            Node::Each {
-                var,
-                index,
-                list,
-                key,
-                body,
-                span,
-                ..
-            } => inline_each(
-                var,
-                index.as_ref(),
-                list,
-                key,
-                body,
-                *span,
-                subst,
-                ctx,
-                &mut out,
-            ),
+            Node::Each { .. } => inline_each(n, subst, ctx, &mut out),
             Node::Match {
                 subject,
                 some,

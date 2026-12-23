@@ -807,6 +807,13 @@ fn lower_body<'a>(
             root_view.get(1).map_or(root.span, Node::span),
         ));
     }
+    if root_view[0].is_keyed_use() {
+        return Err(err_one(
+            "lower-root-region",
+            "A call with `key=` needs a stable parent. Put the call inside a `column` or `main`.",
+            root_view[0].span(),
+        ));
+    }
     if !matches!(root_view[0], Node::Element { .. }) {
         return Err(err_one(
             "lower-root-region",

@@ -1,5 +1,5 @@
-//! Child state lives with its row, arm or root instance. A child with a
-//! task keeps its state at the root so its timer can update it (LLP 1191 S4b).
+//! Child state lives with its row, arm or root instance. An inlined task
+//! needs root state. A keyed child runs its tasks in its own frame.
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{
@@ -167,6 +167,10 @@ fn a_component_key_needs_a_frame_and_preserves_a_key_prop() {
         formatted.contains("Card(key=title) key=selected"),
         "{formatted}"
     );
+    let root = KEYED_CARD.replace("    column:\n      Card(", "    Card(");
+    let err = contract::compile(&root).unwrap_err();
+    assert_eq!(err.id, "lower-root-region");
+    assert!(err.message.contains("key="), "{err}");
     let unsupported = KEYED_CARD.replace("column:\n      text `", "scroll:\n      text `");
     for err in [
         contract::compile_inline(KEYED_CARD).unwrap_err(),

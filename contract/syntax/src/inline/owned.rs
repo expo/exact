@@ -1,7 +1,8 @@
 //! Component-owned requests (LLP 1172.013 E9, LLP 1191 S4b).
 //!
-//! A child's data `resource`s, `mutation`s and `task`s are lifted into the root, a
-//! row of each for each use, renamed apart as its states are (`feed#3`), so
+//! An explicitly keyed call keeps its tasks in the component frame.
+//! Each inlined use gets its own request and task rows at the root,
+//! renamed apart as its states are (`feed#3`), so
 //! two uses of one component never share a request, an answer or a pending
 //! send. A resource whose use sits under `if` arms or view `match` arms is
 //! gated on what shows them: hiding an arm unmounts the instance and lets
@@ -32,15 +33,29 @@ pub(super) fn names(c: &Component, n: u32) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// What shows the current site, read in the root's scope: `Some(None)`
-/// outside every region arm, `Some(Some(gate))` under `if` and view `match`
-/// arms only, and `None` under a row, an optional `match` arm or a tab
-/// panel.
+/// A root expression can show an `if` or view `match` arm. A component key
+/// adds one mount. Rows, option arms and tab panels have separate owners.
+pub(super) enum Gate {
+    Shown(Expr),
+    Keyed,
+    Local,
+}
+
+/// A single keyed call cannot bound the number of instances in an enclosing row.
+pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
+    ctx.gates.iter().any(|g| matches!(g, Gate::Keyed))
+        && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
+}
+
+/// A root row can only follow arms with a root expression.
 fn placement(ctx: &Ctx<'_>, span: crate::Span) -> Option<Option<Expr>> {
     ctx.gates
         .iter()
         .try_fold(None, |shown: Option<Expr>, gate| {
-            let gate = gate.clone()?;
+            let Gate::Shown(gate) = gate else {
+                return None;
+            };
+            let gate = gate.clone();
             Some(Some(match shown {
                 None => gate,
                 Some(outer) => Expr::Binary(BinOp::And, Box::new(outer), Box::new(gate), span),
@@ -84,6 +99,16 @@ pub(super) fn lift(
         return None;
     }
     let Some(shown) = placement(ctx, span) else {
+        if keyed_mount(ctx) {
+            ctx.refuse(
+                "syntax-child-request-place",
+                format!(
+                    "`{name}` owns a resource or mutation that cannot follow a component `key=`. Move the request to the parent and pass its value or action as a prop."
+                ),
+                span,
+            );
+            return None;
+        }
         ctx.refuse(
             "syntax-child-request-place",
             format!(
