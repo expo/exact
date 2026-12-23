@@ -1026,14 +1026,14 @@ fn build_at(
             (false, None, true) => "exact_session_create_styled".to_owned(),
             (false, None, false) => "exact_session_create".to_owned(),
         };
-        if let Some(view) = origin.as_ref().filter(|_| native_interactions) {
-            let prefix = view.view_prefix();
+        let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
+        if let Some(prefix) = origin_prefix.filter(|_| native_interactions) {
             header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));
             registry.push_str(&format!("let exact_session_native = {prefix}native\nlet exact_session_native_decision = {prefix}native_decision\n"));
         }
         if let Some(mut dialogs) = dialogs {
-            if let Some(origin) = &origin {
-                dialogs.prefix = origin.view_prefix();
+            if let Some(prefix) = origin_prefix {
+                dialogs.prefix = prefix;
             }
             dialogs.emit(&mut create, &mut header, &mut registry);
         }
@@ -1117,10 +1117,7 @@ fn build_at(
         sharing::emit(
             selected_inputs,
             sharing::Commands {
-                origin: origin
-                    .as_ref()
-                    .filter(|_| account)
-                    .map(origin::Origin::view_prefix),
+                origin: origin_prefix.filter(|_| account),
                 companion,
                 reveal: owner.element_scroll,
                 scheme: (scheme || reloadable) && !canvas && origin.is_none(),
@@ -1142,7 +1139,7 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::FieldEntries {
-                    origin: origin.as_ref().map(origin::Origin::view_prefix),
+                    origin: origin_prefix,
                     canvas,
                     selected: selected_inputs,
                     companion,
