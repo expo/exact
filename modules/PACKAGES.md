@@ -252,7 +252,7 @@ component App:
   view:
     column:
       button "Source" press=read testId="source"
-      text (done ? "Dismissed" : failed(reader) ? "Failed" : "Ready") testId="status"
+      text (failed(reader) ? "Failed" : done ? "Dismissed" : "Ready") testId="status"
 ```
 
 In `app.test.contract`, supply the reply before the press.

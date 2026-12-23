@@ -7,4 +7,4 @@ component App:
   view:
     column:
       button "Source" press=read testId="source"
-      text (done ? "Dismissed" : failed(reader) ? "Failed" : "Ready") testId="status"
+      text (failed(reader) ? "Failed" : done ? "Dismissed" : "Ready") testId="status"
