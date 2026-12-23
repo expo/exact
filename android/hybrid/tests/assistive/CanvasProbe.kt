@@ -726,7 +726,9 @@ private fun checkSheetBars(context: Context) {
     val status = if (modern) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
     val navigation = if (modern) WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
     fun checkIcons(dark: Boolean, ground: Int, expected: Int) {
-        backdrop.applySheetBars(window, dark, ground, buttons = 2)
+        val luminance = if (ground == Color.TRANSPARENT) null else Color.luminance(ground)
+        val bars = sheetBars(SheetBarInsets(2, 2), 2, luminance, narrow = true, darkMode = dark, attached = false)
+        backdrop.applySheetBars(window, bars)
         val appearance = if (modern) {
             checkNotNull(window.insetsController).systemBarsAppearance
         } else {

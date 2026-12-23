@@ -152,9 +152,9 @@ internal class ExactDialogHost(
         var backdropInsetsApplied: Boolean = false,
         var lastCardGravity: Int = 0,
         var lastSurfaceBg: Int = Int.MIN_VALUE,
-        var lastDarkMode: Boolean = false,
-        var buttonInset: Int = 0,
-        var lastButtonInset: Int = 0,
+        var barInsets: SheetBarInsets = SheetBarInsets(0, 0),
+        var lastBars: SheetBars? = null,
+        var surfaceLuminance: Float? = null,
         var lastTopRadius: Float = -1f,
         var lastBottomRadius: Float = -1f,
     ) {
@@ -1186,7 +1186,10 @@ internal class ExactDialogHost(
             val bars = if (Build.VERSION.SDK_INT < 30) v.rootWindowInsets ?: insets else insets
             val extension = bars.sheetNavigationExtension(sys.bottom)
             @Suppress("DEPRECATION")
-            record.buttonInset = minOf(extension, bars.tappableElementInsets.bottom)
+            val taps = bars.tappableElementInsets
+            record.barInsets = SheetBarInsets(
+                extension, taps.bottom, minOf(sys.left, taps.left), minOf(sys.right, taps.right),
+            )
             if (spec.kind == 1) {
                 card.setPadding(0, 0, 0, extension)
             }
@@ -1379,15 +1382,18 @@ internal class ExactDialogHost(
                 20f * density
             }
             val bottomRadiusPx = if (spec.kind == 3) topRadiusPx else 0f
-            val ground = if (spec.kind == 1) surfaceBg else Color.TRANSPARENT
-            val buttons = if (wPx < availW || ground == Color.TRANSPARENT) record.buttonInset else 0
-            if (backdrop != null && (surfaceBg != record.lastSurfaceBg ||
-                    darkMode != record.lastDarkMode || buttons != record.lastButtonInset)
-            ) {
-                record.dialog.window?.let { backdrop.applySheetBars(it, darkMode, ground, buttons) }
-                record.lastDarkMode = darkMode
-                // The controller can ignore appearance changes before the first inset dispatch.
-                record.lastButtonInset = if (backdrop.isAttachedToWindow) buttons else -1
+            if (backdrop != null) {
+                if (surfaceBg != record.lastSurfaceBg) {
+                    record.surfaceLuminance = if (surfaceBg == Color.TRANSPARENT) null else Color.luminance(surfaceBg)
+                }
+                val bars = sheetBars(
+                    record.barInsets, card.paddingBottom, record.surfaceLuminance,
+                    wPx < availW, darkMode, backdrop.isAttachedToWindow, record.lastBars,
+                )
+                if (bars !== record.lastBars) {
+                    record.dialog.window?.let { backdrop.applySheetBars(it, bars) }
+                    record.lastBars = bars
+                }
             }
             if (surfaceBg != record.lastSurfaceBg || topRadiusPx != record.lastTopRadius || bottomRadiusPx != record.lastBottomRadius) {
                 card.background = GradientDrawable().apply {

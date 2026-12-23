@@ -5,6 +5,49 @@ import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+private fun testSheetBars() {
+    val buttons = SheetBarInsets(extension = 126, bottom = 126)
+    fun bars(
+        insets: SheetBarInsets = buttons,
+        sheet: Float? = 1f,
+        padding: Int = insets.extension,
+        narrow: Boolean = true,
+        night: Boolean = true,
+        attached: Boolean = true,
+        previous: SheetBars? = null,
+    ) = sheetBars(insets, padding, sheet, narrow, night, attached, previous)
+
+    val gesture = bars(SheetBarInsets(63, 0))
+    requireHybridEquals(true, gesture.lightStatusIcons, "status stays on the dark page")
+    requireHybridEquals(false, gesture.lightNavigationIcons, "dark handle on a white sheet")
+    requireHybridEquals(0, gesture.scrimHeight, "gesture navigation needs no button scrim")
+    val narrow = bars()
+    requireHybridEquals(126, narrow.scrimHeight, "protect exposed buttons beside a narrow sheet")
+    requireHybridEquals(0, bars(narrow = false, previous = narrow).scrimHeight, "full width covers the buttons")
+    requireHybridEquals(0, bars(sheet = 0f, night = false).scrimHeight, "light buttons need no scrim")
+    requireHybridEquals(126, bars(sheet = null, night = false).scrimHeight, "translucent sheet")
+    requireHybridEquals(126, bars(padding = 0, night = false).scrimHeight, "centered modal")
+
+    val left = bars(SheetBarInsets(0, 0, left = 126))
+    val right = bars(SheetBarInsets(0, 0, right = 126), previous = left)
+    requireHybridEquals(null, left.groundLuminance, "the sheet stops before a side bar")
+    requireHybridEquals(true, left.lightNavigationIcons, "side buttons follow the dark page")
+    requireHybridEquals(126, left.left, "protect buttons on the left")
+    requireHybridEquals(126, right.right, "move protection to the right after rotation")
+    requireHybridEquals(0, right.left, "clear the old edge")
+    requireHybridEquals(0, right.scrimHeight, "no bottom scrim in landscape")
+
+    val keyboard = SheetBarInsets(sheetNavigationExtension(800, 126, 800), 126)
+    val hidden = SheetBarInsets(sheetNavigationExtension(0, 0, 0), 126)
+    val visible = bars(night = false)
+    requireHybridEquals(0, bars(keyboard, night = false, previous = visible).scrimHeight, "keyboard lifts the sheet")
+    requireHybridEquals(0, bars(hidden, night = false, previous = visible).scrimHeight, "hidden bar with stale tap inset")
+    val first = bars(hidden, attached = false)
+    val attached = bars(hidden, previous = first)
+    requireHybridEquals(false, first === attached, "retry unchanged icon colors on attachment")
+    requireHybridEquals(true, attached === bars(hidden, previous = attached), "a repeat dispatch reuses the appearance")
+}
+
 internal fun testDialogSheetDetentsAndGrabber() {
     // 1. Detent grammar parsing parity with kernel/schema/src/detents.rs.
     requireHybridEquals(listOf(SheetDetent.FitContent), parseSheetDetents(""), "empty detents")
@@ -303,6 +346,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
     checkEdge(160, 0, 0, 2264)
     checkEdge(160, 126, 0, 2424)
     checkEdge(42, 63, 0, 2424)
+    testSheetBars()
 
     // 8. Scene revision updating sheet height cancels an in-flight settle animator.
     val settleAnim = SheetSettleAnimationController()

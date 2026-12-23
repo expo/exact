@@ -129,25 +129,64 @@ internal fun WindowInsets.sheetInsets() = if (Build.VERSION.SDK_INT >= 30) {
     systemWindowInsets
 }
 
+internal class SheetBarInsets(val extension: Int, val bottom: Int, val left: Int = 0, val right: Int = 0)
+
+internal class SheetBars(
+    val groundLuminance: Float?,
+    val lightStatusIcons: Boolean,
+    val lightNavigationIcons: Boolean,
+    val scrimHeight: Int,
+    val left: Int,
+    val right: Int,
+    val attached: Boolean,
+)
+
+internal fun sheetBars(
+    insets: SheetBarInsets,
+    cardExtension: Int,
+    surfaceLuminance: Float?,
+    narrow: Boolean,
+    darkMode: Boolean,
+    attached: Boolean,
+    previous: SheetBars? = null,
+): SheetBars {
+    // A translucent or lifted card leaves the dimmed page behind the icons.
+    val ground = if (cardExtension > 0) surfaceLuminance else null
+    val lightIcons = if (ground == null) darkMode else ground < 0.18f
+    val scrim = if (!lightIcons && (narrow || ground == null)) minOf(insets.extension, insets.bottom) else 0
+    // The controller may ignore icon colors set before attachment.
+    if (previous != null && previous.attached == attached && previous.groundLuminance == ground &&
+        previous.lightStatusIcons == darkMode && previous.scrimHeight == scrim &&
+        previous.left == insets.left && previous.right == insets.right
+    ) return previous
+    return SheetBars(ground, darkMode, lightIcons, scrim, insets.left, insets.right, attached)
+}
+
 @Suppress("DEPRECATION")
-internal fun FrameLayout.applySheetBars(window: Window, darkMode: Boolean, ground: Int, buttons: Int) {
-    val darkNavigation = if (ground == Color.TRANSPARENT) darkMode else Color.luminance(ground) < 0.18f
-    window.applySystemBarAppearance(darkMode)
+internal fun FrameLayout.applySheetBars(window: Window, bars: SheetBars) {
+    window.applySystemBarAppearance(bars.lightStatusIcons)
+    val lightIcons = bars.lightNavigationIcons
     if (Build.VERSION.SDK_INT < 30) {
         val decor = window.decorView
         val flags = decor.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         val navigation = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        decor.systemUiVisibility = if (darkNavigation) flags and navigation.inv() else flags or navigation
-    } else if (darkNavigation != darkMode) {
+        decor.systemUiVisibility = if (lightIcons) flags and navigation.inv() else flags or navigation
+    } else if (lightIcons != bars.lightStatusIcons) {
         val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        window.insetsController?.setSystemBarsAppearance(if (darkNavigation) 0 else navigation, navigation)
+        window.insetsController?.setSystemBarsAppearance(if (lightIcons) 0 else navigation, navigation)
     }
-    // Android uses one icon color across the bar. Protect dark buttons outside a narrow
-    // card with a light scrim behind the card, confined to the tappable navigation area.
-    background = if (buttons > 0 && !darkNavigation) {
-        LayerDrawable(arrayOf(ColorDrawable(0xCCFFFFFF.toInt()))).apply {
-            setLayerHeight(0, buttons)
-            setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+    val width = maxOf(bars.left, bars.right)
+    val color = if (lightIcons) 0xCC000000.toInt() else 0xCCFFFFFF.toInt()
+    background = if (width > 0 || bars.scrimHeight > 0) {
+        LayerDrawable(arrayOf(ColorDrawable(color))).apply {
+            if (width > 0) {
+                setLayerWidth(0, width)
+                val edge = if (bars.left > 0) Gravity.LEFT else Gravity.RIGHT
+                setLayerGravity(0, edge or Gravity.FILL_VERTICAL)
+            } else {
+                setLayerHeight(0, bars.scrimHeight)
+                setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+            }
         }
     } else null
 }
