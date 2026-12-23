@@ -224,7 +224,8 @@ routeSplitMedia.addEventListener('change',({matches})=>{
     if(m)byVisit.set(Number(m[1]),node);
   }
   const root=byVisit.get(stack.find(([id])=>byVisit.has(id))?.[0]),host=root?.parentElement??r;
-  /*split-tabs{*/for(const [id,node]of byVisit)if(node.dataset.routeTop==='false'&&!stack.some(visit=>visit[0]===id)){
+  /*split-tabs{*/const current=new Set(stack.map(([id])=>id));
+  for(const [id,node]of byVisit)if(node.dataset.routeTop==='false'&&!current.has(id)){
     delete node.dataset.routeList;
     delete node.dataset.routeMin;
     routeSplitInert(node,true);

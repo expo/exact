@@ -190,6 +190,16 @@ fn declared_split_regression_publication() {
                 .replace(" empty=Nothing", "")
                 .replace("height=400", "width=640 height=400")
                 .replacen(
+                    "  state count = 0\n",
+                    "  state count = 0\n  state level = 0\n  action keep(value: number):\n    level = value\n",
+                    1,
+                )
+                .replacen(
+                    "      button `${count}` testId=\"press\" press=more\n",
+                    "      button `${count}` testId=\"press\" press=more\n      input type=\"range\" min=0 max=100 width=200 height=20 value=level change=keep aria-label=\"Level\"\n",
+                    1,
+                )
+                .replacen(
                     "        outlet\n",
                     &format!("        for tab in nav.tabs key=tab.name:\n          {panel}{}\n", visits.trim_end()),
                     1,
