@@ -1,6 +1,6 @@
 //! Which routed apps split, and which cold documents keep their whole activation.
 use super::*;
-use crate::route_loading::ROUTE_TESTS;
+use crate::route_loading::{holding, ROUTE_TESTS, WINDOW_MODE};
 
 pub(crate) fn can_defer(plan: &Plan) -> bool {
     // A local route move or stack expression can use earlier entries.
@@ -111,24 +111,18 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
     } else {
         "No resource's request reads the route"
     };
-    [
+    holding([
         (!worthwhile, unshared),
         (
             crate::commands::requires_sync_activation(plan),
             "A press runs a command the browser allows only during the press",
         ),
-        (
-            crate::window_mode::enabled(plan),
-            "The app changes the window's mode",
-        ),
+        (crate::window_mode::enabled(plan), WINDOW_MODE),
         (
             crate::height_drag::releases(plan),
             "A height drag must answer its first pointer move",
         ),
-    ]
-    .into_iter()
-    .filter_map(|(blocks, rule)| blocks.then_some(rule))
-    .collect()
+    ])
 }
 
 /// Whether a resource's request or gate reads the router, through any derive, and every route

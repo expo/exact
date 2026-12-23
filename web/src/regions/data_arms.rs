@@ -123,7 +123,6 @@ impl RouteTargets {
         self.direct.contains_key(&id) || self.possible.contains_key(&id)
     }
 
-    /// Only a false result independent of changing inputs rules out a route.
     /// Whether any conditional tests a route's name, so that a route can have a view of its own.
     pub(crate) fn any(plan: &Plan) -> bool {
         plan.regions.iter().enumerate().any(|(id, row)| {
@@ -133,6 +132,7 @@ impl RouteTargets {
         })
     }
 
+    /// Only a false result independent of changing inputs rules out a route.
     /// Use the snapshot's tracked reads so a short-circuited state read in
     /// `isTool && open` leaves a proof on every non-tool route.
     pub(crate) fn observe(&mut self, plan: &Plan, runner: &exact_core_engine::DevStyleSnapshot) {
@@ -171,18 +171,12 @@ impl RouteTargets {
     }
 
     /// The arm of each conditional that a route's name rules in, once every route is observed.
-    pub(crate) fn excluded(&self, name: &str) -> impl Iterator<Item = (u32, usize)> + '_ {
-        let name = name.to_owned();
-        let direct = self.direct.iter().map({
-            let name = name.clone();
-            move |(&id, route)| (id as u32, usize::from(*route != name))
-        });
-        let possible = self
-            .possible
-            .iter()
-            .filter(move |(_, routes)| !routes.contains(&name))
-            .map(|(&id, _)| (id as u32, 1));
-        direct.chain(possible)
+    pub(crate) fn excluded<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (u32, usize)> + 'a {
+        let direct = self.direct.iter();
+        let direct = direct.map(move |(&id, route)| (id as u32, usize::from(route != name)));
+        let possible = self.possible.iter();
+        let possible = possible.filter(move |(_, routes)| !routes.contains(name));
+        direct.chain(possible.map(|(&id, _)| (id as u32, 1)))
     }
 
     pub(super) fn target(&self, id: usize, total: usize) -> Option<String> {

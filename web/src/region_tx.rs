@@ -10,7 +10,7 @@ use crate::{
     native_route::SplitOutcome,
     plan::Plan,
     regions, resource,
-    route_loading::{ROUTE_TESTS, WEIGHT},
+    route_loading::{holding, PANES, READER, ROUTE_TESTS, SURFACE, WEIGHT, WINDOW_MODE},
     routes, tab_keys,
 };
 use exact_core_engine::DevStyleSnapshot;
@@ -171,23 +171,11 @@ pub(crate) fn blockers(plan: &Plan) -> Vec<&'static str> {
     let Some(router) = plan.router.filter(|_| plan.routes.len() >= 2) else {
         return vec![ROUTE_TESTS];
     };
-    let mut rules: Vec<&'static str> = [
-        (
-            plan.facts.replies.enabled(),
-            "The page has a live Markdown reader",
-        ),
-        (
-            routes::split::selected(plan),
-            "The routes draw in split panes",
-        ),
-        (
-            plan.facts.drawings.enabled(),
-            "The app has a drawing, world, motion, media or module surface",
-        ),
-        (
-            crate::window_mode::enabled(plan),
-            "The app changes the window's mode",
-        ),
+    let mut rules = holding([
+        (plan.facts.replies.enabled(), READER),
+        (routes::split::selected(plan), PANES),
+        (plan.facts.drawings.enabled(), SURFACE),
+        (crate::window_mode::enabled(plan), WINDOW_MODE),
         (!plan.route_guards.is_empty(), "The routes table has guards"),
         (!plan.redirects.is_empty(), "The routes table has redirects"),
         (
@@ -207,10 +195,7 @@ pub(crate) fn blockers(plan: &Plan) -> Vec<&'static str> {
             moves_without_a_link(plan, router),
             "An action other than a link changes the route",
         ),
-    ]
-    .into_iter()
-    .filter_map(|(blocks, rule)| blocks.then_some(rule))
-    .collect();
+    ]);
     if rules.is_empty() && !worth_splitting(plan) {
         rules.push(WEIGHT);
     }

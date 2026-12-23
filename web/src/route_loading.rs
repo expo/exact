@@ -39,27 +39,14 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
     if split {
         return Vec::new();
     }
-    let mut shared: Vec<&str> = app.iter().filter(|r| r.0).map(|r| r.1).collect();
+    let mut shared = holding(app.iter().copied());
     let links = crate::region_tx::blockers(plan);
     let mut data = regions::data_blockers(plan);
-    for (blocks, rule) in [
-        (
-            plan.facts.replies.enabled(),
-            "The page has a live Markdown reader",
-        ),
-        (
-            crate::routes::split::selected(plan),
-            "The routes draw in split panes",
-        ),
-        (
-            !crate::drawing::Drawings::can_share_data(plan),
-            "The app has a drawing, world, motion, media or module surface",
-        ),
-    ] {
-        if blocks {
-            data.push(rule);
-        }
-    }
+    data.extend(holding([
+        (plan.facts.replies.enabled(), READER),
+        (crate::routes::split::selected(plan), PANES),
+        (!crate::drawing::Drawings::can_share_data(plan), SURFACE),
+    ]));
     let fewest = if data.len() < links.len() {
         data
     } else {
@@ -69,6 +56,18 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
     shared
 }
 
+/// The sentences of the rules that hold.
+pub(crate) fn holding(rules: impl IntoIterator<Item = (bool, &'static str)>) -> Vec<&'static str> {
+    let rules = rules.into_iter();
+    rules
+        .filter_map(|(holds, rule)| holds.then_some(rule))
+        .collect()
+}
+
+pub(crate) const READER: &str = "The page has a live Markdown reader";
+pub(crate) const PANES: &str = "The routes draw in split panes";
+pub(crate) const SURFACE: &str = "The app has a drawing, world, motion, media or module surface";
+pub(crate) const WINDOW_MODE: &str = "The app changes the window's mode";
 pub(crate) const ROUTE_TESTS: &str =
     "Fewer than two conditionals test top(nav).name, and an else does not count";
 pub(crate) const WEIGHT: &str = "The routes' views are too small to repay the loader";
@@ -94,6 +93,7 @@ impl Loading {
 }
 
 /// What a route's name selects: the arm of each conditional it settles, and the nodes left.
+#[derive(Default)]
 struct Drawn {
     arms: BTreeMap<u32, usize>,
     nodes: BTreeSet<usize>,
@@ -107,11 +107,9 @@ fn drawn(plan: &Plan, documents: &[(String, String)]) -> Result<BTreeMap<usize, 
         .enumerate()
         .filter_map(|(index, sample)| Some((index, (*sample)?.0)));
     if !RouteTargets::any(plan) {
-        let nothing = || Drawn {
-            arms: BTreeMap::new(),
-            nodes: BTreeSet::new(),
-        };
-        return Ok(published.map(|(route, _)| (route, nothing())).collect());
+        return Ok(published
+            .map(|(route, _)| (route, Drawn::default()))
+            .collect());
     }
     let mut targets = RouteTargets::default();
     let mut runners = BTreeMap::new();
@@ -230,60 +228,33 @@ fn loads<'a>(text: &'a str, html: bool) -> impl Iterator<Item = &'a str> {
         .map(|path| path.trim_start_matches('/'))
 }
 
-/// One script of a first load: the document's own, or a module's.
-struct Part<'a> {
-    module: Option<&'a str>,
-    nodes: BTreeSet<usize>,
-}
+/// The nodes each published script or document can draw, and the files it fetches as it runs.
+type Scripts<'a> = BTreeMap<&'a str, (BTreeSet<usize>, Vec<&'a str>)>;
 
-/// Each document's own script and the modules its first load names, with the nodes each
-/// can draw.
-struct Reader<'a> {
-    files: &'a Files,
-    modules: BTreeMap<&'a str, (BTreeSet<usize>, Vec<&'a str>)>,
-}
-
-impl<'a> Reader<'a> {
-    fn module(&mut self, path: &'a str) -> Option<&(BTreeSet<usize>, Vec<&'a str>)> {
-        if !self.modules.contains_key(path) {
-            let text = std::str::from_utf8(self.files.get(path)?).ok()?;
-            let read = (keys(text), loads(text, false).collect());
-            self.modules.insert(path, read);
-        }
-        self.modules.get(path)
-    }
-
-    /// The document, then each module under its path.
-    fn first_load(&mut self, file: &'a str) -> Vec<Part<'a>> {
-        let Some(html) = self
-            .files
-            .get(file)
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .filter(|html| html.contains("<script"))
-        else {
-            return Vec::new();
-        };
-        let mut out = vec![Part {
-            module: None,
-            nodes: keys(html),
-        }];
-        let mut pending: Vec<&str> = loads(html, true).collect();
-        let mut seen = BTreeSet::new();
-        while let Some(path) = pending.pop() {
-            if !seen.insert(path) {
-                continue;
-            }
-            if let Some((nodes, next)) = self.module(path) {
-                pending.extend(next);
-                let nodes = nodes.clone();
-                out.push(Part {
-                    module: Some(path),
-                    nodes,
-                });
+fn scripts(files: &Files) -> Scripts<'_> {
+    let mut scripts = Scripts::new();
+    for (path, bytes) in files {
+        let html = path.ends_with(".html");
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            // A document without a script draws nothing after it loads.
+            if html && text.contains("<script") || path.ends_with(".js") || path.ends_with(".mjs") {
+                scripts.insert(path, (keys(text), loads(text, html).collect()));
             }
         }
-        out
     }
+    scripts
+}
+
+/// `file` and every module its first load names.
+fn first_load<'a>(scripts: &Scripts<'a>, file: &'a str) -> BTreeSet<&'a str> {
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![file];
+    while let Some(path) = pending.pop() {
+        if let Some((_, next)) = scripts.get(path).filter(|_| seen.insert(path)) {
+            pending.extend(next);
+        }
+    }
+    seen
 }
 
 /// Reads the outcome for every authored route from the finished files, or `None` for an app
@@ -300,10 +271,7 @@ pub(crate) fn read(
         return Ok(None);
     }
     let drawn = drawn(plan, documents)?;
-    let mut reader = Reader {
-        files,
-        modules: BTreeMap::new(),
-    };
+    let scripts = scripts(files);
     let fallback = plan.route_index().fallback();
     // A route with parameters or a query also has a shell under its number.
     let shell = |file: &str| {
@@ -321,19 +289,13 @@ pub(crate) fn read(
         .iter()
         .filter_map(|(url, file)| Some((plan.route_pattern(url).or(fallback)?, file.as_str())))
         .chain(shells)
-        .map(|(route, file)| (route, file, reader.first_load(file)))
-        .collect();
-    let everywhere: BTreeSet<usize> = files
-        .iter()
-        .filter(|(path, _)| path.ends_with(".html") || path.starts_with("regions/"))
-        .filter_map(|(_, bytes)| std::str::from_utf8(bytes).ok())
-        .flat_map(keys)
+        .map(|(route, file)| (route, file, first_load(&scripts, file)))
         .collect();
     let mut loading = Loading::default();
     for &route in drawn.keys().filter(|&&i| authored(i)) {
         let name = plan.str(plan.routes[route].name);
         let (own, unsettled) = owned(plan, &drawn, route);
-        match kept(plan, route, &own, &unsettled, &first_loads, &everywhere) {
+        match kept(plan, route, &own, &unsettled, &first_loads, &scripts) {
             Some(why) => drop(loading.not_separate.insert(name.into(), why)),
             None => loading.separate.push(name.into()),
         }
@@ -400,7 +362,7 @@ pub(crate) fn require(
     Err(diagnostic.into())
 }
 
-type FirstLoad<'a> = (usize, &'a str, Vec<Part<'a>>);
+type FirstLoad<'a> = (usize, &'a str, BTreeSet<&'a str>);
 
 fn kept(
     plan: &Plan,
@@ -408,7 +370,7 @@ fn kept(
     own: &BTreeSet<usize>,
     unsettled: &BTreeSet<usize>,
     first_loads: &[FirstLoad],
-    everywhere: &BTreeSet<usize>,
+    scripts: &Scripts,
 ) -> Option<Kept> {
     let name = plan.str(plan.routes[route].name);
     if own.is_empty() && unsettled.is_empty() {
@@ -419,12 +381,14 @@ fn kept(
     if others.is_empty() {
         return Some(Kept::AlwaysOpen);
     }
-    for (_, document, parts) in &others {
-        for part in parts {
-            if let Some(&node) = own.intersection(&part.nodes).next() {
+    for (_, document, paths) in &others {
+        // The document's own script first, so that the report names it before a module.
+        for path in std::iter::once(document).chain(paths) {
+            let nodes = scripts.get(path).map(|script| &script.0);
+            if let Some(&node) = nodes.and_then(|nodes| own.intersection(nodes).next()) {
                 return Some(Kept::Carried {
                     document: (*document).into(),
-                    module: part.module.map(str::to_owned),
+                    module: (path != document).then(|| (*path).into()),
                     node,
                 });
             }
@@ -432,11 +396,14 @@ fn kept(
     }
     // A node drawn under a computed key is in no list of keys, so one that is missing could be
     // in any script that draws a view.
-    let hidden = !own.is_subset(everywhere);
+    let hidden = own
+        .iter()
+        .any(|node| !scripts.values().any(|script| script.0.contains(node)));
     others
         .iter()
-        .flat_map(|(_, _, parts)| parts)
-        .any(|part| hidden && !part.nodes.is_empty() || !part.nodes.is_disjoint(unsettled))
+        .flat_map(|(_, _, paths)| paths)
+        .map(|path| &scripts[path].0)
+        .any(|nodes| hidden && !nodes.is_empty() || !nodes.is_disjoint(unsettled))
         .then_some(Kept::Untraced)
 }
 
