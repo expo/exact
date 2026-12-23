@@ -398,9 +398,11 @@ mod account_tests;
 #[path = "selection_tests.rs"]
 mod tests;
 
-/// Only UIKit reads the accent mask to follow a view's tint.
+/// UIKit also reads the accent mask, reports marked text and paints field decorations.
 pub fn native_hints(plan: &Plan) -> bool {
     shared_native_hints(plan)
+        || marked_input(plan)
+        || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
         || exact_core_plan::field_decorations(plan)
 }
@@ -565,6 +567,20 @@ pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
     DatePickers,
 };
+
+pub(crate) fn composition_end(plan: &Plan) -> bool {
+    field_handles(plan, EventKind::Compositionend)
+}
+
+pub(crate) fn marked_input(plan: &Plan) -> bool {
+    fields::inputs(plan).any(|node| {
+        node.handlers.iter().any(|id| {
+            let handler = plan.handler(id);
+            handler.event == EventKind::Input
+                && plan.action(handler.action).params.len > handler.args.len + 1
+        })
+    })
+}
 
 pub(crate) fn field_selection(plan: &Plan) -> bool {
     field_handles(plan, EventKind::Selectionchange)
