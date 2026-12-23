@@ -166,26 +166,35 @@ fn declared_split_regression_publication() {
             .replacen("testId=\"detail-scroll\"", "tabindex=0 testId=\"detail-scroll\"", 1),
         "modal-tabs" => MODAL_TABS.to_owned(),
         "empty-tabs" => EMPTY_TABS.to_owned(),
-        "authored-tabs" => EMPTY_TABS
-            .replace(" empty=Nothing", "")
-            .replace("height=400", "width=640 height=400")
-            .replacen(
-                "        outlet\n",
-                r#"        for tab in nav.tabs key=tab.name:
-          column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0 inert=(tab.name != nav.tab):
-            for visit in tab.stack key=visit.id:
-              column navigationKey=`${visit.id}` position="absolute" inset=0:
-                if visit.name == "one":
-                  One()
-                if visit.name == "two":
-                  Two()
-                if visit.name == "item":
-                  Item()
-                if visit.name == "thing":
-                  Thing()
-"#,
-                1,
-            ),
+        tabs @ ("authored-tabs" | "flat-tabs") => {
+            let visits = r#"for visit in tab.stack key=visit.id:
+            column navigationKey=`${visit.id}` position="absolute" inset=0:
+              if visit.name == "one":
+                One()
+              if visit.name == "two":
+                Two()
+              if visit.name == "item":
+                Item()
+              if visit.name == "thing":
+                Thing()
+"#;
+            let (panel, visits) = if tabs == "flat-tabs" {
+                ("", visits.to_owned())
+            } else {
+                (
+                    "column role=\"tabpanel\" id=`panel-${tab.name}` position=\"absolute\" inset=0 inert=(tab.name != nav.tab):\n            ",
+                    visits.replace("\n", "\n  "),
+                )
+            };
+            EMPTY_TABS
+                .replace(" empty=Nothing", "")
+                .replace("height=400", "width=640 height=400")
+                .replacen(
+                    "        outlet\n",
+                    &format!("        for tab in nav.tabs key=tab.name:\n          {panel}{}\n", visits.trim_end()),
+                    1,
+                )
+        }
         "shared-detail" => EMPTY_TABS.replacen("\"/thing\" Thing", "\"/thing\" Item", 1),
         "field-tab" => {
             let (first, second) = EMPTY_TABS.split_once("component Two:\n").unwrap();

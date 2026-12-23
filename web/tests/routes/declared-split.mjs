@@ -144,7 +144,7 @@ export function declaredSplitTests({ test, afterAll }) {
     if (await separator.count()) await separator.focus();
     return page.evaluate(() => [
       ...[...document.querySelectorAll('[role=tabpanel]')].filter(panel => !panel.inert).map(panel => panel.id),
-      document.activeElement.closest('[role=tabpanel]')?.id,
+      document.querySelector('[role=separator]:focus')?.closest('[role=tabpanel]').id,
     ]);
   }
   for (const variant of ['empty-tabs', 'shared-detail', 'field-tab', 'guarded-tab']) {
@@ -212,6 +212,20 @@ export function declaredSplitTests({ test, afterAll }) {
       assert.deepEqual(errors, []);
     });
   }
+
+  regressionTest('flat-tabs', 900, `releases the list of the tab it leaves`, async (page, url) => {
+    await page.goto(url.href);
+    const lists = () => page.getByTestId('press').evaluateAll(nodes => nodes.map(node =>
+      [getComputedStyle(node).visibility, !!node.closest('[inert]')]));
+    await press(page, 'Open');
+    await press(page, 'Two');
+    await frames(page);
+    assert.deepEqual(await lists(), [['hidden', true], ['visible', false]]);
+    await press(page, 'Open');
+    await press(page, 'One');
+    await frames(page);
+    assert.deepEqual(await lists(), [['visible', false], ['hidden', true]]);
+  });
 
   regressionTest('empty-tabs', 900, `keeps the separator in the active tab through a new root`, async (page, url) => {
     await page.goto(url.href);

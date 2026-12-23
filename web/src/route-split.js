@@ -1,14 +1,14 @@
 let routeSplitPane, routeSplitShown=false, routeSplitProject/*split-inert{*/, routeSplitAuthored=false/*}else{*//*}split-inert*/;
 /*split-decl{*/const routeSplitNodes=new Map(),routeSplitPanes=[];let routeSplitHostEl=null,routeSplitMeasuredW=null,routeSplitRo=null;
 function routeSplitObserve(host){
-  if(!host||host===routeSplitHostEl)return;
-  if(routeSplitRo)routeSplitRo.disconnect();
+  if(host===routeSplitHostEl)return;
+  routeSplitRo?.disconnect();
   routeSplitHostEl=host;
   routeSplitMeasuredW=null;
   if(typeof ResizeObserver==='function'){
-    routeSplitRo=new ResizeObserver(entries=>{
+    routeSplitRo??=new ResizeObserver(entries=>{
       const e=entries[entries.length-1];
-      const w=e?.contentBoxSize?.[0]?.inlineSize??host.clientWidth;
+      const w=e?.contentBoxSize?.[0]?.inlineSize??routeSplitHostEl.clientWidth;
       if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;routeSplitDeclCommit();}
     });
     routeSplitRo.observe(host);
@@ -224,7 +224,11 @@ routeSplitMedia.addEventListener('change',({matches})=>{
     if(m)byVisit.set(Number(m[1]),node);
   }
   const root=byVisit.get(stack.find(([id])=>byVisit.has(id))?.[0]),host=root?.parentElement??r;
-  for(const {parentElement,dataset} of routeSplitNodes.keys())if(parentElement!==host){delete dataset.routeList;delete dataset.routeMin;}
+  /*split-tabs{*/for(const [id,node]of byVisit)if(node.dataset.routeTop==='false'&&!stack.some(visit=>visit[0]===id)){
+    delete node.dataset.routeList;
+    delete node.dataset.routeMin;
+    routeSplitInert(node,true);
+  }/*}else{*//*}split-tabs*/
   routeSplitObserve(host);
   const w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
   const modal=typeof routeSplitModal==='function'&&routeSplitModal();
