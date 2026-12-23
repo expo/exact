@@ -52,6 +52,7 @@ fn projected_tab_hints_follow_the_selected_tab() -> Result<()> {
                 serde_json::json!(["wrong tab hint at step 1"]),
                 "{report}"
             );
+            assert_eq!(report["steps"][1]["hint"], "Resumes your last session");
         }
     }
     device.delete()

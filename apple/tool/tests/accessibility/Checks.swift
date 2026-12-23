@@ -168,8 +168,7 @@ final class AccessibilityChecks {
       "title": item.title ?? "", "identities": identity,
     ])
     guard failures.isEmpty, step < 2 else { return finish() }
-    let replace = step == 0 && host.seed != "omit-replacement"
-    let id = replace ? "filter-2" : "filter-3"
+    let id = step == 0 ? "filter-2" : "filter-3"
     guard
       let button = host.views.values.first(where: { $0.accessibilityIdentifier == id })
         as? UIControl

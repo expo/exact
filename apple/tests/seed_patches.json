@@ -164,6 +164,7 @@
     "modal-without-name",
     "moves-scroll-clip",
     "never-acknowledges",
+    "omit-replacement",
     "omits-released-status",
     "overlaps-opposite-border",
     "pops-before-back-guard",
@@ -541,6 +542,15 @@
       "infrastructure": false,
       "find": "      if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
       "replace": "      if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
+    },
+    {
+      "file": "ApplierApply.swift",
+      "seeds": [
+        "omit-replacement"
+      ],
+      "infrastructure": false,
+      "find": "    syncTabBarHostHook(self)\n",
+      "replace": "    if whole || !seeded(\"omit-replacement\") { syncTabBarHostHook(self) }\n"
     },
     {
       "file": "ApplierApply.swift",
