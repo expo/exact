@@ -42,13 +42,17 @@ fn boot(page: &str) -> (Host, Rc<RefCell<Drawn>>) {
     (host, drawn)
 }
 
+fn raster(width: u32, height: u32, pixels: impl Into<Vec<u32>>) -> Picture {
+    Picture {
+        width,
+        height,
+        pixels: pixels.into(),
+    }
+}
+
 /// Four pixels by two: the image's box is eight by four, so each covers two by two.
 fn picture(pixels: [u32; 8]) -> Picture {
-    Picture {
-        width: 4,
-        height: 2,
-        pixels: pixels.to_vec(),
-    }
+    raster(4, 2, pixels)
 }
 
 fn at(host: &mut Host, x: i32, y: i32) -> u32 {
@@ -89,13 +93,7 @@ fn seeded_still_provider_filters_coverage_before_opacity_and_keeps_the_crop() {
       image "scope" width=1 height=1 object-fit="fill" aria-label="Small"
 "#,
     );
-    let provide = || {
-        Some(Picture {
-            width: 2,
-            height: 1,
-            pixels: vec![0xff00_00ff, 0x00ff_0000],
-        })
-    };
+    let provide = || Some(raster(2, 1, [0xff00_00ff, 0x00ff_0000]));
     host.smooth_pictures_with(Box::new(move |_| provide()));
     let frame = host.frame().unwrap();
     let pixel = |x, y| frame.pixel(x, y).unwrap() & 0xff_ffff;
@@ -134,13 +132,7 @@ fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
       image "scope" width=7 height=7 object-fit="fill" aria-label="Taller"
 "#,
     );
-    host.smooth_pictures_with(Box::new(|_| {
-        Some(Picture {
-            width: 2,
-            height: 2,
-            pixels: TILE.concat(),
-        })
-    }));
+    host.smooth_pictures_with(Box::new(|_| Some(raster(2, 2, TILE.concat()))));
     let frame = host.frame().unwrap();
     let pixel = |x, y| frame.pixel(x, y).unwrap() & 0xff_ffff;
     assert_eq!(pixel(0, 0), 0xff_ffff);
@@ -158,11 +150,7 @@ fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
         for row in pixels.chunks_mut(56).skip(18).take(4) {
             row[26..30].fill(0x0000_ff00);
         }
-        Some(Picture {
-            width: 56,
-            height: 40,
-            pixels,
-        })
+        Some(raster(56, 40, pixels))
     }));
     let frame = host.frame().unwrap();
     assert_eq!(frame.pixel(3, 2), Some(0xffff_4040));
@@ -186,11 +174,7 @@ fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
             row[6] = 0xffff_ffff;
             row[105] = 0xffff_ffff;
         }
-        Some(Picture {
-            width: 112,
-            height: 80,
-            pixels,
-        })
+        Some(raster(112, 80, pixels))
     }));
     let frame = host.frame().unwrap();
     let row = [0, 1, 2].map(|x| frame.pixel(x, 0).unwrap() & 0xff_ffff);
@@ -308,27 +292,36 @@ fn a_bad_picture_cannot_overflow_its_cover_box() {
     image "scope" width=4 height=4 object-fit="cover" aria-label="Cover"
 "#,
     );
-    drawn.borrow_mut().next = Some(Picture {
-        width: u32::MAX,
-        height: 1,
-        pixels: vec![BLACK],
-    });
+    drawn.borrow_mut().next = Some(raster(u32::MAX, 1, [BLACK]));
     assert_eq!(at(&mut host, 0, 0), 0xff_ffff);
 }
 
 #[test]
-fn a_new_picture_replaces_the_last_and_none_keeps_it() {
+fn each_provider_keeps_only_its_own_last_picture() {
     let (mut host, drawn) = boot(PAGE);
     drawn.borrow_mut().next = Some(picture([BLACK; 8]));
     assert_eq!(at(&mut host, 0, 0), 0x00_0000);
-    assert!(!host.stale());
-    host.settle().unwrap();
-    assert!(!host.stale(), "nothing new was given: no frame is due");
-    assert_eq!(at(&mut host, 0, 0), 0x00_0000, "the last picture stays");
-    drawn.borrow_mut().next = Some(picture([GREY; 8]));
-    host.settle().unwrap();
-    assert!(host.stale(), "a new picture is to be shown");
-    assert_eq!(at(&mut host, 0, 0), 0x80_8080);
+
+    #[cfg(all(feature = "smooth-pictures", feature = "web-reads"))]
+    {
+        let mut still = Some(picture([GREY; 8]));
+        host.still_pictures_with(Box::new(move |_| Some(still.take().expect("read twice"))));
+        assert_eq!(at(&mut host, 0, 0), 0x80_8080);
+    }
+
+    let camera = drawn.clone();
+    host.pictures_with(Box::new(move |_| camera.borrow_mut().next.take()));
+    assert!(host.stale(), "the previous provider's picture must go");
+    assert_eq!(at(&mut host, 0, 0), 0xff_ffff);
+
+    for color in [BLACK, GREY] {
+        drawn.borrow_mut().next = Some(picture([color; 8]));
+        for repaint in [true, false] {
+            host.settle().unwrap();
+            assert_eq!(host.stale(), repaint, "only a new frame needs a repaint");
+            assert_eq!(at(&mut host, 0, 0), color >> 8);
+        }
+    }
 }
 
 #[test]

@@ -568,8 +568,8 @@ where
     /// Ask for each source only until it has a picture, and again if it leaves and returns.
     #[cfg(all(feature = "smooth-pictures", feature = "web-reads"))]
     pub fn still_pictures_with(&mut self, pictures: Pictures) {
-        self.stills = true;
         self.smooth_pictures_with(pictures);
+        self.stills = true;
     }
 
     /// A platform that returns true for a node draws its face over the frame.

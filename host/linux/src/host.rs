@@ -1164,10 +1164,15 @@ where
         Ok(())
     }
 
-    /// Use `pictures` as the app's pictures: each image the scene holds shows the picture
-    /// given for its source. An app that draws (a graph, a camera's frame) wakes the loop
-    /// when it has a new picture, and the session asks for it as it settles.
+    /// Replace the app's picture provider and clear its cached frames. Wake
+    /// the loop when a new picture is ready so the host asks for it.
     pub fn pictures_with(&mut self, pictures: Pictures) {
+        self.stale |= !self.given.is_empty();
+        self.given.clear();
+        #[cfg(feature = "web-reads")]
+        {
+            self.stills = false;
+        }
         self.sampling = crate::frame::Sampling::Nearest;
         self.pictures = Some(pictures);
         self.refresh();
