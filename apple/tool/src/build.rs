@@ -1302,7 +1302,7 @@ fn build_at(
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics::link(
             &haptics,
-            own.is_stamp_device() || resident.is_some_and(|recipe| recipe.stampable),
+            own.is_stamp_template(resident),
             haptic_commands.then_some(prefix),
             press_feedback || hooks.gestures || !app_worlds.is_empty(),
             &mut header,

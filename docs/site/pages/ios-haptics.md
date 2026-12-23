@@ -75,11 +75,12 @@ supported iPhone.
 The embedded plan needs a haptic action, press cue (`-exact-press-haptic`),
 gesture, or game world. Omit `apple.haptics` if the app has none of those cue
 sources. A development host with `haptic_patterns` can stamp bindings for
-actions, press cues, and gestures. Game worlds and release builds require a
-per-app link.
+actions, press cues, and gestures. If your app also needs the iOS module SDK,
+build it from source to include the pattern reader. Game worlds and release
+builds require a per-app link.
 
-A compatible delivered plan can reuse the binary's bindings. An over-the-air update that
-adds a haptic action uses UIKit when the installed host accepts the plan (a
+A compatible delivered plan can reuse the binary's bindings. An over-the-air
+update that adds a haptic action uses UIKit when the installed host accepts the plan (a
 statically linked Core build may still need a new binary if the action uses
 code the embedded plan did not link).
 

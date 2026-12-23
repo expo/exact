@@ -16,27 +16,34 @@ pub struct Patterns {
     pub audio: bool,
 }
 
-impl Patterns {
-    pub(crate) fn only_haptics(apple: &Value) -> bool {
-        apple
-            .as_object()
-            .is_some_and(|fields| fields.len() == 1 && fields.contains_key("haptics"))
+pub fn cue_key(kind: &str) -> &str {
+    match kind {
+        "impact" => "impact-medium",
+        _ => kind,
     }
+}
 
+impl Patterns {
     pub(crate) fn classify(
         app: &Path,
         manifest: &Value,
         plan: &Plan,
         template: &HostTemplate,
+        needs_link: bool,
         reasons: &mut Vec<NativeReason>,
     ) -> Self {
         let Some(bindings) = manifest.pointer("/apple/haptics") else {
             return Self::default();
         };
-        let result = if template.haptic_patterns {
+        if bindings.as_object().is_some_and(|map| map.is_empty()) {
+            return Self::default();
+        }
+        let result = if needs_link {
+            Err(format!("The iOS module SDK cannot play apple.haptics {bindings}. Build the app from source."))
+        } else if template.haptic_patterns {
             Self::stock(app, manifest, plan)
         } else {
-            Err(format!("host `{}` lacks a reader for apple.haptics {bindings}; use a newer development host", template.id))
+            Err(format!("Host `{}` lacks a reader for apple.haptics {bindings}. Update the host pack or build from source.", template.id))
         };
         result.unwrap_or_else(|detail| {
             reasons.push(NativeReason {
@@ -49,7 +56,7 @@ impl Patterns {
         })
     }
 
-    pub fn stamp(self, bundle: &Path, opts: &mut PlistOptions) -> Result<(), StampError> {
+    pub(crate) fn stamp(self, bundle: &Path, opts: &mut PlistOptions) -> Result<(), StampError> {
         if !self.cues.is_empty() {
             self.stage(bundle)
                 .map_err(|e| StampError::new("stamp.haptics", e))?;
@@ -90,11 +97,7 @@ impl Patterns {
                 .as_str()
                 .filter(|p| p.ends_with(".ahap"))
                 .ok_or_else(|| format!("apple.haptics.{kind}: use a .ahap file under haptics/"))?;
-            let cue = if kind == "impact" {
-                "impact-medium"
-            } else {
-                kind
-            };
+            let cue = cue_key(kind);
             reject_if!(patterns.cues.insert(cue.into(), file.into()).is_some() =>
                 "apple.haptics: impact and impact-medium name the same cue; bind it once");
             let bytes = resource(app, file).map_err(|e| format!("apple.haptics.{kind}: {e}"))?;

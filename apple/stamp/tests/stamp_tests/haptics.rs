@@ -1,6 +1,8 @@
 use super::*;
 use serde_json::json;
 
+const SNAP: &[u8] = include_bytes!("../../../../apps/apple-gestures/haptics/snap.ahap");
+
 #[test]
 fn seeded_apple_gestures_needs_the_stock_pattern_reader() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-gestures");
@@ -26,6 +28,52 @@ fn seeded_apple_gestures_needs_the_stock_pattern_reader() {
 }
 
 #[test]
+fn seeded_press_pattern_needs_a_source_build_with_the_module_sdk() {
+    let app = TempDir::new().unwrap();
+    let mut manifest = json!({
+        "app":{"id":"com.example.press","name":"Press"},
+        "apple":{"haptics":{"impact-rigid":"haptics/snap.ahap"}}
+    });
+    fs::create_dir(app.path().join("haptics")).unwrap();
+    fs::write(app.path().join("haptics/snap.ahap"), SNAP).unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  view:
+    button "Press" -exact-press-haptic="impact-rigid"
+"#,
+    )
+    .unwrap();
+    let config = app.path().join("app.json");
+    fs::write(&config, manifest.to_string()).unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let host = HostPackManifest::default_for(sdk);
+        let plan = classify_template(app.path(), sdk, &host);
+        assert!(plan.stampable, "{:?}", plan.native_reasons);
+    }
+
+    manifest["protocol_handlers"] = json!([{"protocol":"press", "url":"/open?source=%s"}]);
+    fs::write(config, manifest.to_string()).unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let mut host = HostPackManifest::default_for(sdk);
+        for reader in [true, false] {
+            host.hosts[0].haptic_patterns = reader;
+            let plan = classify_template(app.path(), sdk, &host);
+            assert!(!plan.stampable && !plan.module_link);
+            assert!(
+                plan.native_reasons.iter().any(|reason| {
+                    reason.key.as_deref() == Some("/apple/haptics")
+                        && reason.detail.contains("module SDK")
+                        && reason.detail.contains("source")
+                }),
+                "{:?}",
+                plan.native_reasons
+            );
+        }
+    }
+}
+
+#[test]
 fn stock_patterns_require_a_reader_and_only_stage_validated_bindings() {
     let app = TempDir::new().unwrap();
     let mut manifest = json!({
@@ -35,14 +83,13 @@ fn stock_patterns_require_a_reader_and_only_stage_validated_bindings() {
     let file = app.path().join("haptics/snap.ahap");
     fs::create_dir(file.parent().unwrap()).unwrap();
     fs::write(app.path().join("haptics/unused.ahap"), "unused").unwrap();
-    let pattern = include_bytes!("../../../../apps/apple-gestures/haptics/snap.ahap");
     for (sdk, engine) in [
         (SdkTarget::Device, "core"),
         (SdkTarget::Simulator, "interim"),
     ] {
         write_hello_app(app.path(), manifest.clone());
         fs::write(app.path().join("app.contract"), "component App\n  action tap\n    haptic(\"impact\")\n  view\n    button \"Tap\" press=tap\n").unwrap();
-        fs::write(&file, pattern).unwrap();
+        fs::write(&file, SNAP).unwrap();
         let pack = TempDir::new().unwrap();
         let out = TempDir::new().unwrap();
         let host = build_host_pack(pack.path(), sdk, COMMIT_A, engine);
@@ -69,6 +116,15 @@ fn stock_patterns_require_a_reader_and_only_stage_validated_bindings() {
             .unwrap()
             .remove("haptic_patterns");
         save(&host);
+        let mut empty = manifest.clone();
+        empty["apple"]["haptics"] = json!({});
+        fs::write(app.path().join("app.json"), empty.to_string()).unwrap();
+        let plain = stamp(&req, |_| {}).unwrap().bundle_path;
+        assert!(!plain.join("haptics").exists());
+        assert!(!fs::read_to_string(plain.join("Info.plist"))
+            .unwrap()
+            .contains("ExactHaptic"));
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
         assert!(stamp(&req, |_| {})
             .unwrap_err()
             .message
@@ -76,7 +132,7 @@ fn stock_patterns_require_a_reader_and_only_stage_validated_bindings() {
         host["hosts"][0]["haptic_patterns"] = json!(true);
         save(&host);
         let bundle = stamp(&req, |_| {}).unwrap().bundle_path;
-        assert_eq!(fs::read(bundle.join("haptics/snap.ahap")).unwrap(), pattern);
+        assert_eq!(fs::read(bundle.join("haptics/snap.ahap")).unwrap(), SNAP);
         fs::write(&file, r#"{"Version":1,"Pattern":[{"Event":{"Time":0,"EventType":"AudioCustom","EventWaveformPath":"haptics/tap.wav"}}]}"#).unwrap();
         let audio = app.path().join("haptics/tap.wav");
         for invalid in [b"#!".as_slice(), b"\xcf\xfa\xed\xfe"] {
@@ -89,7 +145,7 @@ fn stock_patterns_require_a_reader_and_only_stage_validated_bindings() {
         assert!(fs::read_to_string(mixed.join("Info.plist"))
             .unwrap()
             .contains("<key>ExactHapticAudio</key><true/>"));
-        fs::write(&file, pattern).unwrap();
+        fs::write(&file, SNAP).unwrap();
         stamp(&req, |_| {}).unwrap();
         assert!(!bundle.join("haptics/unused.ahap").exists());
         assert!(!bundle.join("haptics/tap.wav").exists());
@@ -105,6 +161,6 @@ fn stock_patterns_require_a_reader_and_only_stage_validated_bindings() {
             .unwrap_err()
             .message
             .contains("snap.ahap"));
-        assert_eq!(fs::read(bundle.join("haptics/snap.ahap")).unwrap(), pattern);
+        assert_eq!(fs::read(bundle.join("haptics/snap.ahap")).unwrap(), SNAP);
     }
 }

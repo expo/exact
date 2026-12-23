@@ -22,9 +22,9 @@ pub(crate) fn for_plan(
 ) -> Result<Patterns, String> {
     let patterns = Patterns::read(app, manifest)?;
     reject_if!(!patterns.cues.is_empty()
-            && !exact_apple_stamp::gesture::has_cue_source(plan)
-            && super::publication::worlds(manifest)?.is_empty() =>
-            "apple.haptics needs a haptic action, press cue, gesture or game world to play its cues".into());
+        && !exact_apple_stamp::gesture::has_cue_source(plan)
+        && super::publication::worlds(manifest)?.is_empty() =>
+        "apple.haptics needs a haptic action, press cue, gesture or game world to play its cues".into());
     Ok(patterns)
 }
 
@@ -76,13 +76,7 @@ pub(super) fn link(
     if stock {
         sources.push(dir.join("PatternPlayback.swift"));
         sources.push(dir.join("StockPatterns.swift"));
-        let keys = exact_plan::HAPTIC_KINDS.map(|kind| {
-            if kind == "impact" {
-                "impact-medium"
-            } else {
-                kind
-            }
-        });
+        let keys = exact_plan::HAPTIC_KINDS.map(exact_apple_stamp::haptics::cue_key);
         writeln!(
             swift,
             "extension HapticCue {{ var patternKey: String {{ {keys:?}[Int(rawValue)] }} }}"

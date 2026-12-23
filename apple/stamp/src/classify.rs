@@ -170,14 +170,15 @@ pub fn classify_with_manifest(
 pub(crate) fn classify_and_compile(
     req: &ClassifyRequest<'_>,
 ) -> Result<ClassifiedCompiled, StampError> {
-    let contract_path = req.app_dir.join("app.contract");
+    let app = req.app_dir;
+    let contract_path = app.join("app.contract");
     if !contract_path.is_file() {
         return Err(StampError::new(
             "stamp.no-contract",
             format!("no app.contract found at `{}`", contract_path.display()),
         ));
     }
-    let manifest = contract::Manifest::read(req.app_dir)
+    let manifest = contract::Manifest::read(app)
         .map_err(|e| StampError::new("stamp.manifest-invalid", format!("invalid app.json: {e}")))?;
     manifest
         .admit_data_actor(false, true)
@@ -226,11 +227,9 @@ pub(crate) fn classify_and_compile(
     let plan_bytes = plan.encode();
     let plan_digest = sha256_hex(&plan_bytes);
     let packages = plan.package_extensions();
-    let mut patterns = Patterns::default();
     let (host, template, flavor) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
-        patterns = Patterns::classify(req.app_dir, &manifest.json, &plan, template, &mut reasons);
-        let unused = unused_local_packages(req.app_dir, &manifest, &packages);
+        let unused = unused_local_packages(app, &manifest, &packages);
         classify_manifest(
             &manifest,
             template,
@@ -238,7 +237,7 @@ pub(crate) fn classify_and_compile(
             plan.router.is_some(),
             &mut reasons,
         );
-        if req.app_dir.join("delivery.json").is_file() {
+        if app.join("delivery.json").is_file() {
             push(
                 &mut reasons,
                 "ota_store_requires_native_binary",
@@ -247,14 +246,14 @@ pub(crate) fn classify_and_compile(
                 None,
             );
         }
-        scan_dir(req.app_dir, req.app_dir, template, unused, &mut reasons)?;
+        scan_dir(app, app, template, unused, &mut reasons)?;
         if !is_collection {
             let prior = reasons.len();
             if let Some((full, sites)) = map.unpruned() {
-                classify_plan(full, sites, req.app_dir, template, &mut reasons)?;
+                classify_plan(full, sites, app, template, &mut reasons)?;
             }
             if reasons.len() == prior {
-                classify_plan(&plan, &map, req.app_dir, template, &mut reasons)?;
+                classify_plan(&plan, &map, app, template, &mut reasons)?;
             }
         }
         let host = ClassifiedHost {
@@ -308,7 +307,7 @@ pub(crate) fn classify_and_compile(
             name: APPLE_SIGN_IN.into(),
         };
         for id in packages.values().filter(|id| local::slug(id).is_ok()) {
-            let schema = local::interface(req.app_dir, id)
+            let schema = local::interface(app, id)
                 .map_err(|e| StampError::new("stamp.compile-failed", e))?;
             if schema.slices.iter().any(|s| s.grants.contains(&grant)) {
                 entitlements.enable_apple_sign_in();
@@ -330,11 +329,13 @@ pub(crate) fn classify_and_compile(
     }
     let custom_scheme = development
         && manifest.json.get("protocol_handlers").is_some()
-        && !local::protocol_routes(req.app_dir)
+        && !local::protocol_routes(app)
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
             .is_empty();
     let needs_link = local || writer == Ok(true) || domains || custom_scheme;
+    let mut patterns = Patterns::default();
     if let Some(host) = template {
+        patterns = Patterns::classify(app, &manifest.json, &plan, host, needs_link, &mut reasons);
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = if needs_link {
@@ -355,7 +356,7 @@ pub(crate) fn classify_and_compile(
         }
         if (needs_link || !host.has_font_reader())
             && (exact_core_link::plan_uses_custom_fonts(full)
-                || !crate::plist::collect_bundled_fonts(req.app_dir, full).is_empty())
+                || !crate::plist::collect_bundled_fonts(app, full).is_empty())
         {
             unsupported("custom_fonts_unsupported", "custom font");
         }
@@ -368,8 +369,7 @@ pub(crate) fn classify_and_compile(
             flavor,
             sdk: req.sdk,
             stampable,
-            module_link: patterns.cues.is_empty()
-                && module_link(&plan, &reasons, needs_link, local, &packages),
+            module_link: module_link(&plan, &reasons, needs_link, local, &packages),
             build_mode,
             plan_digest,
             host,
@@ -495,7 +495,6 @@ fn classify_manifest(
             Some(NativeBinary)
                 if key == "start_url" && (!routed || matches!(value.as_str(), Some("" | "/"))) => {}
             Some(NativeBinary) if key == "packages" && unused_local_packages => {}
-            Some(NativeBinary) if key == "apple" && Patterns::only_haptics(value) => {}
             Some(NativeBinary) => classify_native_key(manifest, key, value, reasons),
             Some(Scoped | MetadataOnly | StampPlist | StampEntitlements) => {}
         }
@@ -544,10 +543,12 @@ fn classify_native_key(
     reasons: &mut Vec<NativeReason>,
 ) {
     let list = value.as_array();
+    let fields = value.as_object();
     let (kind, detail) = match key {
+        "apple" if fields.is_some_and(|m| m.len() == 1 && m.contains_key("haptics")) => return,
         "frame_health" if !manifest.frame_health_core() => return,
         "rust" if manifest.rust_mode("ios", true).ok() == Some("off") => return,
-        "worlds" if value.as_object().is_some_and(|m| m.is_empty()) => return,
+        "worlds" if fields.is_some_and(|m| m.is_empty()) => return,
         "worlds" if value.is_object() => (
             "world_unlinked",
             "build a standalone app on macOS to link the Rust game crates in `worlds`".into(),
@@ -851,14 +852,13 @@ fn classify_plan(
     }
     let core = template.engine == "core";
     let linked = |package, symbol| !core || template.supports_surface(package, symbol);
-    let link_error = |feature: &str| format!("host `{}` does not yet link {feature}", template.id);
+    let unlinked = |out: &mut Vec<NativeReason>, kind: &str, feature: &str| {
+        let detail = format!("host `{}` does not yet link {feature}", template.id);
+        contract_reason(out, kind, detail);
+    };
     if crate::vectors::needed(plan) {
         if !template.has_vector_reader() {
-            contract_reason(
-                reasons,
-                "svg_vectors_unsupported",
-                link_error("SVG vectors"),
-            );
+            unlinked(reasons, "svg_vectors_unsupported", "SVG vectors");
         } else if let Err(err) = crate::vectors::bake(plan) {
             contract_reason(
                 reasons,
@@ -868,11 +868,7 @@ fn classify_plan(
         }
     }
     if exact_core_link::plan_uses_video(plan) && !linked("exact/video", "video") {
-        contract_reason(
-            reasons,
-            "video_unsupported",
-            link_error("native video playback"),
-        );
+        unlinked(reasons, "video_unsupported", "native video playback");
     }
     if exact_core_link::plan_uses_native_views(plan)
         && !linked("exact/native-views", "native-views")
@@ -892,17 +888,17 @@ fn classify_plan(
         contract_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
     }
     if exact_core_link::plan_uses_material(plan) && !linked("exact/material", "material") {
-        contract_reason(
+        unlinked(
             reasons,
             "material_unsupported",
-            link_error("native glass/material views"),
+            "native glass/material views",
         );
     }
     if exact_core_link::plan_uses_native_tab_bar(plan) && !linked("exact/tab-bar", "tab-bar") {
-        contract_reason(
+        unlinked(
             reasons,
             "tab_bar_unsupported",
-            link_error("native UITabBarController projection"),
+            "native UITabBarController projection",
         );
     }
     for h in &plan.hatches {

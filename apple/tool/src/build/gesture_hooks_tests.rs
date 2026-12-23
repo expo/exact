@@ -25,7 +25,8 @@ fn stamp_templates_link_gesture_readers_even_for_a_text_placeholder() {
             transform: true,
             ..Default::default()
         };
-        hooks.select_gestures(&plan, &Selected::of(&action), resident);
+        let product = Selected::of(&action);
+        hooks.select_gestures(&plan, &product, resident);
         let mut sources = Vec::new();
         hooks.attach_optional_bridges(
             &crate::root(),
@@ -35,7 +36,18 @@ fn stamp_templates_link_gesture_readers_even_for_a_text_placeholder() {
             &mut String::new(),
             &mut sources,
         );
+        crate::build::haptics::link(
+            &Default::default(),
+            product.is_stamp_template(resident),
+            Some("exact_session_"),
+            hooks.gestures,
+            &mut String::new(),
+            &mut String::new(),
+            &mut sources,
+        );
         for reader in [
+            "StockPatterns.swift",
+            "PatternPlayback.swift",
             "AxisLayoutPan.swift",
             "PanSelection.swift",
             "AppleReorder.swift",
