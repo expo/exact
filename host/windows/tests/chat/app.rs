@@ -231,7 +231,7 @@ fn seeded_retry_restores_the_open_conversation() {
 }
 
 #[test]
-fn seeded_hold_copy_or_save_while_changing_messages() {
+fn seeded_held_commands_cannot_follow_a_change_of_message() {
     let mut app = open(
         r#"{"messages":[{"role":"user","content":"Question"},{"role":"assistant","content":"Answer"}]}"#,
     );
@@ -246,6 +246,7 @@ fn seeded_hold_copy_or_save_while_changing_messages() {
     for (id, key, expected) in [
         ("copy", "ArrowDown", "Answer"),
         ("note", "Home", "Question"),
+        ("star", "ArrowDown", "Answer"),
     ] {
         let node = app.host.find(id).unwrap();
         let rect = app
@@ -269,6 +270,11 @@ fn seeded_hold_copy_or_save_while_changing_messages() {
         app.dispatch(Input::Up(x, y), show).unwrap();
         if id == "copy" {
             assert_eq!(copied.try_recv().unwrap(), expected);
+        } else if id == "star" {
+            app.host.press(app.host.find("stars").unwrap()).unwrap();
+            app.dispatch(Input::Tick, show).unwrap();
+            assert_eq!(app.host.text("matches").as_deref(), Some("1 message"));
+            assert_eq!(app.host.text("body").as_deref(), Some(expected));
         } else {
             assert_eq!(
                 saved.try_recv().unwrap(),
@@ -1110,4 +1116,63 @@ fn seeded_wide_thread_keeps_lines_short_and_search_in_place() {
     app.dispatch(Input::Resize((640, 480), 96), show).unwrap();
     assert_eq!(app.input_face().unwrap().0.area, original);
     visible(&app, 1);
+}
+
+#[test]
+fn seeded_stars_follow_original_messages_across_search_and_context() {
+    let mut rows = vec![serde_json::json!({"role":"user","content":"Tea"}); 512];
+    rows[511] = serde_json::json!({"role":"assistant","content":"Tea and tea","images":[RED]});
+    let mut app = open(&serde_json::json!({"messages":rows}).to_string());
+    let show = |f, _| Ok(f);
+    let (face, frame) = app.input_face().unwrap();
+    let press = |app: &mut Display<History>, name| {
+        app.host.press(app.host.find(name).expect(name)).unwrap();
+        app.dispatch(Input::Tick, show).unwrap();
+        assert_eq!(app.host.unanswered(), 0);
+    };
+    let key = |app: &mut Display<History>, key| {
+        let held = Held {
+            control: key == "d",
+            ..Held::default()
+        };
+        app.dispatch(Input::Stroke(key, held, false), show).unwrap();
+    };
+    key(&mut app, "End");
+    key(&mut app, "d");
+    key(&mut app, "Home");
+    press(&mut app, "star");
+    press(&mut app, "stars");
+    assert_eq!(app.host.text("matches").as_deref(), Some("2 messages"));
+    assert_eq!(app.host.text("position").as_deref(), Some("1 of 512"));
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    let edit = draft.replace(0..0, "tea").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    press(&mut app, "images");
+    assert_eq!(app.host.text("matches").as_deref(), Some("1 message"));
+    assert_eq!(app.host.text("position").as_deref(), Some("512 of 512"));
+    press(&mut app, "images");
+    key(&mut app, "End");
+    press(&mut app, "next-hit");
+    press(&mut app, "context");
+    key(&mut app, "ArrowUp");
+    key(&mut app, "d");
+    press(&mut app, "context");
+    assert_eq!(app.host.text("matches").as_deref(), Some("3 messages"));
+    assert_eq!(app.host.text("hit-count").as_deref(), Some("2 of 2"));
+    visible(&app, 2);
+    press(&mut app, "star");
+    assert_eq!(app.host.text("position").as_deref(), Some("511 of 512"));
+    visible(&app, 1);
+    press(&mut app, "toggle");
+    assert!(app.host.find("empty-search").is_some());
+    press(&mut app, "stars");
+    assert_eq!(app.host.text("position").as_deref(), Some("512 of 512"));
+    press(&mut app, "star");
+    press(&mut app, "stars");
+    press(&mut app, "context");
+    press(&mut app, "star");
+    press(&mut app, "context");
+    assert!(app.host.find("empty-search").is_some());
+    assert_eq!(app.host.focus(), Some(app.host.find("stars").unwrap()));
+    assert_eq!(app.input_face().unwrap().0.area, face.area);
 }

@@ -839,6 +839,12 @@ Use system, user and assistant messages. The file can hold up to 4,096
 messages in 1 MiB, with up to 16,384 UTF-16 units per message.
 Tool calls and separate reasoning fields are unsupported.
 
+Choose **Star** under a message or press Ctrl+D outside the search
+field. **Starred** shows marked messages in conversation order.
+Search within that list or combine it with the reply and image
+filters. **Unstar** removes the mark. Stars belong to the open
+window and disappear when it closes.
+
 A message can include an [images array](https://docs.ollama.com/capabilities/vision)
 of up to eight base64 strings. If the file contains attachments,
 choose **With images** to see just those messages. Leave search
@@ -906,8 +912,9 @@ Choose **Show in chat** or press Ctrl+Enter outside the search field
 to read the messages around a match. Use Up and Down to browse,
 or press Ctrl+R to read the thread from that message. Press Escape
 to return to its details. From either view, **Back to results** or
-Ctrl+Enter takes you back to the same passage. Editing the search starts a new search with the same
-reply filter.
+Ctrl+Enter takes you back to the same passage. If you removed that
+message from Starred, the next result takes its place, or the previous
+one at the end. Changing the search text keeps the filters.
 
 Ctrl+C copies the full selected message.
 Choose **Save note** or press Ctrl+Shift+S in the conversation to
