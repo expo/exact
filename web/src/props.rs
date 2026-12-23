@@ -1,5 +1,5 @@
 //! Static and live attribute rows share their element scope and value printer.
-use crate::control_emission::{choose, optional, pick};
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
