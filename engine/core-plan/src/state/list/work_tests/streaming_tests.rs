@@ -577,6 +577,11 @@ component App:
   state rows: Item[] = []
   action replace(values: Item[]):
     rows = values
+  state seen = false
+  action loaded:
+    seen = true
+  action failed(message: string):
+    seen = false
   view:
     list listStyle="none" virtualized=true estimated-item-height=80 height=128 width=160 testId="list":
       for item in rows key=item.id:
@@ -592,9 +597,21 @@ component App:
             "item.url display=(item.id > 0 ? \"flex\" : \"none\")",
             false,
         ),
+        ("item.url\n          image item.url loading=\"lazy\"", false),
+        ("item.url opacity=0", false),
+        ("item.url load=loaded", false),
+        ("item.url error=failed", false),
+        ("item.url display=\"none\"", false),
+        (
+            "item.url\n          if item.id > 50:\n            image item.url loading=\"lazy\"",
+            false,
+        ),
+        ("ancestor", false),
         ("conditional", false),
     ] {
-        let source = if expression == "conditional" {
+        let source = if expression == "ancestor" {
+            SOURCE.replace("column height=80", "column opacity=0 height=80")
+        } else if expression == "conditional" {
             SOURCE.replace(
                 "image item.url",
                 "if item.id >= 0:\n            image item.url",
@@ -604,7 +621,7 @@ component App:
         };
         let p = Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap();
         let mut links = crate::DYNAMIC;
-        links.property_mask |= crate::IMAGES;
+        links.property_mask |= crate::IMAGES | crate::IMAGE_ERRORS;
         let mut s =
             crate::boot_selected(&p, 1, Constraints::new(160 * 64, 128 * 64), "/", 0., links)
                 .unwrap();
@@ -1063,4 +1080,40 @@ component App:
         let sids: Vec<&str> = (0..sl.len()).map(|i| sl.row(i).identity.as_str()).collect();
         assert_eq!(sids, vec!["s:x", "d1:s:x", "d2:s:x"]);
     }
+}
+
+#[test]
+fn nearby_reads_skip_component_calls_and_slot_outlets_in_rows() {
+    let mut plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Panel()
+      Panel()
+      list virtualized=true estimated-item-height=50 height=200:
+        for i in range(100) key=i:
+          column height=50:
+            image "https://example.org/photo"
+component Panel:
+  slot
+  view:
+    view:
+      children
+"#,
+    )
+    .unwrap();
+    // Put each kind of site in the repeated arm independently of compiler inlining.
+    let arm = plan
+        .nodes
+        .iter()
+        .find(|n| n.node_type == crate::vocab::NodeType::Image as u8)
+        .unwrap()
+        .arm;
+    let region = plan.arm(arm.unwrap()).region.0;
+    assert!(crate::lists::allows_nearby_images(&plan, region));
+    plan.component_uses[0].arm = arm;
+    assert!(!crate::lists::allows_nearby_images(&plan, region));
+    plan.component_uses[0].arm = None;
+    plan.component_slots[0].arm = arm;
+    assert!(!crate::lists::allows_nearby_images(&plan, region));
 }

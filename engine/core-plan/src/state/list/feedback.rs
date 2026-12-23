@@ -173,82 +173,46 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         image: SlotId,
         forward: bool,
     ) -> Option<Vec<&str>> {
-        use crate::vocab::{NodeType, PropId, StyleId};
-        use exact_plan::{BindingKind, Opcode};
+        use crate::sites::{node_bindings, BindingKey};
+        use crate::vocab::{NodeType, PropId};
+        use exact_plan::Opcode::{Field, LoadItem, Return};
         let list = self.list(id)?;
         let p = &self.plan;
         let node = p.nodes.get(self.core().declaration(image)? as usize)?;
-        let arm = node.arm?;
         if node.node_type != NodeType::Image as u8
-            || p.arm(arm).region.0 != list.site.region
+            || p.arm(node.arm?).region.0 != list.site.region
             || !list.mounts.live.contains_key(&image)
-            || !node.handlers.is_empty()
+            || !list
+                .nearby_images
+                .get_or_init(|| crate::lists::allows_nearby_images(p, list.site.region))
         {
             return None;
         }
-        for parent in core::iter::successors(Some(node), |n| n.parent.map(|i| p.node(i))) {
-            if parent.arm != Some(arm)
-                || parent.bindings.iter().any(|b| {
-                    let binding = p.binding(b);
-                    binding.kind == BindingKind::Style
-                        && binding.id == StyleId::Display as u16
-                        && !crate::direct(&p.code_at(binding.expr), Opcode::Str).is_some_and(
-                            |key| matches!(p.str(exact_plan::StrId(key)), "flex" | "block"),
-                        )
-                })
-            {
-                return None;
-            }
-        }
-        let mut field = None;
-        for binding in node
-            .bindings
-            .iter()
-            .map(|i| p.binding(i))
-            .filter(|b| b.kind == BindingKind::Prop)
+        let mut sources = node_bindings(p, &node).filter(|b| b.is_prop(PropId::ImageSource));
+        let [op, 0, 0, get, lo, hi, end] = *p.code_at(sources.next()?.expr) else {
+            return None;
+        };
+        if [op, get, end] != [LoadItem as u8, Field as u8, Return as u8] || sources.next().is_some()
         {
-            if binding.id == PropId::Loading as u16 {
-                return None;
-            }
-            if binding.id == PropId::ImageSource as u16 {
-                let [first, 0, 0, get, lo, hi, end] = *p.code_at(binding.expr) else {
-                    return None;
-                };
-                if first != Opcode::LoadItem as u8
-                    || get != Opcode::Field as u8
-                    || end != Opcode::Return as u8
-                    || field.is_some()
-                {
-                    return None;
-                }
-                field = Some(u16::from_le_bytes([lo, hi]) as usize);
-            }
+            return None;
         }
-        let field = field?;
+        let field = u16::from_le_bytes([lo, hi]) as usize;
         let mut rows = list.mounted_row_indices();
         let edge = if forward {
             rows.next_back()
         } else {
             rows.next()
+        }?;
+        let source = |n: isize| {
+            let i = edge.checked_add_signed(if forward { n } else { -n })?;
+            let Value::Record(record) = &list.get_row(i)?.item else {
+                return None;
+            };
+            let url = record.get(field)?.as_str()?;
+            (url.len() <= 4096 && (url.starts_with("https://") || url.starts_with("http://")))
+                .then_some(url)
         };
-        Some(
-            (1..=4)
-                .filter_map(|n| {
-                    let i = if forward {
-                        edge?.checked_add(n)?
-                    } else {
-                        edge?.checked_sub(n)?
-                    };
-                    let Value::Record(record) = &list.get_row(i)?.item else {
-                        return None;
-                    };
-                    let source = record.get(field)?.as_str()?;
-                    (source.len() <= 4096
-                        && (source.starts_with("https://") || source.starts_with("http://")))
-                    .then_some(source)
-                })
-                .collect(),
-        )
+        Some((1..=4).filter_map(source).collect())
     }
 
     pub fn list_rows(&self, id: SlotId) -> Option<crate::ListRows> {
