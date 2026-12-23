@@ -30,9 +30,9 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*/}){
   node._mode=mode;/*}else{*//*}editor*/
   if(liveReader&&node._markdown===text)return;/*preview{*/
   // Markdown delimiters can change without changing any rendered text.
-  const preview=node.parentElement;
-  if(liveReader&&node._markdown!==undefined&&preview?._sourceRange)
-    queueMicrotask(()=>clearSource(preview));/*}else{*//*}preview*/
+  const preview=node.parentElement,range=preview?._sourceRange;
+  if(liveReader&&node._markdown!==undefined&&range)
+    queueMicrotask(()=>clearSource(preview,range));/*}else{*//*}preview*/
   const children=liveReader&&liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*/);
   node._markdown=liveReader?text:undefined;
   node._text=null;
@@ -45,7 +45,9 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*/}){
   /*mapped{*/if(mapped)/*}else{*//*}mapped*/node._ranges=children&&readerRanges(children,[]);/*}else{*//*}ranges*/
   if(children){
     if(!node.firstElementChild)node.textContent='';
-    patch(node,children);
+    patch(node,children);/*preview{*/
+    if(preview?.hasAttribute('data-markdown-source')&&node._ranges&&text.includes('\n'))
+      node._ranges=sourceLines(text,node._ranges,node.textContent);/*}else{*//*}preview*/
     /*editor{*/if(links===2)for(const a of node.querySelectorAll('a')){
       a.onclick=e=>e.stopPropagation();
       a.onkeydown=e=>{if(e.key==='Enter')e.stopPropagation()};

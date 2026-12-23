@@ -64,7 +64,7 @@ document.addEventListener('selectionchange',e=>{
         sourceSelection(node,local)??value:/*}else{*//*}source*/readerSelection(node,local,false);
     }else if(!node._selected)continue;/*source{*/
     if(node.hasAttribute('data-markdown-source')){
-      if(!node._selected&&range?.collapsed)continue;
+      if(!node._selected&&value[1]===value[2])continue;
       watchSource(node,value[1]!==value[2]?range:null);
     }/*}else{*//*}source*/
     node._selected=value[1]!==value[2];

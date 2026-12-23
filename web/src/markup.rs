@@ -219,23 +219,22 @@ fn parse(plan: &Plan, site: usize, source: &str) -> Result<Content, String> {
         if let Some(first) = content.nodes.first_mut() {
             let mut ranges = Vec::new();
             for piece in pieces {
-                let mut start = piece
-                    .source
-                    .filter(|r| r.end - r.start == piece.text.encode_utf16().count() as u32)
-                    .map(|r| r.start);
                 let text = if list_markers_in_css && piece.hang && piece.role == Role::Marker {
                     marker_parts(&piece.text).0
                 } else {
                     &piece.text
                 };
-                for line in text.split('\n') {
-                    let length = line.encode_utf16().count() as u32;
-                    let end = start.map(|i| i + length);
-                    if length > 0 {
-                        ranges.push((length, start, end));
-                    }
-                    start = end.map(|i| i + 1);
+                // A line break renders as an element, so only the text on
+                // either side contributes to the browser's character offset.
+                let widths: Vec<_> = text.split('\n').map(|s| s.encode_utf16().count()).collect();
+                if widths.iter().all(|&n| n == 0) {
+                    continue;
                 }
+                ranges.push((
+                    widths,
+                    piece.source.map(|r| r.start),
+                    piece.source.map(|r| r.end),
+                ));
             }
             first.attrs.insert(
                 "data-exact-source-ranges",

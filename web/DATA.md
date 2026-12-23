@@ -219,9 +219,11 @@ component App:
       text quote
 ```
 
-Use direct children in source order. Each child is a plain or Markdown paragraph, or a block with its own `data-markdown-source`. Keep any line breaks between pieces in the full source. The app chooses which blocks to draw and what their controls do. Leave unrecognized input in a paragraph.
+Use direct children in source order. Write Markdown paragraphs directly in the column. Reusing a paragraph component at several sites can lose its source offsets. Each child is a plain or Markdown paragraph, or a block with its own `data-markdown-source`. Keep any line breaks between pieces in the full source. The app chooses which blocks to draw and what their controls do. Leave unrecognized input in a paragraph.
 
-`Selection.start` and `end` are UTF-16 offsets with an exclusive end. `text` is the corresponding source slice. Selecting even part of a card includes the whole block. The browser keeps its own highlight and Copy behavior. Clearing a selection, changing the source or replacing literal text with formatted paragraphs clears the quote. A click without a selection sends no action. If the pieces do not match the document, the handler receives an empty selection.
+`Selection.start` and `end` are UTF-16 offsets with an exclusive end. `text` is the corresponding source slice. Selecting part of a card includes the whole block. Starting at the end of a card or stopping at its start leaves it out. The browser keeps its own highlight and Copy behavior.
+
+Clearing a selection, changing the source, replacing literal text with formatted paragraphs or supplying mismatched pieces clears a previous quote once. A new selection made during the update stays active. With no previous quote, a click or a selection that cannot be mapped sends no action.
 
 ## Edit a Markdown document
 

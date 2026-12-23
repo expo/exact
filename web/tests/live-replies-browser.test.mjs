@@ -1196,15 +1196,18 @@ component App:
   state grid = ${JSON.stringify(grid)}
   state selected = ""
   state presses = 0
+  state clears = 0
   state stale = false
   derive source = first + "\\n\\n" + (grid == "" ? "" : grid + "\\n\\n") + "**After**."
   action pick(s: Selection):
     selected = s.start.toString() + "/" + s.end.toString() + " " + s.text
+    clears = clears + (s.start == s.end ? 1 : 0)
   action openCard:
     presses = presses + 1
   action mismatch:
     stale = !stale
   action replace:
+    first = first == "**Start**" ? "__Start__" : first
     grid = "[New](ref:page/new)"
   action remove:
     first = "**Start**"
@@ -1221,6 +1224,7 @@ component App:
         text "**After**." markup="markdown" testId="after"
       text selected testId="quote"
       text presses.toString() testId="presses"
+      text clears.toString() testId="clears"
       button "Mismatch" press=mismatch
       button "Replace" press=replace
       button "Remove" press=remove
@@ -1266,12 +1270,46 @@ component App:
     }
     const quote=expected=>page.waitForFunction(text=>document.querySelector('[data-testid=quote]').textContent===text,expected);
     const press=name=>page.getByRole('button',{name}).evaluate(n=>n.click());
+    const clears=()=>page.getByTestId('clears').textContent();
+    await before.waitFor();
+    const edges=await page.evaluate(async()=>{
+      const preview=document.querySelector('[data-exact-selection]');
+      const [first,card,last]=preview.children;
+      const head=last.querySelector('span').firstChild;
+      const tail=first.lastElementChild.firstChild;
+      const end=card.querySelector('button');
+      preview.insertBefore(document.createComment('gap'),card);
+      const quotes=[];
+      for(const [a,i,b,j] of [
+        [end,end.childNodes.length,head,3],[tail,2,card.firstChild.firstChild,0],
+        [tail,tail.length,head,0],[first,first.childNodes.length,last,0],
+        [preview,2,preview,3],[preview,3,head,3],
+      ]){
+        const changed=new Promise(resolve=>document.addEventListener('selectionchange',resolve,{once:true}));
+        getSelection().setBaseAndExtent(a,i,b,j);
+        await changed;
+        quotes.push(document.querySelector('[data-testid=quote]').textContent);
+      }
+      return quotes;
+    });
+    const block=start+'/'+end+' '+grid;
+    const suffix=(end+2)+'/'+(end+7)+' **Aft';
+    expect(edges).toEqual([suffix,'7/13 fore**',block,block,block,suffix]);
     await drag([before,2],[after,3],7,end+7);
     await page.evaluate(()=>getSelection().collapseToStart());
     await quote('0/0 ');
     await drag([card,3],[before,2],7,end);
     await press('Mismatch');
     await quote('0/0 ');
+    const empty=await clears();
+    await card.evaluate(async n=>{
+      for(const i of [2,3]){
+        const changed=new Promise(resolve=>document.addEventListener('selectionchange',resolve,{once:true}));
+        getSelection().setBaseAndExtent(n.firstChild,0,n.firstChild,i);
+        await changed;
+      }
+    });
+    expect(await clears()).toBe(empty);
     await press('Mismatch');
     await drag([after,3],[before,2],7,end+7);
     await drag([card,1],[card,5],start,end);
@@ -1285,14 +1323,21 @@ component App:
     await drag([card,1],[after,3],start,replacement.length-5,replacement);
     await press('Remove');
     await quote('0/0 ');
-    await drag([before,1],[after,3],3,16,'**Start**\n\n**After**.');
-    await page.getByRole('button',{name:'Replace'}).evaluate(button=>{
-      button.click();
-      const last=document.querySelector('[data-testid=after] span').firstChild;
-      getSelection().setBaseAndExtent(last,1,last,4);
-    });
     const pos=replacement.replace(first,'**Start**').indexOf('fte');
-    await quote(pos+'/'+(pos+3)+' fte');
+    for(const sync of [false,true]){
+      await drag([before,1],[after,3],3,16,'**Start**\n\n**After**.');
+      const count=await clears();
+      await page.getByRole('button',{name:'Replace'}).evaluate((button,sync)=>{
+        button.click();
+        const last=document.querySelector('[data-testid=after] span').firstChild;
+        getSelection().setBaseAndExtent(last,1,last,4);
+        if(sync)document.dispatchEvent(new Event('selectionchange'));
+      },sync);
+      await quote(pos+'/'+(pos+3)+' fte');
+      expect(await clears()).toBe(count);
+      await press(sync?'Mismatch':'Remove');
+      await quote('0/0 ');
+    }
   }finally{
     await browser?.close();
     rmSync(app,{recursive:true,force:true});
@@ -1330,6 +1375,9 @@ component App:
 
 test('preview ranges follow the rendered paragraphs and skip unrelated readers',async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-selection-parts-')),out=join(app,'site');
+  const lines='🌊 first\r\n  second\n\n> third\n> fourth\n\n- fifth\n  sixth';
+  const wrapped='- first\r\n  seventh';
+  const literal=text=>JSON.stringify(text).replaceAll('\\r','\\u000d');
   let browser;
   try{
     writeFileSync(join(app,'app.json'),JSON.stringify({name:'Review',app:{name:'Review',id:'dev.exact.review'},
@@ -1338,6 +1386,7 @@ test('preview ranges follow the rendered paragraphs and skip unrelated readers',
 component App:
   state first = "**hello**"
   state last = "tail"
+  state wrapped = ${literal(wrapped)}
   state quote = ""
   state count = 0
   action pick(s: Selection):
@@ -1345,6 +1394,7 @@ component App:
     count = count + 1
   action change:
     last = "different"
+    wrapped = "- changed"
   action changeFirst:
     first = "__hello__"
   view:
@@ -1356,6 +1406,9 @@ component App:
         text last testId="last"
       text "Below" testId="below"
       text first markup="markdown" testId="other"
+      column data-markdown-source=(${literal(lines)} + "\\n\\n" + wrapped) selectionchange=pick testId="lines":
+        text ${literal(lines)} markup="markdown"
+        text wrapped markup="markdown"
       text quote testId="quote"
       text count.toString() testId="count"
       button "Change" press=change
@@ -1420,6 +1473,21 @@ component App:
     expect(await quote()).toBe('22/24 ta');
     await click('First');
     expect(await quote()).toBe('0/0 ');
+    const article=lines+'\n\n'+wrapped;
+    const words=['second','third','fourth','fifth','sixth','seventh'];
+    for(const [from,word] of [...words.map(w=>[w,w]),['sixth','seventh']]){
+      await page.getByTestId('lines').evaluate((node,[from,to])=>{
+        const text=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+        const runs=[];
+        while(text.nextNode())runs.push(text.currentNode);
+        const a=runs.find(t=>t.data.includes(from)),b=runs.find(t=>t.data.includes(to));
+        const changed=new Promise(resolve=>document.addEventListener('selectionchange',()=>resolve(),{once:true}));
+        getSelection().setBaseAndExtent(a,a.data.indexOf(from),b,b.data.indexOf(to)+to.length);
+        return changed;
+      },[from,word]);
+      const start=article.indexOf(from),end=article.indexOf(word)+word.length;
+      expect(await quote()).toBe(start+'/'+end+' '+article.slice(start,end));
+    }
   }finally{
     await browser?.close();
     rmSync(app,{recursive:true,force:true});
