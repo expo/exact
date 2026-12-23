@@ -34,7 +34,7 @@ class ExactCanvasView(
     private val onPress: (Long, Int, Int) -> Unit,
     private val onScrollReport: (Int, Float) -> Unit,
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
-    // A scroll the view applies itself, before the session hears of it: native fields move.
+    // Sync native overlays after local scrolling or a change in glass coverage.
     private val onLocalScroll: () -> Unit,
 ) : ViewGroup(context) {
     private val density = resources.displayMetrics.density
@@ -157,6 +157,7 @@ class ExactCanvasView(
     private var rippleNodeGen = 0
 
     init {
+        if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
         setWillNotDraw(false)
         rippleLayer.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(rippleLayer)
@@ -679,28 +680,6 @@ class ExactCanvasView(
         xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
     }.also { clearVideoPaint = it }
 
-    private var fullPageId = 0
-    private var fullPageMount = 0L
-    private var fullPageHeight = 0
-
-    private fun drawBelowPage(canvas: Canvas, page: SceneNode) {
-        if (!primitives.canUseBelowPage(scene, page, width, gestures.transformFor(page.id) != null)) {
-            fullPageId = 0
-            return
-        }
-        val bottom = (page.shownHeight * density).roundToInt()
-        if (bottom >= height) {
-            fullPageId = page.id
-            fullPageMount = page.mountedAt
-            fullPageHeight = height
-        } else if (bottom > 0 && fullPageId == page.id && fullPageMount == page.mountedAt && fullPageHeight == height) {
-            val save = canvas.save()
-            canvas.clipRect(0, bottom, width, height)
-            canvas.drawColor(page.bgColor)
-            canvas.restoreToCount(save)
-        }
-    }
-
     override fun onDraw(canvas: Canvas) {
         if (gestures.isAnimating()) ax.markGeometryStale()
         val onlyRoot = renderRootOverride
@@ -739,12 +718,23 @@ class ExactCanvasView(
         } finally {
             drawPbFrame = null
         }
+        if (MATERIAL_BACKDROPS && primitives.takeCoverageChange()) {
+            ax.markGeometryStale()
+            if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
+            post {
+                if (!isAttachedToWindow) return@post
+                ax.onSceneUpdated()
+                if (scene.editableIds.isNotEmpty() || nativeViewsEnabled || videoAncestorCheck != null) onLocalScroll()
+            }
+        }
     }
 
     private fun drawPage(canvas: Canvas) {
         for (rootId in scene.roots) {
             val root = scene.nodeById(rootId) ?: continue
-            if (rootId == scene.roots[0] && drawPbFrame == null) drawBelowPage(canvas, root)
+            if (rootId == scene.roots[0] && drawPbFrame == null) {
+                primitives.drawBelowPage(canvas, scene, root, width, height, gestures.transformFor(root.id) != null)
+            }
             drawNode(canvas, root, canCache = true)
         }
     }
@@ -823,6 +813,7 @@ class ExactCanvasView(
         val isOverlayLeaf = node.kind == KIND_VIDEO || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
         if (nativeViewsEnabled && gt != null && (gt.opacity <= 0f || gt.scale <= 0f) && (isOverlayLeaf || hasNativeViewDescendant)) return
 
+        if (MATERIAL_BACKDROPS) node.updateBackdropLayer(scene, gt?.opacity ?: 1f)
         val shouldCache = canCache &&
             canvas.isHardwareAccelerated &&
             !node.isScrollable &&
