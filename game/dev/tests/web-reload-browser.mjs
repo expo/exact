@@ -14,6 +14,7 @@ const { chromium: selectChromium, chromiumSandboxArgs } = await import(
   '../../../tools/browser/launch.mjs'
 );
 const { cargoArtifact } = await import('../../scripts/artifact.mjs');
+const { decodePng } = await import('../inspect.mjs');
 const { startWebReloadServer } = await import('../loop.mjs');
 const { copyGenerationArtifacts } = await import('../snapshot.mjs');
 
@@ -125,12 +126,24 @@ try {
       assert(await waiting.locator('canvas').count() > 0, 'an incomplete page needs the fallback canvas');
       await waiting.waitForFunction(() => window.__exactReload);
       assert.equal(await waiting.title(), '');
-      const repaired = `<!doctype html><title>Ready</title><style>body > canvas {width:${width}%;height:200px}</style>
+      const send = (html, digest) => {
+        startup.setPage(new Map([[htmlFile, html], ['web/app.mjs', '']]), digest);
+        startup.broadcast('generation', {
+          gen: 1, pageDigest: digest, wasmUrl: '/gen/1/fixture.wasm', schemaUrl: '/gen/1/schema.mjs',
+        });
+      };
+      // A page that fails before it opens the game must still take its correction.
+      send(`<!doctype html><title>Broken</title><canvas></canvas><script type="module">
+        import { open } from './host.mjs';
+        document.querySelector('#removed').focus();
+        open(document.querySelector('canvas'));
+        </script>`, 'broken');
+      await waiting.waitForFunction(() => document.title === 'Broken' && document.readyState === 'complete');
+      assert.equal(await waiting.evaluate(() => window.__exactReload), undefined);
+      const repaired = `<!doctype html><title>Ready</title><style>
+        body > canvas {width:${width}%;height:200px;position:relative;z-index:1;background:#f0f}</style>
         <body style="margin:0"><canvas></canvas>`;
-      startup.setPage(new Map([[htmlFile, repaired], ['web/app.mjs', '']]), 'ready');
-      startup.broadcast('generation', {
-        gen: 1, pageDigest: 'ready', wasmUrl: '/gen/1/fixture.wasm', schemaUrl: '/gen/1/schema.mjs',
-      });
+      send(repaired, 'ready');
       await waiting.waitForFunction(() => window.__exactReload?.activeGen() === 1);
       assert.equal(await waiting.title(), 'Ready', 'the repaired entry must replace the fallback page');
       await waiting.setViewportSize({ width: 680, height: 500 });
@@ -140,6 +153,10 @@ try {
       }));
       assert.deepEqual(boxes[0].slice(2), [680 * width / 100, 200], 'the canvas width must resolve against its original parent');
       assert.deepEqual(boxes[1], boxes[0], 'the presentation must cover exactly the input canvas');
+      // The page's own background shows through only if its canvas is above the picture.
+      const { rgba } = decodePng(await waiting.locator('canvas').first().screenshot());
+      const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4);
+      assert(!pixels.includes(0xffff00ff), 'the picture must cover the background of the input canvas');
     } finally {
       await waiting.close();
       startup.stop();

@@ -95,3 +95,18 @@ export async function withMember(engine, kind, body, own = ownDirectory) {
     for (const [file, bytes] of kept) writeFileSync(file, bytes);
   }
 }
+
+/**
+ * Gives a game the bundle of its Mac app with another shader text's digest. The game still
+ * draws, so only its packaged player can refuse it, and `ship` then publishes nothing.
+ */
+export async function refusesStaleShaders(dir, app, ship) {
+  const stale = readFileSync(join(app, 'Contents/Resources/game.shaders'));
+  stale[stale.indexOf('EXMTLMNF') - 1] ^= 1;
+  writeFileSync(join(dir, 'src/stale.shaders'), stale);
+  const file = join(dir, 'src/main.rs'), source = readFileSync(file, 'utf8');
+  const given = source.replace('.seed(SEED)', '.seed(SEED).shaders(*include_bytes!("stale.shaders"))');
+  assert.notEqual(given, source, 'give the game a bundle');
+  writeFileSync(file, given);
+  await assert.rejects(ship, /did not draw a verified Metal frame/);
+}

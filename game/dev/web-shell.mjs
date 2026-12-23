@@ -300,6 +300,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     canvas.dataset.exactReloadGen = String(gen);
     Object.assign(canvas.style, {
       all: 'initial', position: 'absolute', pointerEvents: 'none', visibility: 'hidden',
+      zIndex: getComputedStyle(authorCanvas).zIndex,
     });
     if (anchor) {
       canvas.style.positionAnchor = anchor;

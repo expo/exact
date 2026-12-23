@@ -14,7 +14,7 @@ import { BODIES, main, run } from '../dev/tool.mjs';
 import { ownManifest, scaffold, seedLock } from '../dev/new.mjs';
 import { decodePng } from '../dev/inspect.mjs';
 import { ship, stableAllowance } from '../dev/ship.mjs';
-import { ENGINE, git, scratch, stateOf, withMember } from '../dev/tests/games.mjs';
+import { ENGINE, git, refusesStaleShaders, scratch, stateOf, withMember } from '../dev/tests/games.mjs';
 
 const read = (...path) => readFileSync(join(...path), 'utf8'), status = () => git(ENGINE, 'status', '--porcelain', '--untracked-files=all');
 const root = scratch('ship'), state = stateOf(), commands = { ...BODIES, ship }, { commit } = state(ENGINE);
@@ -146,6 +146,7 @@ describe.skipIf(process.env.GAME_COPIES !== 'ship')('a copy of each starter ship
         await run(['/usr/bin/codesign', '--verify', '--strict', join(opened, 'night-heron.app')], { cwd: heron });
         const { rgba } = decodePng(readFileSync(join(zip, '../first.png')));
         assert(new Set(new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4)).size > 1, 'the packaged game draws a picture');
+        if (kind === '2d') await refusesStaleShaders(heron, join(opened, 'night-heron.app'), () => main(['--dir', heron, 'ship', '--mac'], { state, commands }));
       }
       assert.equal(status(), before, 'no file of the engine changed');
     }, 7_200_000);

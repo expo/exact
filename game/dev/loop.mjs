@@ -758,6 +758,13 @@ window.addEventListener('load', async () => {
     const { open } = await import('./host.mjs');
     window.game = open(canvas);
   }
+  if (window.__exactReload) return;
+  // The shell follows page changes once it is mounted. Until then a corrected page reloads here.
+  const stream = new EventSource('/dev/reload/stream');
+  stream.addEventListener('generation', event => {
+    if (window.__exactReload) stream.close();
+    else if ((JSON.parse(event.data).pageDigest ?? '') !== '${pageDigest ?? ''}') location.reload();
+  });
 }, { once: true });
 </script>`;
         return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
