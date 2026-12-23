@@ -637,7 +637,7 @@ component Section(title: string):
 
 ## Routes and overlays
 
-A screen that a person moves to is a route. `routes` gives each screen a name and a path, and the router value it declares (`nav` here) is the app's navigation state. Routes give the web its Back button and a URL for each screen, iOS its navigation bar, Back button and edge swipe, macOS its toolbar Back navigation, and Android predictive Back.
+A screen that a person moves to is a route. `routes` gives each screen a name and a path, and the router value it declares (`nav` here) is the app's navigation state. Routes give the web its Back button and a URL for each screen, iOS its navigation bar, Back button and edge swipe, macOS its toolbar Back navigation, and Android predictive Back. [Navigation bars, tabs and split views](navigation.md) shows how to get each platform's bars, and [Open more than one window](windows.md) gives a route its own window.
 
 ```contract
 routes nav:

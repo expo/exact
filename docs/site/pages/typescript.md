@@ -323,6 +323,15 @@ The web refuses each "No" when it builds the app, with `web.static-required`. Th
 
 For HTTP reads, use a Contract source with a `url`. In a standalone iOS or macOS app with neither a collection nor `dataActor`, you can use `import { fetch } from "exact:http"` for a mutation. Android rejects this import at check time.
 
+`exact:http` is the only `exact:` import that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`. `exact check ios` and `exact check android` do not compile an ordinary `app.ts`, so they can miss it. Use one of these instead:
+
+| To | Use |
+| --- | --- |
+| Read a setting | [`import.meta.env`](#read-a-public-setting) |
+| Keep data on the device | [`persist` or a `collection`](data.md) in Contract |
+| Read a file, or use a device feature such as haptics | [A standard package](../../@main/modules/PACKAGES.md) called from Contract, or [a module of your own](../../@main/modules/AUTHORING.md) |
+| Use `exact:motion` or `exact:content` | `use Activity from "exact:motion"` in a Contract file |
+
 On a native host that installs a transport, `fetch(url, method?, body?)` returns response text. The URL must match a `net.fetch` grant in `app.ts`. Only a non-durable mutation issued by a Contract action with `send` can make a request. Module initialization and resource reads cannot send requests, even when the resource calls the same function as the mutation.
 
 The app worker checks the original URL and every redirect before connecting. Grant each origin, including its scheme and port. For a name such as `localhost`, the worker also checks every resolved address. Each non-public address needs its own matching IP grant or a matching `net.fetch local-network` grant. The latter covers private and link-local addresses and includes loopback only with `development`. Cloud metadata addresses are always denied.
@@ -383,4 +392,4 @@ The build uses the first value it finds in the process environment, `.env.local`
 - A request to a server: a `source` in Contract.
 - A platform feature, such as the camera or a file: a standard package or an [app-owned module](../../@main/modules/AUTHORING.md).
 
-A data source written in Rust works on one host at a time today (`rust.module.package` on the web, a `logic/` crate on Linux, `store.rs` on macOS), so put logic that every host runs in `app.ts`.
+Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts: fixed answers run on the web, iOS and Linux, and live queries on Linux.
