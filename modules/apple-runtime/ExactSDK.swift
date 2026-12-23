@@ -180,8 +180,6 @@ public final class ExactSDKHost {
       }
       return window
     #else
-      // From this point a lost owner withdraws even a failed start.
-      requests[call.requestId]?.presenting = true
       guard window.windowScene?.activationState == .foregroundActive,
         let owner = requests[call.requestId]?.resolve?(true),
         owner.viewIfLoaded?.window === window, owner.presentedViewController == nil,
@@ -189,6 +187,7 @@ public final class ExactSDKHost {
       else {
         throw ModuleCallError.busy(resource: "presentation")
       }
+      requests[call.requestId]?.presenting = true
       return owner
     #endif
   }

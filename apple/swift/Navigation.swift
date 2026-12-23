@@ -1456,15 +1456,12 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
   guard let page = host.controllers[entry.visit], let nav = page.navigationController,
     nav.topViewController === page, !host.modals.isRetiring(nav)
   else { return nil }
-  if entry.modal_group != 0 {
-    let group = entry.modal_group
-    guard host.modals.navigation[group] === nav,
-      !starting || host.modals.dismissalOwners[group] == nil,
-      nav.presentingViewController != nil
+  let group = entry.modal_group
+  if group != 0 {
+    guard host.modals.navigation[group] === nav, nav.presentingViewController != nil,
+      !starting || host.modals.dismissalOwners[group] == nil
     else { return nil }
   }
-  if starting && (host.settledTop(nav) !== page || nav.presentedViewController != nil) {
-    return nil
-  }
-  return page
+  if !starting { return page }
+  return host.settledTop(nav) === page && nav.presentedViewController == nil ? page : nil
 }

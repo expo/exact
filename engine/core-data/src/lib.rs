@@ -129,11 +129,10 @@ impl Failure {
         ]))))
     }
 
-    fn report(&self) -> &Value {
+    fn report(&self) -> Option<&Value> {
         match &self.0 {
-            Cause::Report(value) => value,
-            Cause::Retired => unreachable!("a retired mutation has no failure report"),
-            Cause::PageLimit => unreachable!("a page limit traps before staging its failure"),
+            Cause::Report(value) => Some(value),
+            Cause::Retired | Cause::PageLimit => None,
         }
     }
 
@@ -142,7 +141,10 @@ impl Failure {
     }
 
     pub fn option(cause: Option<&Self>) -> Value {
-        cause.map_or(Value::NONE, |why| Value::some(why.report().clone()))
+        cause
+            .and_then(Self::report)
+            .cloned()
+            .map_or(Value::NONE, Value::some)
     }
 
     pub fn message(&self) -> Option<&str> {

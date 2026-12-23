@@ -5,7 +5,8 @@ extension NavigationChecks {
     Task { @MainActor in
       defer { finish() }
       func ready(_ controller: UIViewController?) -> Bool {
-        guard let controller, controller.viewIfLoaded?.window != nil else { return false }
+        guard let controller, controller.viewIfLoaded?.window != nil, host.acknowledgement == nil
+        else { return false }
         return controller.transitionCoordinator == nil && !controller.isBeingPresented
           && !controller.isBeingDismissed
       }
@@ -26,7 +27,7 @@ extension NavigationChecks {
       }
       let root = host.window?.rootViewController
       press("Banner")
-      guard await waitUntil({ button("Pick")?.window != nil }) else {
+      guard await waitUntil({ ready(root) && button("Pick")?.window != nil }) else {
         return check(false, "missing banner")
       }
       press("Pick")
@@ -36,31 +37,34 @@ extension NavigationChecks {
       cancel.sendActions(for: .touchUpInside)
       guard
         await waitUntil({
-          guard let scene = host.snapshot, root?.presentedViewController == nil else {
+          guard let scene = host.snapshot, ready(root), root?.presentedViewController == nil else {
             return false
           }
           return scene.all.contains { scene.text($0) == "cancelled" }
         })
       else { return check(false, "banner did not receive cancellation") }
       press("Banner")
-      guard await waitUntil({ button("Pick")?.window == nil }) else {
+      guard await waitUntil({ ready(root) && button("Pick")?.window == nil }) else {
         return check(false, "banner did not close")
       }
       press("Open form")
       guard await waitUntil({ ready(root?.presentedViewController) }),
         let form = root?.presentedViewController
       else { return check(false, "form did not settle") }
-      check(
-        await waitUntil {
-          guard let scene = host.snapshot else { return false }
+      guard
+        await waitUntil({
+          guard let scene = host.snapshot, ready(form) else { return false }
           return scene.all.contains { scene.text($0) == "Root refused" }
-        }, "covered root presented on the form")
+        })
+      else { return check(false, "covered root did not report a refusal") }
       press("Options")
       guard await waitUntil({ ready(form.presentedViewController) }),
         let sheet = form.presentedViewController as? UINavigationController
       else { return check(false, "options did not settle") }
       press("Change")
-      guard await waitUntil({ draft() == "Draft 1 new" }) else { return check(false, draft()) }
+      guard await waitUntil({ ready(sheet) && draft() == "Draft 1 new" }) else {
+        return check(false, draft())
+      }
       for label in ["Cancel", "Done"] {
         press("Attach")
         guard
@@ -121,6 +125,18 @@ extension NavigationChecks {
           ready(dialog) && sheet.presentedViewController === dialog && draft().hasPrefix("Draft 2 ")
             && draft().hasSuffix(" px")
         }, "dialog did not receive its own reply")
+      press("Close")
+      guard await waitUntil({ ready(sheet) && sheet.presentedViewController == nil }) else {
+        return check(false, "dialog did not close")
+      }
+      press("Leave")
+      check(
+        await waitUntil {
+          guard let scene = host.snapshot, ready(form), form.presentedViewController == nil else {
+            return false
+          }
+          return scene.all.contains { scene.text($0) == "busy" }
+        }, "missing error for detached presenter")
     }
   }
 }

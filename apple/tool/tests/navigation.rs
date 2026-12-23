@@ -20,7 +20,7 @@ use exact_apple_tool::{
 use std::fs;
 #[cfg(target_os = "macos")]
 #[test]
-fn navigation_observers_visit_only_loaded_modules_of_the_live_session() {
+fn navigation_modules_use_the_live_session_and_original_mount() {
     use std::{path::Path, process::Command};
 
     let apple = root().join("apple");
@@ -57,6 +57,7 @@ fn navigation_observers_visit_only_loaded_modules_of_the_live_session() {
         .arg(links)
         .arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
         .arg(apple.join("native-views/NativeProviders.swift"))
+        .arg(apple.join("native-views/PresentationOwner.swift"))
         .arg(apple.join("tool/tests/navigation/Observers.swift"))
         .arg("-o")
         .arg(&probe)
@@ -1158,11 +1159,15 @@ fn sheet_picker_respects_the_originating_action() -> Result<()> {
   state outcome = "new"
   mutation result as shape Crop then finish
   mutation covered as shape Crop
+  derive errorCode = match failure(result) { case some(f) => f.code, case none => "" }
   action change:
     draft = draft + 1
     outcome = "new"
   action attach:
     send result = edit()
+  action leave:
+    send result = edit()
+    nav = back(nav)
   action finish:
     match result:
       some(value):
@@ -1177,6 +1182,7 @@ fn sheet_picker_respects_the_originating_action() -> Result<()> {
         .replace("            button press=open:", r#"            button "Banner" popovertarget="banner"
             button press=open:"#)
         .replace("            button press=options:", r#"            text (failed(covered) ? "Root refused" : "Root waiting")
+            text errorCode
             button press=options:"#)
         .replace("            column id=", r#"            column height=40
             button "Change" press=change
@@ -1184,13 +1190,14 @@ fn sheet_picker_respects_the_originating_action() -> Result<()> {
               button "Attach" disabled=pending(result) press=attach
               button "Replace" press=replace
             else:
-              button "Attach new" press=attach
+              button "Leave" press=leave
             text `Draft ${draft} ${pending(result) ? "pending" : failed(result) ? "failed" : outcome}`
             button "Dialog" commandfor="editor" command="show-modal"
             dialog id="editor" aria-label="Editor" width=300 height=260:
               column height=50
               if !pending(result):
-                button "Add" press=attach
+                row:
+                  button "Add" press=attach
               button "Close" commandfor="editor" command="close"
             column id="#)
         + r#"      column id="banner" popover="manual" position="absolute" top=180 left=0 right=0 background-color="white" padding=16:

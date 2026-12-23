@@ -3,10 +3,6 @@ import Foundation
 import struct ExactModules.CallContext
 import enum ExactModules.ModuleCallError
 
-#if !os(macOS)
-  import UIKit
-#endif
-
 extension ExactSDKHost: ModuleServiceLifetime {}
 
 @MainActor func activateNativeModules(_ view: SessionView) {
@@ -155,50 +151,3 @@ func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {
     DispatchQueue.main.async { [weak view] in view?.take() }
   }
 }
-
-#if !os(macOS)
-  extension SessionView {
-    // Capture the controller before applying the press's edits. A later lookup
-    // may find a new visit or a reopened dialog at the same node number.
-    private func presentationOrigin(_ node: UInt32, _ generation: UInt32)
-      -> (Bool) -> UIViewController?
-    {
-      let owner = presentationOwner(node, generation, starting: false)
-      let parent = snapshot.flatMap { $0.node($0.parent(node)) }.map { ($0.node, $0.generation) }
-      var mount = (node: node, generation: generation)
-      return { [weak self, weak owner] starting in
-        guard let self, let owner else { return nil }
-        // The press can replace its button with a pending indicator. In that
-        // case pin the original container before the provider opens its UI.
-        if starting, self.snapshot?.node(node) == nil, let parent {
-          mount = parent
-        }
-        guard self.presentationOwner(mount.node, mount.generation, starting: starting) === owner
-        else { return nil }
-        return owner
-      }
-    }
-
-    private func presentationOwner(_ node: UInt32, _ generation: UInt32, starting: Bool)
-      -> UIViewController?
-    {
-      guard let snapshot, snapshot.node(node)?.generation == generation,
-        !starting || !snapshot.inert(node)
-      else { return nil }
-      var at = Int64(node)
-      while let id = UInt32(exactly: at) {
-        if let resolve = dialogPresentationOwner(self, id) { return resolve() }
-        if let entry = entryByNode[id] { return routePresentationOwner(self, entry, starting) }
-        at = snapshot.parent(id)
-      }
-      return window?.rootViewController
-    }
-  }
-
-  @MainActor private func dialogPresentationOwner(_: some UIView, _: UInt32)
-    -> (() -> UIViewController?)?
-  { nil }
-  @MainActor private func routePresentationOwner(_: some UIView, _: ExactSceneEntry, _: Bool)
-    -> UIViewController?
-  { nil }
-#endif

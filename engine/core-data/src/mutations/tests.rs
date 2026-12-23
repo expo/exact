@@ -41,13 +41,19 @@ fn failed_reply_reads_only_its_refresh_targets() {
 /// Five repeated refreshes and five sends all install into the same two outboxes.
 #[test]
 fn prepare_reserves_the_entire_release_and_cancellation_batch() {
+    check_release_and_retirement::<true>();
+    check_release_and_retirement::<false>();
+    assert_eq!(Failure::option(Some(&Failure::retired())), Value::NONE);
+}
+
+fn check_release_and_retirement<const CALLS: bool>() {
     let mut builder = PlanBuilder::default();
     let feed = builder.resource("feed", "read", &[], TypesId(0), None);
     let m = builder.mutation("save", SlotsId(0), TypesId(0));
     builder.mutation_refreshes(m, &[feed]);
     let plan = builder.plan();
     let call = || host_call("save", "read", vec![]);
-    let mut data: Data = Data {
+    let mut data: Data<true, CALLS> = Data {
         resources: vec![Resource {
             name: "feed".into(),
             source: "read".into(),
@@ -126,5 +132,6 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
     assert_eq!(retired.refresh, [0]);
     assert_eq!(retired.refresh_writers[&0], 0);
     let row = &retired.rows[&0];
+    assert_eq!(Failure::option(row.failure.as_ref()), Value::NONE);
     assert!(retired.value.is_none() && row.failure.is_none() && !row.follow);
 }
