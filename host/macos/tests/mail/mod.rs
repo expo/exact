@@ -826,7 +826,7 @@ fn authored_positions(worker: bool) {
     );
 }
 
-fn exercise_list_fixture(
+pub(super) fn exercise_list_fixture(
     worker: bool,
     case: &str,
     contract: &str,
