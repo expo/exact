@@ -700,6 +700,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         _ => desktop_links(),
     };
     let missing = links.admit(p)?.missing;
+    if missing.contains_key("handlers.event.compositionend") {
+        return Err("Linux cannot report compositionend. Use submit instead.".into());
+    }
     if !missing.is_empty() {
         let mut message = format!("Linux engine does not admit {missing:?}");
         for hint in missing.keys().filter_map(|k| locale_repair(k)) {
