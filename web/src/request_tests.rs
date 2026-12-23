@@ -248,7 +248,15 @@ fn guard_redirects_before_any_request() {
 fn static_redirects_and_client_routes_bypass_the_engine() {
     let source = edit("type Reply", "  login \"/login\" render=client\n  redirect \"/old/:id\" -> detail status = 301\n  redirect \"/gone\" -> list status = 308\n\ntype Reply");
     let server = server(&source);
-    for (url, status, target) in [("/old/7?q=blue", 301, DETAIL), ("/gone", 308, "/")] {
+    for (url, status, target) in [
+        ("/old/7?q=blue", 301, DETAIL),
+        (
+            "/old/7?other=keep&q=bl%75e",
+            301,
+            "/items/7?other=keep&q=bl%75e",
+        ),
+        ("/gone", 308, "/"),
+    ] {
         let (answer, asked) = serve(&server, url, LIMITS, answers);
         assert!(asked.is_empty());
         assert_eq!(

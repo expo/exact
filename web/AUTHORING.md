@@ -98,16 +98,7 @@ component App:
         text "First entry"
 ```
 
-A Rust server can send an anonymous `render=request` page with its HTTP data already visible.
-Use [the request fixture](tests/route-requests/app.contract) for a detail page with two reads
-and a link back to the list. Publish the static files as usual. Call
-`exact_static_web::request::prepare` once with the app directory. Pass that server, the encoded
-path and query, `Limits` and a fetch function to `request::render_compiled` for each page request.
-
-- The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently.
-- For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
-- Request documents contain no activation script. Use ordinary links. Keep app calls, account data, persisted state, timers, viewport and clock reads in browser apps. A request view with button handlers needs the published shell. Handle an unavailable answer with `failed(first) ? "Unavailable" : first.value` to keep the page status.
-
+- **Request rendering.** A Rust server can [send an anonymous page with its HTTP data already visible](REFERENCE.md#request-rendering).
 - **Names.** A `routes` declaration reserves the type name `Entry`. Common helpers include `parseNumber`, `toFixed`, `sum`, `first`, `round`, `min`, `max`, `slice`, `split`, `filter`, `map`, `concat`, `includes`, `trim`, `toLowerCase`.
 - **Path segments.** One escaped literal disables `path()` for the whole table. See how the [publisher and static host handle escapes and redirects](REFERENCE.md#escaped-paths-and-redirects).
 - **Sites sharing an origin.** If another site serves everything under `/docs` and the single path `/de`, add `"web_routes": {"external_paths": ["/docs"], "external_exact": ["/de"]}` to `app.json`. Serve those requests before the app's fallback. The browser loads `link href="/docs"`, `` link href=`/docs/${slug}?from=home#start` `` and `link href="/de?from=app#top"` as documents. The publisher skips these links. Only root-relative links qualify. A prefix must end before a slash, query, fragment or the end of the link. Write that boundary before any interpolation. An exact path must equal the link's path up to its query or fragment, so `/de/` and `/de/whois-lookup` stay local. Relative links, full URLs, `/docstore` and `/d%6Fcs` keep their usual checks. A backslash, percent sign, ASCII space or control character, or a `.` or `..` segment anywhere in the path also keeps the link local. Queries and fragments pass through unchanged. Use nonempty segments made of ASCII letters, digits and `-._~`, excluding `.` and `..`. Only `external_exact` accepts `/`. Exact refuses reserved paths, entries that overlap each other and any path that a local route, redirect or published file serves. See [paths another site serves](../contract/reference/APP-JSON.md#paths-another-site-serves) for page lists and redirects.
