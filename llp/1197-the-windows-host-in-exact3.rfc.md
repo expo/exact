@@ -213,6 +213,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Virtualize and filter the result in Contract. For a single
   selection, reveal the exact name at its new position. Start at
   the first name if the entry is missing or the filter changes.
+  In the list, Page Down and Page Up move by the number of whole
+  rows that fit less one, with a minimum step of one. Use the current
+  viewport and spacing. Clamp to the filtered names, reveal the
+  highlight and focus **Show on page** without another directory read.
   Escape keeps the page selection after moving through the names.
   Include the highlighted name in the accessible label and
   identity of **Show on page**. Moving the highlight cancels
@@ -220,7 +224,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   listing before paging. Reveal it by its new key without opening it. Show
   an empty selection if the name disappeared. A name identifies
   the current entry only. [Check cancellation, insertion, removal,
-  filtering and both bounds](../host/windows/tests/files/folder.rs).
+  filtering, paging at four scales and both bounds](../host/windows/tests/files/names.rs).
   Show the current name order in the folder bar. Reverse the sorted
   names before paging, including the candidate names for text search.
   Changing name order returns to the first page with the current filter
