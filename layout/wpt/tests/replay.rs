@@ -152,6 +152,12 @@ mod seeds {
             "",
             r#"<div id="t" style="width:20px;height:10px" data-expected-width="20"></div>"#,
         );
+        let legacy = simple(
+            "",
+            r#"<div style="position:relative;width:120px;text-align:-webkit-center">
+            <div id="t" style="width:40px;text-align:left" data-offset-x="40">Label</div>
+            </div>"#,
+        );
         let subgrid = format!(
             r#"<!doctype html>{HARNESS}{AHEM}
             <body style="font:20px/1 Ahem" onload="checkLayout('#t')">
@@ -207,6 +213,7 @@ mod seeds {
         let absolute = scripted(crate::findings::flex_relayout::ABSOLUTE);
         let field = scripted(crate::findings::flex_text_fields::CHANGE);
         let auto_height = scripted(crate::findings::flex_relayout::AUTO);
+        let resized_column = scripted(crate::findings::flex_relayout::RESIZED_COLUMN);
         let columns = page(
             "",
             "",
@@ -387,11 +394,30 @@ mod seeds {
                 edit: Some(("body.fit>.frame{height:auto!important}", "")),
                 ..same("stale-flex-height", auto_height, "reading-differs")
             },
+            same("resized-column", resized_column.clone(), "pass"),
+            same("unclipped-column", scripted(&crate::findings::flex_relayout::unclipped_column()), "pass"),
+            Seed {
+                edit: Some(("'70px'", "'24px'")),
+                ..same("stale-column-height", resized_column.clone(), "reading-differs")
+            },
+            Seed {
+                edit: Some((r#"Two</li><li style="display:list-item;"#, r#"Two</li><li style="display:block;"#)),
+                ..same("lost-list-marker", resized_column.clone(), "reading-differs")
+            },
+            Seed {
+                edit: Some(("padding-left:40px;", "padding-left:0px;")),
+                ..same("lost-list-indent", resized_column, "reading-differs")
+            },
             same("subgrid-at-load", subgrid, "pass"),
             same("absolute-grid-area", area.clone(), "pass"),
             Seed {
                 edit: Some(("grid-column-end:1;", "grid-column-end:auto;")),
                 ..same("lost-grid-end", area, "reading-differs")
+            },
+            same("legacy-text-align", legacy.clone(), "pass"),
+            Seed {
+                edit: Some(("text-align:-webkit-center;", "text-align:center;")),
+                ..same("lost-block-alignment", legacy, "reading-differs")
             },
             same("absolute-grid-alignment", aligned.clone(), "pass"),
             Seed {
