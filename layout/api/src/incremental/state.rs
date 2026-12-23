@@ -42,7 +42,9 @@ impl LayoutJob {
             pass_serial: _,
             last_root_run_serial: _,
             current,
-            spare_work: _, // Non-owning reusable scratch frame pool.
+            spare_work: _,      // Non-owning reusable scratch frame pool.
+            cold_dispatch: _,   // Non-owning stateless dispatch handles for built-in solvers.
+            builtin_solvers: _, // Cached registry capability probe flags.
             retired,
             reclaim_next,
             accepted,
@@ -69,15 +71,15 @@ impl LayoutJob {
         for (key, o) in &observed {
             let _ = writeln!(
                 out,
-                "observed {key:?} parent {:?} at {:?} run {} serial {} ineligible {} patched below {} standing {} lost {} accepted {:?}",
+                "observed {key:?} parent {:?} at {:?} run {} serial {} missed {:?} patched below {} standing {} mixed {} accepted {:?}",
                 o.parent(),
                 o.parent_epoch,
                 o.parent_run,
                 o.run_serial,
-                o.ineligible,
+                o.missed,
                 o.has_patched_descendant,
                 o.standing,
-                o.lost,
+                o.mixed,
                 o.accepted(),
             );
             if let Some(id) = o.accepted() {
