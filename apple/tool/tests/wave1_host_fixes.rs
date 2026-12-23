@@ -1258,17 +1258,16 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
         .split_once("@MainActor private func cancelFoldAnimations")
         .unwrap()
         .0;
-    let probe = include_str!("gestures/ReorderViewport.swift");
-    let recognizer = src
-        .split_once("final class ExactReorderRecognizer:")
-        .unwrap()
-        .1;
-    let reset = &recognizer[recognizer.find("override func reset()").unwrap()
-        ..recognizer.find("  func gestureRecognizer(").unwrap()];
-    let probe = probe.replace("// Recognizer reset implementation", reset);
+    let recognizer = &src[src
+        .find("@MainActor\nfinal class ExactReorderRecognizer:")
+        .unwrap()..];
+    let modals = include_str!("../../swift/ModalPresent.swift");
+    let helpers = applier_helpers::extract_applier_animation_helpers(include_str!(
+        "../../swift/Applier.swift"
+    ));
     check_gesture_probe(
-        &format!("{resize}\n{geometry}"),
-        &probe,
+        &format!("{resize}\n{geometry}\n{recognizer}\n{helpers}\n{modals}"),
+        include_str!("gestures/ReorderViewport.swift"),
         "reorder geometry passed",
     );
 }
