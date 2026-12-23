@@ -83,6 +83,23 @@ pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
     })
 }
 
+// Use the complete alternative so pruning leaves specialized definitions intact.
+fn definition(signature: &str) -> &'static str {
+    let source = include_str!("mutation.js");
+    let start = source.find(signature).expect("mutation helper");
+    source[start..]
+        .split_once("/*}else{*/")
+        .expect("end of mutation helper")
+        .0
+}
+
+fn decoders(plan: &Plan) -> [(&'static str, bool); 2] {
+    [
+        ("scalar", plan.facts.scalar_decoder.get()),
+        ("array", plan.facts.array_decoder.get()),
+    ]
+}
+
 /// Prune dead empty-resource loops and unused queue/parallel mutation branches inside the
 /// single transactional runtime (matching LLP 1172.011 E16).
 pub(crate) fn prune_runtime(
@@ -90,7 +107,6 @@ pub(crate) fn prune_runtime(
     development: bool,
     delivery: bool,
     cold_patch: bool,
-    head: &str,
     mut runtime: String,
 ) -> String {
     if cold_patch {
@@ -113,16 +129,6 @@ pub(crate) fn prune_runtime(
     }
     let newest_only = newest_only_no_resources(plan, development);
 
-    // Remove whole functions before their call sites. Use the complete alternative
-    // from the template so a specialized definition in the runtime stays intact.
-    let definition = |signature: &str| {
-        let source = include_str!("mutation.js");
-        let start = source.find(signature).expect("mutation helper");
-        source[start..]
-            .split_once("/*}else{*/")
-            .expect("end of mutation helper")
-            .0
-    };
     for dead in [
         definition("function reconcile("),
         "function gates(){const before=resources.map(r=>r.enabled);let changed;do{changed=false;for(const r of resources){const enabled=r.gate();if(enabled!==r.enabled){r.enabled=enabled;r.pending=enabled;r.failed=false;r.failure=null;changed=true;}}}while(changed);resources.forEach((r,index)=>{if(!r.enabled){r.pending=false;r.failed=false;r.failure=null;r.active=null;}else if(r.enabled!==before[index]||forced.has(index)){r.pending=true;r.failed=false;r.failure=null;r.active={resource:index,request:r.request(),forced:forced.has(index)||before[index]===false};}});forced.clear();}",
@@ -218,13 +224,10 @@ pub(crate) fn prune_runtime(
         }
     }
 
-    // The mutation table in the script head also calls the response decoders.
-    for (call, signature) in [
-        ("scalar(", "function scalar("),
-        ("array(", "function array("),
-    ] {
-        if !head.contains(call) && runtime.matches(call).nth(1).is_none() {
-            runtime = runtime.replace(definition(signature), "");
+    // The mutation table can be a decoder's only caller.
+    for (name, used) in decoders(plan) {
+        if !used {
+            runtime = runtime.replace(definition(&format!("function {name}(")), "");
         }
     }
     runtime
@@ -1064,6 +1067,7 @@ pub(crate) fn emit_source_tables(
 pub(crate) fn emit_sibling_mutation_registration(
     plan: &Plan,
     census: &mut crate::census::Census,
+    common: &BTreeSet<String>,
 ) -> Result<String, String> {
     if !newest_only_no_resources(plan, false) || plan.mutations.len() <= 1 {
         return Ok(String::new());
@@ -1084,11 +1088,18 @@ pub(crate) fn emit_sibling_mutation_registration(
         let then_fn = mutation_handler(plan, census, m);
         muts.push(format!("[{m},v=>{dec},{then_fn}]"));
     }
-    Ok(format!(
+    let mut registration = format!(
         "regionRegisterMutations([{}],[{}]);",
         srcs.join(","),
         muts.join(",")
-    ))
+    );
+    // A route can open from any document, including one with no mutation handlers.
+    for (name, used) in decoders(plan) {
+        if used && !common.contains(name) {
+            registration.push_str(definition(&format!("function {name}(")));
+        }
+    }
+    Ok(registration)
 }
 
 #[cfg(test)]
