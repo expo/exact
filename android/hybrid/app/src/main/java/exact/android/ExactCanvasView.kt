@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.RenderNode
 import exact.android.images.ImageStore
-import android.os.Build
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -147,6 +146,10 @@ class ExactCanvasView(
     private var lastY: Float = 0f
     private var dragging: Boolean = false
     private var flinging: Boolean = false
+    internal var onMotion: (() -> Unit)? = null
+    internal val inMotion: Boolean
+        get() = flinging || gestures.isAnimating() || scene.layoutMotion.running ||
+            (ExactPredictiveBack.ENABLED && predictiveBack?.isActive == true)
     private var lastGesturesVersion: Int = -1
 
     // Give the ripple its own display list so its frames can reuse the recorded scene.
@@ -504,6 +507,8 @@ class ExactCanvasView(
     private fun stopFling(report: Boolean = true) {
         if (!flinging) return
         flinging = false
+        // A fling can end without changing the offset or drawing another frame.
+        onMotion?.invoke()
         if (LIST_REVEALS && downHit?.landing != null) {
             val owner = scene.glideOwner(downHit, activeScrollId, renderRootOverride)
             if (report && owner != null) reports.offer(owner, true)
@@ -582,15 +587,6 @@ class ExactCanvasView(
         reports.flush(renderRootOverride, !dragging && !flinging && !gestures.isReorderAutoScrolling(), capturedScroll)
     }
 
-    private fun reportVelocity(pxPerSec: Float) {
-        if (Build.VERSION.SDK_INT >= 35) {
-            try {
-                frameContentVelocity = abs(pxPerSec)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
     private val flingRunnable: Runnable = object : Runnable {
         override fun run() {
             if (!flinging) return
@@ -636,6 +632,7 @@ class ExactCanvasView(
     var videoPreLayerPunch: ((Canvas, SceneNode, Float, Float, Float, Float, Int, (Int) -> GestureController.TransformState?, (Canvas, SceneNode, Float, Float) -> Unit) -> Unit)? = null
 
     override fun onDraw(canvas: Canvas) {
+        onMotion?.invoke()
         if (gestures.isAnimating()) ax.markGeometryStale()
         val onlyRoot = renderRootOverride
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
