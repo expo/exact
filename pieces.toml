@@ -521,6 +521,7 @@ grow = [
   [3, "Check Android URL commands against the APK builder’s product and reply rules (LLP 1247.000 D2)."],
   [25, "The command line refuses an iOS build or store export that Windows cannot finish before it downloads a host, and names the offline check of the same archive."],
   [169, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
+  [12, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
 ]
 
 [[piece]]
@@ -2315,6 +2316,7 @@ grow = [
   [1, "The shipping iOS session builds without warnings: the shared spacing reader is compiled only where something reads it."],
   [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
   [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
+  [62, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
 ]
 
 [[piece]]
