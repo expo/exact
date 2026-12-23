@@ -106,6 +106,7 @@ struct Probe {
     checks.that(
       first is CocoaError,
       "a refused activation did not fail the start: \(String(describing: first))")
+    checks.that(failing.counts.1 == 1, "a failed activation did not deactivate")
     checks.that(failingSessions.holderCount == 0, "a failed start kept its audio session hold")
     checks.that(files(dir).isEmpty, "a failed start left a file: \(files(dir))")
     var second: Error?
@@ -199,7 +200,7 @@ struct Probe {
     // The output's length is bounded, and its framing is read from the file the platform
     // writes with the recorder's settings: one `moov`, no `moof`.
     let bounded = ExactMediaSession.recordedOutput(
-      startedNs: 0, stoppedNs: UInt64(ExactMediaSession.maxRecordingDurationMs + 5_000) * 1_000_000,
+      durationMs: Double(ExactMediaSession.maxRecordingDurationMs + 5_000),
       file: nil)
     checks.that(
       bounded.durationMs == ExactMediaSession.maxRecordingDurationMs,
@@ -212,7 +213,7 @@ struct Probe {
     checks.that(
       boxes.first == "ftyp" && boxes.filter { $0 == "moov" }.count == 1 && !boxes.contains("moof"),
       "the recorder's file has unexpected top-level boxes \(boxes)")
-    let output = ExactMediaSession.recordedOutput(startedNs: 0, stoppedNs: 1_000_000_000, file: m4a)
+    let output = ExactMediaSession.recordedOutput(durationMs: 1000, file: m4a)
     checks.that(!output.fragmentedMp4, "an MPEG-4 recording claimed fragmented MP4 framing")
     // A file with movie fragments reads as fragmented.
     let fragmentedUrl = root.appendingPathComponent("fragmented.mp4")
@@ -223,7 +224,7 @@ struct Probe {
     }
     try? fragmented.write(to: fragmentedUrl)
     checks.that(
-      ExactMediaSession.recordedOutput(startedNs: 0, stoppedNs: 0, file: fragmentedUrl)
+      ExactMediaSession.recordedOutput(durationMs: 0, file: fragmentedUrl)
         .fragmentedMp4,
       "a file with movie fragments did not read as fragmented")
 

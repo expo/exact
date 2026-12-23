@@ -2,13 +2,22 @@ use crate::harness::{Probe, Seed};
 
 pub const PROBES: &[Probe] = &[
     Probe {
+        name: "media-limit",
+        dir: "media",
+        slices: &["audio"],
+        swift: "media-limit.swift",
+        support: &["../../../packages/media/tests/ios/AudioInput.swift"],
+        rust_core: None,
+        checks: 11,
+    },
+    Probe {
         name: "media-audio",
         dir: "media",
         slices: &["audio"],
         swift: "media-audio.swift",
         support: &[],
         rust_core: None,
-        checks: 21,
+        checks: 22,
     },
     Probe {
         name: "media-camera",
@@ -49,6 +58,38 @@ pub const PROBES: &[Probe] = &[
 ];
 
 pub const SEEDS: &[Seed] = &[
+    Seed {
+        tag: "media-finish",
+        probe: "media-limit",
+        dir: "media",
+        file: "ExactMedia.swift",
+        edits: &[("input.delegate = self", "input.delegate = nil")],
+        message: "a finished recording held audio until Stop",
+    },
+    Seed {
+        tag: "media-interruption",
+        probe: "media-limit",
+        dir: "media",
+        file: "ExactMedia.swift",
+        edits: &[("ended(success: true)", "return")],
+        message: "an interruption left the microphone held",
+    },
+    Seed {
+        tag: "media-encoding",
+        probe: "media-limit",
+        dir: "media",
+        file: "ExactMedia.swift",
+        edits: &[("ended(success: false)", "ended(success: true)")],
+        message: "a failed encoder returned a clip",
+    },
+    Seed {
+        tag: "media-activation-rollback",
+        probe: "media-audio",
+        dir: "media",
+        file: "ExactMedia.swift",
+        edits: &[("activation.deactivate()\n          throw error", "throw error")],
+        message: "a failed activation did not deactivate",
+    },
     // Releasing one holder deactivates the audio session another session still holds.
     Seed {
         tag: "media-shared-holder",
@@ -80,8 +121,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "media",
         file: "ExactMedia.swift",
         edits: &[(
-            "          if owned {\n            st.recording = false\n",
-            "          if owned {\n",
+            "if st.starting === take { st.starting = nil }",
+            "_ = st.starting",
         )],
         message: "a failed start left the session recording",
     },
@@ -116,8 +157,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "media",
         file: "ExactMedia.swift",
         edits: &[(
-            "durationMs: min(Self.maxRecordingDurationMs, elapsedMs),",
-            "durationMs: elapsedMs,",
+            "durationMs: Int64(min(Double(maxRecordingDurationMs), durationMs)),",
+            "durationMs: Int64(durationMs),",
         )],
         message: "a recording longer than the bound reported",
     },
