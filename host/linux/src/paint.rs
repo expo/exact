@@ -14,10 +14,11 @@ use exact_scene::text::WhiteSpace::{self, Nowrap, Pre};
 use exact_scene::{flag, state, Authored, ClipRect, Font, Heading, Kind, Paint, PaintOrder};
 use exact_scene::{Snapshot, Text, TextColour, TextStyle};
 use std::collections::HashMap;
-use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
+mod inline;
 mod offsets;
+pub use inline::{fill_inline, Run};
 pub use offsets::Effects;
 
 /// The display's ground and ink, and the pair a disabled control is drawn in.
@@ -259,7 +260,7 @@ fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Na
 pub struct Label<'a> {
     pub id: u32,
     pub text: &'a str,
-    pub backgrounds: &'a [(Range<usize>, u32)],
+    pub runs: &'a [Run],
     pub rect: Rect,
     pub clip: Clip,
     pub ink: u32,
@@ -564,6 +565,10 @@ pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item 
     })
 }
 
+fn opacity(parent: u32, meta: Option<&TerminalNodeMeta>) -> u32 {
+    (parent as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32
+}
+
 #[allow(clippy::too_many_arguments)]
 fn node<'scene, const HARDWARE: bool>(
     view: &View<'scene>,
@@ -596,8 +601,7 @@ fn node<'scene, const HARDWARE: bool>(
     );
     let (w, h) = (record.width, record.height);
     let rect = Rect::snap(x, y, w, h);
-    let alpha =
-        (from.alpha as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32;
+    let alpha = opacity(from.alpha, meta);
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     let flags = record.flags;
     let palette = from.palette.enter(view.companion, id);
@@ -714,7 +718,7 @@ fn node<'scene, const HARDWARE: bool>(
     } else {
         delegated
     };
-    let mut inline = false;
+    let mut joined = None;
     if kind.drawn_by_role() && !delegated {
         let idle = kind == Kind::Field && view.focus != Some(id) && view.caret != Some(id);
         let field = (idle && from.surface.is_some()).then(|| (palette, label_ink()));
@@ -723,27 +727,33 @@ fn node<'scene, const HARDWARE: bool>(
         );
     } else if kind == Kind::Text && !delegated {
         let space = white_space(meta);
-        let mut backgrounds = Vec::new();
         let flat = snapshot.row::<Text>(id).map(|r| r.1.as_str());
-        let joined = match flat {
-            None => inline_text(view, &item.children, palette, space, &mut backgrounds),
-            Some(_) => None,
-        };
-        inline = joined.is_some();
-        if let Some(text) = flat.or(joined.as_deref()) {
+        if flat.is_none() && !item.children.is_empty() {
+            let below = Inherited {
+                palette,
+                ink: ink(),
+                alpha,
+                ..from
+            };
+            joined = inline::paragraph(view, &item.children, below, space, sample);
+        }
+        if let Some(text) = flat.or_else(|| joined.as_ref().map(|p| p.text.as_str())) {
+            let runs = joined.as_ref().map_or(&[][..], |p| p.runs.as_slice());
             let content = |&[t, r, b, l]: &[f32; 4]| Rect::snap(x + l, y + t, w - l - r, h - t - b);
             let label = Label {
                 id,
                 text,
                 rect: view.companion.insets.get(&id).map_or(rect, content),
                 clip: content_clip(radii).unwrap_or(from.clip),
-                ink: faded(label_ink(), alpha),
+                ink: runs
+                    .first()
+                    .map_or_else(|| faded(label_ink(), alpha), |r| r.ink),
                 button: false,
                 white_space: space,
-                backgrounds: &backgrounds,
+                runs,
             };
             if !native.label(view, &mut out.frame, label, batch) {
-                lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch);
+                lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch, native);
             }
         }
     }
@@ -756,7 +766,7 @@ fn node<'scene, const HARDWARE: bool>(
             pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
         });
     }
-    if !inline
+    if joined.is_none()
         && !kind.drawn_by_role()
         && (!item.children.is_empty() || record.flags & flag::SCROLLS != 0)
     {
@@ -1158,7 +1168,7 @@ fn face<const HARDWARE: bool>(
         clip: layout_clip.within(rect),
         ink,
         button: kind != Kind::Field,
-        backgrounds: &[],
+        runs: &[],
         white_space,
     };
     match kind {
@@ -1332,111 +1342,53 @@ pub fn white_space(meta: Option<&TerminalNodeMeta>) -> WhiteSpace {
     }
 }
 
-/// Text runs share the paragraph's layout box. Keep the paint ranges in
-/// displayed UTF-8 bytes so a host can translate them to its own units.
-fn inline_text(
-    view: &View<'_>,
-    children: &[u32],
-    palette: Palette,
-    space: WhiteSpace,
-    backgrounds: &mut Vec<(Range<usize>, u32)>,
-) -> Option<String> {
-    let mut text = String::new();
-    let end = |s: &str| {
-        if space.preserves() {
-            s.len()
-        } else {
-            s.trim_end_matches(' ').len()
-        }
-    };
-    let interactive = flag::SCROLLS | flag::PRESSABLE | flag::FOCUSABLE | flag::EDITABLE;
-    for &id in children {
-        let item = view.snapshot.item(id)?;
-        let node = item.node;
-        if Kind::of(node.kind) != Some(Kind::Text)
-            || !item.children.is_empty()
-            || (node.width, node.height) != (0., 0.)
-            || node.flags & interactive != 0
-        {
-            return None;
-        }
-        let (_, run) = view.snapshot.row::<Text>(id)?;
-        let start = text.len();
-        for (i, part) in run
-            .split(|c| space == WhiteSpace::PreLine && c == '\n')
-            .enumerate()
-        {
-            if i != 0 {
-                text.truncate(end(&text));
-                text.push('\n');
-            }
-            exact_core_plan::presentation::append_caption(
-                &mut text,
-                part,
-                if space.preserves() { 3 } else { 0 },
-            );
-        }
-        let scope = palette.enter(view.companion, id);
-        if let Some(fill) = scope.box_paint(view.snapshot, id) {
-            let rgba = fill.background_light;
-            let range = start..end(&text);
-            if !range.is_empty() && rgba & 255 != 0 {
-                backgrounds.push((range, rgba));
-            }
-        }
-    }
-    text.truncate(end(&text));
-    (!children.is_empty()).then_some(text)
-}
-
 /// A text node's lines, broken as layout measured them.
 fn lines<const HARDWARE: bool>(
     snapshot: &Snapshot,
     frame: &mut Frame,
     label: Label<'_>,
     batch: &mut Option<&mut Vec<Quad>>,
+    native: &mut impl Native,
 ) {
     let (rect, clip) = (label.rect, label.clip);
     // Wrapped text may extend below its box, but never above its first line.
     if rect.y >= clip.rect.y + clip.rect.h {
         return;
     }
-    let scale = text_scale(snapshot, label.id);
+    let scale = text_scale(snapshot, label.runs.first().map_or(label.id, |r| r.id));
     let alignment = snapshot
         .row::<TextStyle>(label.id)
         .map_or(0, |(style, _)| style.alignment);
     let mut offset = 0;
-    let mut marks = label.backgrounds;
+    let mut runs = label.runs;
     wrapped_for_paint(label, scale, |line, width, top| {
         let spare = rect.w - (width * scale) as i32;
         let left = rect.x + (spare.max(0) as f32 * font::xalign(alignment, false)) as i32;
-        if !marks.is_empty() {
-            let end = offset + line.len();
-            let mut x = left;
-            let mut at = offset;
-            let advance = |a, b| {
-                let cells = label.text[a..b].chars().map(|c| font::glyph(c).0);
-                (cells.sum::<u32>() * scale) as i32
-            };
-            for (range, rgba) in marks.iter().take_while(|(r, _)| r.start < end) {
-                let start = range.start.max(offset);
-                x += advance(at, start);
-                at = range.end.min(end);
-                let width = advance(start, at);
-                let area = Rect::new(x, top, width, (font::LINE * scale) as i32);
-                flush::<HARDWARE>(frame, batch);
-                frame.fill(area, SQUARE, clip, faded(*rgba, label.ink & 255));
-                x += width;
-            }
-            offset = end;
-            if label.text[end..].starts_with('\n')
-                || !label.white_space.preserves() && label.text[end..].starts_with(' ')
-            {
-                offset += 1;
-            }
-            marks = &marks[marks.partition_point(|(r, _)| r.end <= offset)..];
+        if runs.is_empty() {
+            caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, label.ink);
+            return;
         }
-        caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, label.ink);
+        let end = offset + line.len();
+        let mut x = left;
+        for run in runs.iter().take_while(|r| r.bytes.start < end) {
+            let part = &label.text[run.bytes.start.max(offset)..run.bytes.end.min(end)];
+            let width = (part.chars().map(|c| font::glyph(c).0).sum::<u32>() * scale) as i32;
+            let area = Rect::new(x, top, width, (font::LINE * scale) as i32);
+            for &rgba in &run.backgrounds {
+                fill_inline::<HARDWARE>(frame, batch, native, area, clip, rgba);
+            }
+            if run.ink & 255 != 0 {
+                caption::<HARDWARE>(frame, batch, part, (x, top), scale, clip, run.ink);
+            }
+            x += width;
+        }
+        offset = end;
+        if label.text[end..].starts_with('\n')
+            || !label.white_space.preserves() && label.text[end..].starts_with(' ')
+        {
+            offset += 1;
+        }
+        runs = &runs[runs.partition_point(|r| r.bytes.end <= offset)..];
     });
 }
 

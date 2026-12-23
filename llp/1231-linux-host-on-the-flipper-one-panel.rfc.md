@@ -118,7 +118,11 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - A window can pair its own measurer with a [native label painter](../host/linux/src/paint.rs).
     Hand it the inherited clip and ink at the label's place in paint order.
     When passive text runs share one layout box, paint the paragraph once.
-    Carry background ranges in displayed bytes after resolving white space.
+    Carry ranges in displayed bytes after resolving white space across
+    nested runs. A collapsed space keeps the first run that supplied it.
+    Resolve each run's ink and background independently under its inherited
+    opacity. Compare the bitmap and replayed commands pixel for pixel
+    (`seeded_inline_runs_keep_ink_opacity_and_interior_space`).
     Moving the fill between repeated words leaves every glyph in place
     (`seeded_inline_background_moves_without_reflow`).
     A button title follows the border and precedes focus inversion. The

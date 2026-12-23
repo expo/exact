@@ -5,7 +5,7 @@ pub mod hardware;
 mod markdown;
 use display::{
     frame::{inner, Clip, Grid, Radii},
-    paint::{finish, Label, Native, Palette, Quad, View},
+    paint::{fill_inline, finish, Label, Native, Palette, Quad, View},
     Frame, Rect,
 };
 use exact_scene::{
@@ -230,9 +230,18 @@ impl Labels {
         self.measure.check()
     }
 
-    fn prepare(&mut self, view: &View<'_>, frame: &Frame, label: Label<'_>) -> Result<Option<Ink>> {
+    fn prepare(
+        &mut self,
+        view: &View<'_>,
+        frame: &mut Frame,
+        label: Label<'_>,
+        batch: &mut Option<&mut Vec<Quad>>,
+    ) -> Result<Option<Ink>> {
         let clip = self.grid.clip(label.clip).within(frame.bounds());
-        if clip.rect.is_empty() || label.text.is_empty() || label.ink & 255 == 0 {
+        if clip.rect.is_empty()
+            || label.text.is_empty()
+            || (label.runs.is_empty() && label.ink & 255 == 0)
+        {
             return Ok(None);
         }
         let snapshot = view.snapshot;
@@ -240,12 +249,18 @@ impl Labels {
             Some(item) if label.button && item.children.len() == 1 => item.children[0],
             _ => label.id,
         };
-        let meta = view.companion.nodes.get(&id);
-        let paragraph = meta.and_then(|m| m.paragraph);
+        let meta = view.companion.node(id);
+        // The display companion carries typography on the leaves. The
+        // paragraph owns alignment, overflow and the measured rectangle.
+        let face = label
+            .runs
+            .first()
+            .map_or(meta, |r| view.companion.node(r.id));
+        let paragraph = face.and_then(|m| m.paragraph);
         let style = Style {
             size: paragraph.filter(|p| p.size > 0.).map_or(16., |p| p.size),
             weight: paragraph.filter(|p| p.weight > 0).map_or(400, |p| p.weight),
-            italic: meta.is_some_and(|m| m.font_slant != 0),
+            italic: face.is_some_and(|m| m.font_slant != 0),
             rtl: paragraph.and_then(|p| p.rtl).unwrap_or(false),
             space: label.white_space,
         };
@@ -266,12 +281,17 @@ impl Labels {
         let key = (style, height, rect.w, rect.h, centered, alignment, ellipsis);
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
-        let cached = self
-            .layouts
-            .iter()
-            .find(|(s, k, _)| *k == key && s.as_ref() == label.text);
+        let mixed = label.runs.iter().any(|r| r.ink != label.ink);
+        let cacheable = !mixed && label.text.len() <= 256;
         #[cfg(exact_markdown_labels)]
-        let cached = cached.filter(|_| wire.is_none());
+        let cacheable = cacheable && wire.is_none();
+        let cached = if cacheable {
+            self.layouts
+                .iter()
+                .find(|(s, k, _)| *k == key && s.as_ref() == label.text)
+        } else {
+            None
+        };
         let layout = if let Some((_, _, layout)) = cached {
             layout.clone()
         } else {
@@ -303,9 +323,6 @@ impl Labels {
                     layout.SetTrimming(&trim, &sign)?;
                 }
             }
-            let cacheable = label.text.len() <= 256;
-            #[cfg(exact_markdown_labels)]
-            let cacheable = cacheable && wire.is_none();
             if cacheable {
                 self.layouts
                     .push_front((label.text.into(), key, layout.clone()));
@@ -313,17 +330,39 @@ impl Labels {
             }
             layout
         };
+        let (sx, sy) = self.grid.scale();
+        let rect = self.grid.rect(rect);
+        if mixed {
+            // Drawing effects belong to their render target. Give this
+            // layout its own brushes on the window's software target.
+            finish::<true>(frame, batch, self);
+            let target = &self.software()?.target;
+            for (run, range) in ranges(label) {
+                if run.ink != label.ink {
+                    unsafe {
+                        let brush = target.CreateSolidColorBrush(&color(run.ink), None)?;
+                        layout.SetDrawingEffect(&brush, range)?;
+                    }
+                }
+            }
+        }
+        if label.runs.iter().any(|r| !r.backgrounds.is_empty()) {
+            backgrounds(&layout, label, |hit, rgba| {
+                let area = Rect::snap(
+                    rect.x as f32 + hit.left * sx,
+                    rect.y as f32 + hit.top * sy,
+                    hit.width * sx,
+                    hit.height * sy,
+                );
+                fill_inline::<true>(frame, batch, self, area, clip, rgba);
+            })?;
+        }
+        if !mixed && label.ink & 255 == 0 {
+            return Ok(None);
+        }
         unsafe {
             let edges = layout.GetOverhangMetrics()?;
-            let (sx, sy) = self.grid.scale();
-            let rect = self.grid.rect(rect);
-            // A marked cell can extend beyond the glyph ink.
-            let minimum = if label.backgrounds.is_empty() {
-                f32::NEG_INFINITY
-            } else {
-                0.
-            };
-            let edge = |v: f32| -(v.max(minimum).ceil() as i32) - 2;
+            let edge = |v: f32| -(v.ceil() as i32) - 2;
             let ink = rect
                 .inset([
                     edge(edges.top * sy),
@@ -336,12 +375,11 @@ impl Labels {
                 return Ok(None);
             }
             Ok(Some(Ink {
-                backgrounds: backgrounds(&layout, label)?,
                 layout,
                 transform: Matrix3x2::scale(sx, sy)
                     * Matrix3x2::translation(rect.x as f32, rect.y as f32),
-                color: color(label.ink | 255),
-                opacity: label.ink & 255,
+                color: color(if mixed { label.ink } else { label.ink | 255 }),
+                opacity: if mixed { 255 } else { label.ink & 255 },
                 clip,
                 bounds: ink,
                 at: 0,
@@ -349,11 +387,15 @@ impl Labels {
         }
     }
 
-    fn paint(&mut self, frame: &mut Frame, ink: &Ink) -> Result<()> {
+    fn software(&mut self) -> Result<&mut Software> {
         if self.software.is_none() {
             self.software = Some(Software::new()?);
         }
-        self.software.as_mut().unwrap().paint(frame, ink)
+        Ok(self.software.as_mut().unwrap())
+    }
+
+    fn paint(&mut self, frame: &mut Frame, ink: &Ink) -> Result<()> {
+        self.software()?.paint(frame, ink)
     }
 
     fn draw(
@@ -363,7 +405,7 @@ impl Labels {
         label: Label<'_>,
         batch: &mut Option<&mut Vec<Quad>>,
     ) -> Result<()> {
-        let Some(mut ink) = self.prepare(view, frame, label)? else {
+        let Some(mut ink) = self.prepare(view, frame, label, batch)? else {
             return Ok(());
         };
         if ink.clip.round.is_some() || ink.opacity != 255 || self.pending.len() == 4096 {
@@ -379,23 +421,31 @@ impl Labels {
     }
 }
 
+fn ranges(label: Label<'_>) -> impl Iterator<Item = (&display::paint::Run, DWRITE_TEXT_RANGE)> {
+    let mut position = 0;
+    label.runs.iter().map(move |run| {
+        let length = label.text[run.bytes.clone()].encode_utf16().count() as u32;
+        let range = DWRITE_TEXT_RANGE {
+            startPosition: position,
+            length,
+        };
+        position += length;
+        (run, range)
+    })
+}
+
 // Each line or bidi segment of a marked range has its own rectangle.
 // Resolve it on every paint, even when the layout's text is unchanged.
-fn backgrounds(layout: &IDWriteTextLayout, label: Label<'_>) -> Result<Vec<(D2D_RECT_F, u32)>> {
-    let mut fills = Vec::new();
-    let (mut offset, mut position) = (0, 0);
-    if label.backgrounds.is_empty() {
-        return Ok(fills);
-    }
+fn backgrounds(
+    layout: &IDWriteTextLayout,
+    label: Label<'_>,
+    mut fill: impl FnMut(&DWRITE_HIT_TEST_METRICS, u32),
+) -> Result<()> {
     let mut hits = vec![DWRITE_HIT_TEST_METRICS::default(); 4];
-    for (bytes, rgba) in label.backgrounds {
-        let start = position + label.text[offset..bytes.start].encode_utf16().count() as u32;
-        let length = label.text[bytes.clone()].encode_utf16().count() as u32;
-        offset = bytes.end;
-        position = start + length;
+    for (run, range) in ranges(label).filter(|(run, _)| !run.backgrounds.is_empty()) {
         let mut count = 0;
         let query = |out: &mut [DWRITE_HIT_TEST_METRICS], n: &mut u32| unsafe {
-            layout.HitTestTextRange(start, length, 0., 0., Some(out), n)
+            layout.HitTestTextRange(range.startPosition, range.length, 0., 0., Some(out), n)
         };
         if let Err(e) = query(&mut hits, &mut count) {
             if e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0) {
@@ -406,23 +456,16 @@ fn backgrounds(layout: &IDWriteTextLayout, label: Label<'_>) -> Result<Vec<(D2D_
         }
         for hit in &hits[..count as usize] {
             if !hit.isTrimmed.as_bool() {
-                fills.push((
-                    D2D_RECT_F {
-                        left: hit.left,
-                        top: hit.top,
-                        right: hit.left + hit.width,
-                        bottom: hit.top + hit.height,
-                    },
-                    *rgba,
-                ));
+                for &rgba in &run.backgrounds {
+                    fill(hit, rgba);
+                }
             }
         }
     }
-    Ok(fills)
+    Ok(())
 }
 
 pub(super) struct Ink {
-    backgrounds: Vec<(D2D_RECT_F, u32)>,
     layout: IDWriteTextLayout,
     transform: Matrix3x2,
     color: D2D1_COLOR_F,
@@ -441,10 +484,6 @@ impl Ink {
                 M32: self.transform.M32 - y as f32,
                 ..self.transform
             });
-            for (rect, rgba) in &self.backgrounds {
-                brush.SetColor(&color(*rgba));
-                target.FillRectangle(rect, brush);
-            }
             brush.SetColor(&self.color);
             target.DrawTextLayout(
                 Vector2::default(),

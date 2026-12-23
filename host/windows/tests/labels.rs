@@ -20,6 +20,7 @@ fn compile(source: &str) -> Program {
 fn multilingual_plan_is_admitted() {
     program();
     compile(BLOCKS);
+    compile(SEGMENTS);
 }
 
 #[test]
@@ -78,14 +79,80 @@ mod native {
             view.host.set_dark(dark);
             let marked = |v: &mut Display| {
                 let pixels = &show(v, Expose).frame.pixels;
-                assert!(!pixels[380 * 88..].contains(&color));
-                pixels[380 * 36..].iter().position(|&p| p == color).unwrap() % 380
+                let (marked, plain) = pixels[380 * 36..].split_at(380 * 52);
+                assert!(!plain.contains(&color));
+                // The fill and the white ground agree in one colour channel.
+                // Glyph coverage in that channel must match the plain paragraph.
+                assert!(marked.iter().zip(plain).all(|(a, b)| (a ^ b) & color == 0));
+                marked.iter().position(|&p| p == color).unwrap() % 380
             };
             let first = marked(&mut view);
             click(&mut view, 30, 18);
             assert!(marked(&mut view) > first);
             click(&mut view, 30, 18);
         }
+    }
+
+    #[test]
+    fn seeded_directwrite_marks_each_visual_segment_after_an_emoji() -> windows::core::Result<()> {
+        use windows::Win32::Graphics::DirectWrite::*;
+        let frame = render_at(super::SEGMENTS, (156, 320), 96);
+        let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        let format = exact_windows::LabelStyle {
+            size: 24.,
+            weight: 400,
+            italic: false,
+            rtl: false,
+            space: exact_scene::text::WhiteSpace::PreWrap,
+        }
+        .format(&factory)?;
+        let text: Vec<_> = "🌊WWאבג\nWWWW WWWW WWWW WWWW WWWW WWWW"
+            .encode_utf16()
+            .collect();
+        let layout = unsafe { factory.CreateTextLayout(&text, &format, 156., 320.)? };
+        let mut lines = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut lines)? };
+        assert!(lines.lineCount > 5);
+        // Each cell centre is independent of the painter's range query.
+        // The second W and the first Hebrew letter are visually separated.
+        for at in (2..7).chain((8..text.len() as u32).step_by(5)) {
+            let (mut x, mut y) = (0., 0.);
+            let mut hit = DWRITE_HIT_TEST_METRICS::default();
+            unsafe { layout.HitTestTextPosition(at, false, &mut x, &mut y, &mut hit)? };
+            let x = (hit.left + hit.width * 0.5) as i32;
+            let y = (hit.top + hit.height * 0.5) as i32;
+            let marked = matches!(at, 3 | 4 | 8..);
+            assert_eq!(
+                frame.pixel(x, y),
+                Some(if marked { 0xff00ff00 } else { 0xffffffff }),
+                "unit {at}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn seeded_directwrite_keeps_inline_ink_separate_from_backgrounds() {
+        let frame = render_at(super::STYLED, (240, 162), 96);
+        let (first, rest) = frame.pixels.split_at(240 * 36);
+        // The red A and black C flank a green space and the invisible B.
+        let red = first
+            .iter()
+            .position(|&p| p >> 16 == 0xffff && p & 255 < 200)
+            .unwrap()
+            % 240;
+        let gap = first.iter().position(|&p| p == 0xff00ff00).unwrap() % 240;
+        let black = first
+            .iter()
+            .position(|&p| p < 0xffc80000 && p & 255 == p >> 8 & 255)
+            .unwrap()
+            % 240;
+        assert!(red < gap && gap < black);
+        let transparent = &rest[..240 * 36];
+        assert!(transparent.contains(&0xff00ff00));
+        assert!(transparent
+            .iter()
+            .all(|&p| matches!(p, 0xff00ff00 | 0xffffffff)));
     }
 
     fn colored(frame: &Frame) -> bool {
@@ -595,6 +662,16 @@ fn seeded_hidden_text_clips_its_own_ink() {
     assert_eq!(capture.0, [(150, 150), (150, 240)]);
 }
 
+const SEGMENTS: &str = r##"component App:
+  view:
+    column background-color="#ffffff" width=156:
+      text height=320 width=156 font-size=24 white-space="pre-wrap" color="transparent":
+        text "🌊W"
+        text "Wא" background-color="#00ff00"
+        text "בג\n"
+        text "WWWW WWWW WWWW WWWW WWWW WWWW" background-color="#00ff00"
+"##;
+
 const MATCHES: &str = r##"component App:
   state first = true
   action move:
@@ -641,4 +718,77 @@ fn seeded_inline_background_moves_without_reflow() {
         }
         assert!(paint(&mut view) > first);
     }
+}
+
+const STYLED: &str = r##"component App:
+  view:
+    column width=240 background-color="#ffffff":
+      text height=36:
+        text ""
+        text "A" color="#ff0000"
+        text "   " background-color="#00ff00"
+        text "B" opacity=0
+        text "C"
+      text height=36 color="transparent":
+        text "🌊 "
+        text background-color="#00ff00":
+          text "Ticket "
+        text " home"
+      text height=36:
+        text "Ticket" background-color="#00ff00"
+        text ""
+      text height=54 white-space="pre-wrap" color="transparent":
+        text "A\n\nB" background-color="#00ff00"
+"##;
+
+#[test]
+fn seeded_inline_runs_keep_ink_opacity_and_interior_space() {
+    use display::{
+        font,
+        frame::{Clip, Frame, Rect, SQUARE},
+    };
+    use exact_windows::{Display, Input::Expose};
+    let mut view = Display::open(&compile(STYLED), (240, 162), 96, || {}).unwrap();
+    view.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    let actual = &view.host.presented().unwrap().frame;
+    let mut expected = Frame::new(240, 162, 0xffffffff);
+    let clip = Clip::to(expected.bounds());
+    let advance = |s: &str| (font::width(s) + 1) as i32;
+    for (x, y, word) in [
+        (advance("A"), 0, " "),
+        (advance("🌊 "), 36, "Ticket "),
+        (0, 72, "Ticket"),
+        (0, 108, "A"),
+        (0, 144, "B"),
+    ] {
+        expected.fill(
+            Rect {
+                x,
+                y,
+                w: advance(word),
+                h: font::LINE as i32,
+            },
+            SQUARE,
+            clip,
+            0x00ff00ff,
+        );
+    }
+    for (x, y, text, ink) in [
+        (0, 0, "A", 0xff0000ff),
+        (advance("A B"), 0, "C", 0x000000ff),
+        (0, 72, "Ticket", 0x000000ff),
+    ] {
+        expected.text(text, x, y, 1, clip, ink);
+    }
+    assert!(actual == &expected);
+    let mut batch = Vec::new();
+    let out = view
+        .host
+        .stage_static_layers::<true>(Vec::new(), &mut batch);
+    assert!(out.frame.pixels.is_empty());
+    let mut replay = Frame::new(240, 162, 0xffffffff);
+    for q in batch {
+        q.rasterize(&mut replay);
+    }
+    assert!(replay == expected);
 }
