@@ -8,8 +8,11 @@ pub(crate) fn publish(
     sides: &mut Sides,
     node: u32,
     props: &Properties,
-    columns: &ColumnLink,
+    columns: Option<&ColumnLink>,
 ) -> Result<(), String> {
+    let Some(columns) = columns else {
+        return Ok(());
+    };
     let Some(record) = owned_text(props, PropId::Decorations) else {
         return Ok(());
     };

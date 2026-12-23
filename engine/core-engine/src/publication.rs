@@ -826,9 +826,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
                 crate::native::field(sides, node, margins, site, control, row, linked)?;
                 #[cfg(exact_field_decorations)]
-                if let Some(columns) = self.columns {
-                    crate::native::decorations::publish(sides, node, &row.properties, columns)?;
-                }
+                crate::native::decorations::publish(sides, node, &row.properties, self.columns)?;
             }
             if kind == Kind::Box && SELECT & exact_core_plan::STYLE_MASK != 0 {
                 helpers::mount_view_reader(core, row.id, node, sides);
