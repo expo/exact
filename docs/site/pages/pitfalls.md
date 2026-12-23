@@ -77,7 +77,7 @@ A `scroll` directly inside a bounded `column` scrolls on its own. When a flex wr
 
 On iOS and Android, the default `viewport-fit="auto"` lays out routes inside the safe area and leaves `env(safe-area-inset-top)` at 0. Omit extra padding on an ordinary route. To draw behind the bars and read the [window insets](styles.md#safe-areas-and-layout-regions) with `env()`, set `viewport-fit="cover"` on the root element.
 
-`var(--exact-safe-area-inset-top)` measures the remaining overlap at this box. It reads zero if the route has already cleared the bar, the box is below the safe edge or it sits inside a `scroll`. To supply your own top padding, set `-exact-safe-area-ignore="container top"` on the route. In a test, `prefer safe-area "47 0 34 0"` sets the top inset to 47 and the bottom to 34.
+`var(--exact-safe-area-inset-top)` measures the remaining overlap at this box. It reads zero if the route has already cleared the bar, the box is below the safe edge or it sits inside a `scroll`. To supply your own top padding, set `-exact-safe-area-ignore="container top"` on the route. The web build accepts this setting but ignores it. In a test, `prefer safe-area "47 0 34 0"` sets the top inset to 47 and the bottom to 34.
 
 ## Lists and scrolling
 
@@ -359,7 +359,7 @@ If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the a
 
 ### `exact dev ios` refuses the Swift file
 
-The prebuilt development host can't load an app's own files from `modules/apple/` (`host.ios.hatches.standalone`). [Build a standalone app](platforms/ios.md#build-the-app) to run them.
+`exact dev ios` reports `dev.refused` because the prebuilt development host can't load Swift files from `modules/apple/`. [Build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app) to include your hatch.
 
 ### A change to the view stays after the hatch ends
 

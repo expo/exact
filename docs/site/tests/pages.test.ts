@@ -571,6 +571,7 @@ test("sitemap.md gives each page its section's type and names what to read first
     '/docs/reference/replay',
     '/docs/reference/game-effects',
     '/docs/reference/game-crates',
+    '/docs/reference/game-pitfalls',
   ]) {
     expect(entry(path)).toContain(` | Prerequisites: [${game.title}](${siteConfig.origin}/docs/learn/games.md)`);
   }
