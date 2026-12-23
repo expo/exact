@@ -95,7 +95,7 @@ const FORMA: &str =
     "forma app\n\ntheme\n  ink = #000000\n\nicons\n  icon.shape = icon(svg \"shape.svg\")\n";
 
 #[test]
-fn only_an_app_with_a_named_icon_links_its_reader() {
+fn macos_links_the_icon_reader_only_for_a_named_icon() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     fs::create_dir(dir.join("assets")).unwrap();
@@ -110,6 +110,12 @@ fn only_an_app_with_a_named_icon_links_its_reader() {
         let selected = exact_macos::select::select_for_plan(&plan, &config, true);
         let (_, swift) = exact_macos::build::emit_links(&selected);
         assert_eq!(swift.contains("let templateIcons"), linked, "{symbol}");
+        assert_eq!(selected.template_icons, linked, "{symbol}");
+        assert_eq!(
+            exact_apple_stamp::vectors::needed(&plan),
+            linked,
+            "{symbol}"
+        );
     }
 }
 
