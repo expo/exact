@@ -45,8 +45,23 @@ extension VoiceModule {
           attempt.sendActions(for: .touchUpInside)
           stage = stage == "Recognize" ? "Retry" : "Recognized"
         }
+      case "Recognized":
+        if shows("Recognized"), let record = button("Record") {
+          record.sendActions(for: .touchUpInside)
+          stage = "Restart"
+        }
+      case "Restart":
+        if shows("Half") {
+          center.post(name: .init("InterruptVoice"), object: nil)
+          stage = "Interrupt"
+        }
+      case "Interrupt":
+        if shows("Silent"), let observe = button("Observe") {
+          observe.sendActions(for: .touchUpInside)
+          stage = "Idle"
+        }
       default:
-        if shows("Recognized") {
+        if shows("Idle") {
           report("Recognized")
           return
         }

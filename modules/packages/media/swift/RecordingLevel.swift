@@ -5,6 +5,7 @@ import ExactModules
 final class MeteredExactMediaModule: ExactMediaModule {
   private var readers: [UUID: AsyncStream<Double>.Continuation] = [:]
   private var sampling: Task<Void, Never>?
+  private var generation = 0
   private var active = false
 
   func audioLevel(context _: CallContext) -> AsyncStream<Double> {
@@ -26,7 +27,9 @@ final class MeteredExactMediaModule: ExactMediaModule {
   override func startAudioRecording(
     context call: CallContext, args: ExactMedia_StartAudioRecordingArgs
   ) async throws {
+    let start = generation
     try await super.startAudioRecording(context: call, args: args)
+    guard start == generation else { return }
     active = true
     observe()
   }
@@ -34,14 +37,21 @@ final class MeteredExactMediaModule: ExactMediaModule {
   override func stopAudioRecording(
     context call: CallContext, args: ExactMedia_StopAudioRecordingArgs
   ) async throws -> RecordingOutput {
-    active = false
-    endSampling()
+    endRecording()
     return try await super.stopAudioRecording(context: call, args: args)
   }
 
   private func observe() {
     guard active, !readers.isEmpty, sampling == nil else { return }
-    session.withRecorder { $0.isMeteringEnabled = true }
+    let enabled = session.withRecorder { recorder in
+      guard recorder.isRecording else { return false }
+      recorder.isMeteringEnabled = true
+      return true
+    }
+    guard enabled == true else {
+      active = false
+      return
+    }
     sampling = Task { [weak self] in
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
@@ -52,13 +62,19 @@ final class MeteredExactMediaModule: ExactMediaModule {
           return recorder.peakPower(forChannel: 0)
         }
         guard let db, db.isFinite else {
-          self.endSampling()
+          self.endRecording()
           return
         }
         let peak = db <= -160 ? 0 : pow(10, Double(min(db, 0)) / 20)
         for reader in self.readers.values { reader.yield(peak) }
       }
     }
+  }
+
+  private func endRecording() {
+    generation &+= 1
+    active = false
+    endSampling()
   }
 
   private func endSampling() {
@@ -69,7 +85,7 @@ final class MeteredExactMediaModule: ExactMediaModule {
   }
 
   override func destroy() {
-    endSampling()
+    endRecording()
     for reader in readers.values { reader.finish() }
     readers.removeAll()
     super.destroy()

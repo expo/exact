@@ -158,7 +158,7 @@ impl Modules {
                     serde_json::from_str(plan.str(row.substitute)).map_err(|e| e.to_string())?;
                 let api = streams
                     .entry(plan.str(row.extension))
-                    .or_insert_with(|| serde_json::json!({"ops": {}, "streams": {}}));
+                    .or_insert_with(|| serde_json::json!({"streams": {}}));
                 api["streams"][plan.str(row.declared)] =
                     serde_json::json!([spec["streamItem"], spec["stream"]]);
             }
@@ -306,14 +306,16 @@ impl Modules {
             return Ok(Self::default());
         }
 
-        let local = !streams.is_empty() || loaders.keys().any(|id| id.starts_with("local/"));
+        let local = loaders.keys().any(|id| id.starts_with("local/"));
         let files = assets.contains_key("exact-pkg/media/audio.mjs");
         let runtime = crate::routes::select_template(
             include_str!("modules.js"),
             "streams",
             !streams.is_empty(),
         );
-        let mut runtime = crate::routes::select_template(&runtime, "local", local);
+        let runtime = crate::routes::select_template(&runtime, "local", local);
+        let mut runtime =
+            crate::routes::select_template(&runtime, "typed", local || !streams.is_empty());
         if !streams.is_empty() {
             runtime = runtime.replace(
                 "const standardStreams = {};",

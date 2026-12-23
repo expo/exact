@@ -492,17 +492,50 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
           const devices = navigator.mediaDevices;
           const open = devices.getUserMedia.bind(devices);
           window.opens = 0;
-          devices.getUserMedia = options => { window.opens++; return open(options); };
+          devices.getUserMedia = async options => {
+            window.opens++;
+            const stream = await open(options);
+            window.track = stream.getAudioTracks()[0];
+            return stream;
+          };
         });
         await page.goto(origin);
-        await page.getByRole("button", {name: "Record"}).click();
-        await page.waitForFunction(() => {
-          const bars = document.querySelector('[data-testid="bars"]')?.children;
-          return bars?.length === 28 && [...bars].some(bar => bar.getBoundingClientRect().height > 2);
+        const record = page.getByRole("button", {name: "Record"});
+        for (let take = 1; take <= 2; take++) {
+          await record.click();
+          if (take === 2) await page.waitForFunction(() =>
+            document.querySelector('[data-testid="bars"]').children.length < 28);
+          await page.waitForFunction(() => {
+            const bars = document.querySelector('[data-testid="bars"]')?.children;
+            return bars?.length === 28 && [...bars].some(bar => bar.getBoundingClientRect().height > 2);
+          });
+          expect(await page.evaluate(() => window.opens)).toBe(take);
+          await page.getByRole("button", {name: "Stop"}).click();
+          await page.getByText("Level 0", {exact: true}).waitFor();
+        }
+
+        // Subscribe before the host has a root, then retire just the observer.
+        const result = await page.evaluate(async () => {
+          const {modules} = await import("/exact-modules.mjs");
+          const host = modules({}, {media: () => import("/exact-pkg/media/audio.mjs")});
+          const controller = new AbortController();
+          try {
+            const levels = host.call("media", "audioLevel", [], controller.signal, null, value => {
+              if (value > 0) controller.abort();
+            }).catch(error => error.message);
+            await host.call("media", "startAudioRecording");
+            const ended = await levels;
+            const live = window.track.readyState;
+            await host.call("media", "stopAudioRecording");
+            return [ended, live, window.track.readyState];
+          } finally {
+            host.destroy();
+          }
         });
-        expect(await page.evaluate(() => window.opens)).toBe(1);
-        await page.getByRole("button", {name: "Stop"}).click();
-        await page.getByText("Level 0", {exact: true}).waitFor();
+        expect(result).toEqual(["module-cancelled", "live", "ended"]);
+        const runtime = readFileSync(join(site, "exact-modules.mjs"), "utf8");
+        for (const helper of ["function pinned", "function $href", "function mapFields", "unknown view command"])
+          expect(runtime).not.toContain(helper);
       } finally {
         await page.close();
       }

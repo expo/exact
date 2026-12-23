@@ -701,7 +701,7 @@ impl ModuleRequirements {
                     && package.operations.contains_key(local::media::LEVEL)
                 {
                     format!(
-                        "Remove `audioLevel` for `{target}` or use iOS, macOS, Android or the web."
+                        "`audioLevel` is unavailable on `{target}`. Remove `{name}` and its imports for this target or use iOS, macOS, Android or the web."
                     )
                 } else {
                     format!("Remove `{name}` for `{target}` or choose a supported target. {reason}")

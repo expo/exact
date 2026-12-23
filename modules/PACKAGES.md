@@ -294,6 +294,8 @@ on Android. Start recording from a foreground button press.
 Silence is 0 and full scale is 1. A slow view gets the latest peak.
 Subscribing never opens the microphone. Stopping returns the level to 0.
 Cancelling the resource stops observation and leaves the recording alone.
+If the browser blocks Web Audio, the level resource fails and the recorder
+can still finish the clip.
 
 The voice meter keeps the last 28 readings. Each tick keeps at most 27 old
 bars and adds the latest peak. Starting a new recording clears the old bars.

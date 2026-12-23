@@ -429,7 +429,7 @@ test("audioLevel observes one recorder, coalesces peaks and retires old ticks", 
     createAnalyser() {
       return {getFloatTimeDomainData(values) { values[0] = read; }};
     }
-    close() { closed++; }
+    async close() { closed++; }
   };
   env.setInterval = (tick, ms) => {
     expect(ms).toBe(60);
@@ -473,4 +473,28 @@ test("audioLevel observes one recorder, coalesces peaks and retires old ticks", 
   expect(closed).toBe(2);
   expect(recorders[1].state).toBe("recording");
   session.destroy();
+});
+
+test("an unavailable analyser fails the meter and leaves the recorder running", async () => {
+  for (const blocked of [true, false]) {
+    const {env, recorders, tracks} = makeMediaEnv({now: 0});
+    env.AudioContext = class {
+      constructor() {
+        if (blocked) throw Error("AudioContext blocked");
+      }
+      createMediaStreamSource() { throw Error("Cannot attach analyser"); }
+      async close() { throw Error("Already closed"); }
+    };
+    const session = createAudioMediaSession(env);
+    const reader = session.audioLevel({signal: new AbortController().signal});
+    expect((await reader.next()).value).toBe(0);
+    const failed = reader.next();
+    await session.startAudioRecording();
+    await expect(failed).rejects.toMatchObject({code: "Unavailable"});
+    expect(recorders[0].state).toBe("recording");
+    expect(tracks[0].stopped).toBe(false);
+    await session.stopAudioRecording();
+    expect(tracks[0].stopped).toBe(true);
+    session.destroy();
+  }
 });

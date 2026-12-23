@@ -1445,12 +1445,23 @@ fn recording_level_uses_the_audio_grant_and_names_supported_hosts() {
     manifest["grants"] = json!(["media.microphone"]);
     app.manifest(&manifest);
     contract::preflight(&app.0, Some("web")).unwrap();
+    app.write(
+        "app.contract",
+        r#"use audioLevel, startAudioRecording from "@exact/media"
+component App:
+  resource level = audioLevel() as shape number
+  action record:
+    startAudioRecording()
+  view:
+    button "Record" press=record
+"#,
+    );
     for host in ["linux", "windows", "tvos"] {
         let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
         assert!(
-            errors
-                .iter()
-                .any(|e| e.remedy.contains("audioLevel") && e.remedy.contains("web")),
+            errors.iter().any(|e| e.remedy.contains("audioLevel")
+                && e.remedy.contains("Remove `@exact/media`")
+                && e.remedy.contains("web")),
             "{errors:?}"
         );
     }
