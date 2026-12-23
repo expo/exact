@@ -26,7 +26,7 @@ mod ledger;
 mod native_views;
 #[path = "../../hybrid/compile/plan.rs"]
 mod plan;
-pub use plan::{needs_child_order, needs_gestures, needs_material_backdrop, read_plan};
+pub use plan::{needs_child_order, needs_gestures, needs_material_backdrop, read_plan, uses_keyboard};
 mod verify;
 mod world_table;
 
@@ -106,13 +106,6 @@ pub fn uses_single_line_inputs(plan: &exact_plan::Plan) -> bool {
             && !node_bindings(plan, &node)
                 .any(|b| b.is_prop(PropId::SemanticTag) && b.direct_text(plan) == Some("textarea"))
     })
-}
-
-/// Whether the app can raise the software keyboard, from its own field or a native view.
-pub fn uses_keyboard(plan: &exact_plan::Plan) -> bool {
-    use exact_core_plan::vocab::NodeType::{NativeView, TextInput};
-    let kinds = [NativeView as u8, TextInput as u8];
-    plan.nodes.iter().any(|n| kinds.contains(&n.node_type))
 }
 
 pub use build::build;
