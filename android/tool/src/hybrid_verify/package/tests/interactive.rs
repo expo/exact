@@ -32,10 +32,6 @@ fn seeded_source_counter() {
         let features = Features::for_plan(&plan);
         let sources = features.kotlin_sources(&kotlin, app).unwrap();
         assert_eq!(
-            compile_only_classes(&kotlin, &features).any(|name| name == "ExactExternalLinkStubKt"),
-            !counted
-        );
-        assert_eq!(
             features.link_flags.contains(&"--cfg=exact_press_detail"),
             counted
         );

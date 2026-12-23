@@ -89,6 +89,15 @@ pub(super) fn unsupported(
                 "alert action"
             } else if target != "ios" {
                 continue;
+            } else if role("tablist")
+                && can_be(&node, PropId::AccessibilityRole, "tab")
+                && !node_bindings(plan, &root).any(|b| {
+                    b.is_prop(PropId::AccessibilityOrientation)
+                        && b.direct_text(plan) == Some("vertical")
+                })
+                && exact_core_link::any_native_tab_bar(plan, |bar| bar == parent)
+            {
+                "tab bar item"
             } else if role("radiogroup")
                 && can_be(&node, PropId::AccessibilityRole, "radio")
                 && !custom(&root)

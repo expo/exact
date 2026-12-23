@@ -283,7 +283,7 @@ class CanvasProbe : Instrumentation() {
                 }
                 tap(now + 100)
                 check(view.accessibilityNodeProvider.performAction(2, AccessibilityNodeInfo.ACTION_CLICK, null))
-                val start = now + 101 + ViewConfiguration.getDoubleTapTimeout()
+                val start = now + 140
                 tap(start)
                 touch(start + 10, MotionEvent.ACTION_DOWN)
                 touch(start + 20, MotionEvent.ACTION_MOVE, 240f)

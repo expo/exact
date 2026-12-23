@@ -219,6 +219,62 @@ component App:
 }
 
 #[test]
+fn press_detail_requires_a_touch_on_a_native_tab_bar() {
+    let tabs = r#"routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  state clicks = 0
+  action pick(name: string, e: MouseEvent):
+    clicks = e.detail
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="":
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=`panel-${t.name}`:
+          for e in t.stack key=e.id:
+            column navigationKey=`${e.id}`:
+              text e.name
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
+          image "symbol:star"
+          text "Home"
+        button role="tab" aria-controls="panel-saved" aria-selected=(nav.tab == "saved") press=pick("saved"):
+          image "symbol:heart"
+          text "Saved"
+"#;
+    let check = |app: &str| run("exact check ios", &[("app.contract", app.as_bytes())]).0;
+    let native = check(tabs);
+    assert!(
+        native
+            .findings
+            .iter()
+            .any(|f| f.message.contains("mouse-detail-target")
+                && f.message.contains("tab bar item")
+                && f.message.contains("ordinary button")),
+        "{:?}",
+        native.findings
+    );
+    let coordinates = tabs.replace("e.detail", "e.clientX");
+    let text_tabs = r#"      row role="tablist":
+        button "One" role="tab" aria-selected=true press=read
+        button "Two" role="tab" aria-selected=false press=read
+"#;
+    for app in [
+        tabs.replace("row role", r#"row appearance="none" role"#),
+        tabs.replace("row role", r#"row aria-orientation="vertical" role"#),
+        coordinates.replace(
+            "  view:",
+            "  action read(e: MouseEvent):\n    clicks = e.detail\n  view:",
+        ) + text_tabs,
+        coordinates,
+    ] {
+        let out = check(&app);
+        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    }
+}
+
+#[test]
 fn press_detail_follows_a_forwarded_event_at_each_header() {
     let source = r#"routes nav:
   home "/"

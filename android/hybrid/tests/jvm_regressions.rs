@@ -516,6 +516,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
+    fs::remove_file(android.join("PressDetailStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
@@ -593,6 +595,8 @@ object PlainStubParityTest {
         );
         assert_eq!(activity.contains("OpenUrlKt.drainOpenUrls:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
+        assert!(!activity.contains("PressDetailStubKt."));
+        assert!(!activity.contains("ExactExternalLinkStubKt."));
         assert_eq!(activity.contains("exact.android.MotionActivity"), selected);
         assert_eq!(activity.contains("Method bindMotion"), selected);
         assert!(!activity.contains("java.lang.Object motion;"));

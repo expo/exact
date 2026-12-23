@@ -119,14 +119,6 @@ class ExactCanvasView(
         },
         onTransformsChanged = { ax.onVisibilityGeometryChanged() },
     )
-    private val ax: CanvasAccessibility = CanvasAccessibility(
-        this,
-        scene,
-        gestures,
-        onPress,
-        onScrollAction = ::applyScrollStep,
-    )
-
     internal val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
 
     private val scroller = OverScroller(context)
@@ -154,6 +146,13 @@ class ExactCanvasView(
     private val ripple = PressRipple(rippleLayer, density)
     private var rippleNodeId = 0
     private var rippleNodeGen = 0
+    private val ax: CanvasAccessibility = CanvasAccessibility(
+        this,
+        scene,
+        gestures,
+        if (PRESS_DETAIL) rippleLayer.accessiblePress(onPress) else onPress,
+        onScrollAction = ::applyScrollStep,
+    )
 
     init {
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
@@ -1435,6 +1434,7 @@ class ExactCanvasView(
         cancelActiveInteractionForPredictiveBack()
         if (ExactPredictiveBack.ENABLED) cancelPredictiveBackImmediate(clearGestureFence = true)
         clearPressRipple()
+        if (PRESS_DETAIL) rippleLayer.tag = null
         ax.detach()
         super.onDetachedFromWindow()
         symbols.clear()

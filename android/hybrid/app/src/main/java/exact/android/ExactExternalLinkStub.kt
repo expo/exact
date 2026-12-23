@@ -18,8 +18,8 @@ internal class ExactExternalLink {
     }
 }
 
-@Suppress("UNUSED_PARAMETER")
-internal fun ExactExternalLink.dispatchPress(
+@Suppress("NOTHING_TO_INLINE", "UNUSED_PARAMETER")
+internal inline fun ExactExternalLink.dispatchPress(
     activity: ExactActivity, appHandle: Long, handle: Long,
     rev: Long, nodeId: Int, gen: Int, nowMs: Long, mouse: String,
 ) {

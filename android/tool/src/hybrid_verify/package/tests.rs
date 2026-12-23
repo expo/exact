@@ -688,7 +688,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     }
     let staged = Features::default().kotlin_sources(src, src).unwrap();
     assert!(staged.iter().all(|path| path.is_file()));
-    let omitted = || compile_only_classes(src, &Features::default()).collect::<HashSet<_>>();
+    let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
     assert_eq!(omitted(), expected);
 
     fs::remove_file(placement).unwrap();

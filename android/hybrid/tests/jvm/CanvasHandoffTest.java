@@ -21,7 +21,7 @@ final class CanvasHandoffTest {
     private final List<Float> reports = new ArrayList<>();
     private final List<Float> moves = new ArrayList<>();
     private final List<Integer> commits = new ArrayList<>();
-    private int presses;
+    private final List<String> presses = new ArrayList<>();
     private long time;
 
     private CanvasHandoffTest() {
@@ -49,9 +49,13 @@ final class CanvasHandoffTest {
         if (sheetGesture) scene.getGestureNodeIds().add(1);
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
-                (revision, id, generation) -> { presses++; return Unit.INSTANCE; },
+                (revision, id, generation) -> { presses.add(""); return Unit.INSTANCE; },
                 (id, y) -> { reports.add(y); return Unit.INSTANCE; },
-                (rev, id, gen, kind, value) -> { commits.add(kind); return Unit.INSTANCE; },
+                (rev, id, gen, kind, value) -> {
+                    if (kind == 0) presses.add(value);
+                    else commits.add(kind);
+                    return Unit.INSTANCE;
+                },
                 () -> { moves.add(list.getReportOffset()); return Unit.INSTANCE; });
         canvas.setSizeForTest(400, 700);
         canvas.syncGesturesFromScene$main();
@@ -96,10 +100,20 @@ final class CanvasHandoffTest {
     }
 
     private void freshTap() {
-        expect(presses == 0, "contact leaked a press");
+        expect(presses.isEmpty(), "contact leaked a press");
         owner(ACTION_DOWN, 300);
         owner(ACTION_UP, 300);
-        expect(presses == 1, "next tap");
+        expect(presses.size() == 1, "next tap");
+    }
+
+    private void detachBreaksClickCount() {
+        freshTap();
+        owner(ACTION_DOWN, 300);
+        owner(ACTION_UP, 300);
+        canvas.detachForTest();
+        owner(ACTION_DOWN, 300);
+        owner(ACTION_UP, 300);
+        expect(presses.equals(List.of("0,0,0,1", "0,0,0,2", "0,0,0,1")), "detach " + presses);
     }
 
     private void settled(float at) {
@@ -810,6 +824,7 @@ final class CanvasHandoffTest {
     }
 
     static void run() {
+        new CanvasHandoffTest().detachBreaksClickCount();
         for (var change : DragChange.values()) new CanvasHandoffTest().changedDuringDrag(change);
         for (boolean cancel : new boolean[]{false, true}) {
             new CanvasHandoffTest().fadeDuringDrag(false, cancel);
@@ -822,7 +837,7 @@ final class CanvasHandoffTest {
         var pending = new CanvasHandoffTest();
         pending.registerSheet(false);
         LayoutPanTestKt.testScrollFlagBeforeSlop(pending.canvas, pending.scene);
-        pending.expect(pending.presses == 1, "lost tap or accidental press on scroll loss");
+        pending.expect(pending.presses.equals(List.of("0,0,0,1")), "lost tap or accidental press on scroll loss");
         pending.expect(pending.commits.equals(List.of(29, 37, 29, 16)), "lost layout pan " + pending.commits);
         new CanvasHandoffTest().topListRetiresBeforeSlop(false);
         new CanvasHandoffTest().topListRetiresBeforeSlop(true);

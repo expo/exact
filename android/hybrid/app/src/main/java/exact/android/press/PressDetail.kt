@@ -57,11 +57,17 @@ private class PressDetail(context: Context) {
     }
 }
 
-// The canvas owns this private ripple view for its lifetime.
-internal fun View.observeTouch(event: MotionEvent) {
-    val taps = tag as? PressDetail ?: PressDetail(context).also { tag = it }
-    taps.observeTouch(event)
-}
+// The canvas clears this private layer's tag on detach or accessibility activation,
+// which can also happen between a down and its release.
+private fun View.taps() = tag as? PressDetail ?: PressDetail(context).also { tag = it }
+
+internal fun View.accessiblePress(press: (Long, Int, Int) -> Unit): (Long, Int, Int) -> Unit =
+    { rev, id, gen ->
+        tag = null
+        press(rev, id, gen)
+    }
+
+internal fun View.observeTouch(event: MotionEvent) = taps().observeTouch(event)
 
 internal fun View.releaseCount(event: MotionEvent, id: Int, gen: Int) =
-    (tag as PressDetail).releaseCount(event, id, gen)
+    taps().releaseCount(event, id, gen)
