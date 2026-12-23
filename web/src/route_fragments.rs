@@ -18,14 +18,17 @@ pub(crate) fn unmatched_link(plan: &Plan, code: exact_plan::Code) -> bool {
 fn matched(plan: &Plan, address: &str) -> bool {
     let path = address.split(['?', '#']).next().unwrap_or_default();
     let fits = |(part, text): (&str, &str)| part.starts_with(':') || part == text;
-    !path.contains(UNKNOWN)
-        && (super::href(plan, path).is_ok()
-            || path.contains(SEGMENT)
-                && plan.routes.iter().any(|route| {
-                    let parts = plan.str(route.pattern).split('/');
-                    parts.clone().count() == path.split('/').count()
-                        && parts.zip(path.split('/')).all(fits)
-                }))
+    path.starts_with("mailto:")
+        || path.starts_with("tel:")
+        || !path.contains(UNKNOWN)
+            && (super::href(plan, path).is_ok()
+                || plan.route_pattern(path).is_some()
+                || path.contains(SEGMENT)
+                    && plan.routes.iter().any(|route| {
+                        let parts = plan.str(route.pattern).split('/');
+                        parts.clone().count() == path.split('/').count()
+                            && parts.zip(path.split('/')).all(fits)
+                    }))
 }
 
 /// Follow an address through state and derived values, to a fragment or to a missing route.

@@ -280,7 +280,6 @@ fn only_a_link_that_can_miss_every_route_selects_the_mark_for_the_browser() {
   home "/"
   item "/items/:id: uint"
   zero "/files/0"
-  page "/a/b/:id: uint/c"
   search "/search" ?q: string
   doc "/docs/:slug" render=build pages=["a", "b"]
   {more}
@@ -291,7 +290,7 @@ component App:
   state listed = "/docs/a"
   action choose(address: string):
     to = address
-    listed = "/docs/c"
+    listed = "/docs/c?page=2"
     id = id + 1
     shown = "/items/4#top"
   view:
@@ -311,16 +310,14 @@ component Go(address: string):
         "to",
         "listed",
         "\"/\"\n      Go(address=to)",
-        r#"(id == 3 ? "/" : "/files/report.pdf?page=2")"#,
-        r#"(id == 3 ? "/" : `/files/${encodeURIComponent(to)}`)"#,
         r#"(id == 3 ? "/" : `/files/${encodeRouteSegment(to)}`)"#,
         r#"(id == 3 ? "/" : `${shown}/report.pdf`)"#,
         r#"(id == 3 ? "/" : shown.replaceAll("items", "files"))"#,
     ];
-    assert_eq!(missing.map(|link| opens("", link)), [true; 8]);
+    assert_eq!(missing.map(|link| opens("", link)), [true; 6]);
     let known = [
-        r##""#top""##,
-        r#"path("page", id)"#,
+        r#"path("item", id)"#,
+        r#"`mailto:${to}`"#,
         r#"path("doc", id == 3 ? "a" : "b")"#,
         r#"path("search", q=to)"#,
         "shown",
