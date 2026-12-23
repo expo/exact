@@ -3,6 +3,9 @@
 use exact_static_web::{build, Build};
 use std::{fs, path::Path};
 
+#[path = "support/activation.rs"]
+mod activation;
+
 fn fixture_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/web-fixture/long-list")
 }
@@ -17,7 +20,7 @@ fn build_app(app: &Path, development: bool) -> (serde_json::Value, String, Strin
         fragment: None,
     });
     assert_eq!(env.exit_code, 0, "dev={development}: {:?}", env.findings);
-    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    let html = activation::document(&out, "index.html");
     (env.result, env.text, html)
 }
 
