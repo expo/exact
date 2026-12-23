@@ -51,14 +51,8 @@ impl Layout {
             && item.axis == 0
             && measured_auto
             && item.stretched(&self.c, line_cross) == item.natural;
-        let stretch = (item.stretch && !unchanged_fit).then_some((
-            line_cross,
-            if measured_auto {
-                true
-            } else {
-                self.c.definite[b]
-            },
-        ));
+        let stretch = (item.stretch && !unchanged_fit)
+            .then_some((line_cross, measured_auto || self.c.stretches_definitely(b)));
         self.phase = Phase::PlaceAnswer;
         let mut question = item.layout_question(
             style,
@@ -345,7 +339,10 @@ impl Layout {
                         };
                         let width = if let Some(inline) = self.c.inner[0] {
                             let width = inline + metrics.edges[0];
-                            if parent.aspect_ratio.is_some() && metrics.size[0].is_none() {
+                            if parent.aspect_ratio.is_some()
+                                && metrics.size[0].is_none()
+                                && parent.ratio_can_grow_to_content(0)
+                            {
                                 width.max(sizes.min_content)
                             } else {
                                 width
@@ -393,24 +390,30 @@ impl Layout {
                     }
                     self.phase = Phase::Collect;
                 }
-                Phase::BaseFitAnswer(offer, fitted_minimum) => {
+                Phase::BaseFitAnswer(offer, fitted_minimum, max_first) => {
                     let FrameAnswer::Intrinsic(sizes) = child_answer(ctx) else {
                         panic!("expected the flex item's intrinsic inline sizes")
                     };
                     let item = self.items.last_mut().unwrap();
                     let style = ctx.tree.style(item.node);
-                    let inline = item.resolve_inline_fit(
-                        style,
-                        offer,
-                        sizes,
-                        &self.c,
-                        ctx.tree.calc_table(),
-                    );
+                    if max_first && sizes.max_content > offer {
+                        let env = self.space.env;
+                        let (_, question, _) = item
+                            .fit_inline_question(style, &self.c, ctx, env, false)
+                            .expect("the fit question this phase asked");
+                        self.phase = Phase::BaseFitAnswer(offer, fitted_minimum, false);
+                        return Some(FrameStep::Ask(question));
+                    }
+                    let calc = ctx.tree.calc_table();
+                    let inline = match item.resolve_inline_fit(style, offer, sizes, &self.c, calc) {
+                        Ok(inline) => inline,
+                        Err(error) => return Some(error.into()),
+                    };
                     if !fitted_minimum {
                         item.cross = Some(inline);
                     }
                     if let Some(q) =
-                        self.measure_base(ctx, parent, style, fitted_minimum.then_some(inline))
+                        self.measure_base(ctx, parent, style, fitted_minimum.then_some(inline), 64)
                     {
                         return Some(FrameStep::Ask(q));
                     }
@@ -447,13 +450,11 @@ impl Layout {
                     };
                     let item = &mut self.items[self.i];
                     let style = ctx.tree.style(item.node);
-                    let inline = item.resolve_inline_fit(
-                        style,
-                        offer,
-                        sizes,
-                        &self.c,
-                        ctx.tree.calc_table(),
-                    );
+                    let calc = ctx.tree.calc_table();
+                    let inline = match item.resolve_inline_fit(style, offer, sizes, &self.c, calc) {
+                        Ok(inline) => inline,
+                        Err(error) => return Some(error.into()),
+                    };
                     self.phase = Phase::MinimumAnswer;
                     return Some(FrameStep::Ask(item.content_question(
                         style,
@@ -477,8 +478,9 @@ impl Layout {
                     };
                     let item = &mut self.items[self.i];
                     let style = ctx.tree.style(item.node);
-                    let sizes = item.wrapped_column_sizes(style, &self.c, sizes);
-                    let preferred = item.inline_preference(
+                    let sizes = item.column_sizes(style, &self.c, sizes);
+                    let preferred = item.cross_preference(
+                        style,
                         match offer {
                             Available::Definite(width) => width,
                             Available::MaxContent => sizes.max_content,
@@ -512,6 +514,7 @@ impl Layout {
                     };
                     space.fixed[0] = Some((fitted, Definite(true)));
                     space.available[0] = Available::Definite(fitted);
+                    space.ignore_own_bounds[0] |= offer == Available::MaxContent;
                     self.phase = Phase::CrossAnswer(measure);
                     return Some(FrameStep::Ask(question));
                 }
@@ -615,5 +618,20 @@ impl Layout {
             self.placed = joined;
             return Some(self.finish_fragment(ctx, parent));
         }
+    }
+
+    fn restart(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> Result<(), UnitDiagnostic> {
+        let scratch = self.take_scratch();
+        *self = Self::new_with_scratch(
+            ctx.node,
+            parent,
+            self.space.clone(),
+            ctx,
+            self.mode,
+            None,
+            self.children.restarted(ctx.node),
+            scratch,
+        )?;
+        Ok(())
     }
 }

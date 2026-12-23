@@ -87,23 +87,18 @@ struct MacScrollGeometry {
         let worker = selected.worker_engine;
         let result = if worker { "bool" } else { "void" };
         let discard = optional(worker, "_ = ");
-        header.push_str(&format!(
-            "size_t {prefix}list_rows(void *, uint32_t, double *);\n\
-             bool {prefix}placed(void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool);\n\
-             {result} {prefix}place_lists(void *, double);\n"
-        ));
-        swift.push_str(&format!(
-            r#"let appListRows = {prefix}list_rows
-let appListPlaced = {prefix}placed
-typealias ListPlacementRow = ExactSceneScrollPlacement
+        bindings! { header, swift, prefix;
+            true, "size_t", "list_rows", "void *, uint32_t, double *" => "let appListRows";
+            true, "bool", "placed", "void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool" => "let appListPlaced";
+        }
+        writeln!(header, "{result} {prefix}place_lists(void *, double);").unwrap();
+        writeln!(swift, r#"typealias ListPlacementRow = ExactSceneScrollPlacement
 func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrollPlacement? {{ snapshot?.row(id, .scrollplacement) }}
 /// Core publishes placement requests once the host answers them, at this display's pixel.
 @MainActor func enableAppListPlacement(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{
   let scale = host.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 0
   {discard}{prefix}place_lists(session, scale > 0 ? 1 / Double(scale) : 0)
-}}
-"#
-        ));
+}}"#).unwrap();
     } else {
         swift_sources!(swift; selected.scroll => [r#"@inline(__always) func appListRows(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ endSlack: UnsafeMutablePointer<Double>?) -> Int { 0 }
 @inline(__always) func appListPlaced(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pubGen: UInt32, _ target: UnsafePointer<ExactSceneTarget>, _ sequence: UInt32, _ epoch: UInt32, _ run: UInt32, _ applied: Double, _ offset: Double, _ cancelled: Bool) -> Bool { true }
@@ -208,6 +203,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
             r#"
 @MainActor struct AppViewport {
   let opening = false
+  var cover: Bool { false }
   private var lastSize: CGSize = .zero
   func stop() {}
 
@@ -338,7 +334,14 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
     if selected.workspace {
-        let mask = exact_scene::state::SELECTED | exact_scene::state::PRESSED;
+        use exact_scene::state::*;
+        let mask = SELECTED | PRESSED;
+        if selected.archive_plan.mac_table {
+            let ids = serde_json::to_string(&selected.workspace_columns).unwrap();
+            writeln!(swift, "let macTableIDs = {ids}").unwrap();
+            writeln!(swift, "let macAscending: UInt32 = {SORTASCENDING}").unwrap();
+            writeln!(swift, "let macDescending: UInt32 = {SORTDESCENDING}").unwrap();
+        }
         writeln!(swift, "let macTableSelectionMask: UInt32 = {mask}").unwrap();
     }
     let editor = "(host.views[id] as? SceneTextAreaScroll)?.textArea";
@@ -352,7 +355,7 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
 @inline(__always) func prepareAppFieldPress(_ host: SessionView, _ valid: () -> Bool) -> Bool { true }
 "#]);
     swift_sources!(swift; selected.local_drops => [
-        include_str!("../../../apple/swift/LocalDrop.swift"),
+        include_str!("../../../apple/motion/LocalDrop.swift"),
         include_str!("../swift/DropLinks.swift")
     ] else r#"@inline(__always) func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 extension SessionView { @inline(__always) func exitLocalDrag(_ sender: NSDraggingInfo?) {} }
@@ -792,7 +795,7 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
 "#);
     hooks! { swift, selected.dialogs && selected.native_hints;
         "appDialogRowsChanged(_ revision: Revision) -> Bool" => ["{ !revision.dialogs.isEmpty }"], "false";
-        "retireAppPopovers(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePopovers()";
+        "retireAppPresentations(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePresentations()";
         "appRemovesDialog(_ row: ExactSceneRemoval) -> Bool" => ["{ row.table == SceneTable.dialog.rawValue }"], "false";
         "isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.isExternallyHostedDialog(dialogId) ?? false", "false";
@@ -818,6 +821,19 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
+        if selected.prompt_fields {
+            include_str!("../swift/Prompt.swift")
+        } else {
+            r#"extension MacDialogHost {
+  func promptPresentation(_ spec: MacDialogSpec, _ target: ExactSceneTarget, in scene: Snapshot, visible: Bool) -> MacAlertPresentation? { nil }
+  func hostsPrompt(_ node: UInt32) -> Bool { false }
+  func retirePrompts() {}
+  func missingPrompt(_ id: UInt32, in scene: Snapshot) -> Bool { false }
+  func finishPrompt(_ presentation: MacAlertPresentation) -> Bool { true }
+  func mountPrompt(_ alert: NSAlert, _ opening: MacDialogOpening, _ host: SessionView) {}
+}
+"#
+        },
         if selected.material {
             include_str!("../swift/GlassPanel.swift")
         } else {

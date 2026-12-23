@@ -147,6 +147,28 @@ fn empty_log(doc: &Document<'_>, styles: &[Resolved], body: usize, i: usize) -> 
         && doc.unique_id("log") == Some(i)
 }
 
+pub struct LineChecks {
+    pub unverified_rows: Vec<usize>,
+    pub split_runs: Vec<usize>,
+    pub plain_progress: bool,
+}
+
+pub(super) fn line_checks(doc: &Document<'_>, styles: &[Resolved], generated: bool) -> LineChecks {
+    // Later viewport checks reserve a single line of default serif text.
+    let plain_progress = doc.harness_log().is_none_or(|log| {
+        !generated
+            && inline_spacing::plain_block(&styles[0])
+            && ElementRef::Body
+                .resolve(doc)
+                .is_some_and(|body| styles[body].only_margins && empty_log(doc, styles, body, log))
+    });
+    LineChecks {
+        unverified_rows: Vec::new(),
+        split_runs: Vec::new(),
+        plain_progress,
+    }
+}
+
 fn independent_width(style: &Resolved, computed: &parity::Computed) -> bool {
     let width = computed.style.size[0];
     style.normal_flow_path
@@ -557,6 +579,26 @@ fn independent_text(
             }
             labels.insert(i);
             continue;
+        }
+        if node.name == "p"
+            && node.parent == Some(body)
+            && styles[i].unstyled
+            && doc.single_static_check()
+        {
+            let inlines = node.children.iter().filter_map(|child| match *child {
+                Child::Element(id) => Some(id),
+                Child::Text(_) => None,
+            });
+            let plain_strong = |id: usize| {
+                doc.elements[id].name == "strong"
+                    && styles[id].unstyled
+                    && text_only(&doc.elements[id].children)
+            };
+            if inlines.clone().next().is_some() && inlines.clone().all(plain_strong) {
+                labels.insert(i);
+                labels.extend(inlines);
+                continue;
+            }
         }
         groups[i] = node.children.iter().all(|child| match *child {
             Child::Text(ref text) => css_whitespace(text),

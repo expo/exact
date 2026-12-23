@@ -38,6 +38,25 @@ mod typing;
 
 pub use pointer::TOUCH_SLOP;
 
+/// Committed form state and the increments used by the keyboard.
+#[cfg(feature = "slider")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliderValue {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub small_change: f64,
+    pub large_change: f64,
+}
+
+#[cfg(feature = "slider")]
+impl SliderValue {
+    /// Core snaps accepted values to the step.
+    pub fn accepts(self, value: f64) -> bool {
+        value.is_finite() && (self.min..=self.max).contains(&value)
+    }
+}
+
 /// The app's own functions, which answer the sources its plan asks as calls.
 pub trait Calls {
     /// A durable worker needs the final queued inputs and their replies before close.
@@ -302,6 +321,8 @@ pub struct Host<
     slop: f32,
     /// The control the pointer's button went down on.
     pressed: Option<u32>,
+    /// A change of target cancels the click but leaves pointer capture intact.
+    click_canceled: bool,
     #[cfg(feature = "slider")]
     slider: Option<pointer::Slider>,
     /// The finger on the display.
@@ -653,6 +674,12 @@ where
         };
         if let Some((revision, companion)) = taken {
             self.restore_panes();
+            let held = self
+                .pressed
+                .filter(|&node| !self.click_canceled && self.button(node));
+            let generation = held
+                .and_then(|node| self.snapshot.item(node))
+                .map(|item| item.node.generation);
             self.snapshot.apply(&revision)?;
             #[cfg(feature = "follow-end")]
             self.place_followers();
@@ -661,6 +688,12 @@ where
                 #[cfg(all(target_os = "linux", feature = "desktop"))]
                 if let Some(media) = self.media.as_deref_mut() {
                     *media = self.engine.image_and_vector_rows()?;
+                }
+                if let Some(node) = held {
+                    self.click_canceled = self.snapshot.item(node).map(|item| item.node.generation)
+                        != generation
+                        || self.companion.nodes.get(&node).and_then(|m| m.id.as_ref())
+                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref());
                 }
                 self.companion = companion;
                 self.refresh_navigation();
@@ -943,59 +976,6 @@ where
         {
             self.engine.terminal_hover(node, entered)?;
             self.settle()?;
-        }
-        Ok(())
-    }
-
-    /// Press `node` as the frame shows it.
-    pub fn press(&mut self, node: u32) -> Result<(), String> {
-        let meta = self.companion.nodes.get(&node);
-        if !self.enabled(node) || self.inert(node) {
-            return Ok(());
-        }
-        if meta.is_some_and(|m| m.popover.is_some()) {
-            let Some(binding) = self.menu_binding(node) else {
-                return Ok(());
-            };
-            if meta.is_some_and(|m| m.has_press) {
-                self.prevented = false;
-                self.engine.post(Event::Press { node });
-                self.settle_from(true)?;
-                if self.prevented || self.menu_binding(node).as_ref() != Some(&binding) {
-                    return Ok(());
-                }
-            }
-            self.menus.activate(binding);
-            self.project_panes();
-            self.stale = true;
-            return Ok(());
-        }
-        if let Some(path) = meta
-            .filter(|m| !m.has_press)
-            .and_then(|m| m.href.as_deref())
-            .filter(|path| path.starts_with('/') && !path.starts_with("//"))
-        {
-            let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
-            if self.engine.open(path).is_ok() {
-                self.finish_link(fragment)?;
-            }
-            return Ok(());
-        }
-        let command = meta.and_then(|m| m.dialog_command.clone());
-        self.prevented = false;
-        if command.is_none() || meta.is_some_and(|m| m.has_press) {
-            self.engine.post(Event::Press { node });
-            self.settle_from(true)?;
-        }
-        if let Some((action, id)) = command.filter(|_| !self.prevented && self.enabled(node)) {
-            match action.as_str() {
-                "show-modal" if self.find(&id).is_some() => {
-                    self.engine.show_terminal_modal(&id);
-                    self.settle()?;
-                }
-                "close" | "request-close" => self.close_dialog(&id, action == "request-close")?,
-                _ => {}
-            }
         }
         Ok(())
     }
@@ -1387,7 +1367,7 @@ where
     fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) {
         #[cfg(feature = "list-seek")]
         self.aimed
-            .retain(|aim| !matches!(aim, Aim::Row(_, Some((node, _))) if *node == scroller));
+            .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == scroller));
         let next = wanted.clamp(0.0, most);
         if next == self.offset(scroller) {
             return;

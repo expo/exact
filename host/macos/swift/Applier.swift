@@ -153,13 +153,13 @@ private struct MacRetirePool {
     let parent: ObjectIdentifier
   }
   private var byParent: [Key: [NSView]] = [:]
-  private var bySlot: [[NSView]] = [[], [], []]
+  private var bySlot: [ArraySlice<NSView>] = [[], [], []]
   private var all: [NSView] = []
-  private var claimed = Set<ObjectIdentifier>()
+  private var free = Set<ObjectIdentifier>()
   var isEmpty: Bool { all.isEmpty }
   mutating func reserve(_ count: Int) {
     all.reserveCapacity(count)
-    claimed.reserveCapacity(count)
+    free.reserveCapacity(count)
   }
   mutating func add(_ view: NSView) -> Bool {
     let slot: UInt8
@@ -170,6 +170,7 @@ private struct MacRetirePool {
     default: return false
     }
     all.append(view)
+    free.insert(ObjectIdentifier(view))
     bySlot[Int(slot)].append(view)
     if let parent = view.superview {
       byParent[Key(slot: slot, parent: ObjectIdentifier(parent)), default: []].append(view)
@@ -179,21 +180,20 @@ private struct MacRetirePool {
   mutating func take(_ slot: UInt8, preferredParent: NSView) -> NSView? {
     let key = Key(slot: slot, parent: ObjectIdentifier(preferredParent))
     while let v = byParent[key]?.popLast() {
-      if claimed.insert(ObjectIdentifier(v)).inserted { return v }
+      if free.remove(ObjectIdentifier(v)) != nil { return v }
     }
-    byParent.removeValue(forKey: key)
-    // Cross-parent reuse takes only leaf views so subview attachment can never form a cycle.
-    while let v = bySlot[Int(slot)].popLast() {
-      if v.subviews.isEmpty && claimed.insert(ObjectIdentifier(v)).inserted { return v }
+    // Prefer the far end over displacing the next family. Only leaves can move safely.
+    while let next = bySlot[Int(slot)].last {
+      let family = next.superview.map { free.contains(ObjectIdentifier($0)) } == true
+      let v = family ? bySlot[Int(slot)].removeFirst() : bySlot[Int(slot)].removeLast()
+      if v.subviews.isEmpty && free.remove(ObjectIdentifier(v)) != nil { return v }
     }
     return nil
   }
   func detachUnclaimed(_ detach: (NSView, Bool) -> Void) {
-    guard claimed.count < all.count else { return }
-    var kept = Set<ObjectIdentifier>(minimumCapacity: all.count - claimed.count)
-    for v in all where !claimed.contains(ObjectIdentifier(v)) { kept.insert(ObjectIdentifier(v)) }
-    for v in all.reversed() where kept.contains(ObjectIdentifier(v)) {
-      detach(v, v.superview.map { !kept.contains(ObjectIdentifier($0)) } ?? false)
+    guard !free.isEmpty else { return }
+    for v in all.reversed() where free.contains(ObjectIdentifier(v)) {
+      detach(v, v.superview.map { !free.contains(ObjectIdentifier($0)) } ?? false)
     }
   }
 }
@@ -711,7 +711,9 @@ extension SessionView {
           attachedOrMoved = true
         }
       }
-      if attachedOrMoved && hasSurfaces { fitRouteContent(self, targetParent, id) }
+      if hasSurfaces && (attachedOrMoved || touched.contains(id)) {
+        fitRouteContent(self, targetParent, id)
+      }
       if node.kind == SceneKind.field.rawValue { fieldMaterials.place(view, node, snapshot) }
       if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
         applyAppBoxShadow(box, id, snapshot, self)
@@ -1152,19 +1154,20 @@ extension SessionView {
       let clampInfo = snapshotTextStyleExtra(ts ?? .init())
       let font = fonts.textFont(self, snapshot, id, ts, clampInfo)
       let ink = snapshot.textInk(id, link: linkText != nil)
-      let effectiveClamp = macWhitespaceIsNowrap(clampInfo.whitespace) ? 1 : Int(clampInfo.clamp)
       let rawText = snapshot.text(id)
       let runs =
         linkText != nil && rawText.isEmpty
         ? MacInlineRuns() : MacInlineRuns(self, snapshot, id, rawText, &fonts)
       textView.axHidden = linkText != nil || axHidden
+      textView.applyTextBox(ts)
       textView.configure(
         text: rawText, font: font,
         lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil,
         alignment: macTextAlignment(ts),
         decoration: clampInfo.decoration, spacing: clampInfo.spacing,
-        lineHeight: clampInfo.lineHeightSet != 0 ? CGFloat(clampInfo.lineHeight) : nil,
-        clamp: effectiveClamp, ellipsis: clampInfo.overflow == 1, whitespace: clampInfo.whitespace,
+        lineHeight: clampInfo.line_height_set != 0 ? CGFloat(clampInfo.line_height) : nil,
+        clamp: Int(clampInfo.clamp), ellipsis: clampInfo.overflow == 1,
+        whitespace: clampInfo.whitespace,
         paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id))
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")

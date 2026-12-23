@@ -73,6 +73,12 @@ struct ProbeSheets {
 }
 
 extension SessionView {
+  func resize(_ frame: CGRect) -> Bool {
+    guard self.frame != frame else { return false }
+    self.frame = frame
+    return true
+  }
+
   func isPushing(_: UIViewController) -> Bool { false }
 
   func layoutEntries(containersOnly: Bool) {
@@ -90,7 +96,9 @@ extension SessionView {
 
 typealias GeometryScrollBase = UIScrollView
 @MainActor func readsNativeHierarchy(_ view: SessionView) -> Bool { true }
+@MainActor func usesOwnerViewport(_ view: SessionView) -> Bool { true }
 let readsOwnerBand = true
+let readsFirstSectionTop = true
 let readsVerticalBarEdge = true
 
 @MainActor private func expectedBarEdge(_ view: UIView) -> UInt8 {
@@ -491,7 +499,66 @@ extension FoldHostProbeMain {
     check(detached.keyboard_tracking == 0, "detached view reported tracking")
   }
 
+  static func verifyEmbeddedViewport() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let screen = ScreenController()
+    let outer = SessionView(frame: .zero)
+    screen.sessions = [outer]
+    screen.view.addSubview(outer)
+    window.rootViewController = screen
+    window.isHidden = false
+    let child = UIViewController()
+    let host = SessionView(frame: .zero)
+    screen.addChild(child)
+    child.view = host
+    outer.addSubview(host)
+    child.didMove(toParent: screen)
+    defer {
+      FoldHost.detach(from: host)
+      window.isHidden = true
+    }
+    func verify(_ allocation: CGRect, _ extra: UIEdgeInsets) {
+      host.frame = allocation
+      child.additionalSafeAreaInsets = extra
+      window.layoutIfNeeded()
+      let before = probe_sample_calls()
+      if host.viewport == .zero {
+        check(host.prepareOpeningViewport() == nil, "embedded session refused")
+      } else {
+        host.fitViewport(cover: false)
+        host.scheduleViewportUpdate()
+        host.publishPendingViewport()
+      }
+      check(host.frame == allocation, "screen took the embedded session's frame: \(host.frame)")
+      let sent = probe_last_sample()
+      let safe = host.safeAreaInsets
+      check(
+        safe == extra && sent.width == Float(allocation.width)
+          && sent.height == Float(allocation.height) && sent.safe_area.top == Float(safe.top)
+          && sent.safe_area.right == Float(safe.right)
+          && sent.safe_area.bottom == Float(safe.bottom)
+          && sent.safe_area.left == Float(safe.left),
+        "embedded viewport disagrees with its controller: \(safe), \(sent.width) × \(sent.height)")
+      host.scheduleViewportUpdate()
+      host.publishPendingViewport()
+      check(probe_sample_calls() == before + 1, "repeated embedded viewport report")
+    }
+    window.layoutIfNeeded()
+    let slot = outer.frame
+    let inset = UIEdgeInsets(top: 13, left: 5, bottom: 17, right: 7)
+    let initial = CGRect(x: 40, y: 120, width: 240, height: 400)
+    let resized = CGRect(x: 55, y: 140, width: 210, height: 310)
+    verify(initial, .zero)
+    verify(initial, inset)
+    verify(resized, inset)
+    verify(resized, .zero)
+    check(
+      slot == screen.view.bounds && outer.frame == slot,
+      "embedded session displaced the screen's session")
+  }
+
   static func verifyDocumentChain() {
+    verifyEmbeddedViewport()
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let root = UIViewController()
     window.rootViewController = root
@@ -852,6 +919,75 @@ extension FoldHostProbeMain {
   }
 
   static func verifyControllerMinimum(_ host: SessionView, _ controller: UIViewController) {
+    check(probe_first_top() == 35, "a controller without a bar lost the opening gap")
+    let page = UIViewController()
+    let nav = UINavigationController(rootViewController: page)
+    nav.navigationBar.prefersLargeTitles = true
+    page.navigationItem.largeTitleDisplayMode = .always
+    func gap() -> Float { controllerMargins(page, 0, 0).first_section_top }
+    check(gap() == 0, "a large title kept the opening gap")
+    if #available(iOS 17.0, *) {
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 667, height: 375))
+      window.rootViewController = nav
+      window.isHidden = false
+      let bar = nav.navigationBar
+      nav.traitOverrides.verticalSizeClass = .regular
+      bar.traitOverrides.verticalSizeClass = .compact
+      nav.view.layoutIfNeeded()
+      check(page.traitCollection.verticalSizeClass == .regular, "missing regular page")
+      check(bar.traitCollection.verticalSizeClass == .compact, "missing compact bar")
+      if #available(iOS 27.1, *), page.traitCollection.verticalBarEdge != .unspecified {
+        check(gap() == 0, "compact height overrode the vertical bar")
+      } else {
+        check(gap() == 35, "compact height lost the inline gap")
+      }
+      nav.traitOverrides.verticalSizeClass = .compact
+      bar.traitOverrides.verticalSizeClass = .regular
+      nav.view.layoutIfNeeded()
+      check(page.traitCollection.verticalSizeClass == .compact, "missing compact page")
+      check(bar.traitCollection.verticalSizeClass == .regular, "missing regular bar")
+      check(gap() == 0, "returning to a large title kept the compact gap")
+      bar.traitOverrides.remove(UITraitVerticalSizeClass.self)
+      nav.traitOverrides.remove(UITraitVerticalSizeClass.self)
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+    nav.setNavigationBarHidden(true, animated: false)
+    check(gap() == 35, "a hidden bar suppressed the opening gap")
+    nav.setNavigationBarHidden(false, animated: false)
+    page.navigationItem.largeTitleDisplayMode = .never
+    if #available(iOS 27.1, *), page.traitCollection.verticalBarEdge != .unspecified {
+      check(gap() == 0, "a vertical bar kept the opening gap")
+    } else {
+      check(gap() == 35, "an inline title suppressed the opening gap")
+    }
+    let inlineGap = gap()
+    let middle = UIViewController()
+    let last = UIViewController()
+    nav.setViewControllers([page, middle, last], animated: false)
+    func inheritedGap() -> Float { controllerMargins(last, 0, 0).first_section_top }
+    check(inheritedGap() == inlineGap, "automatic title lost the inline gap")
+    middle.navigationItem.largeTitleDisplayMode = .always
+    check(inheritedGap() == 0, "automatic title skipped the nearer large title")
+    middle.navigationItem.largeTitleDisplayMode = .automatic
+    page.navigationItem.largeTitleDisplayMode = .automatic
+    check(inheritedGap() == 0, "automatic root lost the bar preference")
+    last.navigationItem.largeTitleDisplayMode = .never
+    check(gap() == 0, "a later title changed the root gap")
+    nav.setViewControllers([page], animated: false)
+    let split = UISplitViewController(style: .doubleColumn)
+    if #available(iOS 17.0, *) { split.traitOverrides.horizontalSizeClass = .regular }
+    split.setViewController(nav, for: .primary)
+    split.setViewController(UIViewController(), for: .secondary)
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+    window.rootViewController = split
+    window.isHidden = false
+    split.view.layoutIfNeeded()
+    nav.setNavigationBarHidden(true, animated: false)
+    check(!split.isCollapsed && gap() == 0, "sidebar added a grouped gap")
+    split.setViewController(nil, for: .primary)
+    check(gap() == 35, "detached list kept the sidebar gap")
+    window.isHidden = true
     var row = ExactSceneControllerMargins()
     row.node = 93
     row.minimum = 2
@@ -1099,7 +1235,95 @@ extension FoldHostProbeMain {
 }
 
 extension FoldHostProbeMain {
+  static func foldingIndicators() {
+    final class Cover: UIWindow {
+      var side: CGFloat = 0
+      override var safeAreaInsets: UIEdgeInsets {
+        UIEdgeInsets(top: 0, left: 0, bottom: 0, right: side)
+      }
+    }
+    final class List: UIScrollView {
+      var side: CGFloat = 0
+      var writes = 0
+      override var safeAreaInsets: UIEdgeInsets {
+        UIEdgeInsets(top: 0, left: 0, bottom: 0, right: side)
+      }
+      override var verticalScrollIndicatorInsets: UIEdgeInsets { didSet { writes += 1 } }
+      override var horizontalScrollIndicatorInsets: UIEdgeInsets { didSet { writes += 1 } }
+    }
+    let window = Cover(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+    let host = SessionView(frame: window.bounds)
+    let page = SceneContent(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+    page.tag = 7
+    page.extraRight = 172
+    let list = List(frame: page.bounds)
+    list.contentSize = CGSize(width: 951, height: 2400)
+    window.addSubview(host)
+    host.addSubview(page)
+    page.addSubview(list)
+    host.snapshot?.header.revision = 9
+    host.views[11] = list
+    host.locateScrollInset(11, under: page)
+    host.policy = .init(mode: .never)
+    host.terms.overlap.top = 140
+    host.terms.overlap.right = Float(page.safeAreaInsets.right)
+    func verify(_ right: CGFloat, _ reason: String, left: CGFloat = 0) {
+      host.applyReportedInsets()
+      check(list.contentInset.right == CGFloat(host.terms.overlap.right), "fold trimmed content")
+      let v = list.verticalScrollIndicatorInsets
+      let h = list.horizontalScrollIndicatorInsets
+      check(v.top == 140 && h.top == 140, "fold trimmed the title")
+      check(v.left == left && h.left == left, "wrong clearance on the left")
+      let writes = list.writes
+      host.applyReportedInsets()
+      check(list.writes == writes, "repeated fold sample rewrote the tracks")
+      check(v.right == right && h.right == right, "\(reason): \(v.right), \(h.right)")
+    }
+    verify(0, "stale side moved the indicator")
+    check(host.scrollInsets.applied[11]?.indicators.right == 172, "fold trimmed accessibility")
+    page.transform = CGAffineTransform(scaleX: 0.45, y: 1)
+    verify(172, "a transformed page that fits lost its inset")
+    page.transform = .identity
+    window.side = 12
+    verify(12, "fold lost the cover band")
+    list.side = 5
+    verify(7, "cover clearance counted the native adjustment twice")
+    list.side = 0
+    host.policy?.vertical.right = 3
+    host.policy?.horizontal.right = 6
+    host.applyReportedInsets()
+    check(
+      list.verticalScrollIndicatorInsets.right == 15
+        && list.horizontalScrollIndicatorInsets.right == 18,
+      "fold lost the independent track margins")
+    host.policy?.automaticIndicators = false
+    host.applyReportedInsets()
+    check(
+      list.verticalScrollIndicatorInsets.right == 3
+        && list.horizontalScrollIndicatorInsets.right == 6,
+      "fold adjusted fixed track margins")
+    host.policy = .init(mode: .never)
+    host.terms.overlap.right = 196
+    verify(196, "fold trimmed an authored reservation")
+    host.terms.overlap.right = 64
+    verify(64, "fold replaced a smaller reservation")
+    list.frame.size.width = 931
+    host.terms.overlap.right = 152
+    verify(12, "fold missed a nested port")
+    list.frame = page.bounds
+    host.terms.overlap.right = 172
+    page.extraLeft = 84
+    host.terms.overlap.left = 84
+    verify(12, "fold changed the opposite edge", left: 84)
+    page.frame.origin.x = window.bounds.width - page.bounds.width
+    verify(172, "left overhang trimmed the right")
+    page.frame = window.bounds
+    list.frame = page.bounds
+    verify(172, "settled page lost its side", left: 84)
+  }
+
   static func indicatorOnly(_ host: SessionView, _ port: ProbeScroll, _ band: UIEdgeInsets) {
+    foldingIndicators()
     let original = port.collectionViewLayout
     let layout = UICollectionViewFlowLayout()
     layout.scrollDirection = .horizontal

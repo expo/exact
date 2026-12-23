@@ -2,6 +2,8 @@
 //! helpers extracted from `build.rs`.
 use super::*;
 use exact_core_plan::{handles, BindingKey};
+use exact_plan::Plan;
+use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
 impl swift_hooks::SwiftHooks {
     pub(super) fn emit_media_hooks(&self, out: &mut String) {
@@ -60,7 +62,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn select_foreground_blur(
         &self,
-        plan: &exact_plan::Plan,
+        plan: &Plan,
         universal: bool,
         out: &mut String,
         sources: &mut Vec<PathBuf>,
@@ -77,62 +79,83 @@ impl swift_hooks::SwiftHooks {
     }
 }
 
-pub(super) fn select_system_bars(
-    sources: &mut Vec<PathBuf>,
-    plan: &exact_plan::Plan,
-    reloadable: bool,
-) {
-    sources.swift(
-        reloadable || exact_apple_stamp::classify::system_bars(plan),
-        "system-bars/SystemBars",
-    );
+pub(super) fn select_system_bars(sources: &mut Vec<PathBuf>, plan: &Plan, reloadable: bool) {
+    let bars = reloadable || exact_apple_stamp::classify::system_bars(plan);
+    sources.swift(bars, "system-bars/SystemBars");
+}
+
+// The system face fits in 1.2 em. A named face can supply different metrics at
+// runtime. A pixel height inherited by a child can meet a different font size.
+fn needs_ink_edges(plan: &Plan) -> bool {
+    use exact_core_link::parse_style;
+    use exact_core_plan::StyleValue::{Auto, Factor, Length};
+    use exact_core_plan::{binding_closed_values, literal_value, node_bindings, Declaration::Set};
+    let custom = plan.bindings.iter().any(|b| b.is_style(FontFamily));
+    let fits = |ratio: f32| (!custom && ratio >= 1.2).then_some(());
+    plan.nodes.iter().any(|node| {
+        let styles = |id| node_bindings(plan, &node).filter(move |b| b.is_style(id));
+        styles(LineHeight).any(|b| {
+            binding_closed_values(plan, &b, |v| match parse_style(plan, &b, &v)? {
+                Set(Auto) => Some(()),
+                Set(Factor(bits)) => fits(f32::from_bits(bits)),
+                Set(Length(height)) if node.node_type == exact_schema::NodeType::Text as u8 => {
+                    let mut sizes = styles(FontSize);
+                    let size = sizes.next()?;
+                    let value = literal_value(plan, &size)?;
+                    match (parse_style(plan, &size, &value)?, sizes.next()) {
+                        (Set(Length(px)), None) => fits(height as f32 / px as f32),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .is_none()
+        })
+    })
 }
 
 pub(super) fn text_sources(
     sources: &mut Vec<PathBuf>,
     text_styles: bool,
     typography: bool,
-    plan: &exact_plan::Plan,
+    plan: &Plan,
     reloadable: bool,
-) -> bool {
+) -> (bool, bool) {
     if text_styles {
         let sizing = swift(typography, "TextMeasureTypography", "TextMeasureLabel");
         sources.group("swift", &["TextStyle", "TextMeasurement", sizing]);
     }
     if typography {
+        let markdown = reloadable || selection::markdown_labels(plan);
+        let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
         sources.push(root().join("apple/swift/Typography.swift"));
-        if reloadable || selection::markdown_labels(plan) {
-            sources.push(root().join("apple/scene/MarkdownWire.swift"));
-            sources.push(root().join("apple/fonts/MarkdownText.swift"));
-        }
-        sources.swift(
-            reloadable
-                || plan
-                    .bindings
-                    .iter()
-                    .any(|b| b.is_style(exact_schema::StyleId::TextBoxTrim)),
-            "swift/TextBox",
-        );
+        sources.swift(markdown, "scene/MarkdownWire");
+        sources.swift(markdown, "fonts/MarkdownText");
+        sources.swift(reloadable || needs_ink_edges(plan), "fonts/LineHeight");
+        sources.swift(trim, "swift/TextBox");
     }
+    let inline = reloadable || exact_core_link::plan_uses_inline_controls(plan);
     let mut cache = Default::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
     let text = exact_schema::NodeType::Text as u8;
-    let controls = reloadable
-        || plan.nodes.iter().filter(|n| n.node_type == text).any(|n| {
-            exact_core_plan::has_press_action(plan, &n)
+    let standalone = reloadable
+        || plan.nodes.iter().any(|node| {
+            node.node_type == text
+                && exact_core_plan::has_press_action(plan, &node)
                 && mounts
-                    .ancestors(&n)
+                    .ancestors(&node)
                     .iter()
-                    .any(|&id| plan.node(id).node_type == text)
+                    .all(|&id| plan.node(id).node_type != text)
         });
-    if controls {
+    sources.swift(standalone, "controls/TextControl");
+    if inline {
         sources.push(root().join("apple/selection/InlineControls.swift"));
         let layout = root().join("apple/swift/TextSelectionLayout.swift");
         if !sources.contains(&layout) {
             sources.push(layout);
         }
     }
-    controls
+    (inline, standalone)
 }
 
 pub(super) const REFRESH_HOOKS: &str = "\
@@ -168,7 +191,7 @@ impl swift_hooks::SwiftHooks {
 }
 
 pub(super) fn select_opt_in_hosts(
-    plan: &exact_plan::Plan,
+    plan: &Plan,
     app_dir: &Path,
     canvas: bool,
     resident: bool,
@@ -176,21 +199,18 @@ pub(super) fn select_opt_in_hosts(
     sources: &mut Vec<PathBuf>,
     own: &core_product::Selected,
 ) -> Result<swift_hooks::SwiftHooks> {
-    sources.swift(own.config.audio, "video/Audio");
+    use exact_core_link as link;
+    let reloadable = resident || dynamic_core;
     let host = |used: bool, name: &str| -> Result<bool> {
         reject_if!(canvas && used => crate::admit::canvas_conflict(name).into());
         Ok(!canvas && (resident || used))
     };
-    let video = host(exact_core_link::plan_uses_video(plan), "<video>")?;
-    if video {
-        sources.push(root().join("apple/video/VideoView.swift"));
-        sources.swift(
-            resident || exact_core_link::plan_uses_video_controls(plan),
-            "video/PlaybackControls",
-        );
-    }
-    let reloadable = resident || dynamic_core;
-    let app_accent = exact_core_link::app_accent(plan);
+    let video = host(link::plan_uses_video(plan), "<video>")?;
+    let controls = video && (resident || link::plan_uses_video_controls(plan));
+    sources.swift(own.config.audio, "video/Audio");
+    sources.swift(video, "video/VideoView");
+    sources.swift(controls, "video/PlaybackControls");
+    let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
         video,
@@ -205,10 +225,7 @@ pub(super) fn select_opt_in_hosts(
         file_picker: selection::file_picker(plan, canvas, reloadable),
         date_picker: selection::DatePickers::select(plan, canvas, reloadable),
         radio_segments: reloadable || selection::radio_segments(plan),
-        material: host(
-            exact_core_link::plan_uses_material(plan),
-            "native glass/materials",
-        )?,
+        material: host(link::plan_uses_material(plan), "native glass/materials")?,
         uses_transform: selection::uses_box_transforms(plan),
         ..Default::default()
     };
@@ -217,6 +234,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     sources.swift(hooks.slider, "swift/Slider");
+    hooks.slider_text = hooks.slider && (reloadable || exact_core_plan::needs_slider_text(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(
         hooks.file_picker || hooks.date_picker.day,
@@ -236,32 +254,29 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
-    hooks.progressive_blur = host(
-        exact_core_link::plan_uses_progressive_blur(plan),
-        "progressive-blur",
-    )?;
+    let progressive = link::plan_uses_progressive_blur(plan);
+    hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
-    (hooks.box_shadow, hooks.transform, hooks.scroll_edge) =
-        swift_hooks::window_hooks::attach_effect_hosts(
-            plan,
-            canvas,
-            resident,
-            dynamic_core,
-            hooks.uses_transform,
-            sources,
-        );
-    hooks.motion = super::motion::select(plan, canvas, resident, dynamic_core, sources)?;
-    sources.swift(hooks.motion && hooks.box_shadow, "motion/ShadowExit");
-    hooks.refresh = host(exact_core_link::plan_uses_refresh(plan), "pull-to-refresh")?
-        || (!canvas && dynamic_core);
-    hooks.native_tab_bar = host(
-        exact_core_link::plan_uses_native_tab_bar(plan),
-        "native UITabBarController",
-    )?;
+    swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
+    let motion = link::plan_uses_animations(plan) || link::plan_uses_press_feedback(plan);
+    reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
+    hooks.motion = !canvas && (reloadable || motion);
+    if hooks.motion {
+        let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
+        sources.group("motion", &tracks);
+        sources.swift(hooks.box_shadow, "motion/ShadowExit");
+        hooks.keyframe_shadows =
+            hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
+        sources.swift(hooks.keyframe_shadows, "motion/ShadowKeyframes");
+    }
+    hooks.refresh =
+        host(link::plan_uses_refresh(plan), "pull-to-refresh")? || (!canvas && dynamic_core);
+    let tabs = link::plan_uses_native_tab_bar(plan);
+    hooks.native_tab_bar = host(tabs, "native UITabBarController")?;
     hooks.app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app_dir, plan);
     let uses_custom_fonts = !hooks.app_fonts.is_empty()
-        || exact_core_link::plan_uses_custom_fonts(plan)
-        || exact_core_link::plan_uses_font_typography(plan);
+        || link::plan_uses_custom_fonts(plan)
+        || link::plan_uses_font_typography(plan);
     hooks.custom_fonts = reloadable || uses_custom_fonts;
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
@@ -571,7 +586,7 @@ pub(super) fn compile_and_link(
             }
         }
     }
-    fs::write(ctx.out.join("Bridge.h"), bridge).map_err(|e| e.to_string())?;
+    fs::write(ctx.out.join("Bridge.h"), bridge)?;
     if hooks.vectors || hooks.sdui {
         let archive = vectors::swift(
             ctx.out,
@@ -751,9 +766,9 @@ pub fn compile_macos_release(
     let app_swift = has_app_swift(packages, has_launch_parts);
     let obj_dir = work.join("obj");
     if obj_dir.exists() {
-        fs::remove_dir_all(&obj_dir).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(&obj_dir)?;
     }
-    fs::create_dir_all(&obj_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&obj_dir)?;
     let object = obj_dir.join("host_swift.o");
     args.extend(macos_release_swift_flags(app_swift));
     args.extend(["-o".into(), object.display().to_string()]);
@@ -818,9 +833,7 @@ fn macos_release_link_flags(unsigned: bool, inputs: &[PathBuf]) -> Result<Vec<St
 // Let Swift resolve conditional compilation and visibility. Only public C
 // functions can be app hooks. The two AppKit callbacks belong to the host.
 fn macos_swift_exports(inputs: &[PathBuf]) -> Result<std::collections::BTreeSet<String>> {
-    if inputs.is_empty() {
-        return Ok(Default::default());
-    }
+    return_if!(inputs.is_empty() => Ok(Default::default()));
     let mut args = strings(&["-gUm"]);
     args.extend(inputs.iter().map(|p| p.display().to_string()));
     let symbols = run("/usr/bin/nm", &args)?;
@@ -831,12 +844,10 @@ fn macos_swift_exports(inputs: &[PathBuf]) -> Result<std::collections::BTreeSet<
             // nm can print attributes such as [no dead strip] before the name.
             let symbol = definition.split_whitespace().next_back()?;
             let name = symbol.strip_prefix('_')?;
-            if matches!(
+            return_if!(matches!(
                 name,
                 "main" | "exact_mac_bundled_plan" | "exact_mac_probe_failure"
-            ) {
-                return None;
-            }
+            ) => None);
             let valid = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
             valid.then(|| symbol.to_owned())
@@ -1031,8 +1042,8 @@ fn link_and_finalize(
         "xcrun",
         &["nm".into(), ctx.executable.display().to_string()],
     )?;
-    fs::write(ctx.out.join("symbols.txt"), &symbols).map_err(|e| e.to_string())?;
-    let binary = fs::read(ctx.executable).map_err(|e| e.to_string())?;
+    fs::write(ctx.out.join("symbols.txt"), &symbols)?;
+    let binary = fs::read(ctx.executable)?;
     let index = selection::SymbolIndex::parse(&symbols)?;
     let image_roots = index.image_roots();
     reject_if!(!ctx.hooks.images && !ctx.hooks.vectors && !image_roots.is_empty() =>

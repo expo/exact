@@ -1135,6 +1135,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(&prod_classes)
             .arg(&stub_kt)
             .arg(root.join("app/src/main/java/exact/android/Scene.kt"))
+            .arg(root.join("app/src/main/java/exact/android/order/ChildOrder.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
@@ -1153,12 +1154,15 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/PlacementStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldCommandsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ParagraphStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/InlineControlsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/geometry/VirtualHitTest.kt"))
             .arg(root.join("app/src/main/java/exact/android/LiveRegionTracker.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasAccessibility.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeViewWire.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativePlacement.kt"))
             .arg(root.join("app/src/main/java/exact/android/scroll/SceneOverflow.kt"))
+            .arg(root.join("app/src/main/java/exact/android/scroll/RoundedClips.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewGeometry.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewBackdrop.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/OcclusionSyncCache.kt"))
@@ -1433,8 +1437,7 @@ fn build_script_uses_positional_args_for_all_optional_kotlin_sources_and_stub_om
     );
     for required in [
         "ibex/ExactIbexBoot.kt",
-        "transforms/ExactTransforms.kt",
-        "gradients/ExactGradients.kt",
+        "$source",
         "links/ExactExternalLink.kt",
         "colours/ExactDynamicPalette.kt",
         "vectors/ExactVectorRenderer.kt",
@@ -1446,6 +1449,16 @@ fn build_script_uses_positional_args_for_all_optional_kotlin_sources_and_stub_om
             build_sh.contains(&needle),
             "build.sh missing positional append for {required}"
         );
+    }
+    // `$source` above runs over the drawing effects that the plan uses.
+    for (flag, source) in [
+        ("transforms", "transforms/ExactTransforms.kt"),
+        ("gradients", "gradients/ExactGradients.kt"),
+        ("backdrop_blur", "backdrop/ExactBackdropBlur.kt"),
+        ("press_feedback", "press/ExactPressFeedback.kt"),
+    ] {
+        let line = format!("effect \"$has_{flag}\" \"--cfg exact_{flag}\" {source} ");
+        assert!(build_sh.contains(&line), "build.sh misses {source}");
     }
     let stub = std::fs::read_to_string(
         root.join("app/src/main/java/exact/android/ExactNativeViewHostStub.kt"),

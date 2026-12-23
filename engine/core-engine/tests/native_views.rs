@@ -564,39 +564,7 @@ fn scale_origin_tracks_the_mounted_border_box() {
     assert_eq!(row(&snapshot, panel).tx, -60.);
 }
 
-#[test]
-fn uikit_button_advisory_updates_use_the_selected_property() {
-    let (prop, field) = if cfg!(exact_advisory) {
-        ("aria-description", r#"aria-description="Field hint""#)
-    } else {
-        ("title", "")
-    };
-    let plan = contract::compile(&format!(
-        r#"component App:
-  state count = 0
-  action step:
-    count = count + 1
-  view:
-    column:
-      button "Share" {prop}=(count == 0 ? "First" : "Second") press=step
-      input aria-label="Name" {field}
-"#,
-    ))
-    .unwrap();
-    let (mut engine, mut scene, _) = mount(plan, &[]);
-    let rows = &scene.tables().sides.advisory_titles;
-    assert_eq!(rows.len(), 1);
-    let (&key, (_, text)) = rows.iter().next().unwrap();
-    assert_eq!(text, "First");
-    let node = key as u32;
-    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::Accepted);
-    apply_next(&mut engine, &mut scene);
-    assert_eq!(
-        scene.row::<exact_scene::AdvisoryTitle>(node).unwrap().1,
-        "Second"
-    );
-}
+include!("native_views/accessibility.rs");
 
 fn uikit_engine(plan: Plan) -> CoreEngine {
     let host = HostInputs {
@@ -1186,14 +1154,17 @@ fn check_picker(
 }
 
 #[test]
-fn file_cancel_needs_no_carried_properties() {
+fn file_cancel_and_switch_press_need_no_carried_properties() {
     let plan = contract::compile(
         r#"component App:
   state cancelled = false
   action stop:
     cancelled = true
   view:
-    input type="file" cancel=stop aria-label="Import"
+    column:
+      input type="file" cancel=stop aria-label="Import"
+      input type="checkbox" switch press=stop aria-label="Stop"
+      input type="checkbox" switch aria-label="Unbound"
 "#,
     )
     .unwrap();
@@ -1211,13 +1182,21 @@ fn file_cancel_needs_no_carried_properties() {
     let revision = engine.take_revision().unwrap().unwrap();
     let mut scene = Snapshot::default();
     scene.apply(&revision).unwrap();
-    let input = scene.roots()[0];
-    assert_eq!(scene.item(input).unwrap().node.kind, Kind::File as u32);
+    let children = &scene.item(scene.roots()[0]).unwrap().children;
+    let controls = children.iter().map(|&id| {
+        let node = scene.item(id).unwrap().node;
+        (
+            Kind::of(node.kind).unwrap(),
+            scene.row::<exact_scene::FormControl>(id).map(|r| r.0.flags),
+        )
+    });
     assert_eq!(
-        scene
-            .row::<exact_scene::FormControl>(input)
-            .map(|r| r.0.flags),
-        Some(64)
+        controls.collect::<Vec<_>>(),
+        [
+            (Kind::File, Some(64)),
+            (Kind::Switch, Some(128)),
+            (Kind::Switch, None),
+        ]
     );
 }
 

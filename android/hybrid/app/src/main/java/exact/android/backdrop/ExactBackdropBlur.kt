@@ -40,6 +40,11 @@ internal class ExactBackdropBlur {
     // before the box.
     private val blocked = HashSet<Int>()
 
+    // While a box's backdrop is recorded, the pass stops at that box in paint order.
+    private var stop = 0
+    private var reached = false
+    val recording: Boolean get() = stop != 0
+
     fun clear() {
         entries.clear()
         blocked.clear()
@@ -72,12 +77,12 @@ internal class ExactBackdropBlur {
     fun blocksCache(id: Int): Boolean = blocked.contains(id)
 
     /**
-     * Record, for each box, the scene drawn before it ([drawBehind] stops at the box) and the
+     * Record, for each box, the scene [drawBehind] draws before it and the
      * blurred bands over the box's rect. Not [live] (a predictive back preview) draws no blur.
      */
     fun prepare(
         scene: SceneState, viewW: Int, viewH: Int, density: Float, live: Boolean,
-        drawBehind: (Canvas, Int) -> Unit,
+        drawBehind: (Canvas) -> Unit,
     ) {
         blocked.clear()
         for (entry in entries.values) entry.recorded = false
@@ -94,16 +99,19 @@ internal class ExactBackdropBlur {
 
     private fun record(
         scene: SceneState, node: SceneNode, entry: Entry, viewW: Int, viewH: Int, density: Float,
-        drawBehind: (Canvas, Int) -> Unit,
+        drawBehind: (Canvas) -> Unit,
     ) {
         val w = ceil(node.shownWidth * density).toInt()
         val h = ceil(node.shownHeight * density).toInt()
         if (w < 1 || h < 1) return
         entry.backdrop.setPosition(0, 0, viewW, viewH)
         val behind = entry.backdrop.beginRecording(viewW, viewH)
+        stop = node.id
+        reached = false
         try {
-            drawBehind(behind, node.id)
+            drawBehind(behind)
         } finally {
+            stop = 0
             entry.backdrop.endRecording()
         }
         val resized = entry.w != w || entry.h != h || entry.density != density
@@ -122,10 +130,20 @@ internal class ExactBackdropBlur {
         entry.recorded = true
     }
 
+    /** Whether the pass being recorded has come to its box, so [id] and all after it stay out. */
+    fun stopsAt(id: Int): Boolean {
+        if (stop == 0) return false
+        if (id == stop) reached = true
+        return reached
+    }
+
+    /** Whether this frame draws a blur under [id], even when the box itself paints nothing. */
+    fun drawn(id: Int): Boolean = stop == 0 && entries[id]?.recorded == true
+
     /** Draw the box's blurred backdrop at its origin, under its own paint. */
     fun draw(canvas: Canvas, id: Int) {
         val entry = entries[id] ?: return
-        if (!entry.recorded || !canvas.isHardwareAccelerated) return
+        if (!canvas.isHardwareAccelerated) return
         for (band in entry.bands) canvas.drawRenderNode(band)
     }
 

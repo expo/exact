@@ -11,9 +11,11 @@ use crate::{
 mod alignment;
 pub(crate) mod auto_placement;
 mod baselines;
+pub(crate) mod block_in_inline;
 mod buttons;
 pub(crate) mod containment;
 pub(crate) mod first_line;
+pub(crate) mod flex_basis;
 pub(crate) mod flex_lines;
 pub(crate) mod flex_percentages;
 pub(crate) mod flex_relayout;

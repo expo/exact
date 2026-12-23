@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -20,8 +21,10 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.widget.EditText
+import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -116,6 +119,12 @@ class CanvasProbe : Instrumentation() {
             onMain {
                 checkBoxClips(targetContext)
                 checkDefaultSheetDrag(targetContext)
+                val inkErrors = mutableListOf<String>()
+                for (dpi in listOf(160, 240, 320, 420, 560)) {
+                    val config = Configuration().apply { densityDpi = dpi }
+                    checkInputInk(targetContext.createConfigurationContext(config), inkErrors)
+                }
+                check(inkErrors.isEmpty()) { inkErrors.joinToString("\n") }
                 checkFieldScrolling(targetContext)
                 checkFieldScrolling(targetContext, sheet = true)
             }
@@ -289,7 +298,15 @@ private fun checkBoxClips(context: Context) {
             bgColor = Color.BLUE
         }
     }
-    box(1, 0f)
+    box(1, 0f).children = intArrayOf(2, 18)
+    scene.nodes[18] = SceneNode(18).apply {
+        kind = KIND_BUTTON
+        parentId = 1
+        flags = FLAG_PRESSABLE
+        width = 8f
+        height = 8f
+        bgColor = Color.RED
+    }
     box(3, 64f).clipEnabled = false
     box(5, 128f).apply {
         radiusTL = Float.MAX_VALUE
@@ -330,19 +347,35 @@ private fun checkBoxClips(context: Context) {
         borderColorRight = Color.RED
         clipW = width - borderRight
     }
-    val view = ExactCanvasView(
+    for (id in listOf(2, 4, 6, 11, 13, 15)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
+    fun canvas(scene: SceneState) = ExactCanvasView(
         context, scene, TextMeasurer(density),
         ImageStore(context, context.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
         ExactVectorRenderer(context.assets), ExactThemeState(),
         onPress = { _, _, _ -> }, onScrollReport = { _, _ -> },
         onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
     )
+    val view = canvas(scene)
     val pixels = Bitmap.createBitmap(px(384), px(64), Bitmap.Config.ARGB_8888)
     view.layout(0, 0, pixels.width, pixels.height)
     view.draw(Canvas(pixels))
-    fun expect(x: Int, y: Int, color: Int) {
+    val ax = view.accessibilityNodeProvider as CanvasAccessibility
+    check(ax.createAccessibilityNodeInfo(18) == null) { "Clipped button in the accessibility tree" }
+    check(!ax.performAction(18, AccessibilityNodeInfo.ACTION_CLICK, null))
+    check(ax.performAction(2, AccessibilityNodeInfo.ACTION_CLICK, null))
+    fun expectPixel(x: Int, y: Int, color: Int) {
         val actual = pixels.getPixel(px(x), px(y))
         check(actual == color) { "At ($x, $y) expected $color, got $actual" }
+    }
+    fun expect(x: Int, y: Int, color: Int) {
+        expectPixel(x, y, color)
+        val button = if (color == Color.BLUE) scene.roots[x / 64] + 1 else 0
+        val hit = hitTestScene(scene, 0, { null }, x.toFloat(), y.toFloat())
+        check(hit.pressableId == button) { "At ($x, $y) hit ${hit.pressableId}, expected $button" }
+        val explored = ax.getVirtualViewAt(x * density, y * density)
+        check(explored == button || button == 0 && scene.nodes[explored]?.isPressable != true) {
+            "At ($x, $y) explored $explored, expected button $button"
+        }
     }
     expect(32, 32, Color.BLUE)
     expect(96, 32, Color.BLUE)
@@ -372,6 +405,78 @@ private fun checkBoxClips(context: Context) {
     expect(320 + 8, 32, Color.BLUE)
     expect(320 + 48, 32, Color.RED)
 
+    scene.nodes.getValue(5).apply {
+        flags = FLAG_SCROLLS
+        contentHeight = 128f
+        scrollY = 16f
+    }
+    pixels.eraseColor(Color.TRANSPARENT)
+    view.draw(Canvas(pixels))
+    expect(128 + 18, 10, Color.TRANSPARENT)
+    expect(128 + 22, 16, Color.BLUE)
+    expect(128 + 32, 56, Color.TRANSPARENT)
+
+    val changing = SceneState().apply {
+        roots = intArrayOf(1)
+        nodes[1] = SceneNode(1).apply {
+            width = 100f
+            height = 100f
+            clipEnabled = true
+            clipW = width
+            clipH = height
+            children = intArrayOf(2)
+        }
+        nodes[2] = SceneNode(2).apply {
+            parentId = 1
+            kind = KIND_TEXT
+            // The paragraph paints the inline button before clipping its children.
+            width = 100f
+            height = 100f
+            clipEnabled = true
+            clipW = width
+            clipH = height
+            radiusTL = 50f
+            fontSize = 9f
+            children = intArrayOf(3)
+        }
+        nodes[3] = SceneNode(3).apply {
+            parentId = 2
+            kind = KIND_TEXT
+            role = ROLE_BUTTON
+            flags = FLAG_PRESSABLE
+            text = "X"
+            fontSize = 9f
+        }
+    }
+    val changingView = canvas(changing)
+    changingView.layout(0, 0, px(100), px(100))
+    val changingAx = changingView.accessibilityNodeProvider as CanvasAccessibility
+    fun expectInline(visible: Boolean) {
+        check(changingAx.createAccessibilityNodeInfo(2) != null)
+        check((changingAx.createAccessibilityNodeInfo(3) != null) == visible)
+        check((changingAx.getVirtualViewAt(3f * density, 5f * density) == 3) == visible)
+        check((hitTestScene(changing, 0, { null }, 3f, 5f).pressableId == 3) == visible)
+        check(changingAx.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null) == visible)
+    }
+    expectInline(true)
+    // A paint delta can reveal or hide a button without changing either box.
+    for (radius in listOf(50f, 0f)) {
+        val delta = ByteBuffer.allocate(160).order(ByteOrder.LITTLE_ENDIAN)
+        delta.putLong(changing.revision + 1).putInt(changing.generation).put(0)
+        delta.putInt(changing.roots.size)
+        for (id in changing.roots) delta.putInt(id)
+        delta.putInt(0).putInt(0).putInt(1)
+        delta.putInt(1).put(MASK_PAINT.toByte())
+        repeat(9) { delta.putInt(0) }
+        repeat(4) { delta.putFloat(radius) }
+        repeat(4) { delta.putInt(0) }
+        changing.enableAccessibilityTracking()
+        changing.applyDelta(delta.array().copyOf(delta.position()))
+        check(changing.axTopologyChanged)
+        changingView.onSceneUpdated()
+        expectInline(radius == 0f)
+    }
+
     // The row fits the port but the item overflows it by more than the culling margin.
     scene.roots = intArrayOf(7)
     scene.nodes[7] = SceneNode(7).apply {
@@ -392,8 +497,45 @@ private fun checkBoxClips(context: Context) {
     view.revealRows(reveal.apply { flip() }, finalBatch = true)
     pixels.eraseColor(Color.TRANSPARENT)
     view.draw(Canvas(pixels))
-    expect(32, 32, Color.BLUE)
+    expectPixel(32, 32, Color.BLUE)
     check(CanvasAccessibility.hitVirtualAt(scene, 32f, 32f, 64f, 64f) == 9)
+
+    // The window can reuse its pixels after the page shrinks above the keyboard.
+    val page = SceneNode(16).apply {
+        width = 384f
+        height = 32f
+        bgColor = Color.WHITE
+        children = intArrayOf(17)
+    }
+    val composer = SceneNode(17).apply {
+        parentId = page.id
+        width = 64f
+        height = 16f
+        y = 16f
+        bgColor = Color.RED
+    }
+    scene.roots = intArrayOf(page.id)
+    scene.nodes[page.id] = page
+    scene.nodes[composer.id] = composer
+    pixels.eraseColor(Color.TRANSPARENT)
+    view.draw(Canvas(pixels))
+    expectPixel(32, 40, Color.TRANSPARENT)
+    page.height = 64f
+    composer.y = 48f
+    view.draw(Canvas(pixels))
+    expectPixel(32, 56, Color.RED)
+    page.height = 32f
+    composer.y = 16f
+    view.draw(Canvas(pixels))
+    expectPixel(32, 24, Color.RED)
+    expectPixel(32, 56, Color.WHITE)
+
+    // A new page can reuse the same node ID without ever filling the canvas.
+    page.mountedAt++
+    pixels.eraseColor(Color.TRANSPARENT)
+    view.draw(Canvas(pixels))
+    expectPixel(32, 24, Color.RED)
+    expectPixel(32, 56, Color.TRANSPARENT)
 }
 
 internal fun checkDefaultSheetDrag(context: Context) {
@@ -441,6 +583,104 @@ internal fun checkDefaultSheetDrag(context: Context) {
     check(requests == 1)
 }
 
+private fun checkInputInk(context: Context, errors: MutableList<String>) {
+    val density = context.resources.displayMetrics.density
+    val root = FrameLayout(context)
+    val node = SceneNode(1).apply {
+        kind = KIND_FIELD
+        text = "Ấn Độ gyp"
+        fontSize = 16f
+        width = 240f
+    }
+    val scene = SceneState().apply {
+        roots = intArrayOf(node.id)
+        nodes[node.id] = node
+        editableIds.add(node.id)
+    }
+    val host = ExactFieldHost(
+        context, context.packageName, root, scene, null,
+        onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
+        onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+        onDispatchFocus = { _, _, _, _ -> },
+    )
+    fun exact(dp: Float) = View.MeasureSpec.makeMeasureSpec((dp * density).roundToInt(), View.MeasureSpec.EXACTLY)
+    fun layout(hints: FieldHints, height: Float): EditText {
+        node.fieldHints = hints
+        node.height = height
+        host.sync(false)
+        root.measure(exact(node.width), exact(node.height))
+        root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        return (root.getChildAt(0) as EditText).also { it.onPreDraw() }
+    }
+    val size = FloatArray(3)
+    val measurer = TextMeasurer(density)
+    measurer.measure(node.text, node.fontSize, 400, 0, false, 0f, 0f, false, 120f, 1, size)
+    fun checkLine(hints: FieldHints, height: Float = size[1] + hints.top + hints.bottom): EditText {
+        val edit = layout(hints, height)
+        // Leave space beyond the frame so the reference never clips an overhanging accent.
+        fun frame() = Bitmap.createBitmap(edit.width, edit.height + 2 * edit.lineHeight, Bitmap.Config.ARGB_8888)
+        fun canvas(bitmap: Bitmap) = Canvas(bitmap).apply { translate(0f, edit.lineHeight.toFloat()) }
+        val actual = frame()
+        root.draw(canvas(actual))
+        val expected = frame()
+        val reference = canvas(expected)
+        edit.background.draw(reference)
+        reference.drawText(node.text, hints.left * density, edit.baseline.toFloat(), edit.paint)
+        if (edit.scrollY != 0 || !actual.sameAs(expected)) {
+            errors += "Input ink at density=$density hints=$hints frame=${edit.height} line=${edit.layout.height} scroll=${edit.scrollY}"
+        }
+        actual.recycle()
+        expected.recycle()
+        return edit
+    }
+    val baseline = checkLine(FieldHints(0, 0), 32f).baseline
+    checkLine(FieldHints(0, 0, top = 40f, right = 40f, bottom = 40f, left = 40f))
+    checkLine(FieldHints(0, 0, bottom = 40f))
+    checkLine(FieldHints(0, 0, top = 40f))
+    val short = FieldHints(0, 0, top = 8f, right = 8f, bottom = 8f, left = 8f)
+    checkLine(short)
+    val editor = checkLine(short, 32f)
+    if (editor.baseline != baseline) errors += "Short input changed the baseline at density=$density"
+    check(editor.requestFocus())
+    editor.isCursorVisible = false
+    editor.setSelection(editor.length())
+    checkLine(short, 32f)
+    editor.clearFocus()
+    editor.isCursorVisible = true
+
+    node.fontSize = 14f
+    node.radiusTL = 8f
+    node.borderTop = 1f
+    node.borderColorTop = Color.RED
+    measurer.measure("jg", node.fontSize, 400, 0, false, 0f, 0f, false, 120f, 1, size)
+    for (value in listOf("jg", "")) {
+        node.text = value
+        val edit = layout(FieldHints(0, 0, top = 1f, right = 1f, bottom = 1f, left = 1f), size[1] + 2f)
+        if (value.isEmpty()) {
+            check(edit.requestFocus())
+            edit.onPreDraw()
+        }
+        val actual = Bitmap.createBitmap(edit.width, edit.height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(actual))
+        val background = Bitmap.createBitmap(edit.width, edit.height, Bitmap.Config.ARGB_8888)
+        edit.background.draw(Canvas(background))
+        var first = edit.width
+        var leaks = 0
+        for (y in 0 until edit.height) for (x in 0 until edit.width) {
+            val base = background.getPixel(x, y)
+            if (base == actual.getPixel(x, y)) continue
+            first = minOf(first, x)
+            if (base == Color.RED || base == Color.TRANSPARENT) leaks++
+        }
+        check(edit.compoundPaddingLeft == density.roundToInt())
+        if (first == edit.width || (value.isEmpty() && first != edit.paddingLeft) || leaks != 0) {
+            errors += "Rounded input at density=$density value='$value' ink starts at $first and crosses $leaks border or outside pixels"
+        }
+        actual.recycle()
+        background.recycle()
+    }
+}
+
 internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
@@ -455,11 +695,12 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     }
     scene.nodes[1] = port
     scene.scrollableIds.add(1)
+    val hints = FieldHints(0, 0, scrollMarginBottom = 20f)
     scene.nodes[2] = SceneNode(2).apply {
         kind = KIND_FIELD
         parentId = 1
         text = "Editor"
-        fieldHints = FieldHints(0, 0, scrollMarginBottom = 20f)
+        fieldHints = hints.copy(top = 3f, right = 7f, bottom = 5f, left = 40f)
         y = if (sheet) 4f else 240f
         width = 280f
         height = 48f
@@ -536,8 +777,18 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     layout()
     val edit = content.getChildAt(1) as EditText
     check(edit !== covered && edit.isFocused)
+    check(!edit.includeFontPadding)
+    check(edit.paddingLeft == px(40) && edit.paddingRight == px(47) - px(40))
+    check(edit.paddingTop == px(3) && edit.paddingBottom == px(8) - px(3))
+    scene.nodes.getValue(2).fieldHints = hints
+    scene.revision++
+    fields.sync(false)
+    layout()
+    check(content.getChildAt(1) === edit && edit.isFocused && edit.maxLines == 1)
+    check(edit.includeFontPadding)
+    check(edit.paddingLeft == 0 && edit.paddingRight == 0 && edit.paddingTop == 0 && edit.paddingBottom == 0)
     check(edit.selectionStart == 6 && edit.selectionEnd == 3) {
-        "Remount collapsed the backward selection"
+        "Remount or padding change collapsed the backward selection"
     }
     check(edit.requestFocus())
     class Stroke(val y: Float) {

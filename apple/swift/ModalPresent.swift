@@ -151,6 +151,12 @@ import UIKit
   var navigation: [UInt32: UINavigationController] = [:]
   var outlets: [UInt32: UInt32] = [:]
   var order: [UInt32] = []
+  var inspectorEdit: (body: UIView, root: UIView, finish: () -> Void)?
+
+  func holdsEditor(_ body: UIView, under root: UIView) -> Bool {
+    inspectorEdit?.body === body && inspectorEdit?.root === root
+  }
+
   var inspectorFills: (owner: ObjectIdentifier?, route: UInt32, scroll: UInt32) = (nil, 0, 0)
   var reportedBounds: [UInt32: CGSize] = [:]
   var boundsUpdatePending = false
@@ -238,10 +244,8 @@ import UIKit
         retry: { step(attemptsLeft - 1) })
     }
     if presenter.isBeingPresented || chain.contains(where: \.isBeingPresented) {
-      let coordinator =
-        chain.compactMap(\.transitionCoordinator).first ?? presenter.transitionCoordinator
-      waitAndRetry(coordinator)
-      return
+      return waitAndRetry(
+        chain.compactMap(\.transitionCoordinator).first ?? presenter.transitionCoordinator)
     }
     if nav.isBeingDismissed {
       waitAndRetry(nav.transitionCoordinator ?? presenter.transitionCoordinator)
@@ -251,9 +255,8 @@ import UIKit
       child.isBeingDismissed
         || (child.modalPresentationStyle == .fullScreen && retiring.contains { $0 === child })
     }) {
-      waitAndRetry(
+      return waitAndRetry(
         chain.dropFirst().compactMap(\.transitionCoordinator).first ?? nav.transitionCoordinator)
-      return
     }
     let visibleView =
       chain.last(where: { $0.viewIfLoaded?.window != nil })?.viewIfLoaded ?? nav.viewIfLoaded
@@ -269,12 +272,10 @@ import UIKit
       }
       withAnimationsEnabled(animate) { childPresenter.dismiss(animated: animate) { retrySelf() } }
       if !animate && fullScreen.presentingViewController == nil {
-        retrySelf()
-      } else if fullScreen.presentingViewController != nil && !fullScreen.isBeingDismissed {
-        waitAndRetry(
-          fullScreen.transitionCoordinator ?? childPresenter.transitionCoordinator)
+        return retrySelf()
       }
-      return
+      guard fullScreen.presentingViewController != nil, !fullScreen.isBeingDismissed else { return }
+      return waitAndRetry(fullScreen.transitionCoordinator ?? childPresenter.transitionCoordinator)
     }
     if !animate { beforeSyncDismiss?() }
     // Dismissing through the presenter removes the group as well as its children.
@@ -314,10 +315,11 @@ import UIKit
     retiring.append(contentsOf: retiredNavs.filter { $0.presentingViewController != nil })
     let retiringSet = Set(retiring.map(ObjectIdentifier.init))
     displaced.removeAll { retiringSet.contains(ObjectIdentifier($0.nav)) }
+    func subtree(_ nav: UIViewController) -> Set<ObjectIdentifier> {
+      Set(sequence(first: nav, next: \.presentedViewController).map(ObjectIdentifier.init))
+    }
     let clearRetired: @MainActor (UINavigationController) -> Void = { [weak self] root in
-      let settled = Set(
-        sequence(first: root as UIViewController, next: \.presentedViewController)
-          .map(ObjectIdentifier.init))
+      let settled = subtree(root)
       guard let self else {
         if root.presentingViewController == nil { root.setViewControllers([], animated: false) }
         return
@@ -349,10 +351,8 @@ import UIKit
         },
         beforeSyncDismiss: { [weak self, weak nav] in
           guard let self, let nav else { return }
-          let subtree = Set(
-            sequence(first: nav as UIViewController, next: \.presentedViewController)
-              .map(ObjectIdentifier.init))
-          for retired in self.retiring where subtree.contains(ObjectIdentifier(retired)) {
+          let ids = subtree(nav)
+          for retired in self.retiring where ids.contains(ObjectIdentifier(retired)) {
             retired.setViewControllers([], animated: false)
           }
         },
@@ -439,6 +439,9 @@ import UIKit
       if index >= kept {
         guard let host, presentModal(nav, from: host, animated: animated, retry: retry) else {
           stalled = true
+          func keep(_ group: UInt32) {
+            if !next.contains(group), navigation[group] != nil { next.append(group) }
+          }
           if nav.presentingViewController == nil {
             if registered != nil {
               navigation.removeValue(forKey: item.group)
@@ -448,13 +451,8 @@ import UIKit
             }
             nav.setViewControllers([], animated: false)
           }
-          for group in shown[kept...] where !next.contains(group) && navigation[group] != nil {
-            next.append(group)
-          }
-          for group in desired[index...].map(\.group)
-          where !next.contains(group) && navigation[group] != nil {
-            next.append(group)
-          }
+          shown[kept...].forEach(keep)
+          desired[index...].map(\.group).forEach(keep)
           break
         }
       }
@@ -487,18 +485,13 @@ import UIKit
       DispatchQueue.main.asyncAfter(deadline: .now() + modalRetryDelay) { [weak nav] in
         guard isActive() else { return }
         if let nav, let active = nav.transitionCoordinator, ObjectIdentifier(active) == coordId {
-          pollFallback()
-          return
+          return pollFallback()
         }
-        let cancelled: Bool
-        if let nav, let toVC, nav.topViewController === toVC,
-          fromVC.map({ from in !nav.viewControllers.contains(where: { $0 === from }) }) ?? true
-        {
-          cancelled = false
-        } else {
-          cancelled = true
+        guard let nav, let toVC, nav.topViewController === toVC else {
+          return completion(true, fromVC, toVC)
         }
-        completion(cancelled, fromVC, toVC)
+        let cancelled = fromVC.map { from in nav.viewControllers.contains { $0 === from } }
+        completion(cancelled ?? false, fromVC, toVC)
       }
     }
     pollFallback()

@@ -18,13 +18,25 @@ use windows_sys::{
     },
 };
 
+#[cfg(feature = "button-access")]
+pub(super) mod access;
 #[cfg(feature = "post-attention")]
 pub(crate) mod attention;
 #[cfg(feature = "before-unload")]
 mod closing;
 mod keys;
+#[cfg(feature = "full-screen")]
+mod screen;
+#[cfg(feature = "text-drag")]
+use crate::clipboard;
+#[cfg(feature = "text-drag")]
+pub(crate) mod lift;
 #[cfg(feature = "shortcut-menu")]
 mod menu;
+#[cfg(feature = "text-drag")]
+mod ole;
+#[cfg(feature = "text-drag")]
+mod outgoing;
 #[cfg(feature = "shortcut-menu")]
 pub(crate) mod shortcut;
 
@@ -244,6 +256,12 @@ unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
+    #[cfg(feature = "full-screen")]
+    screen: Option<screen::Screen>,
+    #[cfg(feature = "text-drag")]
+    outgoing: Option<outgoing::Window>,
+    #[cfg(feature = "button-access")]
+    access: Option<access::Provider>,
     #[cfg(feature = "slider")]
     drag: std::cell::RefCell<Drag>,
     #[cfg(feature = "before-unload")]
@@ -264,6 +282,8 @@ struct Port {
 impl Drop for Port {
     fn drop(&mut self) {
         unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0) };
+        #[cfg(feature = "button-access")]
+        drop(self.access.take());
         #[cfg(feature = "fields")]
         if self.children[0].get().is_some() {
             unsafe {
@@ -349,6 +369,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "before-unload")]
     let (guard, decisions) = closing::pair(app.program.guarded);
     let port = Box::new(Port {
+        #[cfg(feature = "full-screen")]
+        screen: C::FULL_SCREEN.then(screen::Screen::default),
+        #[cfg(feature = "text-drag")]
+        outgoing: C::DRAG_TEXT.then(outgoing::Window::default),
+        #[cfg(feature = "button-access")]
+        access: access::provider::<C>(),
         #[cfg(feature = "slider")]
         drag: Default::default(),
         #[cfg(feature = "before-unload")]
@@ -466,6 +492,20 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
+    #[cfg(feature = "text-drag")]
+    if hwnd == (*sender).hwnd {
+        if let Some(window) = &(*sender).outgoing {
+            if window.handle(&*sender, message, wparam, lparam) {
+                return 0;
+            }
+        }
+    }
+    #[cfg(feature = "button-access")]
+    if hwnd == (*sender).hwnd {
+        if let Some(result) = access::handle(&*sender, message, wparam, lparam) {
+            return result;
+        }
+    }
     #[cfg(feature = "post-attention")]
     if hwnd == (*sender).hwnd
         && matches!(
@@ -582,7 +622,15 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         #[cfg(feature = "copy-text")]
         let event = {
             let mut event = event;
-            if matches!(input, Input::Up(..) | Input::Stroke(_, _, false)) && foreground() {
+            #[cfg(feature = "text-drag")]
+            if let (Input::Down(x, y), Some(window)) = (input, &(*sender).outgoing) {
+                event.lift = window.down(hwnd, x, y);
+            }
+            if matches!(
+                input,
+                Input::Up(..) | Input::MouseUp(..) | Input::Stroke(_, _, false)
+            ) && foreground()
+            {
                 event.press = Some(targets.copies.lock().unwrap().interval());
             }
             event
@@ -658,7 +706,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             }
         }
         WM_LBUTTONUP => {
-            post(Input::Up(x, y));
+            const MK_SHIFT: usize = 0x0004;
+            const MK_CONTROL: usize = 0x0008;
+            let held = Held {
+                shift: wparam & MK_SHIFT != 0,
+                control: wparam & MK_CONTROL != 0,
+                ..modifiers()
+            };
+            post(Input::MouseUp(x, y, held));
             if GetCapture() == hwnd {
                 ReleaseCapture();
             }
@@ -714,10 +769,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let held = modifiers();
+            let repeat = lparam & (1 << 30) != 0;
+            #[cfg(feature = "full-screen")]
+            if message == WM_KEYDOWN && held == Held::default() && hwnd == (*sender).hwnd {
+                if let Some(screen) = &(*sender).screen {
+                    if screen.key(hwnd, wparam as u16, repeat) {
+                        return 0;
+                    }
+                }
+            }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);
             };
-            post(Input::Stroke(name, held, lparam & (1 << 30) != 0));
+            post(Input::Stroke(name, held, repeat));
         }
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     }
@@ -884,6 +948,8 @@ fn engine<C: crate::Sources>(
             if app.animation.is_none() {
                 input = display.sample(input, &mut pending, || rx.try_recv().ok())?;
             }
+            #[cfg(feature = "text-drag")]
+            let down = outgoing::receive(handle, &mut display, &mut input);
             #[cfg(feature = "copy-text")]
             press.set(input.press);
             #[cfg(feature = "shortcut-menu")]
@@ -900,6 +966,10 @@ fn engine<C: crate::Sources>(
                     show(frame, Vec::new(), pixels, TextLayer::default()).map(|(f, _)| f)
                 })?
             };
+            #[cfg(feature = "text-drag")]
+            if let Some(ticket) = down {
+                ticket.arm(targets.version.load(std::sync::atomic::Ordering::Acquire));
+            }
             #[cfg(feature = "copy-text")]
             press.set(None);
             if !running {
@@ -972,15 +1042,23 @@ fn engine<C: crate::Sources>(
                             .get(&t.node)
                             .is_some_and(|meta| meta.semantic_tag.as_deref() != Some("audio"))
                     });
-                // A clock repaint changes the revision stamped on queued controls.
-                if C::MEDIA_TIME && pending.is_none() {
-                    pending = rx.try_recv().ok();
-                }
-                let idle = C::MEDIA_TIME && pending.is_none() && !display.host.pointer_pressed();
+                let timed = C::MEDIA_TIME || C::MEDIA_RATE;
+                let admission = targets.buttons.media().filter(|_| timed);
+                let pressed = display.host.pointer_pressed();
+                let idle = || {
+                    if timed && pending.is_none() {
+                        pending = rx.try_recv().ok();
+                    }
+                    timed && pending.is_none() && !pressed
+                };
                 let volume = track.and_then(|t| companion.audio_volume.get(&t.node).copied());
-                if let (Some(track), Some(event)) =
-                    (track, player.update(track, volume, video, minimized, idle))
-                {
+                let rate = track
+                    .filter(|_| C::MEDIA_RATE)
+                    .map(|t| companion.audio_rate.get(&t.node).copied().unwrap_or(1.));
+                if let (Some(track), Some(event)) = (
+                    track,
+                    player.update(track, volume, rate, video, minimized, admission, idle),
+                ) {
                     display.host.audio_event(&track.clone(), event)?;
                     pending.get_or_insert_with(|| targets.capture(Input::Tick));
                 }

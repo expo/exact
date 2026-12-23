@@ -118,12 +118,7 @@ fn has_href(plan: &Plan) -> bool {
 }
 
 pub(crate) fn input(plan: &Plan) -> bool {
-    plan.router.is_some()
-        && *plan
-            .facts
-            .view
-            .route_input
-            .get_or_init(|| has_navigate_handler(plan) || has_href(plan))
+    plan.router.is_some() && (has_navigate_handler(plan) || has_href(plan))
 }
 #[path = "route_locations.rs"]
 mod locations;
@@ -352,7 +347,8 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || crate::url_inputs::needed(plan)
             || scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
-            || local_move(plan))
+            || local_move(plan)
+            || keyed_stack(plan))
 }
 type DocumentResult =
     Result<(Vec<(String, String)>, Vec<u8>, BTreeSet<String>), Box<exact_diag::Diagnostic>>;
@@ -365,7 +361,15 @@ fn document_path(url: &str) -> String {
     }
 }
 
-fn notfound_refusal() -> Box<exact_diag::Diagnostic> {
+/// `written`: the compiler wrote the `notfound` route (LLP 1116.009 D2), so
+/// the app has no `notfound` line to add `render=build` to yet.
+fn notfound_refusal(written: bool) -> Box<exact_diag::Diagnostic> {
+    if written {
+        return unsupported(
+            "The notfound route the compiler adds needs build-time rendering",
+            "Add `notfound render=build` to the routes table",
+        );
+    }
     unsupported(
         "Authored notfound route needs build-time rendering",
         "Declare notfound with render=build and a static view",
@@ -374,6 +378,7 @@ fn notfound_refusal() -> Box<exact_diag::Diagnostic> {
 
 pub(crate) fn literal_documents(
     plan: &crate::plan::Plan,
+    written_notfound: bool,
 ) -> Result<Vec<(String, String)>, Box<exact_diag::Diagnostic>> {
     if plan.routes.is_empty() {
         return Ok(vec![("/".into(), "index.html".into())]);
@@ -384,7 +389,7 @@ pub(crate) fn literal_documents(
         let build = route.render == RenderPolicy::Build && plan.str(route.pages).is_empty();
         if route.notfound {
             if !build {
-                return Err(notfound_refusal());
+                return Err(notfound_refusal(written_notfound));
             }
             let mut missing = "/__exact_notfound".to_string();
             while plan
@@ -434,7 +439,7 @@ fn all_render(plan: &Plan, policy: RenderPolicy) -> bool {
     plan.routes.iter().all(|r| r.render == policy)
 }
 
-pub(crate) fn documents(plan: &Plan, exact_paths: bool) -> DocumentResult {
+pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) -> DocumentResult {
     let shell = plan.facts.route_options.client_shell;
     if shell
         && (exact_paths
@@ -473,7 +478,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool) -> DocumentResult {
         }
         if r.notfound {
             if r.render != RenderPolicy::Build && !joined(plan) {
-                return Err(notfound_refusal());
+                return Err(notfound_refusal(written_notfound));
             }
             let depth = plan
                 .routes
@@ -687,7 +692,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         admit(plan).map_err(|d| d.message.clone())?;
     }
     if census.development || stateful(plan) {
-        let mut selected = plan.selection();
+        let mut selected = plan.route_selection(census.development);
         selected.facts.route_inputs = lowered_inputs(plan, census.development);
         #[cfg(test)]
         census.observe_routes(&mut selected);
@@ -699,8 +704,6 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         {
             selected.facts.transactional.get_or_init(|| true);
         }
-        plan.facts
-            .copy_to_selection(&mut selected.facts, census.development);
         crate::mutation::script(&selected, page, census, census.development, Some(plan))?;
         page.route_href |= selected.facts.route_href.get();
         let mut script = std::mem::take(&mut page.activation);
@@ -862,22 +865,36 @@ pub(crate) fn call(
     })
 }
 
-pub(crate) fn joined(plan: &Plan) -> bool {
-    *plan.facts.joined.get_or_init(|| joined_fact(plan))
+// A direct load can include a parent visit even when no action moves the stack.
+fn keyed_stack(plan: &Plan) -> bool {
+    *plan.facts.keyed_stack.get_or_init(|| {
+        let parent = stack_parent(plan);
+        plan.router.is_some()
+            && !plan.handlers.is_empty()
+            && crate::resource::outlet_key(plan).is_some()
+            && reached(plan).stack
+            && (reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some()))
+            && plan.nodes.iter().any(|node| entry_frame(plan, &node))
+    })
 }
-fn joined_fact(plan: &Plan) -> bool {
-    if plan.handlers.is_empty() {
-        return false;
-    }
-    let keeps_state = plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
-    retained(plan) && client(plan) && keeps_state
-        || split::selected(plan)
-        || crate::route_window::enabled(plan)
-        || plan.resources.len() == 2
-            && plan.mutations.len() == 1
-            && [TypeKind::List, TypeKind::Record]
-                .into_iter()
-                .all(|kind| plan.resources.iter().any(|r| plan.type_(r.ty).kind == kind))
+
+pub(crate) fn joined(plan: &Plan) -> bool {
+    *plan.facts.joined.get_or_init(|| {
+        if plan.handlers.is_empty() {
+            return false;
+        }
+        let keeps_state =
+            plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
+        retained(plan) && client(plan) && keeps_state
+            || keyed_stack(plan)
+            || split::selected(plan)
+            || crate::route_window::enabled(plan)
+            || plan.resources.len() == 2
+                && plan.mutations.len() == 1
+                && [TypeKind::List, TypeKind::Record]
+                    .into_iter()
+                    .all(|kind| plan.resources.iter().any(|r| plan.type_(r.ty).kind == kind))
+    })
 }
 
 // Indexed Router fields also work on a single stack. Reading them alone
@@ -1179,7 +1196,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     .concat();
     // A navigationSplit push moves focus into the detail. Adaptive columns
     // keep focus in an interactive list while its selected detail changes.
-    let covered = if split::bound(plan) {
+    let covered = if plan.route_splits.is_empty() && split::bound(plan) {
         ",[data-route-top=false]:not([data-route-width]),[data-route-top=false]:not([data-route-width]) *"
     } else if !plan.route_splits.is_empty() {
         ",[data-route-top=false]:not([data-route-list]),[data-route-top=false]:not([data-route-list]) *"

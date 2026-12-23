@@ -28,6 +28,12 @@ fn seeded_list_cover_requires_every_pixel() {
 #[test]
 fn seeded_click_maps_the_visible_composition_to_the_stored_selection() {
     let hit = |shown: &str, i| committed_hit("aé😀c", shown, Some(("仮名", 1, 7)), i);
+    let value = "aé😀c";
+    let unchanged = |i| committed_hit(value, value, Some(("é😀", 1, 7)), i);
+    assert_eq!(
+        (unchanged(3), unchanged(7), hit(value, 3)),
+        (Some(1), Some(7), None)
+    );
     assert_eq!(hit("a仮名c", 0), Some(0));
     assert_eq!(hit("a仮名c", 4), Some(1));
     assert_eq!(hit("a仮名c", 7), Some(7));
@@ -44,11 +50,14 @@ fn seeded_click_maps_the_visible_composition_to_the_stored_selection() {
     assert_eq!(committed_hit("ac", "ac", None, 1), Some(1));
 }
 
-fn text_run(id: u64) -> (accesskit::NodeId, accesskit::Node) {
-    (
-        accesskit::NodeId(id),
-        accesskit::Node::new(accesskit::Role::TextRun),
-    )
+fn placed(layout: &pango::Layout, value: &str) -> Vec<(usize, accesskit::Node)> {
+    Field {
+        layout: layout.clone(),
+        x: -8,
+        y: 3,
+    }
+    .locate(value)
+    .unwrap_or_default()
 }
 
 #[test]
@@ -59,8 +68,8 @@ fn seeded_long_words_place_each_run_from_its_own_leading_edge() {
     for (letter, rtl) in [("H", false), ("א", true)] {
         let value = letter.repeat(256);
         layout.set_text(&value);
-        let mut runs = [text_run(1), text_run(2)];
-        locate(&mut runs, &value, &layout, -8, 3);
+        let runs = placed(&layout, &value);
+        assert_eq!(runs.len(), 2);
         for ((_, run), count) in runs.iter().zip([255, 1]) {
             let positions = run.character_positions().unwrap();
             assert_eq!(positions.len(), count);
@@ -77,14 +86,14 @@ fn seeded_long_words_place_each_run_from_its_own_leading_edge() {
 }
 
 #[test]
-fn seeded_accessible_characters_reject_old_text_and_visual_reordering() {
+fn seeded_accessible_characters_respect_direction_and_reject_old_text() {
     let canvas = cairo::ImageSurface::create(cairo::Format::Rgb24, 240, 40).unwrap();
     let ctx = Canvas::new(&canvas).unwrap();
     let layout = layout(&ctx);
     for (value, rtl) in [("abcé", false), ("שלום", true)] {
         layout.set_text(value);
-        let mut runs = [text_run(1)];
-        locate(&mut runs, value, &layout, -8, 3);
+        let runs = placed(&layout, value);
+        assert_eq!(runs.len(), 1);
         let run = &runs[0].1;
         assert_eq!(run.bounds().unwrap().x0, -8.);
         assert_eq!(run.character_widths().unwrap().len(), value.chars().count());
@@ -98,11 +107,8 @@ fn seeded_accessible_characters_reject_old_text_and_visual_reordering() {
         );
     }
     layout.set_text("abcאב");
-    for value in ["old", "abcאב"] {
-        let mut runs = [text_run(1)];
-        locate(&mut runs, value, &layout, 0, 0);
-        assert!(runs[0].1.bounds().is_none());
-    }
+    assert!(placed(&layout, "old").is_empty());
+    assert!(placed(&layout, "abcבא").is_empty());
 }
 
 #[test]
@@ -266,4 +272,87 @@ fn seeded_control_layouts_share_only_the_paint_context() {
     assert_eq!(field.text().as_str(), "Draft");
     let next = control_layout(&canvas, &mut None);
     assert_ne!(field.context(), next.context());
+}
+
+#[test]
+fn seeded_row_slots_share_analysis_but_keep_caption_state_local() {
+    let image = ImageSurface::create(Rgb24, 800, 96).unwrap();
+    let ctx = Canvas::new(&image).unwrap();
+    let run = text::Run::opening(16, 0xacead1ff);
+    for count in [2, 16] {
+        let mut next = row_slots(&ctx, run);
+        let first = next();
+        first.layout.set_width(48 * pango::SCALE);
+        first.layout.set_text("א");
+        for _ in 1..count {
+            let mut row = next();
+            assert_eq!(row.layout.context(), first.layout.context());
+            assert_ne!(row.layout, first.layout);
+            assert!(row.layout.text().is_empty());
+            assert_eq!(row.layout.width(), -1);
+            let latin = row.latin.as_mut().unwrap();
+            assert_eq!(latin.glyphs.num_glyphs(), 0);
+            assert!(latin.draw(&ctx, Rect::new(0, 0, 799, 48), true, "First ffi 5"));
+            assert!(latin.glyphs.num_glyphs() > 0);
+        }
+        assert_eq!(first.layout.text().as_str(), "א");
+        assert_eq!(first.latin.unwrap().glyphs.num_glyphs(), 0);
+        let other = row_slots(&ctx, run)();
+        assert_ne!(other.layout.context(), first.layout.context());
+        first.layout.context().changed();
+        assert_ne!(first.layout.context().serial(), first.serial);
+        assert_eq!(other.layout.context().serial(), other.serial);
+    }
+}
+
+#[test]
+fn seeded_accessible_characters_place_both_directions_on_one_line() {
+    let canvas = cairo::ImageSurface::create(cairo::Format::Rgb24, 240, 40).unwrap();
+    let ctx = Canvas::new(&canvas).unwrap();
+    let layout = layout(&ctx);
+    let value = "abcאב";
+    layout.set_text(value);
+    let runs = placed(&layout, value);
+    assert_eq!(runs.iter().map(|r| r.0).collect::<Vec<_>>(), [0, 3]);
+    let left = &runs[0].1;
+    let right = &runs[1].1;
+    assert_eq!(left.bounds().expect("Latin range").x0, -8.);
+    assert_eq!(left.bounds().unwrap().x1, right.bounds().unwrap().x0);
+    assert_eq!(left.character_widths().unwrap().len(), 3);
+    assert_eq!(right.character_widths().unwrap().len(), 2);
+    assert_eq!(
+        left.text_direction(),
+        Some(accesskit::TextDirection::LeftToRight)
+    );
+    assert_eq!(
+        right.text_direction(),
+        Some(accesskit::TextDirection::RightToLeft)
+    );
+}
+
+#[test]
+fn seeded_scaled_ground_covers_the_outer_pixels_on_every_repaint() {
+    let pixel = 0xff74285du32.to_ne_bytes();
+    let pixels = pixel.repeat(16);
+    let ground = Ground::new(Background::Pixels(pixels), (4, 4)).unwrap();
+    for n in [4, 5, 6, 8] {
+        let canvas = ImageSurface::create(Rgb24, n, n).unwrap();
+        let ctx = Canvas::new(&canvas).unwrap();
+        ctx.scale(f64::from(n) / 4., f64::from(n) / 4.);
+        for old in [0xff00ffff, 0xffffffff] {
+            color(&ctx, old);
+            ctx.paint().unwrap();
+            ground.paint(&ctx, 0).unwrap();
+            canvas
+                .with_data(|data| {
+                    for px in data.chunks_exact(4) {
+                        assert_eq!(
+                            u32::from_ne_bytes(px.try_into().unwrap()) & 0xffffff,
+                            0x74285d
+                        );
+                    }
+                })
+                .unwrap();
+        }
+    }
 }

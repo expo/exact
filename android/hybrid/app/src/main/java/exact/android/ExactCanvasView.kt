@@ -118,7 +118,7 @@ class ExactCanvasView(
         onScrollAction = ::applyScrollStep,
     )
 
-    private val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
+    internal val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
 
     private val scroller = OverScroller(context)
     private val edges = ScrollEdges(context)
@@ -681,6 +681,8 @@ class ExactCanvasView(
         xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
     }.also { clearVideoPaint = it }
 
+    private val pageFill = CanvasPageFill()
+
     override fun onDraw(canvas: Canvas) {
         if (gestures.isAnimating()) ax.markGeometryStale()
         val onlyRoot = renderRootOverride
@@ -712,9 +714,14 @@ class ExactCanvasView(
                     canvas.restoreToCount(save)
                 }
             } else {
-                if (EXACT_BACKDROP_BLUR_ENABLED) scene.backdrops.prepare(scene, width, height, density, drawPbFrame == null, ::drawBehind)
+                if (EXACT_BACKDROP_BLUR_ENABLED) {
+                    scene.backdrops.prepare(scene, width, height, density, drawPbFrame == null) { behind ->
+                        for (rootId in scene.roots) drawNode(behind, scene.nodes[rootId] ?: continue, canCache = true)
+                    }
+                }
                 for (rootId in scene.roots) {
                     val root = scene.nodes[rootId] ?: continue
+                    if (rootId == scene.roots[0] && drawPbFrame == null) pageFill.draw(canvas, scene, gestures, root, width, height, density)
                     drawNode(canvas, root, canCache = true, cacheDepth = 0)
                 }
                 if (ExactPredictiveBack.ENABLED) {
@@ -736,19 +743,6 @@ class ExactCanvasView(
             }
         } finally {
             drawPbFrame = null
-        }
-    }
-
-    // A progressive-blur box's backdrop: the roots in paint order, up to the box [stop].
-    private var backdropStop = 0
-    private var backdropReached = false
-    private fun drawBehind(canvas: Canvas, stop: Int) {
-        backdropStop = stop
-        backdropReached = false
-        try {
-            for (rootId in scene.roots) drawNode(canvas, scene.nodes[rootId] ?: continue, canCache = true)
-        } finally {
-            backdropStop = 0
         }
     }
 
@@ -794,10 +788,7 @@ class ExactCanvasView(
         allowDialogRoot: Boolean = false,
         suppressVideoPunch: Boolean = false,
     ) {
-        if (EXACT_BACKDROP_BLUR_ENABLED && backdropStop != 0) {
-            if (node.id == backdropStop) backdropReached = true
-            if (backdropReached) return
-        }
+        if (EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.stopsAt(node.id)) return
         val pbFrame = if (ExactPredictiveBack.ENABLED) drawPbFrame else null
         val pb = if (ExactPredictiveBack.ENABLED && pbFrame != null) predictiveBack else null
         val isIncomingPreview = ExactPredictiveBack.ENABLED && pb != null && pb.isIncomingNode(node.id)
@@ -1000,7 +991,12 @@ class ExactCanvasView(
         val shouldPunch = !suppressVideoPunch && wPx > 0f && hPx > 0f &&
             ((node.kind == KIND_VIDEO && renderRootOverride == 0) ||
                 (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW))
-        if (EXACT_BACKDROP_BLUR_ENABLED && backdropStop == 0) scene.backdrops.draw(canvas, node.id)
+        if (EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.drawn(node.id)) {
+            val save = canvas.save()
+            if (hasRadius) primitives.clipCorners(canvas, node, wPx, hPx)
+            scene.backdrops.draw(canvas, node.id)
+            canvas.restoreToCount(save)
+        }
         val fill = if (EXACT_PRESS_FEEDBACK_ENABLED) scene.presses.background(node) else node.bgColor
         if (shouldPunch) {
             punchVideoShape(canvas, node, wPx, hPx)
@@ -1026,24 +1022,22 @@ class ExactCanvasView(
             primitives.drawButtonCaption(canvas, scene, node, wPx, hPx, symbols, ink())
         }
         if (node.kind == KIND_TEXT && wPx > 0f) {
-            // Shape at the committed width once. Only the visible bounds change on a frame.
-            val edges = node.fieldHints
-            val textWidth = (node.width - (edges?.left ?: 0f) - (edges?.right ?: 0f)).coerceAtLeast(0f) * density
-            val clipped = node.animatingLayout || (node.singleLine && !node.ellipsize)
-            if (clipped || edges != null) canvas.save()
-            if (clipped) canvas.clipRect(0f, 0f, wPx, hPx)
-            if (edges != null) canvas.translate(edges.left * density, edges.top * density)
-            if (!scene.tier2.draw(canvas, node, density, isDarkMode)) {
+            canvas.drawLabel(node, density, wPx, hPx, drawGlyphs = {
+                scene.tier2.draw(canvas, node, density, isDarkMode)
+            }) { textWidth ->
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())
                     node.text.isNotEmpty() -> primitives.drawTextFast(canvas, node, textWidth, ink())
                 }
             }
-            if (clipped || edges != null) canvas.restore()
         }
 
         if (node.isScrollable) {
-            val more = edges.draw(canvas, node.id == activeScrollId && backdropStop == 0, wPx, hPx) { target ->
+            // Clip the stretched viewport on the parent canvas so its corners stay fixed.
+            val clipSave = if (hasRadius && node.clipEnabled) {
+                canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
+            } else -1
+            val more = edges.draw(canvas, node.id == activeScrollId && !scene.backdrops.recording, wPx, hPx) { target ->
                 val scSave = target.save()
                 target.clipRect(0f, 0f, wPx, hPx)
                 val scrollX = node.scrollX
@@ -1079,6 +1073,7 @@ class ExactCanvasView(
                 if (scene.editableIds.isNotEmpty()) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
                 target.restoreToCount(scSave)
             }
+            if (clipSave >= 0) canvas.restoreToCount(clipSave)
             if (more) postInvalidateOnAnimation()
         } else if (node.children.isNotEmpty() && node.kind != KIND_SVG) {
             val clipSave = if (node.clipEnabled) {

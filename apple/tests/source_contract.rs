@@ -662,9 +662,10 @@ fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_00
 
     // D2: true LRU touch-on-hit, memory warning purge, RowRasterHost coordination, self-describing .exic disk cache.
     let lookup = part(loader, "func lookupDecoded(", "\n  }");
-    assert!(lookup.contains("touch(key)"));
-    let hits = loader.matches("if let cached = lookupDecoded(cacheKey)");
-    assert_eq!(hits.count(), 2);
+    assert!(lookup.contains("decodedOrder.remove(at: idx)\n      decodedOrder.append(key)"));
+    assert_eq!(loader.matches("lookupDecoded(cacheKey)").count(), 2);
+    assert!(loader.contains("if let cached = lookupDecoded(cacheKey)"));
+    assert!(loader.contains("if !appFile, let cached = lookupDecoded(cacheKey)"));
     assert!(loader.contains("didReceiveMemoryWarningNotification"));
     assert!(loader.contains("func setDecodedLimit("));
     assert!(loader.contains("func trimDecodedCache("));
@@ -1282,7 +1283,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let disk = include_str!("../image-pipeline/ImageDiskCache.swift");
     let video = include_str!("../video/VideoView.swift");
     let wake = include_str!("../swift/Wake.swift");
-    assert!(loader.contains("scheduler.updatePriority(jobId, to: nextPriority)"));
+    assert!(sched.contains("scheduler.updatePriority(jobId, to: nextPriority)"));
     assert!(loader.contains("let traits = UITraitCollection.current"));
     assert!(loader.contains("compatibleWith: traits"));
     assert!(img_view.contains("if Thread.isMainThread { cancel() }"));

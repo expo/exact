@@ -17,16 +17,44 @@ import android.text.TextUtils
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+internal inline fun Canvas.drawLabel(
+    node: SceneNode,
+    density: Float,
+    wPx: Float,
+    hPx: Float,
+    drawGlyphs: () -> Boolean,
+    drawText: (Float) -> Unit,
+) {
+    var saved = -1
+    if (node.animatingLayout || (node.singleLine && !node.ellipsize)) {
+        saved = save()
+        clipRect(0f, 0f, wPx, hPx)
+    }
+    // Glyph positions already include the insets. The fallback wraps at the
+    // committed content width even while the visible bounds animate.
+    if (!drawGlyphs()) {
+        var width = node.width
+        val edges = node.fieldHints
+        if (edges != null) {
+            if (saved < 0) saved = save()
+            translate(edges.left * density, edges.top * density)
+            width = node.width - edges.left - edges.right
+        }
+        drawText(width.coerceAtLeast(0f) * density)
+    }
+    if (saved >= 0) restoreToCount(saved)
+}
+
 /**
  * Reusable HWUI drawing primitives and scratch buffers owned per [ExactCanvasView] instance:
  * fills, borders, video cutout shapes, rounded hardware `BitmapShader` images, and single-line /
  * `StaticLayout` Tier-1 text.
  */
 internal class CanvasPrimitives(
-    private val density: Float,
+    val density: Float,
     val measurer: TextMeasurer,
     private val vectors: ExactVectorRenderer,
-    private val themeState: ExactThemeState,
+    val themeState: ExactThemeState,
 ) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
@@ -49,6 +77,7 @@ internal class CanvasPrimitives(
             node.children.isEmpty() &&
             node.bgColor == 0 &&
             (!EXACT_GRADIENTS_ENABLED || !scene.gradients.hasGradient(node.id)) &&
+            !(EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.drawn(node.id)) &&
             !hasBorder(node)
 
     /**
@@ -70,7 +99,7 @@ internal class CanvasPrimitives(
             return vectors.currentColorOf(node.id, fallbackInk, themeState.onSurfaceArgb(false), themeState.onSurfaceArgb(true))
         }
         if (depth < MAX_SCENE_DEPTH) {
-            for (id in node.children) {
+            for (id in if (PAINT_ORDER) node.readingChildren else node.children) {
                 val child = scene.nodes[id] ?: continue
                 if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || (child.bgColor ushr 24) != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.isPainted(child.id))) continue
                 val colour = contentColour(scene, child, fallbackInk, depth + 1)
@@ -449,8 +478,8 @@ internal class CanvasPrimitives(
         }
         val source = content()
         val text = if (source is String) node.layoutText(source) else source
-        // Without ellipsis, setMaxLines alone still lays out wrapped lines. Give an
-        // unclamped nowrap label its natural advance and let the canvas clip its ink.
+        if (INLINE_CONTROLS) drawPaint.density = density
+        // Without an ellipsis, setMaxLines still wraps. Give nowrap text its natural width and clip the ink.
         val lineWidth = if (node.singleLine && !node.ellipsize) {
             maxOf(widthInt, ceil(Layout.getDesiredWidth(text, drawPaint)).toInt())
         } else widthInt
@@ -472,6 +501,10 @@ internal class CanvasPrimitives(
         corner(4, n.radiusBR)
         corner(6, n.radiusBL)
         return tmpRadii
+    }
+
+    fun clipCorners(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
+        canvas.clipPath(roundPath(node, wPx, hPx))
     }
 
     private fun roundPath(n: SceneNode, wPx: Float, hPx: Float): Path {

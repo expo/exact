@@ -96,13 +96,17 @@ impl core::ops::IndexMut<usize> for SmallLines {
 pub(crate) use crate::geometry::SourceOrder;
 
 enum Phase {
-    CheckText { inline_size: bool },
+    CheckText {
+        inline_size: bool,
+    },
     ResumeCheck,
     InlineSize,
     InlineSizeAnswer,
     Collect,
     Base,
-    BaseFitAnswer(U, bool),
+    /// The offer, whether the fit sizes only the minimum, and whether the question
+    /// asked for max-content alone.
+    BaseFitAnswer(U, bool, bool),
     BaseAnswer(bool),
     Line,
     Minimum,
@@ -277,6 +281,9 @@ impl Layout {
         let children_len = ctx.tree.children(node).len();
         let empty = children_len == 0;
         let intrinsic_inline = space.needs_intrinsic_inline(s);
+        // An orthogonal parent leaves the inline fit to the child. The
+        // intrinsic pass itself measures the lines without that fit.
+        let orthogonal_fit = space.orthogonal_flow && !space.ignore_own_size[0];
         let skip_row_inline = !empty
             && c.main == 0
             && c.inner[0].is_none()
@@ -296,7 +303,11 @@ impl Layout {
             || (!skip_row_inline
                 && (!empty || check_text)
                 && (ratio_inline_floor
-                    || (c.inner[0].is_none() && (c.main == 0 || intrinsic_ratio))));
+                    || (c.inner[0].is_none()
+                        && (c.main == 0
+                            || intrinsic_ratio
+                            || orthogonal_fit
+                            || c.fits_widest_item(s, &space)))));
         let phase = if check_text {
             Phase::CheckText { inline_size }
         } else {
@@ -375,20 +386,6 @@ impl Layout {
             Phase::Collect
         }
     }
-    fn restart(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> Result<(), UnitDiagnostic> {
-        let scratch = self.take_scratch();
-        *self = Self::new_with_scratch(
-            ctx.node,
-            parent,
-            self.space.clone(),
-            ctx,
-            self.mode,
-            None,
-            self.children.restarted(ctx.node),
-            scratch,
-        )?;
-        Ok(())
-    }
     fn add_to_line(&mut self, parent: &BoxStyle, s: &BoxStyle) {
         let item = self.items.last().unwrap();
         let c = &self.c;
@@ -429,27 +426,40 @@ impl Layout {
         parent: &BoxStyle,
         style: &BoxStyle,
         fitted_inline: Option<U>,
+        walk_budget: u16,
     ) -> Option<Question> {
         let item = self.items.last().unwrap();
         if item.needs_base_measurement(style) {
+            let fitted_cross = item.cross.is_some() && !item.stretch;
+            let cross_final = (self.c.definite[0] && item.stretch)
+                || fitted_cross
+                || (!self.c.definite[0] && parent.flex_wrap == FlexWrap::Nowrap);
             let single_pass_column = self.c.main == 1
                 && (self.c.definite[0]
+                    || fitted_cross
                     || (self.c.inner[0].is_none()
                         && self.space.available[0] == Available::MaxContent))
-                && parent.flex_wrap == FlexWrap::Nowrap
+                && (parent.flex_wrap == FlexWrap::Nowrap || fitted_cross)
                 && self.space.fragmentainer.is_none();
             let natural_col = single_pass_column
                 && item.axis == 1
                 && !item.stretch_bound
-                && (self.c.definite[0] && item.stretch || !self.c.definite[0])
-                && item.cross.is_none()
+                && cross_final
+                && (fitted_cross || item.cross.is_none())
                 && !item.basis_definite
                 && fitted_inline.is_none()
                 && (style.flex_grow == 0. || self.c.inner[1].is_none())
                 && (self.c.definite[0]
                     || !item.stretch
                     || natural_width_item(ctx.tree, ctx.arena, item.node, style))
-                && natural_height_item(ctx.tree, ctx.arena, item.node, style);
+                && natural_height_column_item(
+                    ctx.tree,
+                    ctx.arena,
+                    item.node,
+                    style,
+                    !fitted_cross && ctx.prior.is_none(),
+                    walk_budget,
+                );
             let single_pass_row = self.c.main == 0
                 && matches!(parent.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
                 && self.space.fragmentainer.is_none()
@@ -475,19 +485,27 @@ impl Layout {
                 && natural_width_item(ctx.tree, ctx.arena, item.node, style);
             let q = if natural_row {
                 let space = item.base_space(style, &self.c, self.space.env);
-                Question {
-                    solver: solver(style),
-                    node: item.node,
-                    kind: QuestionKind::Layout(space),
-                }
+                item.question(style, QuestionKind::Layout(space))
             } else {
                 let mut q =
                     item.content_question(style, &self.c, ctx, self.space.env, fitted_inline);
+                let max_content_only = self.c.main == 0
+                    && item.minimum.is_none()
+                    && fitted_inline.is_none()
+                    && self.space.available[0] != Available::MinContent
+                    && item.max_content_suffices(style, &self.c);
+                if let QuestionKind::Intrinsic(input) = &mut q.kind {
+                    if max_content_only {
+                        input.max_content_only = true;
+                        self.items.last_mut().unwrap().max_content_only = true;
+                    }
+                }
                 if natural_col {
                     let QuestionKind::Measure(mut space) = q.kind else {
                         unreachable!("a block-axis flex basis needs a block measurement")
                     };
                     space.ignore_own_size[1] = false;
+                    space.ignore_own_bounds[1] &= fitted_cross || ctx.prior.is_some();
                     q.kind = QuestionKind::Layout(space);
                 }
                 q
@@ -1094,11 +1112,28 @@ impl Layout {
                         item.base = item.minimum;
                     }
                     let fit = item.fit_inline_question(s, &self.c, ctx, self.space.env, false);
+                    let max_first = item.fit_reads_max_content_first(s);
                     self.items.push(item);
-                    if let Some((offer, question, fitted_minimum)) = fit {
-                        self.phase = Phase::BaseFitAnswer(offer, fitted_minimum);
+                    if let Some((offer, mut question, fitted_minimum)) = fit {
+                        let max_first = max_first && !fitted_minimum;
+                        if let (true, QuestionKind::Intrinsic(input)) =
+                            (max_first, &mut question.kind)
+                        {
+                            input.max_content_only = true;
+                        }
+                        self.phase = Phase::BaseFitAnswer(offer, fitted_minimum, max_first);
                         finish_return!(FrameStep::Ask(question));
-                    } else if let Some(q) = self.measure_base(ctx, parent, s, None) {
+                    } else if let Some(q) = self.measure_base(
+                        ctx,
+                        parent,
+                        s,
+                        None,
+                        if ctx.prior.is_none() && budget.remaining >= 4096 {
+                            4096
+                        } else {
+                            64
+                        },
+                    ) {
                         finish_return!(FrameStep::Ask(q));
                     }
                 } else {
@@ -1253,6 +1288,8 @@ impl Layout {
                         self.phase = Phase::Line;
                         break;
                     }
+                    let skip_cross =
+                        skip_cross && !self.items[self.i].refits_inline_size(&self.c, ctx.tree);
                     if skip_cross {
                         l.main_used += i64::from(self.targets[self.i].size.raw());
                     }
@@ -1419,7 +1456,8 @@ impl Layout {
         } else {
             None
         };
-        let stretch = known.filter(|_| item.stretch).map(|v| (v, c.definite[b]));
+        let definite = c.stretches_definitely(b);
+        let stretch = known.filter(|_| item.stretch).map(|v| (v, definite));
         item.quirks_bound = self.mode == FlexMode::Quirks
             && b == 1
             && item.axis == 0
@@ -1454,9 +1492,7 @@ impl Layout {
             measure,
             item.uses_ratio_content_floor(style) && !style.leaf_sizing.is_replaced(),
         );
-        if let Some(offer) =
-            item.wrapped_cross_fit(style, c, ctx.tree, &self.space, &mut question.kind)
-        {
+        if let Some(offer) = item.cross_fit(style, c, ctx.tree, &self.space, &mut question.kind) {
             self.phase = Phase::CrossFitAnswer(offer);
         }
         FrameStep::Ask(question)

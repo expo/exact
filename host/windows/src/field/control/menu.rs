@@ -9,7 +9,7 @@ const REDO: u32 = 1;
 const SELECT_ALL: u32 = 2;
 const RECONVERT: u32 = 3;
 #[cfg(feature = "field-markdown")]
-const STYLES: [(Format, PCWSTR); 6] = [
+const STYLES: [(Format, PCWSTR); 7] = [
     (Format::Bold, w!("&Bold\tCtrl+B")),
     (Format::Italic, w!("&Italic\tCtrl+I")),
     (Format::Code, w!("Inline c&ode")),
@@ -19,15 +19,18 @@ const STYLES: [(Format, PCWSTR); 6] = [
         Format::ToggleTask,
         w!("Chec&k or uncheck task\tCtrl+Shift+Enter"),
     ),
+    (Format::Link, w!("&Add or remove link\tCtrl+K")),
 ];
 #[cfg(feature = "field-markdown")]
-const PARAGRAPHS: [(Format, PCWSTR); 6] = [
+const PARAGRAPHS: [(Format, PCWSTR); 8] = [
     (Format::Heading(1), w!("Heading &1")),
     (Format::Heading(2), w!("Heading &2")),
     (Format::Heading(3), w!("Heading &3")),
     (Format::Bullet, w!("B&ulleted list")),
     (Format::Ordered, w!("&Numbered list")),
     (Format::Quote, w!("Block &quote")),
+    (Format::Indent, w!("In&crease indent")),
+    (Format::Outdent, w!("&Decrease indent")),
 ];
 #[cfg(feature = "field-markdown")]
 const FORMAT: u32 = 4;

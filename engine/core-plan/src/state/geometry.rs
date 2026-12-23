@@ -184,17 +184,50 @@ pub fn geometry_keyboard_guide(plan: &Plan) -> bool {
     plan.resources.iter().any(|row| wants_guide(plan, row))
 }
 
-pub fn geometry_reserved(plan: &Plan) -> bool {
-    plan.resources.iter().any(|r| {
-        plan.str(r.source) == "exactGeometry" && plan.field_index(r.ty, "regions").is_some()
+pub fn reads_resource(plan: &Plan, source: &str, names: &[&str]) -> bool {
+    plan.resources.iter().any(|row| {
+        plan.str(row.source) == source
+            && named_fields(plan, row.ty).any(|(name, _)| names.contains(&name))
     })
+}
+
+#[derive(Default)]
+pub struct GeometryInsets {
+    pub reserved: bool,
+    pub observations: bool,
+    pub regions: bool,
+}
+
+/// Corner insets and view regions need more than the controller's four edges.
+pub fn geometry_insets(plan: &Plan) -> GeometryInsets {
+    let mut reads = GeometryInsets::default();
+    for row in plan
+        .resources
+        .iter()
+        .filter(|row| plan.str(row.source) == "exactGeometry")
+    {
+        for (name, ty) in named_fields(plan, row.ty) {
+            match name {
+                "regions" => reads.reserved = true,
+                "observations" => {
+                    reads.observations = true;
+                    reads.regions |= plan.type_(ty).elem.is_some_and(|id| {
+                        named_fields(plan, id).any(|(name, _)| {
+                            name == "safeAreaCorners" || view_region(name).is_some()
+                        })
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    reads
 }
 
 /// A keyboard read can be the only reason to sample a mounted controller.
 pub fn geometry_keyboard(plan: &Plan) -> bool {
-    plan.resources.iter().any(|r| {
-        plan.str(r.source) == "exactGeometry" && plan.field_index(r.ty, "keyboard").is_some()
-    }) || any_wants(plan, "observations", "keyboard")
+    reads_resource(plan, "exactGeometry", &["keyboard"])
+        || any_wants(plan, "observations", "keyboard")
         || any_wants(plan, "observations", "keyboardUndocked")
 }
 

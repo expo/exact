@@ -191,15 +191,20 @@ fn review(names: PlaylistNames) -> Result<Vec<PathBuf>, String> {
 }
 
 impl Sources for Playlist {
+    const COMMAND_BUTTONS: bool = true;
+    const SCROLL_BUTTONS: bool = true;
+    const RANGE_CONTROLS: bool = true;
     const NAMES: &'static [&'static str] = &["playlist"];
     const TEXT_EXPORT: bool = true;
     const MANIFEST: Option<&'static str> = Some(include_str!("../../../apps/player/app.json"));
     const ROOT_HORIZONTAL: bool = true;
     const MEDIA_KEYS: bool = true;
+    const FULL_SCREEN: bool = true;
     const VIDEO: bool = true;
     const MEDIA_TIME: bool = true;
     const MEDIA_SEEK: bool = true;
     const MEDIA_VOLUME: bool = true;
+    const MEDIA_RATE: bool = true;
     const SYSTEM_PLAYBACK: bool = true;
     const SYSTEM_TRACKS: bool = true;
 

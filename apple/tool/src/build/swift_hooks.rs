@@ -41,32 +41,19 @@ trait SwiftSource {
 
 impl SwiftSource for String {
     fn when(&mut self, selected: bool, source: &str) {
-        if selected {
-            self.push_str(source);
-        }
+        self.push_str(swift(selected, source, ""));
     }
 
     fn method(&mut self, attribute: &str, signature: &str, body: &str) {
-        write!(self, "  {attribute}func {signature} ").unwrap();
-        if body.is_empty() {
-            self.push_str("{}\n");
-        } else if body.starts_with('\n') {
-            writeln!(self, "{{{body}}}").unwrap();
-        } else {
-            writeln!(self, "{{ {body} }}").unwrap();
-        }
+        let pad = swift(body.is_empty() || body.starts_with('\n'), "", " ");
+        writeln!(self, "  {attribute}func {signature} {{{pad}{body}{pad}}}").unwrap();
     }
 
     fn suite_hook(&mut self, signature: &str, lines: impl Iterator<Item = &'static str>) {
-        let mut selected = lines.peekable();
-        if selected.peek().is_none() {
-            return self.method("@inline(__always) ", signature, "");
-        }
-        writeln!(self, "  func {signature} {{").unwrap();
-        for statement in selected {
-            writeln!(self, "    {statement}").unwrap();
-        }
-        self.push_str("  }\n");
+        let mut body: String = lines.flat_map(|line| ["\n    ", line]).collect();
+        let empty = body.is_empty();
+        body.when(!empty, "\n  ");
+        self.method(swift(empty, "@inline(__always) ", ""), signature, &body);
     }
 }
 
@@ -181,7 +168,8 @@ const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t
 mod gesture_hooks;
 pub(super) use exact_apple_stamp::gesture::needs_gesture_bridge;
 pub(crate) use gesture_hooks::is_gesture_commit;
-pub(super) use gesture_hooks::{plan_uses_gesture_commits, GESTURE_BRIDGE_C_HEADER};
+pub(super) use gesture_hooks::plan_uses_gesture_commits;
+pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
 
 impl SwiftHooks {
     pub(super) fn configure_window_hosts(
@@ -196,6 +184,16 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        let material_container =
+            self.material && (reloadable || selection::material_container(plan));
+        self.moving_mounts = reloadable
+            || navigation
+            || selection::moving_mounts(plan)
+            || material_container && self.row_recycle;
+        self.ordered_materials = material_container && self.moving_mounts;
+        self.recycled_glass_groups = self.ordered_materials
+            && self.row_recycle
+            && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
         self.shortcuts = reloadable || selection::shortcuts(plan);
         self.button_hints = reloadable || selection::button_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
@@ -218,6 +216,10 @@ impl SwiftHooks {
         self.route_sheet_sizes.clone_from(&plan.route_sheet_sizes);
         self.window_split_acceptance = navigation && development && self.route_split;
         self.menu_interactions |= dynamic_core;
+    }
+
+    pub(super) fn paint_layer(&self) -> &'static str {
+        swift(self.group_opacity, "independentPaint(id)", "layers[id]")
     }
 
     pub(super) fn live_routes(&self) -> bool {
@@ -292,30 +294,30 @@ pub(super) enum DeliveryHooks {
     Account,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum LayoutPan {
-    #[default]
-    None,
-    Standard,
-    Axis,
+#[derive(Clone, Copy)]
+pub(super) struct LayoutPan {
+    axis: bool,
+    selection: bool,
 }
 
-impl LayoutPan {
-    pub(super) fn for_plan(plan: &exact_plan::Plan) -> Self {
-        use exact_core_plan::presentation;
-        if !presentation::hears_pan(plan) {
-            return Self::None;
-        }
+pub(super) fn layout_pan(plan: &exact_plan::Plan, reloadable: bool) -> Option<LayoutPan> {
+    use exact_core_plan::presentation::{hears_pan, resolve};
+    use exact_core_plan::{handles, mount_parents, node_bindings, selection_binding};
+    // A region, component or slot can add children beyond the static node tree.
+    let mut candidates = mount_parents(plan).chain(plan.nodes.iter().filter_map(|n| {
+        node_bindings(plan, &n).find(|b| selection_binding(plan, b))?;
+        n.parent
+    }));
+    let under_pan = |id| {
+        std::iter::successors(Some(id), |&i| plan.node(i).parent)
+            .any(|i| handles(plan, &plan.node(i), exact_plan::EventKind::Pan))
+    };
+    hears_pan(plan).then(|| LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
-        if presentation::resolve(plan)
-            .iter()
-            .any(|(_, row)| row.touch & 6 == 6)
-        {
-            Self::Axis
-        } else {
-            Self::Standard
-        }
-    }
+        axis: resolve(plan).iter().any(|(_, row)| row.touch & 6 == 6),
+        selection: reloadable
+            || exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
+    })
 }
 
 /// Optional Swift host hooks emitted into generated `Links.swift`.
@@ -326,10 +328,12 @@ impl LayoutPan {
 #[derive(Default)]
 pub(super) struct SwiftHooks {
     pub appearance: bool,
+    pub group_opacity: bool,
     pub heading: bool,
     pub text_styles: bool,
     pub typography: bool,
     pub inline_controls: bool,
+    pub text_controls: bool,
     pub button: bool,
     pub button_face: bool,
     pub radio_segments: bool,
@@ -366,6 +370,7 @@ pub(super) struct SwiftHooks {
     pub menu_interactions: bool,
     pub select_control: bool,
     pub slider: bool,
+    pub slider_text: bool,
     pub switch_control: bool,
     pub file_picker: bool,
     pub file_cancel: bool,
@@ -373,6 +378,7 @@ pub(super) struct SwiftHooks {
     pub material: bool,
     pub progressive_blur: bool,
     pub box_shadow: bool,
+    pub keyframe_shadows: bool,
     pub transform: bool,
     pub uses_transform: bool,
     pub scroll_edge: bool,
@@ -393,6 +399,9 @@ pub(super) struct SwiftHooks {
     pub accessibility: bool,
     pub colour_scopes: bool,
     pub row_recycle: bool,
+    pub moving_mounts: bool,
+    pub ordered_materials: bool,
+    pub recycled_glass_groups: bool,
     pub row_raster: bool,
     pub worker_engine: bool,
     pub scroll: bool,
@@ -440,6 +449,7 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub app_http: bool,
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,
@@ -447,7 +457,7 @@ pub(super) struct SwiftHooks {
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
     pub gestures: bool,
     pub gesture_commits: bool,
-    pub layout_pan: LayoutPan,
+    pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub account_view: bool,
     pub in_app_abi: bool,
@@ -600,7 +610,9 @@ impl SwiftHooks {
         );
         self.emit_scroll_base(out, scroll);
         swift_sources! { out;
-            !self.scroll_touch => ["typealias SceneControlBase = UIControl\n"];
+            self.scroll_touch && !self.hrefs => ["typealias LinkFeedbackControl = UIControl\n"];
+            !self.scroll_touch && self.hrefs => ["typealias SceneControlBase = LinkFeedbackControl\n"];
+            !self.scroll_touch && !self.hrefs => ["typealias SceneControlBase = UIControl\n"];
             !self.scroll_touch && self.button => ["typealias SceneButtonBase = UIButton\n"];
             !self.row_recycle => ["typealias RowRecyclePlan = Void\ntypealias RecycledViews = Void\n"];
             self.sdui => ["typealias ExactSduiHostRef = ExactSduiSessionBridge\n"]
@@ -613,11 +625,8 @@ impl SwiftHooks {
             (true, false) => "buttonFace(id)",
             _ => "",
         };
-        writeln!(
-            out,
-            "  @inline(__always) func controlFace(_ id: UInt32) {{ {field} {button} }}"
-        )
-        .unwrap();
+        let face = format!("{field} {button}");
+        out.method("@inline(__always) ", "controlFace(_ id: UInt32)", &face);
         if !self.text_styles {
             // NSString compares UTF-16 code units literally and keeps the UTF-8 iterator out of Hello.
             *out += r#"  @inline(__always) func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
@@ -636,13 +645,11 @@ impl SwiftHooks {
         }
         super::world::emit_view_hooks(out, self);
         let menu_interactions = self.uses_menu_interactions();
+        let controls = self.inline_controls;
         if self.tier2_text {
             out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
             out.push_str("  func isNonInteractiveTextView(_ view: UIView) -> Bool {\n");
-            out.when(
-                self.inline_controls,
-                "    if view is InlineLabel { return false }\n",
-            );
+            out.when(controls, "    if view is InlineLabel { return false }\n");
             let interactive = swift(menu_interactions, "!hasMenuInteraction(view)", "true");
             writeln!(out, "    if view is UILabel {{ return {interactive} }}").unwrap();
             out.push_str("    guard view is GlyphTextView else { return false }\n");
@@ -656,11 +663,8 @@ impl SwiftHooks {
             out.push_str("  }\n");
         } else {
             out.push_str("  @inline(__always) func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }\n");
-            let (attribute, inline) = if self.inline_controls {
-                ("", " && !(view is InlineLabel)")
-            } else {
-                ("@inline(__always) ", "")
-            };
+            let attribute = swift(controls, "", "@inline(__always) ");
+            let inline = swift(controls, " && !(view is InlineLabel)", "");
             let menu = swift(menu_interactions, " && !hasMenuInteraction(view)", "");
             writeln!(out, "  {attribute}func isNonInteractiveTextView(_ view: UIView) -> Bool {{ view is UILabel{inline}{menu} }}").unwrap();
         }
@@ -675,13 +679,11 @@ impl SwiftHooks {
             self.heading, "headingFont(_ id: UInt32) -> UIFont?", "nil";
         }
         if self.gestures {
-            let paint = if self.appearance { "layers[id]" } else { "nil" };
             gesture_hooks::emit_face(out, self.transform);
             out.push_str("  @MainActor func syncReorderScene() { GestureSessionHost.forHost(self).syncReorder(in: self) }\n");
-            let _ = writeln!(
-                out,
-                "  @inline(__always) func reorderPaintLayer(_ id: UInt32) -> CALayer? {{ {paint} }}"
-            );
+            methods! { out, "@inline(__always) ";
+                self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => self.paint_layer(), "nil";
+            }
             swift_sources! { out;
                 self.row_recycle => ["  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueReorderAutoScroll(scroll, interactive: interactive) }\n"]
                     else "  @inline(__always) func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) {}\n";
@@ -700,15 +702,13 @@ impl SwiftHooks {
 "#]
                     else "  @MainActor var gestureCommit: ((UInt64, UInt32, String) -> Void)? { nil }\n";
             }
-            out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { GestureSessionHost.forHost(self).resetRecycledRow(view) }\n");
-            out.push_str("  @MainActor func detachGestureBridge(_ id: UInt32) { if let view = views[id] { ExactGestureBridge.detach(view) } }\n");
-            out.push_str("  @MainActor func detachAllGestureBridges() { views.values.forEach { ExactGestureBridge.detach($0) }; GestureSessionHost.closeHost(self) }\n");
-        } else {
-            out.push_str("  @inline(__always) func gestureFace(_ id: UInt32) {}\n");
-            out.push_str("  @inline(__always) func syncReorderScene() {}\n");
-            out.push_str("  @inline(__always) func resetRecycledGesture(_ view: UIView) {}\n");
-            out.push_str("  @inline(__always) func detachGestureBridge(_ id: UInt32) {}\n");
-            out.push_str("  @inline(__always) func detachAllGestureBridges() {}\n");
+        }
+        methods! { out, "@MainActor ";
+            self.gestures, "gestureFace(_ id: UInt32)";
+            self.gestures, "syncReorderScene()";
+            self.gestures, "resetRecycledGesture(_ view: UIView)" => "GestureSessionHost.forHost(self).resetRecycledRow(view)";
+            self.gestures, "detachGestureBridge(_ id: UInt32)" => "if let view = views[id] { ExactGestureBridge.detach(view) }";
+            self.gestures, "detachAllGestureBridges()" => "views.values.forEach { ExactGestureBridge.detach($0) }; GestureSessionHost.closeHost(self)";
         }
         if super::motion::presents_transforms(self) {
             out.push_str(TRANSFORM_FRAME_VIEW_HOOK);
@@ -724,17 +724,12 @@ impl SwiftHooks {
     }
 
     fn emit_feature_hooks(&self, out: &mut String) {
-        if self.vectors {
-            out.push_str("  @inline(__always) func addVectorTouched(_ touched: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot) {\n");
-            out.push_str("    touched.formUnion(vectorRoots(revision.vectors.map { $0.node }))\n");
-            out.when(self.vector_acceptance, "    if seeded(\"vector-extra-work\") { touched.formUnion(vectorRoots(snapshot.all)) }\n");
-            out.push_str("  }\n");
-        } else {
-            out.push_str("  @inline(__always) func loadVectorsIfNeeded() throws {}\n");
-            out.push_str("  @inline(__always) func vectorFace(_ id: UInt32) {}\n");
-            out.push_str("  @inline(__always) func addVectorTouched(_ touched: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot) {}\n");
-        }
-        methods! { out;
+        methods! { out, "@inline(__always) ";
+            self.vectors, "loadVectorsIfNeeded() throws";
+            self.vectors, "vectorFace(_ id: UInt32)";
+            self.vectors, "addVectorTouched(_ touched: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot)" =>
+                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}  ",
+                    swift(self.vector_acceptance, "    if seeded(\"vector-extra-work\") { touched.formUnion(vectorRoots(snapshot.all)) }\n", ""));
             self.vector_acceptance, "vectorAccessibilitySeed(_ view: UIView)";
             self.hrefs, "hrefFace(_ id: UInt32)";
         }
@@ -744,6 +739,8 @@ impl SwiftHooks {
             self.images, "refreshImages()";
             self.hover, "updateHover(_ view: UIView, _ node: ExactSceneNode)";
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
+            self.shortcuts, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32])" =>
+                "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }";
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
@@ -863,6 +860,9 @@ impl SwiftHooks {
     fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_shadow(out, self);
         swift_sources! { out;
+            self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
+            self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
+            self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
             self.shortcuts => [
                 include_str!("../../../swift/Shortcuts.swift"),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
@@ -1045,6 +1045,7 @@ impl SwiftHooks {
             super::captured_inputs::no_header_search(out);
         }
         window_hooks::emit_owner_hooks(out, self);
+        out.when(self.ibex_carrier && !self.app_http, super::APP_HTTP_STUB);
         out.when(self.ibex_carrier,
             "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
              func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",

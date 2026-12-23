@@ -35,7 +35,12 @@ fn only_shortcuts_and_reloadable_windows_link_key_commands() {
         hooks.configure_window_hosts(plan, navigation, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
-        source.contains("override var keyCommands")
+        let commands = source.contains("override var keyCommands");
+        assert_eq!(
+            source.contains("UIMenuSystem.main.setNeedsRebuild()"),
+            commands
+        );
+        commands
     };
     assert!(!crate::selection::native_hints(&keys));
     assert!(!crate::selection::window_keys(&keys));
@@ -800,12 +805,15 @@ fn development_templates_link_the_native_effects_a_stamped_plan_can_use() {
     ];
     let readers = |plan: &exact_plan::Plan, canvas, resident, dynamic_core| {
         let mut sources = Vec::new();
+        let mut hooks = super::super::SwiftHooks {
+            uses_transform: crate::selection::uses_box_transforms(plan),
+            ..Default::default()
+        };
         attach_effect_hosts(
+            &mut hooks,
             plan,
             canvas,
-            resident,
-            dynamic_core,
-            crate::selection::uses_box_transforms(plan),
+            resident || dynamic_core,
             &mut sources,
         );
         files

@@ -257,19 +257,19 @@ fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Na
         dark: surface.is_some_and(|s| s.dark),
         ..Palette::default()
     };
-    let nav = Navigation::read(view.snapshot, view.companion, None, palette);
-    let effect = |_| Effect::default();
-    let pixels = Vec::new();
     paint_with::<false>(
         view,
+        #[cfg(feature = "smooth-view-pictures")]
+        crate::frame::Sampling::Linear,
+        #[cfg(not(feature = "smooth-view-pictures"))]
         Default::default(),
-        &nav,
+        &Navigation::read(view.snapshot, view.companion, None, palette),
         palette,
         None,
-        pixels,
+        Vec::new(),
         native,
         None,
-        &effect,
+        &|_| Effect::default(),
         None,
         surface,
     )
@@ -1301,11 +1301,11 @@ fn text_scale(snapshot: &Snapshot, id: u32) -> u32 {
 }
 
 pub fn white_space(meta: Option<&TerminalNodeMeta>) -> WhiteSpace {
-    match meta.map_or(0, |m| m.white_space) {
-        1 => WhiteSpace::Nowrap,
-        2 => WhiteSpace::Pre,
-        3 => WhiteSpace::PreWrap,
-        4 => WhiteSpace::PreLine,
+    match meta.map(|m| (m.white_space, m.markup_markdown)) {
+        Some((1, _)) => WhiteSpace::Nowrap,
+        Some((2, _)) => WhiteSpace::Pre,
+        Some((3, _) | (0, true)) => WhiteSpace::PreWrap,
+        Some((4, _)) => WhiteSpace::PreLine,
         _ => WhiteSpace::Normal,
     }
 }

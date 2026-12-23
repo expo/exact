@@ -22,8 +22,10 @@ impl Message {
     pub fn picker_acceptance(&self) -> impl Fn(&str) -> bool {
         let activation = matches!(
             self.input,
-            Input::Up(..) | Input::Stroke("Enter" | " ", _, false)
+            Input::Up(..) | Input::MouseUp(..) | Input::Stroke("Enter" | " ", _, false)
         );
+        #[cfg(feature = "button-access")]
+        let activation = activation || self.button.as_ref().is_some_and(|button| button.invokes());
         let input = self.input;
         #[cfg(feature = "fields")]
         let input = match self.field {

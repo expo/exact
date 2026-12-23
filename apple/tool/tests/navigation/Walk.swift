@@ -59,18 +59,11 @@ extension FrameObserver {
         // The sheet scales in window coordinates. Both edges belong to the moving page.
         let guide = layer.bounds.inset(by: page.safeAreaInsets)
         let frame = port.convert(port.bounds, to: layer)
-        let checkpoint = walk.count - 1
-        if awaitingDrag, steps[checkpoint]["in-content"] != nil {
-          let y = abs(port.bounds.minY + scroll.adjustedContentInset.top)
-          let peak = walk[checkpoint]["peakSheetScrollY"] as? CGFloat ?? 0
-          walk[checkpoint]["peakSheetScrollY"] = max(peak, y)
-        }
-        var samples = walk[checkpoint]["sheetFrames"] as? [[[Double]]] ?? []
-        let sample = [rect(guide), rect(frame)]
-        if sample != samples.last {
-          samples.append(sample)
-          walk[checkpoint]["sheetFrames"] = samples
-        }
+        sampleSheetMotion(
+          layer, window, h, guide, frame,
+          scroll: awaitingDrag && steps[walkNext]["in-content"] != nil
+            ? port.bounds.minY + scroll.adjustedContentInset.top : nil,
+          trackPage: awaitingDrag && steps[walkNext]["page-drag"] != nil)
       }
       if walk.count > walkNext {
         let permit = document("\(name).\(walkNext).advance")
@@ -80,9 +73,8 @@ extension FrameObserver {
         walkNext += 1
         walkStart = CACurrentMediaTime()
         try drive(step, controller, h, window)
-        if let offset = step["scroll"].flatMap(Double.init) {
-          scroll?.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
-        }
+        if let name = step["press-bar"] { try pressBarItem(name, nav) }
+        moveWalkScroll(step, scroll, h)
         if let id = step["check-safe-frame"] {
           let checkpoint = walkNext - 1
           var positions: [[[Double]]] = []
@@ -325,6 +317,13 @@ extension FrameObserver {
           reading["sheetIdentity"] = String(describing: ObjectIdentifier(stack))
           reading["sheetFrame"] = rect(page.convert(page.bounds, to: window))
           reading["windowBounds"] = rect(window.bounds)
+          reading["windowGuide"] = rect(window.safeAreaLayoutGuide.layoutFrame)
+          reading["compactHeight"] = window.traitCollection.verticalSizeClass == .compact
+          if walkNext > 0, steps[walkNext - 1]["sheet-note"] != nil {
+            let root = controller.view!
+            reading["windowKeyboard"] = rect(
+              root.convert(root.keyboardLayoutGuide.layoutFrame, to: window))
+          }
           reading["windowBottom"] = window.safeAreaInsets.bottom
           reading["sheetBottom"] = page.safeAreaInsets.bottom
           reading["formSheet"] = stack.modalPresentationStyle == .formSheet
@@ -1016,7 +1015,7 @@ extension FrameObserver {
             revision: snapshot.header.revision, node: node.node, generation: node.generation)
           for text in ["a", "ab"] {
             edit.text = text
-            h.dirtyFields[node.node] = text
+            h.dirtyFields[node.node] = (text, .input)
             var queued = false
             let accepted = Array(text.utf8).withUnsafeBufferPointer {
               exact_session_text(session, &target, shown.raw, $0.baseAddress, $0.count, &queued)

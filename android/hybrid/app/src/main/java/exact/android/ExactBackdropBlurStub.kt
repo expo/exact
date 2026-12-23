@@ -8,12 +8,15 @@ import java.nio.ByteBuffer
 internal const val EXACT_BACKDROP_BLUR_ENABLED: Boolean = false
 
 internal class ExactBackdropBlur {
+    inline val recording: Boolean get() = false
     inline fun clear() {}
     inline fun applyTail(buf: ByteBuffer, whole: Boolean): Boolean = false
     inline fun blocksCache(id: Int): Boolean = false
     inline fun prepare(
         scene: SceneState, viewW: Int, viewH: Int, density: Float, live: Boolean,
-        drawBehind: (Canvas, Int) -> Unit,
+        drawBehind: (Canvas) -> Unit,
     ) {}
+    inline fun stopsAt(id: Int): Boolean = false
+    inline fun drawn(id: Int): Boolean = false
     inline fun draw(canvas: Canvas, id: Int) {}
 }

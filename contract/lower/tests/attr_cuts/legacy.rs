@@ -8,35 +8,35 @@ fn incompatible_replacements_keep_the_legacy_plan() {
     let legacy = [
         (
             "image \"/icon.png\" -exact-tint-color=\"red\"",
-            "2188b5806e87d0610052cf548f7e8b4f8e15f55e716b17f043c98ade9e4af384",
+            "5cebbc4619ccf9d71a49923052b753cbe2c92d9ccb300840f009d5d9ecfbae01",
         ),
         (
             "image \"/icon.png\" accent-color=\"red\"",
-            "f545c7aef5f6c839fd94ae40a06bc55c0f7024984896793b290228242c36898c",
+            "a2b0717587367662dc97858f18c772214d67ed3c84eeab46ddb716da10f8cbf1",
         ),
         (
             "image \"/icon.png\" accent-color=\"auto\"",
-            "40739053b8a845935615cea834025472152309c9e4034c1da93272a3a95284c0",
+            "2de2b9ca1eb8568ae1c620d419236e003ef410f462a82e71ffaa6e980617e27c",
         ),
         (
             "image \"symbol:add\" -exact-tint-color=\"red\"",
-            "fcf49211d8a3f63744edb617442a36099a20d8917f7696f4f18acadac6ad1a53",
+            "389b21a4bf4e6fd3aa9c2caa2cc5572bf11718ad2e99347057da7c460c4b0eaa",
         ),
         (
             "button \"OK\" -exact-tint-color=\"red\"",
-            "c1046fcfe8ade33a8e0a9e64b08b3de2ec512277e4ad79136522b25f07b22769",
+            "33394909f82e3e2964c42aa5b91a57166a128d38d422d577ae3ff0e559aad5b4",
         ),
         (
             "svg width=32 height=32 -exact-tint-color=\"red\"",
-            "a32d0bbccc3653d046056224bb039b73e5ffd352e0e5e52ef071378c5842f446",
+            "1e5a817b8391ce6884a7f1d2ce26ca748267ed1e8bcbafa399bf1e34a237ccd8",
         ),
         (
             "button \"OK\" appearance=\"none\" -exact-press-opacity=0.5",
-            "ba659f875dc50c92e16ca2e19607af00ffae8b7a55e59b21311518ff725e81e6",
+            "36b7ff2cc44b5298c7ad448d545c0de12eec0c2e362f5c2de062bf69095c83a6",
         ),
         (
             "video \"/clip.mp4\" preventsDisplaySleepDuringVideoPlayback=true",
-            "627bbeb19c6ace367fa6d4b0ab6f0d7759f5f40d22c612209fd347d9a02e4db0",
+            "32c2354b6eebef1a60aa7a39d305639542c32c4cf58870c842bc336644394967",
         ),
     ];
     for mapped in [false, true] {
@@ -128,7 +128,7 @@ component App
     for mapped in [false, true] {
         assert_eq!(
             sha(&compile(source, mapped).unwrap()),
-            "3a10f7531f5c04463e8676d62d8cbcd59c22535bd5390a41e1875a17553c0162",
+            "681cdd45cdd2f6a94c02133349fac1f4175916a6c9ad6b1b747d3049f6678405",
         );
     }
 }
@@ -138,41 +138,41 @@ fn svg_names_keep_their_legacy_rows_elsewhere() {
     let text = [
         (
             "feRadius",
-            "d004b6a42d083ba353e7432e9809191e0378937074db60f75a6cbb49c7b858d7",
+            "e818054341cdd00705217a52636025f0f09b0869bd72f583625cef9037bebe74",
         ),
         (
             "feOrder",
-            "18efc4336f2553eee127357b51f6482019b8bb87f7728542779835ea3da37037",
+            "6c336c83cab3a9a9a1c46336c5d5e02505dc3caf8f0999e88c6eed4212a3a55d",
         ),
         (
             "textX",
-            "38946acc1eb726f4614d80dfa806eae6725826f9af8292dc7a5eaee683a0cf81",
+            "f355504c3208708c9fa0fcd9245538f98546b3a4095000830f81142f6f900faf",
         ),
         (
             "textY",
-            "8ffb7c657bf4c66c5c546608a6a57ed759132f7c67ec68d0d4c7d9396b6a16dd",
+            "030feee7429d635242767c2e33ea43d81b7b72513f7651f208a5861c43c04ff1",
         ),
         (
             "textDx",
-            "122166a9cffefb1e686562b2397a0af59e3256586efc439701773f44f67190e7",
+            "c9cf1808d4ebf192513d3cff909a48ec99245771d4b79c853f252a2437992f90",
         ),
         (
             "textDy",
-            "244bcb8639fdb2ff4f31fb54a175638ebd5bcb4597321685069ca23d66099979",
+            "49e46787adb92af2604b261be24b683138ee7eef8eddba09e2969021fa9af5d4",
         ),
     ];
     let lights = [
         (
             "lightX",
-            "1b06e9fbf8edaee46d62760a7025a85f93c917fc369146fca584237a0c0e0474",
+            "417c13c2a1f8832b512c74194e4dcc6956410543ff1b5231ce866309a1edaf4c",
         ),
         (
             "lightY",
-            "20d30a17687583e825766b2def9be49e7f6c412fff5845b7d8719193c110498d",
+            "d0f0ea2f0092700e4fa8f1611c13d637a71fc240f7cbc11b8fc4d1fad0cabb68",
         ),
         (
             "lightZ",
-            "995ffc178a7264df819373fba0bd9be358972902f73d2061b16d7d635a5e8b10",
+            "aadc34ddfbf2d5cf1a6de0fb525f5f4f623f597cc8423bdaea76c03d5af497be",
         ),
     ];
     for mapped in [false, true] {

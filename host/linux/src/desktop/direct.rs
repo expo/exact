@@ -27,10 +27,36 @@ impl Wake for Signal {
     }
 }
 
+pub(super) fn font() -> text::Font {
+    text::Font {
+        row: LINE_HEIGHT as f32,
+        round: true,
+        theme: None,
+    }
+}
+
+// A direct window has no GTK main loop. Serialize desktop requests off
+// the application worker and start the pool only on the first activation.
+fn web_links() -> impl Fn(String) + Send {
+    use gtk4::gio::{AppInfo, AppLaunchContext};
+    let pool = std::cell::LazyCell::new(|| glib::ThreadPool::shared(Some(1)));
+    move |url| {
+        let open = move || {
+            if let Err(error) = AppInfo::launch_default_for_uri(&url, AppLaunchContext::NONE) {
+                eprintln!("Could not open link: {error}");
+            }
+        };
+        let queue = pool.as_ref().map_err(Clone::clone);
+        if let Err(error) = queue.and_then(|p| p.push(open)) {
+            eprintln!("Could not open link: {error}");
+        }
+    }
+}
+
 pub(super) fn run(
     display: display::Display,
     name: &str,
-    options: Options,
+    mut options: Options,
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     let (wake, woken) = UnixStream::pair().map_err(|e| e.to_string())?;
@@ -40,12 +66,9 @@ pub(super) fn run(
     let waker = Arc::new(Signal(wake)).into();
     let (input, events) = mpsc::channel();
     let (frames, pages) = unbounded();
-    let font = text::Font {
-        row: LINE_HEIGHT as f32,
-        round: true,
-        description: "Sans 10".into(),
-    };
     let channels = worker::Channels {
+        opening: options.first.as_mut().and_then(First::take_handoff),
+        open_web: Box::new(web_links()),
         scale: 1,
         drain_on_close: options.drain_on_close,
         system: Default::default(),
@@ -59,7 +82,7 @@ pub(super) fn run(
         events,
     };
     let (go, ready) = mpsc::sync_channel(1);
-    let defer = options.first.is_some();
+    let defer = options.first.as_ref().is_some_and(|s| !s.table.live);
     let mut host = Model {
         bridge: None,
         name: name.to_owned(),
@@ -80,6 +103,7 @@ pub(super) fn run(
         frame: Frame::default(),
         held: None,
         ground: paint::Ground::Solid([255; 4]),
+        ground_revision: 0,
         focused: None,
         handoff: None,
         pending: None,
@@ -101,7 +125,7 @@ pub(super) fn run(
         if defer && ready.recv().is_err() {
             return Ok(());
         }
-        launch(font, channels)
+        launch(font(), channels)
     });
     let app_id = options.direct_id.as_deref().unwrap_or(name);
     let result = display::run(display, &mut host, app_id, options.text_input);
@@ -147,6 +171,7 @@ struct Model {
     labels: RefCell<Vec<Option<paint::Slot>>>,
     fields: RefCell<HashMap<Target, paint::Field>>,
     ground: paint::Ground,
+    ground_revision: u64,
 }
 impl Model {
     fn bar_height(&self) -> i32 {
@@ -167,16 +192,13 @@ impl Model {
     }
 
     fn resize(&mut self, w: u32, h: u32, scale: u32) -> Result<(), String> {
-        let dims = (
-            if w == 0 { self.viewport.0.max(1) } else { w },
-            if h == 0 { self.viewport.1.max(1) } else { h },
-        );
-        let dims = if self.viewport == (0, 0) {
-            (if w == 0 { 800 } else { w }, if h == 0 { 600 } else { h })
-        } else {
-            dims
+        let (old_w, old_h) = match self.viewport {
+            (0, 0) => (800, 600),
+            size => size,
         };
-        worker::dimensions(dims.0 as i32, dims.1 as i32)?;
+        let width = if w == 0 { old_w } else { w } as i32;
+        let height = if h == 0 { old_h } else { h } as i32;
+        let dims = worker::dimensions(width, height)?;
         self.passive_scroll = false;
         if refresh_labels(self.scale, scale, self.viewport != dims) {
             self.labels.borrow_mut().clear();
@@ -187,12 +209,9 @@ impl Model {
         }
         if self.viewport != dims {
             self.viewport = dims;
-            self.dirty |= self.go.is_some();
+            self.dirty |= self.first.is_some();
             self.input
-                .send(Action::Size(
-                    dims.0 as i32,
-                    dims.1 as i32 - self.bar_height(),
-                ))
+                .send(Action::Size(width, height - self.bar_height()))
                 .map_err(|_| "app stopped")?;
         }
         self.physical().map(|_| ())
@@ -216,6 +235,7 @@ impl Model {
         };
         if let Some(bg) = page.background.take() {
             self.ground = paint::Ground::new(bg, page.size)?;
+            self.ground_revision += 1;
         }
         self.ack = Some(page.receipt.id);
         self.first = None;
@@ -248,6 +268,14 @@ impl Model {
             self.bridge = Some(bridge);
         }
     }
+}
+
+pub(super) fn requested(dev: bool) -> bool {
+    !dev && std::env::var_os("EXACT_WAYLAND").is_some_and(|s| s == "direct")
+}
+
+pub(super) fn try_root<const MOTION: bool>(entry: &LaunchUrl, dev: bool) -> bool {
+    !MOTION && entry.url() == "/" && requested(dev)
 }
 
 impl Options {

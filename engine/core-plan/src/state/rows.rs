@@ -786,6 +786,13 @@ impl Rows {
                             return Ok(Some(patch));
                         }
                     }
+                    if whole && previous.len() == 0 && program.enclosing.is_empty() {
+                        if let Some(labels) =
+                            self.labels(program, forest, p, turn, parent, scope, previous)?
+                        {
+                            return Ok(Some(labels));
+                        }
+                    }
                     if let Some(updates) = self.retained_host_styles(
                         forest,
                         p,

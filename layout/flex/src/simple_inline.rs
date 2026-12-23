@@ -1,6 +1,7 @@
 //! Synchronous stack-local fast-path for simple flex containers whose subtrees are
 //! empty boxes, `natural_block_is_final()` measured leaves, or nested simple containers.
 mod abs;
+mod entry;
 mod patch;
 mod support;
 use crate::alignment::{cross_offset, share_prefix, Packing};
@@ -10,122 +11,20 @@ use crate::geometry::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use abs::{place_simple_abs_children, solve_abs_only_flex};
+use entry::solve_simple_flex_buf;
+pub(crate) use entry::try_answer_simple_flex;
 use exact_layout::*;
 use patch::{
     flex_prev_keep_serial, record_flex_child_obs, resolve_flex_child_container, try_patch_prev_flex,
 };
 use support::{
-    all_zero_edges, block_has_only_abs_children, child_layout_space, measure_leaf_cross,
-    prebuilt_info, ratio_transfer, reads_incoming_percent, resolve_border_axis, resolve_line_flex,
-    root_container_is_simple, simple_max_content_width, validate_flex_children, ContainerMetrics,
-    OptU, PrebuiltGuard, SimpleItem, SimpleLine, SmallLines, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF,
-    MAX_INLINE_DEPTH, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    all_zero_edges, block_has_only_abs_children, child_layout_space, cold_child_intrinsic,
+    fill_deferred_minimums, fill_minimum, held_max_content_width, insert_childless, leaf_widths,
+    measure_leaf_cross, prebuilt_info, ratio_transfer, reads_incoming_percent, resolve_border_axis,
+    resolve_line_flex, root_container_is_simple, simple_max_content_width, stands_at_its_size,
+    validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleItem, SimpleLine,
+    SmallLines, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
-
-#[inline]
-#[allow(clippy::too_many_arguments)]
-pub(self) fn solve_child_container(
-    child: NodeKey,
-    display: Display,
-    child_space: &ConstraintSpace,
-    provisional: Option<EstimateRevision>,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    child_prev: Option<FragmentId>,
-    budget: &mut Budget,
-    depth: u8,
-    validated: bool,
-) -> Option<FragmentId> {
-    if display == Display::Flex {
-        if cold.is_declined(child) {
-            return None;
-        }
-        let saved = core::mem::replace(&mut cold.prev, child_prev);
-        let obs_mark = cold.obs_mark();
-        let res = solve_simple_flex(
-            child,
-            child_space,
-            None,
-            provisional,
-            ctx,
-            cold,
-            budget,
-            depth - 1,
-            validated,
-        );
-        cold.prev = saved;
-        if res.is_none() {
-            cold.truncate_obs(obs_mark);
-        }
-        let transient = cold.take_transient_decline();
-        if res.is_none()
-            && !transient
-            && depth > 1
-            && child_space.available[0] != Available::MinContent
-            && child_space.available[1] != Available::MinContent
-        {
-            cold.mark_declined(child);
-        }
-        if transient {
-            cold.mark_transient_decline();
-        }
-        res
-    } else {
-        let solver = match display {
-            Display::Block => Solver::Block,
-            Display::Grid | Display::GridLanes => Solver::Grid,
-            _ => return None,
-        };
-        let child_ctx = StepContext {
-            prior: None,
-            tree: ctx.tree,
-            arena: ctx.arena,
-            node: child,
-            key: None,
-            child: None,
-            child_proof: None,
-            provisional,
-            shaping: &[],
-            inline_cache: None,
-        };
-        let qk = QuestionKind::Layout(*child_space);
-        match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
-            Ok(FrameAnswer::Layout(id)) => Some(id),
-            _ => None,
-        }
-    }
-}
-
-#[inline(never)]
-pub(crate) fn try_answer_simple_flex(
-    kind: &QuestionKind,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-    #[cfg(debug_assertions)]
-    if budget.flex_paths.is_some() {
-        return None;
-    }
-    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Flex) || cold.is_declined(ctx.node) {
-        return None;
-    }
-    let (QuestionKind::Layout(space) | QuestionKind::Measure(space)) = kind else {
-        return None;
-    };
-    let id = solve_simple_flex(
-        ctx.node,
-        space,
-        ctx.key,
-        ctx.provisional,
-        ctx,
-        cold,
-        budget,
-        MAX_INLINE_DEPTH,
-        false,
-    )?;
-    Some(Ok(FrameAnswer::Layout(id)))
-}
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -151,7 +50,7 @@ fn solve_simple_flex(
         return None;
     }
     let kids = info.children;
-    if kids.is_empty() || kids.len() > MAX_VEC_INLINE_ITEMS {
+    if kids.len() > MAX_VEC_INLINE_ITEMS {
         return None;
     }
     if let Some(pf) = cold.prev {
@@ -191,30 +90,39 @@ fn solve_simple_flex(
     };
     let (mut sole_flex, visible_kids, abs_count, has_container, any_explicit_flex_basis) =
         validate_flex_children(
-            tree, ctx.arena, node, s, a, kids, cold.prev, depth, allowed, validated,
+            tree,
+            ctx.arena,
+            node,
+            s,
+            a,
+            kids,
+            cold.prev,
+            depth,
+            allowed,
+            validated,
+            cold.answers_generally(),
         )?;
+    // A container with no in-flow item is sized by its own style alone. Validation has
+    // refused an absolute child whose containing block is not this box.
     if visible_kids == 0 {
-        if abs_count > 0 && s.position != Position::Static {
-            let obs_mark = cold.obs_mark();
-            let res = solve_abs_only_flex(
-                node,
-                s,
-                space,
-                key,
-                provisional,
-                kids,
-                abs_count,
-                ctx,
-                cold,
-                budget,
-                depth,
-            );
-            if res.is_none() {
-                cold.truncate_obs(obs_mark);
-            }
-            return res;
+        let obs_mark = cold.obs_mark();
+        let res = solve_abs_only_flex(
+            node,
+            s,
+            space,
+            key,
+            provisional,
+            kids,
+            abs_count,
+            ctx,
+            cold,
+            budget,
+            depth,
+        );
+        if res.is_none() {
+            cold.truncate_obs(obs_mark);
         }
-        return None;
+        return res;
     }
     if s.aspect_ratio.is_some() {
         return None;
@@ -287,7 +195,7 @@ fn solve_simple_flex(
             }
         }
     }
-    if s.flex_wrap == FlexWrap::Wrap && (c_inner[a].is_none() || (a == 1 && !c_definite[0])) {
+    if s.flex_wrap == FlexWrap::Wrap && a == 1 && (c_inner[1].is_none() || !c_definite[0]) {
         return None;
     }
     let col_max_content = a == 1
@@ -367,9 +275,8 @@ fn solve_simple_flex(
         1..=2 => run_buf!(2),
         3..=4 => run_buf!(4),
         5..=8 => run_buf!(8),
-        9..=MAX_INLINE_ITEMS => run_buf!(MAX_INLINE_ITEMS),
-        17..=32 if depth >= 20 => run_buf!(32),
-        33..=64 if depth >= 28 => run_buf!(64),
+        9..=MAX_INLINE_ITEMS if depth >= 16 => run_buf!(MAX_INLINE_ITEMS),
+        17..=32 if depth >= 40 => run_buf!(32),
         _ => {
             let mut items = vec![SimpleItem::EMPTY; visible_kids];
             let mut ids = if has_container {
@@ -377,7 +284,8 @@ fn solve_simple_flex(
             } else {
                 Vec::new()
             };
-            solve_simple_flex_items(
+            let mut guard = PrebuiltGuard::new(ctx.arena, &mut ids);
+            let id = solve_simple_flex_items(
                 node,
                 &info,
                 space,
@@ -389,46 +297,18 @@ fn solve_simple_flex(
                 depth,
                 &metrics,
                 &mut items,
-                &mut ids,
-            )
+                &mut guard,
+            );
+            if id.is_none() {
+                guard.keep(tree, cold);
+            }
+            id
         }
     };
     if res.is_none() {
         cold.truncate_obs(obs_mark);
     }
     res
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn solve_simple_flex_buf<const N: usize>(
-    node: NodeKey,
-    info: &NodeInfo<'_>,
-    space: &ConstraintSpace,
-    key: Option<(SpaceId, Epoch)>,
-    provisional: Option<EstimateRevision>,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-    depth: u8,
-    m: &ContainerMetrics,
-) -> Option<FragmentId> {
-    let mut items = [SimpleItem::EMPTY; N];
-    let mut ids = [None; N];
-    solve_simple_flex_items(
-        node,
-        info,
-        space,
-        key,
-        provisional,
-        ctx,
-        cold,
-        budget,
-        depth,
-        m,
-        &mut items,
-        &mut ids,
-    )
 }
 
 #[inline(never)]
@@ -445,7 +325,7 @@ fn solve_simple_flex_items(
     depth: u8,
     m: &ContainerMetrics,
     items: &mut [SimpleItem],
-    ids: &mut [Option<FragmentId>],
+    guard: &mut PrebuiltGuard<'_>,
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let s = info.style;
@@ -460,8 +340,9 @@ fn solve_simple_flex_items(
     let wrap_limit = c_inner[a];
     let prev = cold.prev;
 
-    let mut guard = PrebuiltGuard::new(ctx.arena, ids);
     let mut lines = SmallLines::new_one();
+    // How far unmeasured automatic minimums could raise the hypothetical sizes.
+    let mut bound_excess = 0i64;
     let mut n = 0usize;
 
     for &ch in kids {
@@ -599,6 +480,21 @@ fn solve_simple_flex_items(
         let cross_known = size[b]
             .or_else(|| offer.filter(|_| stretch && single_line && c_definite[b]))
             .map(|v| it.clamp(b, v));
+        // A column item that is not stretched fits its content (CSS Sizing 3 §5.2.1):
+        // its intrinsic widths, read without a layout.
+        let cross_known = match (cross_known, offer) {
+            (None, Some(offer)) if b == 0 && has_kids && !stretch && single_line => {
+                let max_w = held_max_content_width(it, space.env, ctx, cold, budget, depth);
+                match max_w {
+                    Some(w) if w > offer => crate::intrinsic::simple_min_content_width(
+                        ch, space.env, ctx, cold, budget, depth,
+                    )
+                    .map(|min_w| it.clamp(0, min_w.max(offer))),
+                    w => w,
+                }
+            }
+            (known, _) => known,
+        };
         // A wrapped column fits an auto-width item before stretching the line.
         if a == 1 && !single_line && cross_known.is_none() {
             return None;
@@ -616,6 +512,7 @@ fn solve_simple_flex_items(
         }
         it.set_basis_definite(opt_base.is_some());
         let automatic_min = cs.automatic_content_minimum(a);
+        let mut bound = None;
         let mut min_content_main = if automatic_min {
             ZERO
         } else {
@@ -660,7 +557,7 @@ fn solve_simple_flex_items(
                 && (has_kids || leaf_src.is_some())
                 && !size[a].is_some_and(|sz| base >= (sz - edges[a]).max(ZERO))
             {
-                min_content_main = patch::auto_min_for_opt_base(
+                (min_content_main, bound) = patch::auto_min_for_opt_base(
                     a,
                     base,
                     ch,
@@ -669,9 +566,10 @@ fn solve_simple_flex_items(
                     max,
                     cross_known,
                     leaf_src.as_deref().map(|v| &**v),
-                    tree,
                     space.env,
-                    cold.leaf_memos,
+                    ctx,
+                    cold,
+                    budget,
                     depth,
                 )?;
             }
@@ -688,24 +586,93 @@ fn solve_simple_flex_items(
                 it.set_needs_auto_min(false);
                 ZERO
             } else if a == 0 && cs.flex_grow > 0. && !automatic_min {
-                if cs.display != Display::Flex {
+                let max_w = if cs.display == Display::Flex {
+                    simple_max_content_width(ch, space.env, ctx, cold, budget, depth)?
+                } else if cs.display == Display::Grid {
+                    let input = IntrinsicInput {
+                        writing: Writing::default(),
+                        epoch: cinfo.epoch,
+                        env: space.env,
+                        percent_basis: item_basis,
+                        ignore_inline_bounds: cs.min_size[0] != LengthValue::Auto
+                            || cs.max_size[0] != LengthValue::Auto,
+                        max_content_only: true,
+                        ..Default::default()
+                    };
+                    cold_child_intrinsic(ctx, ch, Display::Grid, input, provisional, cold, budget)?
+                        .max_content
+                } else {
                     return None;
-                }
-                let max_w = simple_max_content_width(tree, ch, space.env, cold.leaf_memos, depth)?;
+                };
+                it.set_base_clamped(max[0].is_some_and(|m| max_w >= m));
+                (max_w - edges[0]).max(ZERO)
+            } else if let Some(max_w) = (a == 0
+                && !automatic_min
+                && cs.flex_shrink > 0.
+                && cs.display == Display::Flex
+                && c_inner[0].is_some())
+            .then(|| simple_max_content_width(ch, space.env, ctx, cold, budget, depth))
+            .flatten()
+            .filter(|w| {
+                i64::from(w.raw()) + it.margin_sum(0) > i64::from(c_inner[0].unwrap().raw())
+            }) {
+                it.set_base_clamped(max[0].is_some_and(|m| max_w >= m));
                 (max_w - edges[0]).max(ZERO)
             } else {
-                if cs.flex_grow > 0.
-                    || (c_definite[a] && (cdeps.percentage[a] != 0 || cdeps.calc[a] != 0))
-                    || (a == 1 && (!single_line || size[0].is_some()))
-                    || cs.size[a] != LengthValue::Auto
-                    || !(cs.min_size[a] == LengthValue::Auto || cs.min_size[a].is_zero_px())
-                    || cs.max_size[a] != LengthValue::Auto
+                // A column item's content height is its flex base size; growing, or held at
+                // a minimum, it is laid out again at its target in pass 3.
+                let px_min = matches!(cs.min_size[a], LengthValue::Px(_));
+                // In a column, a percentage size that did not resolve is automatic.
+                if (a == 0 && (cs.flex_grow > 0. || cs.size[a] != LengthValue::Auto))
+                    || !(cs.min_size[a] == LengthValue::Auto
+                        || cs.min_size[a].is_zero_px()
+                        || px_min)
                 {
                     return None;
                 }
+                // A row item with bounds, or whose subtree reads percentages of its width,
+                // is laid out once at its hypothetical width: its max-content width, read
+                // without a layout, held to its bounds.
+                let measured = if a == 0
+                    && (max[0].is_some() || px_min || cdeps.percentage[0] != 0)
+                    && cdeps.calc[0] == 0
+                {
+                    Some(if cs.display == Display::Grid {
+                        let input = IntrinsicInput {
+                            writing: Writing::default(),
+                            epoch: cinfo.epoch,
+                            env: space.env,
+                            percent_basis: item_basis,
+                            max_content_only: true,
+                            ..Default::default()
+                        };
+                        cold_child_intrinsic(
+                            ctx,
+                            ch,
+                            Display::Grid,
+                            input,
+                            provisional,
+                            cold,
+                            budget,
+                        )?
+                        .max_content
+                    } else {
+                        simple_max_content_width(ch, space.env, ctx, cold, budget, depth)?
+                    })
+                } else {
+                    None
+                };
+                if c_definite[a]
+                    && (cdeps.percentage[a] != 0 || cdeps.calc[a] != 0)
+                    && measured.is_none()
+                    && (a == 0 || reads_incoming_percent(tree, ch, 1, false, 8))
+                {
+                    it.set_reads_definite_main(true);
+                }
                 if stretch
                     && !(single_line && c_definite[b])
-                    && ((cdeps.percentage[b] != 0 || cdeps.calc[b] != 0)
+                    && (((cdeps.percentage[b] != 0 || cdeps.calc[b] != 0)
+                        && (b == 0 || reads_incoming_percent(tree, ch, 1, false, 8)))
                         || (a == 0
                             && cs.display == Display::Block
                             && !natural_height_item(tree, ctx.arena, ch, cs)))
@@ -730,12 +697,22 @@ fn solve_simple_flex_items(
                     probe_space.ignore_own_size[b] = b == 0;
                     probe_space.available[b] = Available::Definite(v);
                 }
+                if let Some(content) = measured {
+                    // The measure holds pixel bounds already: reaching the maximum counts as
+                    // held. An item held at its minimum needs no flex base size: a shrinking
+                    // line freezes it there (CSS Flexbox 1 §9.7 steps 2 and 4).
+                    let width = max[0].map_or(content, |m| content.min(m));
+                    it.set_base_clamped(max[0].is_some_and(|m| content >= m));
+                    probe_space.fixed[0] = Some((width, Definite(true)));
+                    probe_space.available[0] = Available::Definite(width);
+                }
                 let child_id = resolve_flex_child_container(
                     it,
                     n,
                     &probe_space,
                     provisional,
                     prev,
+                    None,
                     ctx,
                     cold,
                     budget,
@@ -746,23 +723,38 @@ fn solve_simple_flex_items(
                     ctx.arena.release(child_id);
                     return None;
                 }
+                // The probe holds the item to its maximum, so its flex base size is unknown.
+                if a == 1 && max[1].is_some_and(|m| sz[1] >= m) {
+                    it.set_base_clamped(true);
+                }
                 guard.set(n, child_id);
                 it.prebuilt_size = sz;
                 it.prebuilt_overflow = ov;
                 it.baselines = bl;
                 it.prebuilt_proof = pr;
+                if a == 1 && automatic_min && pref_ratio.is_none() && !cold.recording_obs() {
+                    let sugg = sz[1]
+                        .min(size[1].unwrap_or(U::MAX))
+                        .min(max[1].unwrap_or(U::MAX));
+                    min_content_main = (sugg - edges[1]).max(ZERO);
+                    it.set_needs_auto_min(false);
+                }
                 (sz[a] - edges[a]).max(ZERO)
             }
         } else if let Some(src) = leaf_src {
             it.set_obs_content_main(true);
             if a == 0 {
                 let known_b = cross_known.map(|v| (v - edges[1]).max(ZERO));
-                let (min_w, max_w, nat_h, bl) = measure_leaf_cached(
+                // A line that does not shrink reads no minimum; a shrinking one fills
+                // it before resolving (`fill_deferred_minimums`).
+                let defer = pref_ratio.is_none() && !cs.leaf_sizing.is_replaced();
+                let (min_w, max_w, nat_h, bl) = leaf_widths(
+                    it,
                     tree,
-                    ch,
                     src.as_ref(),
                     space.env,
-                    [None, known_b],
+                    known_b,
+                    defer,
                     cold.leaf_memos,
                 )?;
                 it.set_measured_unconstrained(true);
@@ -801,16 +793,22 @@ fn solve_simple_flex_items(
                 }
                 it.nat_h
             } else if col_max_content || c_inner[0].is_some() {
-                let (min_w, max_w, nat_h, bl) = measure_leaf_cached(
+                let defer = pref_ratio.is_none() && !cs.leaf_sizing.is_replaced();
+                let (mut min_w, max_w, nat_h, bl) = leaf_widths(
+                    it,
                     tree,
-                    ch,
                     src.as_ref(),
                     space.env,
-                    [None, None],
+                    None,
+                    defer,
                     cold.leaf_memos,
                 )?;
                 if let Some(col_inner_w) = c_inner[0] {
                     let offer_border = unit(i64::from(col_inner_w.raw()) - it.margin_sum(0));
+                    // The fit-content width reads min-content only when max-content overflows.
+                    if it.min_deferred() && offer_border < max_w + edges[0] {
+                        min_w = fill_minimum(it, tree, space.env, cold.leaf_memos)?;
+                    }
                     let fit_border =
                         it.clamp(0, offer_border.min(max_w + edges[0]).max(min_w + edges[0]));
                     let fit_w = (fit_border - edges[0]).max(ZERO);
@@ -841,6 +839,10 @@ fn solve_simple_flex_items(
                     it.nat_h = nat_h;
                     it.baselines.first = bl;
                     it.nat_block_cap = OptU::NONE;
+                    // A maximum narrower than the text wraps it.
+                    if max[0].is_some_and(|m| m < max_w + edges[0]) {
+                        return None;
+                    }
                 }
                 if automatic_min {
                     let sugg = (it.nat_h + edges[1])
@@ -858,6 +860,15 @@ fn solve_simple_flex_items(
 
         let max_content_main = max[a].unwrap_or(U::MAX) - edges[a];
         let hyp = base.min(max_content_main).max(min_content_main);
+        if let Some(bound) = bound {
+            // An unmeasured minimum is settled only by a single line that grows the item
+            // past its bound.
+            if !single_line || factor(cs.flex_grow) == 0. {
+                return None;
+            }
+            bound_excess += i64::from((bound - hyp).raw());
+        }
+        it.min_bound = OptU::from_opt(bound);
         it.base = base;
         it.min_content_main = min_content_main;
         it.hypothetical = hyp;
@@ -866,6 +877,10 @@ fn solve_simple_flex_items(
         let item_extras = it.margin_sum(a) + i64::from(edges[a].raw());
         let item_outer = item_extras + i64::from(hyp.raw());
         if !single_line {
+            // The line can break at its own content size: its first items take more.
+            if item_outer < 0 && wrap_limit.is_none() {
+                return None;
+            }
             let cur = lines.last_mut();
             if cur.end > cur.start
                 && wrap_limit.is_some_and(|lim| {
@@ -906,12 +921,12 @@ fn solve_simple_flex_items(
     }
 
     let first_hyp = lines.as_slice()[0].hyp_sum;
-    if a == 0 {
-        if let Some(offer) = fit_offer {
-            let nat_border_w = LayoutSum::from_raw(first_hyp).saturate_to_unit() + c_edges[0];
-            if nat_border_w > offer || c_max[0].is_some_and(|mx| nat_border_w > mx) {
-                return None;
-            }
+    if a == 0 && (fit_offer.is_some() || (!single_line && c_inner[0].is_none())) {
+        let nat_border_w = LayoutSum::from_raw(first_hyp).saturate_to_unit() + c_edges[0];
+        if fit_offer.is_some_and(|offer| nat_border_w > offer)
+            || c_max[0].is_some_and(|mx| nat_border_w > mx)
+        {
+            return None;
         }
     }
     let used_main = c_inner[a].unwrap_or_else(|| {
@@ -926,13 +941,41 @@ fn solve_simple_flex_items(
         let capacity = i64::from(used_main.raw()) - line.extras;
         let base_sum = line.hyp_sum - line.extras;
         let free = capacity - base_sum;
+        // The line grows (CSS Flexbox 1 §9.7 step 1) whatever the unmeasured minimums are.
+        if bound_excess > 0 && (c_inner[a].is_none() || free - bound_excess <= 0) {
+            return None;
+        }
+        if free < 0 && line.any_shrink {
+            let items = &mut items[line.start..line.end];
+            if items.iter().any(|it| it.base_clamped() && it.shrink > 0.) {
+                return None;
+            }
+            fill_deferred_minimums(items, tree, space.env, cold.leaf_memos)?;
+            if a == 0 {
+                support::fill_container_minimums(items, space.env, ctx, cold, budget, depth)?;
+            }
+        }
         if free > 0 && line.grow_total > 0. {
+            // The sole growing item takes all the room whatever its flex base size is.
+            let shares = |it: &SimpleItem| {
+                let g = factor(it.grow);
+                g > 0. && (g < 1. || g < line.grow_total)
+            };
+            if items[line.start..line.end]
+                .iter()
+                .any(|it| it.base_held_at_minimum(a) && shares(it))
+            {
+                return None;
+            }
             if !line.grow_clamped && line.grow_total >= 1. {
                 let mut shares = PhaseShares::new(free);
                 for it in items[line.start..line.end].iter_mut().rev() {
                     let share = shares.next(factor(it.grow), it.through);
                     let raw = i64::from(it.hypothetical.raw()) + share;
                     it.target = U::from_raw(raw.clamp(0, i32::MAX.into()) as i32);
+                    if it.min_bound.get().is_some_and(|bound| it.target < bound) {
+                        return None;
+                    }
                 }
             } else {
                 resolve_line_flex(&mut items[line.start..line.end], capacity, true, a)?;
@@ -952,25 +995,43 @@ fn solve_simple_flex_items(
             main_used += i64::from(it.target.raw());
             let main_border = it.target + it.edges[a];
             if it.is_container() {
-                let reuse = guard.ids[idx].is_some() && it.prebuilt_size[a] == main_border;
+                let reuse = guard.ids[idx].is_some()
+                    && it.prebuilt_size[a] == main_border
+                    && !it.reads_definite_main()
+                    && stands_at_its_size(it, a, ctx);
                 if reuse {
                     it.cross_used = it.prebuilt_size[b];
                 } else {
-                    if b == 0 && !it.cross_known.is_some() {
-                        return None;
-                    }
-                    let child_space = child_layout_space(space.env, m, it, true, None);
+                    // In a column sized at max-content, an item takes its max-content
+                    // width; a stretched one is laid out again at the line's (pass 3b).
+                    let interim = if b == 0 && !it.cross_known.is_some() {
+                        if !col_max_content {
+                            return None;
+                        }
+                        Some(if guard.ids[idx].is_some() {
+                            it.prebuilt_size[0]
+                        } else {
+                            held_max_content_width(it, space.env, ctx, cold, budget, depth)?
+                        })
+                    } else {
+                        None
+                    };
+                    let child_space = child_layout_space(space.env, m, it, true, interim);
+                    let held = cold.hold_general(interim.is_some());
                     let child_id = resolve_flex_child_container(
                         it,
                         idx,
                         &child_space,
                         provisional,
                         prev,
+                        guard.ids[idx],
                         ctx,
                         cold,
                         budget,
                         depth,
-                    )?;
+                    );
+                    cold.general_held = held;
+                    let child_id = child_id?;
                     let (sz, ov, bl, pr, oof_empty) =
                         prebuilt_info(ctx.arena, child_id, tree.style(it.node));
                     if !oof_empty {
@@ -1013,12 +1074,11 @@ fn solve_simple_flex_items(
     }
 
     let natural_cross = LayoutSum::from_raw(cross_sum).saturate_to_unit();
-    if a == 1 {
-        if let Some(offer) = fit_offer {
-            let nat_border_w = natural_cross + c_edges[0];
-            if nat_border_w > offer || c_max[0].is_some_and(|mx| nat_border_w > mx) {
-                return None;
-            }
+    if col_max_content {
+        // Items are at their max-content widths, which a narrower column would refit.
+        let limit = fit_offer.into_iter().chain(c_max[0]).min();
+        if limit.is_some_and(|limit| natural_cross + c_edges[0] > limit) {
+            return None;
         }
     }
 
@@ -1067,20 +1127,29 @@ fn solve_simple_flex_items(
             let became_definite = if !it.cross_known.is_some() {
                 let cdeps = tree.deps(it.node);
                 (cdeps.percentage[b] != 0 || cdeps.calc[b] != 0)
-                    && reads_incoming_percent(tree, it.node, b, 8)
+                    && reads_incoming_percent(tree, it.node, b, b == 1 && !it.max[1].is_some(), 8)
             } else {
                 false
             };
-            if final_cross == it.prebuilt_size[b] && !became_definite {
+            if final_cross == it.prebuilt_size[b]
+                && !became_definite
+                && (it.cross_known.is_some() || stands_at_its_size(it, b, ctx))
+            {
                 continue;
             }
-            let child_space = child_layout_space(space.env, m, it, true, Some(final_cross));
+            // A column item's height was measured at its own max-content width. At the line's
+            // width its content can be shorter, which changes the line: `None` leaves it.
+            let content_height =
+                b == 0 && !it.basis_definite() && it.prebuilt_size[1] == it.target + it.edges[1];
+            let child_space =
+                child_layout_space(space.env, m, it, !content_height, Some(final_cross));
             let child_id = resolve_flex_child_container(
                 it,
                 idx,
                 &child_space,
                 provisional,
                 prev,
+                guard.ids[idx],
                 ctx,
                 cold,
                 budget,
@@ -1088,7 +1157,7 @@ fn solve_simple_flex_items(
             )?;
             let (sz, ov, bl, pr, oof_empty) =
                 prebuilt_info(ctx.arena, child_id, tree.style(it.node));
-            if !oof_empty {
+            if !oof_empty || (content_height && sz[1] != it.prebuilt_size[1]) {
                 ctx.arena.release(child_id);
                 return None;
             }
@@ -1101,7 +1170,8 @@ fn solve_simple_flex_items(
     }
 
     // Pass 4: Place children per line and assemble parent fragment.
-    let packing = Packing::justify(s.justify_content, false);
+    let reversed = s.flex_direction == FlexDirection::RowReverse;
+    let packing = Packing::justify(s.justify_content, reversed);
     let origin = [c_pad[3] + c_border.left, c_pad[0] + c_border.top];
     let size = LayoutSize {
         width: inner[0] + c_edges[0],
@@ -1116,17 +1186,18 @@ fn solve_simple_flex_items(
     } else {
         0
     };
-    let mut placed = ChildList::with_hint(n + m.abs_count);
+    let mut placed = PlacedChildren::with_hint(ctx.arena, n + m.abs_count);
     let mut bounds = ScrollContent::default();
     let mut baselines = Baselines::default();
     let mut proved = true;
     let mut can_bookmark = cold.recording_obs() && patch::can_bookmark_flex_column(s, m, inner[1]);
-    let [m_before, m_after] = if a == 0 { [3, 1] } else { [0, 2] };
+    let [m_before, m_after] = [[3, 1], [0, 2], [1, 3]][if reversed { 2 } else { a }];
     let [c_before, c_after] = if b == 0 { [3, 1] } else { [0, 2] };
 
     for (li, line) in lines.as_slice().iter().enumerate() {
         let final_line_cross = line.cross;
         let line_len = line.end - line.start;
+        let edge = |last: bool| if last { line.end - 1 } else { line.start };
         let free_main = i64::from(used_main.raw()) - line.extras - line.main_used;
         let distribute_auto = line.auto_main_margins > 0 && free_main > 0;
         let mut main_cursor = 0i64;
@@ -1151,11 +1222,14 @@ fn solve_simple_flex_items(
             main_cursor += i64::from(it.margin[m_before].raw());
             auto_idx += usize::from(it.auto_side(m_before));
             let main_off = if distribute_auto {
-                share_prefix(free_main, auto_idx, line.auto_main_margins, false)
+                share_prefix(free_main, auto_idx, line.auto_main_margins, reversed)
             } else {
                 packing.before(idx - line.start, line_len, free_main)
             };
-            let main_pos = main_cursor + main_off;
+            let mut main_pos = main_cursor + main_off;
+            if reversed {
+                main_pos = i64::from((inner[0] - main_border).raw()) - main_pos;
+            }
             auto_idx += usize::from(it.auto_side(m_after));
             main_cursor += i64::from(main_border.raw())
                 + i64::from(it.margin[m_after].raw())
@@ -1272,20 +1346,21 @@ fn solve_simple_flex_items(
                     } else {
                         0
                     };
-                    ctx.arena.insert_leaf_in_space(
+                    let size = LayoutSize {
+                        width: w,
+                        height: h,
+                    };
+                    let bfc_block_offset =
+                        (!it.is_leaf() && it.child_display == Display::Block).then_some(ZERO);
+                    insert_childless(
+                        ctx.arena,
                         &child_space,
-                        cinfo.deps,
-                        cinfo.hints,
-                        cinfo.epoch,
+                        &cinfo,
                         it.node,
-                        LayoutSize {
-                            width: w,
-                            height: h,
-                        },
-                        it.padding,
-                        it.border,
+                        size,
+                        [it.padding, it.border],
                         bls,
-                        (!it.is_leaf() && it.child_display == Display::Block).then_some(ZERO),
+                        bfc_block_offset,
                         cproof,
                     )
                 };
@@ -1320,13 +1395,10 @@ fn solve_simple_flex_items(
                     child_proof,
                 );
             }
-            placed.push_retained(
-                ctx.arena,
-                PlacedChild {
-                    offset,
-                    fragment: child_id,
-                },
-            );
+            placed.push_retained(PlacedChild {
+                offset,
+                fragment: child_id,
+            });
             if let Some(port) = scroll_port {
                 bounds.include_in_flow(child_overflow, offset, port, [false, false]);
                 bounds.include_flow(
@@ -1342,10 +1414,10 @@ fn solve_simple_flex_items(
             } else {
                 bounds.include(child_overflow, offset);
             }
-            if li == 0 && idx == line.start {
+            if li == 0 && idx == edge(reversed) {
                 baselines.first = Some(flow_offset.y + child_bl.first.unwrap_or(h));
             }
-            if li == num_lines - 1 && idx + 1 == line.end {
+            if li == num_lines - 1 && idx == edge(!reversed) {
                 baselines.last = Some(flow_offset.y + child_bl.last.unwrap_or(h));
             }
         }
@@ -1358,7 +1430,7 @@ fn solve_simple_flex_items(
             s,
             space.env,
             size,
-            c_border,
+            [physical_sides(c_pad), c_border],
             kids,
             provisional,
             ctx,
@@ -1399,7 +1471,7 @@ fn solve_simple_flex_items(
         padding: physical_sides(c_pad),
         border: c_border,
         baselines,
-        children: placed,
+        children: placed.finish(),
         provisional,
         ..Default::default()
     };

@@ -9,6 +9,49 @@ for the build, tests and file transfers. Wait on Windows. Interactive
 tests need the signed-in desktop and run one at a time. Record
 [private desktop and foreground results separately](../../llp/1197-the-windows-host-in-exact3.rfc.md#d7-native-windows-msvc-ci-by-capability-class-and-m3-platform-order).
 
+## Build an app from source
+
+Run `exact build windows --plan --json` to check packaging offline.
+A successful check can report `state: blocked`. The toolchain has no
+Windows packager. For a plain preview with the Contract compiler and
+the Windows runner, run these commands in your app directory.
+
+```powershell
+contract build app.contract --target windows -o app.plan
+exact-windows app.plan
+```
+
+Apps with native integrations or TypeScript need their own host.
+Each guide below includes the build command.
+
+| App | Edit the interface | Edit the logic |
+| --- | --- | --- |
+| [Notes](#open-a-markdown-note) | [Search](../../apps/notes/document/search.contract) | Contract |
+| [Files](#browse-a-folder) | [Folder view](../../apps/files/app.contract) | Contract |
+| [Sheet](#calculate-a-table) | [Grid](../../apps/sheet/app.contract) | [Formulas](../../apps/sheet/app.ts) |
+| [Chat](#read-a-conversation-offline) | [Conversation](../../apps/chat/app.contract) | [History](../../apps/chat/app.ts) |
+| [Local Chat](#ask-a-local-model) | [Draft and review](../../apps/local-chat/app.contract) | [Transcript](../../apps/local-chat/app.ts) |
+| [Player](#play-local-audio-and-video) | [Playback](../../apps/player/app.contract) | [Review](../../apps/player/review.contract) |
+
+For apps with an `app.ts`, [set up the TypeScript tools](#use-a-typescript-function).
+Run the same build command after editing. If the build fails, look for
+the app path in Cargo's output. For example, this error points to line 3,
+column 10 of the Contract file.
+
+```text
+apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue`
+```
+
+To split Windows text in Contract, write `"\u000d\n"` for CRLF.
+The string `"\\r"` matches a backslash followed by r.
+[Chat](../../apps/chat/app.contract) handles CRLF, LF and CR while
+keeping the original message for copying.
+
+Windows checks the whole plan before opening a window, including
+hidden branches. It supports [dragging plain text](#drag-text-to-an-editor)
+from a packaged link. The [Notes editor](#drop-text-into-a-note)
+can accept plain text. Windows plans cannot declare drop handlers.
+
 ## Name a display window
 
 Put one `head` directly inside the root column or row. Bind its
@@ -27,6 +70,15 @@ the window the default title, **Exact**.
 [Files](../../apps/files/app.contract) includes the path within the chosen
 folder. [Sheet](../../apps/sheet/app.contract) marks applied changes as
 unsaved until you undo them all. Typing a draft leaves the title alone.
+
+## Toggle full screen
+
+Enable `full-screen` on `exact-windows` and set `Sources::FULL_SCREEN`
+to true. Press F11 with the display focused to fill its monitor.
+Press F11 again or Escape to restore the window. A maximized window
+returns maximized. The host keeps the same window and resizes its
+content. A native input keeps its own keys. Finish a pointer drag
+before switching.
 
 ## Protect a draft on close
 
@@ -84,7 +136,110 @@ cancels the drag. A committed adjustment dispatches `input` and then
 in your handler. Use `change` alone for work such as a media seek.
 The focused slider takes the arrows, Page Up, Page Down, Home and
 End before other unmodified shortcuts. Each key press makes one
-adjustment. This preview has no UI Automation range provider.
+adjustment.
+
+For Windows UI Automation, enable both `slider` and `button-access`.
+Set these two constants in your [`Sources` implementation](player/main.rs).
+
+```rust
+const COMMAND_BUTTONS: bool = true;
+const RANGE_CONTROLS: bool = true;
+```
+
+Find **Level** by name and read its [RangeValue](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingrangevalue)
+pattern. A request for 5.8 should produce 6 in this example.
+Wait for the value change or read it back after presentation.
+An accepted request can expire if the control changes before delivery.
+A drag only updates the accessible value on release. The client
+can request keyboard focus independently.
+
+Give the slider a new key when its target changes. In
+[Player](../../apps/player/app.contract), **Volume percent** stays
+with the window. Find **Playback position in seconds** again after
+each track change or replay. Check that it is enabled before seeking.
+
+## Expose command buttons to Windows UI Automation
+
+Enable the `button-access` feature and set `const COMMAND_BUTTONS: bool = true;`
+in your [`Sources` implementation](player/main.rs). Give each Contract
+button a visible title or an `aria-label` that describes the action.
+For example, [Player](../../apps/player/app.contract) names the speed
+button **Change speed. Normal**. Invoking it changes the name to
+**Change speed. 1.25 times** on the same element.
+
+When a button confirms a choice, give it a new key each time the choice
+changes. [Local Chat](../../apps/local-chat/app.contract) keys **Send once**
+by `reviewVersion`. Changing the messages or delivery options retires the
+old button. An earlier request to invoke it cannot send the revised draft.
+The draft field keeps its native identity.
+
+Changing a Contract button's `id` alone can leave an old UI Automation
+reference live. When the button changes purpose, key it by the target
+and the next action. [Files](../../apps/files/app.contract) uses the
+open file and the view the button will show.
+
+```text
+for next in [formatted ? "Source" : "Reading view"] key=`${reading}-${next}`:
+  button next press=toggleFormat aria-keyshortcuts="Control+R"
+```
+
+Use `aria-keyshortcuts` to expose keyboard commands through
+[AcceleratorKey](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids).
+The property keeps the authored spelling and the space between
+alternatives. For example, [Player](../../apps/player/app.contract)
+declares `Space MediaPlayPause` on Play. A client can read the keys
+separately from the name. In Files, look for `F5` on Refresh and
+`Control+C` on Copy name after selecting a file.
+
+The first request schedules a presentation, even in an idle window.
+A client can then find visible buttons, check their bounds and enabled
+state, request focus or invoke them. Only the active window reports
+keyboard focus. The preview supports up to one permanent native input.
+Selection state is outside this preview.
+
+A successful UI Automation request queues a command. Check the result
+on the control before sending another command. In Player, a clock
+update waits for queued commands. During the update a new request
+can return `UIA_E_INVALIDOPERATION`. A track change can also retire a
+queued command. Read the current track and action again before deciding
+whether to invoke Play or Pause. Repeating a toggle can undo the first
+request.
+
+This coordination covers the Windows provider. If you capture a
+message yourself with `Watch`, delivery still requires the same
+presentation. A clock update can expire a message you hold.
+
+[Files](files/main.rs) keeps **Filter names** as a native edit control.
+Read or set its value, then find the new buttons by their accessible
+names. An old file button expires even if clearing the filter brings
+the file back. Search results can include excerpts in their labels.
+Keep full paths and private text out of labels. Menu tracking and
+text composition block button commands. Clipboard writes still
+require focus in the active parent window.
+
+By default, buttons and sliders inside scrolling content stay private. With
+`COMMAND_BUTTONS`, set `const SCROLL_BUTTONS: bool = true;` to expose
+the visible portion of each control there too. Give list items stable
+keys and label commands with information the reader should hear.
+Player exposes track titles and formats. It leaves out directory paths.
+A command that scrolls entirely out of view expires. Find it again
+after scrolling back.
+
+From a signed-in Windows session, check the volume change and its
+notification. Change the speed, scroll to the last track and back,
+and invoke Play next. Try the old command again after closing Player.
+The test uses its own desktop and leaves playback stopped.
+
+```sh
+cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
+```
+
+Check the native filter, stale commands and shortcut menu in Files
+from a signed-in session on a private desktop.
+
+```sh
+cargo test -p exact-windows --features files --test window -- --ignored --exact desktop::files::seeded_filter_expires_folder_commands
+```
 
 ## Answer a Contract resource in a packaged app
 
@@ -174,22 +329,30 @@ directives, blank lines, leading and trailing spaces, `#` and `%`.
 Keep the list within 64 KiB. Player accepts LF or CRLF and an optional
 UTF-8 byte order mark. A missing or extra track prevents playback.
 
-Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
-queue. Once the duration appears, click the timeline or drag its thumb.
+Space activates the focused button. With no button focused, Space
+plays or pauses the track. Ctrl+Left and Ctrl+Right move through
+the queue. Once the duration appears, click the timeline or drag its thumb.
 Release to seek. Escape cancels a drag. With the timeline focused, use
 the arrows for one second at a time. Page Up goes forward about a tenth
 of the track. Page Down goes back. Home and End go to the ends.
 When neither slider has focus, Left and Right skip ten seconds.
-Each skip starts from the time on the screen, even if the decoder
+Press 0 to return to the start, 5 for halfway or 9 for 90 percent.
+Each digit jumps to that tenth of the track, rounded down to a whole
+second. Use the number pad with Num Lock on or a key that produces
+the digit without Shift. A jump keeps the track paused or playing.
+
+Each ten-second skip starts from the time on the screen, even if the decoder
 is still catching up. The timeline and buttons work while paused too.
 Player aims for the start or the last full second near the ends. The decoder
 can land nearby. Select a track title to play it. Playback continues
 while minimized and stops at the end of the queue by default.
 
 For video, choose **Expand** or press Ctrl+E to hide the queue.
-Resize the window to give the picture more room, even while paused.
-The timeline, volume and playback controls stay available. Press
-Escape or choose **Show queue** to return to the playing row.
+Press F11 to fill the monitor, even while paused. The video can
+use the extra space. The timeline, volume and playback controls
+stay together near the centre. Press Escape once
+to restore the window. Press it again or choose **Show queue**
+to return to the playing row.
 Changing tracks also brings the queue back. The picture scales
 from a frame of at most 960 by 540 pixels.
 
@@ -204,20 +367,41 @@ move one percentage point at a time. Choose **Mute** or press Ctrl+M
 to silence playback. While muted, adjust the slider to choose how loud
 the next unmute will be. Both settings carry over to the next track.
 
+Choose **Speed** or press Ctrl+K to cycle through 1.25×, 1.5×,
+2×, 0.75× and 1×. Press Ctrl+Shift+K for normal speed. Each window
+keeps your choice across tracks. If the decoder declines a speed,
+**Kept** shows the previous speed for that track.
+
 Choose **Repeat off** or press Ctrl+R to cycle through **Repeat all**,
 **Repeat one** and **Repeat off**. Repeat all returns to the first
 track after the last. Repeat one replays the current track until
 you change modes or select a different track. Next and Previous
-still work. A playback error stops even in repeat mode. Choose
-another track or press Play to retry.
+work in all three modes when you have more than one track.
+With one track, both stay disabled. Press Play to replay a finished
+track. A playback error stops even in repeat mode. Choose another
+track or press Play to retry.
 
-To move a track, click or Tab to **Ctrl + ↑ ↓** beside its title.
-Press Ctrl+Up or Ctrl+Down once per position. The focus follows
-the track. You can even move the playing track without restarting it.
+To finish the current track and stop, choose **Stop at end** or press
+Ctrl+Shift+R. **Cancel stop** or the same shortcut restores normal
+playback. A scheduled stop survives pausing and reordering the queue.
+The current row reads **Stops here** and then **Finished**. The track
+stops even with Repeat on. Press Play to replay it with your previous
+Repeat setting. Changing tracks or a playback error clears the stop.
+
+Choose **Move** beside a track. **First** and **Last** send it to
+either end of the queue. **Up** and **Down** move it one place.
+Choose **Done** or press Escape to hide the controls. Each move
+takes effect immediately.
+
+You can also Tab to **Move** and press Ctrl+Up or Ctrl+Down.
+Focus follows the track. Moving it keeps playback at the same time.
 To put another track immediately after it, choose **Play next**.
 Previous, Next and automatic playback follow the new order.
-**Restore order** returns to the opening order and keeps the current
-track and time.
+**Restore** returns to the opening order and keeps the current
+track and time. Choose **Undo** or press Ctrl+Z to undo one queue
+change, including a shuffle or a restore. Choose **Redo** or press
+Ctrl+Y to put it back. Player remembers the last 32 changes in this
+window. A new change clears Redo. Undo leaves saved playlists alone.
 
 With at least three tracks, choose **Shuffle** or press Ctrl+H
 in the queue. The playing or paused track moves to the top.
@@ -252,6 +436,14 @@ a percentage slider can supply the level even while paused.
 ```text
 audio track.id paused=paused volume=(level / 100) muted=muted ended=finish error=reject
 ```
+
+Set `Sources::MEDIA_RATE` to bind `playbackRate` on audio or video.
+Use 1 for normal speed. The host clamps the ratio to 0.25–4. The
+decoder can support a smaller range. After opening a track, the host
+applies the latest request before playing. A confirmed speed sends
+`ratechange` with no arguments. If the decoder declines, `error` receives
+`"playbackRate"` and the track remains playable. Keep this case separate
+from a failed track.
 
 To read directly from local files, implement `Sources::media` and return
 `MediaFiles::Selected` with private IDs mapped to
@@ -352,6 +544,12 @@ by default. Any program listening on that port can keep what it receives.
 You can keep typing while waiting for a reply. Ctrl+A selects the draft
 for replacement. Editing cancels an open review.
 
+Review puts keyboard focus on the messages to send. Press Page Down
+or End to read a long question. Escape returns to the draft. Adding or
+removing the previous exchange returns to the top of the review.
+Changing the messages, streaming or taskbar flash cancels a held
+press on **Send once**.
+
 Check the window title while working in another app. **Replying**
 changes to **Reply ready** when a complete answer arrives. After
 Stop, a failed request or an invalid answer, look for **Reply incomplete**.
@@ -413,23 +611,51 @@ a review leaves history and shows just the draft.
 Before clearing a conversation, **Models** offers **Keep chat** or
 **Clear and switch**. Switching keeps the draft. Closing the window
 clears both the chat and the draft. Press Escape at either prompt
-to go back. Typing in the editor also cancels the choice. To keep
-the complete exchanges on disk, export them first.
+to go back. Typing in the editor also cancels the choice.
 
-**Copy reply** puts just the displayed answer on the Windows
-clipboard. Clipboard history may keep a copy. **Save as .md** lets
+To keep an unsent draft, close the window and choose **Save draft…**.
+Pick a new Markdown file. This works before you connect. Saving or
+canceling leaves the window open. **Discard and close** clears the
+window. Export complete exchanges separately.
+
+Choose **Format** to read a complete reply of up to 4,096 UTF-16
+units without the Markdown marks. The [styled build](#format-read-only-markdown)
+also draws headings, emphasis and code. The reader leaves links inactive.
+Choose **Source** to see the original punctuation and link destinations.
+Changing replies or switching to your question returns to source.
+
+**Copy reply** puts just the original answer on the Windows
+clipboard. In the formatted view the button says **Copy source**. Clipboard history may keep a copy. **Save as .md** lets
 you choose a new file for the same text. Neither action includes
 your question or draft. Both require a complete answer of at most
 20,000 UTF-16 units without a null character.
 
-Choose **Export chat** to review the complete exchanges still in this
-window, oldest first. Check for a warning about missing exchanges.
+Choose **Export chat** and press Tab to reach the messages. Page Down
+scrolls the preview. Escape cancels and returns to **Export chat**.
+
+The preview lists complete exchanges in this window, oldest first.
+Check for a warning about missing exchanges.
+To keep one question and reply, open that exchange first, then choose
+**Export chat**. When the preview contains several exchanges, choose
+**Only #1** for the oldest one if that was the exchange you opened.
+The number follows the order in the preview. Check the question and
+answer before saving. **All exchanges** restores the full preview.
+An earlier pair can fit even if the latest reply is too long.
+
 Editing the draft cancels the preview. **Save .json** opens a picker
 for a new file. It contains the displayed pairs in plain text and
 excludes your draft. Open it in [Chat](#read-a-conversation-offline)
 to read and search the conversation after you close Local Chat.
-Each message must fit in 16,384 UTF-16 units with no nulls. The
-complete JSON file must fit in 64 KiB.
+
+To edit the conversation in [Notes](#open-a-markdown-note), choose
+**Use Markdown** and then **Save .md**. Local Chat puts the original
+messages under **You** and **Assistant** headings. Messages can contain
+their own headings and links. Check the selected pairs before saving.
+**Use JSON** switches back without changing the selection. Reopening
+Export chat starts in JSON.
+
+Both formats accept messages of up to 16,384 UTF-16 units with no
+nulls. The complete file must fit in 64 KiB including formatting.
 
 A slow model can exceed the default 15-second request limit. Streaming
 allows a minute of inactivity and up to 20,000 UTF-16 units of text.
@@ -509,6 +735,34 @@ To offer `copyText`, add the `copy-text` feature and grant
 grant `fs.write doc:/`. LocalForm checks both operations against the
 same packaged app.json as the request. Each needs its own press.
 
+When a button acts on a selection, give it an `id` that identifies
+the action and its target. Keep a stable `testId` for focus.
+
+```contract
+button "Copy name" id=`copy-${picked}` press=copyName testId="copy"
+```
+
+In [Files](../../apps/files/app.contract), changing the selection
+during a click cancels the copy, even if the user comes back to the
+same file before releasing the mouse. The button stays mounted so a
+second arrow key can move the selection again. Use the entry key,
+without putting the name or contents in the ID.
+
+Choose the parts of the ID that determine what leaves the app.
+[Chat](../../apps/chat/app.contract) uses the original message
+number. [Sheet](../../apps/sheet/app.contract) copies a range, so
+it includes the range address, formula view and edit position.
+Saving the whole table needs just the edit position.
+
+Use a keyed region when the whole control should be replaced.
+[Local Chat](../../apps/local-chat/app.contract) gives each review a
+version so a press on an earlier review cannot send the new message.
+
+```contract
+for version in [reviewVersion] key=version:
+  button "Send once" press=submit testId="send"
+```
+
 For a document computed in TypeScript, see the [combined provider](chat/service.rs).
 Verify the script against the plan. The host routes the declared HTTP
 operations to the local form. The worker handles the other application
@@ -538,6 +792,13 @@ Cancel returns `Ok(None)`. In `open_table`, check the selected
 path and file contents just as you would a path argument.
 The filter helps people find a file. It cannot validate a file.
 
+Enable `new-document` to offer a blank document in the Open dialog.
+Call `choose_file_or_new(title, filter, "New blank table")` in place
+of `choose_file`. Match the returned `DocumentChoice`. Open the path
+only for `Open(path)`. Build an in-memory document for `New` and exit
+on `Cancel`. [Sheet](sheet/main.rs) uses the same parser for a new
+table and an imported TSV.
+
 Use `choose(title, Some(filter))` for multiple files and
 `choose(title, None)` for one folder. Both return an empty list
 on cancellation.
@@ -546,6 +807,14 @@ on cancellation.
 
 Build [Chat history](../../apps/chat/app.contract) with the same TypeScript
 tools as [Sheet](#calculate-a-table).
+
+With Windows UI Automation, find **Search messages** and set its value.
+Look up the visible message buttons again after each search. Each name
+includes the author, original message number and the same preview the
+list displays, up to 96 UTF-16 units of message text. An attachment
+without a caption says **Image**. Invoke a row to select it. Its name
+now ends with **selected**. Open the message to read beyond the preview.
+Button names never include attachment data.
 
 ```powershell
 cargo build --release -p exact-windows --features chat --bin exact-chat
@@ -565,9 +834,28 @@ messages in 1 MiB, with up to 16,384 UTF-16 units per message.
 Tool calls and separate reasoning fields are unsupported.
 
 A message can include an [images array](https://docs.ollama.com/capabilities/vision)
-of up to eight base64 strings. Choose **View image** or press Right
-outside the search field. Use Left and Right to move between images.
-Escape returns to the text. Open still PNG, JPEG or WebP images up to
+of up to eight base64 strings. If the file contains attachments,
+choose **With images** to see just those messages. Leave search
+empty to include images without captions. Combine this filter
+with **Replies only** or type part of a caption. **Show in chat**
+opens the surrounding conversation. **Back to results** returns
+to the filtered message.
+
+For an assistant reply up to 4,096 UTF-16 units, clear Search and
+choose **Format** above the message to read Markdown. Choose **Source**
+to see the original punctuation. Links stay inactive. The styled build
+uses the [Markdown reader](#format-read-only-markdown). Larger replies
+and the thread view always show the original text.
+
+**Copy source** and **Save note** keep the whole reply, including
+Markdown. Switching messages or searching returns to source, so a
+search can find a link destination even when Format hides it.
+
+Choose **View image** or press Right outside the search field.
+Choose **Expand** or press Ctrl+E to give the picture more room.
+Left and Right move between images. Press Escape to bring back
+the message list and again to read the text. **Back to text**
+returns in one step. Open still PNG, JPEG or WebP images up to
 4 megapixels. The reader never follows a path or URL from the file.
 Copy and Save note take only the message text.
 
@@ -579,6 +867,12 @@ matches in that message. Press Enter in the field or choose **Next**
 to see the next passage within this message. Press F3 to continue
 through all matching messages or Shift+F3 to go back, even while
 typing in Search. Both directions wrap within the current results.
+
+In a message with several lines, choose **Read here** to highlight
+the matching line in the message. Page Up and Page Down let you
+read around it. The highlight follows **Next** and F3. Choose
+**From top** to return to the beginning. A long line can wrap
+onto several pages. The reader goes to the start of that line.
 Copy and Save note still use the entire message. Press Ctrl+A and
 Backspace to clear the field. Tab returns to the conversation.
 
@@ -593,17 +887,20 @@ top. To give each message its own scroll position in Contract, key
 the reading pane by message number and focus its scroll box.
 
 Choose **Read thread** or press Ctrl+R outside the search field
-to read consecutive messages. Clear any search and turn off
-**Replies only** first. Page Up and Page Down move through the
+to read consecutive messages. From a filtered list, choose
+**Show in chat** first. In a wide window the conversation uses a
+centred reading column. The search field stays in place when you
+open **Details**. Page Up and Page Down move through the
 text, even within one long reply. Home and End go to the beginning
 and end. **Details** opens that message for images, copying or
 export. Escape returns to the message where you started reading.
 Ctrl+F starts a new search.
 
 Choose **Show in chat** or press Ctrl+Enter outside the search field
-to read the messages around a match. Use Up and Down to browse the
-conversation. **Back to results** or Ctrl+Enter takes you back to the
-same passage. Editing the search starts a new search with the same
+to read the messages around a match. Use Up and Down to browse,
+or press Ctrl+R to read the thread from that message. Press Escape
+to return to its details. From either view, **Back to results** or
+Ctrl+Enter takes you back to the same passage. Editing the search starts a new search with the same
 reply filter.
 
 Ctrl+C copies the full selected message.
@@ -618,12 +915,32 @@ The list keeps stable message numbers across filters. Enable
 to bring an offscreen row into view. Use a fixed row height for exact
 placement. The host uses estimates until it measures other rows.
 
+To move keyboard focus to a virtualized row, give its button a
+unique id that matches the string key. Reveal the row first.
+
+```text
+    scrollIntoView("entries", item.id, block="nearest")
+    focus(item.id)
+```
+
+When the button mounts, the display tries the focus request once
+more. Scrolling elsewhere or moving focus cancels the request.
+
 ## Calculate a table
 
 [Sheet](../../apps/sheet/app.contract) opens a local TSV or CSV file.
+To start without a file, run Sheet and choose **New blank table**.
+Select one cell with an empty draft. **Add row** takes you to a new
+row at the bottom in the same column. **Add column** takes you to the
+right edge in the same row. Press Ctrl+Z in the grid to undo either
+change. Choose **Save a copy** to keep the expanded table.
+
 [TypeScript](../../apps/sheet/app.ts) calculates numeric cells,
 references such as `=B2*C2`, and sums such as `=SUM(D2:D7)`. Arithmetic
 supports parentheses, addition, subtraction, multiplication and division.
+Use `%` inside a formula to divide the preceding value by 100. It binds
+before multiplication and division, so `=5/25%` gives 20. Enter `=25%`
+for the number 0.25. Without the equals sign, `25%` is a label.
 Formulas use floating-point numbers and show up to 12 significant digits.
 
 Use the [pinned TypeScript tools](../../llp/1252-native-macos-appkit-host.rfc.md)
@@ -641,12 +958,22 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 .\target\release\exact-sheet.exe
 ```
 
-Choose one local TSV or CSV file, or pass its path at launch.
-For a guided example, choose [Market.tsv](../../apps/sheet/Market.tsv).
+Choose **New blank table** in the Open dialog to start with six
+columns and 20 rows. Select A1, type `=2*3` in **New value or formula**
+and press Ctrl+Enter. Choose **Save a copy** to create a TSV.
+Nothing is written until you save.
+
+To open an existing table, choose one local TSV or CSV file or pass
+its path at launch. For a guided example, choose [Market.tsv](../../apps/sheet/Market.tsv).
 Select B2 and enter `=20+20` in **New value or formula**. Press
 Ctrl+Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
+
+To select a rectangle, click one corner and Shift-click the other.
+Keep holding Shift to move the second corner with a click or arrow
+key. Press Escape to keep only the active cell. After Find or
+**Go to**, Escape returns to your previous selection instead.
 
 To select by address, press Ctrl+F, type `D2` or `B2:D4` and choose
 **Go to**. With the keyboard, press Tab and then Enter. The last
@@ -660,14 +987,21 @@ D2 should be selected. Find searches the text shown in cells, including
 columns off screen. It ignores case. Press F3 or Shift+F3 in the grid
 to move between matches. Both directions wrap.
 
+Clear Find to step through formula errors with F3 and Shift+F3. Try
+[Tickets.tsv](../../apps/sheet/Tickets.tsv). Change E2 to
+`=ROUND(Z2*4.5%,2)` and choose **Apply**. Z2 is outside this table.
+Follow the error into the net amount and the totals. Undo the edit
+to restore the results.
+
 Ctrl+F also works in **New value or formula**. Escape leaves Find
 after a miss. F3 and Shift+F3 also work in either editor. While an
 input method is composing text, finish the composition first.
 
 Escape in the grid restores the selection you had before searching.
-If you had a draft, **Back to** also takes you there. Click a cell or
-move with the arrows to choose a new destination. Only applying the
-draft changes the table.
+If you had a draft, **Back to** also takes you there. Extending the
+range with Shift keeps the draft at its original cell. Click a cell
+or move with the arrows without Shift to choose a new destination.
+Only applying the draft changes the table.
 
 To try sorting, open [Stock.tsv](../../apps/sheet/Stock.tsv).
 Select B2 and hold Shift while pressing Down four times. Choose
@@ -678,8 +1012,10 @@ because its count is blank. Move across to G to check the batches.
 Ctrl+Z undoes the sort in one step.
 
 Select two or more cells in one column of a table without formulas.
-Sorting moves complete rows across all columns in that span. Numbers
-come first, then text, then blanks. The direction applies within
+Sorting moves complete rows across all columns in that span. One
+undo step can restore all 4,096 rows. Each row uses one UTF-16 unit
+of edit history. Numbers come first, then text, then blanks.
+The direction applies within
 the number and text groups. Equal keys keep their order. Press
 Escape to cancel. Editing the draft also cancels the choice.
 Sorting leaves the draft and the original file alone.
@@ -705,6 +1041,68 @@ Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
+Open [Expenses.tsv](../../apps/sheet/Expenses.tsv). In E2,
+`=COUNTIF($A$2:$A$6,D2)` counts two travel entries. In F2,
+`=SUMIF($A$2:$A$6,D2,$B$2:$B$6)` includes a refund and gives 20.
+Change A6 to Food. Travel rises to 24 and Food falls to 7.5.
+The two totals in F5 and F6 still agree. Undo restores the refund
+to Travel. To rebuild the groups, select E2 through F4 and press Ctrl+D.
+
+Use a cell, a decimal or a quoted label such as `"Food"` as the
+criterion. Double a quote inside a label. Sheet trims spaces,
+ignores case and compares decimals as numbers. Use `=`, `<>`, `<`,
+`<=`, `>` or `>=` before a decimal to compare numeric cells only.
+Wildcards give `#VALUE!`.
+
+Open [Tables.tsv](../../apps/sheet/Tables.tsv). D3 holds `>=3`.
+In F3, `=ROUND(AVERAGEIF($B$2:$B$6,D3,$C$2:$C$6),2)` averages bills
+for parties of three or more and rounds to the nearest cent.
+Change B6 from 2 to 5. E3 rises from two
+tables to three and the average falls from 84 to 64. Undo restores both.
+
+SUMIF and AVERAGEIF read amounts only for matching cells. They include
+zero and skip labels and blanks. An average with no numbers gives
+`#DIV/0!`. Use two rectangles of the same shape. Omit the last range
+to sum or average the matching numbers in the first range.
+
+For several conditions, open [Sales.tsv](../../apps/sheet/Sales.tsv).
+The report beside the orders groups payments by shop. In B3, change
+Late to Paid. North's total rises from 60 to 138 and its mean from
+30 to 46. All three North orders are now paid. South stays at 64.
+
+- E2 adds North's payments with
+  `=SUMIFS(C$2:C$7,A$2:A$7,D2,B$2:B$7,"Paid")`.
+- F2 uses AVERAGEIFS with the same arguments.
+- E6 counts orders with `=COUNTIFS($A$2:$A$7,$D6,$B$2:$B$7,E$5)`.
+
+Start SUMIFS and AVERAGEIFS with the amounts. Then give each range
+and its criterion together. COUNTIFS needs just the pairs. Keep all
+ranges the same shape. A cell must pass every test. Sheet checks
+them in order and skips later tests and the amount on a mismatch.
+
+To track bike trips, put the travel mode in B and distance in C,
+starting at row 2. Fill these formulas down for a running count,
+total distance and mean distance.
+
+- D2 counts trips with `=COUNTIF(B$2:B2,"Bike")`.
+- E2 adds distances with `=SUMIF(B$2:B2,"Bike",C$2:C2)`.
+- F2 averages them with `=AVERAGEIF(B$2:B2,"Bike",C$2:C2)`.
+
+Keep the first row fixed with `$`. Each new day extends the previous
+calculation. Editing an earlier distance updates the totals below.
+
+Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
+to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
+0.59. The three rounded fees add up to 1.18. Applying 4.5% to the
+total sales instead gives 1.17. To rebuild the fees, clear E3 and E4,
+select E2 through E4 and press Ctrl+D.
+
+`ROUND(value, places)` changes the value used in later calculations.
+A negative number of places rounds to the left of the decimal point.
+Sheet drops the fractional part of the places argument and rounds
+decimal ties away from zero. The input to ROUND still uses the
+floating-point result of any earlier calculations.
+
 Open [Restock.tsv](../../apps/sheet/Restock.tsv). In E2,
 `=IF(B2<C2,C2-B2,0)` orders only the missing pencils. Change B2
 from 6 to 14 and apply. E2 drops to zero and the total in F6 falls
@@ -717,12 +1115,53 @@ Only the chosen expression reads cells. For example,
 syntax of both expressions. Comparisons use the underlying numbers
 before display rounding. Use whole units for exact comparisons.
 
+To track payments, open [Invoices.tsv](../../apps/sheet/Invoices.tsv).
+In E3, `=IF(B3="Paid",0,C3-D3)` subtracts the deposit from the bill
+until the status is Paid. Change B3 from Late to Paid. The amount due
+falls from 500 to 260 and the overdue amount falls from 400 to 160.
+Undo restores both totals.
+
+Use `=` or `<>` with a quoted label on either side of the test. Sheet
+ignores case and surrounding spaces. A blank cell matches `""`. A
+number differs from a quoted label, even if it looks the same. Double
+a quote inside a label. An asterisk matches only an asterisk.
+
+To quote an order, open [Printshop.tsv](../../apps/sheet/Printshop.tsv).
+Column E finds each product's rate with
+`=XLOOKUP(C2,$A$2:$A$5,$B$2:$B$5)`. Change the poster rate in B3
+from 12 to 15. Both poster orders update and the quote rises from
+104 to 119. Press Ctrl+Z in the grid to restore the original rates.
+
+Give XLOOKUP a cell, number or quoted label and two ranges of the
+same shape. Use one row or one column. The first exact match wins.
+Text ignores case and surrounding spaces. A blank price gives zero.
+A text price gives `#VALUE!`. A missing product gives `#N/A` unless
+you supply a fourth argument, such as `=XLOOKUP(C2,A2:A5,B2:B5,0)`.
+Only use zero if a missing product should be free.
+
+For a long price list, use the same key range for each order.
+Keep both ends fixed with dollar signs when filling down.
+Sheet remembers the first match for each product it sees during
+one calculation. An edit or undo starts with fresh prices.
+
 For a total below the prices, select C2 and press Shift+Down five
 times. Choose **Sum in C8** beside the range address. This enters
 `=SUM(C2:C7)` in C8 and selects the result. Ctrl+Z removes it.
 For a row the total goes on the right. Select at least two cells
-in one row or column. The command needs an empty input and a blank
-destination inside the table.
+in one row or column. Leave the input empty. Sheet can write into
+an empty cell or add one row or column at the edge of the table.
+
+For example, open a three-row table and select B2 through B3.
+**Add sum · B4** creates row 4 and writes `=SUM(B2:B3)` in B4.
+Ctrl+Z removes both the formula and the new row. Sheet offers
+the command only when the enlarged table fits the same limits
+as a paste.
+
+To total several columns, open Budget.tsv and select B2 through C3.
+Choose **Sum 2 columns**. Row 4 shows 32 for each day. Change a lunch
+cost to update that day's total. With space below the selection, Sheet
+offers the command only when every destination is empty. One undo
+removes the entire set of totals immediately after you add them.
 
 For a running total, put `=SUM(D$2:D2)` in E2. Select E2 and press
 Shift+Down twice. Choose **Fill down** or press Ctrl+D in the grid.
@@ -781,7 +1220,7 @@ To paste past the edge, select one starting cell. **Apply** stays
 disabled. Check the destination at the bottom, then choose **Expand
 and apply**. Sheet adds only the rows and columns needed for the
 paste. Ctrl+Z in the grid restores the previous size and cells in
-one step. The table must still fit in 1,024 rows, 26 columns and
+one step. The table must still fit in 4,096 rows, 26 columns and
 6,144 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
@@ -796,7 +1235,8 @@ Ctrl+Shift+S in the grid. Choose a new `.tsv` name. The copy keeps
 formulas even when the grid shows their values. It includes empty
 cells through the last column of every row. That padding counts
 towards the 64 KiB limit. The original stays unchanged. Sheet still
-asks before discarding changes when you close the window. Choose
+asks before discarding changes when you close the window. The
+prompt appears below Find, keeping both inputs in place. Choose
 **Keep editing** or press Escape to return to the table. To discard
 the changes, tab from **Keep editing** to **Discard and close** and
 press Enter.
@@ -813,17 +1253,38 @@ row. The field keeps its own shortcuts. Copy includes hidden cells.
 To paste, match the entire selection, even for a one-cell column.
 If the draft would exceed 4,096 UTF-16 units, select a smaller range.
 
-Sheet shows up to six columns at a time. Use the arrows beside the
-column letters to browse without moving the selection. Choose **Show**
-and the cell address to return. For example, from A1 press Shift+Right
-six times to select A1 through G1. The grid shows B through G. Copy
-includes A1 even though it is out of view.
+With an empty draft, select a range to see the sum, average and
+number of numeric cells in the status line. Try B2 through B7 in
+[Market.tsv](../../apps/sheet/Market.tsv). The six quantities total
+139 and average 23.1667. Press Escape to return to one cell.
 
-Choose **Wider** to read three columns at a time. Choose **Compact**
-to return to six. Both views bring the active column back into view
-and keep the selected range, draft and edit history. The arrows
-advance by two columns in the wider view and five in the compact
-view, stopping at the edge of the table.
+The summary uses displayed values, even in formula view. It includes
+zeroes, skips labels and blanks, and reports errors in place of a
+partial total. It rounds to four decimal places and keeps tiny
+nonzero values visible. A formula can use more precision. Edit
+instructions and size warnings take priority over the summary.
+
+Sheet starts with room for six columns. Widen the window to see
+more. At 1,200 logical pixels, a table with twelve columns fits
+across the grid. Choose **Wider** to use that space for six longer
+values. **Compact** restores the twelve columns.
+
+Use the arrows beside the column letters to browse without moving
+the selection. Choose **Show** and the cell address to return.
+For example, at the starting size, press Shift+Right six times
+from A1 to select A1 through G1. The grid shows B through G.
+Copy includes A1 even though it is out of view.
+
+For a table with column names in row 1, choose **Headers**.
+Each letter stays visible beside its heading as you scroll. A blank
+heading leaves the letter alone. A formula shows its result even in
+formula view. Choose **Letters** to hide the headings. Row 1 still
+belongs to the table. Leave it out of a sort selection.
+
+Switching between **Wider** and **Compact** brings the active cell
+back into view and keeps the range, draft and edit history. When
+browsing, one column stays in view between pages. More can stay
+visible at the edge of the table.
 
 F5 switches between values and formulas. Numbers line up on the
 right. Labels, errors and formula expressions start on the left.
@@ -856,17 +1317,19 @@ with the decoded cells. CSV quotes do not disable formulas. Sheet
 keeps their source even if the calculation fails. Check the sources
 in Show formulas before using the copy in another spreadsheet.
 
-The preview opens up to 64 KiB, 1,024 rows, 26 columns and 6,144 cells.
-Count every row at the width of the widest row. A table can span
-six columns at 1,024 rows, 12 columns at 512 rows or all 26 columns
-at 236 rows. Press End to reach the last cell even when its column
-starts outside the view.
+The preview opens up to 64 KiB, 4,096 rows, 26 columns and 6,144 cells.
+Count every row at the width of the widest row. One column can hold
+4,096 readings. Two columns fit 3,072 rows, six fit 1,024 rows and
+all 26 fit 236 rows. Press End to reach the last cell even when
+its column starts outside the view.
 Omit null characters. The original file stays unchanged.
-Each change recalculates every formula. For example, if you edit
-K512 and the first formula is in L512, the worker returns just row
-512. [Contract](../../apps/sheet/app.contract) keeps the first 511
-rows. [TypeScript](../../apps/sheet/app.ts) still reads the complete
-input and edit history so formulas and exports see the whole table.
+When you edit K512, the worker can return just row 512 even if
+every row has a running total. [Contract](../../apps/sheet/app.contract)
+keeps the earlier rows up to the first formula that reads a later
+row. For example, a total in B3 that reads A512 needs a new result
+when you change A512. [TypeScript](../../apps/sheet/app.ts) still
+replays the complete input and edit history. It skips retained rows
+with only literal cells before evaluating every formula in order.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
@@ -904,6 +1367,29 @@ of those names. On import, `order()` returns indices into the original
 selection. See [Player](player/main.rs) and its
 [save action](../../apps/player/app.contract).
 
+## Drag text to an editor
+
+Enable `text-drag` on `exact-windows`, set `Sources::DRAG_TEXT` to
+`true` and grant `clipboard.write` in the packaged app. Include a
+[copy command](#keep-a-reply) so the same text is available by
+keyboard. Use a link to the reader as the mouse grip.
+
+```contract
+      link href="#reader" draggable=true dataTransfer=DataTransfer(text=content) press=readPreview:
+        text "Drag text"
+```
+
+In [Files](../../apps/files/app.contract), a click opens the reader.
+Moving the held mouse beyond the system threshold offers the open
+text to other apps. A target can read it during hover, even if the
+user then presses Escape. Only offer content the user chose to share.
+
+Windows offers a copy as Unicode text. Use a nonempty string of up
+to 64 KiB in UTF-8 without a null character. The host converts line
+breaks to CRLF without opening the clipboard. It sends no paths,
+HTML or private items. The link must stay visible with the same ID
+and presentation until the drag starts.
+
 ## Browse a folder
 
 Build [Files](../../apps/files/app.contract) on Windows.
@@ -932,10 +1418,22 @@ process's standard input handle. Its command line contains no path
 to the selected folder.
 
 Choose **A–Z** beside the folder name to reverse the order. **Z–A**
-switches back. Files sorts all names before it shows the first page.
+switches back. Files uses Windows shell order, so Day 2.md comes
+before Day 10.md. It sorts all names before showing the first page.
 Changing order clears the selection and keeps your filter and search.
 For text searches, it reads the files on the new first page.
 Back restores the parent folder's page and order.
+
+Choose **Newest on page** to see recently modified files first, with
+their dates and times in UTC. Files with unknown dates follow dated
+files. Press F5 to pick up changes made since the page opened.
+Choose **Largest on page** to see the biggest files first.
+
+Both sorts put folders after files. Choose the active sort again to
+return to name order. A single selection and its preview stay open.
+Changing the sort clears a group selection. Each page still contains
+the same names. To compare files across pages, narrow the folder search to
+128 results or fewer. Text results and **All names** stay in name order.
 
 Press Ctrl+F or click **Filter names** and type part of a name. The
 filter applies to the current page of up to 128 items. Changing the
@@ -972,12 +1470,15 @@ Each result shows the first matching line number and an excerpt.
 
 Hit and skip counts apply to this page. Try Next even if the page
 has no hits. Next, Previous and Refresh read the selected page again.
-Preview reads the file again, so its contents may have changed.
-Choose **Expand** or press Ctrl+Enter to jump to the first line
-that still matches. Press F3 or Shift+F3 to move between matching
-lines in this copy. Both wrap. A line with several matches counts
-once. If the phrase is gone, the reader shows the current text
-and says so. Escape returns to the list. Press Enter in the field
+Preview reads the file again. It highlights the first matching
+line in this copy and shows its current number. When possible,
+it shows a line of context above and below the match. If the phrase
+is gone, the preview says so and shows the updated text.
+Choose **Expand** or press Ctrl+Enter to read more. Press F3
+or Shift+F3 to move between matching lines. Both wrap. A line
+with several matches counts once. Escape returns to the list.
+The preview and reader keep the same match until you hide the
+preview or select another file. Press Enter in the field
 to switch back to searching names.
 
 Typing filters the current results immediately. Choose **Search folder**
@@ -990,6 +1491,34 @@ reach the search controls.
 Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
+
+To group files, select a file and press Shift+F10. Choose **Select
+same extension on page**. For example, selecting Walk.md also marks
+Winter.trip.MD. It skips folders, Walk.md.txt and files outside the
+filtered page. A leading dot alone gives no extension. The command
+needs at least two matches. Press Ctrl+C to copy their names in
+list order or Escape to clear the group.
+
+Select a nonempty `.md` file in a name listing. Press Enter to
+preview it and Ctrl+Enter to expand it. Press Ctrl+R for **Reading
+view**, then again for **Source**. The [styled build](#format-read-only-markdown)
+also shows headings, emphasis and code. Links stay inactive.
+**Copy source** and **Drag source** include the Markdown punctuation.
+Text search keeps the source lines so F3 can find each match.
+
+In an expanded Markdown or text file, press Left or Right to open
+the previous or next .md or .txt file on this page. The reader
+uses the current sort and filter. Each file opens in source view.
+If the file is gone or too large, keep moving with the arrows.
+Escape returns to the list with that file selected.
+
+In a text preview, choose **Copy text** or press Ctrl+Shift+C to
+copy the whole open text. This includes lines outside the window
+and leaves out search highlighting and line numbers. To pick up
+edits on disk, close and reopen the preview first. Ctrl+C copies
+the file name when the filter is out of focus. To send the open
+text directly to an editor, [drag from **Drag text**](#drag-text-to-an-editor).
+The receiving app can read the text before you release the button.
 
 In a folder with more than 128 items, press End to select the last
 row on the first page. Press Down for the first row on the next page.
@@ -1005,8 +1534,27 @@ units. A KiB is 1,024 bytes. For a range of files, the count includes
 a combined size, rounded once. A folder or unavailable item in the
 range hides the total. Refresh the page to check for size changes.
 
-To copy a list of names, select a row with an arrow. Hold Shift and
-press Up, Down, Home or End. Outside the filter, Ctrl+A selects all
+To copy a list of names, click a file or select a row with an arrow.
+Hold Shift and click the last row. A folder joins the selection
+without opening. Keep holding Shift and click another row to move
+the same end, or press Up, Down, Home or End.
+
+Ctrl-click to add or remove a single row. Ctrl+Shift-click adds
+the rows from the anchor through the clicked row. Ctrl-click
+sets the anchor to the active row.
+Use Ctrl+Shift with Up, Down, Home or End to add rows from the
+keyboard. Shift alone starts a range from the anchor and drops
+any other rows. Removing the active row makes the first remaining
+row active. Check marks identify the selected rows when you
+choose several entries.
+
+To pick separate entries with the keyboard, select the first with
+Up or Down. Hold Ctrl and use Up or Down to move the outline to
+another row. Press Ctrl+Space to add that row. Press it again to
+remove the row. Copy names follows the selection, so you can move
+the outline to inspect another row before copying.
+
+Outside the filter, Ctrl+A selects all
 matching rows on the current page, up to 128. Check the count and
 choose **Copy names** or press Ctrl+C. Paste into a text editor to
 see one name per line in list order. Clipboard history can keep a
@@ -1028,6 +1576,17 @@ Select the file with the arrows and press Enter. Press Enter again
 or Escape to close the preview. Choose **Clear** to deselect the file.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
+
+To fill the monitor, press F11 with the list or preview focused.
+Press F11 again or Escape to restore the window. If you expanded
+a preview, it stays expanded until you press Escape again.
+On a wide display, the filter stays above the list. Expanded text
+wraps in a narrower column. Pictures can use the full width.
+
+To keep several rows aligned, give them a shared Contract style.
+[Files](../../apps/files/app.contract) applies `style=[FolderColumn]`
+to lists, controls and status messages. The style sets `width="100%"`,
+`max-width=1120` and `align-self="center"`.
 
 In an image preview, choose **Expand** or press Ctrl+Enter. Left and
 Right move through pictures on the filtered page. Home and End jump
@@ -1064,6 +1623,15 @@ operate on the same collection. Consume each step with `preventDefault()`.
 Changing focus cancels the second step. A fast reply to the first
 step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
+
+With `ROOT_ARROWS`, set `Sources::BUTTON_KEYS` to bind the same
+action on buttons inside the root. In [Files](../../apps/files/app.contract)
+the root binds `keydown=navigate(-1)` and each row button binds
+`keydown=navigate(i)`. In `navigate(rowIndex: number, key: string,
+event: KeyboardEvent)`, a negative index means the key reached
+the root. Tab moves focus without requiring a second cursor in
+application state. A button listener gets one key at a time.
+Use this option only for the ordinary root arrow policy.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
 the id or test id of its permanent focus target. [Sheet](../../apps/sheet/app.contract)
@@ -1147,6 +1715,13 @@ directory open. A worker filters and sorts the names for each listing,
 then requests metadata for at most 128 entries. The Contract renders
 the visible rows and handles the page filter, selection and paging.
 
+With `file-picker` on Windows, use
+[`exact_windows::sort_file_names(&mut names)`](src/win32/choose.rs)
+on a worker before assigning row keys or selecting a page. Pass a
+`Vec<String>` of leaf names. Windows compares numbers by value and
+ignores case. Exact breaks ties by the original name. Use this order
+for display only. It can change between Windows versions.
+
 To offer a shortcut menu, enable `shortcut-menu` and set
 `contextPopover` on the trigger to the id of a `popover="auto"`
 column with `role="menu"`. Put one to 32 text buttons directly
@@ -1185,6 +1760,22 @@ without setting focus. This keeps the caret in Search. The text
 service gets the key first. A change of focus or draft revision
 cancels a pending command.
 
+For a primary click, a `press` action can take a `MouseEvent` after
+its bound arguments. In [Files](../../apps/files/app.contract),
+`press=choose(item, i)` calls
+`action choose(item: Entry, index: number, event: MouseEvent)`.
+Use `event.shiftKey` to extend the selection and `event.ctrlKey`
+to add or remove rows. The other modifiers are `altKey` and `metaKey`.
+`clientX` and `clientY` locate the release in layout pixels from
+the top left of the client area. Keyboard activation supplies false
+modifiers and zero coordinates. Windows does not supply a click count.
+
+To start with a permanent input ready for typing, add
+`autofocus=true`. Use a literal boolean. If two inputs request
+focus, the first in reading order wins. This applies once when
+the display opens. A later reply or resize leaves focus where
+the user put it. See [Notes search](../../apps/notes/document/search.contract).
+
 For two independent editors, enable `paired-fields` and set
 `const INPUTS: usize = 2;` in the display's `Sources` implementation.
 Give each field its own string and input action. Place both in fixed,
@@ -1210,8 +1801,10 @@ line breaks. A button's `aria-keyshortcuts` applies across the window.
 Derive the matching rows in Contract. Track selection with a stable
 row key to keep the same item across filters. To start at the first
 match instead, follow `query = value` with `cursor = 0` in the same
-action. After assigning the input, you can set other local states to
-number, boolean or string literals. Keep those states transient.
+action. After assigning the input, you can reset other transient
+state with number, boolean or string literals or an empty list.
+For example, Files clears selected keys with `subset = []`.
+Write the reset directly. Calls and computed lists are rejected.
 
 Windows runs your input action for each edit in order. During fast
 typing it can draw the result of several edits together. Enter and
@@ -1231,10 +1824,12 @@ focus, Windows handles text and editing shortcuts. Tab and Shift+Tab
 use the display's reading order.
 
 To reveal a row after a resource loads, use a keyed change task
-like the one in [Files](../../apps/files/app.contract). With one
-native input, the task can run one `scrollIntoView` command. Use
-literal arguments or read state and derives directly. Put the
-condition in the task gate. This keeps the task from writing the
+like the one in [Files](../../apps/files/app.contract). [Sheet](../../apps/sheet/app.contract)
+uses the same pattern with two native inputs to reveal a new row
+after recalculation. The task can run one `scrollIntoView` command. Use
+literal arguments or read state and derives directly. For example,
+`block="start", offset=-26` leaves room for the preceding 26-pixel
+row when available. Put the condition in the task gate. This keeps the task from writing the
 draft, changing focus or triggering itself.
 
 Add `submit=searchFolder` to a single-line input to handle Enter.
@@ -1269,27 +1864,73 @@ an active composition or a result over `maxlength` cancels the request.
 Build the [Notes document](../../apps/notes/document/app.contract) on Windows.
 
 ```powershell
-cargo build --release -p exact-windows-form --features format-bar,note-search
-Copy-Item target/release/exact-windows-form.exe target/release/Notes.exe
-cargo run -p contract --bin contract -- build apps/notes/document/app.contract --target windows -o target/release/Notes.plan
-.\target\release\Notes.exe
+cargo build --release -p exact-windows-form --features format-bar,note-search,field-drop --bin exact-notes
+.\target\release\exact-notes.exe
 ```
 
-Keep the executable and plan together. Choose up to eight local
+You can copy `exact-notes.exe` on its own and rename it to `Notes.exe`.
+It includes the editor and search plans. It ignores any `Notes.plan`
+left by a previous version. For a portable upgrade, close all Notes
+windows before switching executables. Keep your notes outside the
+download folder.
+
+Choose up to eight local
 `.md` files or type a new name. You can also drop the files onto
 the executable. Each opens in its own window. For example, to edit
 two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
+
+### Drop text into a note
+
+In Files, preview a small text file. Hold the left mouse button on
+**Drag text** and drag into the body of a note. Release when the
+insertion bar appears where you want the text. A copy leaves the
+original file and the clipboard alone. It leaves selected text intact.
+Press Ctrl+Z to undo the insertion and restore your selection.
+
+The optional `field-drop` feature accepts plain text from programs
+that offer a Unicode copy. The limit is 64 KiB of UTF-8 after line
+endings become LF. Scroll to the destination before dragging. Close
+Find, Replace or the outline first. If the bar disappears, aim again.
+You can also copy the text and press Ctrl+V.
 
 ### Search several notes
 
 Press Ctrl+Shift+O in the editor or choose **File → Open notes folder**.
 Pick a local folder of Markdown notes. Notes reads only the top level.
+Numbered journals appear in Windows shell order, as in Files.
 With up to 32 Markdown names (including `.MD`), you can search
-names and saved text. In a larger folder, search names only.
+names and saved text. For example, a 20 KiB journal appears as
+**Name only** beside a short note. You can search for the journal
+by name and open it. Only the short note offers a preview.
+In a larger folder, start by searching names.
 Press Enter to review the selected name, then Enter again to open
 the current file with that name. It may have changed since you
 chose the folder. The list fits up to 8,192 names and 1 MiB of
 UTF-8 including four bytes per name.
+
+To find a phrase without knowing a name, type it and choose
+**Find in text**. Check the phrase and the number of names before
+choosing **Search folder**. Notes starts at the first listed name,
+even when a name filter hides it. It searches saved text only.
+For example, search for `ferry back` in a folder of daily journals.
+
+Each pass checks up to 1,024 names or stops after 32 matching notes.
+Check the name range and skipped count even if nothing matched.
+**Continue** replaces this group and resumes with the next name.
+Open a result to edit at the chosen occurrence. To try a different
+phrase, type it in the search field and confirm a new search from
+the first name. Clear the field to return to the current group
+without reading any files. **All names** returns to the original list.
+Reopen the folder to include new names.
+
+To search a smaller group, filter the list to 32 names or fewer by
+typing part of a project name. Check the count and choose
+**Search in 3 notes** for three matches. This opens a new search
+of just those files, including any matches offscreen. Type a
+phrase to find it in the saved text. Notes over 16 KiB remain
+searchable by name. To search a different group, choose **All names**
+in the results and type another filter. This restores the original list
+with an empty search field, even if every file was skipped.
 
 Use **Choose files** to search the text of up to 32 individual
 notes in a larger folder. From the editor, press Ctrl+Shift+F or
@@ -1304,22 +1945,41 @@ name. Cancelling leaves the folder unchanged.
 To start with a picker, run `.\Notes.exe --notes-folder` for a folder
 or `.\Notes.exe --find-notes` for individual files. Text search
 reads saved copies once. It skips unreadable files, invalid UTF-8
-and files over 16 KiB. Name search checks these limits when you
-open a note. Repeat the search to refresh the list.
+and files over 16 KiB. In folder results, files over 16 KiB
+through 16 MiB remain searchable by name. Opening a name reads
+the current file under the 16 MiB editor limit. Both limits include
+any UTF-8 byte order mark. Repeat the search to refresh the list.
 
-Press Ctrl+F and type part of a name or a phrase on one line. Press
-Enter in the search field to move to the results. Use Up, Down, Home
-and End. Press Enter again to open the first matching line, or the
-start of the file for a name match.
+Type part of a name or a phrase on one line. Press Enter in
+the search field to move to the results. Home and End move the
+caret in the field and visit the first and last notes in the
+results. Use Up and Down to choose a match. Press Enter again to
+open the first match, or the start of the file for a name match.
+Ctrl+F returns to the field. Escape in the field cancels the search.
 
 In text search, choose **Preview** or press Ctrl+R
-from the results. Left and Right visit matches in this note. Page Up
-and Page Down scroll the text without changing the chosen match.
-Press Escape to return to the results with that line selected.
+from the results. The first view shows the saved Markdown source.
+Press Ctrl+R again for **Reading view**. This uses one Contract
+`text` with `markup="markdown"` for the whole note. Lists and
+checkboxes become text. Links show their labels and stay inactive.
+The [styled build](#format-read-only-markdown) also shows headings,
+emphasis and code. Choose **Source** to see the
+punctuation again. Left and Right visit matches in the source,
+including text hidden in Reading view. Page Up and Page Down scroll
+without changing the chosen match.
+
+To compare results, use **Previous note** and **Next note**, or
+Ctrl+Up and Ctrl+Down. These commands visit only the notes with a
+preview. Each opens at the first matching word in the source, or
+at the top for a name match with no matching text.
+Press Escape to return to the results with that match selected.
 Editing the search starts over at the first result.
 
 From a text result or preview, **Open note** starts the editor
-at the chosen line. If another editor holds the lock or the file
+at the chosen match in the Markdown source. For example, search for
+`ferry` in a note containing `Ferry out, ferry back`. Open Preview,
+press Right once and choose **Open note**. The caret appears before
+the second `ferry`. If another editor holds the lock or the file
 changed, the search closes without opening a replacement.
 Close the other editor and search again.
 
@@ -1332,8 +1992,14 @@ the chosen key and call `close()`. Treat a missing result as cancellation.
 Validate the returned key against the original choices before using it.
 The [Notes worker](form/src/collection.rs) keeps paths out of Contract.
 
-Pointer release, Enter and Space can return any offered key. To add
-one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
+Pointer release, Enter and Space can return any offered key. With
+`button-access` and `Sources::COMMAND_BUTTONS`, UI Automation can
+also invoke a visible button to accept a choice. Moving focus alone
+cannot return a choice. In Notes the Open button names the note and
+the matching line. When a note has several matches the name includes
+the match number. A new search retires the old button.
+
+To add one Ctrl shortcut, set `Sources::PICKER_SHORTCUT` to a lowercase ASCII
 letter and the only key the shortcut may return. In Notes the binding
 is `Some(&('n', "new"))`. The [New note button](../../apps/notes/document/search.contract)
 declares `aria-keyshortcuts="Control+N"` and returns `"new"`.
@@ -1355,7 +2021,9 @@ in a separate process. Cancel to keep working in the current window.
 **File → Close** or Ctrl+W closes just that window.
 
 Use test copies. The editor saves automatically, including on close.
-A dot before the file name means a save is pending. Choose **File → Save**
+A dot before the file name means a save is pending. Switching to
+another app asks the worker to save pending changes early. A switch
+doesn't wait for the write to finish. Choose **File → Save**
 or press Ctrl+S to save immediately. Close the first window before
 reopening the same file. The empty `.exact-lock` file can stay beside
 the note.
@@ -1383,11 +2051,23 @@ Inline code or Strikethrough. Ctrl+B and Ctrl+I toggle bold and
 italic directly. Markdown markers stay visible. Ctrl+Z undoes the
 formatting in one step.
 
+To add a link, select the label and press Ctrl+K. Type the destination
+between the parentheses. With no selection, the caret starts inside
+the empty brackets for the label. To remove a link, put the caret
+in its label and press Ctrl+K. The label stays. **Add or remove link**
+is also on the Format and right-click menus. Notes edits the Markdown
+source and leaves the destination unopened.
+
 Select several lines and press Ctrl+Shift+T to turn them into a task
 list. Blank lines between tasks stay blank. Press the shortcut again
 to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
-uncheck it. All six commands appear on both the Format menu and
-the right-click menu.
+uncheck it. Both task commands appear on the Format and right-click menus.
+
+To nest tasks, select the lines and choose **Format → Increase indent**
+or press Alt+O, then C. Each line moves in two spaces. **Decrease indent**
+(Alt+O, then D) removes up to two spaces or one tab. In a block quote,
+the indentation follows the quote marker. Ctrl+Z restores all the lines
+in one step.
 
 For a heading, put the caret anywhere on the line. Press Alt+O,
 then 1, 2 or 3 to choose a level. Repeat the same command to remove
@@ -1407,8 +2087,9 @@ Ctrl+Page Up. Both commands are on the Search menu. They skip the
 current line and wrap around. The caret lands after the heading marker.
 Headings inside quotes, code and table rows are skipped.
 
-Press Enter at the end of a bullet, task or numbered item to continue
-the list. The new task starts unchecked. Later numbers stay as written.
+Press Enter in a bullet, task or numbered item to split it at the
+caret. At the end, Enter adds another item. A new task starts
+unchecked. Later numbers stay as written. Ctrl+Z undoes the split.
 Press Enter on an empty item to finish the list. Use Shift+Enter for
 a plain line break. Lines over 4,096 UTF-8 bytes, selections, table
 rows and fenced code keep the usual line break.
@@ -1502,7 +2183,38 @@ to reset it. Resize the window or move it between displays. The controls should
 still respond where they appear. To run Hello, replace the source path with
 `apps/hello/app.contract` and use `target/hello.plan` in both commands.
 
+## Format read-only Markdown
+
+Use a single Contract label so fences and lists span the whole note.
+
+```contract
+text current.body markup="markdown" white-space="pre-wrap" width="100%" font-size=17
+```
+
+Select the Markdown runs for the Windows display. In a fresh
+PowerShell session at the repository root, build and check Notes.
+
+```powershell
+$env:RUSTFLAGS = "--cfg exact_markdown_labels"
+cargo build -p exact-windows-form --features note-search,format-bar --bin exact-windows-form
+cargo test -p exact-windows --features directwrite --test labels
+Remove-Item Env:RUSTFLAGS
+```
+
+Headings use their own size. Bold, italic, code and strikethrough
+follow the displayed text, including after emoji. Code uses Consolas.
+The label uses one ink color. Normal white space becomes pre-wrap.
+Use pre-wrap or pre to keep styles. Modes that collapse spaces and
+builds without the reader use the paragraph font. The editor still
+shows the Markdown source.
+
 ## Try native labels and button titles
+
+Painted buttons center their labels by default. For a clickable
+row, put `text-align="start"` on the button so the name and
+excerpt share a reading edge. See [Notes search](../../apps/notes/document/search.contract).
+A child can still set its own alignment, as the row numbers do
+in [Files](../../apps/files/app.contract).
 
 Build the multilingual sample on Windows. The `directwrite` feature selects
 the reference renderer for the command-line runner.

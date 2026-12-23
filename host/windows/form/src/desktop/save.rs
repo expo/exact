@@ -257,19 +257,27 @@ impl Saves {
         };
         if let Some(file) = file {
             use crate::files::Document;
-            let path = match &file {
+            let path = match file {
                 Document::New(path) => {
-                    form.create_document(path)?;
-                    path.as_path()
+                    form.create_document(&path)?;
+                    path
                 }
                 Document::Open(path) => {
-                    form.bind_document(path)?;
-                    path.as_path()
+                    form.bind_document(&path)?;
+                    path
                 }
                 #[cfg(feature = "note-search")]
                 Document::Selected(note, _) => {
-                    form.bind_selected(note)?;
-                    note.path()
+                    form.bind_selected(&note)?;
+                    note.path().to_owned()
+                }
+                #[cfg(feature = "note-search")]
+                Document::Named(names, choice) => {
+                    let note = names.choose(&choice).map_err(|_| {
+                        "Cannot open this entry. Choose a local UTF-8 Markdown file up to 16 MiB."
+                    })?;
+                    form.bind_selected(&note)?;
+                    note.path().to_owned()
                 }
             };
             saves.name = Some(path.file_name().unwrap().to_string_lossy().into_owned());
@@ -284,6 +292,10 @@ impl Saves {
             self.deadline = Some(Instant::now() + Duration::from_millis(400));
             self.report(None, Kind::Save);
         }
+    }
+
+    pub fn expedite(&mut self) {
+        self.deadline = self.deadline.map(|_| Instant::now());
     }
 
     pub fn wait(&self) -> Option<Duration> {

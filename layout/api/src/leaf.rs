@@ -328,7 +328,7 @@ impl SimpleTree {
 struct LeafFrame {
     source: Option<Source>,
     space: ConstraintSpace,
-    intrinsic: bool,
+    query: Query,
 }
 
 /// Project the formatting parent's offer into the question before cache lookup.
@@ -375,14 +375,19 @@ pub(crate) fn apply_block_offer(
 }
 
 pub(crate) fn frame(kind: &QuestionKind, source: Option<Source>) -> Box<dyn SolverFrame> {
-    let space = match kind {
-        QuestionKind::Intrinsic(i) => i.constraint_space(),
-        QuestionKind::Measure(s) | QuestionKind::Layout(s) => *s,
+    let (space, query) = match kind {
+        QuestionKind::Intrinsic(i) => (
+            i.constraint_space(),
+            Query::Intrinsic {
+                max_content_only: i.max_content_only,
+            },
+        ),
+        QuestionKind::Measure(s) | QuestionKind::Layout(s) => (*s, Query::Box),
     };
     Box::new(LeafFrame {
         source,
         space,
-        intrinsic: matches!(kind, QuestionKind::Intrinsic(_)),
+        query,
     })
 }
 
@@ -397,10 +402,13 @@ pub(crate) fn answer_inline(
     match kind {
         QuestionKind::Intrinsic(i) => {
             let space = i.constraint_space();
-            answer(source, &space, true, ctx, epoch, Some(memos), budget)
+            let query = Query::Intrinsic {
+                max_content_only: i.max_content_only,
+            };
+            answer(source, &space, query, ctx, epoch, Some(memos), budget)
         }
         QuestionKind::Measure(space) | QuestionKind::Layout(space) => {
-            answer(source, space, false, ctx, epoch, Some(memos), budget)
+            answer(source, space, Query::Box, ctx, epoch, Some(memos), budget)
         }
     }
 }
@@ -554,6 +562,54 @@ pub fn measure_leaf_cached(
     ))
 }
 
+/// A `natural_block_is_final()` leaf's unconstrained `(min_w, max_w, nat_h, baseline)`,
+/// with `min_w` only when it is known without a host question: a source that answers
+/// `unwrapped_text()` is asked for no minimum, and an invalid answer refuses. Any other
+/// source is measured in full.
+#[inline]
+pub fn measure_leaf_natural(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    src: &dyn MeasureLeaf,
+    env: EnvRevision,
+    leaf_memos: &mut Pages<LeafMemo>,
+) -> Result<Option<(Option<U>, U, U, Option<U>)>, LeafFailure> {
+    let epoch = tree.epoch(node);
+    if let Some(m) = leaf_memos.get(&node).filter(|m| {
+        m.epoch == epoch
+            && m.env == env
+            && m.max_w != NO_LEAF_UNIT
+            && baseline_safe(m.nat_baseline, m.nat_block_cap, None)
+    }) {
+        let h = U::from_raw(m.nat_h);
+        let min = (m.min_w != NO_LEAF_UNIT).then(|| U::from_raw(m.min_w));
+        return Ok(Some((
+            min,
+            U::from_raw(m.max_w),
+            h,
+            memo_baseline(m.nat_baseline, h),
+        )));
+    }
+    if let Some([w, h, b]) = src.unwrapped_text()? {
+        if w < ZERO || b < ZERO || b > h {
+            return Err(LeafFailure::InvalidReply);
+        }
+        let memo = leaf_memos.current(node, epoch, env);
+        (
+            memo.max_w,
+            memo.nat_h,
+            memo.nat_baseline,
+            memo.nat_block_cap,
+        ) = (w.raw(), h.raw(), b.raw(), NO_LEAF_UNIT);
+        if let Some(floor) = src.width_invariant_from().filter(|&f| f < w) {
+            memo.invariant_from = floor.raw();
+        }
+        return Ok(Some((None, w, h, Some(b))));
+    }
+    let measured = measure_leaf_cached(tree, node, src, env, [None, None], leaf_memos);
+    Ok(measured.map(|(min, max, h, b)| (Some(min), max, h, b)))
+}
+
 struct LeafConstraints {
     min: [U; 2],
     max: [U; 2],
@@ -617,7 +673,7 @@ impl LeafConstraints {
             }
         }
         let clamp = |a: usize, v: U| v.min(max[a]).max(min[a]);
-        let known = [0, 1].map(|a| {
+        let mut known = [0, 1].map(|a| {
             space.fixed[a]
                 .map(|(v, _)| clamp(a, (v - edges[a]).max(ZERO)))
                 .or_else(|| {
@@ -626,6 +682,19 @@ impl LeafConstraints {
                         .map(|v| clamp(a, v))
                 })
         });
+        // An out-of-flow box is offered its shrink-to-fit width (CSS Positioned Layout 3
+        // §5.1), so its text wraps there.
+        if known[0].is_none()
+            && matches!(style.position, Position::Absolute | Position::Fixed)
+            && !intrinsic_query
+            && !style.leaf_sizing.is_replaced()
+            && !style.size[0].is_intrinsic_keyword()
+            && (known[1].is_none() || style.aspect_ratio.is_none())
+        {
+            if let Available::Definite(v) = space.available[0] {
+                known[0] = Some(clamp(0, (v - edges[0]).max(ZERO)));
+            }
+        }
         Ok(Self { min, max, known })
     }
 }
@@ -735,16 +804,24 @@ fn check_unsupported_measurement(text: &TextStyle, writing: Writing) -> Result<(
     Ok(())
 }
 
+/// What a leaf is asked: an intrinsic contribution, or a box in a space.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Query {
+    Intrinsic { max_content_only: bool },
+    Box,
+}
+
 #[inline(never)]
 fn answer(
     source: Option<&dyn MeasureLeaf>,
     space: &ConstraintSpace,
-    intrinsic_query: bool,
+    query: Query,
     ctx: &StepContext<'_>,
     epoch: Epoch,
     mut memos: Option<&mut Pages<LeafMemo>>,
     budget: &mut Budget,
 ) -> Result<FrameAnswer, LayoutRefusal> {
+    let intrinsic_query = query != Query::Box;
     let info = ctx.tree.node_info(ctx.node);
     if !info.children.is_empty() || info.has_text {
         return Err(LayoutRefusal::Leaf(LeafFailure::HasChildren));
@@ -762,28 +839,9 @@ fn answer(
     let calc = ctx.tree.calc_table();
     let padding = resolve_nonneg_edges(&style.padding, space.padding_basis(), calc)?;
     let edges = edge_extents(style.writing, padding, style.padding_edge_inset());
-    let LeafConstraints {
-        min,
-        max,
-        mut known,
-    } = LeafConstraints::new(style, space, edges, calc, intrinsic_query)?;
+    let LeafConstraints { min, max, known } =
+        LeafConstraints::new(style, space, edges, calc, intrinsic_query)?;
     let clamp = |a: usize, v: U| v.min(max[a]).max(min[a]);
-    let positioned = matches!(style.position, Position::Absolute | Position::Fixed);
-    let inline_insets = style.writing.axis_sides(0);
-    if positioned
-        && !style.leaf_sizing.is_replaced()
-        && !style.size[0].is_intrinsic_keyword()
-        && inline_insets
-            .iter()
-            .all(|&i| style.inset[i] != LengthValue::Auto)
-        && known[0].is_none()
-        && (known[1].is_none() || style.aspect_ratio.is_none())
-        && !intrinsic_query
-    {
-        if let Available::Definite(v) = space.available[0] {
-            known[0] = Some(clamp(0, (v - edges[0]).max(ZERO)));
-        }
-    }
     let allow_definite_reuse = style.aspect_ratio.is_none() && !style.leaf_sizing.is_replaced();
     let authored = AspectRatio::preferred(style.aspect_ratio)?.filter(|_| {
         !matches!(
@@ -811,50 +869,36 @@ fn answer(
     };
     let publish =
         |size, baseline| leaf_fragment(ctx, space, style, padding, size, baseline, known[1]);
-    if !intrinsic_query
-        && space.available[0] == Available::MaxContent
-        && known == [None; 2]
-        && allow_definite_reuse
+    // A question that reads no min-content contribution takes the natural size
+    // alone, so a text leaf asks its host for no minimum. A box offered a definite or
+    // max-content inline size reads only the measured size.
+    let reads_minimum = match query {
+        Query::Intrinsic { max_content_only } => !max_content_only,
+        Query::Box => space.available.contains(&Available::MinContent),
+    };
+    let mut natural = None;
+    if !reads_minimum
+        && probe == [None; 2]
+        && !replaced
+        && style.aspect_ratio.is_none()
         && !style.is_scroll_container()
-        && style.size[0] == LengthValue::Auto
+        && !style.size[0].is_intrinsic_keyword()
         && !intrinsic_bounds
-        && min == [ZERO; 2]
-        && max == [U::MAX; 2]
         && !matches!(style.leaf_sizing, LeafSizing::Block { .. })
     {
         if let Some(src) = source.filter(|s| s.natural_block_is_final()) {
-            let saved = memos.as_deref().and_then(|m| m.get(&ctx.node));
-            if let Some(m) = saved.filter(|m| {
-                m.epoch == epoch
-                    && m.env == space.env
-                    && m.max_w != NO_LEAF_UNIT
-                    && baseline_safe(m.nat_baseline, m.nat_block_cap, None)
-            }) {
-                let [w, h] = [m.max_w, m.nat_h].map(U::from_raw);
-                return Ok(publish(
-                    [w + edges[0], h + edges[1]],
-                    memo_baseline(m.nat_baseline, h),
-                ));
-            }
-            if let Some([w, h, b]) = src.unwrapped_text().map_err(LayoutRefusal::Leaf)? {
-                if w < ZERO || b < ZERO || b > h {
-                    return Err(LayoutRefusal::Leaf(LeafFailure::InvalidReply));
-                }
-                if let Some(memos) = memos.as_deref_mut() {
-                    let memo = memos.current(ctx.node, epoch, space.env);
-                    (
-                        memo.max_w,
-                        memo.nat_h,
-                        memo.nat_baseline,
-                        memo.nat_block_cap,
-                    ) = (w.raw(), h.raw(), b.raw(), NO_LEAF_UNIT);
-                    if let Some(floor) = src.width_invariant_from().filter(|&f| f < w) {
-                        memo.invariant_from = floor.raw();
-                    }
-                }
-                return Ok(publish([w + edges[0], h + edges[1]], Some(b)));
-            }
+            // A frame resumed without the job's memos measures into a scratch table.
+            let mut scratch = Pages::default();
+            let memos = memos.as_deref_mut().unwrap_or(&mut scratch);
+            natural = measure_leaf_natural(ctx.tree, ctx.node, src, space.env, memos)
+                .map_err(LayoutRefusal::Leaf)?;
         }
+    }
+    if let (Some((_, max_w, _, _)), true) = (natural, intrinsic_query) {
+        return Ok(FrameAnswer::Intrinsic(MinMaxSizes {
+            min_content: clamp(0, ZERO) + edges[0],
+            max_content: clamp(0, max_w) + edges[0],
+        }));
     }
     let mut measure = |constraints| {
         read_memoized(
@@ -867,7 +911,13 @@ fn answer(
             memos.as_deref_mut(),
         )
     };
-    let answer = measure(probe)?;
+    let answer = match natural {
+        Some((_, w, h, baseline)) => LeafMetrics {
+            baseline,
+            ..LeafMetrics::fixed([w, h])
+        },
+        None => measure(probe)?,
+    };
     let simple = !replaced
         && style.aspect_ratio.is_none()
         && answer.ratio.is_none()
@@ -893,8 +943,14 @@ fn answer(
     }
     if intrinsic_query {
         let intrinsic = answer.contributions[0];
+        // Every path answers a max-content-only question with the same lower bound.
+        let min_content = if reads_minimum {
+            intrinsic.min_content
+        } else {
+            ZERO
+        };
         return Ok(FrameAnswer::Intrinsic(MinMaxSizes {
-            min_content: known[0].unwrap_or_else(|| clamp(0, intrinsic.min_content)) + edges[0],
+            min_content: known[0].unwrap_or_else(|| clamp(0, min_content)) + edges[0],
             max_content: known[0].unwrap_or_else(|| clamp(0, intrinsic.max_content)) + edges[0],
         }));
     }
@@ -1234,7 +1290,7 @@ impl SolverFrame for LeafFrame {
         answer(
             self.source.as_deref(),
             &self.space,
-            self.intrinsic,
+            self.query,
             ctx,
             Epoch(0),
             None,

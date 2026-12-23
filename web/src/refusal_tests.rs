@@ -362,3 +362,99 @@ fn dynamic_id_references_name_mounted_references() {
     let result = crate::build(&request);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
 }
+
+#[test]
+fn the_notfound_refusal_says_whether_the_compiler_wrote_the_route() {
+    use crate::regressions_tests::{fixture, refused};
+
+    for (notfound, message, fix) in [
+        (
+            "",
+            "The notfound route the compiler adds needs build-time rendering",
+            "Add `notfound render=build` to the routes table",
+        ),
+        (
+            "  notfound",
+            "Authored notfound route needs build-time rendering",
+            "Declare notfound with render=build and a static view",
+        ),
+    ] {
+        // A parameter selects pattern documents. A snapshot forces literal documents.
+        for pattern in [r#"  item "/items/:id" render=request"#, ""] {
+            let source = format!(
+                r#"routes nav:
+  home "/" render=build
+{pattern}
+{notfound}
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          text "Home"
+"#
+            );
+            let (_temp, request) = fixture(&source);
+            if pattern.is_empty() {
+                fs::write(
+                    request.app.join("app.json"),
+                    r#"{"app":{"id":"dev.exact.test","name":"Test"},"web":{"url_states":["/"],"snapshots":{}}}"#,
+                )
+                .unwrap();
+            }
+            let error = refused(&request, "notfound");
+            assert_eq!(error.message, message, "{source}");
+            assert_eq!(error.fixes[0].title, fix, "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_stack_root_without_a_navigate_handler_publishes_its_live_rows() {
+    let about = "  about \"/about\" render=build\n";
+    for (route, action, button) in [
+        ("", "", ""),
+        (about, "", ""),
+        (
+            about,
+            "  action open:\n    nav = go(nav, \"/about\")\n",
+            "          button \"About\" press=open\n",
+        ),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+{route}  notfound render=build
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+{action}  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          button press=add testId="add":
+            text `Count ${{n}}`
+{button}"#
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("Count 0"), "{html}");
+        assert!(!html.contains("navigationKey") && !html.contains("navigationBack"));
+        if route.is_empty() {
+            assert!(
+                !html.contains("data-route-pane"),
+                "The only visit stays visible"
+            );
+        } else {
+            let detail = std::str::from_utf8(&site.files["about/index.html"]).unwrap();
+            assert_eq!(
+                detail.matches("data-route-pane inert").count(),
+                1,
+                "{source}"
+            );
+        }
+    }
+}

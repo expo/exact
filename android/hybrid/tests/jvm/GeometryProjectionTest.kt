@@ -1,6 +1,7 @@
 package exact.android
 
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -9,7 +10,54 @@ import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+internal fun testSiblingPaintOrder() {
+    val scene = SceneState()
+    val parent = SceneNode(1).apply {
+        width = 240f
+        height = 160f
+        children = intArrayOf(2, 3)
+    }
+    scene.nodes[1] = parent
+    for (id in parent.children) {
+        scene.nodes[id] = SceneNode(id).apply {
+            parentId = 1
+            width = 160f
+            height = 100f
+            flags = FLAG_PRESSABLE
+            label = if (id == 2) "Red" else "Blue"
+        }
+    }
+    fun apply(raised: Boolean, top: Int) {
+        val buf = ByteBuffer.allocate(80).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putLong(scene.revision + 1).putInt(1).put(0.toByte())
+        buf.putInt(1).putInt(1).putInt(0).putInt(0)
+        buf.putInt(1).putInt(1).put(MASK_CHILDREN.toByte())
+        if (raised) {
+            buf.putInt(Int.MIN_VALUE or 2).putInt(3).putInt(2).putInt(2).putInt(3)
+        } else {
+            buf.putInt(2).putInt(2).putInt(3)
+        }
+        repeat(4) { buf.putInt(0) }
+        parent.renderDirty = false
+        scene.applyDelta(buf.array().copyOf(buf.position()))
+        check(parent.renderDirty)
+        check(parent.readingChildren.contentEquals(intArrayOf(2, 3)))
+        requireHybridEquals(top, parent.children.last(), "painted last")
+        requireHybridEquals(top, hitTestScene(scene, 0, { null }, 100f, 60f).pressableId, "tap")
+        requireHybridEquals(top, CanvasAccessibility.hitVirtualAt(scene, 100f, 60f, 240f, 160f), "explore by touch")
+    }
+    apply(true, 2)
+    apply(false, 3)
+    apply(true, 2)
+    parent.reset(4)
+    check(parent.readingChildren.isEmpty())
+    val short = ByteBuffer.allocate(12)
+    check(!short.hasBothOrders(Int.MIN_VALUE or 2))
+    check(!short.hasBothOrders(Int.MIN_VALUE))
+}
+
 internal fun testRoundedBoxClips() {
+    checkClippedTextButton()
     val primitives = CanvasPrimitives(
         1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
     )
@@ -55,6 +103,59 @@ internal fun testRoundedBoxClips() {
     }
 }
 
+private fun checkClippedTextButton() {
+    val scene = SceneState()
+    scene.roots = intArrayOf(1)
+    val port = SceneNode(1).apply {
+        flags = FLAG_SCROLLS
+        width = 100f
+        height = 100f
+        contentHeight = 160f
+        scrollY = 40f
+        clipEnabled = true
+        clipW = width
+        clipH = height
+        children = intArrayOf(2)
+    }
+    scene.nodes[1] = port
+    scene.nodes[2] = SceneNode(2).apply {
+        parentId = 1
+        y = 40f
+        width = 100f
+        height = 24f
+        children = intArrayOf(3)
+    }
+    scene.nodes[3] = SceneNode(3).apply {
+        kind = KIND_TEXT
+        parentId = 2
+        flags = FLAG_PRESSABLE
+        role = ROLE_BUTTON
+        text = "Go"
+        width = 24f
+        height = 24f
+    }
+    val transform = GestureController.TransformState().apply { tx = 10f }
+    val sample: (Int) -> GestureController.TransformState? = { if (it == 1) transform else null }
+    fun expect(x: Float, y: Float, visible: Boolean) {
+        val hit = hitTestScene(scene, 0, sample, x, y)
+        requireHybridEquals(visible, hit.pressableId == 3, "text button at ($x, $y)")
+        for (native in listOf(false, true)) {
+            val id = CanvasAccessibility.hitVirtualAt(scene, x, y, 120f, 120f, sample, nativeViewsEnabled = native)
+            requireHybridEquals(visible, id == 3, "exploration at ($x, $y) with native views $native")
+        }
+    }
+    expect(15f, 5f, true)
+    port.radiusTL = 50f
+    expect(15f, 5f, false)
+    expect(30f, 20f, true)
+    transform.rotateDeg = 90f
+    transform.scale = 0.5f
+    expect(82.5f, 27.5f, false)
+    expect(75f, 35f, true)
+    port.clipEnabled = false
+    expect(82.5f, 27.5f, true)
+}
+
 internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Float = 7f, id: Int = 1) {
     val buf = ByteBuffer.allocate(112).order(ByteOrder.LITTLE_ENDIAN)
     buf.putLong(revision + 1).putInt(1).put(0.toByte())
@@ -67,6 +168,52 @@ internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Floa
     if (tag == 3 || tag == 4 || tag == 6) buf.putFloat(3f).putFloat(right).putFloat(5f).putFloat(19f)
     repeat(4) { buf.putInt(0) }
     applyDelta(buf.array().copyOf(buf.position()))
+}
+
+internal fun testWrappedLineSpacing() {
+    // Poppins at 32 dp and 460 dpi. Paint counts the 9 px gap in its return value.
+    val paint = object : android.text.TextPaint() {
+        var gap = 9
+
+        override fun getFontMetricsInt(out: android.graphics.Paint.FontMetricsInt?): Int {
+            out?.ascent = -97
+            out?.descent = 32
+            out?.leading = gap
+            return 129 + gap
+        }
+    }
+    val measurer = TextMeasurer(2.875f)
+    fun spacing(height: Float) = measurer.layout("One two three four", paint, 317, height, 0).spacingAdd
+    requireHybridEquals(9f, spacing(48f), "request 9 px extra for a 129 px advance")
+    requireHybridEquals(-11f, spacing(44f), "tight lines keep the gap in the spacing calculation")
+    requireHybridEquals(0f, spacing(0f), "normal spacing stays with the platform")
+    requireHybridEquals(0f, spacing(45f), "a rounded 129 px pitch needs no extra spacing")
+    val out = FloatArray(3)
+    multilineMetrics(90f, 1055, 5f, 20, 36, -36f, 12f, 20f, false, 2.625f, out)
+    requireHybridEquals(1055f / 2.625f, out[1], "keep the physical layout height")
+    multilineMetrics(90f, 446, 5f, 11, 27, -27f, 9f, 20.25f, false, 2f, out)
+    requireHybridEquals(223f, out[1], "eleven lines fit the requested frame")
+    paint.gap = 0
+    requireHybridEquals(9f, spacing(48f), "removing the gap preserves the requested line height")
+}
+
+internal fun testDrawPaintDecorations() {
+    val measurer = TextMeasurer(1f)
+    val label = SceneNode(1).apply { kind = KIND_TEXT }
+    fun paint(flags: Int): Paint {
+        label.textFlags = flags
+        return measurer.drawPaintFor(label, -1)
+    }
+    val plain = paint(0)
+    val strike = paint(8)
+    val under = paint(4)
+    val both = paint(12)
+    // A cached layout retains its paint while other labels draw in the same face and ink.
+    check(!plain.isUnderlineText && !plain.isStrikeThruText)
+    check(!strike.isUnderlineText && strike.isStrikeThruText)
+    check(under.isUnderlineText && !under.isStrikeThruText)
+    check(both.isUnderlineText && both.isStrikeThruText)
+    check(paint(0) === plain)
 }
 
 internal fun testLabelInsets() {
@@ -88,6 +235,30 @@ internal fun testLabelInsets() {
     change(7f, true)
     val edges = checkNotNull(label.fieldHints)
     check(edges.top == 3f && edges.right == 7f && edges.bottom == 5f && edges.left == 19f)
+    // At 2 px per dp the content starts at (38, 6). Both painters draw the same 66 px run.
+    val paint = Paint().apply { color = -1 }
+    fun checkRun(glyphs: Boolean, end: Int) {
+        val pixels = Bitmap.createBitmap(104, 24, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(pixels)
+        canvas.drawLabel(label, 2f, label.shownWidth * 2f, label.shownHeight * 2f, drawGlyphs = {
+            if (glyphs) canvas.drawRect(38f, 6f, 104f, 8f, paint)
+            glyphs
+        }) { width ->
+            check(!glyphs)
+            requireHybridEquals(216f, width, "wrap at the committed content width")
+            canvas.drawRect(0f, 0f, 66f, 2f, paint)
+        }
+        val ink = (0 until pixels.width).filter { pixels.getPixel(it, 6) != 0 }
+        check(ink == (38 until end).toList()) { "Expected ink from 38 to ${end - 1} at y=6, got $ink" }
+        canvas.drawRect(0f, 0f, 2f, 2f, paint)
+        requireHybridEquals(-1, pixels.getPixel(0, 0), "canvas restored after label")
+    }
+    checkRun(glyphs = true, end = 104)
+    checkRun(glyphs = false, end = 104)
+    label.layoutSample = doubleArrayOf(0.0, 0.0, 50.0, 12.0)
+    checkRun(glyphs = true, end = 100)
+    checkRun(glyphs = false, end = 100)
+    label.layoutSample = null
     change(7f, false)
     change(24f, true)
     change(null, true)
@@ -430,6 +601,14 @@ internal fun testFieldPlacement() {
         check(resolve(scene, field, 0, 2.5f))
         check(port == 0 && left == 0f && top == 0f && right == field.width && bottom == field.height)
     }
+}
+
+internal fun testKeyboardInsets() {
+    fun keyboard(bottom: Int, height: Float = 844f) = keyboardHeight(bottom, 144, height, 28f, 3f)
+    requireHybridEquals(0f, keyboard(2448), "only the status bar remains")
+    requireHybridEquals(816f, keyboard(2448, height = 845f), "a taller window leaves room for content")
+    requireHybridEquals(0f, keyboard(144), "hardware keyboard leaves the navigation bar")
+    requireHybridEquals(800 / 3f, keyboard(800), "keep the full software keyboard inset")
 }
 
 internal fun testFieldReveal() {
