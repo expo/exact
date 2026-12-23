@@ -3,6 +3,21 @@ extension NSPasteboard {
   @objc class var fixtureBoard: NSPasteboard { fixture }
 }
 
+private final class PromisedFile: NSObject, NSPasteboardItemDataProvider {
+  let url: URL
+  var read = false
+
+  init(_ url: URL) { self.url = url }
+
+  func pasteboard(
+    _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+    provideDataForType type: NSPasteboard.PasteboardType
+  ) {
+    read = true
+    item.setString(url.absoluteString, forType: type)
+  }
+}
+
 extension FileManager {
   @MainActor static var copied = 0
   @objc func fixtureCopy(at source: URL, to target: URL) throws {
@@ -95,6 +110,19 @@ extension ExactMacAppDelegate {
       guard window.makeFirstResponder(target), let editor = window.firstResponder as? NSTextView
       else { fatalError("focus \(label)") }
       var typed = ""
+
+      let promise = PromisedFile(chart)
+      let file = NSPasteboardItem()
+      precondition(file.setDataProvider(promise, forTypes: [.fileURL]))
+      put { precondition(board.writeObjects([file])) }
+      let command = NSMenuItem(
+        title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "")
+      guard editor.validateUserInterfaceItem(command), !promise.read else {
+        fatalError("validating Paste requested the file")
+      }
+      guard paste(editor, "", files: 1).count == 1, promise.read else {
+        fatalError("Paste did not read the promised file")
+      }
 
       put { board.setData(picture.tiffRepresentation!, forType: .tiff) }
       _ = paste(editor, "", files: 1, with: #selector(NSTextView.pasteAsPlainText(_:)))
