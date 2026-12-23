@@ -17,7 +17,7 @@ fn row_name<'p>(p: &'p Plan, row: &ThemeRow) -> &'p str {
 }
 
 /// A scan of fewer rows than this costs no more than a search.
-const SEARCHED: usize = 32;
+const SEARCHED: usize = 16;
 
 /// The theme readers a product links, and its plan's rows in name order when the theme
 /// is long enough to search. The plan itself keeps the declared order, which generated
@@ -57,10 +57,17 @@ impl SessionTheme {
 }
 
 /// [`entry`] by a search of `order`, or by a scan where there is no order.
+#[inline]
 fn find<'p>(p: &'p Plan, order: &[u32], name: &str) -> Option<&'p ThemeRow> {
     if order.is_empty() {
         return entry(p, name);
     }
+    search(p, order, name)
+}
+
+/// Out of line, so that reading a short theme costs what its scan costs.
+#[inline(never)]
+fn search<'p>(p: &'p Plan, order: &[u32], name: &str) -> Option<&'p ThemeRow> {
     let row = |i: u32| &p.theme[i as usize];
     let at = order.partition_point(|&i| row_name(p, row(i)) < name);
     let found = row(*order.get(at)?);
