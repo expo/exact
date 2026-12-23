@@ -1457,6 +1457,7 @@ grow = [
   [9, "Let focus() reach an editor inside a pointer-events=\"none\" wrapper, while hidden, inert and disabled ancestors still refuse."],
   [7, "Refresh the pop guard when leading bar items change, through a stub that links nothing in apps without Back guards."],
   [131, "An iOS app can present a picker from the sheet that received the press and discard the reply when its draft goes away."],
+  [31, "Keep the native tab bar in its place while a docked keyboard covers it, and end the pages of every tab at the keyboard (LLP 1172.007)."],
 ]
 
 [[piece]]
