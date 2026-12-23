@@ -41,3 +41,34 @@ fn linking_root_corners_leaves_unmounted_paint_cold() {
         assert_eq!(rows.reads_body(&plan, 511), relative);
     }
 }
+
+#[test]
+fn optional_colour_scheme_links_only_the_closed_pair() {
+    use crate::{paint, vocab::StyleId, BindingKey, DYNAMIC};
+    let plan = |source| Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let source = r#"component App:
+  state ink: string? = none
+  view:
+    text "Open" color-scheme=(match ink { case some(value) => none, case none => "dark" })
+"#;
+    let p = plan(source);
+    let emit = |p: &Plan| exact_core_link::emit_uikit(p, false, false, true, true);
+    let links = emit(&p).unwrap();
+    let binding = p
+        .bindings
+        .iter()
+        .find(|b| b.is_style(StyleId::ColorScheme))
+        .unwrap();
+    let selected = paint::bound_with::<{ paint::OPTIONAL_SCHEME }>();
+    let binds = |unit: &paint::PaintUnit| {
+        unit.bind.unwrap()(&p, &binding, DYNAMIC.styles.unwrap().parse, None).is_some()
+    };
+    assert!(links.contains(&format!(
+        "paint::bound_with::<{}>()",
+        paint::OPTIONAL_SCHEME
+    )));
+    assert!(binds(&selected));
+    assert!(!binds(&paint::BOUND));
+    let open = plan(&source.replace("=> none", "=> value"));
+    assert!(emit(&open).unwrap_err().contains("color-scheme"));
+}
