@@ -35,21 +35,11 @@ impl SessionTheme {
             .map(|link| (link.open)(p))
     }
 
-    /// Rows of one name keep their order, so the first still answers for it.
     pub(crate) fn open<const FULL: bool>(p: &Plan) -> Self {
-        let name = |i: u32| p.str(p.theme[i as usize].name);
-        let mut order = Vec::new();
-        if p.theme.len() >= SEARCHED {
-            order.reserve_exact(p.theme.len());
-            for i in 0..p.theme.len() as u32 {
-                let after = order.partition_point(|&j| name(j) <= name(i));
-                order.insert(after, i);
-            }
-        }
         Self {
             rows: rows::<FULL>,
             themed: themed::<FULL>,
-            order,
+            order: order(p),
         }
     }
 
@@ -60,6 +50,21 @@ impl SessionTheme {
     pub(crate) fn themed(&self, p: &Plan, field: Field, v: Value) -> Value {
         (self.themed)(p, &self.order, field, v)
     }
+}
+
+/// The theme's rows by name, or nothing where the theme is short enough to scan. Rows of
+/// one name keep their order, so the first still answers for it.
+pub(crate) fn order(p: &Plan) -> Vec<u32> {
+    let name = |i: u32| p.str(p.theme[i as usize].name);
+    let mut order = Vec::new();
+    if p.theme.len() >= SEARCHED {
+        order.reserve_exact(p.theme.len());
+        for i in 0..p.theme.len() as u32 {
+            let after = order.partition_point(|&j| name(j) <= name(i));
+            order.insert(after, i);
+        }
+    }
+    order
 }
 
 /// [`entry`] by a search of `order`, or by a scan where there is no order.
@@ -121,7 +126,10 @@ fn fixed_family(p: &Plan, row: &ThemeRow) -> Option<u16> {
 
 /// A number or length literal, including a single base name for the column reader.
 pub fn fixed_scalar<'p>(p: &'p Plan, name: &str) -> Option<(u8, &'p str)> {
-    let row = entry(p, name)?;
+    scalar(p, entry(p, name)?)
+}
+
+fn scalar<'p>(p: &'p Plan, row: &ThemeRow) -> Option<(u8, &'p str)> {
     match row.kind {
         1 | 2 => Some((row.kind, fixed_style(p, row, true)?)),
         _ => None,
@@ -166,8 +174,8 @@ fn literal<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
 }
 
 // A number token supplies a factor, while a string such as "1.5" is invalid CSS here.
-pub(crate) fn line_height(p: &Plan, value: &Value) -> Option<Value> {
-    match fixed_scalar(p, value.as_str()?.trim())? {
+pub(crate) fn line_height(p: &Plan, order: &[u32], value: &Value) -> Option<Value> {
+    match scalar(p, find(p, order, value.as_str()?.trim())?)? {
         (1, raw) => Some(Value::str(raw)),
         (2, raw) => Some(Value::Number(exact_num::parse_f64(raw).ok()?)),
         _ => None,

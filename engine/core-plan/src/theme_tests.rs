@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::boot;
+use crate::tests::{boot, DYNAMIC};
 use exact_plan::{builder::PlanBuilder, ActionsId};
 use std::cell::Cell;
 
@@ -10,14 +10,28 @@ thread_local! {
 
 const TOKENS: usize = 180;
 
-/// A feed whose rows name six of the theme's tokens, declared out of name order.
-fn feed(rows: usize) -> Plan {
-    let named = [171, 90, 66, 7, 8, 3];
+/// The app compiled with a theme of `TOKENS` rows out of name order. Those it names come last,
+/// where a scan reads every other row first.
+fn themed_app(app: &str, named: &[(usize, &str)]) -> Plan {
     let mut source = String::from("theme\n");
-    for i in named {
-        source.push_str(&format!("  token{i}=\"#{i:06x}\"\n"));
+    for (i, value) in named {
+        source.push_str(&format!("  token{i}=\"{value}\"\n"));
     }
-    source.push_str(&format!(
+    let mut builder = PlanBuilder::from_plan(contract::compile(&(source + app)).unwrap());
+    for i in (0..TOKENS)
+        .map(|i| i * 77 % TOKENS)
+        .filter(|i| named.iter().all(|(n, _)| n != i))
+    {
+        builder.theme_entry(&format!("token{i}"), "", &format!("#{i:06x}"));
+    }
+    let mut plan = builder.finish().unwrap();
+    plan.theme.rotate_left(named.len());
+    plan
+}
+
+/// A feed whose rows name six of the theme's colours.
+fn feed(rows: usize) -> Plan {
+    let app = format!(
         r##"component App
   state typed = false
   action type
@@ -30,24 +44,28 @@ fn feed(rows: usize) -> Plan {
           text "Body" color=(typed ? "token3" : "#123456")
           text "Time" color=(typed ? "#654321" : "token66")
 "##
-    ));
-    let mut builder = PlanBuilder::from_plan(contract::compile(&source).unwrap());
-    for i in (0..TOKENS)
-        .map(|i| i * 77 % TOKENS)
-        .filter(|i| !named.contains(i))
-    {
-        builder.theme_entry(&format!("token{i}"), "", &format!("#{i:06x}"));
-    }
-    builder.finish().unwrap()
+    );
+    let named = [
+        (171, "#0000ab"),
+        (90, "#00005a"),
+        (66, "#000042"),
+        (7, "#000007"),
+        (8, "#000008"),
+        (3, "#000003"),
+    ];
+    themed_app(&app, &named)
 }
 
-/// The colour the first row's name is drawn in.
-fn name_ink(session: &crate::Session) -> u32 {
+/// The layout of the first row's name.
+fn name(session: &crate::Session) -> exact_core::layout_seam::LayoutOutput {
     let scene = session.reader();
     let mut nodes = (0..).map_while(|i| scene.node_at(i));
     let name = nodes.find(|n| n.text == "Name").unwrap();
-    name.layout.unwrap().color
+    name.layout.unwrap()
 }
+
+/// The most names a search reads: one for each halving and one more, then the row it lands on.
+const LOOKUP: usize = TOKENS.ilog2() as usize + 3;
 
 #[test]
 fn a_keystroke_searches_the_theme_instead_of_reading_every_row() {
@@ -58,11 +76,45 @@ fn a_keystroke_searches_the_theme_instead_of_reading_every_row() {
     READ.set(0);
     session.action(ActionsId(0), &[]).unwrap();
     let turn = READ.get();
-    assert_eq!(name_ink(&session), 0x0000abff);
-    // A search reads a name for each halving and one more, then the row it lands on.
-    let lookup = TOKENS.ilog2() as usize + 3;
+    assert_eq!(name(&session).color, 0x0000abff);
     // Four coloured nodes a row, each looked up a bounded number of times.
-    assert!(turn > 0 && turn <= ROWS * 4 * 2 * lookup, "{turn} names");
+    assert!(turn > 0 && turn <= ROWS * 4 * 2 * LOOKUP, "{turn} names");
+}
+
+#[test]
+fn a_line_height_held_in_state_searches_the_theme_in_every_row() {
+    const ROWS: usize = 50;
+    let app = format!(
+        r##"component App
+  state lead = "token4"
+  action type
+    lead = lead == "token4" ? "token14" : "token4"
+  view
+    column
+      for i in range({ROWS}) key=i
+        text "Name" line-height=lead
+"##
+    );
+    let plan = themed_app(&app, &[(14, "24px"), (4, "20px")]);
+    // A product's own parser has no line height that its build did not know.
+    const PRODUCT: crate::Links = crate::Links {
+        styles: Some(&crate::StyleUnit {
+            line_height: Some(crate::LineHeights::THEMED),
+            parse: |p, b, v| {
+                (b.id != crate::vocab::StyleId::LineHeight as u16)
+                    .then(|| (DYNAMIC.styles?.parse)(p, b, v))?
+            },
+            ..*DYNAMIC.styles.unwrap()
+        }),
+        ..DYNAMIC
+    };
+    let mut session =
+        crate::boot_selected(&plan, 1, Default::default(), "/", 0.0, PRODUCT).unwrap();
+    READ.set(0);
+    session.action(ActionsId(0), &[]).unwrap();
+    let turn = READ.get();
+    assert_eq!(name(&session).text.start.line_height(16.0), Some(24.0));
+    assert!(turn > 0 && turn <= ROWS * 2 * LOOKUP, "{turn} names");
 }
 
 #[test]

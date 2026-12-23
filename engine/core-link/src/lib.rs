@@ -115,7 +115,9 @@ const DYNAMIC_STYLES: StyleUnit = StyleUnit {
     baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
     paint: Some(&BOUND_PAINT),
     parse: style::parse,
-    line_height: Some(exact_core_plan::LineHeights::with_theme(style::parse)),
+    line_height: Some(exact_core_plan::LineHeights::with_theme(|p, b, _, v| {
+        style::parse(p, b, v)
+    })),
     bind: Some(exact_core_plan::bind_painted_style),
     offsets: Some(&exact_core_plan::OFFSET_BASES),
 };
@@ -286,7 +288,9 @@ const fn column_links<const ROWS: u32, const PRODUCT: bool>(column: StyleColumn)
         }
         StyleUnit {
             parse: parse_in::<COLUMN>,
-            line_height: Some(exact_core_plan::LineHeights::with_theme(parse_in::<COLUMN>)),
+            line_height: Some(exact_core_plan::LineHeights::with_theme(|p, b, _, v| {
+                parse_in::<COLUMN>(p, b, v)
+            })),
             paint: Some(&const { loader_paint::<ROWS>() }),
             ..DYNAMIC_STYLES
         }
@@ -310,7 +314,9 @@ const TERMINAL_STYLES: StyleUnit = StyleUnit {
     grid: Some(grid::TERMINAL_LINK),
     typography: Some(exact_core_layout::terminal::with_typography),
     parse: parse_in::<5>,
-    line_height: Some(exact_core_plan::LineHeights::with_theme(parse_in::<5>)),
+    line_height: Some(exact_core_plan::LineHeights::with_theme(|p, b, _, v| {
+        parse_in::<5>(p, b, v)
+    })),
     ..DYNAMIC_STYLES
 };
 
