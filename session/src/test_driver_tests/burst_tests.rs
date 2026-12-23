@@ -176,9 +176,19 @@ test "a fault"
   expect state log == "first/7/false/false"
   expect refusal "saved"
   expect no failures
+test "a repeated save cancels the first answer"
+  fail fetch "https://fixture.example/save" times 1
+  burst
+    tap "save"
+    tap "save"
+    type "log" "first"
+  expect fetch "https://fixture.example/save" method POST times == 2
+  expect state log == "first/7/false/false"
+  expect state done == true
+  expect no failures
 "#,
     )
     .unwrap();
     let out = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+    assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
 }
