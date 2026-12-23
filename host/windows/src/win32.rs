@@ -365,12 +365,15 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         attention: C::POST_ATTENTION.is_some().then(Default::default),
         ..Default::default()
     };
-    #[cfg(feature = "titlebar")]
-    if const {
+    #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+    let cutout = const {
         assert!(crate::buttons::exposed::<C>() || !C::TITLE_BAR);
-        C::TITLE_BAR && !cfg!(feature = "warp")
-    } {
-        let cutout = targets.buttons.share_title_bar();
+        assert!(cfg!(feature = "directwrite"), "clicks match painted pixels");
+        C::TITLE_BAR
+    }
+    .then(crate::titlebar::Cutout::default);
+    #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+    if let Some(cutout) = cutout.clone() {
         let shown = targets.watch_buttons();
         let draggable = move |x, y| !shown.covers(x, y);
         crate::titlebar::TitleBar::install(hwnd, cutout, draggable)?;
@@ -450,6 +453,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
                     sender,
                     #[cfg(feature = "before-unload")]
                     decisions,
+                    #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+                    cutout,
                 )
             });
             PostMessageW(handle as HWND, STOPPED, 0, 0);
@@ -822,6 +827,9 @@ fn engine<C: crate::Sources>(
     rx: Receiver<Message>,
     sender: Option<std::sync::Weak<Sender<Message>>>,
     #[cfg(feature = "before-unload")] decisions: Option<closing::Decisions>,
+    #[cfg(all(feature = "titlebar", not(feature = "warp")))] cutout: Option<
+        crate::titlebar::Cutout,
+    >,
 ) -> Result<(), String> {
     #[cfg(feature = "player")]
     let audio = app.calls.media();
@@ -910,8 +918,6 @@ fn engine<C: crate::Sources>(
             }
             playback
         });
-        #[cfg(all(feature = "titlebar", not(feature = "warp")))]
-        let cutout = targets.buttons.cutout().cloned();
         scope.spawn(move || {
             let aware =
                 unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };

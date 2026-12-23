@@ -299,7 +299,7 @@ fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
         // Keep other windows from covering the pixels read below.
         let flags = SWP_NOMOVE | SWP_NOSIZE;
         assert_ne!(SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags), 0);
-        let px = |n: i32| n * GetDpiForWindow(hwnd) as i32 / 96;
+        let px = |n: i32| (n * GetDpiForWindow(hwnd) as i32 + 48) / 96;
         let (x, y) = (px(48), px(20));
         let at = |x, y| {
             let top = origin(hwnd);

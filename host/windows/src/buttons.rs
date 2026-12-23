@@ -82,8 +82,6 @@ struct Readers {
     shown: Mutex<Weak<Mutex<Shown>>>,
     #[cfg(all(windows, feature = "player"))]
     media: win32::playback::Admission,
-    #[cfg(all(windows, feature = "titlebar"))]
-    cutout: std::sync::OnceLock<titlebar::Cutout>,
 }
 
 #[derive(Clone, Default)]
@@ -93,19 +91,6 @@ pub(super) struct Slot(Arc<std::sync::OnceLock<Readers>>);
 impl Slot {
     pub(super) fn media(&self) -> Option<&win32::playback::Admission> {
         self.0.get().map(|r| &r.media)
-    }
-}
-
-#[cfg(all(windows, feature = "titlebar"))]
-impl Slot {
-    /// The area under the system buttons, in a window that shares its title bar.
-    pub(super) fn cutout(&self) -> Option<&titlebar::Cutout> {
-        self.0.get()?.cutout.get()
-    }
-
-    pub(super) fn share_title_bar(&self) -> titlebar::Cutout {
-        let readers = self.0.get_or_init(Default::default);
-        readers.cutout.get_or_init(Default::default).clone()
     }
 }
 
@@ -225,8 +210,8 @@ impl Watch {
 
     /// Whether a displayed control is at this window pixel. A window with DirectWrite maps a
     /// click to the same pixels at any scale.
-    #[cfg(feature = "titlebar")]
-    pub fn covers(&self, x: i32, y: i32) -> bool {
+    #[cfg(all(windows, feature = "titlebar", not(feature = "warp")))]
+    pub(super) fn covers(&self, x: i32, y: i32) -> bool {
         let shown = self.shown.lock().unwrap();
         shown.items.controls.iter().any(|b| b.bounds.contains(x, y))
     }
