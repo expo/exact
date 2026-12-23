@@ -593,7 +593,12 @@ for(const [dev,styled] of [[false,false],[true,false],[false,true]])test('Markdo
   const app=mkdtempSync(join(tmpdir(),'exact-editor-')),out=join(app,'site');
   let browser;
   try{
-    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Editor',web_styled_markdown:styled,app:{name:'Editor',id:'dev.exact.editor'},data:['markdown-source-selection','markdown-paragraphs','markdown-links','markdown-preview','markdown-tables'],web_live_markdown:true}));
+    writeFileSync(join(app,'app.json'),JSON.stringify({
+      name:'Editor',app:{name:'Editor',id:'dev.exact.editor'},
+      web_styled_markdown:styled,web_live_markdown:true,
+      web_shortcuts:{in_editors:['Control+Shift+ArrowUp','Control+Shift+ArrowDown']},
+      data:['markdown-source-selection','markdown-paragraphs','markdown-links','markdown-preview','markdown-tables']
+    }));
     writeFileSync(join(app,'app.contract'),`
 routes nav:
   tab home "/":
@@ -625,6 +630,13 @@ component App:
     openURL(body)
   action sendLink:
     share(title="Draft", url=body)
+  action up:
+    format("draft", "moveBlockUp")
+  action down:
+    format("draft", "moveBlockDown")
+  action stale:
+    setSelectionRange("draft", 10, 10)
+    format("draft", "moveBlockUp")
   action bold:
     format("draft", "bold")
   view:
@@ -635,6 +647,9 @@ component App:
       else:
         textarea id="draft" aria-label="Draft" value=body markup="markdown" data-markdown-paragraphs="true" input=edit select=inspect selectionchange=move
       button "Bold" press=bold
+      button "Move block up" press=up aria-keyshortcuts="Control+Shift+ArrowUp"
+      button "Move block down" press=down aria-keyshortcuts="Control+Shift+ArrowDown"
+      button "Change selection" press=stale
       button "Open" press=follow
       button "Share" press=sendLink
       for name in ["reader"] key=name:
@@ -707,6 +722,46 @@ component LinkTool:
     await field.press('ControlOrMeta+Shift+z');
     expect(await value()).toBe('(**🐱**)');
     const edits=async()=>Number(await page.getByTestId('edits').textContent());
+    const draft='# 🐱\n\nTwo runs\n\n- first\n- second';
+    await field.fill(draft);
+    const move=direction=>page.keyboard.press('Control+Shift+Arrow'+direction);
+    const selection=()=>field.evaluate(n=>[n.selectionStart,n.selectionEnd,document.activeElement===n]);
+    await field.evaluate(n=>n.setSelectionRange(8,8));
+    const prior=await edits();
+    await move('Up');
+    expect(await value()).toBe('Two runs\n\n# 🐱\n\n- first\n- second');
+    expect(await selection()).toEqual([2,2,true]);
+    expect(await edits()).toBe(prior+1);
+    await move('Up');
+    expect(await edits()).toBe(prior+1);
+    await field.press('ControlOrMeta+z');
+    expect(await value()).toBe(draft);
+    await field.evaluate(n=>n.setSelectionRange(6,14));
+    await move('Down');
+    expect(await value()).toBe('# 🐱\n\n- first\n- second\n\nTwo runs');
+    expect(await selection()).toEqual([24,32,true]);
+    expect(await edits()).toBe(prior+3);
+    await field.press('ControlOrMeta+z');
+    expect(await value()).toBe(draft);
+    await field.evaluate(n=>n.setSelectionRange(0,14));
+    await move('Down');
+    expect(await edits()).toBe(prior+4);
+    await field.evaluate(n=>n.setSelectionRange(8,8));
+    const button=page.getByRole('button',{name:'Move block up'});
+    await field.evaluate(n=>n.dispatchEvent(new CompositionEvent('compositionstart')));
+    await button.evaluate(n=>n.click());
+    expect(await value()).toBe(draft);
+    expect(await edits()).toBe(prior+4);
+    await field.evaluate(n=>n.dispatchEvent(new CompositionEvent('compositionend')));
+    const settled=await edits();
+    expect(await value()).toBe(draft);
+    await page.getByRole('button',{name:'Change selection'}).evaluate(n=>n.click());
+    expect(await selection()).toEqual([10,10,true]);
+    expect(await edits()).toBe(settled);
+    await button.focus();
+    await button.press('Enter');
+    expect(await edits()).toBe(settled);
+    expect(await selection()).toEqual([10,10,false]);
     const rows=Array(32).fill('🐱 &lt; <em>café</em>');
     const source='('+rows.join('\n')+')',bold='('+rows.map(s=>'**'+s+'**').join('\n')+')';
     await field.fill(source);

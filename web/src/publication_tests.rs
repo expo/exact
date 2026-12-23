@@ -438,3 +438,30 @@ fn server_driven_documents_do_not_copy_the_hoisted_background() {
     assert!(!html.contains("body{background-color:"));
     assert!(!html.contains("new MutationObserver("));
 }
+
+#[test]
+fn only_a_markdown_move_command_selects_the_block_editor() {
+    use base64::Engine;
+    let publish = |command: &str| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  state body = "moveBlockUp"
+  action apply:
+    format("draft", "{command}")
+  view:
+    column:
+      textarea markup="markdown" aria-label="Draft" id="draft" bind=body
+      button "Format" press=apply
+"#
+        ))
+        .unwrap()
+    };
+    let ordinary = publish("quote");
+    let moves = publish("moveBlockDown");
+    let editor = base64::engine::general_purpose::STANDARD
+        .encode(include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm")));
+    assert!(ordinary.contains(&editor));
+    assert!(!ordinary.contains("move_block"));
+    assert!(!moves.contains(&editor));
+    assert!(moves.contains("move_block"));
+}

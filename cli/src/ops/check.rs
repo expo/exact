@@ -576,18 +576,22 @@ pub(super) fn check_source(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
-        if host == "linux" {
-            if !is_origin {
-                match super::linux::check(map, &plan) {
-                    Ok(app) => {
-                        if app.provider(&plan).has_activities() {
-                            use exact_linux_api::activity;
-                            activities = Some((activity::summary(&app), activity::report(&app)));
-                        }
-                        regions = app.regions;
+        let linux = host == "linux" && !is_origin;
+        if linux && exact_core_plan::any_command(&plan, |name, _| name == "format") {
+            let key = "command.format".to_owned();
+            let hint = admit::binding_repair(&key).unwrap_or_default();
+            let message = format!("Linux does not admit `{key}`. {hint}");
+            refuse(message, Some(key), Some(hint.into()), [].into());
+        } else if linux {
+            match super::linux::check(map, &plan) {
+                Ok(app) => {
+                    if app.provider(&plan).has_activities() {
+                        use exact_linux_api::activity;
+                        activities = Some((activity::summary(&app), activity::report(&app)));
                     }
-                    Err(message) => refuse(message, None, None, Default::default()),
+                    regions = app.regions;
                 }
+                Err(message) => refuse(message, None, None, Default::default()),
             }
         } else if host == "android" {
             if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {

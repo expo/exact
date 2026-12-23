@@ -44,6 +44,7 @@ pub(crate) struct Selection {
     pub(crate) context: bool,
     element_command: bool,
     field_command: bool,
+    pub(crate) block_moves: Cell<bool>,
     outbound: bool,
     blur: bool,
     event_commands: bool,
@@ -481,8 +482,23 @@ pub(crate) fn lower(
                 "browserCommands.push([moduleCommand,['app','saveFile',[{path},{file}]]]);"
             ));
         }
-        ("format", [_, _] | [_, _, _])
-        | ("setRangeText", [_, _] | [_, _, _, _] | [_, _, _, _, _]) => {
+        ("format", [id, command] | [id, command, _]) => {
+            if let Some(direction) = serde_json::from_str::<String>(command)
+                .ok()
+                .and_then(|name| exact_markdown::BlockMove::command(&name))
+            {
+                if args.len() != 2 || !plan.facts.replies.editor {
+                    return Err(format!(
+                        "Use format(id, {command}) with a Markdown textarea."
+                    ));
+                }
+                selected(plan).block_moves.set(true);
+                let down = direction == exact_markdown::BlockMove::Down;
+                return Ok(format!("queueBlockMove({id},{key},{down});"));
+            }
+            return Ok(target_command("fieldCommand"));
+        }
+        ("setRangeText", [_, _] | [_, _, _, _] | [_, _, _, _, _]) => {
             return Ok(target_command("fieldCommand"));
         }
         ("showPicker", [_])

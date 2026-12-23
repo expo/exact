@@ -69,9 +69,10 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
 }
 
 /// A target may supply a more specific repair for the same binding.
-fn binding_repair(key: &str) -> Option<&'static str> {
+pub(super) fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
         "handlers.event.compositionend" => "Use submit on a single-line input.",
+        "command.format" => "Remove `format` here and edit the Markdown source directly. Use `moveBlockUp` and `moveBlockDown` in a web entry.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,

@@ -634,3 +634,32 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
         }
     }
 }
+
+#[test]
+fn markdown_block_moves_need_a_web_entry() {
+    let source = br#"component App:
+  state body = "top\n\nbottom"
+  action up:
+    format("draft", "moveBlockUp")
+  action down:
+    format("draft", "moveBlockDown")
+  view:
+    column:
+      textarea id="draft" aria-label="Draft" markup="markdown" bind=body
+      button "Up" press=up
+      button "Down" press=down
+"#;
+    let files = [("app.contract", &source[..])];
+    for host in ["ios", "macos", "android", "linux"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let key = "command.format";
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", 4), ("app.contract", 6)],
+            "{host} {:?}",
+            out.findings
+        );
+        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(hint.contains("web") && hint.contains("Remove"));
+    }
+}
