@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.OverScroller
 import kotlin.math.abs
@@ -35,7 +36,7 @@ class ExactCanvasView(
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // A scroll the view applies itself, before the session hears of it: native fields move.
     private val onLocalScroll: () -> Unit,
-) : View(context) {
+) : ViewGroup(context) {
     private val density = resources.displayMetrics.density
     private val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int) = gestures.releaseSettlement(id, wireKind)
@@ -117,7 +118,7 @@ class ExactCanvasView(
         onScrollAction = ::applyScrollStep,
     )
 
-    private val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
+    internal val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
 
     private val scroller = OverScroller(context)
     private val edges = ScrollEdges(context)
@@ -147,7 +148,18 @@ class ExactCanvasView(
     private var lastGesturesVersion: Int = -1
     private var scrollReportInFlight: Boolean = false
 
+    // Give the ripple its own display list so its frames can reuse the recorded scene.
+    private val rippleLayer = object : View(context) {
+        override fun onDraw(canvas: Canvas) = drawPressRipple(canvas)
+    }
+    private val ripple = PressRipple(rippleLayer, density)
+    private var rippleNodeId = 0
+    private var rippleNodeGen = 0
+
     init {
+        setWillNotDraw(false)
+        rippleLayer.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        addView(rippleLayer)
         isFocusable = true
         isFocusableInTouchMode = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -650,11 +662,6 @@ class ExactCanvasView(
         }
     }
 
-    private val ripple = PressRipple(this, density)
-    private val rippleCorners = FloatArray(4)
-    private var rippleNodeId = 0
-    private var rippleNodeGen = 0
-
     private var predictiveBack: PredictiveBackController? = null
     private var pbRender: ExactPredictiveBackRenderer? = null
     internal var onPredictiveBackTransformChanged: ((ExactPredictiveBack.StackFrame?, Int, Float, Float) -> Unit)? = null
@@ -672,29 +679,45 @@ class ExactCanvasView(
         xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
     }.also { clearVideoPaint = it }
 
+    private var fullPageId = 0
+    private var fullPageMount = 0L
+    private var fullPageHeight = 0
+
+    private fun drawBelowPage(canvas: Canvas, page: SceneNode) {
+        if (!primitives.canUseBelowPage(scene, page, width, gestures.transformFor(page.id) != null)) {
+            fullPageId = 0
+            return
+        }
+        val bottom = (page.shownHeight * density).roundToInt()
+        if (bottom >= height) {
+            fullPageId = page.id
+            fullPageMount = page.mountedAt
+            fullPageHeight = height
+        } else if (bottom > 0 && fullPageId == page.id && fullPageMount == page.mountedAt && fullPageHeight == height) {
+            val save = canvas.save()
+            canvas.clipRect(0, bottom, width, height)
+            canvas.drawColor(page.bgColor)
+            canvas.restoreToCount(save)
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         if (gestures.isAnimating()) ax.markGeometryStale()
         val onlyRoot = renderRootOverride
-        drawPbFrame = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) {
-            val pb = predictiveBack
-            if (pb != null && pb.isActive) {
-                if (pb.outgoingNodeId != 0 && outgoingHasRenderConflict(pb)) {
-                    pb.suppressVisualPreviewKeepSwipe()
-                    pbRender?.discardExitSnapshot()
-                    post { notifyPredictiveBackTransform() }
-                    null
-                } else {
-                    currentPredictiveBackFrame()
-                }
-            } else {
+        val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
+        drawPbFrame = when {
+            pb == null || !pb.isActive -> null
+            pb.outgoingNodeId != 0 && outgoingHasRenderConflict(pb) -> {
+                pb.suppressVisualPreviewKeepSwipe()
+                pbRender?.discardExitSnapshot()
+                post { notifyPredictiveBackTransform() }
                 null
             }
-        } else {
-            null
+            else -> currentPredictiveBackFrame()
         }
         try {
             if (onlyRoot != 0) {
-                val root = scene.nodes[onlyRoot]
+                val root = scene.nodeById(onlyRoot)
                 if (root != null) {
                     val save = canvas.save()
                     val colX = scene.columnOf(onlyRoot)?.colX ?: 0f
@@ -704,27 +727,17 @@ class ExactCanvasView(
                 }
             } else {
                 for (rootId in scene.roots) {
-                    val root = scene.nodes[rootId] ?: continue
-                    drawNode(canvas, root, canCache = true, cacheDepth = 0)
+                    val root = scene.nodeById(rootId) ?: continue
+                    if (rootId == scene.roots[0] && drawPbFrame == null) drawBelowPage(canvas, root)
+                    drawNode(canvas, root, canCache = true)
                 }
-                if (ExactPredictiveBack.ENABLED) {
-                    val pb = predictiveBack
-                    if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
-                        pbRender?.drawCommitExitOverlay(canvas, density, pb)
-                    }
+                if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
+                    pbRender?.drawCommitExitOverlay(canvas, density, pb)
                 }
             }
             gestures.drawReorderOverlay(canvas) { rec, row ->
-                drawNodeBody(
-                    rec,
-                    row,
-                    row.width * density,
-                    row.height * density,
-                    childrenCanCache = false,
-                    childCacheDepth = 1,
-                )
+                drawNodeBody(rec, row, row.width * density, row.height * density, childrenCanCache = false, childCacheDepth = 1)
             }
-            drawPressRipple(canvas)
         } finally {
             drawPbFrame = null
         }
@@ -732,11 +745,7 @@ class ExactCanvasView(
 
     private fun drawPressRipple(canvas: Canvas) {
         if (rippleNodeId == 0) return
-        if (!isRippleTargetLive(scene, rippleNodeId, rippleNodeGen, renderRootOverride)) {
-            clearPressRipple()
-            return
-        }
-        if (!ripple.draw(canvas)) {
+        if (!ripple.drawForTarget(canvas, scene, rippleNodeId, rippleNodeGen, renderRootOverride)) {
             rippleNodeId = 0
             rippleNodeGen = 0
         }
@@ -792,6 +801,7 @@ class ExactCanvasView(
         val hPx = effHeightDp * density
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty()) return
         val colClipWPx = if (colEntry != null) colEntry.colW * density else 0f
+        if (tryDrawSimpleNode(canvas, scene, node, xPx, yPx, wPx, hPx, colClipWPx, gt, isIncomingPreview, isOutgoingPreview, primitives)) return
         val hasVideoDescendant = videoAncestorCheck?.invoke(node.id) == true
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
         val hasOverlayDescendant = hasVideoDescendant || hasNativeViewDescendant
@@ -801,18 +811,15 @@ class ExactCanvasView(
         val shouldCache = canCache &&
             canvas.isHardwareAccelerated &&
             !node.isScrollable &&
-            !scene.scrollAncestors.contains(node.id) &&
-            !scene.gestureAncestors.contains(node.id) &&
+            (scene.scrollAncestors.isEmpty() || !scene.scrollAncestors.contains(node.id)) &&
+            (scene.gestureAncestors.isEmpty() || !scene.gestureAncestors.contains(node.id)) &&
             !scene.isOverflowAncestor(node.id) &&
             (pb == null || !pb.isBypassCacheNode(node.id)) &&
             !isOverlayLeaf &&
             node.kind != KIND_SVG &&
             !hasOverlayDescendant &&
             node.children.isNotEmpty() &&
-            wPx >= 1f &&
-            hPx >= 1f &&
-            wPx <= MAX_RENDER_NODE_PX &&
-            hPx <= MAX_RENDER_NODE_PX
+            wPx >= 1f && hPx >= 1f && wPx <= MAX_RENDER_NODE_PX && hPx <= MAX_RENDER_NODE_PX
 
         if (shouldCache) {
             val rw = ceil(wPx).toInt().coerceAtLeast(1)
@@ -824,14 +831,7 @@ class ExactCanvasView(
                 // Allow one nested RenderNode tier inside tall multi-child containers (e.g. stress branches)
                 // so a single leaf mutation re-records only its enclosing group instead of all 64+ leaves.
                 val nestChildren = cacheDepth == 0 && node.children.size >= 4 && hPx >= 180f * density
-                drawNodeBody(
-                    rec,
-                    node,
-                    wPx,
-                    hPx,
-                    childrenCanCache = nestChildren,
-                    childCacheDepth = cacheDepth + 1,
-                )
+                drawNodeBody(rec, node, wPx, hPx, childrenCanCache = nestChildren, childCacheDepth = cacheDepth + 1)
                 rn.endRecording()
                 node.renderDirty = false
             }
@@ -907,20 +907,13 @@ class ExactCanvasView(
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
             }
         }
-        drawNodeBody(
-            canvas,
-            node,
-            wPx,
-            hPx,
-            childrenCanCache = canCache,
-            childCacheDepth = cacheDepth,
-            clipLeftDp = clipLeftDp,
-            clipRightDp = clipRightDp,
-            clipTopDp = clipTopDp,
-            clipBottomDp = clipBottomDp,
-            hasVideoDescendant = hasVideoDescendant,
-            suppressVideoPunch = suppressVideoPunch,
-        )
+            drawNodeBody(
+                canvas, node, wPx, hPx,
+                childrenCanCache = canCache, childCacheDepth = cacheDepth,
+                clipLeftDp = clipLeftDp, clipRightDp = clipRightDp,
+                clipTopDp = clipTopDp, clipBottomDp = clipBottomDp,
+                hasVideoDescendant = hasVideoDescendant, suppressVideoPunch = suppressVideoPunch,
+            )
         canvas.restoreToCount(save)
     }
 
@@ -994,23 +987,21 @@ class ExactCanvasView(
             primitives.drawButtonCaption(canvas, scene, node, wPx, hPx, symbols, ink())
         }
         if (node.kind == KIND_TEXT && wPx > 0f) {
-            // Shape at the committed width once. Only the visible bounds change on a frame.
-            val edges = node.fieldHints
-            val textWidth = (node.width - (edges?.left ?: 0f) - (edges?.right ?: 0f)).coerceAtLeast(0f) * density
-            val clipped = node.animatingLayout || (node.singleLine && !node.ellipsize)
-            if (clipped || edges != null) canvas.save()
-            if (clipped) canvas.clipRect(0f, 0f, wPx, hPx)
-            if (edges != null) canvas.translate(edges.left * density, edges.top * density)
-            if (!scene.tier2.draw(canvas, node, density, isDarkMode)) {
+            canvas.drawLabel(node, density, wPx, hPx, drawGlyphs = {
+                scene.tier2.draw(canvas, node, density, isDarkMode)
+            }) { textWidth ->
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())
                     node.text.isNotEmpty() -> primitives.drawTextFast(canvas, node, textWidth, ink())
                 }
             }
-            if (clipped || edges != null) canvas.restore()
         }
 
         if (node.isScrollable) {
+            // Clip the stretched viewport on the parent canvas so its corners stay fixed.
+            val clipSave = if (hasRadius && node.clipEnabled) {
+                canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
+            } else -1
             val more = edges.draw(canvas, node.id == activeScrollId, wPx, hPx) { target ->
                 val scSave = target.save()
                 target.clipRect(0f, 0f, wPx, hPx)
@@ -1021,61 +1012,27 @@ class ExactCanvasView(
                 val visRight = scrollX + node.shownWidth + 64f
                 val visTop = scrollY - 64f
                 val visBottom = scrollY + hPx / density + 64f
-                for (cid in node.children) {
-                    val child = scene.nodes[cid] ?: continue
-                    if (child.isCovered && !(ExactPredictiveBack.ENABLED && drawPbFrame != null && predictiveBack?.phase != ExactPredictiveBack.Phase.SETTLING_COMMIT && predictiveBack?.isIncomingNode(child.id) == true)) continue
-                    val cgt = gestures.transformFor(child.id)
-                    val cdx = scene.transforms.dx(child) + (cgt?.tx ?: 0f)
-                    val cdy = scene.transforms.dy(child) + (cgt?.ty ?: 0f)
-                    val ch = cgt.heightOr(child.shownHeight)
-                    val nvBranch = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(child.id) == true
-                    if (!nvBranch && !isRotatedOverlayChild(child, cgt) && child.canCull(scene, cgt) && (child.shownX + cdx + child.shownWidth < visLeft ||
-                        child.shownX + cdx > visRight || child.shownY + cdy + ch < visTop || child.shownY + cdy > visBottom)) continue
-                    val invCull = EXACT_NATIVE_VIEWS_ENABLED && cgt != null && (cgt.rotateDeg != 0f || cgt.scale != 1f)
-                    drawNode(
-                        target,
-                        child,
-                        canCache = true,
-                        cacheDepth = 0,
-                        clipLeftDp = if (invCull) Float.NEGATIVE_INFINITY else visLeft - (child.shownX + cdx),
-                        clipRightDp = if (invCull) Float.POSITIVE_INFINITY else visRight - (child.shownX + cdx),
-                        clipTopDp = if (invCull) Float.NEGATIVE_INFINITY else visTop - (child.shownY + cdy),
-                        clipBottomDp = if (invCull) Float.POSITIVE_INFINITY else visBottom - (child.shownY + cdy),
-                        suppressVideoPunch = suppressVideoPunch,
-                    )
-                }
+                drawChildren(
+                    target, node.children, canCache = true, cacheDepth = 0,
+                    clipLeftDp = visLeft, clipRightDp = visRight,
+                    clipTopDp = visTop, clipBottomDp = visBottom,
+                    suppressVideoPunch = suppressVideoPunch, skipCovered = true,
+                )
                 if (scene.editableIds.isNotEmpty()) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
                 target.restoreToCount(scSave)
             }
+            if (clipSave >= 0) canvas.restoreToCount(clipSave)
             if (more) postInvalidateOnAnimation()
         } else if (node.children.isNotEmpty() && node.kind != KIND_SVG) {
             val clipSave = if (node.clipEnabled) {
                 canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
             } else -1
-            val cullX = clipLeftDp.isFinite() && clipRightDp.isFinite()
-            val cullY = clipTopDp.isFinite() && clipBottomDp.isFinite()
-            for (cid in node.children) {
-                val child = scene.nodes[cid] ?: continue
-                val cgt = gestures.transformFor(child.id)
-                val cdx = scene.transforms.dx(child) + (cgt?.tx ?: 0f)
-                val cdy = scene.transforms.dy(child) + (cgt?.ty ?: 0f)
-                val ch = cgt.heightOr(child.shownHeight)
-                val nvBranch = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(child.id) == true
-                if (!nvBranch && !isRotatedOverlayChild(child, cgt) && child.canCull(scene, cgt) && ((cullX && (child.shownX + cdx + child.shownWidth < clipLeftDp || child.shownX + cdx > clipRightDp)) ||
-                    (cullY && (child.shownY + cdy + ch < clipTopDp || child.shownY + cdy > clipBottomDp)))) continue
-                val invCull = EXACT_NATIVE_VIEWS_ENABLED && cgt != null && (cgt.rotateDeg != 0f || cgt.scale != 1f)
-                drawNode(
-                    canvas,
-                    child,
-                    canCache = childrenCanCache,
-                    cacheDepth = childCacheDepth,
-                    clipLeftDp = if (cullX && !invCull) clipLeftDp - (child.shownX + cdx) else Float.NEGATIVE_INFINITY,
-                    clipRightDp = if (cullX && !invCull) clipRightDp - (child.shownX + cdx) else Float.POSITIVE_INFINITY,
-                    clipTopDp = if (cullY && !invCull) clipTopDp - (child.shownY + cdy) else Float.NEGATIVE_INFINITY,
-                    clipBottomDp = if (cullY && !invCull) clipBottomDp - (child.shownY + cdy) else Float.POSITIVE_INFINITY,
-                    suppressVideoPunch = suppressVideoPunch,
-                )
-            }
+            drawChildren(
+                canvas, node.children, canCache = childrenCanCache, cacheDepth = childCacheDepth,
+                clipLeftDp = clipLeftDp, clipRightDp = clipRightDp,
+                clipTopDp = clipTopDp, clipBottomDp = clipBottomDp,
+                suppressVideoPunch = suppressVideoPunch, skipCovered = false,
+            )
             if (clipSave >= 0) canvas.restoreToCount(clipSave)
         }
 
@@ -1084,6 +1041,47 @@ class ExactCanvasView(
         }
 
         if (alphaSave >= 0) canvas.restoreToCount(alphaSave)
+    }
+
+    private fun drawChildren(
+        canvas: Canvas,
+        children: IntArray,
+        canCache: Boolean,
+        cacheDepth: Int,
+        clipLeftDp: Float,
+        clipRightDp: Float,
+        clipTopDp: Float,
+        clipBottomDp: Float,
+        suppressVideoPunch: Boolean,
+        skipCovered: Boolean,
+    ) {
+        val cullX = clipLeftDp.isFinite() && clipRightDp.isFinite()
+        val cullY = clipTopDp.isFinite() && clipBottomDp.isFinite()
+        for (cid in children) {
+            val child = scene.nodeById(cid) ?: continue
+            if (skipCovered && child.isCovered && !(ExactPredictiveBack.ENABLED && drawPbFrame != null &&
+                    predictiveBack?.phase != ExactPredictiveBack.Phase.SETTLING_COMMIT &&
+                    predictiveBack?.isIncomingNode(child.id) == true)
+            ) continue
+            val cgt = gestures.transformFor(child.id)
+            val cdx = scene.transforms.dx(child) + (cgt?.tx ?: 0f)
+            val cdy = scene.transforms.dy(child) + (cgt?.ty ?: 0f)
+            val ch = cgt.heightOr(child.shownHeight)
+            val nvBranch = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(child.id) == true
+            if (!nvBranch && !isRotatedOverlayChild(child, cgt) && child.canCull(scene, cgt) &&
+                ((cullX && (child.shownX + cdx + child.shownWidth < clipLeftDp || child.shownX + cdx > clipRightDp)) ||
+                    (cullY && (child.shownY + cdy + ch < clipTopDp || child.shownY + cdy > clipBottomDp)))
+            ) continue
+            val invCull = EXACT_NATIVE_VIEWS_ENABLED && cgt != null && (cgt.rotateDeg != 0f || cgt.scale != 1f)
+            drawNode(
+                canvas, child, canCache = canCache, cacheDepth = cacheDepth,
+                clipLeftDp = if (cullX && !invCull) clipLeftDp - (child.shownX + cdx) else Float.NEGATIVE_INFINITY,
+                clipRightDp = if (cullX && !invCull) clipRightDp - (child.shownX + cdx) else Float.POSITIVE_INFINITY,
+                clipTopDp = if (cullY && !invCull) clipTopDp - (child.shownY + cdy) else Float.NEGATIVE_INFINITY,
+                clipBottomDp = if (cullY && !invCull) clipBottomDp - (child.shownY + cdy) else Float.POSITIVE_INFINITY,
+                suppressVideoPunch = suppressVideoPunch,
+            )
+        }
     }
 
     private fun invokePreLayerPunch(
@@ -1176,9 +1174,7 @@ class ExactCanvasView(
                 lastY = event.y
                 dragging = false
                 activeScrollAxis = SCROLL_AXIS_NONE
-                val hitX = event.x / density
-                val hitY = event.y / density
-                val hits = fieldHit ?: hitTest(hitX, hitY)
+                val hits = fieldHit ?: hitTest(event.x / density, event.y / density)
                 if ((nativeViewsEnabled || EXACT_VIDEO_CONTROLS_ENABLED) && !handlingNativeHandoff && hits.nativeViewId != 0) {
                     downTargetId = 0
                     downTargetGen = 0
@@ -1192,7 +1188,8 @@ class ExactCanvasView(
                 downTargetRev = scene.revision
                 activeScrollId = hits.scrollId
                 downHit = hits
-                if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 && hits.gestureChain().isEmpty() &&
+                if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 &&
+                    hits.gestureChain().isEmpty() &&
                     !(nativeViewsEnabled && hits.hitAny && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true)
                 ) {
                     releaseVelocityTracker()
@@ -1207,21 +1204,12 @@ class ExactCanvasView(
                 ) {
                     rippleNodeId = downTargetId
                     rippleNodeGen = downTargetGen
-                    rippleCorners[0] = pressed.radiusTL * density
-                    rippleCorners[1] = pressed.radiusTR * density
-                    rippleCorners[2] = pressed.radiusBR * density
-                    rippleCorners[3] = pressed.radiusBL * density
-                    ripple.press(
-                        hits.pressableTouchX * density,
-                        hits.pressableTouchY * density,
-                        hits.pressableX * density,
-                        hits.pressableY * density,
-                        hits.pressableW * density,
-                        hits.pressableH * density,
-                        rippleCorners,
+                    ripple.pressNode(
+                        scene,
+                        pressed,
+                        hits,
                         primitives.contentColour(scene, pressed, ink()),
-                        transform = gestures.transformFor(downTargetId),
-                        inScroller = activeScrollId != 0,
+                        gestures.transformFor(downTargetId),
                     )
                 }
                 return true
@@ -1361,7 +1349,7 @@ class ExactCanvasView(
         return super.onTouchEvent(event)
     }
 
-    private fun hitTest(xDp: Float, yDp: Float): CanvasHitResult =
+    internal fun hitTest(xDp: Float, yDp: Float): CanvasHitResult =
         hitTestScene(
             scene,
             renderRootOverride,
@@ -1400,7 +1388,7 @@ class ExactCanvasView(
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
+        ripple.layout()
         if (changed) ax.markGeometryStale()
         if (right > left && bottom > top) {
             ax.onLaidOut()
@@ -1449,7 +1437,7 @@ class ExactCanvasView(
             !isUnboundedQuiet(quietLo, quietHi) && (force || y < quietLo || y > quietHi)
 
         fun isRippleTargetLive(scene: SceneState, nodeId: Int, generation: Int, rootOverride: Int = 0): Boolean =
-            isCanvasTargetLive(scene, nodeId, generation, rootOverride)
+            isCanvasTargetLive(scene, nodeId, generation, rootOverride) && scene.nodes[nodeId]?.isDisabled == false
 
         fun pickScrollAxisLock(
             scene: SceneState, scrollChain: IntArray, fallbackScrollId: Int, totalDxPx: Float, totalDyPx: Float,
@@ -1460,5 +1448,23 @@ class ExactCanvasView(
 
         fun computeAccessibilityScrollStep(node: SceneNode, forward: Boolean, axis: Int = SCROLL_AXIS_NONE): ScrollStepResult? =
             computeCanvasAccessibilityScrollStep(node, forward, axis)
+
+        internal fun tryDrawSimpleNode(
+            canvas: Canvas,
+            scene: SceneState,
+            node: SceneNode,
+            xPx: Float,
+            yPx: Float,
+            wPx: Float,
+            hPx: Float,
+            colClipWPx: Float,
+            gt: GestureController.TransformState?,
+            isIncomingPreview: Boolean,
+            isOutgoingPreview: Boolean,
+            primitives: CanvasPrimitives,
+        ): Boolean =
+            colClipWPx <= 0f && (gt == null || !gt.hasNonIdentity()) &&
+                (!ExactPredictiveBack.ENABLED || (!isIncomingPreview && !isOutgoingPreview)) &&
+                primitives.tryDrawSimpleLeaf(canvas, scene, node, xPx, yPx, wPx, hPx)
     }
 }

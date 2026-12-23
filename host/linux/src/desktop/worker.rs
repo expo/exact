@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 mod input;
 use input::Visits;
-pub(super) use input::{watch_parent, Action, Jump, Port, Receipt, Target};
+pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
 
 #[cfg(feature = "providers")]
 impl Control {
@@ -112,7 +112,7 @@ pub(super) struct Frame {
     pub step: Step,
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub reload: bool,
-    pub activation: bool,
+    pub expedite: bool,
     #[cfg(feature = "providers")]
     pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
@@ -270,12 +270,10 @@ fn project<const MOTION: bool>(
         let item = scene.item(node).unwrap();
         let flags = item.node.flags;
         // The sparse display omits ordinary boxes. Their children remain visible.
-        let mut meta = companion.nodes.get(&node).cloned().unwrap_or_else(|| {
-            exact_core_engine::TerminalNodeMeta {
-                opacity: 1.,
-                ..Default::default()
-            }
-        });
+        let mut meta = companion
+            .node(node)
+            .cloned()
+            .unwrap_or_else(exact_core_engine::TerminalNodeMeta::plain);
         if matches!(kind, Kind::Button | Kind::Pressable) {
             meta.retain_focus = companion.retains_focus(scene, node);
         }
@@ -510,7 +508,12 @@ fn project<const MOTION: bool>(
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
                     quiet: host.engine.scroll_quiet_interval(node),
                     joins_press: host.joins_press,
-                    program: visits.program(host.engine, list, extent.1),
+                    program: visits.rows.project(
+                        host.engine.plan(),
+                        |name| host.engine.slot_by_name(name),
+                        list,
+                        extent.1,
+                    ),
                     rows: list.and_then(|_| {
                         reserve_list(&mut controls, item.children.len());
                         scroll::mounted_rows(scene, &item.children)
@@ -700,13 +703,10 @@ fn project<const MOTION: bool>(
     let batch = !rows.is_empty() && rows.len() <= MAX_MOVING && ground.is_none();
     let mut staged = paint::paint_with::<true>(
         &host.view,
+        host.sampling,
         host.nav,
         palette,
-        Some(ground.unwrap_or_else(|| crate::Frame {
-            width: host.view.size.0,
-            height: host.view.size.1,
-            pixels: vec![crate::frame::opaque(palette.canvas())],
-        })),
+        Some(ground.unwrap_or_else(|| host.ground(palette))),
         Vec::new(),
         &mut paint::Scoped(|id, kind, rect, palette| {
             positions.is_none() && native(id, kind, rect, palette)
@@ -752,6 +752,8 @@ fn project<const MOTION: bool>(
 }
 
 pub(super) struct Channels {
+    pub open_web: Box<dyn Fn(String) + Send>,
+    pub opening: Option<exact_core_plan::lists::program::Handoff>,
     pub scale: i32,
     pub drain_on_close: bool,
     pub system: appearance::System,
@@ -763,13 +765,6 @@ pub(super) struct Channels {
     pub input: Sender<Action>,
     pub events: Receiver<Action>,
     pub frames: UnboundedSender<Result<Frame, String>>,
-}
-
-#[derive(Default)]
-pub(super) struct Interactions {
-    pub(super) routed: bool,
-    pub(super) reorder: bool,
-    pub(super) first: Option<Action>,
 }
 
 mod start;
@@ -788,6 +783,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     symbol_size: f32,
     origin: Instant,
     Channels {
+        open_web,
+        opening,
         scale: _,
         drain_on_close,
         entry: _,
@@ -811,6 +808,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
     let mut serial = 0;
     let mut visits = Visits::default();
+    visits.rows = exact_core_plan::lists::program::Visit::new(opening);
     let mut session = |host: &mut B,
                        serial: &mut u64,
                        #[cfg(feature = "signed-live")] update: &mut Option<
@@ -1097,7 +1095,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     step,
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                     reload: false,
-                    activation,
+                    expedite: receipt.id == 1 || activation,
                     #[cfg(feature = "commands")]
                     epoch,
                     #[cfg(feature = "account")]
@@ -1408,7 +1406,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 Action::Press(t) if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) => {
-                    if input::intercept_press(&surface, *t, host) {
+                    if input::intercept_press(&surface, *t, host, &open_web) {
                         continue;
                     }
                 }
