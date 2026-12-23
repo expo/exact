@@ -1,0 +1,12 @@
+check = "cargo test -p exact-js-ts-build --lib --test seeded --test graph && cargo test -p exact-js-ts-build --test corpus -- --test-threads=1 --exact corpus_web_fixture_and_repo_fixture_build_identically corpus_refusal_wrong_param_type data_actor_refuses_the_stateless_http_import"
+measured_ms = 3116
+budget_ms = 6300
+readings_ms = [2746, 2687, 2880, 3116, 3003]
+
+gate = true
+
+package = "exact-js-ts-build"
+
+paths = ["apps/web-fixture/data", "js/ibex/sdk-matrix/refusals.tsv"]
+
+reason = "Every refusal and seeded check that needs no tool process blocks. Three end-to-end builds use the native tools: a release build through the library and the driver, a type error, and the data actor refusal. js-ts-build runs the whole corpus hourly."
