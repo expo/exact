@@ -290,9 +290,8 @@ class SceneNode(var id: Int) : BackdropNode() {
     }
 }
 
-class SceneState : PlacementOwner() {
+class SceneState : KeyboardOwner() {
     internal val layoutMotion = LayoutMotion(this)
-    internal val keyboardMotion = KeyboardMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
     var revision: Long = 0L

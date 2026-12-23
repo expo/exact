@@ -589,7 +589,7 @@ class ExactCanvasView(
 
     private fun maybeReportScroll(node: SceneNode, force: Boolean) {
         if (LIST_PLACEMENT && !node.reportsScrollX && scene.placements.move(scene, node, force)) return
-        val offset = scene.keyboardMotion.settled { node.reportOffset }
+        val offset = node.reportOffset
         if (isUnboundedQuiet(node.quietLo, node.quietHi)) {
             if (deferredScrollNodeId == node.id) deferredScrollNodeId = 0
             return
@@ -618,7 +618,7 @@ class ExactCanvasView(
         lastReportedScrollNodeId = node.id
         lastReportedGeneration = node.generation
         lastReportedAcross = node.reportsScrollX
-        lastReportedOffset = scene.keyboardMotion.settled { node.reportOffset }
+        lastReportedOffset = node.reportOffset
         scrollReportInFlight = true
         onScrollReport(node.id, lastReportedOffset)
     }

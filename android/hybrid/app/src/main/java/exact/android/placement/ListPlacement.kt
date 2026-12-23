@@ -9,7 +9,8 @@ open class PlacementOwner : ScrollSnapHost() {
     internal val placements = ListPlacement()
 }
 
-internal fun SceneState.shownScrollY(node: SceneNode) = placements.shownScrollY(this, node)
+internal fun SceneState.shownScrollY(node: SceneNode) =
+    keyboardMotion.shownScrollY(node, placements.shownScrollY(this, node))
 
 internal object PlacementNative {
     @JvmStatic external fun scale(h: Long, density: Float)
@@ -186,9 +187,9 @@ internal class ListPlacement {
         }
     }
 
-    private fun report(scene: SceneState, node: SceneNode): ListReport = scene.keyboardMotion.settled {
+    private fun report(scene: SceneState, node: SceneNode): ListReport {
         val maximum = gestureMaxY(node)
-        ListReport(scene.revision, node.id, node.generation, node.scrollY.coerceIn(0f, maximum), maximum)
+        return ListReport(scene.revision, node.id, node.generation, node.scrollY.coerceIn(0f, maximum), maximum)
     }
 
     fun begin(scene: SceneState, id: Int, gesture: Any) {
@@ -207,15 +208,12 @@ internal class ListPlacement {
         // Accessibility and reorder steps are discrete user scrolls.
         val discrete = state.gesture == null
         if (discrete) begin(scene, node.id, node)
-        val offset = scene.keyboardMotion.settled { node.scrollY }
-        if (state.offset != offset) state.scrolled = true
-        state.offset = offset
+        if (state.offset != node.scrollY) state.scrolled = true
+        state.offset = node.scrollY
         if (discrete) {
             rest(scene, node.id, node)
         } else if (state.liveReport == null &&
-            ExactCanvasView.shouldWakeForScroll(
-                scene.keyboardMotion.settled { shownScrollY(scene, node) }, node.quietLo, node.quietHi, force,
-            )
+            ExactCanvasView.shouldWakeForScroll(shownScrollY(scene, node), node.quietLo, node.quietHi, force)
         ) {
             val report = report(scene, node).copy(live = true)
             state.liveReport = report

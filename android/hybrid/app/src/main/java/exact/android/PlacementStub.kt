@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 internal const val LIST_PLACEMENT = false
 typealias PlacementOwner = ScrollSnapHost
 @Suppress("NOTHING_TO_INLINE")
-internal inline fun SceneState.shownScrollY(node: SceneNode) = node.scrollY
+internal inline fun SceneState.shownScrollY(node: SceneNode) = keyboardMotion.shownScrollY(node, node.scrollY)
 internal val SceneState.placements get() = PlacementStub
 internal object PlacementStub {
     fun read(scene: SceneState, buf: ByteBuffer, renewed: IntArray) {}

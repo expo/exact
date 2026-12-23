@@ -688,10 +688,7 @@ internal fun testKeyboardMotion() {
     }
     val root = node(1, 0).apply { clipEnabled = true }
     val bar = node(2, 1)
-    val list = node(3, 1).apply {
-        flags = FLAG_SCROLLS
-        contentHeight = 1000f
-    }
+    val list = node(3, 1).apply { flags = FLAG_SCROLLS }
     val composer = node(4, 1)
     val field = node(5, 3).apply {
         kind = KIND_FIELD
@@ -701,9 +698,10 @@ internal fun testKeyboardMotion() {
     }
     val focus = FieldFocus(field.id, field.generation)
     var reveals = 0
-    // A 24dp system bar until the keyboard is taller, then the keyboard.
-    fun layOut(keyboard: Float, extra: Float = 0f, width: Float = 400f) {
-        val height = 800f - maxOf(24f, keyboard)
+    var rows = 1000f
+    // Above a 24dp system bar until the keyboard is taller. A covering page passes its own inset.
+    fun layOut(keyboard: Float, extra: Float = 0f, width: Float = 400f, inset: Float = maxOf(24f, keyboard)) {
+        val height = 800f - inset
         motion.hold(WindowSample(width, 800f, 16f, 0f, 0f, 24f, 0f, keyboard))
         scene.revision++
         root.height = height
@@ -711,6 +709,9 @@ internal fun testKeyboardMotion() {
         bar.height = 50f
         list.y = 50f
         list.height = height - 110f - extra
+        // Rust reports content that fits as tall as its viewport.
+        list.contentHeight = maxOf(rows, list.height)
+        list.scrollY = list.scrollY.coerceAtMost(list.maxScrollY)
         composer.y = height - 60f - extra
         composer.height = 60f + extra
         focus.reveal(scene, 0) { node, y ->
@@ -728,76 +729,134 @@ internal fun testKeyboardMotion() {
         close(800f - inset, root.clipH, "$message: root clip")
         requireHybridTrue(bar.y == 0f && bar.height == 50f) { "$message: the top bar stays" }
     }
+    fun offset(expected: Float, message: String) = close(expected, scene.shownScrollY(list), message)
+    fun stop(animation: Any) {
+        motion.end(animation)
+        motion.settle()
+    }
     layOut(0f)
     layOut(300f)
     shows(300f, "no animation")
-    close(290f, list.scrollY, "the field is revealed")
+    offset(290f, "the field is revealed")
     layOut(0f)
     list.scrollY = 14f
     reveals = 0
 
     val show = Any()
+    val hide = Any()
     motion.begin(show)
     layOut(300f)
     shows(24f, "before the first frame")
-    close(14f, list.scrollY, "the reveal starts with the keyboard")
+    offset(14f, "the reveal starts with the keyboard")
     requireHybridEquals(1, reveals, "one reveal")
     motion.move(10f)
     shows(24f, "behind the system bar")
     motion.move(162f)
     shows(162f, "opening")
-    close(152f, list.scrollY, "the reveal follows the keyboard")
+    offset(152f, "the reveal follows the keyboard")
+    close(290f, list.scrollY, "gestures and reports read the final offset")
+    close(610f, list.maxScrollY, "gestures are limited by the final viewport")
     layOut(300f, extra = 20f)
     shows(162f, "an edit while opening")
     layOut(300f)
 
-    val hide = Any()
+    val shown = scene.shownScrollY(list)
     motion.end(show)
     motion.begin(hide)
     motion.settle()
     shows(162f, "reversed")
     layOut(0f)
     shows(162f, "reversed layout")
-    motion.end(hide)
-    motion.settle()
+    offset(shown, "a reversal leaves the rows in place")
+    // Halfway from 162 to the system bar.
+    motion.move(93f)
+    offset((shown + list.scrollY) / 2f, "a reversal ends at the final offset")
+    stop(hide)
     shows(24f, "hidden")
 
+    // Android starts a reversed opening from the bottom, below where the closing stopped.
     motion.begin(show)
     layOut(300f)
-    motion.end(show)
-    motion.settle()
+    stop(show)
     shows(300f, "shown")
+    motion.begin(hide)
+    layOut(0f)
+    list.scrollY = 14f
+    motion.move(280f)
+    motion.end(hide)
+    motion.begin(show)
+    layOut(300f, extra = 40f)
+    motion.move(0f)
+    shows(24f, "opening again")
+    offset(14f, "the second reveal starts again too")
+    close(60f, composer.height, "a composer that grew keeps its height")
+    motion.move(162f)
+    shows(162f, "opening again halfway")
+    close(80f, composer.height, "a composer grows with the keyboard")
+    stop(show)
+    layOut(300f)
+
     list.scrollY = list.maxScrollY
     motion.begin(hide)
     layOut(0f)
     motion.move(150f)
     shows(150f, "closing")
-    requireHybridTrue(list.scrollY <= list.maxScrollY) { "closing: no blank below the list" }
-    motion.end(hide)
-    motion.settle()
+    offset(rows - list.height, "closing: the end of the rows stays at the end")
+    stop(hide)
     shows(24f, "closed")
 
     // The rows fit until the keyboard is half open, so nothing scrolls before that.
-    list.contentHeight = 580f
+    rows = 580f
     field.y = 500f
     layOut(0f)
     list.scrollY = 0f
     motion.begin(show)
     layOut(300f)
     motion.move(80f)
-    requireHybridEquals(0f, list.scrollY, "the rows still fit")
+    offset(0f, "the rows still fit")
     motion.move(200f)
-    requireHybridEquals(150f, motion.settled { list.scrollY }, "the offset at the end of the animation")
-    list.scrollY += 10f
-    motion.end(show)
-    motion.settle()
-    requireHybridEquals(160f, list.scrollY, "the reveal and the user's scroll both remain")
+    val before = scene.shownScrollY(list)
+    list.scrollY -= 10f
+    offset(before - 10f, "a drag moves the rows at once")
+    stop(show)
+    offset(140f, "the reveal and the drag both remain")
 
+    // Rows that always fit never leave their place.
+    rows = 100f
+    layOut(300f)
     motion.begin(hide)
     layOut(0f)
     motion.move(150f)
+    list.scrollY = 50f
+    offset(0f, "no blank above rows that fit")
+    requireHybridEquals(0f, list.maxScrollY, "rows that fit do not scroll")
+    list.scrollY = 0f
+    motion.move(140f)
     layOut(0f, width = 700f)
     shows(24f, "another window size while closing")
+    stop(hide)
+
+    // A page behind the system bar rests under it, so the keyboard moves it from the first frame.
+    layOut(0f, inset = 0f)
+    motion.begin(show)
+    layOut(300f, inset = 300f)
+    for (keyboard in listOf(0f, 12f, 162f)) {
+        motion.move(keyboard)
+        shows(keyboard, "a covering page at $keyboard")
+    }
+    stop(show)
+
+    // The canvas continues behind a moving keyboard and ends at a still one.
+    val window = WindowSample(400f, 800f, 16f, 0f, 0f, 24f, 0f, 300f)
+    val edges = ArrayList<Float>()
+    motion.begin(show)
+    motion.pad(window, 300f) { edges.add(it.bottom) }
+    stop(show)
+    motion.begin(hide)
+    motion.pad(window.copy(keyboard = 0f), 24f) { edges.add(it.bottom) }
+    stop(hide)
+    motion.pad(window, 300f) { edges.add(it.bottom) }
+    requireHybridEquals(listOf(24f, 300f, 24f, 300f), edges, "the canvas edge")
 }
 
 internal fun testPhotoRelease() {

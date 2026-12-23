@@ -310,7 +310,7 @@ class ExactActivity : PageActivity() {
             onGestureCommit = { rev, node, gen, wireKind, payload ->
                 dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
             },
-            onLocalScroll = ::syncOverlays,
+            onLocalScroll = { syncOverlays() },
         )
         if (LIST_PLACEMENT) scene.placements.attach({ report ->
             owner.post {
@@ -319,10 +319,10 @@ class ExactActivity : PageActivity() {
                 if (report.sequence == null) scrollWakeCount += 1
                 report.send(h, nowMs())
                 if (report.resting) {
-                    drainOwnerAndNotifyUi { scene.keyboardMotion.settled { scene.placements.delivered(scene, report) } }
+                    drainOwnerAndNotifyUi { scene.placements.delivered(scene, report) }
                 } else {
                     drainOwner()
-                    if (report.live) postOwnerResult { scene.keyboardMotion.settled { scene.placements.delivered(scene, report) } }
+                    if (report.live) postOwnerResult { scene.placements.delivered(scene, report) }
                 }
             }
         }) { node ->
@@ -920,7 +920,7 @@ class ExactActivity : PageActivity() {
     // A plan without `viewport-fit="cover"` is laid out inside the system bars, as on iOS:
     // the session sees the safe size and no insets (set on the owner thread, which reads it),
     // and the root's padding places the canvas and native fields in the same rectangle.
-    // The canvas extends behind the keyboard, whose animation uncovers content laid out above it.
+    // While the keyboard moves, the canvas continues behind it.
     // A revision can change the plan's `viewport-fit`, so it is read again after each delta.
     // Only the owner thread reads the session. Each resize posts its matching padding.
     private var inSafeArea = false
@@ -931,7 +931,7 @@ class ExactActivity : PageActivity() {
         val bottom = Native.resizeWindow(
             h, z.width, z.height, z.font, z.top, z.right, z.bottom, z.left, z.keyboard, nowMs(),
         )
-        if (inSafeArea && bottom.isFinite()) postOwnerResult { padSafeArea(z) }
+        if (inSafeArea && bottom.isFinite()) postOwnerResult { scene.keyboardMotion.pad(z, bottom, ::padSafeArea) }
     }
 
     // Whether the plan moved between cover and the safe area; if so the session is resized
