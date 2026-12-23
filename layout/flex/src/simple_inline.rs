@@ -866,7 +866,9 @@ fn solve_simple_flex_items(
                 && it.obs_content_main()
                 && !it.basis_definite()
                 && it.prebuilt_size[1] == it.target + it.edges[1];
-            let reads_height = content_height && reads_main(it, a, tree);
+            let reads_height = content_height
+                && (reads_main(it, a, tree)
+                    || c_definite[1] && !stands_at_its_size(it, 1, m, ctx, cold));
             // A wrapping column in it can break its lines again at its new width.
             let relines = b == 0
                 && !single_line

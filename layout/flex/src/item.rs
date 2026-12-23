@@ -477,7 +477,9 @@ impl Item {
                 _ => return None,
             }
         };
-        let input = intrinsic_input(ctx.tree, self.node, &space);
+        let mut input = intrinsic_input(ctx.tree, self.node, &space);
+        input.fits_nested_table =
+            !intrinsic_main && c.main == 1 && s.part == Some(BoxPart::NestedTable);
         Some((
             offer,
             self.question(s, QuestionKind::Intrinsic(input)),
@@ -923,7 +925,9 @@ impl Item {
         let offer = if c.main == 1
             && c.inner[0].is_none()
             && parent.available[0] == Available::MaxContent
-            && (self.fits_column_width(style, c) || self.width_reads_height(tree))
+            && (self.fits_column_width(style, c)
+                || style.size[0].is_intrinsic_keyword()
+                || self.width_reads_height(tree))
         {
             self.use_preferred_height(style, space);
             Available::MaxContent
@@ -960,7 +964,10 @@ impl Item {
         // Keep the unconstrained fit for placement. The line can relax a
         // maximum that constrained this first measurement.
         space.ignore_own_bounds[0] |= self.stretch_bound;
-        *kind = QuestionKind::Intrinsic(intrinsic_input(tree, self.node, space));
+        *kind = QuestionKind::Intrinsic(IntrinsicInput {
+            fits_nested_table: style.part == Some(BoxPart::NestedTable),
+            ..intrinsic_input(tree, self.node, space)
+        });
         Some(offer)
     }
 

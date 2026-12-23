@@ -641,10 +641,10 @@ impl SimpleItem {
 }
 
 /// Whether a container laid out at its content size on `axis` is laid out the same once
-/// that size is given. The cold solvers' own layouts are, but for a grid held at a maximum
-/// height, whose rows then share that height; one that holds an answer of the general
-/// solver needs that solver's natural-size proof, or to be a wrapping column in a column of
-/// indefinite height: its own is then indefinite too, and it keeps its single line.
+/// that size is given. The cold solvers' own layouts are, unless one holds a grid at its
+/// maximum height, whose rows then share that height. One that holds an answer of the
+/// general solver needs that solver's natural-size proof, or to be a wrapping column in a
+/// column of indefinite height: its own is then indefinite too, and it keeps its single line.
 #[inline(always)]
 pub(super) fn stands_at_its_size(
     it: &SimpleItem,
@@ -653,6 +653,9 @@ pub(super) fn stands_at_its_size(
     ctx: &StepContext<'_>,
     cold: &ColdContext<'_>,
 ) -> bool {
+    if axis == 1 && it.prebuilt_proof == HeightProof::Unproved {
+        return false;
+    }
     let grid = it.child_display.child_solver() == Solver::Grid;
     if !it.holds_taken_answer() && (axis == 0 || cold.answers_generally() && !grid) {
         return true;
@@ -678,7 +681,7 @@ fn read_stands(
         let aligns = s.display == Display::GridLanes
             && s.min_size[1] != LengthValue::Auto
             && (m.a == 0 || m.c_definite[1]);
-        return !(aligns || grid && s.max_size[1] != LengthValue::Auto)
+        return !aligns
             && (cold.answers_generally()
                 || !crate::intrinsic::breaks_at_content_height(ctx.tree, node)
                     && !(grid && own_reads_block_basis(s, false, ctx.tree.calc_table())));
