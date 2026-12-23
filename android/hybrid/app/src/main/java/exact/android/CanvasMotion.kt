@@ -13,11 +13,14 @@ internal data class CanvasMotion(
     val timing: CanvasTiming?,
     val opacityTiming: CanvasTiming? = null,
     val translateTiming: CanvasTiming? = null, val txPct: Float = 0f, val tyPct: Float = 0f,
+    val immediate: Int = 0,
 ) {
     // Only the low two bits restrict scrolling. Layout pan listeners occupy bits 2–4.
     val touch get() = policy and 3
     val hasScale get() = scale != 1f || timing != null
-    val hasTransform get() = hasScale || tx != 0f || ty != 0f || opacityTiming != null || translateTiming != null
+    val observesOpacity get() = opacityTiming != null || immediate and 16 != 0
+    val observesTranslate get() = translateTiming != null || immediate and 32 != 0
+    val hasTransform get() = hasScale || tx != 0f || ty != 0f || observesOpacity || observesTranslate
     val empty get() = kind == 0 && policy == 0 && !hasTransform
 }
 
@@ -77,7 +80,10 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val ty = buf.float
         val scale = buf.float
         val timed = buf.int
-        check(tx.isFinite() && ty.isFinite() && scale.isFinite() && timed in 0..15)
+        check(tx.isFinite() && ty.isFinite() && scale.isFinite() && timed in 0..63)
+        // Each property can have either a timing or an immediate value.
+        val immediate = timed and (16 or 32)
+        check(timed and (immediate shr 2) == 0)
         val timing = if (timed and 1 != 0) buf.readTiming() else {
             buf.skipTiming()
             null
@@ -85,27 +91,28 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         layoutMotion.read(node, buf, timed and 2 != 0)
         val opacity = if (timed and 4 != 0) buf.readTiming() else null
         val translate = if (timed and 8 != 0) buf.readTiming() else null
-        check(translate == null || buf.remaining() >= 8) { "Missing translation percentages" }
-        val txPct = if (translate != null) buf.float else 0f
-        val tyPct = if (translate != null) buf.float else 0f
+        val percentages = timed and (8 or 32) != 0
+        check(!percentages || buf.remaining() >= 8) { "Missing translation percentages" }
+        val txPct = if (percentages) buf.float else 0f
+        val tyPct = if (percentages) buf.float else 0f
         check(txPct.isFinite() && tyPct.isFinite())
         val empty = kind == 0 && policy == 0 && scale == 1f && timing == null && tx == 0f && ty == 0f &&
-            opacity == null && translate == null
+            opacity == null && translate == null && immediate == 0
         val prev = node.motion
         val sameBinding = prev != null && prev.kind == kind && prev.depth == depth &&
             prev.policy == policy && prev.scale == scale && prev.timing == timing &&
-            prev.opacityTiming == opacity && prev.translateTiming == translate
+            prev.opacityTiming == opacity && prev.translateTiming == translate && prev.immediate == immediate
         if (empty && prev == null) return@repeat
         if (sameBinding && prev.tx == tx && prev.ty == ty && prev.txPct == txPct && prev.tyPct == tyPct) return@repeat
 
         val next = if (empty) null else CanvasMotion(
-            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct,
+            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct, immediate,
         )
         node.motion = next
         if (next == null) motionIds.remove(id) else motionIds.add(id)
         val pureTranslate = sameBinding && next != null
         // EXTF updates the displayed bounds. Adding or removing a transform still changes ownership.
-        val movingPan = LAYOUT_PANS && translate == null && pureTranslate && policy and 4 != 0 &&
+        val movingPan = LAYOUT_PANS && !percentages && pureTranslate && policy and 4 != 0 &&
             prev.hasTransform && (tx != 0f || ty != 0f)
         if (!movingPan) {
             gesturesChanged = true

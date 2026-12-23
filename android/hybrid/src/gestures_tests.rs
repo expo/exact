@@ -205,7 +205,7 @@ fn none_disables_all_three_canvas_timings_until_the_next_choice() {
       button "Toggle" press=toggle
       Badge(label="First")
       Badge(label="Second")
-      column opacity=(still ? 0 : 1) translate=(still ? "40px 0px" : "0px 0px") scale=(still ? 0.5 : 1) transition=(still ? "none" : "opacity 200ms ease, scale 300ms, translate 400ms")
+      column opacity=(still ? 0 : 1) translate=(still ? "40px 25%" : "0px 0px") scale=(still ? 0.5 : 1) transition=(still ? "none" : "opacity 200ms ease, scale 300ms, translate 400ms")
 component Badge(label: string):
   view:
     text label
@@ -226,17 +226,22 @@ component Badge(label: string):
         FixedMeasure,
     )
     .unwrap();
+    let immediate = 16 | 32;
     let check = |session: &mut Session, flags| {
         let bytes = session.take_and_acknowledge_delta().unwrap();
         let start = bytes.windows(4).position(|w| w == b"MOTN").unwrap();
         let word = |i| u32::from_le_bytes(bytes[start + i..start + i + 4].try_into().unwrap());
         assert_eq!((word(4), word(36)), (1, flags), "scale curve {}", word(40));
-        if flags == 0 {
+        if flags == immediate {
             assert_eq!(
                 (f32::from_bits(word(24)), f32::from_bits(word(32))),
                 (40., 0.5)
             );
             assert_eq!(word(40), 0, "the unused scale slot must still decode");
+            assert_eq!(
+                (f32::from_bits(word(64)), f32::from_bits(word(68))),
+                (0., 25.)
+            );
         }
     };
     let timed = 1 | 4 | 8;
@@ -248,7 +253,7 @@ component Badge(label: string):
         .map(|key| snap.item(key).unwrap().node)
         .find(|node| node.flags & exact_scene::flag::PRESSABLE != 0)
         .unwrap();
-    for (time, flags) in [(100, 0), (200, timed)] {
+    for (time, flags) in [(100, immediate), (200, timed)] {
         let revision = session.snapshot().header.revision;
         assert!(session.press(revision, button.node, button.generation, time));
         check(&mut session, flags);

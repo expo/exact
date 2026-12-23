@@ -1436,24 +1436,26 @@ fn encode_motion(
         let layout = timed(16).map(|t| t.layout_timing);
         #[cfg(not(exact_layout_motion))]
         let layout: Option<exact_scene::TransitionTiming> = None;
-        let opacity =
-            timed(2).filter(|t| !cfg!(exact_no_gestures) && t.opacity_timing.curve != u32::MAX);
-        let translate =
-            timed(4).filter(|t| !cfg!(exact_no_gestures) && t.translate_timing.curve != u32::MAX);
+        let opacity = timed(2).filter(|_| !cfg!(exact_no_gestures));
+        let translate = timed(4).filter(|_| !cfg!(exact_no_gestures));
+        // Untimed observations keep the starting values for the next timed change.
+        let flag = |curve, bit| if curve == u32::MAX { bit << 2 } else { bit };
         let flags = u32::from(scale.is_some())
             | (u32::from(layout.is_some()) << 1)
-            | (u32::from(opacity.is_some()) << 2)
-            | (u32::from(translate.is_some()) << 3);
+            | opacity.map_or(0, |t| flag(t.opacity_timing.curve, 4))
+            | translate.map_or(0, |t| flag(t.translate_timing.curve, 8));
         push_u32(buf, flags);
         encode_timing(buf, scale.unwrap_or_default());
         if let Some(curve) = layout {
             encode_timing(buf, curve);
         }
-        if let Some(t) = opacity {
+        if let Some(t) = opacity.filter(|_| flags & 4 != 0) {
             encode_timing(buf, t.opacity_timing);
         }
         if let Some(t) = translate {
-            encode_timing(buf, t.translate_timing);
+            if flags & 8 != 0 {
+                encode_timing(buf, t.translate_timing);
+            }
             push_floats(buf, [t.tx_pct, t.ty_pct]);
         }
     }

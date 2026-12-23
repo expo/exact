@@ -384,7 +384,7 @@ class GestureController(
             val m = node.motion ?: continue
             val old = styles[id]
             // Opacity travels in the node's paint, so it can change under an equal motion row.
-            if (old?.style == m && (m.opacityTiming == null || old.opacity == node.opacity)) continue
+            if (old?.style == m && (!m.observesOpacity || old.opacity == node.opacity)) continue
             val start = priorScales[id] ?: if (old == null && node.mountedAt != scene.revision && m.timing != null) 1f else null
             start?.let { setStyle(styleKey(id), 1, null, now, it) }
             styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState())
@@ -454,8 +454,8 @@ class GestureController(
             val key = styleKey(id)
             if (slot.pending || !animate) {
                 setStyle(key, 1, m.timing.takeIf { animate }, now, m.scale)
-                m.opacityTiming?.let { setStyle(key, 3, it.takeIf { animate }, now, slot.opacity) }
-                m.translateTiming?.let { setStyle(key, 0, it.takeIf { animate }, now, m.tx, m.ty, m.txPct, m.tyPct, node) }
+                if (m.observesOpacity) setStyle(key, 3, m.opacityTiming.takeIf { animate }, now, slot.opacity)
+                if (m.observesTranslate) setStyle(key, 0, m.translateTiming.takeIf { animate }, now, m.tx, m.ty, m.txPct, m.tyPct, node)
                 slot.pending = false
             }
             slot.active = Native.gestureSampleTransform(handle, key, now, tmp8)
@@ -463,7 +463,7 @@ class GestureController(
             val sample = slot.sample
             sample.readSample(tmp8)
             // The scene applies authored translation before the sample.
-            if (m.translateTiming != null) {
+            if (m.observesTranslate) {
                 sample.tx = sample.tx + node.shownWidth * tmp8[6].toFloat() * 0.01f - scene.transforms.dx(node)
                 sample.ty = sample.ty + node.shownHeight * tmp8[7].toFloat() * 0.01f - scene.transforms.dy(node)
             } else if (!scene.transforms.hasTransform(id)) {

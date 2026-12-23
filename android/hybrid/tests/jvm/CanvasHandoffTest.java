@@ -816,7 +816,7 @@ final class CanvasHandoffTest {
         list.setFlags(0);
         var fading = ancestor ? box : list;
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
-        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0));
+        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0));
         scene.getMotionIds$main().add(fading.getId());
         SceneMetadataKt.rebuildGestureAncestors(scene);
         if (kind == KIND_VIDEO) {
@@ -856,9 +856,17 @@ final class CanvasHandoffTest {
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
         box.setWidth(200);
         box.setHeight(80);
+        // A choice of none must seed both properties for a later timed change.
+        var row = ByteBuffer.allocate(72).putInt(0x4e544f4d).putInt(1).putInt(1);
+        row.putInt(0).putInt(0).putInt(0).putFloat(0).putFloat(0).putFloat(1);
+        row.putInt(16 | 32).put(new byte[24]).putFloat(0).putFloat(0);
+        CanvasMotionKt.readMotion(scene, row.flip());
+        scene.setGesturesVersion(1);
+        canvas.syncGesturesFromScene$main();
+        expect(Native.received.equals(List.of("3:-1:1.0", "0:-1:0.0")), "missing initial style values");
+        Native.received.clear();
         box.setOpacity(0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25));
-        scene.getMotionIds$main().add(1);
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0));
         list.setKind(KIND_BOX);
         list.setFlags(0);
         list.setBgColor(0x40ff0000);
@@ -872,7 +880,7 @@ final class CanvasHandoffTest {
             return Unit.INSTANCE;
         });
         Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0};
-        scene.setGesturesVersion(1);
+        scene.setGesturesVersion(2);
         canvas.syncGesturesFromScene$main();
         expect(Native.received.equals(List.of("3:0:0.0", "0:0:20.0")), "missing timed targets");
         Native.received.clear();
