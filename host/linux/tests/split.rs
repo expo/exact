@@ -56,7 +56,8 @@ impl Driver {
         feature = "text-export",
         feature = "shortcut-menu",
         feature = "follow-end",
-        feature = "range-text"
+        feature = "range-text",
+        feature = "pointing"
     ))
 ))]
 fn unsplit_hello_keeps_its_storage() {
