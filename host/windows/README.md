@@ -851,9 +851,11 @@ and the thread view always show the original text.
 Markdown. Switching messages or searching returns to source, so a
 search can find a link destination even when Format hides it.
 
-Choose **View image** or press Right
-outside the search field. Use Left and Right to move between images.
-Escape returns to the text. Open still PNG, JPEG or WebP images up to
+Choose **View image** or press Right outside the search field.
+Choose **Expand** or press Ctrl+E to give the picture more room.
+Left and Right move between images. Press Escape to bring back
+the message list and again to read the text. **Back to text**
+returns in one step. Open still PNG, JPEG or WebP images up to
 4 megapixels. The reader never follows a path or URL from the file.
 Copy and Save note take only the message text.
 
@@ -1233,7 +1235,8 @@ Ctrl+Shift+S in the grid. Choose a new `.tsv` name. The copy keeps
 formulas even when the grid shows their values. It includes empty
 cells through the last column of every row. That padding counts
 towards the 64 KiB limit. The original stays unchanged. Sheet still
-asks before discarding changes when you close the window. Choose
+asks before discarding changes when you close the window. The
+prompt appears below Find, keeping both inputs in place. Choose
 **Keep editing** or press Escape to return to the table. To discard
 the changes, tab from **Keep editing** to **Discard and close** and
 press Enter.

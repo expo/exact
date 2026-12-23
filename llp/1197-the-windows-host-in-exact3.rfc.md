@@ -75,6 +75,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   applied changes or a nonempty draft that differs from its loaded
   value. Focus **Keep editing**. Withdraw confirmation on an edit.
   Saving a copy leaves the original and the warning unchanged.
+  Put both the discard prompt and the sort preview below the draft
+  and Find. Native fields move separately from the rendered page.
+  [Keep both rectangles fixed](../host/windows/tests/sheet/sort.rs)
+  while opening or dismissing a prompt.
 - **Application functions.** A packaged display can bind a trusted
   Contract to a window's [source provider](../host/windows/src/lib.rs).
   Reject a reference outside its declared names before opening the
@@ -547,6 +551,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   per message within the file limit. On explicit selection, decode
   standard base64 on the document worker and publish one picture
   through the same preview as Files. Never resolve a path or URL.
+  Let the reader expand a picture in place with Ctrl+E. Keep the
+  search field steady and the message selected while the list is
+  hidden. Restore the selected row on Escape, then the text on a
+  second Escape. [Check](../host/windows/tests/chat/app.rs) the
+  painted area and row after expanding from the end of a long list.
   A failed decode leaves the text available. Retire the picture on
   message navigation, filtering or dismissal. Check replacement,
   failure and late replies against the displayed pixels.
