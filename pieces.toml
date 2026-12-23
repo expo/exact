@@ -1454,6 +1454,7 @@ grow = [
   [7, "Apply signed route insets without replacing other contributions to the controller (LLP 1123 D11)."],
   [69, "Bind overlay controls to the page’s content scroll view for native scroll edge effects (LLP 1123 D12)."],
   [10, "Let a list inside a coasting pager follow the same touch through one gesture-delegate method (LLP 1172.002)."],
+  [9, "Let focus() reach an editor inside a pointer-events=\"none\" wrapper, while hidden, inert and disabled ancestors still refuse."],
 ]
 
 [[piece]]
