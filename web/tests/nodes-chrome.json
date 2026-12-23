@@ -231,15 +231,15 @@
   },
   {
    "property": "swipeContent",
-   "reason": "swipe actions need a native gesture handler. Use explicit buttons"
+   "reason": "swipeContent needs a swipe-action presenter and gesture ownership; use explicit buttons"
   },
   {
    "property": "swipeLeading",
-   "reason": "swipe actions need a native gesture handler. Use explicit buttons"
+   "reason": "swipeLeading needs a swipe-action presenter and gesture ownership; use explicit buttons"
   },
   {
    "property": "swipeTrailing",
-   "reason": "swipe actions need a native gesture handler. Use explicit buttons"
+   "reason": "swipeTrailing needs a swipe-action presenter and gesture ownership; use explicit buttons"
   },
   {
    "property": "navigationSource",
@@ -844,6 +844,10 @@
   {
    "property": "navigationDetentRequest",
    "reason": "the browser has no native sheet detents or grabber"
+  },
+  {
+   "property": "progressiveBlurRadius",
+   "reason": "a rule sets the radius of the material's layer"
   },
   {
    "property": "typeSelect",
