@@ -862,30 +862,7 @@ fn svg_filters_use_local_definitions_without_script() {
     assert_eq!(filter_page(&fixed), html);
 }
 
-#[test]
-fn svg_filters_name_the_unsupported_elements_on_native_targets() {
-    let (_temp, request) = crate::regressions_tests::fixture(FILTERS);
-    let entry = request.app.join("app.contract");
-    for host in ["ios", "macos", "android", "linux", "windows"] {
-        let errors = contract::compile_path_ported_for_target(&entry, host)
-            .err()
-            .unwrap();
-        for tag in ["filter", "feGaussianBlur", "feMergeNode"] {
-            assert!(
-                errors
-                    .iter()
-                    .any(|e| e.message.contains(&format!("`{tag}`"))
-                        && e.message.contains(host)
-                        && e.message.contains("web")),
-                "{host} {errors:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn svg_filters_keep_primitive_attributes_and_nested_children() {
-    let source = r##"component App:
+const LIGHTING: &str = r##"component App:
   view:
     svg width=40 height=40:
       filter id="lit" primitiveUnits="userSpaceOnUse":
@@ -911,7 +888,38 @@ fn svg_filters_keep_primitive_attributes_and_nested_children() {
         feColorMatrix type="saturate" values="0.8"
       rect width=30 height=30 filter="url(#lit)"
 "##;
-    let (_temp, request) = crate::regressions_tests::fixture(source);
+
+#[test]
+fn svg_filters_name_the_unsupported_elements_on_native_targets() {
+    let fixtures = [FILTERS, LIGHTING].map(crate::regressions_tests::fixture);
+    let mut tags = contract_lower::vocab::tags();
+    tags.retain(|(_, tag)| matches!(tag.node_type, N::SvgFilter | N::SvgFe));
+    assert_eq!(tags.len(), 25);
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let mut errors = Vec::new();
+        for (_, request) in &fixtures {
+            let entry = request.app.join("app.contract");
+            errors.extend(
+                contract::compile_path_ported_for_target(&entry, host)
+                    .err()
+                    .unwrap(),
+            );
+        }
+        for (tag, _) in &tags {
+            let name = format!("`{tag}`");
+            assert!(
+                errors.iter().any(|e| e.message.contains(&name)
+                    && e.message.contains(host)
+                    && e.message.contains("web")),
+                "{host} did not name {tag}: {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn svg_filters_keep_primitive_attributes_and_nested_children() {
+    let (_temp, request) = crate::regressions_tests::fixture(LIGHTING);
     let site = crate::prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     for attr in [
