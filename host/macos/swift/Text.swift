@@ -939,15 +939,18 @@ final class SceneLinkTextView: SceneControlView {
   }
 }
 
-// Explicit scopes win. During a host refresh its children may still have the old appearance.
-func macViewAppearance(_ view: NSView, inheritingFrom host: NSView? = nil) -> NSAppearance {
+func macViewAppearance(_ view: NSView) -> NSAppearance {
+  macAppearanceScope(view) ?? view.window?.appearance ?? view.effectiveAppearance
+}
+
+// Inline the scope walk so the field-specific fallback costs nothing in apps without fields.
+@inline(__always) func macAppearanceScope(_ view: NSView) -> NSAppearance? {
   var cur: NSView? = view
   while let next = cur {
     if let explicit = next.appearance { return explicit }
     cur = next.superview
   }
-  let source = host ?? view
-  return source.window?.appearance ?? source.appearance ?? source.effectiveAppearance
+  return nil
 }
 
 // Vibrant surfaces can use different label opacity within the same light or dark scheme.

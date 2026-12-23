@@ -772,7 +772,7 @@ component Detail:
     assert!(applier.contains("clamp: Int(clampInfo.clamp)"));
     assert!(text.contains("macWhitespaceIsNowrap(whitespace) ? 1 : clamp"));
     assert!(fonts.contains("postScriptName"));
-    let appearance = "macAppearanceIsDark(macViewAppearance(view, inheritingFrom: host))";
+    let appearance = "macAppearanceScope(view).map(macAppearanceIsDark) ?? host.isDarkAppearance";
     let (_, themed) = links_full.split_once(appearance).unwrap();
     assert!(themed.contains("applyMacFieldBox(field, node, snapshot, dark)"));
     assert!(themed.contains("applyMacFieldBox(areaScroll, node, snapshot, dark,"));

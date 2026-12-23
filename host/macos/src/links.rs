@@ -767,7 +767,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0
   let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
   let font = fonts.textFont(host, snapshot, id, ts, ts.map(snapshotTextStyleExtra))
-  let dark = macAppearanceIsDark(macViewAppearance(view, inheritingFrom: host))
+  let dark = macAppearanceScope(view).map(macAppearanceIsDark) ?? host.isDarkAppearance
   let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
   let color = ink.map { packedNSColor(dark ? $0.dark : $0.light) } ?? .labelColor
   let hints = snapshotFieldHints(snapshot, id)
