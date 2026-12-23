@@ -58,6 +58,39 @@ fn published(state: &str, actions: &str, view: &str) -> (String, Vec<String>) {
     (html, needs)
 }
 
+#[test]
+fn seeded_login_form_needs_both_roles_and_only_the_password_submit() {
+    let fields = r#"      input autocomplete="username" aria-label="User"
+      input type="password" autocomplete="current-password" submit=send aria-label="Password"
+      text count.toString()
+"#;
+    let check = |view: &str, paired| {
+        let (html, _) = published(
+            "  state count = 0\n",
+            "  action send\n    count = count + 1\n",
+            view,
+        );
+        assert_eq!(html.contains(" form=\""), paired, "{view}");
+        assert_eq!(html.contains("<button"), paired, "{view}");
+        assert_eq!(
+            html.contains("getRootNode().activeElement"),
+            paired,
+            "{view}"
+        );
+    };
+    check(fields, true);
+    for unrelated in [
+        fields.replace("username", "email"),
+        fields.replace("current-password", "new-password"),
+        fields.replace("username", "section-other username"),
+        fields.replace("input autocomplete", "input submit=send autocomplete"),
+        fields.replace("input type", "column\n        input type"),
+        fields.replace(" submit=send", ""),
+    ] {
+        check(&unrelated, false);
+    }
+}
+
 /// The control writer is linked by a control that writes and by nothing else
 /// (LLP 1172.011.000 §7). Each seed adds the one fact that makes a control
 /// write, and the same check then finds the writer.

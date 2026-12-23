@@ -8,6 +8,38 @@ const base=contract({field:'enabled',next:'press',transition:'keep'},'request')
   .replace('    editing = true','    submitted = draft\n    editing = true');
 const submit=base.replace('input value=draft input=edit','input value=draft input=edit submit=send');
 const docs=publications({
+  repeatedLogin: `component App:
+  state count = 0
+  action signIn:
+    count = count + 1
+  view:
+    column:
+      for group in [1, 2] key=group:
+        column:
+          for row in [1] key=row:
+            input autocomplete="section-a username webauthn" aria-label="Name"
+            input type="password" autocomplete="section-a current-password" submit=signIn aria-label="Password"
+      input autocomplete="username" aria-label="New name"
+      input type="password" autocomplete="new-password" submit=signIn aria-label="New password"
+      text count.toString() testId="count"
+`,
+  login: `component Login:
+  state email = ""
+  state password = ""
+  state trace = ""
+  action setEmail(s: string):
+    email = s
+  action setPassword(s: string):
+    password = s
+  action signIn:
+    trace = trace + (email == "user@example.invalid" && password == "sample" ? "S" : "?")
+  view:
+    column:
+      input type="email" autocomplete="username" value=email input=setEmail aria-label="E-mail"
+      input type="password" autocomplete="current-password" value=password input=setPassword submit=signIn aria-label="Password"
+      button "Sign in" press=signIn
+      text trace testId="trace"
+`,
   submit,
   edits:base,
   independent:base.replace('  state presses', '  state other = "b"\n  state presses')
@@ -32,6 +64,61 @@ async function frame(page) {
 }
 
 for (const mode of ['release','development']) {
+  test(`${mode} login fields keep separate owners across repeated rows`, async () => {
+    const origin = site(docs.dirs.get('repeatedLogin/' + mode), 'script');
+    const browser = await observedBrowser(), page = await browser.newPage();
+    const owners = () => page.locator('input').evaluateAll(fields =>
+      fields.map(n => Array.from(document.forms).indexOf(n.form)));
+    try {
+      await page.goto(origin.url, {waitUntil:'commit'});
+      await origin.requested;
+      await page.getByLabel('New password').waitFor();
+      expect(await owners()).toEqual([0, 0, 1, 1, -1, 2]);
+      origin.release();
+      await page.waitForLoadState();
+      await page.getByLabel('Password', {exact:true}).last().press('Enter');
+      expect(await page.getByTestId('count').textContent()).toBe('1');
+      expect(await owners()).toEqual([0, 0, 1, 1, -1, 2]);
+    } finally {
+      await browser.close().finally(origin.close);
+    }
+  });
+
+  test(`${mode} login fields share a form and only Enter in the password submits`, async () => {
+    const origin = site(docs.dirs.get('login/' + mode), 'script', undefined, true);
+    const browser = await observedBrowser(), page = await browser.newPage();
+    const user = page.getByLabel('E-mail'), password = page.getByLabel('Password');
+    const trace = page.getByTestId('trace');
+    const paired = () => user.evaluate(n => !!n.form && n.form === document.querySelector('[type=password]').form);
+    try {
+      await page.goto(origin.url, {waitUntil:'commit'});
+      await origin.requested;
+      expect(await paired()).toBe(true);
+      // A password manager can fill both fields silently before activation.
+      await user.evaluate(n => { n.value = 'user@example.invalid'; });
+      await password.evaluate(n => { n.value = 'sample'; });
+      await user.press('Enter');
+      await page.keyboard.press('Tab');
+      expect(await password.evaluate(n => n === document.activeElement)).toBe(true);
+      await page.keyboard.press('Enter');
+      origin.release();
+      await page.waitForLoadState();
+      expect(await trace.textContent()).toBe('S');
+      expect(await paired()).toBe(true);
+      await user.press('Enter');
+      expect(await trace.textContent()).toBe('S');
+      await password.press('Enter');
+      expect(await trace.textContent()).toBe('SS');
+      await page.keyboard.press('Tab');
+      const button = page.getByRole('button', {name:'Sign in'});
+      expect(await button.evaluate(n => n === document.activeElement)).toBe(true);
+      await button.click();
+      expect(await trace.textContent()).toBe('SSS');
+    } finally {
+      await browser.close().finally(origin.close);
+    }
+  });
+
   for(const engine of ['chromium','firefox']) for(const act of ['click','submit','two fields','before click','plain object']){
     test([engine,mode,'default sample',act].join('/'),async()=>{
       const kind=act==='two fields'?'independent':act==='submit'||act==='plain object'?'submit':'edits';

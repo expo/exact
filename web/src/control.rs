@@ -15,6 +15,8 @@ pub(crate) use needs::{needs, readonly_diagnostic, Needs};
 mod adopt;
 #[path = "control/ordinary.rs"]
 mod ordinary;
+#[path = "control/submit.rs"]
+pub(crate) mod submit;
 #[path = "control/text.rs"]
 mod text;
 
@@ -70,6 +72,7 @@ pub(crate) struct ColdControls {
     pub control_press: bool,
     pub reader: bool,
     pub submit: bool,
+    pub login: bool,
     pub mounted_reader: bool,
     pub persisted_text: bool,
     /// The cold document mounts a managed control, which the reference writer's activation adopts.
@@ -215,7 +218,8 @@ pub(crate) fn cold_doors(
     active: bool,
     retain_focus: bool,
 ) {
-    let focus = include_str!("control/retain-focus.js");
+    let focus = pick(retain_focus, include_str!("control/retain-focus.js"));
+    let login = optional(cold.login, || submit::install(false));
     if active && cold.persisted_text {
         html.insert_str(0, ordinary::RELOAD_EDITS);
     }
@@ -328,14 +332,14 @@ pub(crate) fn cold_doors(
                     .replace("/*control.sample*/", sample),
             );
         }
-        if retain_focus {
-            script.push_script(focus);
-        }
+        script.push_script(&login);
+        script.push_script(focus);
         // Native history restoration counts this position, even if scripts were blocked.
         script.push_str("s.replaceWith('');}</script>");
         html.insert_str(0, &owned(&script));
-    } else if retain_focus {
+    } else if retain_focus || cold.login {
         html.push_str("<script>(()=>{const script=document.currentScript,r=script.parentElement;\nscript.remove();\n");
+        html.push_str(&login);
         html.push_str(focus);
         html.push_str("})();</script>");
     }

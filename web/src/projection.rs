@@ -1,4 +1,5 @@
 use crate::{
+    control::submit,
     control_emission::optional,
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
@@ -463,6 +464,7 @@ pub(crate) fn project_plan<'p>(
             .map_err(unsupported)?;
     }
     let before = page.html.len();
+    page.cold.login = context.census.embed.is_none() && submit::needed(plan);
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
@@ -719,8 +721,8 @@ fn open(
         }
     }
     let occurrences = || runner.view_occurrences(node.id);
-    let suffix = if plan.facts.variable_address {
-        // Match the qualified paths from component factories and keyed loops.
+    // Form IDs are document-wide even where patch keys only distinguish siblings.
+    let qualified = || {
         let step = |part| match part {
             Component(id) => format!(r#"["u",{}]"#, id.0),
             Row(region, key, ordinal) => {
@@ -729,7 +731,10 @@ fn open(
             }
         };
         let path = crate::resource::comma(occurrences().map(step));
-        optional(!path.is_empty(), || escape(&format!("[{path}]")))
+        optional(!path.is_empty(), || format!("[{path}]"))
+    };
+    let suffix = if plan.facts.variable_address {
+        escape(&qualified())
     } else if *resource_keys {
         escape(&crate::resource::row_suffix(plan, occurrences()))
     } else {
@@ -1260,17 +1265,17 @@ fn open(
             live_key('g')
         ));
     }
+    let login = submit::owner(plan, site.0 as usize, census.fragment.as_deref())
+        .map(|base| base + &exact_location::encode_uri_component(&qualified()));
     if form {
         if enabled && !crate::control::admission::outside(plan) {
             crate::control::admission::writer();
             page.cold.submit = true;
             attrs.push_str(" data-submit");
         }
-        let wrapper = form_attrs
-            .filter(|a| !a.is_empty())
-            .unwrap_or_else(|| format!(" style=\"{SUBMIT_FORM_STYLE}\""));
-        page.html
-            .push_str(&format!("<form novalidate{wrapper}{}>", live_key('f')));
+        submit::open(&mut page.html, form_attrs, login.as_deref(), live_key('f'));
+    } else if let Some(id) = &login {
+        attrs.push_str(&format!(" form=\"{id}\""));
     }
     if census.development {
         page.elements.insert(path.clone(), range);
@@ -1321,6 +1326,10 @@ fn open(
     }
     let void = nodes::is_void(tag);
     let mut close = crate::control_emission::optional(!void, || format!("</{tag}>"));
+    close.push_if(
+        form && login.is_some(),
+        "<button type=\"submit\" hidden data-k=\"submit\"></button>",
+    );
     close.push_if(form, "</form>");
     close.push_if(part.wrapper.is_some(), "</div>");
     if void || cold_mount && window.is_none() {
