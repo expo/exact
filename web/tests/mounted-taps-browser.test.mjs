@@ -303,7 +303,9 @@ test('sandboxed previews size and deliver readiness only from the current docume
 
       await page.goto('about:blank');
       site = resolve(app, 'scalar');
-      writeFileSync(resolve(app,'app.contract'), `component App:
+      writeFileSync(resolve(app,'app.contract'), `type Viewport = { pointer: string }
+component App:
+  resource vp = exactViewport() as shape Viewport
   state url = "${origin}/initial"
   action next:
     url = "${secondOrigin}/selected"
@@ -320,6 +322,11 @@ test('sandboxed previews size and deliver readiness only from the current docume
       iframe src="${origin}/message" sandbox="" frame-sizing="auto"
       iframe src="${origin}/bare" sandbox="" frame-sizing="content-height"
       iframe src="${origin}/selected" sandbox="" frame-sizing="content-height"
+      box display="block":
+        iframe src=url sandbox="" frame-sizing="content-height" display="unset" width=140 max-height=105
+        iframe src=url sandbox="" frame-sizing="content-height" display=(url == "${origin}/initial" ? "unset" : "none") width=140 max-height=105
+      column height=200:
+        iframe src=url sandbox="" frame-sizing="content-height" display=(vp.pointer == "coarse" ? "block" : "none") max-height="40%"
 `);
       publish();
       await page.setViewportSize({width:640, height:2100});
@@ -337,12 +344,21 @@ test('sandboxed previews size and deliver readiness only from the current docume
             frame.getAttribute('sandbox') === '';
         });
       }, expected, {timeout:5000});
-      await heights([240, 190, 80, 80, 480, 210, 150, 150, 150]);
+      await heights([240, 190, 80, 80, 480, 210, 150, 150, 150, 105, 105, 0]);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+      await page.waitForFunction(() => matchMedia('(pointer: coarse)').matches);
+      expect(await page.locator('exact-preview').evaluateAll(frames => {
+        const [first, second, touch] = frames.slice(-3);
+        return [first.offsetTop === second.offsetTop, touch.clientHeight,
+          touch.shadowRoot.querySelector('iframe').clientHeight];
+      })).toEqual([true, 80, 80]);
+      await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:false});
       await Promise.all([
         page.waitForEvent('framenavigated', at(secondOrigin + '/selected')),
         page.getByRole('button',{name:'Switch project'}).click(),
       ]);
-      await heights([150, 0, 80, 80, 480, 210, 150, 150, 150]);
+      await heights([150, 0, 80, 80, 480, 210, 150, 150, 150, 105, 0, 0]);
 
       site = resolve(app, 'reader');
       writeFileSync(resolve(app,'app.contract'), `routes nav:

@@ -29,14 +29,31 @@ impl FrameSizing {
         }
     }
 
-    /// The single row lets the wrapper resolve percentage limits once.
-    /// Keep the outer display type and visibility of the replaced element.
     pub fn display(&self, site: usize, css: String) -> String {
-        if self.managed.contains(&site) && css != "display:none;" {
-            "display:grid;".into()
+        if self.managed.contains(&site) {
+            grid_display(css)
         } else {
             css
         }
+    }
+}
+
+/// Pointer media rules are lowered before admission collects the frame sites.
+pub(crate) fn pointer_grid(plan: &Plan, node: &NodesRow) -> bool {
+    managed(plan, node)
+        && crate::plan::first_prop(plan, node, PropId::Dataset)
+            .and_then(|b| crate::expr::dataset::surface_parts(plan, b.expr).ok())
+            .is_some_and(|parts| {
+                parts.contains(&(contract_lower::dataset::FRAME_SIZING, "content-height"))
+            })
+}
+
+/// Keep the outer display and visibility. The grid row applies percentage limits once.
+pub(crate) fn grid_display(css: String) -> String {
+    match css.as_str() {
+        "display:unset;" => "display:inline-grid;".into(),
+        "display:block;" | "display:flex;" => "display:grid;".into(),
+        _ => css,
     }
 }
 

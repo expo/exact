@@ -445,7 +445,7 @@ impl Lowerer<'_> {
                 match (tag, &a.value) {
                     ("iframe", Expr::Str(value, _)) if part_value(FRAME_SIZING, value) => {
                         if let Some(sites) = &mut self.sites {
-                            sites.frame_sizing.get_or_insert(a.span);
+                            sites.frame_sizing.insert(a.span);
                         }
                         if value != "auto" {
                             words.push(a);

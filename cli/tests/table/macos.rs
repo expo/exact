@@ -114,34 +114,49 @@ component App:
 
 #[test]
 fn frame_sizing_is_specific_to_web_previews() {
-    for value in ["auto", "content-height"] {
-        let source = format!(
-            r#"component App
-  view
-    iframe src="https://preview.example/message" sandbox="" frame-sizing="{value}"
-"#
-        );
-        let files: Files = &[
-            ("app.contract", source.as_bytes()),
-            (
-                "app.json",
-                br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
-            ),
-        ];
-        let (web, _) = run("exact check web --strict", files);
-        assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-        for host in ["macos", "ios", "android", "linux"] {
-            let (out, _) = run(&format!("exact check {host}"), files);
-            assert_eq!(out.exit_code, 1, "{host}");
-            let error = finding(&out, "[lower-attr-tag]")
-                .unwrap_or_else(|| panic!("{host} {:?}", out.findings));
-            let range = error.range.as_ref().unwrap();
-            assert_eq!(&source[range.start..range.end], "frame-sizing");
-            assert!(
-                error.message.contains("Omit `frame-sizing` or target web"),
-                "{host} {error:?}"
-            );
+    let source = r#"component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.detail
+  view:
+    column:
+      iframe src="https://preview.example/message" sandbox="" frame-sizing="content-height"
+      iframe src="https://preview.example/message" sandbox="" frame-sizing="auto"
+      dialog aria-label="Message":
+        ::backdrop:
+          background-color="red"
+        button "Open" press=pick
+"#;
+    let files: Files = &[
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    let (web, _) = run("exact check web --strict", files);
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for host in ["macos", "ios", "android", "linux"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let mut lines = Vec::new();
+        for error in &out.findings {
+            if error.message.contains("Omit `frame-sizing` or target web") {
+                assert_eq!(error.actual.as_deref(), Some("[lower-attr-tag]"));
+                let range = error.range.as_ref().unwrap();
+                assert_eq!(&source[range.start..range.end], "frame-sizing");
+                lines.push(range.line);
+            }
         }
+        assert_eq!(lines, [7, 8], "{host} {:?}", out.findings);
+        assert!(out
+            .findings
+            .iter()
+            .any(|e| e.message.contains("::backdrop")));
+        assert_eq!(
+            finding(&out, "[mouse-detail-target]").is_some(),
+            host != "macos"
+        );
     }
 }
 
