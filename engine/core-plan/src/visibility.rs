@@ -1,7 +1,7 @@
 use crate::sites::{node_bindings, BindingKey};
 use crate::support::{VISIBILITY_ID, VISIBILITY_KEY};
 use crate::vocab::{NodeType, PropId, StyleId};
-use exact_plan::{BindingKind, BindingsRow, NodesRow, Plan};
+use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Plan};
 
 pub fn selected(used: &crate::Counts) -> bool {
     used.contains_key(VISIBILITY_KEY)
@@ -12,7 +12,7 @@ pub fn declaration(b: &BindingsRow) -> bool {
 }
 
 /// Scene projection of an admitted declaration. Admission checked the value and its owner.
-pub fn at(p: &Plan, id: exact_plan::NodesId) -> bool {
+pub fn at(p: &Plan, id: NodesId) -> bool {
     let node = p.node(id);
     let declared = |n: &NodesRow| node_bindings(p, n).any(|b| declaration(&b));
     declared(&node)
@@ -26,11 +26,17 @@ pub fn passive_hidden_text(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::Text as u8 && passive(p, n, false)
 }
 
-pub(super) fn measurement_box(
-    p: &Plan,
-    id: exact_plan::NodesId,
-    leaf: &dyn Fn(exact_plan::NodesId) -> bool,
-) -> bool {
+impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
+    /// A native caption or paragraph may draw its descendants as a single string.
+    pub fn hidden_content(&self, id: NodesId, leaf: &dyn Fn(NodesId) -> bool) -> bool {
+        let p = self.plan;
+        let node = p.node(id);
+        ((passive_hidden_text(p, &node) && leaf(id)) || measurement_box(p, id, leaf))
+            && self.independent(&node)
+    }
+}
+
+fn measurement_box(p: &Plan, id: NodesId, leaf: &dyn Fn(NodesId) -> bool) -> bool {
     let node = p.node(id);
     node.node_type == NodeType::View as u8
         && passive(p, &node, false)
@@ -41,7 +47,7 @@ pub(super) fn measurement_box(
             .filter(|(_, n)| n.parent == Some(id))
             .all(|(i, n)| {
                 n.node_type == NodeType::Text as u8
-                    && leaf(exact_plan::NodesId(i as u32))
+                    && leaf(NodesId(i as u32))
                     && passive(p, &n, true)
             })
 }

@@ -157,15 +157,6 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
         }
     }
 
-    /// A native caption or paragraph may draw its descendants as a single string.
-    pub fn hidden_content(&self, id: NodesId, leaf: &dyn Fn(NodesId) -> bool) -> bool {
-        let p = self.mounts.plan;
-        let node = p.node(id);
-        self.mounts.independent(&node)
-            && ((leaf(id) && crate::visibility::passive_hidden_text(p, &node))
-                || crate::visibility::measurement_box(p, id, leaf))
-    }
-
     /// `Some(true)` means the host already honours the opt-out. For `Some(false)`,
     /// admission must find a presenter or refuse the value. Unselected and
     /// unrelated rows return `None`.

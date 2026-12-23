@@ -1156,7 +1156,7 @@ pub fn uikit_node_style<'p, 'plan>(
             || (exact_core_plan::selection_binding(plan, binding)
                 && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site))
             || (exact_core_plan::visibility::declaration(binding)
-                && opt_outs.hidden_content(site, leaf))
+                && opt_outs.mounts.hidden_content(site, leaf))
             || (heading_only && has_heading(plan, &node));
         (name, carried)
     }

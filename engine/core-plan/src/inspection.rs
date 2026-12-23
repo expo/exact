@@ -1337,7 +1337,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
-                && !opt_outs.hidden_content(node_id, &|id| is_leaf(id.0 as usize))
+                && !opt_outs
+                    .mounts
+                    .hidden_content(node_id, &|id| is_leaf(id.0 as usize))
             {
                 mark(
                     location,
