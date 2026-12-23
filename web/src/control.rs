@@ -564,11 +564,12 @@ impl Hooks {
                 );
                 hooks.unbound_text |= !props::has_prop(plan, site, PropId::Value);
                 hooks.text |= reads;
-                let edits = editable(plan, site);
-                let read_only = props::has_prop(plan, site, PropId::Editable) && !edits;
-                let offered = !reads && bound_value(plan, &node) && edits;
+                let offered = !reads && bound_value(plan, &node) && editable(plan, site);
                 hooks.editable |= offered;
-                hooks.caret |= textarea && (reads && !read_only || offered);
+                let read_only = props::binding(plan, site, PropId::Editable)
+                    .and_then(|binding| crate::bindings::constant_value(plan, binding.expr))
+                    == Some(exact_plan::Value::Bool(false));
+                hooks.caret |= textarea && !read_only && (reads || offered);
                 continue;
             }
             hooks.other_rows = true;
