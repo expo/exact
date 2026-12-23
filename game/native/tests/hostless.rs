@@ -931,6 +931,47 @@ fn seeded_a_directory_open_failure_returned_after_rename_is_refused() {
 }
 
 #[test]
+fn a_path_save_that_cannot_be_written_gives_the_systems_reason_and_one_fix() {
+    let mut paths = vec![scratch("none").join("a.save")];
+    // Renaming over a directory and opening one give the same error on Unix.
+    if cfg!(unix) {
+        paths.push(scratch("directory"));
+        std::fs::create_dir(&paths[1]).unwrap();
+    }
+    for path in paths {
+        let command = exact_game_native::Command {
+            save: Some(path.clone()),
+            ..held(1)
+        };
+        let (mut world, drawn) = held::run(&drift_with_button(), &command).unwrap();
+        let why = held::write(&command, &mut world, &drawn).unwrap_err();
+        let reason = std::fs::write(&path, "").unwrap_err();
+        assert_eq!(
+            why,
+            format!("{}: {reason}; fix: name a writable path", path.display())
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_path_save_on_a_full_disk_gives_the_systems_reason_and_one_fix() {
+    let path = scratch("full.save");
+    let command = exact_game_native::Command {
+        save: Some(path.clone()),
+        ..held(1)
+    };
+    let (mut world, drawn) = held::run(&drift_with_button(), &command).unwrap();
+    let full = Some(DirectorySeed::FullAt(Step::FileFlush));
+    let why = held::write_seeded(&command, &mut world, &drawn, full, None).unwrap_err();
+    let reason = std::io::Error::from_raw_os_error(28);
+    assert_eq!(
+        why,
+        format!("{}: {reason}; fix: name a writable path", path.display())
+    );
+}
+
+#[test]
 fn ten_the_example_continues_across_a_process_restart() {
     examples_continue(BEFORE, AFTER);
 }

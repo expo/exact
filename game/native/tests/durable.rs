@@ -214,6 +214,13 @@ fn real_directory_writes_stop_at_each_crash_point_and_refuse_both_seeds() {
 #[test]
 fn a_full_disk_before_rename_reports_the_blob_size_and_after_rename_is_committed() {
     let dir = Directory::new("quota");
+    let temporaries = || {
+        let entries = std::fs::read_dir(dir.path()).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name());
+        names
+            .filter(|name| name.to_string_lossy().starts_with(".exact-tmp-"))
+            .count()
+    };
     for step in [Step::TemporaryWrite, Step::FileFlush, Step::Rename] {
         let mut store =
             DirectoryStore::open_seeded(dir.path(), DirectorySeed::FullAt(step)).unwrap();
@@ -222,12 +229,18 @@ fn a_full_disk_before_rename_reports_the_blob_size_and_after_rename_is_committed
             Err(exact_game_durable::Refusal::Quota { size: 8193 }),
             "{step:?}"
         );
+        assert_eq!(temporaries(), 0, "{step:?}");
     }
     let mut store =
         DirectoryStore::open_seeded(dir.path(), DirectorySeed::FullAt(Step::DirectoryFlush))
             .unwrap();
     store.put("save", &[0; 8193]).unwrap();
     assert_eq!(store.get("save").unwrap(), Some(vec![0; 8193]));
+    let mut stopped = DirectoryStore::open(dir.path())
+        .unwrap()
+        .stopping(Step::FileFlush);
+    stopped.put("save", &[1]).unwrap_err();
+    assert_eq!(temporaries(), 1, "a stop keeps its file, as a crash does");
 }
 
 #[cfg(debug_assertions)]

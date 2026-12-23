@@ -59,18 +59,18 @@ impl Writer {
         }
     }
 
-    fn stopped(&self, _step: Step) -> Result<(), Refusal> {
+    fn stopped(&self, _step: Step) -> io::Result<()> {
         #[cfg(debug_assertions)]
         if self.stop == Some(_step) {
-            return Err(Refusal::Fault);
+            return Err(io::Error::other(Refusal::Fault));
         }
         Ok(())
     }
 
-    fn full(&self, _step: Step, _size: usize) -> Result<(), Refusal> {
+    fn full(&self, _step: Step) -> io::Result<()> {
         #[cfg(debug_assertions)]
         if self.seed == Some(DirectorySeed::FullAt(_step)) {
-            return Err(Refusal::Quota { size: _size });
+            return Err(io::Error::from_raw_os_error(28));
         }
         Ok(())
     }
@@ -96,22 +96,18 @@ impl Writer {
         path: &Path,
         bytes: &[u8],
         mut through: impl FnMut(Step),
-    ) -> Result<(), Refusal> {
+    ) -> io::Result<()> {
         let parent = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         through(Step::TemporaryWrite);
         self.stopped(Step::TemporaryWrite)?;
-        self.full(Step::TemporaryWrite, bytes.len())?;
+        self.full(Step::TemporaryWrite)?;
         #[cfg(debug_assertions)]
         if self.seed == Some(DirectorySeed::WriteInPlace) {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .open(path)
-                .map_err(|e| refused(e, bytes.len()))?;
-            file.write_all(&bytes[..bytes.len() / 2])
-                .map_err(|e| refused(e, bytes.len()))?;
+            let mut file = OpenOptions::new().write(true).open(path)?;
+            file.write_all(&bytes[..bytes.len() / 2])?;
             through(Step::FileFlush);
             return self.stopped(Step::FileFlush);
         }
@@ -128,12 +124,13 @@ impl Writer {
                     break;
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(refused(error, bytes.len())),
+                Err(error) => return Err(error),
             }
         }
-        let (temporary, mut file) = temporary.ok_or(Refusal::Unavailable)?;
-        let result = (|| {
-            file.write_all(bytes).map_err(|e| refused(e, bytes.len()))?;
+        let (temporary, mut file) =
+            temporary.ok_or_else(|| io::Error::other("no temporary name is free"))?;
+        let result: io::Result<()> = (|| {
+            file.write_all(bytes)?;
             self.record(Step::TemporaryWrite);
             #[cfg(debug_assertions)]
             if self.seed == Some(DirectorySeed::DoneAtWrite) {
@@ -141,19 +138,19 @@ impl Writer {
             }
             through(Step::FileFlush);
             self.stopped(Step::FileFlush)?;
-            self.full(Step::FileFlush, bytes.len())?;
-            file.sync_all().map_err(|e| refused(e, bytes.len()))?;
+            self.full(Step::FileFlush)?;
+            file.sync_all()?;
             self.record(Step::FileFlush);
             through(Step::Rename);
             self.stopped(Step::Rename)?;
-            self.full(Step::Rename, bytes.len())?;
-            fs::rename(&temporary, path).map_err(|e| refused(e, bytes.len()))?;
+            self.full(Step::Rename)?;
+            fs::rename(&temporary, path)?;
             self.record(Step::Rename);
             through(Step::DirectoryFlush);
             self.stopped(Step::DirectoryFlush)?;
             let synced = self
-                .full(Step::DirectoryFlush, bytes.len())
-                .and_then(|()| self.sync_dir(parent, bytes.len()));
+                .full(Step::DirectoryFlush)
+                .and_then(|()| self.sync_dir(parent, bytes.len()).map_err(io::Error::other));
             if synced.is_ok() {
                 self.record(Step::DirectoryFlush);
             }
@@ -163,7 +160,9 @@ impl Writer {
             }
             Ok(())
         })();
-        if result.is_err() && result != Err(Refusal::Fault) {
+        // An injected stop leaves the file, as a crash does.
+        let stopped = |e: &io::Error| e.get_ref().is_some_and(|e| e.is::<Refusal>());
+        if result.as_ref().is_err_and(|e| !stopped(e)) {
             let _ = fs::remove_file(temporary);
         }
         result
@@ -315,7 +314,7 @@ impl DirectoryStore {
             Ok(()) => Ok(()),
             Err(error) => {
                 let _ = unlocked;
-                Err(error)
+                Err(refused(error, bytes.len()))
             }
         }
     }
@@ -436,6 +435,6 @@ fn create_durable(
 fn refused(error: io::Error, size: usize) -> Refusal {
     match error.raw_os_error() {
         Some(28 | 69 | 122) => Refusal::Quota { size },
-        _ => Refusal::Unavailable,
+        _ => error.downcast().unwrap_or(Refusal::Unavailable),
     }
 }
