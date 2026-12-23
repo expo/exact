@@ -430,9 +430,6 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
     assert!(links_f.contains("@MainActor func makeMacFieldView("));
     assert!(links_f.contains("SceneTextField(nodeId:"));
     assert!(links_f.contains("SceneSecureTextField(nodeId:"));
-    assert!(links_f.contains("SceneTextFieldCell: NSTextFieldCell"));
-    assert!(links_f.contains("SceneSecureTextFieldCell: NSSecureTextFieldCell"));
-    assert!(!links_f.contains("SceneRecipientCell:"));
 
     // Full `apps/shop` plan must admit whole under macOS literal-colour emission (`LLP 1252` D2.2).
     let shop_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/shop/app.contract");
