@@ -112,7 +112,7 @@ Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
 
-## Draw routes and areas on the web
+### Draw routes and areas on the web
 
 Run `exact module install maps` and `npm install --prefix modules/maps`
 from the app directory. Commit the generated lockfile. The web build
