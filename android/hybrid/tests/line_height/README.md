@@ -10,6 +10,10 @@ requires. At 420 and 460 dpi the last word of the twenty-line Poppins label
 must fit, allowing antialiasing below half coverage. Tight labels must match
 Android’s layout with the original negative spacing, pixel for pixel.
 
+To cover the paragraph measurer, add `--features inline-text` to the library
+build and compile `$host/paragraph/Paragraph.kt` in place of
+`$host/ParagraphStub.kt`.
+
 Run from the repository root on an arm64 emulator. Set `POPPINS` to Poppins
 Regular with a line gap of 100 units per 1,000 and `POPPINS_ZERO` to a copy
 with both `hhea.lineGap` and `OS/2.sTypoLineGap` set to zero. Set `ANDROID_HOME`,

@@ -22,7 +22,7 @@ class LineHeightTest : Instrumentation() {
         val failures = mutableListOf<String>()
         for (density in listOf(1f, 1.5f, 2f, 2.625f, 2.75f, 2.875f, 3f, 3.5f, 4f)) {
             for (registry in listOf(fonts, null)) {
-                val measurer = TextMeasurer(density, registry)
+                val measurer = PlanTextMeasurer(density, registry, null)
                 val draw = CanvasPrimitives(density, measurer, ExactVectorRenderer(context.assets), ExactThemeState())
                 val scene = measure(plan, measurer)
                 val nodes = scene.nodes.values.filter { it.kind == KIND_TEXT || it.kind == KIND_FIELD }
