@@ -439,13 +439,6 @@ impl LayoutLinks {
         }
         owners.is_empty()
     }
-
-    pub(crate) fn with_borders(borders: Option<BorderReader>) -> Self {
-        Self {
-            borders,
-            ..Default::default()
-        }
-    }
 }
 
 /// Late-binding Tier-2 shaper attachment hook passed into layout driver construction.
@@ -524,7 +517,7 @@ impl SessionInputs {
         borders: Option<BorderReader>,
         styles: Option<named::NamedStyles>,
     ) -> CoreSession {
-        let mut result = CoreSession::with_borders(self.id, borders);
+        let mut result = CoreSession::unlinked(self.id);
         result.layout.link(self.column, styles);
         result.layout.body = self.body;
         #[cfg(exact_markdown_runs)]
@@ -542,6 +535,7 @@ impl SessionInputs {
             #[cfg(all(exact_host_appkit, exact_select_control))]
             popup_font: self.body,
         };
+        result.layout_links.borders = borders;
         result.layout_links.native_button_sizing = self.native_button_sizing;
         result.set_layout_factory(self.driver);
         result

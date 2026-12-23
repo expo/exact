@@ -39,6 +39,16 @@ pub(crate) struct CoreLeaf {
     pub(crate) first_line: Cell<i32>,
 }
 
+// Round up to the 1/64 px grid so a fit-content width never forces an extra wrap.
+#[inline]
+fn round_unwrapped_width(width: &mut i32, points: Option<[f32; 3]>) {
+    if let Some(p) = points.filter(|p| p[0] >= 0.) {
+        if let Ok(unit) = LayoutUnit::from_f64(f64::from(p[0]), Rounding::Ceil) {
+            *width = (*width).max(unit.raw());
+        }
+    }
+}
+
 impl CoreLeaf {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_natural(
@@ -91,15 +101,7 @@ impl CoreLeaf {
             .map(|r| r.map(|m| (m, None)))
             .unwrap_or_else(|| measurer.unwrapped(&self.text, font, i32::MAX))
             .map_err(|_| LeafFailure::InvalidReply)?;
-        if let Some(p) = pts {
-            // Ceil float unwrapped width onto the 1/64 px grid so a fit-content
-            // container never offers a rounded-down width that forces an extra wrap.
-            if p[0] >= 0. {
-                if let Ok(u) = LayoutUnit::from_f64(f64::from(p[0]), Rounding::Ceil) {
-                    nat.width = nat.width.max(u.raw());
-                }
-            }
-        }
+        round_unwrapped_width(&mut nat.width, pts);
         Ok(nat)
     }
 

@@ -601,6 +601,26 @@ impl NativeTables {
         self
     }
 
+    pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        match key {
+            #[cfg(feature = "desktop-audio")]
+            "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
+            #[cfg(feature = "desktop-audio")]
+            "command.fastSeek" => self.media_seek,
+            #[cfg(feature = "desktop-audio")]
+            "handlers.event.ratechange" => self.media_rate,
+            #[cfg(feature = "desktop-audio")]
+            "handlers.event.timeupdate" | "handlers.event.durationchange" => self.media_time,
+            #[cfg(feature = "before-unload")]
+            "handlers.event.beforeunload" => self.before_unload,
+            #[cfg(feature = "range-text")]
+            "command.setRangeText" => self.range_text,
+            #[cfg(feature = "text-export")]
+            "command.saveFile.text" => self.text_export,
+            _ => false,
+        }
+    }
+
     /// A portable listener for the audio element's source and pause state.
     #[cfg(feature = "desktop-audio")]
     pub const DESKTOP_AUDIO: Self = Self {
