@@ -374,10 +374,10 @@ fi
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
 # Decode the plan once. The answers follow the query order.
 host_tool exact-core-link \
-    --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
+    --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-link-role --has-vectors --has-fonts \
     --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion \
     "$stage/assets/app.plan" > "$stage/plan-flags"
-read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_backdrop_blur has_status_bar has_shadows has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_vectors has_fonts \
+read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_backdrop_blur has_status_bar has_shadows has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_link_role has_vectors has_fonts \
     has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion < "$stage/plan-flags"
 # The installed version travels with the launch sample before the first frame.
 version_source=clock/InstalledVersionStub.kt
@@ -884,9 +884,6 @@ for f in "$host_dir"/*.kt; do
     if [ "$has_paragraphs" = 1 ] && [ "$base" = ParagraphStub.kt ]; then
         f="$host_dir/paragraph/Paragraph.kt"
     fi
-    if [ "$has_inline_controls" = 1 ] && [ "$base" = InlineControlsStub.kt ]; then
-        f="$host_dir/paragraph/InlineControls.kt"
-    fi
     if [ "$has_rounded_clips" = 1 ] && [ "$base" = RoundedClipsStub.kt ]; then
         f="$host_dir/scroll/RoundedClips.kt"
     fi
@@ -934,6 +931,8 @@ for f in "$host_dir"/*.kt; do
         "$has_transforms:transforms/ExactTransforms.kt" \
         "$has_gradients:gradients/ExactGradients.kt" \
         "$has_backdrop_blur:backdrop/ExactBackdropBlur.kt" \
+        "$has_inline_controls:paragraph/InlineControls.kt" \
+        "$has_link_role:links/LinkRole.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
@@ -1198,7 +1197,7 @@ compile_host() {
     rm -f "$stage/classes/exact/android/StatusBarStubKt.class" "$stage/classes/exact/android/BoxShadowStubKt.class"
     rm -f "$stage/classes/exact/android/PopoverStubKt.class"
     rm -f "$stage/classes/exact/android/RoundedClipsStubKt.class" "$stage/classes/exact/android/VirtualHitTestStubKt.class" \
-        "$stage/classes/exact/android/InlineControlsStubKt.class"
+        "$stage/classes/exact/android/InlineControlsStubKt.class" "$stage/classes/exact/android/LinkRoleStubKt.class"
     rm -f "$stage/classes/exact/android/OpenUrlStubKt.class"
     rm -f "$stage/classes/exact/android/ExactGradientsStubKt.class" \
         "$stage/classes/exact/android/ExactBackdropBlurStubKt.class" \

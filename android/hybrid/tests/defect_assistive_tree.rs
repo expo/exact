@@ -674,9 +674,13 @@ fn verify_outside_process_journey(j: &TreeJourney) -> Result<(), String> {
 }
 
 fn check_inline_controls(serial: &str, nodes: &[AxNode]) {
-    for (id, label) in [("inline", "these words"), ("guide", "the guide")] {
+    for (id, label, class) in [
+        ("inline", "these words", "android.widget.Button"),
+        ("guide", "the guide", "android.widget.TextView"),
+    ] {
         let action = by_id(nodes, id).unwrap_or_else(|| panic!("missing inline control {id}"));
         assert_eq!(action.text, label);
+        assert_eq!(action.class, class);
         assert!(action.clickable && action.enabled, "{action:?}");
     }
     let (l, t, r, b) = by_id(nodes, "inline").unwrap().bounds.unwrap();

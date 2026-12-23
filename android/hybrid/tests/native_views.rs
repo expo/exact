@@ -1186,6 +1186,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/geometry/VirtualHitTest.kt"))
             .arg(root.join("app/src/main/java/exact/android/LiveRegionTracker.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasAccessibility.kt"))
+            .arg(root.join("app/src/main/java/exact/android/links/LinkRole.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeViewWire.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativePlacement.kt"))

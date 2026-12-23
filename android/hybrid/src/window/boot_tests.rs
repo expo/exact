@@ -527,6 +527,37 @@ fn a_timer_after_a_sign_out_in_the_same_wake_opens_its_url() {
 }
 
 #[test]
+fn restored_roles_keep_the_android_link_description() {
+    for role in ["kind", "displayRole"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state kind = "button" persist
+  derive displayRole = kind
+  view:
+    text "Details" role={role}
+"#
+        ))
+        .unwrap();
+        let store = Store::default();
+        store
+            .lock()
+            .unwrap()
+            .insert("kind".into(), r#""link""#.into());
+        let mut host = open_with_kept(&store, &plan, None);
+        host.take_and_acknowledge_delta().unwrap();
+        let snapshot = host.snapshot();
+        assert!(
+            snapshot
+                .all_reading_order()
+                .into_iter()
+                .any(|id| snapshot.role(id) == Some(exact_scene::Role::Link)),
+            "{role}"
+        );
+        assert!(exact_core_link::plan_uses_link_role(&plan), "{role}");
+    }
+}
+
+#[test]
 fn root_settings_survive_a_cold_start_before_dependent_initializers() {
     let store = Store::default();
     let mut first = open(&store);

@@ -920,10 +920,40 @@ fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert!(has("Paragraph.kt"));
+        assert!(has("LinkRole.kt") && !has("LinkRoleStub.kt"));
         for name in ["InlineControls", "VirtualHitTest"] {
             assert_eq!(has(&format!("{name}.kt")), inline, "{body}");
             assert_eq!(has(&format!("{name}Stub.kt")), !inline, "{body}");
         }
+    }
+}
+
+#[test]
+fn link_descriptions_follow_the_first_recognized_role_on_each_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (body, selected) in [
+        (r#"text "Title""#, false),
+        (r#"text "Title" href="""#, false),
+        (r#"text "Title" role="future LINK""#, true),
+        (r#"text "Title" role="img link""#, false),
+        (r#"text "Title" role="button link" href="/next""#, false),
+        (r#"text "Title" role="" href="/next""#, true),
+        (r#"text "Title" href="https://example.com""#, true),
+        (
+            r#"column:
+      text "Title" role="button" href="/next"
+      text "Next" href="/next""#,
+            true,
+        ),
+    ] {
+        let plan = hello_plan(dir.path(), body);
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("LinkRole.kt"), selected, "{body}");
+        assert_eq!(has("LinkRoleStub.kt"), !selected, "{body}");
     }
 }
 

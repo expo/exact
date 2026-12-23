@@ -1,6 +1,7 @@
 package android.view.accessibility;
 
 import android.graphics.Rect;
+import android.os.Bundle;
 import android.view.View;
 import java.util.ArrayList;
 import java.util.List;
@@ -66,6 +67,7 @@ public class AccessibilityNodeInfo {
     }
 
     private final List<AccessibilityAction> actions = new ArrayList<>();
+    private final Bundle extras = new Bundle();
     private final List<Integer> children = new ArrayList<>();
     private CharSequence contentDescription;
     private CharSequence text;
@@ -95,6 +97,7 @@ public class AccessibilityNodeInfo {
     public int traversalBeforeVirtualId = View.NO_ID;
 
     public AccessibilityNodeInfo() {}
+    public Bundle getExtras() { return extras; }
     public static AccessibilityNodeInfo obtain() { return new AccessibilityNodeInfo(); }
     public static AccessibilityNodeInfo obtain(View source) { return new AccessibilityNodeInfo(); }
     public static AccessibilityNodeInfo obtain(View source, int virtualDescendantId) { return new AccessibilityNodeInfo(); }

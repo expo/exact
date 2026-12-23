@@ -6,9 +6,13 @@ platform tools on `PATH`.
 
 The JVM check exercises fractional offsets near the end of a page. The device
 check uses the hybrid host's no-image selection. Its activity renders a small
-shop scene in a separate process. The test reads Android's tree, presses through
-a label's parent and scrolls through the containing panel. It also checks a
-revealed item painted outside its row and status icon choices during height
+shop scene in a separate process. The test reads Android's tree, activates a
+button and a link through their labels' parents and scrolls the panel. The
+canvas uses French so the test can check for `lien` before and after the
+link disables itself and refuses another click. Use an image with French
+system strings.
+
+The test also checks a revealed item painted outside its row and status icon choices during height
 changes, clipping and predictive Back. The shadow checks cover opacity,
 spread at fitted corners and a scrolled box whose shadow stays visible.
 A hardware frame checks the edge behind
@@ -44,6 +48,7 @@ probe=android/hybrid/tests/assistive
 set --
 for file in "$host"/*.kt; do
     case "$file" in
+        */LinkRoleStub.kt) file="$host/links/LinkRole.kt" ;;
         */GrowingFieldStub.kt|*/LayoutMotionStub.kt) continue ;;
         */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/BoxShadowStub.kt|*/StatusBarStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
     esac

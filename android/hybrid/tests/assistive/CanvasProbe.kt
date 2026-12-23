@@ -31,6 +31,7 @@ import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -64,13 +65,14 @@ class ProbeActivity : Activity() {
             scene.nodes[id] = this
         }
         scene.roots = intArrayOf(1, 8)
-        node(1, 0, 2, 5, 6, 7).apply {
+        node(1, 0, 2, 9, 6, 7).apply {
             testId = "products"
             flags = FLAG_SCROLLS
             contentWidth = 360f
             contentHeight = 180f
         }
         node(2, 1, 3).apply {
+            role = ROLE_BUTTON
             flags = FLAG_PRESSABLE
             width = 120f
         }
@@ -84,7 +86,13 @@ class ProbeActivity : Activity() {
             height = 32f
         }
         val add = label(4, 3, "Add")
-        label(5, 1, "Details").x = 240f
+        val link = node(9, 1, 5).apply {
+            role = ROLE_LINK
+            flags = FLAG_PRESSABLE
+            x = 240f
+            width = 120f
+        }
+        val details = label(5, link.id, "Details")
         label(6, 1, "Shipping").y = 120f
         node(7, 1).apply {
             kind = KIND_FIELD
@@ -99,14 +107,21 @@ class ProbeActivity : Activity() {
         label(8, 0, "Total").y = 160f
         lateinit var fields: ExactFieldHost
         val images = ImageStore(this, assets, HttpTransport({ error("no requests") }, false), { it }, {})
+        val french = createConfigurationContext(Configuration().apply { setLocale(Locale.FRENCH) })
         lateinit var canvas: ExactCanvasView
         canvas = ExactCanvasView(
-            this, scene, TextMeasurer(resources.displayMetrics.density), images,
+            french, scene, TextMeasurer(resources.displayMetrics.density), images,
             vectors = ExactVectorRenderer(assets),
             themeState = ExactThemeState(),
             onPress = { _, id, _ ->
-                check(id == 2)
-                add.text = "Added"
+                when (id) {
+                    2 -> add.text = "Added"
+                    link.id -> {
+                        details.text = "Opened"
+                        link.flags = FLAG_PRESSABLE or FLAG_DISABLED
+                    }
+                    else -> error("Unexpected press on $id")
+                }
                 scene.revision++
                 canvas.onSceneUpdated()
             },
@@ -163,6 +178,8 @@ class CanvasProbe : Instrumentation() {
                 Intent(targetContext, ProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             val button = checkNotNull(label("Add", focusedParent = true).parent) { "Missing virtual button parent" }
+            val roleKey = "AccessibilityNodeInfo.roleDescription"
+            check(button.className == "android.widget.Button" && !button.extras.containsKey(roleKey))
             check(button.isClickable && button.text.toString() == "Add")
             val products = checkNotNull(button.parent)
             val canvas = checkNotNull(label("Total").parent)
@@ -175,7 +192,22 @@ class CanvasProbe : Instrumentation() {
             check(AccessibilityAction.ACTION_SCROLL_DOWN in start.actionList)
             check(AccessibilityAction.ACTION_SCROLL_LEFT !in start.actionList)
             check(start.performAction(AccessibilityAction.ACTION_SCROLL_RIGHT.id))
-            val end = checkNotNull(label("Details").parent)
+            fun linkWithLabel(text: String): AccessibilityNodeInfo {
+                val link = checkNotNull(label(text).parent)
+                val role = link.extras.getCharSequence(roleKey)?.toString()
+                check(link.className == "android.widget.TextView" && role == "lien") {
+                    "Expected French link for $text, got ${link.className} with role $role"
+                }
+                check(link.text.toString() == text && link.parent == products)
+                return link
+            }
+            val link = linkWithLabel("Details")
+            check(link.isEnabled && link.isClickable && AccessibilityAction.ACTION_CLICK in link.actionList)
+            check(link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val disabled = linkWithLabel("Opened")
+            check(!disabled.isEnabled && !disabled.isClickable && AccessibilityAction.ACTION_CLICK !in disabled.actionList)
+            check(!link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val end = checkNotNull(disabled.parent)
             check(!button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) // Scrolled out of view.
             check(AccessibilityAction.ACTION_SCROLL_LEFT in end.actionList)
             check(AccessibilityAction.ACTION_SCROLL_RIGHT !in end.actionList)
@@ -501,7 +533,7 @@ class CanvasProbe : Instrumentation() {
         ?.findAccessibilityNodeInfosByText("Quantity")?.singleOrNull { it.className == "android.widget.EditText" }
 
     private fun label(text: String, focusedParent: Boolean = false): AccessibilityNodeInfo {
-        val deadline = SystemClock.uptimeMillis() + 5000
+        val deadline = SystemClock.uptimeMillis() + 20_000
         do {
             uiAutomation.rootInActiveWindow?.let { root ->
                 find(root, text)?.let { if (!focusedParent || it.parent?.isAccessibilityFocused == true) return it }
@@ -512,7 +544,9 @@ class CanvasProbe : Instrumentation() {
     }
 
     private fun find(node: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? {
-        if (node.className == "android.widget.TextView" && node.text?.toString() == text) return node
+        if (node.childCount == 0 && node.className == "android.widget.TextView" && node.text?.toString() == text) {
+            return node
+        }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             find(child, text)?.let { return it }

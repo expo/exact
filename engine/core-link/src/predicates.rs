@@ -583,6 +583,36 @@ pub fn plan_uses_vectors(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
+/// An authored role takes precedence over the same node's implicit link, even for app routes.
+pub fn plan_uses_link_role(plan: &Plan) -> bool {
+    use exact_core_plan::closed_string_words;
+    use exact_scene::Role;
+
+    plan.nodes.iter().any(|node| {
+        let mut href = false;
+        let mut implicit = true;
+        for b in node_bindings(plan, &node) {
+            if b.is_prop(PropId::Href) {
+                if !closed_string_words(plan, &b, |s| href |= !s.is_empty()) {
+                    href = true;
+                }
+            } else if b.is_prop(PropId::AccessibilityRole) {
+                implicit = false;
+                let mut link = false;
+                let closed = closed_string_words(plan, &b, |s| match Role::authored(s) {
+                    Ok(Some(role)) => link |= role == Role::Link,
+                    _ => implicit = true,
+                });
+                // Persisted and open bindings can supply roles absent from the plan's literals.
+                if !closed || link {
+                    return true;
+                }
+            }
+        }
+        href && implicit
+    })
+}
+
 /// Whether `p` declares any `href` property binding that can resolve to an external URL
 /// (matching `core-engine` `publication.rs`: non-empty and not a single-leading-slash app path).
 pub fn plan_uses_hrefs(p: &Plan) -> bool {

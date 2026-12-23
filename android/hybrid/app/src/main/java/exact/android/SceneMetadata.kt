@@ -71,7 +71,7 @@ internal fun SceneNode.readTextStyle(buf: ByteBuffer) {
 }
 
 internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role) {
-    ROLE_BUTTON, ROLE_LINK, ROLE_MENUITEM -> "android.widget.Button"
+    ROLE_BUTTON, ROLE_MENUITEM -> "android.widget.Button"
     ROLE_TEXTBOX, ROLE_SEARCHBOX -> "android.widget.EditText"
     ROLE_CHECKBOX, ROLE_MENUITEM_CHECKBOX -> "android.widget.CheckBox"
     ROLE_SWITCH -> "android.widget.Switch"
@@ -82,7 +82,7 @@ internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role
     ROLE_TAB -> "android.widget.TabWidget"
     ROLE_LIST, ROLE_LISTBOX, ROLE_MENU -> "android.widget.ListView"
     ROLE_IMAGE -> "android.widget.ImageView"
-    ROLE_HEADING, ROLE_TEXT -> "android.widget.TextView"
+    ROLE_HEADING, ROLE_LINK, ROLE_TEXT -> "android.widget.TextView"
     else -> when {
         node.isEditable -> "android.widget.EditText"
         node.isPressable -> "android.widget.Button"
@@ -95,7 +95,7 @@ internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role
     }
 }
 
-internal fun isCheckableAccessibilityRole(role: Int): Boolean = when (role) {
+private fun isCheckableAccessibilityRole(role: Int): Boolean = when (role) {
     ROLE_CHECKBOX,
     ROLE_SWITCH,
     ROLE_RADIO,
@@ -105,7 +105,11 @@ internal fun isCheckableAccessibilityRole(role: Int): Boolean = when (role) {
     else -> false
 }
 
-internal fun applyAccessibilityNodeRoleAndRange(info: AccessibilityNodeInfo, node: SceneNode) {
+internal fun applyNodeSemantics(info: AccessibilityNodeInfo, node: SceneNode) {
+    info.isEnabled = !node.isDisabled
+    info.isClickable = node.isPressable && !node.isDisabled && !node.isPointerNone
+    if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
+    info.isScrollable = node.canScrollX || node.canScrollY
     info.className = accessibilityClassNameOf(node)
     info.isHeading = node.role == ROLE_HEADING
     info.isSelected = node.isAxSelected || node.isAxPressed

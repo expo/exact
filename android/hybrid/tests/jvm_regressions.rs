@@ -532,6 +532,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
+    fs::remove_file(android.join("LinkRoleStubKt.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     // D8 keeps unused methods and the callbacks Kotlin generates for them.
     let mut keyboard_callers = Vec::new();
@@ -565,6 +566,9 @@ object PlainStubParityTest {
                 "SceneOverflowIndex",
                 "windowedScroll",
                 "ExactControlsStubKt",
+                "LinkRoleStubKt",
+                "AccessibilityNodeInfo.roleDescription",
+                "granularity_label_link",
                 "nativeControl",
                 "NativeControl",
                 "tabBar",
@@ -597,6 +601,7 @@ object PlainStubParityTest {
             "ChildOrder.class",
             "MaterialBackdrop.class",
             "GrowingEditText.class",
+            "LinkRoleKt.class",
             "OpenUrlNative.class",
             "PageNative.class",
             "MotionNative.class",
@@ -607,6 +612,13 @@ object PlainStubParityTest {
         let fields = fs::read(host.join("ExactFieldHost.class")).unwrap();
         let sync = b"syncCaret";
         assert_eq!(fields.windows(sync.len()).any(|w| w == sync), selected);
+        let provider = run_checked(
+            jdk.command("javap")
+                .args(["-p", "-c"])
+                .arg(host.join("CanvasAccessibility.class")),
+            "javap CanvasAccessibility",
+        );
+        assert_eq!(provider.contains("LinkRoleKt.describeLink:"), selected);
         // Source maps name the inline stub even when no instruction calls it.
         let activity = run_checked(
             jdk.command("javap")
