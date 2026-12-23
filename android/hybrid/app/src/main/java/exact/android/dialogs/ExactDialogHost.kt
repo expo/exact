@@ -1182,10 +1182,12 @@ internal class ExactDialogHost(
         record.sheetBackdrop?.setOnApplyWindowInsetsListener { v, insets ->
             val sys = insets.sheetInsets()
             v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+            // On API 29 the decor consumes stable insets before dispatch to the backdrop.
+            val bars = if (Build.VERSION.SDK_INT < 30) v.rootWindowInsets ?: insets else insets
             @Suppress("DEPRECATION")
-            record.buttonInset = insets.tappableElementInsets.bottom
+            record.buttonInset = bars.tappableElementInsets.bottom
             if (spec.kind == 1) {
-                card.setPadding(0, 0, 0, insets.sheetNavigationExtension(sys.bottom))
+                card.setPadding(0, 0, 0, bars.sheetNavigationExtension(sys.bottom))
             }
             record.backdropInsetsApplied = true
             if (presented[record.spec.node] === record) {

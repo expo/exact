@@ -542,16 +542,23 @@ private fun checkBoxClips(context: Context) {
     expectPixel(32, 56, Color.TRANSPARENT)
 }
 
+@Suppress("DEPRECATION")
 private fun checkSheetBars(context: Context) {
-    if (Build.VERSION.SDK_INT < 30) return
     val window = checkNotNull(android.app.Dialog(context).window)
     window.applyEdgeToEdge(Color.TRANSPARENT)
     val backdrop = FrameLayout(context)
-    val status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-    val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+    val modern = Build.VERSION.SDK_INT >= 30
+    val status = if (modern) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+    val navigation = if (modern) WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
     fun checkIcons(dark: Boolean, ground: Int, expected: Int) {
         backdrop.applySheetBars(window, dark, ground, buttons = 2)
-        val appearance = checkNotNull(window.insetsController).systemBarsAppearance
+        val appearance = if (modern) {
+            checkNotNull(window.insetsController).systemBarsAppearance
+        } else {
+            val flags = window.decorView.systemUiVisibility
+            check(flags and View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION != 0)
+            flags
+        }
         check(appearance and (status or navigation) == expected)
     }
     checkIcons(true, Color.WHITE, navigation)

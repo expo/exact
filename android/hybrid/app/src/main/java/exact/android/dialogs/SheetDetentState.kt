@@ -127,14 +127,14 @@ internal fun WindowInsets.sheetInsets() = if (Build.VERSION.SDK_INT >= 30) {
 internal fun FrameLayout.applySheetBars(window: Window, darkMode: Boolean, ground: Int, buttons: Int) {
     val darkNavigation = if (ground == Color.TRANSPARENT) darkMode else Color.luminance(ground) < 0.18f
     window.applySystemBarAppearance(darkMode)
-    if (darkNavigation != darkMode) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(if (darkNavigation) 0 else navigation, navigation)
-        } else {
-            val decor = window.decorView
-            decor.systemUiVisibility = decor.systemUiVisibility xor View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        }
+    if (Build.VERSION.SDK_INT < 30) {
+        val decor = window.decorView
+        val flags = decor.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        val navigation = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        decor.systemUiVisibility = if (darkNavigation) flags and navigation.inv() else flags or navigation
+    } else if (darkNavigation != darkMode) {
+        val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (darkNavigation) 0 else navigation, navigation)
     }
     // Android uses one icon color across the bar. Protect dark buttons outside a narrow
     // card with a light scrim behind the card, confined to the tappable navigation area.
