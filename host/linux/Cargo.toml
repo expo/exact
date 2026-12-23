@@ -141,7 +141,7 @@ vulkan-canvas = [
     "dep:exact-gpu-manifest",
 ]
 drawing-activities = ["commands", "canvas-trial", "activity-queries", "exact-linux-api/drawing-activities"]
-activity-trial = ["activity-queries", "dep:contract", "exact-linux-api/activity-compiler"]
+activity-trial = ["activity-queries", "dep:contract", "contract/ts-imports", "exact-linux-api/activity-compiler"]
 copy-output = []
 text-export = ["exact-core-plan/text-export"]
 range-text = ["exact-core-plan/range-text"]
