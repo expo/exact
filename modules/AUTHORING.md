@@ -347,6 +347,10 @@ In Contract, use `parseId<Card>("01")` to create a card ID. In Swift, use
 Both compilers reject a card ID passed as the destination. JSON, Kotlin,
 Rust and TypeScript keep the string `"01"`. Local modules require string IDs.
 
+For a view prop, you can declare a default in `module.contract` with
+`prop card: Id<Card> = "01"`. Omit the prop to use that ID or pass a typed
+value such as `card=parseId<Card>("02")` to override it.
+
 ### Keep 64-bit IDs and revisions exact
 
 An `int` in `module.contract` is an `Int64` in Swift and a `number` in

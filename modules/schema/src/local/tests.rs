@@ -945,13 +945,13 @@ public struct CallContext {}
 public struct Hashable {}
 public struct RawRepresentable {}
 extension Moved: Codable {}
-let card = ExactId_Card(rawValue: "c1")
+let card = ExactId_Card(rawValue: "01")
 let deck = ExactId_Deck(rawValue: "d1")
 let args = LocalMeter_MoveArgs(card: card, destination: deck)
 let moved = Moved(card: args.card, deck: args.destination)
 let data = try JSONEncoder().encode(moved)
 let wire = try JSONDecoder().decode([String: String].self, from: data)
-precondition(wire == ["card": "c1", "deck": "d1"])
+precondition(wire == ["card": "01", "deck": "d1"])
 let decoded = try JSONDecoder().decode(Moved.self, from: data)
 precondition(decoded == moved)
 "#;
