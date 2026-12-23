@@ -119,6 +119,26 @@ component Icon:
 const GROUPS: &str = include_str!("../../../../semantics/corpus/components/slot-bindings.contract");
 
 #[test]
+fn why_traces_slot_bindings_from_state_to_inject() {
+    use serde_json::json;
+    let file = contract_syntax::parse(GROUPS).unwrap();
+    let why = |query| contract::why_json(&file, query)["matches"][0].clone();
+    let binding = why("Group.chosen");
+    assert_eq!(binding["kind"], "slot");
+    assert_eq!(binding["reads"], json!(["current"]));
+    assert_eq!(binding["injectedBy"], json!(["Item"]));
+    assert_eq!(why("Item.chosen")["providedBy"], json!(["Group"]));
+    let current = why("Group.current");
+    assert_eq!(current["readBy"], json!(["slot:chosen"]));
+    assert_eq!(
+        current["blastRadius"],
+        json!(["Group.slot:chosen", "Item.inject:chosen"])
+    );
+    assert_eq!(why("Group")["exposes"], json!(["chosen", "pick"]));
+    assert_eq!(why("Group.select")["injectedBy"], json!(["Item"]));
+}
+
+#[test]
 fn slot_bindings_supply_preview_actions() {
     let src = format!(
         r#"{GROUPS}

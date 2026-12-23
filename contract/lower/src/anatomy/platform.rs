@@ -10,14 +10,15 @@
 
 use crate::LowerError;
 use contract_syntax::{Component, Expr, File, Node, Span, Stmt};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The host sources a library may not read (D6).
 const HOST: [&str; 3] = ["exactDelivery", "exactSurface", "exactCanvasPerformance"];
 
-enum Source {
+enum Source<'a> {
     View(usize),
     Slot(usize),
+    App(&'a Component),
 }
 
 /// A package can supply an inject through a slot even when the app writes
@@ -25,7 +26,7 @@ enum Source {
 fn callers<'a>(
     file: &'a File,
     components: &[(&'a Component, bool)],
-) -> HashMap<&'a str, Vec<Source>> {
+) -> HashMap<&'a str, Vec<Source<'a>>> {
     let mut callers = HashMap::<&str, Vec<Source>>::new();
     let mut slots = HashMap::new();
     for (i, (c, _)) in components.iter().enumerate() {
@@ -46,10 +47,11 @@ fn callers<'a>(
         let mut pending: Vec<_> = c.view.iter().map(|n| (n, Vec::new())).collect();
         while let Some((node, active)) = pending.pop() {
             if let Node::Use { name, children, .. } = node {
-                callers
-                    .entry(name)
-                    .or_default()
-                    .extend(active.iter().copied().map(Source::Slot));
+                let parents = callers.entry(name).or_default();
+                if c.params.package.is_none() {
+                    parents.push(Source::App(c));
+                }
+                parents.extend(active.iter().copied().map(Source::Slot));
                 for child in children {
                     let mut fill = active.clone();
                     if !matches!(child, Node::Section { .. }) {
@@ -254,27 +256,33 @@ fn provided(
     i: usize,
     name: &str,
 ) -> bool {
-    let mut pending = vec![i];
-    let mut seen = vec![false; components.len()];
-    while let Some(index) = pending.pop() {
-        if seen[index] {
+    let mut pending = vec![components[i].0.name.as_str()];
+    let mut seen = HashSet::new();
+    while let Some(component) = pending.pop() {
+        if !seen.insert(component) {
             continue;
         }
-        seen[index] = true;
-        let Some(parents) = callers.get(components[index].0.name.as_str()) else {
+        let Some(parents) = callers.get(component) else {
             continue;
         };
         for parent in parents {
             let (j, bindings) = match *parent {
                 Source::View(j) => (j, &components[j].0.provides),
                 Source::Slot(j) => (j, &components[j].0.exposes),
+                Source::App(c) => {
+                    // An app wrapper passes the package binding through unless it supplies its own.
+                    if !c.provides.iter().any(|b| b.name == name) {
+                        pending.push(c.name.as_str());
+                    }
+                    continue;
+                }
             };
             if let Some(b) = bindings.iter().find(|b| b.name == name) {
                 if scan.viewport(&b.expr, &helds[j].0) {
                     return true;
                 }
             } else if matches!(parent, Source::View(_)) {
-                pending.push(j);
+                pending.push(components[j].0.name.as_str());
             }
         }
     }

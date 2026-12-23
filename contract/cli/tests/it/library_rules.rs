@@ -872,19 +872,28 @@ component Line:
   view:
     text info.displayMode
 "#;
-    let app = r#"use Panel, Line from "@acme/lib"
+    let app = r#"use Panel, Line, Size from "@acme/lib"
 component App:
   view:
     Panel():
       row:
         Line()
 "#;
-    let errors = build("slot-display", source, app, PLAIN);
-    assert_eq!(
-        ids(&errors, "lower-library-platform").len(),
-        1,
-        "{errors:?}"
+    let wrapped = app.replace("Line()", "MyRow()") + "component MyRow:\n  view:\n    Line()\n";
+    for caller in [app, &wrapped] {
+        let errors = build("slot-display", source, caller, PLAIN);
+        assert_eq!(
+            ids(&errors, "lower-library-platform").len(),
+            1,
+            "{caller}\n{errors:?}"
+        );
+    }
+    let shadowed = wrapped.replace(
+        "component MyRow:",
+        "component MyRow:\n  provide:\n    info = Size(displayMode=\"preview\")",
     );
+    let errors = build("slot-shadow", source, &shadowed, PLAIN);
+    assert!(errors.is_empty(), "{errors:?}");
     let safe = source.replace("info = viewport", "info = Size(displayMode=\"preview\")");
     let errors = build("slot-safe", &safe, app, PLAIN);
     assert!(errors.is_empty(), "{errors:?}");

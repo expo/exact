@@ -213,7 +213,7 @@ For a stylesheet with `:root` and `.dark`, run `contract forma import shadcn the
 | `--radius`, chart colours | Use tokens where the brand specifies a corner or a chart palette. |
 | `--background`, `--foreground`, `--card`, `--popover`, `--input`, `--ring` | Leave system surfaces, labels, fields and focus rings to the host. |
 | `--secondary`, `--muted` | Keep a custom fill with its matching foreground for branded controls. |
-| `--muted-foreground`, `--border` | For system text and separators, write `color="-exact-secondary-label"` and `background-color="-exact-separator"` directly on the elements. |
+| `--muted-foreground`, `--border` | For system text and separators, write `color="-exact-secondary-label"` and `background-color="-exact-separator"` directly on the elements. Only the web accepts these roles as token values in `app.forma`. |
 | `--destructive` | Keep the host's destructive action styling. Check a custom warning fill against its own label colour. |
 | `--accent` | Use it for a hover background. Keep the platform tint separate. |
 
