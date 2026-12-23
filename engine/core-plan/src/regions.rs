@@ -9,7 +9,6 @@ use exact_core::keyed::{
     schedule::Interval,
     tree::{Node, StyleOf},
 };
-use exact_core::layout_seam::eligibility::BoxSummary;
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_regions::template::{component_scopes, Template};
 use exact_plan::{BindingCache, NodesId, Plan, Value};
@@ -30,8 +29,7 @@ pub struct DescriptionMargins {
 
 /// The renderer shares these operations so each region needs only one pointer to them.
 pub struct RegionTree {
-    pub(super) parents:
-        fn(&Plan, &[BoxSummary], &mut Admission, &mut dyn FnMut(AdmissionSite, &str)),
+    pub(super) paragraphs: Option<fn(&Plan, &mut Admission, &mut dyn FnMut(AdmissionSite, &str))>,
     pub attach: fn(&mut Turn<'_>, SlotId) -> Result<(), CoreFault>,
     pub reconcile: fn(
         &mut Turn<'_>,
@@ -206,22 +204,22 @@ pub fn paragraph_regions(p: &Plan) -> bool {
     crate::mount_parents(p).any(|id| p.node(id).node_type == NodeType::Text as u8)
 }
 
-pub(super) fn parents<const INLINE: bool, const ROWS: u32>(
-    p: &Plan,
-    boxes: &[BoxSummary],
+pub(super) fn reject(
+    id: NodesId,
     admission: &mut Admission,
     site: &mut dyn FnMut(AdmissionSite, &str),
 ) {
-    let invalid = p
-        .regions
-        .iter()
-        .filter_map(|r| r.parent)
-        .filter(|id| !boxes[id.0 as usize].accepts_regions(INLINE))
-        .count();
-    admission.count_str("regions.container", invalid, true);
-    if !INLINE || !paragraph_regions(p) {
-        return;
-    }
+    site(AdmissionSite::Node(id), "regions.container");
+    admission.count_str("regions.container", 1, true);
+}
+
+pub(super) fn paragraphs<const ROWS: u32>(
+    p: &Plan,
+    admission: &mut Admission,
+    site: &mut dyn FnMut(AdmissionSite, &str),
+) {
+    let text = NodeType::Text as u8;
+    let paragraph = |id| p.node(id).node_type == text;
     // An arm root can attach at multiple calls or slot outlets, even
     // when the initial state selects a different arm.
     let cache = (ROWS & crate::COMPONENTS != 0).then(Default::default);
@@ -229,8 +227,6 @@ pub(super) fn parents<const INLINE: bool, const ROWS: u32>(
         plan: p,
         components: cache.as_ref(),
     };
-    let text = NodeType::Text as u8;
-    let paragraph = |id| p.node(id).node_type == text;
     for (i, n) in p.nodes.iter().enumerate() {
         if n.parent.is_none()
             && n.arm.is_some()
@@ -239,8 +235,7 @@ pub(super) fn parents<const INLINE: bool, const ROWS: u32>(
                 .ancestors_until(None, n.arm, Some(&paragraph), |_, _, _| true)
                 .is_empty()
         {
-            site(AdmissionSite::Node(NodesId(i as u32)), "regions.container");
-            admission.count_str("regions.container", 1, true);
+            reject(NodesId(i as u32), admission, site);
         }
     }
 }

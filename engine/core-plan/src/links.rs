@@ -338,23 +338,29 @@ pub(crate) fn held(a: &Value, b: &Value) -> bool {
 pub(crate) const REGION_ROWS: u32 = UNREAD_ROWS | GUARD_CALLS | COMPONENTS | HIDDEN_TEXT;
 
 pub(super) const fn tree<const INLINE: bool, const ROWS: u32>() -> &'static regions::RegionTree {
-    &regions::RegionTree {
-        parents: regions::parents::<INLINE, ROWS>,
-        attach: exact_core::keyed::tree::attach,
-        reconcile: |turn, parent, rows, old, live, siblings, publish, literals| {
-            exact_core::keyed::tree::reconcile_siblings(
-                siblings,
-                turn,
-                parent,
-                rows,
-                old,
-                live,
-                Value::text,
-                held,
-                publish,
-                literals,
-            )
-        },
+    const {
+        &regions::RegionTree {
+            paragraphs: if INLINE {
+                Some(regions::paragraphs::<ROWS>)
+            } else {
+                None
+            },
+            attach: exact_core::keyed::tree::attach,
+            reconcile: |turn, parent, rows, old, live, siblings, publish, literals| {
+                exact_core::keyed::tree::reconcile_siblings(
+                    siblings,
+                    turn,
+                    parent,
+                    rows,
+                    old,
+                    live,
+                    Value::text,
+                    held,
+                    publish,
+                    literals,
+                )
+            },
+        }
     }
 }
 

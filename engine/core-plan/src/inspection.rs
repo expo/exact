@@ -814,21 +814,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         }
     }
     let mut boxes = Vec::with_capacity(p.nodes.len());
-    let mut children = vec![0usize; p.nodes.len()];
+    let children = selected::child_counts(p);
+    let mut paragraphs = None;
     let has_prop = |id: PropId| rules.contains_key(rule_key(BindingKind::Prop, id as u16));
     let has_style = |id: StyleId| rules.contains_key(rule_key(BindingKind::Style, id as u16));
     let has_list_props = has_prop(PropId::Virtualized)
         || has_prop(PropId::InitialItemCount)
         || has_prop(PropId::ReachMargin);
-    for n in p.nodes.iter() {
-        if let Some(parent) = n.parent {
-            children[parent.0 as usize] += 1;
-        }
-    }
-    let mount_parents =
-        core::cell::LazyCell::new(|| crate::sites::mount_parents(p).collect::<BTreeSet<_>>());
-    let fixed_children =
-        |i: usize, count| children[i] == count && !mount_parents.contains(&NodesId(i as u32));
+    let fixed_children = |i: usize, count| children[i] == count;
     let is_leaf = |i| fixed_children(i, 0);
     let control_ancestors = (SELECT & BOUND_STYLE != 0
         && has_computed
@@ -1159,6 +1152,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 box_style.summary(SELECT & VIEWPORT_MINIMA != 0)
             },
         );
+        if children[i] == selected::VARIABLE_CHILDREN && summary.is_leaf() {
+            match links.regions.and_then(|r| r.tree.paragraphs) {
+                Some(walk) if n.node_type == NodeType::Text as u8 => paragraphs = Some(walk),
+                _ => regions::reject(node_id, &mut a, &mut site),
+            }
+        }
         boxes.push(summary);
         if !any_node_check {
             continue;
@@ -1401,8 +1400,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         layout_parent,
         |key| a.count_str(key, 1, true),
     );
-    if let Some(regions) = links.regions {
-        (regions.tree.parents)(p, &boxes, &mut a, &mut site);
+    if let Some(walk) = paragraphs {
+        walk(p, &mut a, &mut site);
     }
     tree_gaps(
         &boxes,

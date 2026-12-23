@@ -270,8 +270,8 @@ impl BoxSummary {
     fn has(&self, flag: u16) -> bool {
         self.flags & flag != 0
     }
-    pub fn accepts_regions(&self, paragraphs: bool) -> bool {
-        !self.has(LEAF) || paragraphs && self.has(PLAIN_TEXT)
+    pub fn is_leaf(&self) -> bool {
+        self.has(LEAF)
     }
     pub fn button(&self) -> bool {
         self.has(BUTTON)
@@ -462,7 +462,7 @@ pub fn tree_gaps(
     use alloc::{vec, vec::Vec};
     for (node, b) in boxes.iter().enumerate() {
         if let Some(i) = parent(node) {
-            if boxes[i].has(LEAF) && !(boxes[i].has(PLAIN_TEXT) && b.has(PLAIN_TEXT)) {
+            if boxes[i].is_leaf() && !(boxes[i].has(PLAIN_TEXT) && b.has(PLAIN_TEXT)) {
                 gap("nodes.parent.non-container");
             }
         }
