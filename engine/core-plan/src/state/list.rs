@@ -84,6 +84,8 @@ pub(crate) struct List {
     /// measured heights were measured under.
     port: Option<(f64, f64, exact_core::style_ir::BodyFont)>,
     offset: f64,
+    /// Row offset at the last measurement while the reader moves within its buffer.
+    quiet_origin: Option<f64>,
     /// Last accepted position in host coordinates, including leading padding.
     /// Preparing a new anchor or padding must not move this reading.
     observed_offset: f64,
@@ -107,6 +109,7 @@ pub(crate) struct List {
     /// driven by recent scroll delta so steady high-speed flings (48k–96k pt/s) stay ahead
     /// of the leading edge without enlarging trailing overscan (`LLP 1250.001`).
     lead_mult: [f64; 2],
+    nearby_images: core::cell::OnceCell<bool>,
     /// A clipped buffer or a jump may keep adjacent mounted rows.
     retain_rows: bool,
     #[cfg(test)]
@@ -515,6 +518,7 @@ impl List {
             mounted: Default::default(),
             port: None,
             offset: 0.,
+            quiet_origin: None,
             observed_offset: 0.,
             anchor_shift: 0.,
             placement,
@@ -526,6 +530,7 @@ impl List {
             opening_reserve: None,
             jump_buffer: None,
             lead_mult: [1.0, 1.0],
+            nearby_images: Default::default(),
             retain_rows: false,
             #[cfg(test)]
             whole_invalidations: 0,
@@ -620,6 +625,7 @@ impl List {
             || !writes.is_empty() && next.enclosing_reads(self.subject.iter().copied(), writes);
         // Mounted indices name the previous rows until the slot exchange.
         if subject_changed || body_changed {
+            next.quiet_origin = None;
             next.retain_rows = false;
         }
         let index_turn = (subject_changed || body_changed).then(|| IndexTurn::arm(self));

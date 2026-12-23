@@ -122,15 +122,11 @@ impl super::SizeIndex {
     }
 
     pub fn has_measured_height_at(&self, index: usize) -> bool {
-        self.members
-            .get(index)
-            .is_some_and(|row| row.size.measured_epoch != 0)
+        index < self.len() && self.tree.leaf(index).epoch != 0
     }
 
     pub fn is_measured_at(&self, index: usize) -> bool {
-        self.members
-            .get(index)
-            .is_some_and(|row| row.size.measured_epoch == self.epoch)
+        index < self.len() && self.tree.leaf(index).epoch == self.tree.pack_epoch(self.epoch)
     }
 
     pub fn window(
@@ -302,7 +298,7 @@ fn growing_either_end_keeps_the_membership_in_place() {
 #[test]
 fn compact_row_height_and_epoch_rebase_preserve_measurement_and_rollback() {
     assert!(core::mem::size_of::<super::RowHeight>() <= 24);
-    assert!(core::mem::size_of::<super::Row>() <= 40);
+    assert!(core::mem::size_of::<super::Row>() <= 24);
     let mut index = super::SizeIndex::new(32.).unwrap();
     index
         .replace_keys((0..16).map(|i| format!("r{i}").into()).collect(), None)
@@ -400,6 +396,29 @@ fn trimming_a_burst_preserves_measurements_and_can_roll_back() {
     assert_eq!(index.total_height(), 48.);
     index.rollback();
     assert_eq!(index.fingerprint(), before);
+}
+
+#[test]
+fn trimmed_leaves_restore_their_own_measurements_after_rebase() {
+    let mut index = super::SizeIndex::new(21.).unwrap();
+    index.push_back("a".into()).unwrap();
+    index.push_front("b".into()).unwrap();
+    index.epoch = u64::from(u32::MAX) - 1;
+    for (i, height) in [0., 33.25].into_iter().enumerate() {
+        let token = index.measurement_token_at(i).unwrap();
+        index.set_measured_height_at(i, token, height).unwrap();
+    }
+    let before = index.fingerprint();
+    index.arm();
+    index.pop(true);
+    index.invalidate_all().unwrap();
+    index.pop(false);
+    index.rollback();
+    assert_eq!(index.fingerprint(), before);
+    assert_eq!(index.height(0), Some(0.));
+    assert_eq!(index.height(1), Some(33.25));
+    assert_eq!(index.height(2), None);
+    assert!(index.range_measured(0..2));
 }
 
 #[test]
