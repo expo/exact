@@ -85,6 +85,31 @@ fn opacity_and_translate_run_and_interrupt_independently() {
     assert_eq!(s.sample_transform(4, 1.3).0[4], 0.);
 }
 
+#[test]
+fn disabling_animation_ends_an_unchanged_target_on_the_next_frame() {
+    let mut s = HybridGestureSession::new(8.);
+    for node in [7, 8] {
+        for (prop, target) in [(3, 0.5), (0, 80.)] {
+            for x in [0., target] {
+                assert!(s.set_style(node, prop, [x, 0., 0., 0.], 0, 1., 0.1, [0.; 4], 0.));
+            }
+        }
+    }
+    assert_eq!(s.sample_transform(7, 0.05).0[0], 0.);
+    assert_eq!(s.reorder_sibling_offsets(0.05), [0.]);
+    for node in [7, 8] {
+        let (sample, active) = s.sample_transform(node, 0.6);
+        assert!(active);
+        assert_eq!((sample[0], sample[4]), (40., 0.25));
+        for (prop, target) in [(3, 0.5), (0, 80.)] {
+            assert!(s.set_style(node, prop, [target, 0., 0., 0.], -1, 0., 0., [0.; 4], 0.6));
+        }
+        let (sample, active) = s.sample_transform(node, 0.6);
+        assert!(!active);
+        assert_eq!((sample[0], sample[4]), (80., 0.5));
+    }
+}
+
 #[cfg(all(exact_native, exact_android_canvas))]
 #[test]
 fn opacity_and_translate_timings_reach_the_canvas() {

@@ -625,6 +625,7 @@ internal fun testFieldReveal() = with(NestedField()) {
     field.y = 540f
     field.height = 20f
 
+    scene.roots = intArrayOf(outer.id)
     val focus = FieldFocus(field.id, field.generation)
     fun reveal(): Boolean {
         scene.revision++
@@ -634,6 +635,8 @@ internal fun testFieldReveal() = with(NestedField()) {
     field.height = 40f
     reveal()
     requireHybridEquals(20f, inner.scrollY, "a new line stays visible in the same viewport")
+    scene.roots = intArrayOf()
+    inner.scrollY = 0f
     inner.height = 300f
     outer.height = 380f
     check(!reveal() && inner.scrollY == 0f && outer.scrollY == 0f)

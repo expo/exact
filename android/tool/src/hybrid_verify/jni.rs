@@ -13,19 +13,24 @@ pub(super) fn product(
         vocab::{NodeType, PropId},
         BindingKey,
     };
-    let name = "Java_exact_android_Native_gestureCreate";
     let required = host_dev || crate::needs_gestures(plan);
     let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
-    let linked = exports.clone().any(super::exports(name));
-    // Both variants declare Native.gestureCreate. Only the controller defines ScaleSlot.
-    if linked != dex.contains("exact.android.GestureController$ScaleSlot") {
-        return Err(format!(
-            "DEX controller and {name} disagree. Rebuild DEX and library together."
-        ));
-    }
-    if linked != required {
-        let fix = if required { "add" } else { "remove" };
-        return Err(format!("{fix} JNI export {name}"));
+    // Both variants declare native methods. Only the full controller reads eight sample values.
+    let controller = dex.contains("exact.android.GestureController$StyleSlot");
+    for name in [
+        "Java_exact_android_Native_gestureCreate",
+        "Java_exact_android_Native_gestureSetStyle",
+    ] {
+        let linked = exports.clone().any(super::exports(name));
+        if linked != controller {
+            return Err(format!(
+                "DEX controller and {name} disagree. Rebuild DEX and library together."
+            ));
+        }
+        if linked != required {
+            let fix = if required { "add" } else { "remove" };
+            return Err(format!("{fix} JNI export {name}"));
+        }
     }
     if !exports.any(|s| s == ('R', "EXACT_MARKDOWN"))
         && plan.nodes.iter().any(|node| {

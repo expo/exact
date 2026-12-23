@@ -378,7 +378,9 @@ impl Mirror {
                     let curve = r.u32();
                     r.take(if curve == 6 { 24 } else { 20 });
                 }
-                r.take(timing as usize & 8);
+                if timing & 8 != 0 {
+                    r.take(8);
+                }
             }
         }
         let gestures = r.u32() as usize;

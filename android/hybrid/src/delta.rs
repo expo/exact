@@ -1423,16 +1423,22 @@ fn encode_motion(
         let layout = timed(16).map(|t| t.layout_timing);
         #[cfg(not(exact_layout_motion))]
         let layout: Option<exact_scene::TransitionTiming> = None;
-        let opacity = timed(2).map(|t| t.opacity_timing);
-        let translate = timed(4).map(|t| t.translate_timing);
-        let rest = [layout, opacity, translate];
-        let flags = (1..).zip(rest).map(|(i, t)| u32::from(t.is_some()) << i);
-        push_u32(buf, u32::from(scale.is_some()) + flags.sum::<u32>());
+        let opacity = timed(2).filter(|_| !cfg!(exact_no_gestures));
+        let translate = timed(4).filter(|_| !cfg!(exact_no_gestures));
+        let flags = u32::from(scale.is_some())
+            | (u32::from(layout.is_some()) << 1)
+            | (u32::from(opacity.is_some()) << 2)
+            | (u32::from(translate.is_some()) << 3);
+        push_u32(buf, flags);
         encode_timing(buf, scale.unwrap_or_default());
-        for curve in rest.into_iter().flatten() {
+        if let Some(curve) = layout {
             encode_timing(buf, curve);
         }
-        if let Some(t) = timed(4) {
+        if let Some(t) = opacity {
+            encode_timing(buf, t.opacity_timing);
+        }
+        if let Some(t) = translate {
+            encode_timing(buf, t.translate_timing);
             push_floats(buf, [t.tx_pct, t.ty_pct]);
         }
     }

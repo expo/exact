@@ -6,6 +6,7 @@ use exact_motion::gesture::{
     EdgeDistances, GestureCommit, GestureEventKind, GestureId, GestureProgramEvent, GestureRuntime,
     HapticCue, HapticKind, PlatformFeel, PointerPhase, PointerSample, ReorderAvailableActions,
     ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot, ReorderStepAction, ScrollAxes,
+    REORDER_OFFSET_NODE_BIT,
 };
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -20,7 +21,7 @@ pub(crate) fn android_transition(
 ) -> Option<Transition> {
     use exact_motion::{Easing, SpringConfig};
     let timing = match curve {
-        -1 | 0 => TimingFunction::Easing(Easing::Linear),
+        0 => TimingFunction::Easing(Easing::Linear),
         1 => TimingFunction::Easing(Easing::Ease),
         2 => TimingFunction::Easing(Easing::EaseIn),
         3 => TimingFunction::Easing(Easing::EaseOut),
@@ -38,26 +39,19 @@ pub(crate) fn android_transition(
     };
     Some(Transition {
         property,
-        duration: if curve == 5 || curve < 0 {
-            0.0
-        } else {
-            duration
-        },
-        delay: if curve < 0 { 0.0 } else { delay },
+        duration: if curve == 5 { 0.0 } else { duration },
+        delay,
         timing,
     })
 }
 
-fn style_property(code: u32) -> Option<Property> {
-    match code {
-        0 => Some(Property::Translate),
-        1 => Some(Property::Scale),
-        2 => Some(Property::Rotate),
-        3 => Some(Property::Opacity),
-        4 => Some(Property::Height),
-        _ => None,
-    }
-}
+const STYLE_PROPERTIES: [Property; 5] = [
+    Property::Translate,
+    Property::Scale,
+    Property::Rotate,
+    Property::Opacity,
+    Property::Height,
+];
 
 /// Scroll arbitration bitmask constants shared with `GestureController.kt`.
 pub const SCROLL_ALLOW_SIMULTANEOUS: u32 = 1 << 0;
@@ -179,23 +173,26 @@ impl HybridGestureSession {
         parameters: [f64; 4],
         now: f64,
     ) -> bool {
-        let Some(property) = style_property(prop_code) else {
+        let Some(&property) = STYLE_PROPERTIES.get(prop_code as usize) else {
             return false;
         };
-        let Some(transition) = android_transition(
-            TransitionProperty::Property(property),
-            curve,
-            duration,
-            delay,
-            parameters,
-        ) else {
-            return false;
+        // Zero duration still covers a running transition to the same target.
+        let transitions = if curve == -1 {
+            Transitions::NONE
+        } else {
+            let Some(timing) = android_transition(
+                TransitionProperty::Property(property),
+                curve,
+                duration,
+                delay,
+                parameters,
+            ) else {
+                return false;
+            };
+            Transitions(vec![timing])
         };
-        let ok = self.engine.advance(now.max(self.engine.now())).is_ok()
-            && self
-                .engine
-                .set_transitions(node, Transitions(vec![transition]))
-                .is_ok()
+        let ok = (now <= self.engine.now() || self.engine.advance(now).is_ok())
+            && self.engine.set_transitions(node, transitions).is_ok()
             && self
                 .engine
                 .observe(Change {
@@ -311,11 +308,13 @@ impl HybridGestureSession {
     }
 
     /// Samples `[tx, ty, scale, rotate_deg, opacity, height, tx_pct, ty_pct]` at `now_s`;
-    /// returns `true` while active.
+    /// returns `true` while this node is active.
     pub fn sample_transform(&mut self, node: u64, now_s: f64) -> ([f64; 8], bool) {
-        let t = now_s.max(self.engine.now());
-        let _ = self.engine.advance(t);
-        let _ = self.engine.frame();
+        // All nodes in a frame share one clock. Advancing resamples every running track.
+        if now_s > self.engine.now() {
+            let _ = self.engine.advance(now_s);
+            let _ = self.engine.frame();
+        }
         let tr = self
             .engine
             .value(node, Property::Translate)
@@ -332,15 +331,14 @@ impl HybridGestureSession {
             .engine
             .value(node, Property::Opacity)
             .unwrap_or(Value::new(1.0, 0.0));
-        let h = if self.runtime.height_program_nodes().contains(&node) {
-            self.engine
-                .value(node, Property::Height)
-                .map_or(f64::NAN, |v| v.x)
-        } else {
-            f64::NAN
-        };
-        let active = self.engine.settle_time().is_some()
-            || Property::ALL.iter().any(|p| self.engine.is_held(node, *p));
+        let h = self
+            .engine
+            .value(node, Property::Height)
+            .filter(|_| self.runtime.height_program_nodes().contains(&node))
+            .map_or(f64::NAN, |v| v.x);
+        let active = STYLE_PROPERTIES
+            .iter()
+            .any(|p| self.engine.is_active(node, *p));
         ([tr.x, tr.y, sc.x, rot.x, op.x, h, tr.z, tr.w], active)
     }
 
@@ -355,7 +353,7 @@ impl HybridGestureSession {
         if !x.is_finite() || !y.is_finite() {
             return false;
         }
-        let Some(prop) = style_property(prop_code) else {
+        let Some(&prop) = STYLE_PROPERTIES.get(prop_code as usize) else {
             return false;
         };
         if prop == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
@@ -522,17 +520,21 @@ impl HybridGestureSession {
 
     /// Samples additive vertical sibling offsets as `[row0, dy0, ..., active_flag]`.
     pub fn reorder_sibling_offsets(&mut self, now_s: f64) -> Vec<f64> {
-        let t = now_s.max(self.engine.now());
-        let _ = self.engine.advance(t);
-        let _ = self.engine.frame();
+        if now_s > self.engine.now() {
+            let _ = self.engine.advance(now_s);
+            let _ = self.engine.frame();
+        }
         let rows = self.runtime.reorder().active_sibling_nodes();
         let mut out = Vec::with_capacity(rows.len() * 2 + 1);
+        let mut active = self.runtime.reorder().is_active();
         for row in rows {
+            active |= self
+                .engine
+                .is_active(REORDER_OFFSET_NODE_BIT | row, Property::Translate);
             let dy = self.runtime.reorder().sibling_offset(row, &self.engine);
             out.push(row as f64);
             out.push(dy);
         }
-        let active = self.runtime.reorder().is_active() || self.engine.settle_time().is_some();
         out.push(if active { 1.0 } else { 0.0 });
         out
     }

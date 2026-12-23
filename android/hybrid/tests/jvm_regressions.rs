@@ -570,7 +570,7 @@ object PlainStubParityTest {
         for name in [
             "CaretBinding.class",
             "CaretHint.class",
-            "GestureController$ScaleSlot.class",
+            "GestureController$StyleSlot.class",
             "ChildOrder.class",
             "MaterialBackdrop.class",
             "GrowingEditText.class",
