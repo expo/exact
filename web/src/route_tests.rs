@@ -471,7 +471,7 @@ fn seeded_progressive_blur_fades_in_its_own_layer() {
     let marked = "[data-exact-material=progressive-blur]";
     assert!(html.contains(&format!(":where({marked}){{position:relative;isolation:isolate;--exact-blur:16px}}{marked}{{backdrop-filter:none!important}}")));
     assert!(html.contains(
-        "backdrop-filter:blur(var(--exact-blur));mask-image:linear-gradient(#000,#0000)"
+        "backdrop-filter:blur(var(--exact-blur));mask-image:linear-gradient(#000,#0000 calc(100% - .5px))"
     ));
     assert!(html.contains(&format!("{marked}::after{{display:none}}")));
     assert!(!html.contains("data-exact-blur"));
@@ -495,8 +495,8 @@ fn seeded_progressive_blur_fades_in_its_own_layer() {
     assert!(publish(&format!("row {blur} progressiveBlurRadius=many")).is_err());
     for (element, name) in [
         ("input value=\"A\" aria-label=\"A\"", "input"),
-        ("scroll", "scroll"),
-        ("column overflow-y=\"auto\"", "scroll"),
+        ("scroll height=80", "scroll"),
+        ("column height=80 overflow-y=\"auto\"", "scroll"),
     ] {
         let refused = format!("{:?}", publish(&format!("{element} {blur}")).unwrap_err());
         let expected = format!("a {name} cannot show progressive-blur; put it on a box around it");

@@ -726,15 +726,9 @@ class ExactCanvasView(
                 }
             } else {
                 if (EXACT_BACKDROP_BLUR_ENABLED) {
-                    scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null) { behind ->
-                        for (rootId in scene.roots) drawNode(behind, scene.nodeById(rootId) ?: continue, canCache = true)
-                    }
+                    scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null) { drawPage(it) }
                 }
-                for (rootId in scene.roots) {
-                    val root = scene.nodeById(rootId) ?: continue
-                    if (rootId == scene.roots[0] && drawPbFrame == null) drawBelowPage(canvas, root)
-                    drawNode(canvas, root, canCache = true)
-                }
+                drawPage(canvas)
                 if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
                     pbRender?.drawCommitExitOverlay(canvas, density, pb)
                 }
@@ -744,6 +738,14 @@ class ExactCanvasView(
             }
         } finally {
             drawPbFrame = null
+        }
+    }
+
+    private fun drawPage(canvas: Canvas) {
+        for (rootId in scene.roots) {
+            val root = scene.nodeById(rootId) ?: continue
+            if (rootId == scene.roots[0] && drawPbFrame == null) drawBelowPage(canvas, root)
+            drawNode(canvas, root, canCache = true)
         }
     }
 
@@ -1023,7 +1025,9 @@ class ExactCanvasView(
             val clipSave = if (hasRadius && node.clipEnabled) {
                 canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
             } else -1
-            val more = edges.draw(canvas, node.id == activeScrollId && !scene.backdrops.recording, wPx, hPx) { target ->
+            // A box inside the list is recorded unstretched, as the stretch moves its blur with it.
+            val stretches = node.id == activeScrollId && !(scene.backdrops.recording && scene.backdrops.blocksCache(node.id))
+            val more = edges.draw(canvas, stretches, wPx, hPx) { target ->
                 val scSave = target.save()
                 target.clipRect(0f, 0f, wPx, hPx)
                 val scrollX = node.scrollX
@@ -1057,7 +1061,7 @@ class ExactCanvasView(
             if (clipSave >= 0) canvas.restoreToCount(clipSave)
         }
 
-        if (!nativeViewsEnabled || node.kind != KIND_NATIVE_VIEW) {
+        if ((!nativeViewsEnabled || node.kind != KIND_NATIVE_VIEW) && !scene.backdrops.stopped) {
             primitives.drawBorders(canvas, node, wPx, hPx, hasRadius)
         }
 

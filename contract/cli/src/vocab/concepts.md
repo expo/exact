@@ -1296,7 +1296,8 @@ component App
   100, and 16 when unset. iOS, Android 12 and later, and the web draw it; macOS and Linux refuse it, so choose a
   uniform material there. System glass behind the box shows through it as a flat tint on iOS.
   On the web the radius is a number or a choice between numbers, and the material goes on a box
-  around a control or image, not on the element itself.
+  around a control or image, not on the element itself. iOS and the web refuse it on a box that
+  scrolls: put it on a box around that one or over it.
 - A navigation bar's buttons share one glass capsule on iOS 26; `buttonStyle="glass"` on
   each gives it a capsule of its own (`contract vocab bar-buttons`).
 - `-exact-glass-tint="rgba(10,12,16,0.55)"` tints the glass itself (`UIGlassEffect.tintColor`);

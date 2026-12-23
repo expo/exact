@@ -111,7 +111,7 @@ final class ProgressiveBlur {
       view.contentView.layer.contents = nil
       kernel.fresh = true
     }
-    guard !opaque else { return }
+    guard !opaque else { return observe([]) }
     kernel.capture { context in
       context.scaleBy(x: width / size.width, y: height / size.height)
       var backdrop = Backdrop(of: view.layer, in: context)
@@ -152,14 +152,26 @@ private struct Backdrop {
 
   mutating func draw() {
     guard path.count > 1, let root = path.last else { return }
-    let origin = target.convert(CGPoint.zero, from: root)
-    let x = target.convert(CGPoint(x: 1, y: 0), from: root)
-    let y = target.convert(CGPoint(x: 0, y: 1), from: root)
-    context.concatenate(
-      CGAffineTransform(
-        a: x.x - origin.x, b: x.y - origin.y, c: y.x - origin.x, d: y.y - origin.y,
-        tx: origin.x, ty: origin.y))
+    var place = CGAffineTransform.identity
+    for layer in path.dropLast() { place = place.concatenating(shown(layer).place) }
+    context.concatenate(place.inverted())
     _ = draw(root, above: path.count - 1)
+  }
+
+  /// How `layer` appears in its parent. An animation runs in the render server, so the presentation
+  /// copy says where the layer is now.
+  private mutating func shown(_ layer: CALayer) -> (opacity: Float, place: CGAffineTransform) {
+    let animated = layer.animationKeys() != nil
+    moving = moving || animated
+    let now = animated ? layer.presentation() ?? layer : layer
+    let place = CGAffineTransform(
+      translationX: -layer.bounds.minX - layer.anchorPoint.x * layer.bounds.width,
+      y: -layer.bounds.minY - layer.anchorPoint.y * layer.bounds.height
+    ).concatenating(now.affineTransform())
+    return (
+      now.opacity,
+      place.concatenating(CGAffineTransform(translationX: now.position.x, y: now.position.y))
+    )
   }
 
   /// Draws `layer` in its own coordinates. `above` is its index in `path`, or nil off the path.
@@ -210,21 +222,15 @@ private struct Backdrop {
     for child in children {
       if child === target { return true }
       let next = above.flatMap { path[$0 - 1] === child ? $0 - 1 : nil }
-      // An animation runs in the render server. The presentation copy says where it is now.
-      let animated = next == nil && child.animationKeys() != nil
-      let shown = animated ? child.presentation() ?? child : child
-      moving = moving || animated
-      guard next != nil || !child.isHidden && shown.opacity > 0 else { continue }
+      if next == nil, child.isHidden { continue }
+      let (opacity, place) = shown(child)
+      if next == nil, opacity <= 0 { continue }
       context.saveGState()
       defer { context.restoreGState() }
-      context.translateBy(x: shown.position.x, y: shown.position.y)
-      context.concatenate(shown.affineTransform())
-      context.translateBy(
-        x: -child.bounds.minX - child.anchorPoint.x * child.bounds.width,
-        y: -child.bounds.minY - child.anchorPoint.y * child.bounds.height)
-      let faded = next == nil && shown.opacity < 1
+      context.concatenate(place)
+      let faded = next == nil && opacity < 1
       if faded {
-        context.setAlpha(CGFloat(shown.opacity))
+        context.setAlpha(CGFloat(opacity))
         context.beginTransparencyLayer(auxiliaryInfo: nil)
       }
       defer { if faded { context.endTransparencyLayer() } }

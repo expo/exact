@@ -9,6 +9,7 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.View
 import java.nio.ByteBuffer
@@ -119,8 +120,15 @@ internal class ExactBackdropBlur {
         pending.clear()
     }
 
+    /** The window's colour, or that of a sheet's card. */
     private fun ground(view: View): Int = generateSequence(view) { it.parent as? View }
-        .mapNotNull { (it.background as? ColorDrawable)?.color }
+        .mapNotNull { shown ->
+            when (val ground = shown.background) {
+                is ColorDrawable -> ground.color
+                is GradientDrawable -> ground.color?.defaultColor
+                else -> null
+            }
+        }
         .firstOrNull { Color.alpha(it) == 255 } ?: Color.TRANSPARENT
 
     fun await(scene: SceneState, surface: Int) {

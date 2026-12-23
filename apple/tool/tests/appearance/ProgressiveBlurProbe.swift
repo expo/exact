@@ -155,10 +155,35 @@ struct ProgressiveBlurProbe {
     let (rest, moved) = (pixel(20, 2), pixel(100, 2))
     check(abs(rest.x - rest.y) < 40, "the blur kept the animation's resting place: \(rest)")
     check(moved.y > moved.x + 100, "the blur missed the animated place: \(moved)")
+    CFRunLoopRunInMode(.defaultMode, 0.2, false)
     counter.drawn = 0
-    CFRunLoopRunInMode(.defaultMode, 0.5, false)
-    check((3...50).contains(counter.drawn), "\(counter.drawn) looks at an animation")
+    CFRunLoopRunInMode(.defaultMode, 1, false)
+    check((10...100).contains(counter.drawn), "\(counter.drawn) looks at an animation")
     counter.shown = nil
+
+    // An animation moves a box to the right, away from the green that is behind its resting place.
+    let slider = CountingLayer()
+    slider.frame = host.bounds
+    host.layer.addSublayer(slider)
+    let third = blur(4, CGRect(x: 0, y: 0, width: 40, height: 40))
+    slider.addSublayer(third.layer)
+    let slid = CountingLayer()
+    slid.bounds = slider.bounds
+    slid.position = CGPoint(x: slider.position.x + 60, y: slider.position.y)
+    slider.shown = slid
+    host.syncMaterialFace(4)
+    third.layoutIfNeeded()
+    pass(60)
+    let picture = third.subviews[0] as! UIVisualEffectView
+    let image = picture.contentView.layer.contents as! CGImage
+    var texel = [UInt8](repeating: 0, count: 4)
+    CGContext(
+      data: &texel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      .draw(image, in: CGRect(x: -20, y: -37, width: 40, height: 40))
+    check(abs(Int(texel[0]) - Int(texel[1])) < 40, "the blur stayed where its box rests: \(texel)")
+    slider.removeFromSuperlayer()
     counter.removeFromSuperlayer()
 
     // With Reduce Transparency the box is opaque, as the system's own materials are.

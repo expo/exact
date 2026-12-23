@@ -55,3 +55,21 @@ fn material_sources_name_no_private_api() {
         }
     }
 }
+
+#[test]
+fn a_box_that_scrolls_cannot_fade_its_own_backdrop() {
+    let check = |view: &str| {
+        let source = format!("component App:\n  view:\n    column height=300:\n      {view}\n");
+        let plan = contract::compile(&source).unwrap();
+        crate::admit::admit_ios_plan(&plan, Path::new("."), false)
+    };
+    let blur = r#"backgroundMaterial="progressive-blur""#;
+    for scroller in ["scroll height=80", r#"column height=80 overflow-y="auto""#] {
+        let refused = check(&format!("{scroller} {blur}")).unwrap_err();
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!(refused[0].key.as_deref(), Some("host.ios.progressive-blur"));
+        assert!(refused[0].guidance.as_ref().unwrap().contains("around"));
+        check(&format!(r#"{scroller} backgroundMaterial="thin""#)).unwrap();
+    }
+    check(&format!(r#"column height=80 overflow="hidden" {blur}"#)).unwrap();
+}

@@ -90,6 +90,11 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
             "looks at an animation",
         ),
         (
+            "let animated = layer.animationKeys() != nil",
+            "let animated = layer.animationKeys() != nil && !path.contains { $0 === layer }",
+            "the blur stayed where its box rests",
+        ),
+        (
             "context.setFillColor(effect.standIn",
             "context.setFillColor(UIColor.clear",
             "the blur lost the glass under it",

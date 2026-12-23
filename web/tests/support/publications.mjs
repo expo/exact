@@ -184,6 +184,7 @@ component Field(name: string):
 ${stripes}
       row testId="bar" position="absolute" left=0 right=0 top=0 height=80 backgroundMaterial="progressive-blur" progressiveBlurRadius=(on ? 16 : 0):
         button press=flip testId="mark" width=40 height=24 background-color="#ff0000" aria-label="Flip"
+        box testId="low" position="absolute" z-index=-2 left=4 top=40 width=24 height=24 background-color="#00ff00"
 `, false);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     const html = readFileSync(join(out, 'index.html'), 'utf8');
@@ -197,7 +198,7 @@ ${stripes}
           const contrast = async () => {
             const {data, width} = decodePng(await page.screenshot());
             const scale = width / page.viewportSize().width;
-            return [4, 20, 40, 60, 76, 90].map(y => {
+            return [4, 20, 40, 60, 76, 79, 90].map(y => {
               const row = Math.round((bar.y + y) * scale) * width;
               const reds = Array.from({length: 200}, (_, i) => data[(row + Math.round((bar.x + 80 + i) * scale)) * 4]);
               return Math.max(...reds) - Math.min(...reds);
@@ -207,7 +208,7 @@ ${stripes}
             const style = getComputedStyle(node, '::after');
             return [style.backdropFilter, style.maskImage !== 'none', style.zIndex];
           });
-          expect(await layer(), engine).toEqual(['blur(16px)', true, '-1']);
+          expect(await layer(), engine).toEqual(['blur(16px)', true, '-2147483648']);
           // Firefox and WebKit leave backdrop filters out of their screenshots.
           const painted = engine === 'chromium';
           if (painted) {
@@ -215,13 +216,15 @@ ${stripes}
             expect(shown[0], `${shown}`).toBeLessThan(40);
             expect(shown.every((value, i) => i === 0 || value >= shown[i - 1]), `${shown}`).toBe(true);
             expect(shown[4], `${shown}`).toBeGreaterThan(200);
-            expect(shown[5]).toBe(255);
+            expect(shown.slice(5)).toEqual([255, 255]);
           }
           const mark = decodePng(await page.getByTestId('mark').screenshot());
           expect([...mark.data.subarray(0, 3)], engine).toEqual([255, 0, 0]);
+          const low = decodePng(await page.getByTestId('low').screenshot());
+          expect([...low.data.subarray(0, 3)], engine).toEqual([0, 255, 0]);
           await page.getByTestId('mark').click();
-          expect(await layer(), engine).toEqual(['blur(0px)', true, '-1']);
-          if (painted) expect(await contrast()).toEqual([255, 255, 255, 255, 255, 255]);
+          expect(await layer(), engine).toEqual(['blur(0px)', true, '-2147483648']);
+          if (painted) expect(await contrast()).toEqual(Array(7).fill(255));
         }, undefined, host);
       } finally {
         await host.close();
