@@ -1479,6 +1479,7 @@ grow = [
   [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
   [25, "TypeScript mutations on iOS and macOS can send headers and binary bodies and read response fields within their byte limits."],
   [33, "An iOS app can handle or refuse a tap outside a native dialog sheet with closedby=\"any\"."],
+  [183, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
 ]
 
 [[piece]]
@@ -2324,6 +2325,7 @@ grow = [
   [34, "Android previews use the natural image ratio when a percentage height has no definite basis."],
   [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
   [87, "A scrolling grid reuses unchanged thumbnail paths between replies while HTTP-only lists omit the array writer."],
+  [112, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
 ]
 
 [[piece]]
