@@ -207,7 +207,7 @@ pub struct ThemeLink {
     pub batch: Option<fn(&Plan, &mut dyn FnMut())>,
     pub colour: for<'p> fn(&'p Plan, &str) -> Option<&'p str>,
     /// Order the plan's rows by name for a session to search.
-    pub open: fn(&Plan) -> alloc::boxed::Box<theme::SessionTheme>,
+    pub open: fn(&Plan) -> theme::SessionTheme,
     pub themed: fn(&Plan, &[u32], Field, Value) -> Value,
     pub contextual: bool,
 }
@@ -283,7 +283,11 @@ pub type BodyLink = fn(&[u8]) -> Result<Vec<Step>, String>;
 pub type RunLink = fn(&[Step], &Plan, &mut dyn Scope) -> Result<Value, Trap>;
 pub type RegionShape = fn(
     &Plan,
-    Option<&(crate::AdmissionHost, StyleUnit)>,
+    Option<&(
+        crate::AdmissionHost,
+        StyleUnit,
+        exact_core::keyed::tree::StyleOf<Value>,
+    )>,
     Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str>;
 
@@ -338,7 +342,7 @@ pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
     hostless_lists: false,
     tree: &regions::RegionTree {
         attach: exact_core::keyed::tree::attach,
-        reconcile: |turn, parent, rows, old, live, siblings, publish| {
+        reconcile: |turn, parent, rows, old, live, siblings, publish, literals| {
             exact_core::keyed::tree::reconcile_siblings(
                 siblings,
                 turn,
@@ -349,6 +353,7 @@ pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
                 Value::text,
                 held,
                 publish,
+                literals,
             )
         },
     },
