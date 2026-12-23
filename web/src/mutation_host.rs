@@ -292,6 +292,12 @@ pub(super) fn failure_actions(
             "if(hidden||!r.isConnected)return verdict='Accepted';",
         ),
     ])?;
+    // A chain of synchronous failures can keep just one completion outstanding.
+    template.after(
+        "pumping=true;",
+        &format!("let remaining={};", exact_plan_analysis::TIMER_FIRE_LIMIT),
+    )?;
+    template.after("if(!due)break;", "if(--remaining<0)return stopLanding();")?;
     template.before(
         "if(mutation.mode==='queue'",
         "if(mutation.completed?.length>=64)throw Error('completion queue full');",
@@ -302,9 +308,14 @@ pub(super) fn failure_actions(
     )?;
     template.after("m.waiting=[];", "if(m.completed)m.completed=[];")?;
     if preparation {
-        // Request preparation can fail before the next send supersedes this one.
-        // Queue its handler without issuing a transport ticket.
+        // A synchronous preparation failure changes status. Wait until the action
+        // has read its snapshot, then prepare every send in statement order.
         template.patch_all(&[
+            ("function send(", "function prepareSend("),
+            (
+                "/*mode.body*/",
+                "try{/*mode.body*/for(const args of sends)prepareSend(...args);}finally{sends.length=0;}",
+            ),
             ("head.request=requestFor(source,args);", ""),
             ("mutation.active.push(head);", "startSend(mutation,head);"),
             (

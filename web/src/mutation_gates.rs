@@ -19,15 +19,15 @@ fn arithmetic(plan: &Plan) -> bool {
         for h in plan.view_handlers() {
             roots.extend(crate::active::handler_codes(plan, &h));
         }
-        for a in plan.mutation_actions() {
-            roots.push(plan.action(a).body);
-        }
         roots.extend(plan.all_timer_codes());
         for r in &plan.resources {
             roots.extend(crate::active::resource_inputs(plan, r));
         }
         roots
     };
+    if plan.facts.route_arms.is_none() || !plan.mutation_failures.is_empty() {
+        codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+    }
     for d in plan.derives.iter().filter(|d| d.owner.is_none()) {
         codes.push(d.body);
     }

@@ -1293,13 +1293,16 @@ pub(crate) fn resource_inputs<'a>(
 }
 pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
-        let bodies = plan
+        let mut bodies: Vec<_> = plan
             .view_handlers()
             .map(|h| h.action)
             .chain(plan.component_use_actions.iter().map(|ua| ua.target))
             .chain(plan.facts.replies.actions())
             .map(|action| plan.action(action).body)
             .collect();
+        if !plan.mutation_failures.is_empty() {
+            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        }
         stores(plan, bodies, false)
     })
 }

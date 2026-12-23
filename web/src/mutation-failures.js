@@ -1,3 +1,11 @@
+function stopLanding() {
+  if (wake !== null) clearTimeout(wake);
+  wake = null;
+  pumping = false;
+  console.error('Mutation turn limit reached. Check for a cycle of sends between handlers.');
+  return verdict = 'CommitRefused';
+}
+
 function recordReply(m, failure) {
   if (failure ? !m.failed : !m.then) return;
   if (m.completed) m.completed = [...m.completed, failure];
@@ -19,6 +27,11 @@ function runReply(m) {
 }
 
 /*preparation{*/
+const sends = [];
+function send(index,source,args){
+  sends.push([index, source, args]);
+}
+
 function startSend(m, head) {
   try {
     head.request = requestFor(head.source, head.args);

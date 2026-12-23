@@ -500,10 +500,12 @@ test('a mounted counter survives a render that does not read it', () =>
     expect(await value.textContent()).toBe('1');
   }), 45000);
 
-const invalidSave = (mode = 'newest') => `source save(title: string) -> bool:
+const saveSource = `source save(title: string) -> bool:
   url "https://save.example/write"
   header "X-Title" "{title}"
+`;
 
+const invalidSave = (mode = 'newest') => `${saveSource}
 component App:
   state handled = 0
   mutation saved as shape bool${mode === 'parallel' ? ' parallel' : ''}
@@ -662,5 +664,144 @@ ${controls}
 `, [['--dev']], async (page, helpers) => {
     expect(readFileSync(new URL(helpers.file), 'utf8').includes('data-exact-route-requests')).toBe(true);
     await check(page, helpers);
+  });
+}, 30000);
+
+test('a cycle of failed preparations stops at the engine fire limit', async () => {
+  // The extra firing lets an unbounded implementation finish the test.
+  const source = `${saveSource}
+component App:
+  state fires = 0
+  mutation first as shape bool
+    on failed(e):
+      if fires < 4096:
+        send second = save("a\\nb")
+      fires = fires + 1
+  mutation second as shape bool
+    on failed(e):
+      send first = save("a\\nb")
+      fires = fires + 1
+  action start:
+    send first = save("a\\nb")
+  view:
+    column:
+      button "Start" press=start
+      text fires.toString() testId="fires"
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const fires = () => document.querySelector('[data-testid=fires]').textContent;
+      exact.deferLanding = true;
+      document.querySelector('button').click();
+      return [exact.land(), fires(), exact.land(), fires(), exact.work.length];
+    })).toEqual(['CommitRefused', '4096', 'Accepted', '4097', 0]);
+  });
+}, 30000);
+
+test('a send leaves the action reading its starting status until settlement', async () => {
+  const source = `${saveSource}
+component App:
+  state seen = ""
+  mutation saved as shape bool
+    on failed(e):
+      seen = e.code
+  action submit(title: string):
+    send saved = save(title)
+    let code = match failure(saved) { case some(f) => f.code, case none => "-" }
+    seen = \`\${failed(saved)} \${pending(saved)} \${code}\`
+  view:
+    column:
+      button "Invalid" press=submit("a\\nb")
+      button "Retry" press=submit("title")
+      text \`\${seen} / \${failed(saved)} \${pending(saved)}\` testId="status"
+`;
+  await exerciseSource(source, [[], ['--dev']], async page => {
+    await page.route('https://save.example/**', route => route.abort());
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const [invalid, retry] = document.querySelectorAll('button');
+      return [invalid, retry, invalid].map(button => {
+        button.click();
+        return document.querySelector('[data-testid=status]').textContent;
+      });
+    })).toEqual(['false false - / true false', 'true false error / false true', 'false true - / true false']);
+  });
+}, 30000);
+
+test('a failure handler can replace the argument of a pending read', async () => {
+  const source = `${saveSource}
+source detail(id: string) -> string:
+  url "https://save.example/detail/{id}"
+  header "X-Mode" "detail"
+
+component App:
+  state selectedId = "one"
+  resource item = detail(selectedId) as shape string
+  mutation saved as shape bool
+    on failed(e):
+      selectedId = "two"
+  action submit:
+    send saved = save("a\\nb")
+  view:
+    column:
+      button "Save" press=submit
+      text \`\${selectedId} / \${item}\` testId="detail"
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://save.example/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      document.querySelector('button').click();
+      exact.land();
+      const reply = (cap, value) => exact.deliver(cap, {status:200, body:JSON.stringify(value), headers:[]});
+      const stale = reply(exact.capabilities[0], 'old');
+      if (exact.capabilities[1]) reply(exact.capabilities[1], 'new');
+      return [exact.work.map(r => new URL(r.url).pathname), stale, document.querySelector('[data-testid=detail]').textContent];
+    })).toEqual([['/detail/one', '/detail/two'], 'Cancelled', 'two / new']);
+  });
+}, 30000);
+
+test('a split route refuses non-finite arithmetic in a failure handler', async () => {
+  // The second handler marks the end of the first attempt and makes the retry finite.
+  const source = `routes nav:
+  home "/" render=build
+  profile "/profile" render=build
+${saveSource}
+component App:
+  state total = 4
+  state count = 0
+  state average = 1
+  mutation saved as shape bool
+    on failed(e):
+      saved = none
+      average = total / count
+  mutation marker as shape bool
+    on failed(e):
+      count = 2
+  action submit:
+    send saved = save("a\\nb")
+    send marker = save("a\\nb")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      link "Profile" href="/profile"
+      if top(nav).name == "home":
+        button "Save" press=submit
+        text \`\${failed(saved)} / \${average}\` testId="status"
+        text \`Count \${count}\`
+      if top(nav).name == "profile":
+        text "${'x'.repeat(1250)}"
+`;
+  await exerciseSource(source, [[]], async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await click('Save');
+    await show('Count 2');
+    expect(await page.getByTestId('status').textContent()).toBe('true / 1');
+    await click('Save');
+    await show('false / 2');
   });
 }, 30000);
