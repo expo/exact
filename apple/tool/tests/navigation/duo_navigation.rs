@@ -364,10 +364,15 @@ pub(super) fn check_regions(s: &Value, name: &str, i: usize, prefix: &str, sourc
 }
 
 pub(super) fn regions_follow_the_controller() -> Result<()> {
-    let steps =
-        [json!({"open":"/safe-areas/segments","check-regions":"yes","wait-for-clock":"settle"})];
+    let steps = [
+        json!({"open":"/safe-areas/segments","check-regions":"yes","check-panes":"yes","wait-for-clock":"settle"}),
+        json!({"open":"/safe-areas/panes","wait-for-clock":"settle"}),
+        json!({"press":"250 pt","wait-for-clock":"settle"}),
+        json!({"press":"200 pt","wait-for-clock":"settle"}),
+    ];
     let states = duo_presentations("Regions", "/safe-areas/camera", &steps)?;
-    assert_eq!(states.len(), 2);
+    assert_eq!(states.len(), steps.len() + 1);
+    fitted_panes(&states[2..]);
     for (i, name) in ["camera", "segments"].into_iter().enumerate() {
         let state = &states[i];
         check_regions(state, name, i, name, "pageRegions");
@@ -410,4 +415,66 @@ pub(super) fn regions_follow_the_controller() -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn fits_lower_pane(upper: &Value, lower: &Value, content: f64) -> bool {
+    let [_, y, _, h] = frame(&upper["frame"]);
+    let [_, top, _, actual] = frame(&lower["frame"]);
+    close(y + h, top)
+        && upper["bottom"].as_f64() == Some(0.)
+        && lower["bottom"]
+            .as_f64()
+            .is_some_and(|bottom| close(actual, content + bottom))
+}
+
+#[test]
+fn fitted_pane_rejects_equal_split_double_clearance_and_stale_content() {
+    let upper = json!({"frame":[0,0,466,444],"bottom":0});
+    let lower = json!({"frame":[0,444,466,234],"bottom":34});
+    assert!(fits_lower_pane(&upper, &lower, 200.));
+    assert!(!fits_lower_pane(&upper, &lower, 250.));
+    let equal = json!({"frame":[0,339,466,339],"bottom":34});
+    assert!(!fits_lower_pane(
+        &json!({"frame":[0,0,466,339],"bottom":0}),
+        &equal,
+        200.
+    ));
+    assert!(!fits_lower_pane(
+        &upper,
+        &json!({"frame":[0,444,466,268],"bottom":34}),
+        200.
+    ));
+    assert!(!fits_lower_pane(
+        &json!({"frame":[0,0,466,444],"bottom":34}),
+        &lower,
+        200.
+    ));
+}
+
+fn fitted_panes(states: &[Value]) {
+    for (state, height) in states.iter().zip([200., 250., 200.]) {
+        let lower = &state["panes-bottom"];
+        assert_eq!(
+            label(state, "panes-content-root-height-verdict")["text"],
+            "holds"
+        );
+        assert_eq!(
+            label(state, "panes-bottom-height-read")["text"],
+            height.to_string()
+        );
+        assert_eq!(lower["content"].as_f64(), Some(height));
+        if state["nativePanes"] != true {
+            continue;
+        }
+        assert!(
+            fits_lower_pane(&state["panes-top"], lower, height),
+            "{height} pt: {lower}"
+        );
+        for id in ["allocation-height", "top-clear-bottom"] {
+            assert_eq!(
+                label(state, &format!("panes-{id}-verdict"))["text"],
+                "holds"
+            );
+        }
+    }
 }

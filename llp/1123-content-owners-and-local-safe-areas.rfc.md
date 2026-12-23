@@ -228,6 +228,11 @@ or tab page has its own owner. Keep the selected page mounted through
 changes to the bar. A modal presentation contains focus and hit testing.
 An explicitly undimmed stop permits interaction behind it.
 
+For a vertical split with an intrinsic secondary height, measure the
+scroll content independently of the current allocation. Add the pane’s
+own top and bottom safe area once. UIKit chooses the resulting frame.
+The content’s height limit applies before adding the safe area.
+
 ### D16 — Containers, folds and windows
 
 Use the window allocation for the document and the actual column
@@ -276,7 +281,8 @@ animation, focus or pixels.
 | C18, C24a, C26 | Changing stops changes local bounds, background interaction and residual keyboard clearance. | `duo_sheet_detents_follow_the_live_presentation` checks the undimmed stop and types into the Medium sheet. Compare each scroll view with its own guide and the keyboard. |
 | C19, C20 | Floating and compact-height sheets follow their own guides. | `duo_form_sheet_follows_the_window_edge` and `duo_sheet_detents_follow_the_live_presentation` check floating placement and edge attachment through rotation. |
 | C21, C22 | Full-screen and nested presentations resolve the immediate owner. | `duo_fullscreen_clears_the_window_and_restores_the_presenter` and `duo_nested_sheets_follow_the_immediate_presenter`. |
-| C24, C24b, C24c | Content-sized sheets, adapting popovers and fitted panes settle against native placement. | `fit_sheet_measures_children_while_owner_updates_edges_and_width` checks layout. `duo_sheet_detents_follow_the_live_presentation` checks the mounted sheet after growth and shrinkage. Measure the popover arrow and fitted pane independently. |
+| C24, C24b | Content-sized sheets and adapting popovers settle against native placement. | `fit_sheet_measures_children_while_owner_updates_edges_and_width` checks layout. `duo_sheet_detents_follow_the_live_presentation` checks the mounted sheet after growth and shrinkage. Measure the popover arrow and fitted pane independently. |
+| C24c | The lower pane fits its content plus its own safe area. | `duo_fitted_pane_measures_content_independently_of_the_allocation` checks growth and shrinkage. `fitted_panes` compares the mounted frames in a split. |
 | C25, C27, C28, C29, C29a | Docked, floating and hardware keyboards preserve reveal, resize policy and tracking. | D7 and `geometry_keyboard_tracking_is_measured_independently_of_frame_and_depth`. Check caret visibility with each keyboard. |
 | C30, C31, C32 | Artwork can reach an edge while its controls honour an opt-out and minimum padding. | D4, D5 and LLP 1263.001. Compare the image and control frames separately. |
 | C33, C33a, C40 | Adjacent and contained scrollers keep content, tracks and effects independent. | Duo Lab Carousel, D14 and LLP 1245.000 S3–S4. Insert a composer and repeat at both ends. |

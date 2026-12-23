@@ -31,12 +31,36 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 19 of the 40 screen URLs. They are
+On 2026-12-22, Duo Lab declares 20 of the 40 screen URLs. They are
 `status-bar`, `nav-inline`, `nav-large`, `nav-search`, `nav-toolbar`, `more`,
-`vertical-bar`, `strip`, `carousel`, `camera`, `segments`,
+`vertical-bar`, `strip`, `carousel`, `camera`, `segments`, `panes`,
 `moving-edge`, `scroll-policies`, `fullscreen`,
 `sheet-nested`, `sheet-page`, `sheet-form`, `sheet-detents` and `sheet-fitted`.
 A route counts here even when some of its cases still need comparison.
+
+## Fitted panes on 2026-12-22 (C24c)
+
+The default split on a closed Duo gave the lower pane 339 points for
+200 points of content. Fitted panes requests UIKit’s intrinsic height
+for the secondary pane. Its scroll content has a 265-point maximum.
+The safe area sits outside that maximum.
+
+| iOS 27.2 simulator | Content heights | Lower pane heights | Bottom inset, upper and lower |
+| --- | --- | --- | --- |
+| Closed Duo | 200 → 250 → 200 | 234 → 284 → 234 | 0, 34 |
+| SE | 200 → 250 → 200 | 200 → 250 → 200 | 0, 0 |
+
+The mounted controller frames met at 444 → 394 → 444 on the Duo.
+Both labels ended at 366, leaving 16 points before the side strip.
+Two live open and close cycles kept the 250-point selection. On the
+inner display UIKit showed just the upper pane. The page checks the
+allocation only while the controller frames form a vertical split.
+
+The native walk reads each scroll view’s content size and its parent’s
+frame and safe area. The engine test also holds the old allocation
+while the child changes size, then replays the final owner sample
+and requires an idle result. These checks cover the observed sizes
+and repeated reports. The original unsettled-box counter remains open.
 
 ## Controller regions on 2026-12-22 (C14a, C15)
 

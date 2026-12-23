@@ -28,8 +28,10 @@ class ContentPane: UIViewController {
   // Search mounts its view on demand and reports from its own layout.
   var isSearchResult: Bool { false }
 
+  func makePaneView() -> UIView { UIView() }
+
   override func loadView() {
-    view = UIView()
+    view = makePaneView()
     view.backgroundColor = .systemBackground
     view.clipsToBounds = true
     if isSearchResult { view.isHidden = true }

@@ -451,6 +451,19 @@ extension FrameObserver {
       reading["navigation"] = controller(page.navigationController)
       reading["tab"] = controller(page.tabBarController)
     }
+    if steps.first?["check-panes"] != nil {
+      for (key, view) in h.views {
+        guard let id = h.testIdentifier(key), id == "panes-top" || id == "panes-bottom",
+          let scroll = view as? UIScrollView, let owner = scroll.superview, scroll.window === window
+        else { continue }
+        reading[id] =
+          [
+            "frame": rect(owner.convert(owner.bounds, to: window)),
+            "bottom": owner.safeAreaInsets.bottom, "content": scroll.contentSize.height,
+          ] as [String: Any]
+      }
+      if #available(iOS 27.1, *) { reading["nativePanes"] = true }
+    }
     if steps.first?["check-regions"] != nil {
       let nav = h.navigation.values.first {
         $0.viewIfLoaded?.window === window && !$0.view.isHidden

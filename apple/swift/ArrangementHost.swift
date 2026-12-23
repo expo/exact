@@ -47,6 +47,26 @@ func reportArrangedOwners(_ host: SessionView, in tabs: UITabBarController? = ni
   }
 }
 
+private final class SecondaryPaneView: UIView {
+  var contentHeight: CGFloat? {
+    didSet {
+      if oldValue != contentHeight { invalidateIntrinsicContentSize() }
+    }
+  }
+
+  override var intrinsicContentSize: CGSize {
+    guard let contentHeight else { return super.intrinsicContentSize }
+    return CGSize(
+      width: UIView.noIntrinsicMetric,
+      height: contentHeight + safeAreaInsets.top + safeAreaInsets.bottom)
+  }
+
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    if contentHeight != nil { invalidateIntrinsicContentSize() }
+  }
+}
+
 @available(iOS 27.1, *)
 @MainActor
 private final class Arrangements {
@@ -66,6 +86,10 @@ private final class Arrangements {
       controller.setViewController(panes[1], for: .secondary)
     }
   }
+  private final class SecondaryPane: ContentPane {
+    override func makePaneView() -> UIView { SecondaryPaneView() }
+  }
+
   private var pairs: [UInt32: Pair] = [:]
 
   static func installed(_ host: SessionView) -> Arrangements? {
@@ -159,7 +183,9 @@ private final class Arrangements {
       if state.pairs[id] == nil {
         let panes = children.compactMap { child in
           scene.node(child).map {
-            ContentPane(host, child, $0.generation, mounted: arrangedParent)
+            child == children[1]
+              ? SecondaryPane(host, child, $0.generation, mounted: arrangedParent)
+              : ContentPane(host, child, $0.generation, mounted: arrangedParent)
           }
         }
         guard panes.count == 2 else { continue }
@@ -176,13 +202,26 @@ private final class Arrangements {
       let initial = pair.bar.settings == nil
       if controller.view.superview !== target { target.addSubview(controller.view) }
       if controller.view.frame != frame { controller.view.frame = frame }
+      let secondary = host.views[children[1]] as? UIScrollView
+      let fitted = settings.layout == "vertical-fit"
+      (pair.panes[1].view as? SecondaryPaneView)?.contentHeight =
+        fitted ? secondary?.contentSize.height : nil
       if settings.resolvedLayout != pair.bar.settings?.resolvedLayout {
         let animated =
           !initial && controller.view.window != nil && !UIAccessibility.isReduceMotionEnabled
         switch settings.resolvedLayout {
         case "horizontal":
           controller.updateArrangement(.split.axes(.horizontal), animated: animated)
-        case "vertical": controller.updateArrangement(.split.axes(.vertical), animated: animated)
+        case "vertical", "vertical-fit":
+          var split = UISplitArrangement().axes(.vertical)
+          if fitted {
+            var properties = split.defaultViewProperties
+            properties.height.minimum = .absolute(44)
+            properties.height.preferred = .intrinsic
+            properties.height.maximum = .fractional(1)
+            split.setViewProperties(properties, for: .secondary)
+          }
+          controller.updateArrangement(split, animated: animated)
         case "overlay": controller.updateArrangement(.overlay, animated: animated)
         default: controller.updateArrangement(.split, animated: animated)
         }
@@ -194,7 +233,7 @@ private final class Arrangements {
       pair.bar.apply(
         settings, to: owner,
         primary: host.views[children[0]] as? UIScrollView,
-        secondary: host.views[children[1]] as? UIScrollView)
+        secondary: secondary)
       pair.ownerNode = ownerNode
       syncBlankLargeTitle(host, owner, ownerNode)
     }
