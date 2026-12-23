@@ -263,6 +263,21 @@ mod native {
         }
     }
 
+    #[test]
+    fn seeded_directwrite_takes_the_font_of_an_empty_first_run() {
+        let page = |text: &str| {
+            render(&format!(
+                "component App:\n  view:\n    column width=372 background-color=\"#ffffff\":\n      text {text}\n"
+            ))
+        };
+        let font = "font-size=32 font-weight=700";
+        let joined = page(&format!(
+            "width=372:\n        text \"\" {font}\n        text \"Ticket\""
+        ));
+        assert!(joined == page(&format!("\"Ticket\" width=372 {font}")));
+        assert!(joined != page("\"Ticket\" width=372"));
+    }
+
     fn colored(frame: &Frame) -> bool {
         frame.pixels.iter().any(|pixel| {
             let [_, r, g, b] = pixel.to_be_bytes();

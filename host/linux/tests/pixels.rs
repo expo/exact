@@ -124,6 +124,29 @@ fn seeded_joined_runs_break_and_scale_like_one_label() {
 }
 
 #[test]
+fn seeded_inline_backgrounds_take_the_inherited_opacity() {
+    let page = |rest: &str| {
+        let source = format!(
+            r##"component App:
+  view:
+    column background-color="#ffffff":
+      text:
+        text "Find "
+        {rest}
+"##
+        );
+        painted(&source, (160, 32))
+    };
+    let marked = |color: &str| page(&format!(r#"text "it" background-color="{color}""#));
+    let green = "background-color=\"#00ff00\"";
+    let faded = page(&format!(
+        "text opacity=0.2:\n          text \"it\" {green} color=\"#00000000\""
+    ));
+    let mixed = page(r##"text "it" background-color="#00ff0033" color="#00000000""##);
+    assert!(faded == mixed && faded != marked("#00ff00"));
+}
+
+#[test]
 fn seeded_a_time_in_a_paragraph_hides_its_fallback() {
     let page = |rest: &str| {
         let source = format!(
