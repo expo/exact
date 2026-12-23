@@ -44,20 +44,16 @@ pub(crate) fn cold_component_key(
     {
         return None;
     }
+    let mut visit = false;
     for step in runner.view_occurrences(node.id).rev() {
         match step {
-            Component(id) => {
-                let site = plan.component_use(id);
-                if crate::mode::dom_parent(plan, site.parent, site.arm).is_some()
-                    && visit_depth(plan, site).is_none()
-                {
-                    return None;
-                }
-            }
-            Row(region, Value::Number(id), _)
-                if crate::route_scroll::entries(plan, region, false).is_some() =>
-            {
-                return Some(id.to_string().into());
+            Component(id) => visit = visit_depth(plan, plan.component_use(id)).is_some(),
+            Row(region, Value::Number(id), _) if visit => {
+                // A slot fill has its caller's frames but a different DOM parent.
+                let stack = plan.region(region);
+                let host = crate::mode::dom_parent(plan, stack.parent, stack.arm);
+                return (node.parent.and_then(|id| runner.view_site(id)) == host)
+                    .then(|| id.to_string().into());
             }
             Row(..) => return None,
         }
@@ -365,7 +361,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         style.push_str(
             "}[data-route-top=false]{visibility:hidden;pointer-events:none}\
 [data-route-split-empty]{display:none}\
-[data-route-split-host],:has(>[data-route-top]){container:exact-split/inline-size;min-inline-size:0}",
+[data-route-split-host],:has(>[data-exact-visit]){container:exact-split/inline-size;min-inline-size:0}",
         );
         let resizable = has_resizable(plan);
         if resizable {
@@ -725,10 +721,17 @@ pub(crate) fn runtime_for(
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
-    // A visit can be a form, and a field in it with the id `style` hides the form's own `style`.
     let mut source = include_str!("route-split.js").to_owned();
     // Inner markers (`split-tabs`, `split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
     for (choice, selected) in [
+        // A field named style shadows its form's CSS declaration.
+        (
+            "split-form",
+            decl_split
+                && plan
+                    .view_nodes()
+                    .any(|(_, node)| crate::active::events::form(plan, &node)),
+        ),
         ("split-tabs", super::tab_contexts(plan)),
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),

@@ -29,7 +29,7 @@ pub(crate) mod styles;
 mod styles_tests;
 pub(crate) use crate::sanitize::escape;
 
-// The form owns submission. Its input keeps the authored position in the parent layout.
+// The input keeps its place in the parent layout unless its form is itself a split pane.
 pub(crate) const SUBMIT_FORM_STYLE: &str = "display:contents";
 
 #[derive(Default)]
@@ -1019,6 +1019,8 @@ fn open(
     let mut symbol = None;
     let mut region_link = None;
     let mut img_src_at = None;
+    let form = crate::active::events::form(plan, &authored);
+    let mut form_attrs = (form && *split && !plan.route_splits.is_empty()).then(String::new);
     let shared = split
         .then(|| crate::routes::split::cold_component_key(plan, runner, &node, site))
         .flatten();
@@ -1062,6 +1064,7 @@ fn open(
                         .then(|| split::width(plan, site.0 as usize))
                         .flatten();
                     let pane = *split && (shared.is_some() || split::pane(plan, site.0 as usize));
+                    let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
                     let shown = pane
                         && split::append_cold_split_attrs(
                             plan,
@@ -1070,9 +1073,9 @@ fn open(
                             census.embed.is_some(),
                             covered,
                             list,
-                            &mut attrs,
+                            attrs,
                         );
-                    split::append_cold_modal_attrs(plan, site.0 as usize, &node, &mut attrs);
+                    split::append_cold_modal_attrs(plan, site.0 as usize, &node, attrs);
                     if covered {
                         page.covered = true;
                         collect_links = false;
@@ -1260,7 +1263,6 @@ fn open(
     );
     let in_dialog = tag == "dialog";
     let hero_visible = interactive && !in_dialog;
-    let form = crate::active::events::form(plan, &authored);
     if let Some(role) = part.wrapper {
         let hidden =
             crate::control_emission::pick(grouped::excluded(node), r#" aria-hidden="true""#);
@@ -1276,10 +1278,11 @@ fn open(
             page.cold.submit = true;
             attrs.push_str(" data-submit");
         }
-        page.html.push_str(&format!(
-            "<form novalidate style=\"{SUBMIT_FORM_STYLE}\"{}>",
-            live_key('f')
-        ));
+        let wrapper = form_attrs
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| format!(" style=\"{SUBMIT_FORM_STYLE}\""));
+        page.html
+            .push_str(&format!("<form novalidate{wrapper}{}>", live_key('f')));
     }
     if census.development {
         page.elements.insert(path.clone(), range);

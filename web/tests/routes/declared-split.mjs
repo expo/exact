@@ -171,6 +171,21 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal((await page.locator('#panel-two').getByTestId('press').boundingBox()).width, 240);
   }, engines);
 
+  regressionTest('shared-stack', 900, 'keeps one panel active without empty content', async (page, url) => {
+    await page.goto(new URL('/thing?cold', url).href);
+    assert.equal(await page.locator('[data-exact-visit] [data-exact-visit]').count(), 0, 'slot content stays inside its pane');
+    assert.equal((await page.locator('#panel-two').getByTestId('press').boundingBox()).width, 240);
+    assert.deepEqual(await activePanels(page), ['panel-two', undefined]);
+    await page.goto(url.href);
+    await press(page, 'Two');
+    const visits = page.locator('[data-exact-visit]');
+    assert.deepEqual(await visits.evaluateAll(nodes => nodes.map(n => n.dataset.routeTop)), ['false', 'true']);
+    await press(page, 'Open');
+    assert.deepEqual(await activePanels(page), ['panel-two', 'panel-two']);
+    await press(page, 'One');
+    assert.deepEqual(await activePanels(page), ['panel-one', undefined]);
+  }, engines);
+
   test('declared split rejects a shared visit id', async () => {
     await fixtures('shared-root');
     const server = serve('same-visit', join(root, 'shared-root', 'release'), source =>
@@ -200,6 +215,22 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal((await list.boundingBox()).width, 256, 'the saved width survives a reload');
   }, engines);
 
+  regressionTest('shared-field', 900, 'sizes a submit form as the list', async (page, url, errors) => {
+    const form = page.locator('#panel-two > form');
+    await page.goto(new URL('/two?cold', url).href);
+    assert.equal((await form.boundingBox())?.width, 240);
+    await page.goto(url.href);
+    await press(page, 'Two');
+    assert.deepEqual(errors, []);
+    await page.getByRole('separator').press('ArrowRight');
+    await form.getByLabel('Search').fill('draft');
+    assert.equal((await form.boundingBox()).width, 256);
+    await page.reload();
+    await frames(page);
+    assert.equal((await form.boundingBox()).width, 256, 'the form keeps its width on reload');
+    assert.deepEqual(errors, []);
+  }, engines);
+
   for (const variant of ['empty-tabs', 'shared-detail', 'field-tab', 'guarded-tab']) {
     regressionTest(variant, 900, `gives the active tab its input and separator (${variant})`, async (page, url, errors) => {
       let admit;
@@ -218,9 +249,7 @@ export function declaredSplitTests({ test, afterAll }) {
         await counter.waitFor();
         const other = page.locator('#panel-' + (name === 'one' ? 'two' : 'one'));
         assert.equal(await other.getByTestId('press').isVisible(), false, 'the other tab paints nothing');
-        // A field in its form has no pane to resize.
-        const separated = variant === 'field-tab' && name === 'two' ? undefined : 'panel-' + name;
-        assert.deepEqual(await activePanels(page), ['panel-' + name, separated], 'one panel takes input and holds the separator');
+        assert.deepEqual(await activePanels(page), ['panel-' + name, 'panel-' + name], 'one panel takes input and holds the separator');
         await counter.click({ timeout: 5000 });
         if (await counter.evaluate(node => node.localName === 'button')) assert.equal(await counter.textContent(), count);
         else assert.ok(await counter.evaluate(node => node === document.activeElement));
@@ -228,7 +257,7 @@ export function declaredSplitTests({ test, afterAll }) {
       if (variant === 'field-tab') {
         await press(page, 'Two');
         await press(page, 'Open');
-        assert.deepEqual(await activePanels(page), ['panel-two', undefined], 'a detail leaves the field without a pane');
+        assert.deepEqual(await activePanels(page), ['panel-two', 'panel-two'], 'the form stays beside its detail');
       }
       assert.deepEqual(errors, []);
     });

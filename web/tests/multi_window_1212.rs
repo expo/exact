@@ -870,6 +870,8 @@ component NotFound
         if (store.get(api.routeSplitKeyPrefix + 'folders') !== '500' || store.get(api.routeSplitKeyPrefix + 'notes') !== '500') {{
           throw Error('container shrink overwrote persisted preferences');
         }}
+        sepFor('notes').dispatch('dblclick', {{}});
+        if (store.get(api.routeSplitKeyPrefix + 'notes') !== '200') throw Error('reset saved a width outside the separator range');
 
         // 3. Expand to 1,200 px and drag/keyboard-resize both separators aggressively.
         host.clientWidth = 1200;
