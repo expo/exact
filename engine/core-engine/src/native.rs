@@ -1254,7 +1254,8 @@ pub(super) fn present<const SELECT: u32>(
         // Leave the first request pending until a window has rows to position.
         if axes != 0 && (!cfg!(exact_host_appkit) || core.list_total_count(row.id) != Some(0)) {
             let (x, y) = (left.unwrap_or_default(), top.unwrap_or_default());
-            side(sides, exact_scene::ScrollPosition::new(node, axes, x, y));
+            let request = axes + 3 * u32::from(presentation.smooth_scroll);
+            side(sides, exact_scene::ScrollPosition::new(node, request, x, y));
         }
     }
     // A symbol-only button has no text run to carry its own foreground.
