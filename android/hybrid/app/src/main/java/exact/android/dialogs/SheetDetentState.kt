@@ -148,17 +148,18 @@ internal fun FrameLayout.applySheetBars(window: Window, darkMode: Boolean, groun
 
 @Suppress("DEPRECATION")
 internal fun WindowInsets.sheetNavigationExtension(bottom: Int): Int {
-    val navigation = if (Build.VERSION.SDK_INT >= 30) {
-        getInsets(WindowInsets.Type.navigationBars()).bottom
-    } else {
-        stableInsetBottom
-    }
-    return sheetNavigationExtension(bottom, navigation)
+    // API 29 combines the keyboard and bars. Treat the excess over the stable inset as keyboard height.
+    if (Build.VERSION.SDK_INT < 30) return if (bottom > stableInsetBottom) 0 else bottom
+    return sheetNavigationExtension(
+        bottom,
+        getInsets(WindowInsets.Type.navigationBars()).bottom,
+        getInsets(WindowInsets.Type.ime()).bottom,
+    )
 }
 
-// A keyboard lifts the whole card, even if part of the keyboard is transparent.
-internal fun sheetNavigationExtension(bottom: Int, navigation: Int): Int =
-    if (bottom == navigation) bottom else 0
+// A taller system bar can lift the content above navigation. Fill the entire gap to the edge.
+internal fun sheetNavigationExtension(bottom: Int, navigation: Int, ime: Int): Int =
+    if (navigation > 0 && ime == 0) bottom else 0
 
 // Extend only the card background into the backdrop's padding. Detents measure the content.
 internal fun FrameLayout.LayoutParams.setSheetHeight(contentHeight: Int, navigation: Int) {
@@ -660,8 +661,9 @@ internal class SheetCardLayout(
         anim?.cancel()
     }
 
-    fun detentHeightPx(): Int =
-        ((layoutParams?.height?.takeIf { it > 0 } ?: height) - paddingBottom).coerceAtLeast(1)
+    fun frameHeightPx(): Int = layoutParams?.height?.takeIf { it > 0 } ?: height
+
+    fun detentHeightPx(): Int = (frameHeightPx() - paddingBottom).coerceAtLeast(1)
 
     fun animateToHeightPx(targetHeightPx: Int) {
         cancelHeightAnimator()

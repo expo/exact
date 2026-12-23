@@ -275,16 +275,34 @@ internal fun testDialogSheetDetentsAndGrabber() {
     val legacy = WindowManager.LayoutParams().apply { configureSheet(29) }
     requireHybridEquals(drawsBars, legacy.flags and drawsBars, "legacy drawing behind navigation")
     @Suppress("DEPRECATION")
+    val layout = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
+    requireHybridEquals(layout, legacy.flags and layout, "legacy layout behind navigation")
+    @Suppress("DEPRECATION")
     requireHybridEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, legacy.softInputMode, "legacy IME")
 
     val frame = FrameLayout.LayoutParams(1080, 0)
-    for ((bottom, navigation) in listOf(63 to 63, 800 to 63, 126 to 126, 800 to 126, 0 to 126, 0 to 0)) {
-        frame.setSheetHeight(400, sheetNavigationExtension(bottom, navigation))
+    fun checkEdge(bottom: Int, navigation: Int, ime: Int, expectedEdge: Int) {
+        val extension = sheetNavigationExtension(bottom, navigation, ime)
+        frame.setSheetHeight(400, extension)
         val edge = 2424 - bottom - frame.bottomMargin
         requireHybridEquals(2424 - bottom - 400, edge - frame.height, "content clears the larger inset once")
-        val expectedEdge = if (bottom == navigation) 2424 else 2424 - bottom
         requireHybridEquals(expectedEdge, edge, "the sheet stops at the keyboard or fills the navigation inset")
+        val preview = computeSheetPredictiveBackFrame(
+            1f, 0, 1080f, frame.height.toFloat(), 2f, centered = false, navigationInsetPx = extension,
+        )
+        requireHybridEquals(400f, preview.pivotYPx, "Back pivots at the content edge")
+        requireHybridEquals(48f, preview.tyPx, "Back translates by 12% of the content height")
     }
+    checkEdge(63, 63, 0, 2424)
+    checkEdge(126, 126, 0, 2424)
+    checkEdge(800, 63, 800, 1624)
+    checkEdge(800, 126, 800, 1624)
+    checkEdge(126, 126, 126, 2298)
+    checkEdge(0, 126, 0, 2424)
+    checkEdge(0, 0, 0, 2424)
+    checkEdge(160, 0, 0, 2264)
+    checkEdge(160, 126, 0, 2424)
+    checkEdge(42, 63, 0, 2424)
 
     // 8. Scene revision updating sheet height cancels an in-flight settle animator.
     val settleAnim = SheetSettleAnimationController()

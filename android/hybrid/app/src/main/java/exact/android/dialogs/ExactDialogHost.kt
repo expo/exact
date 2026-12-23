@@ -405,12 +405,12 @@ internal class ExactDialogHost(
         }
         val density = activity.resources.displayMetrics.density
         val w = if (card.width > 0) card.width.toFloat() else record.lastCardW.coerceAtLeast(1).toFloat()
-        val h = card.detentHeightPx().toFloat()
         val frame = computeSheetPredictiveBackFrame(
             rawProgress = pb.progress,
             swipeEdge = pb.swipeEdge,
             cardWidthPx = w,
-            cardHeightPx = h,
+            cardHeightPx = card.frameHeightPx().toFloat(),
+            navigationInsetPx = card.paddingBottom,
             density = density,
             centered = record.spec.kind == 3,
             popover = record.spec.popover,
@@ -1184,10 +1184,11 @@ internal class ExactDialogHost(
             v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
             // On API 29 the decor consumes stable insets before dispatch to the backdrop.
             val bars = if (Build.VERSION.SDK_INT < 30) v.rootWindowInsets ?: insets else insets
+            val extension = bars.sheetNavigationExtension(sys.bottom)
             @Suppress("DEPRECATION")
-            record.buttonInset = bars.tappableElementInsets.bottom
+            record.buttonInset = minOf(extension, bars.tappableElementInsets.bottom)
             if (spec.kind == 1) {
-                card.setPadding(0, 0, 0, bars.sheetNavigationExtension(sys.bottom))
+                card.setPadding(0, 0, 0, extension)
             }
             record.backdropInsetsApplied = true
             if (presented[record.spec.node] === record) {
@@ -1390,7 +1391,8 @@ internal class ExactDialogHost(
             ) {
                 record.dialog.window?.let { backdrop.applySheetBars(it, darkMode, ground, buttons) }
                 record.lastDarkMode = darkMode
-                record.lastButtonInset = buttons
+                // The controller can ignore appearance changes before the first inset dispatch.
+                record.lastButtonInset = if (backdrop.isAttachedToWindow) buttons else -1
             }
             if (surfaceBg != record.lastSurfaceBg || topRadiusPx != record.lastTopRadius || bottomRadiusPx != record.lastBottomRadius) {
                 card.background = GradientDrawable().apply {
