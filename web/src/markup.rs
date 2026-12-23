@@ -205,7 +205,35 @@ fn parse(plan: &Plan, site: usize, source: &str) -> Result<Content, String> {
         return Err("markup atoms need their own reader activation".into());
     }
     let blocks = exact_markdown::style(source, None).paragraphs;
-    Ok(structure(blocks, &pieces, aligned).unwrap_or_else(|| flat(&pieces)))
+    let mut content = structure(blocks, &pieces, aligned).unwrap_or_else(|| flat(&pieces));
+    if crate::mode::parent(plan, &plan.node(NodesId(site as u32)))
+        .is_some_and(|id| crate::events::source_selection(plan, &plan.node(id)))
+    {
+        // A fixed reader ships no parser. Keep its map with the first rendered
+        // child so a keyed replacement also replaces the source coordinates.
+        if let Some(first) = content.nodes.first_mut() {
+            let mut ranges = Vec::new();
+            for piece in pieces {
+                let mut start = piece
+                    .source
+                    .filter(|r| r.end - r.start == piece.text.encode_utf16().count() as u32)
+                    .map(|r| r.start);
+                for line in piece.text.split('\n') {
+                    let length = line.encode_utf16().count() as u32;
+                    let end = start.map(|i| i + length);
+                    if length > 0 {
+                        ranges.push((length, start, end));
+                    }
+                    start = end.map(|i| i + 1);
+                }
+            }
+            first.attrs.insert(
+                "data-exact-source-ranges",
+                serde_json::to_string(&(source, ranges)).unwrap(),
+            );
+        }
+    }
+    Ok(content)
 }
 
 fn structure(blocks: Vec<Paragraph>, pieces: &[Piece], aligned: bool) -> Option<Content> {

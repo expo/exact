@@ -45,7 +45,7 @@ pub extern "C" fn parse(#[cfg(editor)] links: u32) -> *const u8 {
                 out.extend_from_slice(&p.weight.to_le_bytes());
                 out.extend_from_slice(&p.scale.to_le_bytes());
                 out.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
-                #[cfg(editor)]
+                #[cfg(any(editor, mapped))]
                 {
                     out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.start).to_le_bytes());
                     out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.end).to_le_bytes());

@@ -6,10 +6,11 @@ use exact_plan::{ActionsId, Code, Opcode, ResourcesId, StrId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[cfg(test)]
-pub(crate) const AUTHOR_OPTIONS: [&str; 5] = [
+pub(crate) const AUTHOR_OPTIONS: [&str; 6] = [
     "links",
     "paragraphs",
     "preview",
+    "source",
     "source-selection",
     "tables",
 ];
@@ -207,10 +208,13 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
         js.push_str(include_str!("event_stream.js"));
     }
     if replies.editor || !replies.sites.is_empty() {
+        let ranges = replies.editor || crate::events::selects_source(plan);
         let module: &[u8] = if replies.editor {
             js.push_if(replies.styled, include_str!("styled_editor.js"));
             js.push_str(include_str!("editor.js"));
             include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm"))
+        } else if ranges {
+            include_bytes!(concat!(env!("OUT_DIR"), "/mapped.wasm"))
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
         };
@@ -219,6 +223,7 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
             "editor",
             replies.editor,
         );
+        let reader = crate::routes::select_template(&reader, "ranges", ranges);
         js.push_str(&reader.replace(
             "/*reader*/",
             &base64::engine::general_purpose::STANDARD.encode(module),

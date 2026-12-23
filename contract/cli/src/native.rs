@@ -625,7 +625,26 @@ pub(super) fn check(
         Ok(views) => (views, Vec::new()),
         Err(errors) => (Vec::new(), errors),
     };
-    for error in check_words(contract_lower::data_words(file), &Words::DATA, manifest) {
+    let words = contract_lower::data_words(file);
+    if !sources.allow_web_options && words.iter().any(|(word, _)| word == "markdown-source") {
+        use contract_syntax::Node;
+        for node in file.components.iter().flat_map(|c| Node::walk(&c.view)) {
+            let Node::Element { tag, attrs, .. } = node else {
+                continue;
+            };
+            if let Some(source) = contract_lower::dataset::selection_source(tag, attrs) {
+                errors.push(CompileError {
+                    pass: "lower",
+                    id: "lower-attr-tag".into(),
+                    message: "Only the web reports `selectionchange` across a `column` with `data-markdown-source`. Remove the column handler or use a web entry for this preview.".into(),
+                    file: None,
+                    span: source.span,
+                    related: Box::new([]),
+                });
+            }
+        }
+    }
+    for error in check_words(words, &Words::DATA, manifest) {
         if error.id == Words::DATA.refusal {
             undeclared.push(sources.resolve(error));
         } else {

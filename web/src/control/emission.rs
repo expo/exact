@@ -105,6 +105,7 @@ row_hooks! {
     client_shell: bool = false,
     menu_pointer: bool = false,
     layout_pan: bool = false,
+    source_selection: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,
     window_rows: bool = false,

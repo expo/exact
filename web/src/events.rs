@@ -356,6 +356,18 @@ pub(crate) fn extended_events(
 pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
     plan.handlers.iter().map(|handler| handler.event).collect()
 }
+
+pub(crate) fn source_selection(plan: &Plan, node: &NodesRow) -> bool {
+    use exact_kernel_style::NodeType;
+    node.node_type != NodeType::Text as u8
+        && node.node_type != NodeType::TextInput as u8
+        && handles(plan, node, EventKind::Selectionchange)
+}
+
+pub(crate) fn selects_source(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| source_selection(plan, &node))
+}
+
 /// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
 pub(crate) fn node_has_gesture(plan: &Plan, site: usize) -> bool {
     plan.node(exact_plan::NodesId(site as u32))
@@ -460,6 +472,7 @@ pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String 
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
             layout_pan: layout_pan(plan),
+            source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
@@ -679,7 +692,12 @@ fn runtime_for(
     }
     out.push_if(hooks.route_blur && kinds.contains(&EventKind::Blur), "if(row.event[0]==='blur'){n.addEventListener('blur',e=>e.isTrusted?routeFieldEvent(e,run):run(e),row.event[1]==='Capture');return;}");
     if kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select) {
-        removal.push_str(include_str!("selection.js"));
+        removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
+        removal.push_str(&crate::routes::select_template(
+            include_str!("selection.js"),
+            "source",
+            hooks.source_selection,
+        ));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
     out.push_if(

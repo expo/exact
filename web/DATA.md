@@ -195,6 +195,32 @@ A client-routed page can read a transcript from a serving source, even with no b
 
 The publisher includes the shared Rust reader only for a changing binding. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. Links, images and values above 16 KiB or 512 pieces also stay literal. Use typed runs for feeds.
 
+### Quote across a Markdown preview
+
+An app can draw a card or a grid between paragraphs and still receive one selection in the original Markdown. Declare `"data": ["markdown-source"]` in `app.json`. Give the preview column the full source and a `selectionchange` handler. Give each block the exact source it replaces, including any fence markers, attributes and link destinations.
+
+```contract
+component App:
+  state quote = ""
+  state grid = "```ui:grid columns=2\n[Runs](ref:page/d3)\n[Notes](ref:page/d5)\n```"
+  derive source = "**Before**\n\n" + grid + "\n\nAfter."
+  action pick(s: Selection):
+    quote = s.text
+  view:
+    column gap=16:
+      column user-select="text" data-markdown-source=source selectionchange=pick:
+        text "**Before**" markup="markdown"
+        column data-markdown-source=grid display="grid" grid-template-columns="1fr 1fr":
+          text "Total runs"
+          text "Weekly notes"
+        text "After."
+      text quote
+```
+
+Use direct children in source order. Each child is a plain or Markdown paragraph, or a block with its own `data-markdown-source`. Keep any line breaks between pieces in the full source. The app chooses which blocks to draw and what their controls do. Leave unrecognized input in a paragraph.
+
+`Selection.start` and `end` are UTF-16 offsets with an exclusive end. `text` is the corresponding source slice. Selecting even part of a card includes the whole block. The browser keeps its own highlight and Copy behavior. Clearing the selection or changing the source clears the quote. If the pieces do not match the document, the handler receives an empty selection.
+
 ## Edit a Markdown document
 
 Use `textarea markup="markdown"` for source edits. The field's `selectionchange` handler receives an `InputEvent` with UTF-16 offsets. Its `select` handler receives a `MarkdownSelection`. To apply a toolbar command, use `format("draft", "bold")` with the field's ID. The editor needs WebAssembly and accepts up to 128 KiB of source and command text per edit. Without WebAssembly, the field still accepts plain text. An editor can share a publication with routed pages and static page enumeration; snapshots and fragments exclude it.

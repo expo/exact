@@ -31,7 +31,7 @@ fn main() {
             .success(),
         "Install the workspace wasm32-unknown-unknown target"
     );
-    for mode in ["reader", "editor"] {
+    for mode in ["reader", "mapped", "editor"] {
         assert!(compile()
             .args([
                 "--crate-type=cdylib",

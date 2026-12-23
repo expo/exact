@@ -1170,3 +1170,114 @@ component App:
     rmSync(app,{recursive:true,force:true});
   }
 },30000);
+
+test('one Markdown source selection across a preview with an app-drawn grid',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-selection-')),out=join(app,'site');
+  const first='🌊 **Before**',last='**After**.';
+  const grid='```ui:grid columns=2\n[Runs](ref:page/d3)\n[Failures](ref:page/d4)\n[Notes](ref:page/d5)\n```';
+  const source=first+'\n\n'+grid+'\n\n'+last,start=first.length+2,end=start+grid.length;
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Review',app:{name:'Review',id:'dev.exact.review'},
+      data:['markdown-source'],web_live_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`
+component App:
+  state first = ${JSON.stringify(first)}
+  state grid = ${JSON.stringify(grid)}
+  state selected = ""
+  state presses = 0
+  state stale = false
+  derive source = first + "\\n\\n" + (grid == "" ? "" : grid + "\\n\\n") + "**After**."
+  action pick(s: Selection):
+    selected = s.start.toString() + "/" + s.end.toString() + " " + s.text
+  action openCard:
+    presses = presses + 1
+  action mismatch:
+    stale = !stale
+  action replace:
+    grid = "[New](ref:page/new)"
+  action remove:
+    first = "**Start**"
+    grid = ""
+  view:
+    column gap=16:
+      column gap=16 user-select="text" data-markdown-source=source selectionchange=pick:
+        text first testId="before" markup="markdown"
+        if grid != "":
+          column data-markdown-source=(stale ? "other" : grid) display="grid" grid-template-columns="1fr 1fr":
+            text "Renamed" testId="card"
+            text "Page not available"
+            button "Open" press=openCard
+        text "**After**." markup="markdown" testId="after"
+      text selected testId="quote"
+      text presses.toString() testId="presses"
+      button "Mismatch" press=mismatch
+      button "Replace" press=replace
+      button "Remove" press=remove
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    for(const host of ['ios','macos','android','linux']){
+      const check=Bun.spawnSync([cli,'check',host,'--json'],{cwd:app});
+      expect(check.exitCode).toBe(1);
+      const finding=JSON.parse(check.stdout).findings.find(d=>d.message.includes('selectionchange'));
+      expect(finding?.message).toContain('data-markdown-source');
+      expect(finding?.range?.file).toBe('app.contract');
+    }
+    const file=join(app,'app.contract');
+    const contract=readFileSync(file,'utf8');
+    for(const attr of ['', 'data-markdown-source=true']){
+      writeFileSync(file,contract.replace('data-markdown-source=source',attr));
+      const check=Bun.spawnSync([cli,'check','web','--json'],{cwd:app});
+      expect(check.exitCode).toBe(1);
+      expect(JSON.parse(check.stdout).findings.some(d=>d.message.includes('data-markdown-source'))).toBe(true);
+    }
+    browser=await suiteBrowser();
+    const page=await browser.newPage({viewport:{width:402,height:800}});
+    page.setDefaultTimeout(5000);
+    await page.goto('file://'+join(out,'index.html'));
+    const before=page.getByTestId('before').locator('span').last();
+    const card=page.getByTestId('card'),after=page.getByTestId('after').locator('span').first();
+    const point=(locator,i)=>locator.evaluate((node,i)=>{
+      const range=document.createRange();
+      range.setStart(node.firstChild,i);
+      range.collapse(true);
+      const rect=range.getBoundingClientRect();
+      return [rect.left,rect.top+rect.height/2];
+    },i);
+    async function drag(from,to,lo,hi,doc=source){
+      await page.evaluate(()=>getSelection().removeAllRanges());
+      const a=await point(...from),b=await point(...to);
+      await page.mouse.move(...a);
+      await page.mouse.down();
+      await page.mouse.move(...b);
+      await page.mouse.up();
+      await quote(lo+'/'+hi+' '+doc.slice(lo,hi));
+    }
+    const quote=expected=>page.waitForFunction(text=>document.querySelector('[data-testid=quote]').textContent===text,expected);
+    const press=name=>page.getByRole('button',{name}).evaluate(n=>n.click());
+    await drag([before,2],[after,3],7,end+7);
+    await page.evaluate(()=>getSelection().collapseToStart());
+    await quote('0/0 ');
+    await drag([card,3],[before,2],7,end);
+    await press('Mismatch');
+    await quote('0/0 ');
+    await press('Mismatch');
+    await drag([after,3],[before,2],7,end+7);
+    await drag([card,1],[card,5],start,end);
+    await page.getByRole('button',{name:'Open'}).click();
+    expect(await page.getByTestId('presses').textContent()).toBe('1');
+    await quote(start+'/'+end+' '+grid);
+    await drag([before,2],[after,3],7,end+7);
+    await press('Replace');
+    await quote('0/0 ');
+    const replacement=first+'\n\n[New](ref:page/new)\n\n**After**.';
+    await drag([card,1],[after,3],start,replacement.length-5,replacement);
+    await press('Remove');
+    await quote('0/0 ');
+    await drag([before,1],[after,3],3,16,'**Start**\n\n**After**.');
+  }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);

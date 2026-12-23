@@ -484,15 +484,25 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
-        if !tags::paragraph(tag)
+        if a.name == "selectionchange"
+            && !tags::paragraph(tag)
             && !matches!(tag, "input" | "textarea")
-            && a.name == "selectionchange"
         {
-            return err(
-                "lower-attr-tag",
-                format!("`selectionchange` belongs to `text`: it reports the part of the reader's text selection inside one paragraph, not `{tag}`"),
-                a.span,
-            );
+            let Some(source) = crate::dataset::selection_source(tag, siblings) else {
+                return err(
+                    "lower-attr-tag",
+                    format!("For `selectionchange` on `{tag}`, use a text field, a `text` paragraph or a web preview `column` with `data-markdown-source`"),
+                    a.span,
+                );
+            };
+            let ty = contract_types::infer(&source.value, scope, &self.types.shapes);
+            if !matches!(ty, Ok(Ty::String | Ty::Enum(_))) {
+                return err(
+                    "lower-attr-type",
+                    "Give `data-markdown-source` the full Markdown string for `selectionchange`",
+                    source.span,
+                );
+            }
         }
         // @ref LLP 1045 D3 — `none` or `markdown`, styling a `text`'s or a
         // `textarea`'s own string; another word did nothing.

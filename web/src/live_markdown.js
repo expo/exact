@@ -37,8 +37,8 @@ function patchMarkdown(node,{text,key}){
     node._rows=node._ranges=null;
     node.title=caption;node.textContent=caption;
     return;
-  }
-  node._ranges=children&&readerRanges(children,[]);/*}else{*//*}editor*/
+  }/*}else{*//*}editor*//*ranges{*/
+  node._ranges=children&&readerRanges(children,[]);/*}else{*//*}ranges*/
   if(children){
     if(!node.firstElementChild)node.textContent='';
     patch(node,children);
@@ -57,14 +57,14 @@ function patchMarkdown(node,{text,key}){
     if(row.tag==='tr')return '\n'+row.children.map(c=>readerCaption(c.children)).join(' · ')+'\n';
     return row.text??readerCaption(row.children);
   }).join('');
-}
+}/*}else{*//*}editor*//*ranges{*/
 function readerRanges(rows,ranges){
   for(const row of rows){
     if(row.children)readerRanges(row.children,ranges);
     else ranges.push([row.text.length,...row.range]);
   }
   return ranges;
-}
+}/*}else{*//*}ranges*//*editor{*/
 function tablePieces(text,key,links,parts){
   let pos=0,count=0;
   const next=()=>{const n=parts.getUint32(pos,true);pos+=4;return n};
@@ -132,8 +132,8 @@ function liveMarkdown(text,key/*editor{*/,links,tables/*}else{*//*}editor*/){
         const flags=view.getUint8(pos),weight=view.getUint16(pos+1,true);
         const scale=view.getFloat32(pos+3,true),len=view.getUint32(pos+7,true);
         pos+=11;
-        /*editor{*/const a=view.getInt32(pos,true),b=view.getInt32(pos+4,true);
-        pos+=8;
+        /*ranges{*/const a=view.getInt32(pos,true),b=view.getInt32(pos+4,true);
+        pos+=8;/*}else{*//*}ranges*//*editor{*/
         let link;
         if(links===2){
           const size=view.getUint32(pos,true);pos+=4;
@@ -147,7 +147,7 @@ function liveMarkdown(text,key/*editor{*/,links,tables/*}else{*//*}editor*/){
         if(flags&2)style+='font-family:monospace;';
         if(flags&4)style+='text-decoration:line-through;';
         children.push({tag:/*editor{*/link?'a':/*}else{*//*}editor*/'span',key:'m'+/*editor{*/(link?'a':'')+/*}else{*//*}editor*/children.length+'-'+key,attrs:{style/*editor{*/,...link/*}else{*//*}editor*/},
-          /*editor{*/range:a<0?[]:[a,b],/*}else{*//*}editor*/text:decode.decode(new Uint8Array(view.buffer,start+pos,len))});
+          /*ranges{*/range:a<0?[]:[a,b],/*}else{*//*}ranges*/text:decode.decode(new Uint8Array(view.buffer,start+pos,len))});
         pos+=len;
       }
       return children;
