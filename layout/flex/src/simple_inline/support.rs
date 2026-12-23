@@ -648,7 +648,7 @@ fn read_stands(
 ) -> bool {
     let node = it.node;
     let s = ctx.tree.style(node);
-    if !it.holds_taken_answer() {
+    if axis == 1 && !(it.holds_taken_answer() && cold.answers_generally()) {
         let grid = s.display.child_solver() == Solver::Grid;
         // An edit does not tell a general answer it finds again from the cold solvers' own,
         // which hold no column that breaks and no grid that reads its height.
@@ -658,7 +658,10 @@ fn read_stands(
                     && !(grid && own_reads_block_basis(s, false, ctx.tree.calc_table())));
     }
     if axis == 0 {
-        crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
+        // An edit takes answers from earlier runs, which need no proof without a column that
+        // its given width can break or fit.
+        !cold.answers_generally() && !crate::intrinsic::holds_wrapping_column(ctx.tree, node)
+            || crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
     } else {
         (m.a == 1 && !m.c_definite[1] && crate::intrinsic::wraps_as_column(s))
             || natural_height_item(ctx.tree, ctx.arena, node, s)

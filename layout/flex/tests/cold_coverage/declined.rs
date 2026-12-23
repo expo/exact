@@ -392,3 +392,40 @@ fn a_content_height_is_found_once_for_every_height_around_the_box() {
     let outer = [by_content.clone(), from_zero];
     assert_eq!(for_ten_boxes(&outer), for_ten_boxes(&[]));
 }
+
+/// A shrinking column needs the content heights of its items, which it has laid out, and a
+/// row the content width of an item it holds to a maximum. A resize reads both on the fast
+/// path.
+#[test]
+fn a_resize_of_items_sized_by_their_content_stays_on_the_fast_path() {
+    let block = BoxStyle {
+        display: Display::Block,
+        ..Default::default()
+    };
+    let bounded = BoxStyle {
+        max_size: [LengthValue::Px(250.), LengthValue::Auto],
+        ..rigid(FlexDirection::Row)
+    };
+    for (direction, item) in [
+        (FlexDirection::Column, block.clone()),
+        (FlexDirection::Row, bounded),
+    ] {
+        let build = || {
+            let root_style = BoxStyle {
+                size: [300., 200.].map(LengthValue::Px),
+                ..plain(direction)
+            };
+            let (mut tree, root) = flat(root_style, &[]);
+            for _ in 0..2 {
+                let item = tree.insert(Some(root), item.clone());
+                let inside = tree.insert(Some(item), block.clone());
+                tree.insert(Some(inside), sized([110., 110.].map(LengthValue::Px)));
+            }
+            (tree, root)
+        };
+        check(build);
+        let (tree, root) = build();
+        let works = works(tree, root, &[310., 290.]);
+        assert!(works[1..].iter().all(|&(_, steps)| steps == 0), "{works:?}");
+    }
+}
