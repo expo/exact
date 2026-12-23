@@ -345,6 +345,7 @@ provider_flag() {
 has_inputs=$(provider_flag single_line_inputs)
 has_keyboard=$(provider_flag keyboard)
 child_order=$(provider_flag child_order)
+material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
 gestures=$(provider_flag gestures)
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
@@ -419,6 +420,9 @@ if [ "$force_tier2" = "1" ]; then
     has_tier2="1"
 fi
 rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
+if [ "$material_backdrop" = 1 ]; then
+    rustflags="--cfg exact_material_backdrop $rustflags"
+fi
 if [ "$material_sp" != 0 ]; then
     rustflags="--cfg exact_material_type $rustflags"
 fi
@@ -822,6 +826,9 @@ for f in "$host_dir"/*.kt; do
     if [ "$base" = GestureController.kt ] && [ "$stub_gestures" = 1 ]; then
         f="$host_dir/gestures/GestureControllerStub.kt"
     fi
+    if [ "$base" = MaterialBackdropStub.kt ] && [ "$material_backdrop" = 1 ]; then
+        f="$host_dir/glass/MaterialBackdrop.kt"
+    fi
     if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/order/ChildOrder.kt"
     fi
@@ -881,7 +888,7 @@ for f in "$host_dir"/*.kt; do
         continue
     fi
     if [ "$has_clock" = "1" ] && [ "$base" = "DeadlineWakeStub.kt" ]; then
-        continue
+        f="$host_dir/clock/DeadlineWake.kt"
     fi
     if [ "$has_wall_clock" = "1" ] && [ "$base" = "ExactWallClockStub.kt" ]; then
         continue
@@ -926,7 +933,7 @@ for f in "$host_dir"/*.kt; do
         continue
     fi
     if [ "$has_field_sizing" = "1" ] && [ "$base" = "GrowingFieldStub.kt" ]; then
-        continue
+        f="$host_dir/fields/GrowingField.kt"
     fi
     if [ "$has_routes" = "1" ] && [ "$base" = "ExactPredictiveBackStub.kt" ]; then
         continue
@@ -942,9 +949,6 @@ for f in "$host_dir"/*.kt; do
     fi
     set -- "$@" "$f"
 done
-if [ "$has_clock" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/clock/DeadlineWake.kt"
-fi
 if [ "$has_wall_clock" = "1" ]; then
     case $(sed -n 's/^offset_wake=//p' "$stage/providers.meta") in
         1) set -- "$@" "$host_dir/clock/OffsetWake.kt" ;;
@@ -989,9 +993,6 @@ if [ "$has_dialogs" = "1" ]; then
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/ExactDialogHost.kt" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetDetentState.kt" \
         "$root/android/hybrid/app/src/main/java/exact/android/dialogs/SheetPredictiveBackState.kt"
-fi
-if [ "$has_field_sizing" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/fields/GrowingField.kt"
 fi
 if [ "$has_routes" = "1" ]; then
     set -- "$@" "$host_dir"/predictiveback/*.kt
@@ -1228,6 +1229,7 @@ compile_host() {
         "$stage/classes/exact/android/OffsetWakeStubKt.class" \
         "$stage/classes/exact/android/ExactWallClockStubKt.class" \
         "$stage/classes/exact/android/ExactPageStubKt.class" \
+        "$stage/classes/exact/android/MaterialBackdropStubKt.class" \
         "$stage/classes/exact/android/ChildOrderStubKt.class" \
         "$stage/classes/exact/android/InputEditTextStubKt.class" \
         "$stage/classes/exact/android/GrowingFieldStubKt.class"
