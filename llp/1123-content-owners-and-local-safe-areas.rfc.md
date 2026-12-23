@@ -191,6 +191,9 @@ leave the map under it. Use `env(safe-area-inset-top)` for a photo
 whose height should follow the window while the title collapses.
 Use the mounted native chain for raw ancestor measurements. A missing
 target takes the fallback. A measured zero wins over the fallback.
+To share a reading with a sheet, read it at the source and pass the
+value as a prop. Keep that source live while the sheet is open. A
+local read inside the sheet still uses the sheet’s own geometry.
 
 ### D10 — Layout regions
 
@@ -420,7 +423,7 @@ animation, focus or pixels.
 | C35, C36 | Logic and reservations follow the reader’s own column. | LLP 1263.000 D5. Change only the column minimum, then withdraw it. |
 | C37, C39 | Edge bars and surface reach have distinct effects. | D11–D13. Check adjoining and separated surfaces with opaque and transparent bars. |
 | C38 | Extending the controller under translucent bars preserves the first line’s window position. | D12. `duo_extended_edges_keep_the_first_line_at_the_guide` changes the edges and opaque-bar flag on the same controller and checks the frame, guide, scroll view and line. |
-| C41 | Controller numbers stop at the top of the containment chain. Named relationships can cross a presentation. | Duo Lab Ancestors and `check_ancestors` compare the mounted views and layout lengths with UIKit within half a point. Change the sheet container’s extra insets, restore them and dismiss. |
+| C41 | Controller numbers stop at the top of the containment chain. Named relationships can cross a presentation. | Duo Lab Ancestors and `check_ancestors` compare the mounted views and layout lengths with UIKit within half a point. Change the sheet container’s extra insets, restore them and dismiss. In Captures, change the presenting navigation controller’s inset while the sheet stays open. See LLP 1245.000 S3. |
 | C42, C43 | Embedded views and split columns follow native containment. | LLP 1263.000 D6 and LLP 1263.001. Collapse a column and check for stale ancestors. |
 | C44 | Feedback settles or refuses without an intermediate frame. | D6. Retry with an independent input. |
 | C45, C46 | Aspect fit and television overscan leave the document independent. | Measure the standalone guide and focused control on their respective hosts. |

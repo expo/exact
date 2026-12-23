@@ -385,10 +385,37 @@ extension FrameObserver {
     }
   }
 
+  private func captureController(_ view: UIView) -> UIViewController? {
+    sequence(first: view as UIResponder, next: { $0.next })
+      .lazy.compactMap { $0 as? UIViewController }.first
+  }
+
+  func changeCaptureTop(_ step: [String: String], _ h: SessionView) {
+    guard let extra = step["capture-top"].flatMap(Double.init),
+      let strip = h.views.first(where: { h.testIdentifier($0.key) == "capture-strip" })?.value,
+      let nav = captureController(strip)?.navigationController
+    else { return }
+    nav.additionalSafeAreaInsets.top = extra
+  }
+
   @MainActor func readWalkFields(
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["check-capture"] != nil {
+      var capture: [String: Any] = [:]
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key), id.hasPrefix("capture-") else { continue }
+        capture[id] = rect(view.bounds)
+        if id == "capture-strip" || id == "capture-sheet" {
+          let page = captureController(view)
+          capture[id + "-top"] = page?.viewIfLoaded?.safeAreaInsets.top
+          capture[id + "-navigation"] = page?.navigationController?.viewIfLoaded?.safeAreaInsets.top
+          capture[id + "-id"] = page.map { String(describing: ObjectIdentifier($0)) }
+        }
+      }
+      reading["capture"] = capture
+    }
     if steps.first?["check-strip"] != nil {
       for (key, view) in h.views {
         guard let id = h.testIdentifier(key), view.window === window else { continue }

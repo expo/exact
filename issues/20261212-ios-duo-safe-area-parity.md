@@ -31,10 +31,26 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-23, Duo Lab declares 35 of the 40 screen URLs. Five still
-need routes in the shipping app. They are `bars`, `captures`,
-`feedback`, `native-views` and `reach`. A route counts
+On 2026-12-23, Duo Lab declares 36 of the 40 screen URLs. Four still
+need routes in the shipping app. They are `bars`, `feedback`,
+`native-views` and `reach`. A route counts
 here even when some of its cases still need comparison.
+
+## Captures (C41)
+
+In Combos, open Captures and choose Read in sheet. The first teal bar
+keeps the strip’s reading. The second follows the page’s navigation
+controller. The last follows the sheet. A measured zero hides the bar
+and leaves its label visible.
+
+The iPhone simulator restored the navigation inset from 85 to 62
+points while the sheet still displayed 85. On the folded Duo, the
+navigation inset went from 0 to 23 and back while the strip stayed
+at 82 and the sheet at 17. With the stack callback, the sheet tracks
+both changes. Close and reopen it to check the restored readings.
+
+The screen passes live values as typed props. Arbitrary CSS custom
+properties and their cycle fallback remain outside this comparison.
 
 ## Extended layout (C38)
 
