@@ -1300,3 +1300,60 @@ fn timed_progress_publishes_the_fraction_in_the_applied_scene() {
     assert_ne!(bar.state & exact_scene::state::VALUED, 0);
     assert_eq!(bar.value, 500_000);
 }
+
+#[test]
+fn a_paragraph_remeasures_conditional_and_keyed_runs_in_reading_order() {
+    let plan = contract::compile(
+        r#"component App:
+  state edited = true
+  state names = ["Hel", "Bay"]
+  action update:
+    names = (edited ? ["Bay"] : ["Bay", "Hel"])
+    edited = !edited
+  view:
+    column align-items="flex-start":
+      button "Edit" press=update testId="edit"
+      text font-size=16 line-clamp=2 testId="message":
+        text "To "
+        for name in names key=name:
+          text name href=("https://example.com/" + name)
+        if edited:
+          text "!" font-weight=700
+        text "."
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for (turn, expected) in ["To HelBay!.", "To Bay.", "To BayHel!."].iter().enumerate() {
+        if turn != 0 {
+            let node = super::find(&mut engine, "edit").unwrap();
+            assert_eq!(engine.post(super::Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        super::present(&mut engine, &mut scene);
+        let paragraph = super::find(&mut engine, "message").unwrap();
+        let item = scene.item(paragraph).unwrap();
+        let mut text = String::new();
+        for &run in &item.children {
+            let label = &scene.row::<Text>(run).unwrap().1;
+            text.push_str(label);
+            if label == "!" {
+                assert_eq!(
+                    scene.row::<exact_scene::TextStyle>(run).unwrap().0.weight,
+                    700
+                );
+            }
+            #[cfg(exact_native)]
+            if label == "Hel" || label == "Bay" {
+                assert_eq!(
+                    scene.row::<exact_scene::Href>(run).unwrap().1,
+                    format!("https://example.com/{label}")
+                );
+            }
+        }
+        assert_eq!(text, *expected);
+        assert_eq!(item.node.width, expected.len() as f32 * 8.);
+    }
+}

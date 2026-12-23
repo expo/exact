@@ -636,3 +636,38 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
         assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn mobile_paragraphs_admit_text_runs_and_locate_a_non_text_arm() {
+    let source = r#"component App:
+  state names = ["Hel", "Bay"]
+  state edited = true
+  view:
+    column:
+      text line-clamp=2:
+        for name in names key=name:
+          text name href=("https://example.com/" + name)
+        if edited:
+          text "(edited)" font-weight=700
+"#;
+    let bad = format!(
+        r#"{source}        else:
+          image "https://example.com/icon.png" width=16 height=16
+          image "https://example.com/flag.png" width=16 height=16
+"#
+    );
+    for command in ["exact check ios", "exact check android"] {
+        let check = |src: &str| run(command, &[("app.contract", src.as_bytes())]).0;
+        let rejected = check(&bad);
+        let key = "regions.container";
+        assert_eq!(
+            finding_sites(&rejected, key),
+            [("app.contract", 12), ("app.contract", 13)]
+        );
+        let issue = finding(&rejected, key).unwrap();
+        assert!(issue.message.contains("2 occurrences"), "{issue:?}");
+        assert!(issue.message.contains("paragraph"));
+        let accepted = check(source);
+        assert_eq!(accepted.exit_code, 0, "{accepted:?}");
+    }
+}

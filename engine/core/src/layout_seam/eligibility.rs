@@ -459,7 +459,7 @@ pub fn tree_gaps(
     use super::MAX_LAYOUT_DEPTH;
     use alloc::{vec, vec::Vec};
     for id in repeated_parents {
-        if boxes[id].has(LEAF) {
+        if boxes[id].has(LEAF) && !boxes[id].has(PLAIN_TEXT) {
             gap("regions.container");
         }
     }

@@ -201,7 +201,38 @@ pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
     styles: Option<&(AdmissionHost, crate::StyleUnit, StyleOf<Value>)>,
     columns: Option<&'static crate::ColumnLink>,
+    site: &mut dyn FnMut(crate::AdmissionSite, &str),
 ) -> Result<(), &'static str> {
+    // A region's roots have no direct parent. Check every possible attachment,
+    // including inactive arms and calls that share a component body.
+    let text = crate::vocab::NodeType::Text as u8;
+    let paragraph = |id| p.node(id).node_type == text;
+    if crate::mount_parents(p).any(paragraph) {
+        let cache = (ROWS & crate::COMPONENTS != 0).then(Default::default);
+        let mounts = crate::Mounts::<ROWS> {
+            plan: p,
+            components: cache.as_ref(),
+        };
+        let mut refused = false;
+        for (i, node) in p.nodes.iter().enumerate() {
+            if node.parent.is_none()
+                && node.arm.is_some()
+                && node.node_type != text
+                && !mounts
+                    .ancestors_until(None, node.arm, Some(&paragraph), |_, _, _| true)
+                    .is_empty()
+            {
+                site(
+                    crate::AdmissionSite::Node(NodesId(i as u32)),
+                    "regions.container",
+                );
+                refused = true;
+            }
+        }
+        if refused {
+            return Err("regions.container");
+        }
+    }
     let uikit = matches!(styles, Some((AdmissionHost::UIKit, ..)));
     let styles = styles.map(|(_, unit, read)| (unit, *read));
     let checked = cell::RefCell::new(BindingCache::new(p.bindings.cacheable_len()));

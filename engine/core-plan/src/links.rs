@@ -289,6 +289,7 @@ pub type RegionShape = fn(
         exact_core::keyed::tree::StyleOf<Value>,
     )>,
     Option<&'static crate::ColumnLink>,
+    &mut dyn FnMut(crate::AdmissionSite, &str),
 ) -> Result<(), &'static str>;
 
 /// The entries that keep a keyed region's rows one occurrence at a time.
