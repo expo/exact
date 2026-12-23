@@ -10,6 +10,8 @@ pub(super) struct Entries {
     #[cfg(all(exact_native, exact_host_appkit))]
     pub history: Option<Box<crate::input::wheel::History>>,
     inspector: Option<VisitPlacement>,
+    /// The empty pane on the selected tab, which can lose its box while the route stays.
+    pub pane: Option<u64>,
     #[cfg(exact_native)]
     search: Option<VisitPlacement>,
     undimmed: Vec<(u64, SlotId)>,
@@ -365,6 +367,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                 if selected.is_some() {
                     row.order = 0;
                 }
+                entries.pane = row.stack().is_some().then_some(placeholder_visit);
                 entries.rows.insert(placeholder_visit, (row, String::new()));
             }
         }

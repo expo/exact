@@ -199,7 +199,7 @@ where
                 .as_ref()
                 .is_some_and(|s| self.view.status.offset_only(s.core()))
         {
-            return self.published_covers(id, node);
+            return self.published_covers(id, node, true);
         }
         #[cfg(test)]
         if self.tests.seed == Seed::PresentedScroll {
@@ -208,10 +208,16 @@ where
         #[cfg(exact_native)]
         if self.view.status.dirty() && (self.view.sites.dialogs || self.view.sites.navigation) {
             return self
-                .with_input_scene(|scene| self.published_covers_in(scene, id, node))
+                .with_input_scene(|scene| scene.inert(self.published_node(scene, id, node)))
                 .unwrap_or(true);
         }
-        let moved = match self.view.status.dirty() {
+        // Authored inertness follows the live state. A clean scene already has it.
+        let session = self.session.as_ref().expect("a mounted scroller");
+        let dirty = self.view.status.dirty();
+        if dirty && self.view.slot_inert(&session.reader(), id) {
+            return true;
+        }
+        let moved = match dirty {
             true => self.moved(),
             false => Moved::default(),
         };
@@ -221,13 +227,12 @@ where
             _ => moved,
         };
         if !self.view.status.routed() && moved.is_empty() {
-            return self.published_covers(id, node);
+            return self.published_covers(id, node, !dirty);
         }
         #[cfg(test)]
         if self.tests.seed == Seed::RepeatedCoverage {
             self.view.covered.forget();
         }
-        let session = self.session.as_ref().expect("a mounted scroller");
         let covers = |nodes: &[u64]| {
             let covered = |at| nodes.binary_search(&number(at)).is_ok();
             session.reader().ancestor(id, covered).is_some()
@@ -255,9 +260,8 @@ where
         ROUTES && self.plan.router.is_some()
     }
 
-    /// A node newly mounted while a revision is held is not yet in the
-    /// published scene, so its nearest published ancestor stands for it.
-    fn published_covers(&self, id: SlotId, node: u32) -> bool {
+    /// What the published scene covers, with its authored inertness if `authored`.
+    fn published_covers(&self, id: SlotId, node: u32, authored: bool) -> bool {
         #[cfg(all(test, not(exact_native)))]
         if matches!(self.tests.seed, Seed::FlatTabs | Seed::RepeatedCoverage) {
             return self.live_coverage().is_none_or(|nodes| {
@@ -269,11 +273,18 @@ where
                     .is_some()
             });
         }
-        self.published_covers_in(&self.view.scene.snapshot(), id, node)
+        let scene = &self.view.scene.snapshot();
+        let target = self.published_node(scene, id, node);
+        match authored {
+            true => scene.inert(target),
+            false => scene.navigation_covered(target),
+        }
     }
 
-    fn published_covers_in(&self, scene: &exact_scene::Snapshot, id: SlotId, node: u32) -> bool {
-        let target = if scene.item(node).is_some() {
+    /// A node newly mounted while a revision is held is not yet in the
+    /// published scene, so its nearest published ancestor stands for it.
+    fn published_node(&self, scene: &exact_scene::Snapshot, id: SlotId, node: u32) -> u32 {
+        if scene.item(node).is_some() {
             node
         } else if let Some(session) = self.session.as_ref() {
             let reader = session.reader();
@@ -293,8 +304,7 @@ where
             found
         } else {
             node
-        };
-        scene.inert(target)
+        }
     }
 
     /// The change the pending delta makes to the rows coverage is read from.

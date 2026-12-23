@@ -116,7 +116,7 @@ impl Navigation {
                 || p.top_right_x > 0.
                 || p.bottom_left_x > 0.
                 || p.bottom_right_x > 0.
-                || result.covered(scene, node)
+                || active.is_some() && result.covered(scene, node)
             {
                 continue;
             }

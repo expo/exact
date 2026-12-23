@@ -1261,9 +1261,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             (row.node, row.outlet) = first.map_or((0, 0), |(_, n, o)| (n, o));
-        }
-        if !self.plan.route_splits.is_empty() {
-            unstack_absent_panes(&mut entries);
+            if lookup_key == exact_route::PLACEHOLDER_VISIT_BIT {
+                unstack_if_absent(row);
+            }
         }
         built.entries = entries;
         if self.back_guards && !built.entries.is_empty() {
@@ -1370,11 +1370,9 @@ fn entry_back_guarded(
 
 /// An app can remove the empty pane of a split without a route change. The pane is then no
 /// visit that waits for its outlet, and on the selected stack it would hold back the root.
-pub(super) fn unstack_absent_panes(entries: &mut Rows<Entry>) {
-    for (&visit, (entry, _)) in entries.iter_mut() {
-        if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 && entry.node == 0 {
-            entry.presented_stack = 0;
-        }
+pub(super) fn unstack_if_absent(pane: &mut Entry) {
+    if pane.node == 0 {
+        pane.presented_stack = 0;
     }
 }
 
