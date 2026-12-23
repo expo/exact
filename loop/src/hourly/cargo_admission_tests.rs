@@ -143,7 +143,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("target/linking-control/.keep", "");
     let cases: &[(&[&str], &str, i32)] = &[
         (
-            &["apple-tool-app-worker", "apple-tool-literal-hatch"],
+            &["apple-tool-app-worker"],
             r#"product="$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release"
 directory="$product/rust-core"
 snapshot="$directory/remap-rustc-$digest"
@@ -156,17 +156,17 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             0,
         ),
         (
-            &["apple-tool-publish-simulator"],
+            &["apple-tool-literal-hatch", "apple-tool-publish-simulator"],
             r#"cargo rustc --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release/rust-core""#,
             125,
         ),
         (
-            &["apple-tool-app-worker", "apple-tool-literal-hatch"],
+            &["apple-tool-app-worker"],
             r#"cargo rustc --help --target-dir "$fixture/products/simulator-fixture-core-release/rust-core""#,
             125,
         ),
         (
-            &["apple-tool-app-worker", "apple-tool-literal-hatch"],
+            &["apple-tool-app-worker"],
             r#"cargo rustc --help --config "env.EXACT_CORE_LINKS.value=\"$fixture/core-links.rs\"""#,
             125,
         ),

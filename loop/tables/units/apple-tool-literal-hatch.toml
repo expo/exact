@@ -1,7 +1,6 @@
 check = "cargo test -p exact-apple-tool --test simulator -- --ignored --exact core_hello::applier_fixtures_literal_with_web_hatch_opens_on_first_layout"
 
-builds = "Build the hatch app with its generated core links and link the plain root against the simulator catalogue."
-exclusive = ["simulator", "cache:apple-session"]
+exclusive = ["simulator"]
 prebuilt = ["cache:apple-simulator"]
 
 gate = false
