@@ -1197,8 +1197,8 @@ fn names_function(text: &str) -> bool {
     })
 }
 
-/// Whether a text of a length needs a link: a function call or its arguments, a theme length,
-/// or a unit after a live number. A word or a live part after a first parenthesis makes a label.
+/// Whether a text of a length needs a link: a function call, a theme length or a unit after a
+/// live number.
 pub(super) fn text_needs_link(
     plan: &Plan,
     binding: &BindingsRow,
@@ -1208,9 +1208,7 @@ pub(super) fn text_needs_link(
 ) -> bool {
     let number = if whole { "" } else { "1" };
     let value = Value::str(&format!("{number}{text}"));
-    let arguments = text.strip_prefix('(').filter(|_| !whole);
     names_function(text)
-        || arguments.is_some_and(|rest| rest.starts_with(|c: char| !c.is_alphabetic()))
         || needs_link(plan, binding, &value)
             && if whole {
                 in_column(plan, binding, &value, Column::Web).is_some()
@@ -1220,8 +1218,8 @@ pub(super) fn text_needs_link(
 }
 
 /// Each text that joins the length `binding` returns, from its own code, a derive or a value
-/// kept in state, whether it is the whole length and whether it is a whole value of state or
-/// of a derive that the same code tests.
+/// kept in state, whether it is the whole length and whether it comes through state or a derive
+/// that the same code tests.
 pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String, bool, bool)> {
     use exact_plan::{bytes::Reader, Opcode, SlotsId, StrId};
     let mut out = BTreeSet::new();
@@ -1243,7 +1241,7 @@ pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String
                 tested.extend((op == Opcode::LoadDerive).then_some(args[0]));
                 continue;
             };
-            let (whole, kept) = (whole && alone, kept && alone);
+            let whole = whole && alone;
             let id = args[0] as u32;
             match op {
                 Opcode::LoadDerive => {

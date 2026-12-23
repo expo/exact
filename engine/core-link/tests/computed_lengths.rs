@@ -91,7 +91,6 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
     for value in [
         "`calc(10vw + ${sum([n, 8])}px)`",
         "`${n == 0 ? \"min(\" : \"max(\"}${n}px, 10vw)`",
-        "`${n == 0 ? \"min\" : \"max\"}(10vw, 24px)`",
         "`CALC(10vw + ${n}px)`",
         "(n == 0 ? \"calc(10vw + 8px)\" : `calc(10vw + ${n}px)`)",
     ] {
@@ -180,20 +179,12 @@ fn a_theme_length_behind_a_call_is_refused_on_apple_hosts() {
 }
 
 #[test]
-fn a_calculation_is_followed_through_the_derive_or_state_a_length_returns() {
+fn a_calculation_is_followed_through_the_derive_a_length_returns() {
     let live = "`calc(10vw + ${n}px)`";
     let derive = format!("  derive pad = {live}\n");
-    let state = "  state pad = \"24px\"\n".to_owned();
-    let store = format!("    pad = {live}\n");
-    let name = "    pad = `${n == 0 ? \"min\" : \"max\"}(10vw, 24px)`\n".to_owned();
-    for (value, state, store) in [
-        ("pad", &derive, String::new()),
-        ("(n == 0 ? \"24px\" : pad)", &derive, String::new()),
-        ("pad", &state, store),
-        ("pad", &state, name),
-    ] {
-        let plan = compile(value, "padding-top", state, &store);
-        assert_eq!(refusals(&plan).len(), 1, "{value} {state}{store}");
+    for value in ["pad", "(n == 0 ? \"24px\" : pad)"] {
+        let plan = compile(value, "padding-top", &derive, "");
+        assert_eq!(refusals(&plan).len(), 1, "{value}");
     }
 }
 
@@ -260,7 +251,7 @@ fn a_derive_that_the_length_tests_is_not_refused() {
 }
 
 #[test]
-fn a_whole_text_kept_in_state_is_not_refused() {
+fn a_text_kept_in_state_is_not_refused() {
     let unheld = "calc(env(viewport-segment-width 1 0, 17px) + 1px)";
     for text in ["space.sm", unheld, "min(1rem, 17px)", "(none)"] {
         for (value, mounted) in [
@@ -278,17 +269,22 @@ fn a_whole_text_kept_in_state_is_not_refused() {
                 r#"component App:
   state size = "{text}"
   state auto = true
+  state n = 8
   derive wide = size == "{text}"
   derive held = auto ? "{text}" : "7px"
   action more:
     size = size == "9px" ? held : "9px"
     auto = false
+  action live:
+    size = `calc(10vw + ${{n}}px)`
+    n = n + 1
   view:
     column:
       if {mounted}:
         column padding-top={value}:
           text "Row"
       button "More" press=more
+      button "Live" press=live
 "#
             ))
             .unwrap();
@@ -307,6 +303,7 @@ fn a_reader_that_another_node_links_serves_the_same_property() {
             "(n == 0 ? \"calc(10vw + 8px)\" : \"calc(10vw + 16px)\")",
         ),
         ("margin-top", "size(n == 0 ? 8 : 12, 20)", "size(8, 20)"),
+        ("height", "`calc(10vw + -${n}px)`", "`calc(10vw + ${n}px)`"),
         (
             "height",
             "`min(${n == 0 ? \"8px\" : \"16px\"}, calc(20vw + 3rem))`",
@@ -346,7 +343,7 @@ fn a_label_for_an_unmounted_length_is_not_refused() {
         "\"Auto (default)\"",
         "\"(none)\"",
         "`(auto ${n}px)`",
-        "`(${n}px)`",
+        "`(0-${n}px)`",
     ] {
         let source = format!(
             r#"component App:

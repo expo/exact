@@ -421,8 +421,7 @@ pub fn uikit_filter_repair<'a>(
     .then(|| UIKIT_FILTER_REPAIR.into())
 }
 
-const LENGTH_REPAIR: &str =
-    "Use a numeric pixel value or choose between supported literal lengths.";
+const LENGTH_REPAIR: &str = "Use a pixel length such as `24px`, or choose between literal lengths.";
 
 /// The text on each side of a live value that `b` links, or a whole text and nothing.
 fn linked_lengths(
@@ -487,7 +486,8 @@ pub(super) fn length_refusals(
                     && !readers[&(b.id, b.written)]
                         .iter()
                         .any(|(owner, prefix, suffix)| {
-                            text == prefix
+                            // A linked template also reads a negative number.
+                            text.trim_end_matches('-') == prefix
                                 || suffix.contains(text.as_str())
                                 || *owner != b.expr.offset && prefix.contains(text.trim())
                         })
