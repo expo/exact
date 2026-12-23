@@ -682,6 +682,35 @@ fn regional_paint_keeps_key_ranges_and_exact_spellings() {
 }
 
 #[test]
+fn optional_colour_scheme_links_only_the_closed_pair() {
+    let source = r#"component App:
+  state ink: string? = none
+  view:
+    text "Open" color-scheme=(match ink { case some(value) => none, case none => "dark" })
+"#;
+    let p = plan(source);
+    let emit = |p: &Plan| exact_core_link::emit_uikit(p, false, false, true, true);
+    let links = emit(&p).unwrap();
+    let binding = p
+        .bindings
+        .iter()
+        .find(|b| b.is_style(StyleId::ColorScheme))
+        .unwrap();
+    let selected = paint::bound_with::<{ paint::OPTIONAL_SCHEME }>();
+    let binds = |unit: &paint::PaintUnit| {
+        unit.bind.unwrap()(&p, &binding, dynamic_style::parse, None).is_some()
+    };
+    assert!(links.contains(&format!(
+        "paint::bound_with::<{}>()",
+        paint::OPTIONAL_SCHEME
+    )));
+    assert!(binds(&selected));
+    assert!(!binds(&paint::BOUND));
+    let open = plan(&source.replace("=> none", "=> value"));
+    assert!(emit(&open).unwrap_err().contains("color-scheme"));
+}
+
+#[test]
 fn a_paint_choice_can_call_a_helper_in_just_its_last_arm() {
     let choice = r#"tone == "ok" ? "-exact-secondary-label" : hue(tone)"#;
     let alternatives = |expression: &str, fallback: &str| {

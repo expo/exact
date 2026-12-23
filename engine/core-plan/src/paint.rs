@@ -986,6 +986,8 @@ pub struct PaintUnit {
 }
 pub const FIXED: PaintUnit = fixed_with::<0>();
 pub const BOUND: PaintUnit = bound_with::<0>();
+/// Local to the paint selection. Only a product with this match reads its arms at mount.
+pub const OPTIONAL_SCHEME: u32 = 1;
 /// [`FIXED`] for a plan that declares the rows with no unit `ROWS` names
 /// ([`crate::unread_rows`]): the walk passes each by.
 pub const fn fixed_with<const ROWS: u32>() -> PaintUnit {
@@ -1166,6 +1168,7 @@ type Literal<'a> = exact_core::style_ir::literal::Literal<'a>;
 #[path = "paint_choices.rs"]
 mod choice;
 use crate::StyleWrite;
+pub use choice::optional_scheme;
 use choice::{Choices, Keys};
 
 impl crate::BoundStyle for (Keys, Choices) {

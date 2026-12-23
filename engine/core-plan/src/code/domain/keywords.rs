@@ -13,16 +13,16 @@ fn escapes(steps: &[Step], end: u64) -> bool {
 
 // The option payload is discarded in both arms. No branch in the
 // scrutinee may bypass the match and supply its own result.
-pub(super) fn matched(p: &Plan, steps: &[Step], ret: u64) -> Option<[Value; 2]> {
-    let [ref guard @ .., (decision, JumpIfNone, other), (_, Unwrap, _), (_, BindLocal, _), (_, Str, yes), (_, DropLocal, _), (_, Jump, end), (none, Pop, _), (_, Str, no)] =
+pub(super) fn matched(p: &Plan, steps: &[Step], ret: u64, present: Opcode) -> Option<[Value; 2]> {
+    let [ref guard @ .., (decision, JumpIfNone, other), (_, Unwrap, _), (_, BindLocal, _), (_, op, yes), (_, DropLocal, _), (_, Jump, end), (none, Pop, _), (_, Str, no)] =
         *steps
     else {
         return None;
     };
-    if other != none || end != ret || escapes(guard, decision) {
+    if op != present || other != none || end != ret || escapes(guard, decision) {
         return None;
     }
-    Some([literal(p, Str, yes)?, literal(p, Str, no)?])
+    Some([literal(p, op, yes)?, literal(p, Str, no)?])
 }
 
 pub(super) fn stores(

@@ -377,6 +377,14 @@ mod domain {
 
     mod keywords;
 
+    pub(crate) fn scheme_match(p: &Plan, b: &BindingsRow) -> Option<[Value; 2]> {
+        if !b.is_style(StyleId::ColorScheme) {
+            return None;
+        }
+        let (steps, ret) = decode(&p.code_at(b.expr))?;
+        keywords::matched(p, &steps, ret, Opcode::None)
+    }
+
     fn display(b: &BindingsRow) -> bool {
         b.is_style(crate::vocab::StyleId::Display)
     }
@@ -552,7 +560,7 @@ mod domain {
                     Some(())
                 });
             }
-            if let Some(pair) = keywords::matched(p, steps, join) {
+            if let Some(pair) = keywords::matched(p, steps, join, Opcode::Str) {
                 values.extend(pair);
                 return Some(());
             }
@@ -842,7 +850,9 @@ mod domain {
 }
 
 pub use domain::{display_toggles, literal_numbers, optional_displays, plain_list_border};
-pub(crate) use domain::{external_slot, local_display_guard, value_expr, values as binding_values};
+pub(crate) use domain::{
+    external_slot, local_display_guard, scheme_match, value_expr, values as binding_values,
+};
 
 pub(crate) use scalar::{boolean_choice, filter_choice};
 #[cfg(not(exact_core_no_std))]

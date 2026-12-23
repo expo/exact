@@ -1153,7 +1153,7 @@ component App
         Badge(label="Indigo", tint=some("-exact-system-indigo"))
         Badge(label="Closed", tint=some("-exact-system-red"), ink=none)
       row testId="pairs"
-        Badge(label="Requested", tint=some("low.fill"), ink=some("low.ink"))
+        Badge(label="Requested", tint=some("low.fill"), ink=(branded ? some("low.ink") : none))
         Badge(label="Open", tint=some("-exact-system-green"), ink=(branded ? some("#123456") : none))
         Badge(label="Due", tint=some("AccentColor"), ink=some("#123456"))
         Badge(label="Idle", tint=none, ink=some("#123456"))
@@ -1273,11 +1273,16 @@ component App
     r.dispatch(toggle, crate::exact_runner::Event::Press)
         .unwrap();
     let pairs = capsules(r.kernel(), "pairs");
+    assert_eq!(pairs[0].0.color_scheme_dark(), None);
+    assert_eq!(pairs[0].1.color_scheme_dark(), Some(true));
+    assert_eq!(pairs[0].1.style.text_color, named("-exact-label"));
     assert_eq!(pairs[1].0.color_scheme_dark(), Some(false));
     assert_eq!(pairs[1].1.style.text_color, named("-exact-label"));
     r.dispatch(toggle, crate::exact_runner::Event::Press)
         .unwrap();
     let pairs = capsules(r.kernel(), "pairs");
+    assert_eq!(pairs[0].1.color_scheme_dark(), None);
+    assert_eq!(pairs[0].1.style.text_color, brand_ink);
     assert_eq!(pairs[1].0.color_scheme_dark(), None);
     assert_eq!(
         pairs[1].1.style.text_color,

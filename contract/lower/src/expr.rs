@@ -923,20 +923,6 @@ fn compile_opt_match(
     };
     let is_none = asm.label();
     let end = asm.label();
-    // A match that only tests presence needs no payload local. Emit the
-    // same choice as `subject != none ? none : "…"` so a native product
-    // can see both results of a style that clears its row.
-    if matches!((some, none), (Expr::None(_), Expr::Str(..))) {
-        asm.simple(Opcode::None);
-        asm.simple(Opcode::Ne);
-        asm.jump_if_false(is_none);
-        let ta = compile_value(l, asm, some, scope, locals, motion)?;
-        asm.jump(end);
-        asm.place(is_none);
-        let tb = compile_value(l, asm, none, scope, locals, motion)?;
-        asm.place(end);
-        return Ok(ta.unify(&tb).unwrap_or(Ty::Unknown));
-    }
     asm.jump_if_none(is_none);
     asm.simple(Opcode::Unwrap);
     asm.bind_local();
