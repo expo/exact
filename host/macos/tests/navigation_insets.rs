@@ -600,6 +600,12 @@ fn editor_links_only_matching_safe_padding() {
             let (header, swift) = emit_links(&selected);
             assert!(swift.contains("SceneTextFieldCell: NSTextFieldCell"));
             assert!(swift.contains("SceneSecureTextFieldCell: NSSecureTextFieldCell"));
+            assert_eq!(
+                swift
+                    .matches("setAccessibleText(value, using: super.setAccessibilityValue)")
+                    .count(),
+                2
+            );
             assert!(!swift.contains("SceneRecipientCell:"));
             assert_eq!(swift.contains("exact_session_navigation_clearance("), reads);
             assert_eq!(
