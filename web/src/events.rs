@@ -658,11 +658,14 @@ fn runtime_for(
         ));
     }
     if retire && picture_lifecycle(kinds) {
-        // The browser can finish entering or leaving after the player was removed.
-        // Only its trusted presentation events belong to the retired handler.
+        // A pending operation can settle after removal. Keep its failure on the
+        // original player and accept only trusted browser events for entry and exit.
         let owns = pick(ownership, "&&n._pictureOwner?.()");
         out.push_str(&format!(
             r#"
+            if(row.event[0]==='pictureinpictureerror')n._pictureError=e=>{{
+                if(r.isConnected{owns}){call}(e);
+            }};
             if(row.event[0]==='enterpictureinpicture'||row.event[0]==='leavepictureinpicture'){{
                 n.addEventListener(row.event[0],e=>{{
                     if(!n._retired)run(e);
@@ -776,6 +779,7 @@ fn runtime_for(
 pub(crate) fn picture_lifecycle(kinds: &[EventKind]) -> bool {
     kinds.contains(&EventKind::Enterpictureinpicture)
         || kinds.contains(&EventKind::Leavepictureinpicture)
+        || kinds.contains(&EventKind::Pictureinpictureerror)
 }
 
 pub(crate) fn focus_loss(kinds: &[EventKind]) -> bool {

@@ -17,46 +17,69 @@ function currentPicture() {
 }
 
 function pictureError(el, reason) {
-  if (mediaMounted.has(el)) {
-    el.dispatchEvent(new CustomEvent('pictureinpictureerror', { detail: reason }));
+  const event = new CustomEvent('pictureinpictureerror', { detail: reason });
+  if (mediaMounted.has(el)) el.dispatchEvent(event);
+  else el._pictureError?.(event);
+}
+
+// Start during the press. Removal and app commands share the same browser window.
+let pendingPicture;
+function queuePicture(run) {
+  const done = pendingPicture ? pendingPicture.then(run) : run();
+  pendingPicture = done;
+  done.then(() => {
+    if (pendingPicture === done) pendingPicture = null;
+  });
+  return done;
+}
+
+async function exitPicture(el) {
+  if (el !== currentPicture()) return;
+  try {
+    await document.exitPictureInPicture();
+  } catch (error) {
+    pictureError(el, error.name);
   }
 }
 
+function trackPictureExit(st, done) {
+  st.closing = done;
+  done.then(() => { st.closing = null; });
+  return done;
+}
+
 function closePicture(el, st) {
-  if (currentPicture() !== el) return;
-  return st.closing ??= document.exitPictureInPicture()
-    .catch(error => pictureError(el, error.name))
-    .finally(() => { st.closing = null; });
+  if (st.closing) return st.closing;
+  if (el !== currentPicture() && !(st.retired && st.entering)) return;
+  return trackPictureExit(st, queuePicture(() => exitPicture(el)));
 }
 
 /*}else{*//*}picture*/
 
 /*picture-command{*/
 function requestPicture(id, key) {
-  focusById(id, key, queuePicture);
-}
-
-// Start during the press. A later exit must see the result of that start.
-let pendingPicture;
-function queuePicture(el) {
-  async function run() {
-    const target = el ?? currentPicture();
-    const st = mediaStates.get(target);
+  focusById(id, key, el => queuePicture(async () => {
+    const st = mediaStates.get(el);
     if (!st) return;
-    if (!el) return closePicture(target, st);
     if (el.localName !== 'video' || el.srcObject || !document.pictureInPictureEnabled || !el.requestPictureInPicture) {
       return pictureError(el, 'NotSupportedError');
     }
+    st.entering = true;
     try {
       await el.requestPictureInPicture();
     } catch (error) {
       pictureError(el, error.name);
+    } finally {
+      st.entering = false;
     }
-  }
-  const done = pendingPicture ? pendingPicture.then(run) : run();
-  pendingPicture = done;
-  done.then(() => {
-    if (pendingPicture === done) pendingPicture = null;
+  }));
+}
+
+function exitCurrentPicture() {
+  queuePicture(async () => {
+    const el = currentPicture();
+    const st = mediaStates.get(el);
+    if (st) await trackPictureExit(st, exitPicture(el));
   });
 }
 /*}else{*//*}picture-command*/
@@ -236,13 +259,21 @@ function mediaUnmount(node) {
   const st = mediaStates.get(node);
   if (st) {
     st.retired = true;
-    /*picture{*/closePicture(node, st);/*}else{*//*}picture*/
     st.observer?.disconnect();
     st.observer = null;
     if (st.onMeta) node.removeEventListener('loadedmetadata', st.onMeta);
-    // Pausing alone leaves the last frame and buffered ranges available on the detached element.
-    node.removeAttribute('src');
-    node.load();
+    /*picture{*/
+    const closing = closePicture(node, st);
+    if (closing) {
+      node.pause();
+      closing.then(release);
+    } else release();
+    function release() {
+    /*}else{*//*}picture*/
+      // Pausing alone leaves the last frame and buffered ranges available on the detached element.
+      node.removeAttribute('src');
+      node.load();
+    /*picture{*/}/*}else{*//*}picture*/
     mediaStates.delete(node);
     mediaMounted.delete(node);
   }

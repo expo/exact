@@ -118,6 +118,9 @@ component App:
     requestPictureInPicture("clip")
   action stop:
     exitPictureInPicture()
+  action replaceClip:
+    shown = false
+    requestPictureInPicture("other")
   action cyclePip:
     requestPictureInPicture("clip")
     exitPictureInPicture()
@@ -139,6 +142,7 @@ component App:
       text log id="log"
       button "Start" press=start id="start"
       button "Stop" press=stop id="stop"
+      button "Next" press=replaceClip id="next"
       button "Switch" press=cyclePip id="switch"
       button "Toggle" press=toggle id="toggle"
 `);
@@ -389,6 +393,12 @@ test('web <video> dispatches playback events and releases media only when its sl
   );
 }, 60000);
 
+async function enterFromBrowser() {
+  await send('Runtime.evaluate', {
+    expression: 'document.getElementById("clip").requestPictureInPicture()', userGesture: true, awaitPromise: true,
+  });
+}
+
 test('video picture in picture follows browser entry, exit, refusal and removal', async () => {
   await openUrl(`http://127.0.0.1:${server.port}/pip/`,
     'document.getElementById("enabled")?.textContent==="true" && document.getElementById("clip")?.readyState>=HTMLMediaElement.HAVE_METADATA');
@@ -424,14 +434,87 @@ test('video picture in picture follows browser entry, exit, refusal and removal'
   expect(await evaluate('document.pictureInPictureElement')).toBeNull();
 
   // Enter outside the app command, as the browser's own controls do.
-  await send('Runtime.evaluate', {
-    expression: 'document.getElementById("clip").requestPictureInPicture()', userGesture: true, awaitPromise: true,
-  });
+  await enterFromBrowser();
   await recorded(history + 'in ');
   await press('toggle');
   await recorded(history + 'in out ');
   expect(await evaluate('document.pictureInPictureElement')).toBeNull();
 }, 30000);
+
+test('removing a floating video finishes its exit before unloading or starting the next video', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/pip/?replace`, 'document.getElementById("clip")?.readyState>=1');
+  await enterFromBrowser();
+  const result = await evaluate(`(async () => {
+    const clip = document.getElementById('clip'), order = [];
+    const exit = document.exitPictureInPicture.bind(document);
+    let release, started;
+    const held = new Promise(resolve => { release = resolve; });
+    const requested = new Promise(resolve => { started = resolve; });
+    document.exitPictureInPicture = async () => {
+      await Promise.all([exit(), held]);
+      order.push('exited');
+    };
+    const load = clip.load.bind(clip);
+    clip.load = () => { order.push('unload'); load(); };
+    const other = document.getElementById('other');
+    const start = other.requestPictureInPicture.bind(other);
+    other.requestPictureInPicture = () => { order.push('request'); started(); return start(); };
+    document.getElementById('next').click();
+    order.push(clip.getAttribute('src'));
+    release();
+    await requested;
+    return order;
+  })()`);
+  expect(result).toEqual(['/clip.webm', 'exited', 'unload', 'request']);
+  await fixtureReady({ evaluate }, 'second request refused after exit',
+    'document.getElementById("log").textContent==="in out InvalidStateError "');
+});
+
+test('removing a video during a rejected exit reports the failure once', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/pip/?exit`, 'document.getElementById("clip")?.readyState>=1');
+  await enterFromBrowser();
+  expect(await evaluate(`(async () => {
+    const clip = document.getElementById('clip');
+    let attempts = 0;
+    document.exitPictureInPicture = async () => {
+      attempts++;
+      throw new DOMException('Denied', 'NotAllowedError');
+    };
+    const unloaded = new Promise(resolve => {
+      const load = clip.load.bind(clip);
+      clip.load = () => { load(); resolve(); };
+    });
+    document.getElementById('stop').click();
+    document.getElementById('toggle').click();
+    await unloaded;
+    delete document.exitPictureInPicture;
+    if (document.pictureInPictureElement) await document.exitPictureInPicture();
+    return [attempts, document.getElementById('log').textContent];
+  })()`)).toEqual([1, 'in NotAllowedError out ']);
+});
+
+test('missing and inert targets are skipped and a rejected start reaches the removed player once', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/pip/?pending`, 'document.getElementById("clip")?.readyState>=1');
+  expect(await evaluate(`(async () => {
+    const click = id => document.getElementById(id).click();
+    const clip = document.getElementById('clip');
+    let reject, requests = 0;
+    clip.requestPictureInPicture = () => new Promise((_, no) => { requests++; reject = no; });
+    clip.inert = true;
+    click('start');
+    clip.inert = false;
+    clip.setAttribute('aria-hidden', 'true');
+    click('start');
+    clip.removeAttribute('aria-hidden');
+    click('start');
+    click('toggle');
+    click('start');
+    click('toggle');
+    reject(new DOMException('Denied', 'NotAllowedError'));
+    await Promise.resolve();
+    return [requests, document.getElementById('log').textContent];
+  })()`)).toEqual([1, 'NotAllowedError ']);
+});
 
 test('a browser without picture in picture reports false and one error', async () => {
   await send('Page.enable');

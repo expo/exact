@@ -40,7 +40,9 @@ component App:
       text status
 ```
 
-`pictureInPictureEnabled` tells you whether the browser offers the API. A request can still fail, for example if the video has no metadata yet or the browser requires a fresh press. `pictureinpictureerror` receives the error name. Use the enter and leave events to update the readout even when the viewer uses the browser's own controls.
+`pictureInPictureEnabled` tells you whether the browser offers the API. A request can still fail if the video has no metadata yet or the browser requires a fresh press. Use the enter and leave events to update the readout even when the viewer uses the browser's own controls.
+
+Pass the ID of one mounted video to `requestPictureInPicture`. If the ID is missing or ambiguous, or the video or an ancestor is inert or marked `aria-hidden="true"`, Exact skips the request. When a browser call fails, the video's `pictureinpictureerror` handler receives the error name. If the video leaves the page while a call is pending, the original handler can still receive the result while the same page is active.
 
 Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one. Native apps read `false` for the capability and require the picture-in-picture commands and listeners to be omitted.
 

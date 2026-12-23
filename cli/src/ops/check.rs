@@ -585,14 +585,11 @@ pub(super) fn check_source(
                     }
                     regions = app.regions;
                 }
-                Err(message) => {
-                    refuse(message, None, None, Default::default());
-                    if exact_core_link::plan_uses_video(&plan) {
-                        let reason = "The Linux host has no video player.".into();
-                        let hint = "Omit the player and its controls from the Linux entry.".into();
-                        refuse(reason, Some("node.video".into()), Some(hint), [].into());
-                    }
+                Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
+                    let hint = "Omit the player and its controls from the Linux entry.".into();
+                    refuse(message, Some("node.video".into()), Some(hint), [].into());
                 }
+                Err(message) => refuse(message, None, None, Default::default()),
             }
         } else if host == "android" {
             if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {

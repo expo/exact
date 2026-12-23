@@ -455,7 +455,7 @@ pub(crate) fn lower(
             {
                 return Err("Use exitPictureInPicture() on a page with a video.".into());
             }
-            return Ok("browserCommands.push([queuePicture]);".into());
+            return Ok("browserCommands.push([exitCurrentPicture]);".into());
         }
         ("openURL", [url]) => {
             return Ok(format!(

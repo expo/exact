@@ -3,6 +3,20 @@ use super::live;
 #[cfg(feature = "wall-clock")]
 use super::services;
 use super::{interactions, App, Interactions, Payload, Plan, Provider};
+use std::collections::BTreeMap;
+
+pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
+
+pub(super) fn unsupported(plan: &Plan, missing: BTreeMap<String, usize>) -> String {
+    if missing.contains_key("handlers.event.compositionend") {
+        return "Linux cannot report compositionend. Use submit instead.".into();
+    }
+    if exact_core_link::plan_uses_video(plan) {
+        let names = missing.into_keys().collect::<Vec<_>>().join(", ");
+        return format!("{VIDEO_REFUSAL} Linux also cannot handle {names}.");
+    }
+    format!("Linux engine does not admit {missing:?}")
+}
 
 #[derive(Default)]
 pub(super) struct Commands {

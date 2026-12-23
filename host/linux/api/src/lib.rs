@@ -213,7 +213,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 use presenter::package_protocol;
-pub use presenter::{field_groups, DataWindow, MotionWindow};
+pub use presenter::{field_groups, DataWindow, MotionWindow, VIDEO_REFUSAL};
 mod presenter;
 
 #[derive(Deserialize)]
@@ -702,11 +702,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         _ => desktop_links(),
     };
     let missing = links.admit(p)?.missing;
-    if missing.contains_key("handlers.event.compositionend") {
-        return Err("Linux cannot report compositionend. Use submit instead.".into());
-    }
     if !missing.is_empty() {
-        return Err(format!("Linux engine does not admit {missing:?}"));
+        return Err(presenter::unsupported(p, missing));
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -909,6 +906,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         ) && !(linked && kind == NodeType::NativeView)
             && !((app.world.is_some() || drawing) && kind == NodeType::Canvas)
         {
+            if kind == NodeType::Video && !exact_core_plan::native_tables::is_audio(p, &n) {
+                return Err(VIDEO_REFUSAL.into());
+            }
             return Err(format!("Linux alpha does not support {}", kind.name()));
         }
     }
