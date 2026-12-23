@@ -1,5 +1,5 @@
-//! Runs the shell functions of `build.sh` with stand-in tools and files. The tests named `packaged_…`
-//! need more processor time than a blocking unit may use and run hourly.
+//! Runs shell functions of `build.sh` with stand-in tools and files. Together the tests whose names
+//! contain `packaged` exceed the 3.5 s measurement limit of a blocking unit, so they run hourly.
 
 #[cfg(unix)]
 #[test]
