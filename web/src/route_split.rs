@@ -635,7 +635,8 @@ pub(crate) fn runtime_for(
             .iter()
             .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     js.push_str(&crate::output::split_input_js(plan));
-    // Tabs keep their panels mounted, so the split's host comes from the selected tab's visits.
+    // Tabs keep their panels mounted. The split's host is the parent of the current stack's first
+    // mounted visit, and a pane outside it is no list.
     let mut source = include_str!("route-split.js").to_owned();
     // Inner markers (`split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
     for (choice, selected) in [

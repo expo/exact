@@ -190,8 +190,8 @@ fn declared_split_regression_publication() {
         "field-tab" => {
             let (first, second) = EMPTY_TABS.split_once("component Two:\n").unwrap();
             let second = second
-                .replacen("  action more:", "  state draft = \"\"\n  action edit(value: string):\n    draft = value\n  action more:", 1)
-                .replacen("column width=\"100%\" height=\"100%\" padding-top=40:\n      button `${count}` testId=\"press\" press=more", "input value=draft input=edit submit=more aria-label=\"Search\" id=\"closest\" margin-top=40 testId=\"press\"", 1);
+                .replacen("  action more:", "  state draft = \"\"\n  state name = \"style\"\n  action edit(value: string):\n    draft = value\n  action more:", 1)
+                .replacen("column width=\"100%\" height=\"100%\" padding-top=40:\n      button `${count}` testId=\"press\" press=more", "input value=draft input=edit submit=more aria-label=\"Search\" id=name margin-top=40 testId=\"press\"", 1);
             format!("{first}component Two:\n{second}")
         }
         "guarded-tab" => format!(

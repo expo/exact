@@ -15,7 +15,7 @@ function routeSplitObserve(host){
   }
 }
 function routeSplitWidth(){
-  return routeSplitMeasuredW??(routeSplitHostEl?.clientWidth||0);
+  return routeSplitMeasuredW??((routeSplitHostEl??r).clientWidth||0);
 }
 function routeSplitCleanup(){if(routeSplitRo){routeSplitRo.disconnect();routeSplitRo=null;}routeSplitHostEl=null;routeSplitMeasuredW=null;}
 /*split-resize{*/const routeSplitUserW=new Map();let routeSplitRail=null;
@@ -218,15 +218,13 @@ routeSplitMedia.addEventListener('change',({matches})=>{
 /*split-decl{*/function routeSplitDeclCommit(){
   routeSplitPanes.length=0;
   const stack=nav.stack,byVisit=new Map();
-  let host;
   for(const node of routeSplitNodes.keys()){
     if(!node.isConnected){routeSplitNodes.delete(node);continue;}
-    host??=node.parentElement;
     const m=/,"(\d+):0"\]\]$/.exec(node.dataset.k||'');
     if(m)byVisit.set(Number(m[1]),node);
   }
-  const [root]=stack.find(([id])=>byVisit.has(id))??[];
-  host=byVisit.get(root)?.parentElement??host??r;
+  const root=byVisit.get(stack.find(([id])=>byVisit.has(id))?.[0]),host=root?.parentElement??r;
+  for(const {parentElement,dataset} of routeSplitNodes.keys())if(parentElement!==host){delete dataset.routeList;delete dataset.routeMin;}
   routeSplitObserve(host);
   const w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
   const modal=typeof routeSplitModal==='function'&&routeSplitModal();
@@ -247,7 +245,7 @@ routeSplitMedia.addEventListener('change',({matches})=>{
     }
   }
   const maxCol=cols.length?Math.max(...cols):0;
-  const hasEmpty=!!host.querySelector(':scope>[data-route-split-empty]');
+  const hasEmpty=!!root?.matches(':has(~[data-route-split-empty])');
   const activeSpecIndices=[];
   for(let i=0;i<stack.length;i++){
     const isTop=i===stack.length-1,c=cols[i],spec=routeSplits[stack[i][1]];

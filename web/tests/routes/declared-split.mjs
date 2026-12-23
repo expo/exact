@@ -163,6 +163,8 @@ export function declaredSplitTests({ test, afterAll }) {
         await press(page, name === 'one' ? 'One' : 'Two');
         const counter = page.locator('#panel-' + name).getByTestId('press');
         await counter.waitFor();
+        const other = page.locator('#panel-' + (name === 'one' ? 'two' : 'one'));
+        assert.equal(await other.getByTestId('press').isVisible(), false, 'the other tab paints nothing');
         // A field in its form has no pane to resize.
         const separated = variant === 'field-tab' && name === 'two' ? undefined : 'panel-' + name;
         assert.deepEqual(await activePanels(page), ['panel-' + name, separated], 'one panel takes input and holds the separator');
@@ -201,10 +203,10 @@ export function declaredSplitTests({ test, afterAll }) {
         const panel = page.locator('#panel-' + name);
         await panel.evaluate(node => { node.style.right = '200px'; });
         await frames(page);
-        assert.equal(await page.getByRole('separator').count(), 0, 'a narrow panel has no separator');
+        assert.equal(await page.locator('[role=separator]').count(), 0, 'a narrow panel has no separator');
         await panel.evaluate(node => { node.style.right = '0px'; });
         await frames(page);
-        assert.equal(await page.getByRole('separator').count(), 1);
+        assert.equal(await page.locator('[role=separator]').count(), 1, 'one panel holds the separator');
         await press(page, 'Back');
       }
       assert.deepEqual(errors, []);

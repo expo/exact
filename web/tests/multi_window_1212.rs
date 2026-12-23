@@ -765,7 +765,7 @@ component NotFound
               if (idx >= 0) this.parentElement.children.splice(idx, 1);
               this.parentElement = null;
             }},
-            querySelector() {{ return null; }},
+            matches() {{ return false; }},
             contains() {{ return false; }},
           }};
           return el;
