@@ -146,6 +146,7 @@ internal object NativeHandoffTest {
         stationaryReleaseAfterRelocation()
         panVelocityAfterHandoff()
         clippedFieldEdge()
+        fieldUnderAButton()
         scrolledFieldEdge()
         fieldInOffsetSheet()
         fieldInOffsetSheet(overCoveredPage = true)
@@ -383,6 +384,32 @@ internal object NativeHandoffTest {
         pane.clipEnabled = false
         scene.entryByNode[pane.id] = SceneEntry(1, pane.id, 1, 10f, pane.width, 0, 0, 0, 0, true, false, false)
         check(tap(child.id) == child.id) { "The split column rejected the editor's first pixel" }
+    }
+
+    private fun fieldUnderAButton() = with(Fixture(Context())) {
+        pane.flags = 0
+        pane.x = 10f
+        child.kind = KIND_FIELD
+        val button = SceneNode(3).apply {
+            parentId = pane.id
+            kind = KIND_BUTTON
+            flags = FLAG_PRESSABLE
+            x = -5f
+            width = child.width
+            height = child.height
+        }
+        scene.nodes[button.id] = button
+        pane.children = intArrayOf(child.id, button.id)
+        fun tap(x: Float) = hitTestScene(scene, 0, { null }, x, 20f, editorId = child.id)
+        scene.gestureAncestors.add(pane.id)
+        check(tap(9.9f).pressableId == button.id) { "The field took a tap on the button over it" }
+        pane.clipEnabled = true
+        pane.clipX = 2f
+        pane.clipW = pane.width
+        pane.clipH = pane.height
+        val hit = tap(11f)
+        check(hit.fieldId == child.id && hit.pressableId == 0) { "A clipped button took the field's tap" }
+        check(tap(13f).pressableId == button.id) { "The visible button lost its tap" }
     }
 
     private fun scrolledFieldEdge() = with(Fixture(Context())) {

@@ -241,29 +241,25 @@ private fun hitTestNode(
     val inBounds = effH > 0f && nx >= 0f && ny >= 0f && nx <= node.shownWidth && ny <= effH
     val onFieldPath = fieldPath?.contains(node.id) == true
     val inside = inBounds || onFieldPath
-    if (!inside && effH <= 0f && !allowOverflow) return false
-    if (!allowOverflow) {
-        if (!inside && (node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)) return false
-    }
-    if (!onFieldPath && column != null &&
+    val outsideColumn = column != null &&
         (nx > column.colW || (EXACT_NATIVE_VIEWS_ENABLED && (nx < 0f || ny < 0f)))
-    ) return false
+    val outside = outsideColumn || !inBounds && !allowOverflow &&
+        (effH <= 0f || node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)
+    if (outside && !onFieldPath) return false
     if (INLINE_CONTROLS && inside && out.pressInline(scene, node, sx, sy, nx, ny)) return true
     val childX = if (node.isScrollable) nx + node.scrollX else nx
     val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
     val childY = ny + scrollY
     val childSx = if (node.isScrollable) sx - node.scrollX else sx
     val childSy = sy - scrollY
-    val clipped = !onFieldPath && (
-        ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, effH) ||
-            node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
-            (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH)
-        )
+    val clipped = outside || ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, effH) ||
+        node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
+        (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH)
     for (i in node.children.size - 1 downTo 0) {
-        if (clipped || INLINE_CONTROLS && node.kind == KIND_TEXT) break
-        // Only the editor can claim the extra pixel outside this viewport.
+        if (clipped && !onFieldPath || INLINE_CONTROLS && node.kind == KIND_TEXT) break
+        // Where this node clips its children, only the editor can claim the extra pixel.
         val childId = node.children[i]
-        if (onFieldPath && !inBounds && childId !in fieldPath) continue
+        if (clipped && childId !in fieldPath!!) continue
         val child = scene.nodes[childId] ?: continue
         if (hitTestNode(
                 scene,
