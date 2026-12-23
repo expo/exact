@@ -753,8 +753,8 @@ class ExactCanvasView(
         val allowCovered = ExactPredictiveBack.ENABLED && isIncomingPreview && pb.phase != ExactPredictiveBack.Phase.SETTLING_COMMIT
         val isOutgoingPreview = ExactPredictiveBack.ENABLED && pb != null && node.id == pb.outgoingNodeId
         if (!allowCovered) {
-            if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
-        } else if ((node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) {
+            if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || (NATIVE_CONTROLS && node.nativeControl) || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
+        } else if ((NATIVE_CONTROLS && node.nativeControl) || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) {
             return
         }
         val gt = gestures.transformFor(node.id)
@@ -1380,7 +1380,7 @@ class ExactCanvasView(
         releaseVelocityTracker()
     }
 
-    internal fun hitTest(xDp: Float, yDp: Float): CanvasHitResult =
+    internal fun hitTest(xDp: Float, yDp: Float, editorId: Int = 0): CanvasHitResult =
         hitTestScene(
             scene,
             renderRootOverride,
@@ -1389,6 +1389,7 @@ class ExactCanvasView(
             yDp,
             nativeViewsEnabled,
             gestures.hiddenReorderRowId,
+            editorId,
         )
 
     fun enableImmediateLiveAnnouncements() = ax.enableImmediateLiveAnnouncements()
