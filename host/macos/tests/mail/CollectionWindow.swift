@@ -241,6 +241,22 @@ extension ExactMacAppDelegate {
       let hold = sample.animation(forKey: opacityKey) as? CAKeyframeAnimation
       let held = hold?.values as? [Double]
       guard held == [0, 0] else { fatalError("final hold \(String(describing: hold?.values))") }
+      // The layer holds the placed scale, sign included. At zero it stays hidden.
+      for (placed, fill) in [(1, 0.25), (-0.5, -0.5), (0, nil)] as [(Float, Double?)] {
+        var at = basis
+        at.scale = placed
+        let layer = CALayer()
+        host.fades.play([vanish], layer, at, 1, clocks: [(1, nil)])
+        let scale = layer.animation(forKey: "exact.keyframe.0.transform.scale.x")
+        precondition(
+          (scale as? CAKeyframeAnimation)?.values as? [Double] == fill.map { [$0, $0] },
+          "reduced scale fill from \(placed)")
+        let shown = at.shown(CGAffineTransform(rotationAngle: 1).scaledBy(x: 0.25, y: 0.25)).scale
+        precondition(abs(shown - (placed < 0 ? -0.25 : 0.25)) < 0.001, "displayed scale sign")
+      }
+      let moving = MacFades.Basis(
+        reduced: false, opacity: 1, w: 0.8, h: 0.3, angle: 0, x: 0, y: 0, scale: 0.5)
+      checkInterruptedSlide(host.fades, vanish, moving, texture.device)
       let entry = face.animation(forKey: opacityKey) as? CAKeyframeAnimation
       guard reduced ? entry == nil : abs((entry?.duration ?? 0) - 0.2) < 0.001
       else { fatalError("missing opacity animation on entry") }
@@ -274,7 +290,7 @@ extension ExactMacAppDelegate {
             "missing planar keyframe transforms: \(String(describing: spinner.animationKeys())) \(String(describing: toast.animationKeys())) \(String(describing: spin?.values)) \(String(describing: (rise as? CAKeyframeAnimation)?.values))"
           )
         }
-        checkToast(toast, rise.beginTime, texture.device)
+        checkScaleFrames(toast, rise.beginTime, texture.device)
         // In-process presentation composes additive transforms differently
         // from the window server, so check the order the window server
         // applies: move the centre to the origin, turn, move it back.
@@ -672,37 +688,65 @@ extension ExactMacAppDelegate {
   }
 }
 
-// The toast can sit below the clip. Render its layer animations in isolation
-// because the presentation transform can compose additive matrices in a
-// different order from the compositor.
-@MainActor private func checkToast(_ toast: CALayer, _ start: Double, _ device: MTLDevice) {
+// The toast can sit below the clip, and the presentation layer can compose
+// additive matrices in a different order from the compositor. Render a copy.
+@MainActor private func checkScaleFrames(_ toast: CALayer, _ start: Double, _ device: MTLDevice) {
+  // Growth is linear and ends at 100 ms. The rise eases out over 200 ms.
+  let grown = [0.5, 1, 1]
+  let risen = [0.378, 0.685, 1]
+  drawKeyframes(toast, start, [0.05, 0.1, 0.2], device) { i, ink in
+    let scale = 0.25 + 0.25 * grown[i]
+    return abs(ink.width - 80 * scale) <= 1.5 && abs(ink.height - 30 * scale) <= 1.5
+      && abs(ink.midX - 32) <= 0.5 && abs(ink.midY - (32 + 8 * (1 - risen[i]))) <= 0.5
+  }
+}
+
+/// An exit shrinks about the centre on screen, which a slide has moved.
+@MainActor private func checkInterruptedSlide(
+  _ fades: MacFades, _ vanish: MotionAnimSpec, _ basis: MacFades.Basis, _ device: MTLDevice
+) {
+  let slid = CALayer()
+  slid.anchorPoint = .zero
+  slid.bounds = CGRect(x: 0, y: 0, width: 80, height: 30)
+  slid.setAffineTransform(CGAffineTransform(a: 0.5, b: 0, c: 0, d: 0.5, tx: 8, ty: 0))
+  fades.play([vanish], slid, basis.shown(slid.affineTransform()), 1)
+  var last = CGFloat.infinity
+  drawKeyframes(slid, 1, [0, 0.07, 0.14], device) { _, ink in
+    defer { last = ink.width }
+    return abs(ink.midX - 40) <= 0.5 && ink.width < last - 2
+  }
+}
+
+@MainActor private func drawKeyframes(
+  _ source: CALayer, _ start: Double, _ times: [Double], _ device: MTLDevice,
+  _ expected: (Int, CGRect) -> Bool
+) {
   let side = 64
   let descriptor = MTLTextureDescriptor.texture2DDescriptor(
     pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
   descriptor.usage = [.renderTarget, .shaderRead, .shaderWrite]
   guard let queue = device.makeCommandQueue(),
     let texture = device.makeTexture(descriptor: descriptor)
-  else { fatalError("missing toast render target") }
+  else { fatalError("missing keyframe render target") }
   let renderer = CARenderer(mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue])
   let root = CALayer()
   root.frame = CGRect(x: 0, y: 0, width: side, height: side)
   root.backgroundColor = NSColor.black.cgColor
   root.speed = 0
   let box = CALayer()
-  box.bounds = toast.bounds
-  box.anchorPoint = toast.anchorPoint
-  box.transform = toast.transform
+  box.bounds = source.bounds
+  box.anchorPoint = source.anchorPoint
+  box.transform = source.transform
   box.position = CGPoint(x: 12, y: 24.5)
   box.backgroundColor = NSColor.white.cgColor
   root.addSublayer(box)
   renderer.layer = root
   renderer.bounds = root.bounds
   defer { renderer.layer = nil }
-  for key in toast.animationKeys() ?? [] where key.hasPrefix("exact.keyframe.") {
-    box.add(toast.animation(forKey: key)!, forKey: key)
+  for key in source.animationKeys() ?? [] where key.hasPrefix("exact.") {
+    box.add(source.animation(forKey: key)!, forKey: key)
   }
-  // ease-out at a quarter, half and the end of 200 ms.
-  for (time, progress) in [(0.05, 0.378), (0.1, 0.685), (0.2, 1.0)] {
+  for (i, time) in times.enumerated() {
     root.timeOffset = start + time
     CATransaction.flush()
     renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
@@ -719,9 +763,6 @@ extension ExactMacAppDelegate {
     for i in 0..<(side * side) where pixels[i * 4] > 50 {
       ink = ink.union(CGRect(x: i % side, y: i / side, width: 1, height: 1))
     }
-    let scale = 0.25 + 0.25 * progress
-    guard abs(ink.width - 80 * scale) <= 1.5, abs(ink.height - 30 * scale) <= 1.5,
-      abs(ink.midX - 32) <= 0.5, abs(ink.midY - (32 + 8 * (1 - progress))) <= 0.5
-    else { fatalError("toast after \(time) seconds drew at \(ink)") }
+    guard expected(i, ink) else { fatalError("keyframes after \(time) seconds drew at \(ink)") }
   }
 }

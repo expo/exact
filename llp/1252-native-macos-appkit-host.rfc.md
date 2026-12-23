@@ -897,11 +897,14 @@ Placement applies the static transform. Rotate and scale about the placed
 centre. Divide each scale stop by the signed scale already on the layer.
 A view placed at zero scale stays hidden. Move the origin on the scale
 clock so that a separate translation keeps its own timing. When an exit
-interrupts an entry, resolve its stops against the displayed scale.
+interrupts an entry, resolve its stops against the displayed scale and
+shrink about the displayed centre. If that scale is zero, the exit stays
+hidden.
 
-The collection window renders an 80 by 30 toast at 50, 100 and 200 ms
-during a rise from quarter to half scale. Both axes follow the ease-out
-curve. The centre follows the translation to within half a pixel.
+The collection window renders an 80 by 30 toast at 50, 100 and 200 ms. It
+grows from quarter to half scale over 100 ms while it rises for 200 ms.
+The centre follows the rise to within half a pixel. A box caught 8
+points into a slide keeps its centre while its exit shrinks it.
 
 On entry and exit, only the last animation on each channel plays.
 Removing it restores the earlier track at its current time. Keep infinite animations attached

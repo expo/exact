@@ -1189,7 +1189,9 @@ keyframes spin:
   from rotate="0deg"
   to rotate="360deg"
 keyframes rise:
-  from opacity=0 translate="10px 8px" scale=0.25
+  from opacity=0 translate="10px 8px"
+keyframes grow:
+  from scale=0.25
 
 routes nav:
   home "/" split width=280 minWidth=800:
@@ -1280,7 +1282,7 @@ component Cards:
       button "Fade" testId="fade" press=fade
       view width=20 height=20 background-color="red" testId="spinner"
         animation=(visible ? "spin 800ms linear infinite" : "spin 800ms linear infinite, spin 400ms linear infinite")
-      view width=80 height=30 background-color="blue" testId="toast" scale=0.5 translate="10px 0px" animation="rise 200ms ease-out both"
+      view width=80 height=30 background-color="blue" testId="toast" scale=0.5 translate="10px 0px" animation="rise 200ms ease-out both, grow 100ms linear both"
       row width=160 height=55:
         for name in (swapped ? ["lake", "park"] : ["park", "lake"]) key=name:
           view testId=name width=(wide ? 75 : 60) height=(wide ? 50 : 40) background-color="blue"
