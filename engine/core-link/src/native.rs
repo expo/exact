@@ -477,12 +477,13 @@ pub(super) fn length_refusals(
         if let Some(forms) = forms(p, b, parse) {
             return !forms.iter().all(|(_, value)| super::style::lowers(value));
         }
-        let (texts, tested) = super::style::open_texts(p, b);
+        let texts = super::style::open_texts(p, b);
         !by_platform
             && super::style::fixed_length(p, b, parse).is_none()
-            && texts.iter().any(|(text, whole)| {
-                super::style::text_needs_link(p, b, parse, text, *whole)
-                    && !tested.contains(text)
+            && texts.iter().any(|(text, whole, kept)| {
+                // The app can hold another text in state while the length reads it.
+                !(*whole && *kept)
+                    && super::style::text_needs_link(p, b, parse, text, *whole)
                     && !readers[&(b.id, b.written)]
                         .iter()
                         .any(|(owner, prefix, suffix)| {

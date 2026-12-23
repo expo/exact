@@ -240,24 +240,43 @@ fn a_calculation_with_a_reader_stays_linked() {
     }
 }
 
-/// The app decides when a declaration that reads a state value is mounted.
+/// A length can wait until the state holds a size, so its other texts are no lengths.
 #[test]
-fn a_whole_calculation_kept_in_state_is_not_refused() {
-    let source = r#"component App:
-  state n = 0
-  state size = "Auto (default)"
+fn a_whole_text_kept_in_state_is_not_refused() {
+    let unheld = "calc(env(viewport-segment-width 1 0, 17px) + 1px)";
+    for text in ["space.sm", unheld, "min(1rem, 17px)"] {
+        for (value, mounted) in [
+            (
+                &format!("(size == \"{text}\" ? \"8px\" : size)")[..],
+                "true",
+            ),
+            ("(wide ? \"8px\" : size)", "true"),
+            ("(auto ? \"8px\" : size)", "true"),
+            ("(size.includes(\"(\") ? \"8px\" : size)", "true"),
+            ("size", "!wide"),
+        ] {
+            let plan = contract::compile(&format!(
+                r#"component App:
+  state size = "{text}"
+  state auto = true
+  derive wide = size == "{text}"
+  derive held = auto ? "{text}" : "7px"
   action more:
-    size = size == "9px" ? "env(safe-area-inset-top)" : "9px"
-    n = n + 1
+    size = size == "9px" ? held : "9px"
+    auto = false
   view:
     column:
-      if size == "9px":
-        column padding-top=size:
+      if {mounted}:
+        column padding-top={value}:
           text "Row"
       button "More" press=more
-"#;
-    let plan = contract::compile(source).unwrap();
-    assert_eq!(refusals(&plan), [""; 0]);
+"#
+            ))
+            .unwrap();
+            assert_eq!(refusals(&plan), [""; 0], "{value}");
+            exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -383,29 +402,6 @@ component App:
                 assert!(!links.contains("styles: None"), "{web}");
             }
         }
-    }
-}
-
-/// An Apple product has no reader for a theme length that state holds.
-#[test]
-fn a_condition_can_keep_a_text_that_it_tests_out_of_a_length() {
-    let state = "  state pad = \"space.sm\"\n";
-    let derive = format!("{state}  derive size = pad == \"space.sm\" ? \"8px\" : pad\n");
-    let store = "    pad = \"12px\"\n";
-    let tests = "    pad = pad == \"space.sm\" ? \"space.md\" : \"space.sm\"\n";
-    for (value, state, store, refused) in [
-        ("(pad == \"space.sm\" ? \"8px\" : pad)", state, store, 0),
-        ("(pad != \"space.sm\" ? pad : \"8px\")", state, store, 0),
-        ("size", &derive, store, 0),
-        ("(pad == \"8px\" ? \"9px\" : pad)", state, store, 1),
-        // Only a condition of the length itself can keep a text out of it.
-        ("(pad == \"space.md\" ? \"9px\" : pad)", state, tests, 1),
-    ] {
-        let plan = compile(value, "padding-top", state, store);
-        let (mac, _) = exact_core_link::appkit_presenter_refusals(&plan, false);
-        assert_eq!(mac.len(), refused, "{value}");
-        let ios = exact_core_link::emit_uikit(&plan, false, false, true, false);
-        assert_eq!(ios.is_err(), refused == 1, "{value}");
     }
 }
 
