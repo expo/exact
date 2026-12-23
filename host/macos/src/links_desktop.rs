@@ -149,6 +149,8 @@ struct MacShare {
         include_str!("../swift/Fades.swift")
     ] else r#"
 struct MacFades {
+  @inline(__always) func scales(_ id: UInt32) -> Bool { false }
+  @inline(__always) func scale(_ id: UInt32, at now: Double, resting: CGFloat) -> CGFloat? { nil }
   @inline(__always) func compact(floor: Int) {}
   @inline(__always) func retire(_ host: SessionView, _ snapshot: Snapshot, _ removed: [UInt32], _ whole: Bool, _ recycled: (UInt32) -> Bool) {}
   @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ updates: [UInt32]) {}

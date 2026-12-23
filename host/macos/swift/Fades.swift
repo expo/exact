@@ -54,6 +54,20 @@
 
   private var states: [UInt32: State] = [:]
 
+  func scales(_ id: UInt32) -> Bool { states[id]?.channels.scale != nil }
+
+  // An implicit stop takes the new placement's scale at the same local time.
+  func scale(_ id: UInt32, at now: Double, resting: CGFloat) -> CGFloat? {
+    guard let state = states[id], let i = state.channels.scale else { return nil }
+    let spec = state.enter[i]
+    let clock = state.clocks[i]
+    guard let p = Self.directedProgress(spec, atLocalTime: clock.pause ?? (now - clock.start))
+    else { return resting }
+    return sampleTrack(
+      spec: spec, progress: p, resting: resting, extract: { $0.scale.map { CGFloat($0) } },
+      lerp: { $0 + ($1 - $0) * $2 })
+  }
+
   func compact(floor: Int) { compactMacDict(&states, floor: floor) }
 
   func retire(

@@ -423,6 +423,15 @@ extension ExactMacAppDelegate {
         guard scale > 0.5 && scale < 1,
           abs(edge + 30 * scale - (start.midX + target.minX - live)) < 0.5
         else { fatalError("scale moved the spring centre") }
+        let heldViews = ["held", "scaling", "combined"].map { view($0)!.layer! }
+        let poses = heldViews.map {
+          ($0.presentation()!.position, $0.presentation()!.affineTransform().a)
+        }
+        guard abs(poses[0].1 - 0.75) < 0.01, abs(poses[1].1 - 0.75) < 0.01,
+          heldViews[0].animation(forKey: layoutKey) != nil,
+          heldViews[2].animation(forKey: "exact.transform.scale.x") != nil,
+          abs(poses[0].0.x + 15 - poses[2].0.x - 20 * poses[2].1) < 0.5
+        else { fatalError("scale keyframes lost the centre during a transition") }
         precondition(host.performAccessiblePress(reorder.key))
         wait("reversed favorites") { park.frame == start && lake.frame == target }
         // An older worker frame can be snapped to a new display scale
@@ -433,6 +442,15 @@ extension ExactMacAppDelegate {
         guard host.layoutViewport.changed(host) else { fatalError("animated backing scale") }
         host.placementScale = previousScale
         present()
+        for (layer, pose) in zip(heldViews, poses) {
+          guard let live = layer.presentation(), abs(live.position.x - pose.0.x) < 0.5,
+            abs(live.position.y - pose.0.y) < 0.5, abs(live.affineTransform().a - pose.1) < 0.01
+          else {
+            fatalError(
+              "scale keyframe jumped from \(pose) to \(layer.presentation()!.position), \(layer.presentation()!.affineTransform().a)"
+            )
+          }
+        }
         guard let reversed = card.presentation(), abs(reversed.position.x - live) < 0.5,
           let peer = other.presentation(), abs(peer.position.x - edge) < 0.5,
           abs(peer.affineTransform().a - scale) < 0.01

@@ -95,8 +95,10 @@
     var correction = CGPoint.zero
     // A layout spring and a centred scale both add to position. Recover
     // the scale part from its own clock before replacing either animation.
-    if row.transitions & 17 == 17, let layer = view.layer,
-      layer.animation(forKey: "exact.transform.scale.x") != nil, let live = layer.presentation()
+    if row.transitions & 16 != 0, macScaleKeyframes || row.transitions & 1 != 0,
+      let layer = view.layer,
+      (row.transitions & 1 != 0 && layer.animation(forKey: "exact.transform.scale.x") != nil)
+        || (macScaleKeyframes && host.fades.scales(id)), let live = layer.presentation()
     {
       let matrix = live.affineTransform()
       let delta = CGFloat(row.scale) - hypot(matrix.a, matrix.b)
@@ -223,11 +225,25 @@
         }
       }
       if row.transitions & 1 != 0, size == old.size {
-        update("transform.scale.x", CGFloat(old.row.scale), CGFloat(row.scale), row.scale_timing)
-        update("transform.scale.y", CGFloat(old.row.scale), CGFloat(row.scale), row.scale_timing)
         let timing = row.scale_timing
         if old.row.scale != row.scale || timing.duration + timing.delay <= 0 {
-          let delta = CGFloat(row.scale - old.row.scale)
+          var from = CGFloat(old.row.scale)
+          var to = CGFloat(row.scale)
+          var base: CGFloat?
+          // The keyframe already places its scale and centre. Animate just
+          // the difference between that sample and the displayed pose.
+          if macScaleKeyframes, let target = host.fades.scale(id, at: now, resting: to),
+            let live = layer.presentation()
+          {
+            let matrix = live.affineTransform()
+            from = hypot(matrix.a, matrix.b) - target
+            to = 0
+            base = 0
+            Self.settleScale(view)
+          }
+          update("transform.scale.x", from, to, timing, relativeTo: base)
+          update("transform.scale.y", from, to, timing, relativeTo: base)
+          let delta = to - from
           let half = row.rotatedHalf(size)
           let pivot = row.transitions & 32 != 0
           let x =
