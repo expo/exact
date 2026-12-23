@@ -366,6 +366,16 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let base = crate::hybrid_verify::hybrid_manifest(min_sdk);
     let mut manifest =
         exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
+    if libraries.queries_tts {
+        let query = format!(
+            r#"<queries><intent><action android:name="{}" /></intent></queries>"#,
+            libraries::TTS
+        );
+        manifest.insert_str(
+            manifest.find("<application").ok_or("missing application")?,
+            &query,
+        );
+    }
     if let Some((name, _)) = orientation {
         let launch = r#"android:name="exact.android.ExactActivity""#;
         let (before, after) = manifest

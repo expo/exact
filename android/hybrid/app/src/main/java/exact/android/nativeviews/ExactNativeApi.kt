@@ -159,6 +159,7 @@ class ExactModuleContext internal constructor(
     private val scheduleFrameHook: ((Choreographer.FrameCallback) -> Unit)? = null,
     private val cancelFrameHook: ((Choreographer.FrameCallback) -> Unit)? = null,
     private val postMainHook: ((() -> Unit) -> Unit)? = null,
+    private val session: ExactModuleContext? = null,
     internal val publish: (suspend (ByteArray) -> Unit)? = null,
 ) {
     constructor() : this(androidContext = null)
@@ -523,6 +524,19 @@ class ExactModuleContext internal constructor(
     }
 
     private val cleanup = ArrayList<() -> Unit>()
+    private var services: MutableMap<Class<*>, AutoCloseable>? = null
+
+    /** Share a provider between calls and streams until the session closes. */
+    fun <T : AutoCloseable> service(type: Class<T>, create: () -> T): T {
+        val owner = session ?: this
+        synchronized(owner.cleanup) {
+            check(!closed && !owner.closed)
+            val map = owner.services ?: HashMap<Class<*>, AutoCloseable>().also { owner.services = it }
+            return checkNotNull(type.cast(map.getOrPut(type) {
+                create().also { owner.cleanup.add(it::close) }
+            }))
+        }
+    }
 
     /** Detach an SDK observer on retirement. A late registration is disposed immediately. */
     fun onStop(stop: () -> Unit) {
@@ -538,6 +552,7 @@ class ExactModuleContext internal constructor(
     internal fun close() {
         val stops = synchronized(cleanup) {
             closed = true
+            services = null
             cleanup.toList().also { cleanup.clear() }
         }
         finishSamples()

@@ -87,6 +87,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
+| [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 
 Import the members you use, for example
@@ -110,6 +111,40 @@ call fails or the user declines.
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
+
+## Highlight the spoken text
+
+Run `exact module install speech-synthesis`. Start speech from a button
+and pass the language of the text as a BCP 47 tag. A new call replaces
+the current utterance. The `speech` module is for microphone input.
+
+```contract
+use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "local/speech-synthesis"
+
+component Reader:
+  resource word = speechSynthesisState() as shape SpeechSynthesisState
+  mutation reading as shape SpeechUtteranceInfo
+  action tea:
+    send reading = speak(text="🍵を飲む", lang="ja-JP")
+  action stop:
+    cancelSpeech()
+  view:
+    column:
+      button "Read" press=tea
+      button "Stop" press=stop
+      if word.charLength > 0:
+        text `Start ${word.charIndex}, length ${word.charLength}`
+```
+
+`speak` returns a fresh `id`. The latest sample gives that ID in
+`word.utterance`. Use `word.charIndex` and `word.charLength` to paint a
+highlight over the original string without moving the selection. Both
+count UTF-16 code units. In `🍵を飲む`, start 2 and length 1 select `を`.
+
+Clear the highlight when the length is zero. Stop, completion and errors
+clear the ID too. The voice chooses the boundaries. Some browsers and
+Android engines speak without reporting a usable range. On the web,
+canceling speech clears the browser window’s speech queue.
 
 ## Port a label scanner
 

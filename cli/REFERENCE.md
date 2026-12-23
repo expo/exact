@@ -65,7 +65,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Create, install or inspect app-owned native modules.
+  module           Create, install or inspect app modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -1264,22 +1264,20 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Create, install or inspect app-owned native modules.
+exact module: Create, install or inspect app modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`exact module new barcode` adds local/barcode to app.json and writes
-module.contract and web, iOS, Android and macOS providers in modules/barcode.
-`exact module install NAME` adds an editable Apple provider for camera, contacts,
-reminders, scanner, speech or storage. Camera runs on web and storage
-runs on Android.
-`exact module inspect ios` lists public members and grants.
-Add --receipt candidate.json to export a candidate for push.
+`exact module new barcode` adds local/barcode to app.json and writes providers
+for web, iOS, Android and macOS in modules/barcode.
+`exact module install NAME` supplies camera, contacts, reminders, scanner,
+speech, speech-synthesis or storage.
+`exact module inspect ios` lists members and grants. Add --receipt FILE for push.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
 Arguments:
-  <name>  required. Module name for new or install, or ios, android, macos or web for inspect.
+  <name>  required. Module name or host to inspect (ios, android, macos, web).
   --receipt <string>  optional. Write the candidate to a new file.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.

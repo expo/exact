@@ -24,6 +24,7 @@ struct Contribution {
 pub(super) struct Libraries {
     pins: BTreeMap<String, Pin>,
     pub(super) resources: Resources,
+    pub(super) queries_tts: bool,
     pub(super) refusals: Vec<String>,
 }
 
@@ -107,7 +108,13 @@ impl Libraries {
         }
         let mut requests = Requests::new();
         for input in result.manifests {
-            manifest(input, min_sdk, &mut requests, &mut result.refusals);
+            manifest(
+                input,
+                min_sdk,
+                &mut requests,
+                &mut self.queries_tts,
+                &mut result.refusals,
+            );
         }
         self.refusals
             .extend(result.refusals.into_iter().map(|r| format!("{id} -> {r}")));
@@ -124,7 +131,32 @@ type Requests = BTreeSet<(String, String)>;
 
 type Manifest = (String, Vec<u8>);
 
-fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec<String>) {
+pub(super) const TTS: &str = "android.intent.action.TTS_SERVICE";
+
+fn tts_query(node: roxmltree::Node<'_, '_>) -> bool {
+    let Some(intent) = node.first_element_child() else {
+        return false;
+    };
+    let Some(action) = intent.first_element_child() else {
+        return false;
+    };
+    intent.tag_name() == "intent".into()
+        && intent.attributes().len() == 0
+        && intent.next_sibling_element().is_none()
+        && action.tag_name() == "action".into()
+        && action.next_sibling_element().is_none()
+        && action.first_element_child().is_none()
+        && action.attributes().len() == 1
+        && action.attribute(("http://schemas.android.com/apk/res/android", "name")) == Some(TTS)
+}
+
+fn manifest(
+    input: Manifest,
+    api: u32,
+    requests: &mut Requests,
+    queries_tts: &mut bool,
+    errors: &mut Vec<String>,
+) {
     let (source, data) = input;
     const ANDROID: &str = "http://schemas.android.com/apk/res/android";
     let mut refuse = |message: &str| {
@@ -191,6 +223,7 @@ fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec
                     refuse("invalid uses-permission name. Use a literal permission name.");
                 }
             }
+            (None, "queries", _) if attrs == 0 && tts_query(node) => *queries_tts = true,
             (None, "uses-sdk", _) => {
                 let min = node.attribute((ANDROID, "minSdkVersion"));
                 if !empty || attrs != usize::from(min.is_some()) {

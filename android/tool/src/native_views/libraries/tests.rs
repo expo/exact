@@ -43,7 +43,13 @@ fn seeded_aar_minimum_preserves_decimal_spellings() {
         );
         let mut errors = Vec::new();
         let source = "widgets.aar!/AndroidManifest.xml".to_owned();
-        manifest((source, xml.into()), 29, &mut Requests::new(), &mut errors);
+        manifest(
+            (source, xml.into()),
+            29,
+            &mut Requests::new(),
+            &mut false,
+            &mut errors,
+        );
         assert_eq!(
             errors.len(),
             usize::from(want.is_some()),

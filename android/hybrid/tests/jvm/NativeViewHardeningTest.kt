@@ -58,6 +58,7 @@ internal object NativeViewHardeningTest {
         testPresentationCodesAndRetirement()
         testDetachedTouchTarget()
         testLatestSamplesOnlyPublishOncePerFrame()
+        testSessionServiceLifetime()
         testClippedAccessibilityBounds()
         testHiddenOccludedNativeViewSkipsPreLayerAndLeafPunchAndDialogScoping()
         testDisabledNativeViewBlocksTouchClickThrough()
@@ -498,6 +499,28 @@ internal object NativeViewHardeningTest {
         node.isVisibleToUser = true
         binding.clipAccessibility(node)
         requireEquals(false, node.isVisibleToUser, "fully clipped virtual child must leave accessibility")
+    }
+
+    private fun testSessionServiceLifetime() {
+        class Service : AutoCloseable {
+            var closes = 0
+            override fun close() { closes++ }
+        }
+        val session = ExactModuleContext()
+        val other = ExactModuleContext()
+        val call = ExactModuleContext(session = session)
+        val stream = ExactModuleContext(session = session)
+        val first = call.service(Service::class.java, ::Service)
+        call.close()
+        check(stream.service(Service::class.java, ::Service) === first && first.closes == 0)
+        val second = other.service(Service::class.java, ::Service)
+        session.close()
+        session.close()
+        check(first.closes == 1 && second.closes == 0)
+        check(runCatching { stream.service(Service::class.java, ::Service) }.isFailure)
+        stream.close()
+        other.close()
+        check(second.closes == 1)
     }
 
     private fun testLatestSamplesOnlyPublishOncePerFrame() {

@@ -31,6 +31,24 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         "reminders" => apple!("reminders"),
         "scanner" => apple!("scanner"),
         "speech" => apple!("speech"),
+        "speech-synthesis" => {
+            let mut files = apple!("speech-synthesis");
+            files.extend([
+                (
+                    "android/Speech.kt".into(),
+                    include_str!("install/speech-synthesis/Speech.kt").into(),
+                ),
+                (
+                    "android/AndroidManifest.xml".into(),
+                    include_str!("install/speech-synthesis/AndroidManifest.xml").into(),
+                ),
+                (
+                    "web/index.mjs".into(),
+                    include_str!("install/speech-synthesis/index.mjs").into(),
+                ),
+            ]);
+            files
+        }
         "camera" => {
             let mut files = apple!("camera");
             files.push((
@@ -39,7 +57,12 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ));
             files
         }
-        _ => return Err("Choose camera, contacts, reminders, scanner, speech or storage.".into()),
+        _ => {
+            return Err(
+                "Choose camera, contacts, reminders, scanner, speech, speech-synthesis or storage."
+                    .into(),
+            )
+        }
     })
 }
 
