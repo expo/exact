@@ -35,17 +35,14 @@ fn stack_depth(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> Option<u64> {
     None
 }
 
-// The navigation key selects a screen. The stack row identifies its visit.
-pub(crate) fn visit_attr(
+// Two entries can have the same URL. The stack row identifies the visit.
+pub(crate) fn visit_id(
     plan: &Plan,
     scope: &crate::expr::Scope,
     arm: Option<exact_plan::ArmsId>,
-    key: &str,
-) -> String {
-    let id = stack_depth(plan, arm)
-        .and_then(|depth| scope.row_item(plan, depth))
-        .map(|entry| format!("{entry}[0]"));
-    format!("'data-exact-visit':{}", id.as_deref().unwrap_or(key))
+) -> Option<String> {
+    let entry = scope.row_item(plan, stack_depth(plan, arm)?)?;
+    Some(format!("{entry}[0]"))
 }
 
 pub(crate) fn cold_visit_key(
@@ -78,22 +75,31 @@ pub(crate) fn cold_visit_key(
     None
 }
 
+pub(crate) fn cold_top(plan: &Plan, runner: &DevStyleSnapshot, visit: &str) -> bool {
+    selected_stack(plan, runner)
+        .and_then(|stack| stack.last())
+        .and_then(visit_key)
+        .as_deref()
+        == Some(visit)
+}
+
 pub(crate) fn cold_shell_top(
     plan: &Plan,
     runner: &DevStyleSnapshot,
     node: &SsrNode<'_>,
-    covered: impl Fn(exact_plan::NodesId, Option<&str>) -> bool,
+    covered: impl Fn(exact_plan::NodesId, &str) -> bool,
 ) -> bool {
     node.child_nodes().any(|child| {
         let Some(site) = runner.view_site(child.id) else {
             return false;
         };
-        let shared = cold_visit_key(plan, runner, &child, site);
-        let key = child
+        if let Some(visit) = cold_visit_key(plan, runner, &child, site) {
+            return visit.as_str().is_some_and(|id| cold_top(plan, runner, id));
+        }
+        child
             .props
             .str(PropId::NavigationKey)
-            .or_else(|| shared.as_ref()?.as_str());
-        key.is_some() && !covered(site, key)
+            .is_some_and(|key| !covered(site, key))
     })
 }
 
@@ -648,11 +654,17 @@ pub(crate) fn cold_modal(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnaps
         .and_then(|id| runner.view_node(id))
         .is_some_and(|parent| {
             parent.child_nodes().any(|pane| {
-                pane.props.str(PropId::NavigationPresentation) == Some("modal")
-                    && pane
-                        .props
-                        .str(PropId::NavigationKey)
-                        .is_some_and(|key| above.contains(key))
+                if pane.props.str(PropId::NavigationPresentation) != Some("modal") {
+                    return false;
+                }
+                let visit = runner
+                    .view_site(pane.id)
+                    .and_then(|site| cold_visit_key(plan, runner, &pane, site));
+                visit
+                    .as_ref()
+                    .and_then(|v| v.as_str())
+                    .or_else(|| pane.props.str(PropId::NavigationKey))
+                    .is_some_and(|id| above.contains(id))
             })
         })
 }

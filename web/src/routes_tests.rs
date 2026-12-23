@@ -684,6 +684,51 @@ fn seeded_workspace_tables_agree_on_canonical_paths() {
     codec::tests::check_workspace_tables(false);
 }
 
+#[test]
+fn cold_split_only_sizes_the_last_visit_in_the_first_column() {
+    let source = r#"routes nav:
+  folders "/" ?folder: uint = 1 split width=240 minWidth=600:
+    note "/note"
+component App:
+  view:
+    text top(nav).url
+"#;
+    let raw = contract::compile(source).unwrap();
+    let routes = exact_core_route::Routes::new(&raw).unwrap();
+    let table = &routes.table;
+    let (mut router, _) = table.launch("/", false);
+    for url in ["/?folder=2", "/note"] {
+        let (next, refusal) = exact_route::push(table, router, url);
+        assert!(refusal.is_none());
+        router = next;
+    }
+    let snapshot = exact_core_engine::project_static_snapshot_at(
+        &raw,
+        "/note",
+        None,
+        &[("nav", routes.value(&router))],
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    for (visit, col, list) in [("0", 0, false), ("1", 0, true), ("2", 1, false)] {
+        let mut attrs = String::new();
+        split::append_cold_split_attrs(
+            &plan,
+            &snapshot,
+            Some(visit),
+            false,
+            col == 0,
+            None,
+            &mut attrs,
+        );
+        assert!(
+            attrs.contains(&format!(r#"data-route-col="{col}""#)),
+            "{attrs}"
+        );
+        assert_eq!(attrs.contains("data-route-list"), list, "{attrs}");
+    }
+}
+
 #[path = "publication_work_tests.rs"]
 mod publication_work;
 

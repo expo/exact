@@ -3,7 +3,9 @@ use crate::{
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
     events::Template,
-    grouped, provenance,
+    grouped,
+    plan::Plan,
+    provenance,
     routes::split,
 };
 use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
@@ -118,7 +120,7 @@ struct Context<'a> {
     runner: &'a DevStyleSnapshot,
     path: String,
     row_markup: Option<&'a crate::markup::row::Bake>,
-    plan: &'a crate::plan::Plan<'a>,
+    plan: &'a Plan<'a>,
     ranges: provenance::NodeRanges<'a>,
     app: &'a Path,
     routes: &'a [(String, String)],
@@ -139,13 +141,7 @@ enum ColdOutlet<'a> {
 }
 
 impl ColdOutlet<'_> {
-    fn covers(
-        self,
-        plan: &crate::plan::Plan,
-        site: NodesId,
-        value: Option<&str>,
-        shared: bool,
-    ) -> bool {
+    fn covers(self, plan: &Plan, site: NodesId, value: Option<&str>, shared: bool) -> bool {
         match self {
             Self::Absent => false,
             Self::Known(key) => value != Some(key) || shared && !pattern_key_is_stable(plan, site),
@@ -165,7 +161,7 @@ impl ColdOutlet<'_> {
 }
 
 pub(crate) fn frame_region<'a>(
-    plan: &'a crate::plan::Plan,
+    plan: &'a Plan,
     arm: Option<ArmsId>,
     depth: u64,
 ) -> Option<&'a exact_plan::RegionsRow> {
@@ -180,7 +176,7 @@ enum RouteRow {
 }
 
 // Only the router's own tab and visit rows have a stable identity on a shared document.
-fn cold_route_row(plan: &crate::plan::Plan, arm: Option<ArmsId>, depth: u64) -> Option<RouteRow> {
+fn cold_route_row(plan: &Plan, arm: Option<ArmsId>, depth: u64) -> Option<RouteRow> {
     use exact_plan::{Opcode, RegionKind, Stdlib};
     let region = frame_region(plan, arm, depth)?;
     if region.kind != RegionKind::Each {
@@ -206,7 +202,7 @@ fn cold_route_row(plan: &crate::plan::Plan, arm: Option<ArmsId>, depth: u64) -> 
     }
 }
 
-fn pattern_key_is_stable(plan: &crate::plan::Plan, site: NodesId) -> bool {
+fn pattern_key_is_stable(plan: &Plan, site: NodesId) -> bool {
     use exact_plan::{Opcode as O, Stdlib as F};
     let Some(key) = props::binding(plan, site.0 as usize, PropId::NavigationKey) else {
         return true;
@@ -254,7 +250,7 @@ pub(crate) fn project(
     style_candidate: bool,
 ) -> Result<Page, Box<Diagnostic>> {
     project_plan(
-        crate::plan::Plan::new(runner.plan()),
+        Plan::new(runner.plan()),
         runner,
         map,
         app,
@@ -265,7 +261,7 @@ pub(crate) fn project(
 }
 
 pub(crate) fn project_plan<'p>(
-    mut plan: crate::plan::Plan<'p>,
+    mut plan: Plan<'p>,
     runner: &'p DevStyleSnapshot,
     map: &'p contract::SourceMap,
     app: &Path,
@@ -358,7 +354,7 @@ pub(crate) fn project_plan<'p>(
         && !census.defer_cover
         && plan.router.is_some()
         && crate::routes::joined(plan);
-    let split = crate::routes::split::active(plan, census);
+    let split = split::active(plan, census);
     if split {
         page.covered = true;
     }
@@ -375,9 +371,7 @@ pub(crate) fn project_plan<'p>(
         census,
         live,
         split,
-        split_root: split
-            .then(|| crate::routes::split::cold_root(plan, runner))
-            .flatten(),
+        split_root: split.then(|| split::cold_root(plan, runner)).flatten(),
         outlet: ColdOutlet::Absent,
         ids: props::MountedIds::default(),
     };
@@ -515,7 +509,7 @@ pub(crate) fn project_plan<'p>(
     }
     context.census.local_insets |= plan.facts.local_insets.get();
     if split {
-        page.split_style = crate::routes::split::style_for(plan, context.census.embed.is_some());
+        page.split_style = split::style_for(plan, context.census.embed.is_some());
     }
     if context.census.refusals.is_empty() {
         context.ids.check(runner, context.census);
@@ -523,7 +517,7 @@ pub(crate) fn project_plan<'p>(
     Ok(page)
 }
 
-fn painted_viewport_reads(plan: &crate::plan::Plan, runner: &DevStyleSnapshot) -> Reads {
+fn painted_viewport_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Reads {
     use std::collections::BTreeSet;
 
     let mut sites = BTreeSet::new();
@@ -563,7 +557,7 @@ fn painted_viewport_reads(plan: &crate::plan::Plan, runner: &DevStyleSnapshot) -
     Reads::of_codes(plan, &codes, &[])
 }
 
-fn viewport_inputs(plan: &crate::plan::Plan, codes: &mut Vec<exact_plan::Code>) {
+fn viewport_inputs(plan: &Plan, codes: &mut Vec<exact_plan::Code>) {
     use exact_plan::{Opcode, Operand};
     use std::collections::BTreeSet;
 
@@ -591,11 +585,7 @@ fn viewport_inputs(plan: &crate::plan::Plan, codes: &mut Vec<exact_plan::Code>) 
     }
 }
 
-fn mounted_live_style_choice(
-    node: SsrNode<'_>,
-    runner: &DevStyleSnapshot,
-    plan: &crate::plan::Plan,
-) -> bool {
+fn mounted_live_style_choice(node: SsrNode<'_>, runner: &DevStyleSnapshot, plan: &Plan) -> bool {
     if node.node_type == NodeType::Head
         || node.node_type == NodeType::List && node.props.bool(PropId::Virtualized) == Some(true)
     {
@@ -990,7 +980,7 @@ fn open(
     }
     if *split && namespace == nodes::HTML && crate::resource::navigation_shell(plan, site) {
         let top = split::cold_shell_top(plan, runner, &node, |site, key| {
-            outlet.covers(plan, site, key, census.pattern_cover)
+            outlet.covers(plan, site, Some(key), census.pattern_cover)
         });
         attrs.push_str(&format!(r#" data-route-top="{top}""#));
         if !top {
@@ -1060,7 +1050,11 @@ fn open(
                     ) => {}
                 PropId::NavigationKey if namespace == nodes::HTML => {
                     let key = value.as_str();
-                    let covered = outlet.covers(plan, site, key, census.pattern_cover);
+                    let id = visit.as_ref().and_then(|v| v.as_str());
+                    let covered = match id {
+                        Some(id) => !split::cold_top(plan, runner, id),
+                        None => outlet.covers(plan, site, key, census.pattern_cover),
+                    };
                     let list = (split_root.as_deref() == key)
                         .then(|| split::width(plan, site.0 as usize))
                         .flatten();
@@ -1070,7 +1064,7 @@ fn open(
                         && split::append_cold_split_attrs(
                             plan,
                             runner,
-                            visit.as_ref().and_then(|v| v.as_str()).or(key),
+                            id.or(key),
                             census.embed.is_some(),
                             covered,
                             list,

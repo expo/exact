@@ -6,8 +6,8 @@ function routeSplitObserve(host){
   routeSplitHostEl=host;
   routeSplitMeasuredW=null;
   if(!host||typeof ResizeObserver!=='function')return;
-  routeSplitRo??=new ResizeObserver(([e])=>{
-    const w=e.contentBoxSize?.[0]?.inlineSize??e.target.clientWidth;
+  routeSplitRo??=new ResizeObserver(entries=>{
+    const w=entries.at(-1)?.contentBoxSize?.[0]?.inlineSize??routeSplitHostEl.clientWidth;
     if(w!==routeSplitMeasuredW){routeSplitMeasuredW=w;routeSplitDeclCommit();}
   });
   routeSplitRo.observe(host);

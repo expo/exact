@@ -859,9 +859,10 @@ component NotFound
         if (max0 !== Math.min(600, 1000 - w1 - 240)) throw Error(`sep0 aria-valuemax=${{max0}}, expected ${{Math.min(600, 1000 - w1 - 240)}}`);
         if (max1 !== Math.min(600, 1000 - w0 - 240)) throw Error(`sep1 aria-valuemax=${{max1}}, expected ${{Math.min(600, 1000 - w0 - 240)}}`);
 
-        // 2. Container shrinks to 920 px: detail retains 240 px without overwriting saved preferences.
-        host.clientWidth = 920;
-        roCallback([{{ target: host, contentBoxSize: [{{ inlineSize: 920 }}] }}]);
+        // 2. The last measurement excludes 40 px of padding from the host width.
+        host.clientWidth = 960;
+        const measurement = inlineSize => ({{ target: host, contentBoxSize: [{{ inlineSize }}] }});
+        roCallback([measurement(1000), measurement(920)]);
         w0 = px(fNode, '--exact-col-width');
         w1 = px(nNode, '--exact-col-width');
         detailOffset = px(dNode, '--exact-detail-offset');
@@ -876,7 +877,9 @@ component NotFound
 
         // 3. Expand to 1,200 px and drag/keyboard-resize both separators aggressively.
         host.clientWidth = 1200;
-        roCallback([{{ target: host, contentBoxSize: [{{ inlineSize: 1200 }}] }}]);
+        roCallback([]);
+        if (px(fNode, '--exact-col-width') !== 500) throw Error('empty delivery missed the host width');
+        roCallback([measurement(1200)]);
         const checkDetail = action => {{
           const width = host.clientWidth - px(dNode, '--exact-detail-offset');
           if (!(width >= 240)) throw Error(`${{action}} left only ${{width}}px for detail`);

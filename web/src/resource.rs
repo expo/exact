@@ -6,9 +6,9 @@ use crate::expr::{lower, Scope};
 use crate::grouped;
 use crate::mode;
 use crate::projection::props;
-use crate::routes::split::visit_attr;
+use crate::routes::{plain_link, split};
 use crate::tx_opt::is_unconditional_static_keep as keep_static;
-use crate::{active, census::Census, plan::Plan, projection::Page, routes::plain_link};
+use crate::{active, census::Census, plan::Plan, projection::Page};
 use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, Code, NodesId, Value};
@@ -276,7 +276,7 @@ pub(crate) fn view(
     scope.flat = plan.facts.flat_view.get();
     scope.instances = instances;
     scope.qualified_keys = repeat_keys_qualified(plan, instances, census.session_selection);
-    let split = crate::routes::split::active(plan, census);
+    let split = split::active(plan, census);
     scope.root_text =
         scope.flat && instances && !split && arm.is_none() && range_rows::root_text(plan);
     nested(plan, parent, arm, census, &scope, split)
@@ -341,8 +341,7 @@ fn nodes(
     let prefix = census.fragment_mode.as_deref().unwrap_or("--exact-mode-");
     let ink = &format!("{prefix}c");
     let outlet_code = outlet_key(plan);
-    let outlet_literal =
-        outlet_code.and_then(|code| crate::routes::split::literal_value(plan, code));
+    let outlet_literal = outlet_code.and_then(|code| split::literal_value(plan, code));
     let outlet = outlet_code.map_or(Ok(String::new()), |code| expr(plan, code))?;
     let document_root = crate::mode::dom_parent(plan, parent, arm).is_none();
     let context = NodeContext {
@@ -639,25 +638,23 @@ impl<'a> NodeContext<'a> {
                     let prop = PropId::from_wire(b.id).ok_or("unknown property")?;
                     if split
                         && prop == PropId::NavigationSplit
-                        && crate::routes::split::bound_width(plan, node_site)
+                        && split::bound_width(plan, node_site)
                     {
                         let raw = read(census);
                         split_width = Some(keep(census, raw)?);
                     }
-                    crate::routes::split::push_placeholder_attr(
-                        split, plan, node_site, prop, &mut attrs,
-                    );
+                    split::push_placeholder_attr(split, plan, node_site, prop, &mut attrs);
                     if (prop == PropId::Destructive
                         && census
                             .unreachable_destructive
                             .contains(&NodesId(node_site as u32)))
-                        || split && crate::routes::split::owns_property(plan, node_site, prop)
-                        || crate::routes::split::default_binding(plan, prop, b.expr)
+                        || split && split::owns_property(plan, node_site, prop)
+                        || split::default_binding(plan, prop, b.expr)
                     {
                         return Ok(());
                     }
                     if prop == PropId::NavigationPresentation
-                        && crate::routes::split::owns_modal_presentation(plan, node_site)
+                        && split::owns_modal_presentation(plan, node_site)
                     {
                         let raw = read(census);
                         presentation = Some(keep(census, raw)?);
@@ -669,7 +666,7 @@ impl<'a> NodeContext<'a> {
                     let nav = matches!(prop, PropId::NavigationKey | PropId::NavigationBack);
                     let inert_key = prop == PropId::NavigationKey
                         && !outlet.is_empty()
-                        && crate::routes::split::pane(plan, node_site);
+                        && split::pane(plan, node_site);
                     let controlled =
                         || crate::projection::nodes::needs_control(plan, node_site, &node);
                     if head.is_none()
@@ -713,7 +710,7 @@ impl<'a> NodeContext<'a> {
                     let value = match (shape, prop) {
                         (_, PropId::AccessibilityRole) if tag == "select" => {
                             use crate::projection::nodes;
-                            match crate::routes::split::literal_value(plan, b.expr) {
+                            match split::literal_value(plan, b.expr) {
                                 Some(nodes::SELECT_ROLE) => return Ok(()),
                                 Some(_) => read(census),
                                 None => nodes::live_select_role(plan, b.expr, inner_scope)?,
@@ -737,27 +734,30 @@ impl<'a> NodeContext<'a> {
                             scroll_frame = format!(",scrollFrame:items[{index}][0]");
                         }
                         let value = keep(census, value)?;
-                        inert = format!(",inert:{value}!=={outlet}");
-                        always_shown = outlet_literal.is_some_and(|key| {
-                            crate::routes::split::literal_value(plan, b.expr) == Some(key)
-                        });
+                        let visit = (split && !plan.route_splits.is_empty())
+                            .then(|| split::visit_id(plan, scope, node.arm))
+                            .flatten();
+                        let (key, top) = match visit.as_deref() {
+                            Some(id) => (id, "routeTop()[0]"),
+                            None => (value.as_str(), outlet),
+                        };
+                        let covered = format!("{key}!=={top}");
+                        inert = format!(",inert:{covered}");
+                        always_shown = outlet_literal
+                            .is_some_and(|key| split::literal_value(plan, b.expr) == Some(key));
                         if split {
                             let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
-                            attrs.push(format!("'data-route-top':{value}==={outlet}"));
+                            attrs.push(format!("'data-route-top':{key}==={top}"));
                             if !plan.route_splits.is_empty() {
-                                attrs.push(visit_attr(plan, scope, node.arm, &value));
+                                attrs.push(format!("'data-exact-visit':{key}"));
                             }
-                            modal_key = value.clone();
-                            if crate::routes::split::pane_width(plan, node_site, attrs) {
-                                split_key = Some(value.clone());
+                            modal_key =
+                                visit.map_or_else(|| value.clone(), |id| format!("String({id})"));
+                            if split::pane_width(plan, node_site, attrs) {
+                                split_key = Some(value);
                             }
-                        }
-                        if crate::routes::joined(plan) && !split && split_key.is_none() {
-                            attrs.push(crate::routes::pane_attr(
-                                plan,
-                                node_site,
-                                &format!("{value}!=={outlet}"),
-                            ));
+                        } else if crate::routes::joined(plan) {
+                            attrs.push(crate::routes::pane_attr(plan, node_site, &covered));
                         }
                     } else if prop == PropId::Text {
                         text = Some(keep(census, value)?);
@@ -1058,7 +1058,7 @@ impl<'a> NodeContext<'a> {
             }
         }
         if let Some(value) = presentation {
-            attrs.push(crate::routes::split::modal_attrs(
+            attrs.push(split::modal_attrs(
                 &value,
                 &modal_key,
                 props::has_prop(plan, id, PropId::AccessibilityRole),
@@ -1102,13 +1102,11 @@ impl<'a> NodeContext<'a> {
                     };
                     let children = if shell {
                         shell_children = Some(children);
-                        inert = ",inert:children.every(row=>row.inert===true)".into();
+                        // Only visits determine panel inertness. A placeholder has no inert flag.
+                        let covered = "children.every(row=>row.inert??true)";
+                        inert = format!(",inert:{covered}");
                         if crate::routes::joined(plan) {
-                            attrs.push(crate::routes::pane_attr(
-                                plan,
-                                id,
-                                "children.every(row=>row.inert===true)",
-                            ));
+                            attrs.push(crate::routes::pane_attr(plan, id, covered));
                         }
                         if split {
                             let top = if crate::viewport_list::enabled(plan) {
@@ -1227,7 +1225,7 @@ impl<'a> NodeContext<'a> {
                 ["", ",control:1", ",control:2"][control as usize]
             );
             let row = props::artwork::wrap(plan, &node, row);
-            let row = crate::routes::split::pane_row(row, split_key, split_width);
+            let row = split::pane_row(row, split_key, split_width);
             let row = match shell_children {
                 Some(children) if scope.flat => {
                     let env = crate::shapes::environment(plan, scope);
