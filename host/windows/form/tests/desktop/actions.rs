@@ -586,6 +586,14 @@ unsafe fn check_formatting(window: &Window) -> Result<()> {
     press(VK_Z)?;
     assert_eq!(store.value()?, checked);
     assert_eq!(store.selection(), 31..31);
+    store.select_span(28..28)?;
+    enter(false, 1)?;
+    assert_eq!(store.value()?, "- [ ] City 🌳\n\n- [x] Tea 🍵 \n- [ ] now");
+    assert_eq!(store.selection(), 35..35);
+    press(VK_Z)?;
+    assert_eq!(store.value()?, checked);
+    assert_eq!(store.selection(), 28..28);
+    store.select_span(31..31)?;
     for (shift, flags) in [(true, 1), (false, 0x40000001)] {
         enter(shift, flags)?;
         assert_eq!(store.value()?, format!("{checked}\n"));

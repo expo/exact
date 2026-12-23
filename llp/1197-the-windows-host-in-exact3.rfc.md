@@ -4890,10 +4890,14 @@ dismissal against the picker window itself.
     lines. Close on focus loss. Accept Enter or a double-click only
     for the original field, selection and revision outside composition.
     [Check cancellation, a stale selection, navigation and undo](../host/windows/form/tests/desktop/actions.rs).
-  - On the first plain Enter at the end of a Markdown list item,
-    apply the shared newline command to the current line alone.
-    Continue bullets, unchecked tasks and numbering. Leave subsequent
-    source untouched. An empty item loses its prefix. Keep the change
+  - On the first plain Enter in a Markdown list item, apply the
+    shared newline command to the current line alone. Split a
+    nonempty item or continue the list at the end. Keep the first
+    task's state and start the second unchecked. Join changes to
+    inline markers and the list prefix in one replacement. Use a
+    literal break inside a list marker or if the requested caret
+    would fall away from the end of the replacement. Leave later
+    lines untouched. An empty item loses its prefix at the end. Keep the change
     and caret movement in one undo step. Skip fenced code and tables.
     [Bound the input](../host/windows/editor/tests/markdown.rs) to
     4,096 UTF-8 bytes before copying, excluding the line ending.

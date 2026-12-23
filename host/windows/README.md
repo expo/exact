@@ -2054,8 +2054,9 @@ Ctrl+Page Up. Both commands are on the Search menu. They skip the
 current line and wrap around. The caret lands after the heading marker.
 Headings inside quotes, code and table rows are skipped.
 
-Press Enter at the end of a bullet, task or numbered item to continue
-the list. The new task starts unchecked. Later numbers stay as written.
+Press Enter in a bullet, task or numbered item to split it at the
+caret. At the end, Enter adds another item. A new task starts
+unchecked. Later numbers stay as written. Ctrl+Z undoes the split.
 Press Enter on an empty item to finish the list. Use Shift+Enter for
 a plain line break. Lines over 4,096 UTF-8 bytes, selections, table
 rows and fenced code keep the usual line break.

@@ -3804,6 +3804,7 @@ seeded = "cargo test -p exact-windows-editor seeded_"
 interface = "host/windows/editor/src/lib.rs"
 ceiling = 4989
 grow = [
+  [5, "Join inline markers and list prefixes in a single undoable split (LLP 1197 D2)."],
   [4, "Map both indentation commands to shared Markdown edits (LLP 1197 D2)."],
   [3, "Refuse a text drop while the editor has undelivered changes (LLP 1197 D2)."],
   [36, "Locate the insertion marker in a visible editor without moving the selection during a drag (LLP 1197 D2)."],
