@@ -1,6 +1,6 @@
 use crate::alignment::*;
 use crate::distribution::{Resolution, Target};
-use crate::fast_path::{in_flow, Admission, Bases, Stack};
+use crate::fast_path::{Admission, Bases, Stack};
 use crate::geometry::*;
 use crate::item::*;
 #[cfg(exact_core_no_std)]
@@ -260,7 +260,7 @@ impl Layout {
                         && in_flow(cs)
                         && cs.writing.mode == WritingMode::HorizontalTb
                         && cs.flex_basis == LengthValue::Auto
-                        && !has_item_keywords(cs)
+                        && !cs.has_item_keywords()
                         && cs.aspect_ratio.is_none())
             })
     }
@@ -440,6 +440,10 @@ impl Layout {
                     !fitted_cross && ctx.prior.is_none(),
                     walk_budget,
                 );
+            // A percentage minimum can hold here, and the base of an item that flexes is its
+            // height without it.
+            let raised = (style.flex_grow > 0. || style.flex_shrink > 0.)
+                && item.metrics.min[1] > item.metrics.edges[1];
             let single_pass_row = self.c.main == 0
                 && matches!(parent.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
                 && self.space.fragmentainer.is_none()
@@ -485,7 +489,7 @@ impl Layout {
                         unreachable!("a block-axis flex basis needs a block measurement")
                     };
                     space.ignore_own_size[1] = false;
-                    space.ignore_own_bounds[1] &= fitted_cross || ctx.prior.is_some();
+                    space.ignore_own_bounds[1] &= fitted_cross || raised;
                     q.kind = QuestionKind::Layout(space);
                 }
                 q
@@ -888,6 +892,21 @@ impl Layout {
                 steps += 1;
             };
         }
+        macro_rules! step_cold {
+            () => {
+                if let Some(step) = self.step_cold_loop(
+                    ctx,
+                    parent,
+                    budget,
+                    &mut steps,
+                    limit,
+                    #[cfg(debug_assertions)]
+                    &mut before_scroll,
+                ) {
+                    finish_return!(step);
+                }
+            };
+        }
 
         // Handle resuming from a child answer or a cold phase without a full jump table.
         match self.phase {
@@ -941,17 +960,7 @@ impl Layout {
                     finish_return!(error.into());
                 }
                 if !matches!(self.phase, Phase::Place) {
-                    if let Some(step) = self.step_cold_loop(
-                        ctx,
-                        parent,
-                        budget,
-                        &mut steps,
-                        limit,
-                        #[cfg(debug_assertions)]
-                        &mut before_scroll,
-                    ) {
-                        finish_return!(step);
-                    }
+                    step_cold!();
                 }
             }
             Phase::Collect
@@ -963,17 +972,7 @@ impl Layout {
             | Phase::Place
             | Phase::Finish => {}
             _ => {
-                if let Some(step) = self.step_cold_loop(
-                    ctx,
-                    parent,
-                    budget,
-                    &mut steps,
-                    limit,
-                    #[cfg(debug_assertions)]
-                    &mut before_scroll,
-                ) {
-                    finish_return!(step);
-                }
+                step_cold!();
             }
         }
 
@@ -1155,22 +1154,10 @@ impl Layout {
                     }
                     self.line = 0;
                     self.i = 0;
-                    let has_pos = self
-                        .extras
-                        .as_deref()
-                        .is_some_and(|e| !e.positioned.is_empty());
-                    let has_oof = self
-                        .extras
-                        .as_deref()
-                        .is_some_and(|e| !e.pending_oof.is_empty());
-                    self.phase = if !self.lines.is_empty() {
-                        Phase::Pack
-                    } else if has_pos {
-                        Phase::Positioned
-                    } else if has_oof {
-                        Phase::ResolvePositioned
+                    self.phase = if self.lines.is_empty() {
+                        self.after_lines()
                     } else {
-                        Phase::Finish
+                        Phase::Pack
                     };
                     break;
                 }
@@ -1204,17 +1191,7 @@ impl Layout {
                     && l.hypothetical.raw() > i64::from(self.main.raw())
                 {
                     self.phase = Phase::Minimum;
-                    if let Some(step) = self.step_cold_loop(
-                        ctx,
-                        parent,
-                        budget,
-                        &mut steps,
-                        limit,
-                        #[cfg(debug_assertions)]
-                        &mut before_scroll,
-                    ) {
-                        finish_return!(step);
-                    }
+                    step_cold!();
                     continue;
                 }
                 self.phase = Phase::Resolve;
@@ -1321,21 +1298,9 @@ impl Layout {
                     if self.i == end {
                         self.line += 1;
                         if self.line == self.lines.len() {
-                            let has_pos = self
-                                .extras
-                                .as_deref()
-                                .is_some_and(|e| !e.positioned.is_empty());
-                            let has_oof = self
-                                .extras
-                                .as_deref()
-                                .is_some_and(|e| !e.pending_oof.is_empty());
-                            if has_pos {
+                            self.phase = self.after_lines();
+                            if matches!(self.phase, Phase::Positioned) {
                                 self.i = 0;
-                                self.phase = Phase::Positioned;
-                            } else if has_oof {
-                                self.phase = Phase::ResolvePositioned;
-                            } else {
-                                self.phase = Phase::Finish;
                             }
                         } else {
                             self.phase = Phase::Pack;
@@ -1359,17 +1324,7 @@ impl Layout {
                             finish_return!(error.into());
                         }
                         if !matches!(self.phase, Phase::Place) {
-                            if let Some(step) = self.step_cold_loop(
-                                ctx,
-                                parent,
-                                budget,
-                                &mut steps,
-                                limit,
-                                #[cfg(debug_assertions)]
-                                &mut before_scroll,
-                            ) {
-                                finish_return!(step);
-                            }
+                            step_cold!();
                         }
                     } else {
                         finish_return!(self.ask_place(ctx, parent, line_cross));
@@ -1383,17 +1338,7 @@ impl Layout {
             self.phase,
             Phase::Positioned | Phase::ResolvePositioned | Phase::PositionedDescendants
         ) {
-            if let Some(step) = self.step_cold_loop(
-                ctx,
-                parent,
-                budget,
-                &mut steps,
-                limit,
-                #[cfg(debug_assertions)]
-                &mut before_scroll,
-            ) {
-                finish_return!(step);
-            }
+            step_cold!();
         }
 
         // 6. Finish.
@@ -1427,6 +1372,15 @@ impl Layout {
         }
 
         finish_return!(FrameStep::Continue);
+    }
+
+    /// The phase once every line is placed.
+    fn after_lines(&self) -> Phase {
+        match self.extras.as_deref() {
+            Some(e) if !e.positioned.is_empty() => Phase::Positioned,
+            Some(e) if !e.pending_oof.is_empty() => Phase::ResolvePositioned,
+            _ => Phase::Finish,
+        }
     }
 
     #[inline(never)]

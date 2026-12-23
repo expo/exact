@@ -82,6 +82,8 @@ type Note = {
 }
 ```
 
+If migration stops, the file stays unchanged. Fix each reported problem and run the command again. With `--json`, each finding has a `range` in the original file. If an error appears only after conversion, the message gives the converted line and column and `range` is `null`.
+
 Then check the app for each platform you ship. A check without a host can pass even when every target refuses the app. For example, check the iOS build with this command.
 
 ```sh
@@ -224,7 +226,7 @@ Exact 3 has no `exactHost()` global in `app.ts`. In `app.contract`, declare `typ
   resource host = readHost(page.platform) as shape string
 ```
 
-`page.platform` is `"web"` in a browser. Native hosts report names such as `"ios"`, `"android"` and `"macos"`. To keep the two values that `exactHost()` returned, add this function to `app.ts`.
+`page.platform` is `"web"` in a browser. Native hosts report names such as `"ios"`, `"android"`, `"macos"` and `"windows"`. To keep the two values that `exactHost()` returned, add this function to `app.ts`.
 
 ```ts
 export function readHost(platform: string): string {

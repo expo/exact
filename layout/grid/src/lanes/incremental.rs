@@ -6,6 +6,7 @@ use crate::simple_inline::support::{check_auto_min_col, publish_childless, solve
 use crate::simple_inline::{plain_item, ItemSolvers};
 use crate::sizing::finalize_simple_tracks;
 use core::cmp::Ordering;
+use core::ops::Range;
 
 pub(super) const MAX_FAST_LANES: usize = 64;
 const MAX_FAST_ITEMS: usize = 16_384;
@@ -264,7 +265,6 @@ fn record_child_obs(
     if cold.recording_obs() {
         let solver = ctx.tree.style(ch).display.child_solver();
         let obs = ColdObs::layout(
-            ctx.arena,
             (p.node, Solver::Grid, my_serial),
             (ch, solver, solved.child_run),
             solved.id,
@@ -451,19 +451,6 @@ impl LanesRun {
     }
 }
 
-/// Whether the previous fragment holds this child as it is.
-fn unchanged(
-    ch: NodeKey,
-    placed: &PlacedChild,
-    ctx: &StepContext<'_>,
-    cold: &ColdContext<'_>,
-) -> bool {
-    !cold.has_patched(ch)
-        && ctx.arena.with(placed.fragment, |f| {
-            f.node == ch && f.key.1 == ctx.tree.epoch(ch)
-        })
-}
-
 /// The range that holds each changed child of `list`, empty and past its end if none did,
 /// and whether every child in the range counts as changed.
 fn changed_range(
@@ -478,7 +465,7 @@ fn changed_range(
     }
     let mut range = (usize::MAX, 0, false);
     for (i, (&ch, placed)) in p.info.children.iter().zip(list.iter()).enumerate() {
-        if !unchanged(ch, placed, ctx, cold) {
+        if !cold.stands(ctx, ch, placed.fragment) {
             range = (range.0.min(i), i + 1, false);
         }
     }
@@ -486,29 +473,27 @@ fn changed_range(
 }
 
 /// Splice any short-circuited overlay fragments in `0..limit` whose indices are outside
-/// `skip_lo..skip_hi`. Returns `false` if any overlay does not match expected geometry.
+/// `skip`. Returns `false` if any overlay does not match expected geometry.
 fn splice_overlays(
-    node: NodeKey,
+    p: &LanesParams<'_>,
     pf: FragmentId,
-    kids: &[NodeKey],
     limit: usize,
-    skip_lo: usize,
-    skip_hi: usize,
+    skip: Range<usize>,
     list: &mut ChildList,
     ctx: &StepContext<'_>,
     cold: &ColdContext<'_>,
 ) -> bool {
-    let Some(overlays) = cold.bookmark_overlays(node, pf) else {
+    let Some(overlays) = cold.bookmark_overlays(p.node, pf) else {
         return true;
     };
     for &idx in overlays {
-        if idx >= limit || (idx >= skip_lo && idx < skip_hi) {
+        if idx >= limit || skip.contains(&idx) {
             continue;
         }
         let Some(&old_placed) = list.get(idx) else {
             return false;
         };
-        let ch = kids[idx];
+        let ch = p.info.children[idx];
         let Some(new_fid) = cold.patched_fragment(ch) else {
             return false;
         };
@@ -553,17 +538,7 @@ fn try_append_grid_lanes(
         return None;
     }
     run.list = run.list.prefix(ctx.arena, prev_len);
-    if !splice_overlays(
-        p.node,
-        pf,
-        kids,
-        prev_len,
-        prev_len,
-        prev_len,
-        &mut run.list,
-        ctx,
-        cold,
-    ) {
+    if !splice_overlays(p, pf, prev_len, 0..0, &mut run.list, ctx, cold) {
         return None;
     }
     run.extend(p, prev_len, ctx, cold, budget)?;
@@ -597,7 +572,7 @@ fn try_patch_grid_lanes(
     let (first_dirty, end_dirty, all_dirty) = changed_range(p, pf, &run.list, ctx, cold);
     // Pure overlay-only turn (no item changed outer geometry): splice overlays in O(|overlays|).
     if first_dirty >= n {
-        if !splice_overlays(p.node, pf, kids, n, n, n, &mut run.list, ctx, cold) {
+        if !splice_overlays(p, pf, n, 0..0, &mut run.list, ctx, cold) {
             return None;
         }
         budget.charge(2);
@@ -613,17 +588,8 @@ fn try_patch_grid_lanes(
         return None;
     }
 
-    if !splice_overlays(
-        p.node,
-        pf,
-        kids,
-        n,
-        first_dirty,
-        end_dirty,
-        &mut run.list,
-        ctx,
-        cold,
-    ) {
+    let dirty = first_dirty..end_dirty;
+    if !splice_overlays(p, pf, n, dirty, &mut run.list, ctx, cold) {
         return None;
     }
 
@@ -663,7 +629,7 @@ fn try_patch_grid_lanes(
         let at = p.pick(&run.state, cs)?;
         let old_rec = rec.items.get(i)?;
         let old_placed = *run.list.get(i)?;
-        let in_dirty = i < end_dirty && (all_dirty || !unchanged(ch, &old_placed, ctx, cold));
+        let in_dirty = i < end_dirty && (all_dirty || !cold.stands(ctx, ch, old_placed.fragment));
         let old_lane = old_rec.start_lane as usize;
         let old_span = old_rec.span as usize;
         let same_width = at.span == old_span
@@ -679,9 +645,8 @@ fn try_patch_grid_lanes(
                     y: unit(i64::from(old_placed.offset.y.raw()) + dy),
                 };
                 // An item wider than its lane can stay inside the box in one lane only.
-                if dx > 0
-                    && new_off.x + ctx.arena.with(old_placed.fragment, |f| f.size.width) > width
-                {
+                let end = new_off.x + ctx.arena.with(old_placed.fragment, |f| f.size.width);
+                if new_off.x < ZERO || end > width {
                     return None;
                 }
                 run.list.replace(

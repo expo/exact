@@ -73,6 +73,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub hover: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub key_capture: bool,
+    #[cfg(all(exact_native, exact_host_appkit))]
+    paste: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
     #[cfg(all(exact_native, exact_host_appkit))]
@@ -229,6 +231,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             hover: false,
             #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
             key_capture: _uses.contains_key("handlers.event.keycapture"),
+            #[cfg(all(exact_native, exact_host_appkit))]
+            paste: has("handlers.event.paste"),
             #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
             bubbling_keys: exact_core_plan::bubbling_keys(plan),
             #[cfg(all(exact_native, exact_host_appkit))]
@@ -420,6 +424,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .items
                 .push(self.row_with_site(core, host, site_pair, &mut tables.sides)?);
             core.table_work().count(|c| c.sites_projected += 1);
+        }
+        if !self.plan.route_splits.is_empty() {
+            // At most one entry is a pane, and its visit bit sorts it last.
+            if let Some((visit, (mut entry, url))) = tables.sides.entries.pop_last() {
+                if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
+                    structure::unstack_if_absent(&mut entry);
+                }
+                tables.sides.entries.insert(visit, (entry, url));
+            }
         }
         if self.back_guards && !tables.sides.entries.is_empty() {
             structure::apply_back_guards(
@@ -1114,13 +1127,16 @@ impl<const SELECT: u32> Sites<SELECT> {
             _ => (flags, (0, 0)),
         };
         #[cfg(all(feature = "painted-range", not(any(exact_native, exact_core_no_std))))]
-        if kind == Kind::Range {
+        if matches!(kind, Kind::Range | Kind::Checkbox | Kind::Switch) {
             use crate::forms::FormState;
-            if let Some(FormState::Range {
-                value, min, max, ..
-            }) = FormState::read(kind, &row.properties)
-            {
-                crate::carried::range_position(value, min, max, &mut state);
+            match FormState::read(kind, &row.properties) {
+                Some(FormState::Range {
+                    value, min, max, ..
+                }) => crate::carried::range_position(value, min, max, &mut state),
+                Some(FormState::Toggle { checked, .. }) if checked => {
+                    state.0 |= exact_scene::state::CHECKED;
+                }
+                _ => {}
             }
         }
         #[cfg(exact_native)]
@@ -1318,13 +1334,22 @@ impl<const SELECT: u32> Sites<SELECT> {
             insert(sides, exact_scene::Shortcut::new(node), keys);
         }
         #[cfg(exact_advisory)]
-        if let Some(hint) = carried::button_hint(kind, carried_ref).map_err(fault)? {
+        if let Some(hint) = carried::control_hint(kind, role, carried_ref).map_err(fault)? {
             insert(sides, exact_scene::AdvisoryTitle::new(node), hint);
+        }
+        #[cfg(all(exact_native, exact_host_appkit))]
+        if carried_ref.is_some() || self.paste {
+            let paste = self.paste
+                && site.node_type == NodeType::TextInput as u8
+                && exact_core_plan::handles(
+                    &self.plan,
+                    &self.plan.node(exact_plan::NodesId(site.declaration)),
+                    exact_plan::EventKind::Paste,
+                );
+            crate::carried::keyboard_hints(carried_ref, paste, node, sides);
         }
         #[cfg(exact_native)]
         if let Some(carried) = carried_ref {
-            #[cfg(exact_host_appkit)]
-            crate::carried::keyboard_hints(carried, node, sides);
             #[cfg(not(exact_advisory))]
             if let Some(help) = crate::carried::column_text(carried, PropId::Title) {
                 let help = help.try_string().map_err(fault)?;
@@ -1463,31 +1488,10 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 }
 
-/// The last projection: its tables, each host node's place among their items, and the
-/// rows that decide its navigation entries.
-#[derive(Clone)]
-pub(super) struct Projection {
-    pub(super) rows: exact_core::scene_names::PublishedRows,
-    pub tables: Tables,
-    pub keyed: Keyed,
-    pub(super) stacking_inputs: Option<alloc::rc::Rc<crate::stacking::Retained>>,
-    #[cfg(exact_native)]
-    pub nav: Option<crate::native::Navigation>,
-    #[cfg(exact_native)]
-    pub dialogs: crate::native::Dialogs,
-}
-
-#[cfg(exact_native)]
-impl AsRef<Tables> for Projection {
-    fn as_ref(&self) -> &Tables {
-        &self.tables
-    }
-}
-
 #[path = "publication_helpers.rs"]
 mod helpers;
 use helpers::fault;
-pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Staged};
+pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]

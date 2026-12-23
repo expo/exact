@@ -13,7 +13,7 @@ pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
 pub(crate) use deferred::Deferred;
 mod observe;
 pub(crate) use observe::{
-    parent_summary_eq, Caller, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
+    parent_summary_eq, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
 };
 mod revalidate;
 mod rollback;
@@ -257,8 +257,14 @@ pub(crate) struct TxnState {
     pub(crate) isolated: crate::pages::Pages<u64>,
     scratch_heap: BinaryHeap<(usize, NodeKey)>,
     scratch_queued: NodeMarks,
+    /// A box known to be isolated, if it is the next one read. Its walk to the root is the
+    /// rest of the walk made for the box below it. That box's run wrote no record above
+    /// itself, and the epoch the edit gave this box is read only in the step from below.
+    walked: Option<NodeKey>,
     /// Transient partial multi-question prefix matches during one revalidation pass.
     pub(crate) pending_obs: crate::no_std_collections::HashMap<NodeKey, (Epoch, u64, u8)>,
+    /// The last run before the turn.
+    pub(crate) run_before: u64,
 }
 
 pub(crate) enum Retiring {
@@ -379,6 +385,7 @@ impl LayoutJob {
             self.writes = alloc::collections::VecDeque::new();
         }
         self.state.txn.clear();
+        self.state.txn.run_before = self.state.pass_serial;
         self.tree.clear_shared_dependencies();
         if let Some(table) = &mut self.tree.leaves {
             table.clear_saved(KEPT);
@@ -392,30 +399,38 @@ impl LayoutJob {
     }
     pub fn intern_calc(&mut self, expr: CalcExpression) -> CalcId {
         finished!(self, "intern_calc", "turn", "batch of writes", "layout");
-        for (i, existing) in self.tree.calc.expressions.iter().enumerate() {
-            if existing.px.to_bits() == expr.px.to_bits()
-                && existing.fraction.to_bits() == expr.fraction.to_bits()
-                && existing.percent == expr.percent
-            {
-                return CalcId(i as u32);
-            }
-        }
-        self.tree.calc.insert(expr)
+        let calc = &mut self.tree.calc;
+        calc.find(&[expr]).unwrap_or_else(|| calc.insert(expr))
     }
 
-    /// Add pixels to a length. `auto` counts as none, and a sizing keyword stays as it is.
-    pub fn add_px(&mut self, value: LengthValue, added: f32) -> LengthValue {
-        match value {
-            _ if added == 0. => value,
-            LengthValue::Auto => LengthValue::Px(added),
-            LengthValue::Px(px) => LengthValue::Px(px.max(0.) + added),
-            _ => match value.sum(&self.tree.calc) {
-                Some(mut sum) => {
-                    sum.px += f64::from(added);
-                    LengthValue::Calc(self.intern_calc(sum))
-                }
-                None => value,
-            },
+    /// Adds `added` to a length, whose own pixels count as no less than `least`. `auto` counts
+    /// as none, and a sizing keyword stays as it is.
+    pub fn add_length(
+        &mut self,
+        value: LengthValue,
+        added: LayoutUnit,
+        least: LayoutUnit,
+    ) -> LengthValue {
+        let calc = &self.tree.calc;
+        let own = match value {
+            _ if added == LayoutUnit::ZERO => return value,
+            LengthValue::Px(_) => resolve_length(value, None, calc).ok().flatten(),
+            LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => {
+                let sum = self.tree.calc.add_to_comparison(id, added.to_f64());
+                return LengthValue::Calc(sum);
+            }
+            _ => None,
+        };
+        let mut sum = match value.sum(calc) {
+            Some(sum) => sum,
+            None if value == LengthValue::Auto => CalcExpression::default(),
+            None => return value,
+        };
+        sum.px = own.map_or(sum.px, |own| own.max(least).to_f64()) + added.to_f64();
+        // Single precision holds no 1/64 px from 262,144 px on.
+        match LengthValue::Px(sum.px as f32) {
+            px if px.sum(calc) == Some(sum) => px,
+            _ => LengthValue::Calc(self.intern_calc(sum)),
         }
     }
 
@@ -580,6 +595,7 @@ impl LayoutJob {
 
     /// Before the turn's edit of a box below a root.
     fn begin_edit(&mut self) {
+        self.state.placed.get_mut().clear();
         self.asking().apply_waiting();
         self.ensure_txn_turn();
     }
@@ -590,6 +606,7 @@ impl LayoutJob {
         finished!(self, "begin_txn", "layout");
         self.cancel();
         self.settle();
+        self.state.txn.run_before = self.state.pass_serial;
         self.state.txn.active = true;
         self.state.txn.turn_begun = false;
         self.state.txn.flushed_since_turn = false;
@@ -745,6 +762,7 @@ impl LayoutJob {
             return;
         }
         in_turn!(self, "txn_set_style");
+        self.state.placed.get_mut().clear();
         if self.state.deferred.waiting.iter().all(|r| r.root != key) {
             self.asking().apply_waiting();
         }
@@ -1059,15 +1077,31 @@ impl LayoutJob {
     /// Run a single isolated question on `node` (preserving `space.layout_root`) without
     /// updating `self.state.accepted` or running `ReceiptDiffJob`. `joins` is the
     /// serial its run shares with those of the parent's other questions.
-    async fn run_isolated(
-        &mut self,
+    fn run_isolated<'a>(
+        &'a mut self,
         node: NodeKey,
         solver: Solver,
         kind: QuestionKind,
         joins: Option<u64>,
-        slices: &LayoutCheckpoints,
-        counts: &mut RevalidationResult,
-    ) -> Result<FrameAnswer, LayoutRefusal> {
+        slices: &'a LayoutCheckpoints,
+        counts: &'a mut RevalidationResult,
+    ) -> impl core::future::Future<Output = Result<FrameAnswer, LayoutRefusal>> + 'a {
+        // The question is asked here: the future would hold its space as long as it runs.
+        let asked = self.ask_isolated(Question { solver, node, kind }, joins);
+        async move {
+            asked?;
+            let step = |budget: &mut Budget| {
+                let before = budget.spent;
+                let answer = self.step_until_answer(budget, counts);
+                counts.spent = counts.spent.saturating_add(budget.spent - before);
+                answer.transpose()
+            };
+            slices.advance(step).await
+        }
+    }
+
+    fn ask_isolated(&mut self, root_q: Question, joins: Option<u64>) -> Result<(), LayoutRefusal> {
+        let node = root_q.node;
         self.state.last_root_run_serial = 0;
         let mut work = self.state.work();
         work.joins = joins;
@@ -1081,7 +1115,7 @@ impl LayoutJob {
         if !work.record_observations && !deferred {
             self.state.deferred.roots.push(node);
         }
-        let env = match &kind {
+        let env = match &root_q.kind {
             QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.env,
             QuestionKind::Intrinsic(input) => input.env,
         };
@@ -1094,7 +1128,6 @@ impl LayoutJob {
         if resizes {
             work.intrinsic_memos.remove(&node);
         }
-        let root_q = Question { solver, node, kind };
         if self.state.bookmarks.get(&node).is_some()
             && !self.tree.style(node).display.is_grid_lanes()
         {
@@ -1103,14 +1136,7 @@ impl LayoutJob {
             work.pending_ask = Some(root_q);
         }
         self.state.current = Some(work);
-        slices
-            .advance(|budget| {
-                let before = budget.spent;
-                let answer = self.step_until_answer(budget, counts);
-                counts.spent = counts.spent.saturating_add(budget.spent - before);
-                answer.transpose()
-            })
-            .await
+        Ok(())
     }
 
     /// Step an isolated `Work` until its root stack finishes and yields `FrameAnswer`.
@@ -1242,14 +1268,10 @@ impl LayoutJob {
                 break;
             };
             node = obs.parent();
-            if !obs.has_patched_descendant {
+            if obs.held != Held::Below {
                 self.state.save_observed_for_txn(id);
                 self.state.any_patched_descendant = true;
-                self.state
-                    .caches
-                    .observation_mut(&id)
-                    .unwrap()
-                    .has_patched_descendant = true;
+                self.state.caches.observation_mut(&id).unwrap().held = Held::Below;
             }
             walked += 1;
             if walked % LEVELS == 0 {
@@ -1260,47 +1282,63 @@ impl LayoutJob {
 
     /// Read the currently accepted fragment for `node` (works for both layout roots and
     /// short-circuited subtrees). Public for tests.
+    ///
+    /// What is recorded of the box can be of another layout: one that its parent tried, or one
+    /// from before the parent answered from an earlier layout. So it is found in the layout of
+    /// the box above it, and kept with those above until the next operation: reading many
+    /// boxes takes a step for each, whatever their depth.
+    /// A box moved or given another `position` in the open turn can have none until its layout.
     pub fn accepted_fragment(&self, node: NodeKey) -> Option<FragmentId> {
-        let recorded = |key: &NodeKey| {
-            self.state
-                .caches
-                .observation(key)
-                .and_then(|o| o.accepted())
-        };
-        if let Some(fragment) = self.state.deferred.placed(node).or_else(|| recorded(&node)) {
-            return Some(fragment);
-        }
         if !self.tree.contains(node) {
             return None;
         }
-        // A first layout records no observation below its root (LLP 1186.006 D1). The box is
-        // found in the layout of its nearest ancestor that has one: from there, down the
-        // child lists to the fragment that names it. A positioned box is placed by its
-        // containing block, which can be above its parent, so each child list is searched
-        // for the deepest box still on the path.
-        let mut path = alloc::vec![node];
-        let mut fragment = loop {
-            let parent = self.tree.parent(*path.last()?)?;
-            if let Some(fragment) = recorded(&parent) {
-                break fragment;
+        let mut placed = self.state.placed.borrow_mut();
+        let (mut path, mut at) = (alloc::vec![], node);
+        while !placed.contains_key(&at) {
+            if let Some(root) = self.state.accepted_roots.get(&at) {
+                placed.insert(at, Some(root.2));
+                break;
             }
-            path.push(parent);
-        };
-        let arena = self.arena();
-        while !path.is_empty() {
-            let (at, child) = arena.with(fragment, |f| {
-                f.children
-                    .iter()
-                    .filter_map(|placed| {
-                        let child = self.published_child(placed.fragment);
-                        let named = arena.with(child, |c| c.node);
-                        path.iter().position(|&n| n == named).map(|at| (at, child))
-                    })
-                    .min_by_key(|&(at, _)| at)
-            })?;
-            path.truncate(at);
-            fragment = child;
+            path.push(at);
+            at = self.tree.parent(at)?;
         }
-        Some(fragment)
+        for &next in path.iter().rev() {
+            let found = self.placed_above(next, &placed);
+            placed.insert(next, found);
+        }
+        placed[&node]
+    }
+
+    /// Finds `node` in the layout of the nearest box above it that has one, or, if it is
+    /// positioned, of any box above it: its containing block places it.
+    fn placed_above(
+        &self,
+        node: NodeKey,
+        placed: &crate::no_std_collections::HashMap<NodeKey, Option<FragmentId>>,
+    ) -> Option<FragmentId> {
+        let arena = self.arena();
+        let position = self.tree.style(node).position;
+        let mut index = self.tree.child_index(node);
+        let mut above = self.tree.parent(node);
+        while let Some(at) = above {
+            if let Some(&Some(fragment)) = placed.get(&at) {
+                let found = arena.with(fragment, |f| {
+                    let is = |placed: &PlacedChild| {
+                        let child = self.published_child(placed.fragment);
+                        arena.with(child, |c| c.node == node).then_some(child)
+                    };
+                    // Hidden boxes before it are not in the list.
+                    let before = |i| (0..=i).rev().filter_map(|i| f.children.get(i));
+                    let near = index.and_then(|i| before(i).find_map(is));
+                    near.or_else(|| f.children.iter().find_map(is))
+                });
+                if found.is_some() || !matches!(position, Position::Absolute | Position::Fixed) {
+                    return found;
+                }
+            }
+            index = None;
+            above = self.tree.parent(at);
+        }
+        None
     }
 }

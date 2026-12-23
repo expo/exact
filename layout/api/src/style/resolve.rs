@@ -3,6 +3,13 @@ use super::*;
 use crate::MinMaxSizes;
 
 impl BoxStyle {
+    /// A parent can read the host's ratio before it measures the leaf.
+    /// Size containment suppresses that ratio at both reads (CSS Containment 2 §3.1).
+    pub fn preferred_ratio(&self) -> Result<Option<AspectRatio>, UnitDiagnostic> {
+        Ok(AspectRatio::preferred(self.aspect_ratio)?
+            .filter(|_| !self.leaf_sizing.ratio_from_host() || self.size_containment().is_none()))
+    }
+
     /// Transfer a border-box size through the preferred ratio in the
     /// authored sizing box. A posted gutter lies inside that box.
     pub fn transfer_border_size(
@@ -55,6 +62,80 @@ impl BoxStyle {
         self.size[axis].is_stretch()
             || self.min_size[axis].is_stretch()
             || self.max_size[axis].is_stretch()
+    }
+
+    /// Before a flex item merges its preferred sizes with flex-specific keywords,
+    /// both representations can require intrinsic measurement.
+    pub fn has_item_keywords(&self) -> bool {
+        self.flex_item_keywords != FlexItemKeywords::default()
+            || self.uses_intrinsic_keyword(0)
+            || self.size[1].is_intrinsic_keyword()
+    }
+
+    #[inline]
+    pub fn needs_general_sizing(&self) -> bool {
+        // An intrinsic block limit can depend on the distributed main size.
+        self.uses_stretch(0)
+            || self.size[1].is_stretch()
+            || matches!(self.min_size[1], LengthValue::Keyword(_))
+            || matches!(self.max_size[1], LengthValue::Keyword(_))
+            || matches!(self.flex_basis, LengthValue::Keyword(_))
+    }
+
+    /// Whether no scrollbar gutter takes room, and no scroll container aligns baselines.
+    #[inline]
+    pub fn has_no_gutter(&self) -> bool {
+        self.gutter_extent(0) == LayoutUnit::ZERO
+            && self.gutter_extent(1) == LayoutUnit::ZERO
+            && !(self.is_scroll_container() && self.align_items == AlignItems::Baseline)
+    }
+
+    /// Whether the cold flex path can lay out a container of this style, whatever it holds.
+    pub fn is_simple_flex(&self) -> bool {
+        self.display == Display::Flex
+            && self.writing == Writing::default()
+            && matches!(self.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
+            && self.has_no_gutter()
+            && self.block.is_none()
+            && !self.uses_intrinsic_keyword(0)
+            && !self.needs_general_sizing()
+    }
+
+    /// Whether the cold flex path can place and size an in-flow item of this style.
+    pub fn is_plain_item(&self) -> bool {
+        matches!(self.position, Position::Static | Position::Relative)
+            && self.order == 0
+            && self.float == FloatSide::None
+            && self.writing == Writing::default()
+            && self.block.is_none()
+            && !self.has_item_keywords()
+            && !self.needs_general_sizing()
+    }
+
+    /// The yes answers of `is_simple_flex` and `is_plain_item` that one short look at a style
+    /// proves, for `SubtreeHints::node_flags`. Every style write pays for it.
+    #[inline]
+    pub(crate) fn cold_flex_flags(&self) -> u8 {
+        let keyword = |v: &LengthValue| matches!(v, LengthValue::Keyword(_));
+        let keywords = keyword(&self.size[0])
+            | keyword(&self.size[1])
+            | keyword(&self.min_size[0])
+            | keyword(&self.min_size[1])
+            | keyword(&self.max_size[0])
+            | keyword(&self.max_size[1])
+            | keyword(&self.flex_basis);
+        if keywords | self.block.is_some() || self.writing != Writing::default() {
+            return 0;
+        }
+        let flex = self.display == Display::Flex
+            && self.flex_wrap != FlexWrap::WrapReverse
+            && self.has_no_gutter();
+        let item = matches!(self.position, Position::Static | Position::Relative)
+            & (self.order == 0)
+            & (self.float == FloatSide::None)
+            & (self.flex_item_keywords == FlexItemKeywords::default());
+        (u8::from(flex) * SubtreeHints::NODE_SIMPLE_FLEX)
+            | (u8::from(item) * SubtreeHints::NODE_PLAIN_ITEM)
     }
 }
 
@@ -408,7 +489,7 @@ impl crate::ConstraintSpace {
     }
 
     /// Resolve a preferred size or limit to the border box (CSS Sizing 4 §3.2).
-    #[inline(never)]
+    #[inline(always)]
     pub fn border_size(
         &self,
         style: &BoxStyle,
@@ -420,6 +501,18 @@ impl crate::ConstraintSpace {
         if value == LengthValue::Auto {
             return Ok(None);
         }
+        self.border_size_given(style, axis, value, edges, calc)
+    }
+
+    #[inline(never)]
+    fn border_size_given(
+        &self,
+        style: &BoxStyle,
+        axis: usize,
+        value: LengthValue,
+        edges: LayoutUnit,
+        calc: &CalcTable,
+    ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
         let basis = self.percent_basis[axis];
         if value.is_stretch() {
             if let Some(room) = self.stretch_fit[axis] {
@@ -631,6 +724,11 @@ fn resolve_edges_slow<const SIGNED: bool>(
         resolve_edge::<SIGNED>(values[2], basis, calc)?,
         resolve_edge::<SIGNED>(values[3], basis, calc)?,
     ])
+}
+
+#[inline]
+pub fn all_zero_edges(edges: &[LengthValue; 4]) -> bool {
+    edges[0].is_zero_px() && edges[1].is_zero_px() && edges[2].is_zero_px() && edges[3].is_zero_px()
 }
 
 /// Resolve four non-negative edge lengths (such as padding) against a shared basis.

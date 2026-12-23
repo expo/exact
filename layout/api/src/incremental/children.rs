@@ -2,7 +2,7 @@
 //! The bookmark owns no fragment. The accepted observation must still own that
 //! exact answer. Independent scroll rows can follow a change of port
 //! height or padding that preserves the width available to each row.
-use super::{Missed, ObservedNode};
+use super::{Held, Missed, ObservedNode};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -64,6 +64,9 @@ impl Marks for Pages<Box<Bookmark>> {
         self.find_mut(node).map(|mark| &mut **mark)
     }
     fn insert(&mut self, node: NodeKey, mark: Bookmark) -> Option<Bookmark> {
+        if let Some(old) = self.find_mut(&node) {
+            return Some(core::mem::replace(old, mark));
+        }
         Pages::insert(self, node, Box::new(mark)).map(|old| *old)
     }
     fn overlay(&mut self, node: &NodeKey, child: usize) {
@@ -111,6 +114,7 @@ impl Bookmarks {
             .0
             .get_or_insert_with(|| Box::<Pages<Box<Bookmark>>>::default())
             .insert(node, mark)
+            .filter(|old| !old.overlays.is_empty())
         {
             arena.retire_values(old.overlays);
         }
@@ -261,7 +265,7 @@ impl StepContext<'_> {
         let obs = prior.caches.observation(&child)?;
         if obs.parent() != Some(self.node)
             || obs.parent_run != prior.serial
-            || obs.has_patched_descendant
+            || obs.held == Held::Below
             || obs.missed != Missed::Nothing
             || obs.standing != 0
         {
@@ -300,7 +304,7 @@ impl SavedChildren<'_> {
         let replacement = self.state.patched_live.get(&self.node);
         if obs.accepted() != Some(mark.fragment)
             || obs.run_serial != mark.serial
-            || obs.has_patched_descendant
+            || obs.held == Held::Below
             || replacement.is_some_and(|(live, _)| *live != mark.fragment)
             || mark.first != usize::MAX
             || !mark.overlays.is_empty()
@@ -459,6 +463,19 @@ impl SavedChildren<'_> {
 }
 
 impl crate::job::JobState {
+    /// Before `node` is measured. At a new epoch that replaces the records of its children, and
+    /// the next layout must not go on with the run that made the accepted one.
+    fn measure_anew(&mut self, tree: &dyn LayoutTree, node: NodeKey) {
+        let obs = self.caches.observation(&node);
+        let made = obs.filter(|obs| obs.run_serial != 0 && !obs.mixed());
+        let made = made.and_then(|obs| obs.accepted());
+        let epoch = tree.epoch(node);
+        if made.is_some_and(|id| self.arena.with(id, |f| f.key.1) != epoch) {
+            self.save_observed_for_txn(node);
+            self.caches.observation_mut(&node).unwrap().set_mixed(true);
+        }
+    }
+
     /// Enters the frame on top of the stack. The frame of a layout question in a
     /// recording layout can use saved placements. Only a resume under the
     /// same constraints keeps the child questions. A frame with more to read is
@@ -498,6 +515,8 @@ impl crate::job::JobState {
                     self.pass_serial = self.pass_serial.wrapping_add(1).max(1);
                     self.pass_serial
                 });
+            } else {
+                self.measure_anew(tree, node);
             }
         }
         self.bookmarks.remove(&self.arena, &node);
@@ -579,7 +598,7 @@ impl LayoutJob {
                         self.state.arena.with(id, |f| f.key.1) == self.tree.epoch(parent)
                     })))
             || above.run_serial != obs.parent_run
-            || isolating && (obs.missed != Missed::Nothing || above.mixed)
+            || isolating && (obs.missed != Missed::Nothing || above.mixed())
         {
             return Err(false);
         }
