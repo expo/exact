@@ -13,4 +13,8 @@ public final class RenderNode {
     }
 
     public void endRecording() {}
+
+    public boolean setRenderEffect(RenderEffect effect) {
+        return true;
+    }
 }

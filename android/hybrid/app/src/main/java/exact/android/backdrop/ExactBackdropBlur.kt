@@ -95,33 +95,41 @@ internal class ExactBackdropBlur {
     }
 
     /**
-     * Record, for each of the canvas's [boxes], the scene [drawBehind] draws before it and the
-     * blurred bands over the box's rect. Not [live] (a predictive back preview) draws no blur.
+     * Record the blur of each of the canvas's [boxes]. A predictive back preview (not [live]) moves
+     * its pages, so a box keeps the blur it last showed. HWUI drops the recording of a covered page,
+     * whose boxes record once more when the preview uncovers it. [surfaceColor] is the host's own.
      */
     fun prepare(
-        scene: SceneState, surface: Int, view: View, density: Float, live: Boolean,
+        scene: SceneState, surface: Int, view: View, density: Float, live: Boolean, surfaceColor: Int,
         drawBehind: (Canvas) -> Unit,
     ) {
         blocked.clear()
-        for (entry in entries.values) entry.recorded = false
-        if (Build.VERSION.SDK_INT < 31 || !live || view.width < 1 || view.height < 1) return
+        for (entry in entries.values) entry.recorded = !live && entry.bands[0].hasDisplayList()
+        if (Build.VERSION.SDK_INT < 31 || view.width < 1 || view.height < 1) return
+        // The page may leave its ground to the window. A blur of ink alone would leave the sharp
+        // ink visible through it.
+        val ground = ground(view) ?: surfaceColor
+        record(scene, surface, view.width, view.height, density) { behind ->
+            behind.drawColor(ground)
+            drawBehind(behind)
+        }
+    }
+
+    /** Record what [drawBehind] draws before each box, and its blurred bands over the box's rect. */
+    fun record(
+        scene: SceneState, surface: Int, viewW: Int, viewH: Int, density: Float,
+        drawBehind: (Canvas) -> Unit,
+    ) {
         await(scene, surface)
-        val ground = ground(view)
         while (pending.isNotEmpty()) {
-            val box = pass(view.width, view.height) { behind ->
-                // The page may leave its ground to the window. A blur of ink alone would leave the
-                // sharp ink visible through it.
-                behind.drawColor(ground)
-                drawBehind(behind)
-            }
-            val entry = entries[box] ?: break
-            if (boxW > 0 && boxH > 0 && place.invert(place)) record(entry, density)
+            val entry = entries[pass(viewW, viewH, drawBehind)] ?: break
+            if (boxW > 0 && boxH > 0 && place.invert(place)) recordBands(entry, density)
         }
         pending.clear()
     }
 
-    /** The window's colour, or that of a sheet's card. */
-    private fun ground(view: View): Int = generateSequence(view) { it.parent as? View }
+    /** The window's colour, or that of a sheet's card. A shown activity has dropped its window's. */
+    private fun ground(view: View): Int? = generateSequence(view) { it.parent as? View }
         .mapNotNull { shown ->
             when (val ground = shown.background) {
                 is ColorDrawable -> ground.color
@@ -129,18 +137,18 @@ internal class ExactBackdropBlur {
                 else -> null
             }
         }
-        .firstOrNull { Color.alpha(it) == 255 } ?: Color.TRANSPARENT
+        .firstOrNull { Color.alpha(it) == 255 }
 
-    fun await(scene: SceneState, surface: Int) {
+    private fun await(scene: SceneState, surface: Int) {
         for (box in boxes(scene, surface)) {
-            pending.add(box.id)
+            if (entries[box.id]?.recorded != true) pending.add(box.id)
             var node: SceneNode? = box
             while (node != null && blocked.add(node.id)) node = scene.nodes[node.parentId]
         }
     }
 
     /** Record in [spare] what [drawBehind] draws before the next box. Its id, or 0 when none is drawn. */
-    fun pass(viewW: Int, viewH: Int, drawBehind: (Canvas) -> Unit): Int {
+    private fun pass(viewW: Int, viewH: Int, drawBehind: (Canvas) -> Unit): Int {
         spare.setPosition(0, 0, viewW, viewH)
         val canvas = spare.beginRecording(viewW, viewH)
         recording = true
@@ -154,6 +162,14 @@ internal class ExactBackdropBlur {
         }
     }
 
+    /**
+     * Whether [id] holds the box this pass stops at. The blur is drawn inside that group, which
+     * fades it, so the recording leaves the group unfaded.
+     */
+    fun holds(scene: SceneState, id: Int): Boolean = recording && pending.any { box ->
+        generateSequence(scene.nodes[box]) { scene.nodes[it.parentId] }.any { it.id == id }
+    }
+
     /** Whether [id] is the box this pass stops at. [canvas] is in the box's own coordinates. */
     @Suppress("DEPRECATION")
     fun reaches(canvas: Canvas, id: Int, wPx: Float, hPx: Float): Boolean {
@@ -165,7 +181,7 @@ internal class ExactBackdropBlur {
         return true
     }
 
-    private fun record(entry: Entry, density: Float) {
+    private fun recordBands(entry: Entry, density: Float) {
         entry.backdrop = spare.also { spare = entry.backdrop }
         val resized = entry.w != boxW || entry.h != boxH || entry.density != density
         for ((k, band) in entry.bands.withIndex()) {

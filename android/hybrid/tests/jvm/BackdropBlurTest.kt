@@ -1,14 +1,26 @@
 package exact.android
 
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RenderNode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 
 /** Which canvas records each `progressive-blur` box, in which order, and how strong it is. */
 object BackdropBlurTest {
+    private class Screen : Canvas() {
+        var bands = 0
+
+        override fun isHardwareAccelerated() = true
+
+        override fun drawRenderNode(node: RenderNode) {
+            bands++
+        }
+    }
+
     private fun requireEquals(expected: Any?, actual: Any?, label: String) {
         if (expected != actual) throw AssertionError("$label: expected <$expected>, got <$actual>")
     }
@@ -48,20 +60,34 @@ object BackdropBlurTest {
         requireEquals(listOf(2), ids(0), "the page's boxes")
         requireEquals(listOf(5), ids(3), "the sheet's boxes")
 
-        // The page paints 7 and then 2 over it, though the plan lists 2 first.
+        // The page paints 7 and then 2 over it, though the plan lists 2 first. 8 holds only 2.
+        val primitives = CanvasPrimitives(
+            1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+        )
+        scene.add(6, 1, 0f, 200f)
         scene.add(7, 1, 0f, 0f)
+        scene.add(8, 1, 0f, 0f)
+        scene.nodes.getValue(2).parentId = 8
         blur.applyTail(tail(2 to 16f, 5 to 16f, 7 to 16f), whole = true)
-        blur.await(scene, 0)
-        val passes = List(3) {
+        val passes = mutableListOf<List<Int>>()
+        val unfaded = mutableListOf<Boolean>()
+        fun page(canvas: Canvas) {
             val painted = mutableListOf<Int>()
-            blur.pass(400, 800) { canvas ->
-                for (id in listOf(1, 7, 2, 6)) {
-                    if (!blur.stopped && !blur.reaches(canvas, id, 100f, 50f)) painted += id
-                }
-            } to painted
+            for (id in listOf(1, 7, 8, 2, 6)) {
+                if (blur.stopped) break
+                if (id == 8) unfaded += blur.holds(scene, id)
+                val node = scene.nodes.getValue(id)
+                if (!primitives.drawBackdropBlur(canvas, scene, node, node.width, node.height, false)) painted += id
+            }
+            passes += painted
         }
-        requireEquals(listOf(7 to listOf(1), 2 to listOf(1, 7), 0 to listOf(1, 7, 2, 6)), passes, "passes")
-        requireEquals(false, blur.reaches(Canvas(), 2, 100f, 50f), "a box outside a pass")
+        blur.record(scene, 0, 400, 800, 1f, ::page)
+        requireEquals(listOf(listOf(1), listOf(1, 7, 8)), passes, "what each recording holds")
+        val screen = Screen()
+        page(screen)
+        requireEquals(listOf(1, 7, 8, 2, 6), passes.last(), "what the screen shows")
+        requireEquals(8, screen.bands, "bands drawn for two boxes")
+        requireEquals(listOf(true, false), unfaded, "the group around 2 is unfaded only while 2 is recorded")
 
         for (deviation in listOf(4f, 16f, 100f)) {
             val drawn = 0.57735f * blur.platformRadius(deviation) + 0.5f

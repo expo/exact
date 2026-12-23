@@ -699,13 +699,13 @@ class ExactCanvasView(
                 val root = scene.nodeById(onlyRoot)
                 if (root != null) {
                     if (EXACT_BACKDROP_BLUR_ENABLED) {
-                        scene.backdrops.prepare(scene, onlyRoot, this, density, true) { drawDialog(it, root) }
+                        scene.backdrops.prepare(scene, onlyRoot, this, density, true, themeState.surfaceArgb(isDarkMode)) { drawDialog(it, root) }
                     }
                     drawDialog(canvas, root)
                 }
             } else {
                 if (EXACT_BACKDROP_BLUR_ENABLED) {
-                    scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null) { drawPage(it) }
+                    scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null, themeState.surfaceArgb(isDarkMode)) { drawPage(it) }
                 }
                 drawPage(canvas)
                 if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
@@ -878,6 +878,8 @@ class ExactCanvasView(
         }
 
         if (ExactPredictiveBack.ENABLED && isOutgoingPreview && pbFrame != null) {
+            // The page draws into a snapshot node, which a recording must not hold: it draws the blur.
+            if (scene.backdrops.recording) return
             ensurePbRender().drawOutgoingPreview(
                 canvas, scene, node, isDarkMode, xPx, yPx, wPx, hPx,
                 colClipWPx, height.toFloat(), pbFrame, hasVideoDescendant,
@@ -901,7 +903,7 @@ class ExactCanvasView(
             if (colClipWPx > 0f) {
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
             }
-            if (gt.opacity < 0.999f && !isOverlayLeaf) {
+            if (gt.opacity < 0.999f && !isOverlayLeaf && !scene.backdrops.holds(scene, node.id)) {
                 if (!suppressVideoPunch) {
                     if (hasVideoDescendant) invokePreLayerPunch(videoPreLayerPunch, canvas, node, wPx, hPx)
                     if (hasNativeViewDescendant) invokePreLayerPunch(nativeViewPreLayerPunch, canvas, node, wPx, hPx)
@@ -950,14 +952,13 @@ class ExactCanvasView(
         hasVideoDescendant: Boolean = videoAncestorCheck?.invoke(node.id) == true,
         suppressVideoPunch: Boolean = false,
     ) {
-        if (EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.reaches(canvas, node.id, wPx, hPx)) return
         // Avoid isolating KIND_VIDEO inside saveLayerAlpha; TextureView applies effective opacity
         // directly. When an ancestor opens saveLayerAlpha around a video descendant, punch the
         // video hole on the enclosing canvas first so restoring the alpha layer does not leave
         // opaque root pixels hiding the TextureView underneath.
         val isOverlayLeaf = node.kind == KIND_VIDEO || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
-        val alphaSave = if (node.opacity < 0.999f && !isOverlayLeaf) {
+        val alphaSave = if (node.opacity < 0.999f && !isOverlayLeaf && !scene.backdrops.holds(scene, node.id)) {
             if (!suppressVideoPunch) {
                 if (hasVideoDescendant) invokePreLayerPunch(videoPreLayerPunch, canvas, node, wPx, hPx)
                 if (hasNativeViewDescendant) invokePreLayerPunch(nativeViewPreLayerPunch, canvas, node, wPx, hPx)
@@ -971,12 +972,7 @@ class ExactCanvasView(
         val shouldPunch = !suppressVideoPunch && wPx > 0f && hPx > 0f &&
             ((node.kind == KIND_VIDEO && renderRootOverride == 0) ||
                 (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW))
-        if (EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.drawn(node.id)) {
-            val save = canvas.save()
-            if (hasRadius) primitives.clipCorners(canvas, node, wPx, hPx)
-            scene.backdrops.draw(canvas, node.id)
-            canvas.restoreToCount(save)
-        }
+        if (EXACT_BACKDROP_BLUR_ENABLED && primitives.drawBackdropBlur(canvas, scene, node, wPx, hPx, hasRadius)) return
         if (shouldPunch) {
             punchVideoShape(canvas, node, wPx, hPx)
         } else if ((node.bgColor != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))) && wPx > 0f && hPx > 0f && !isOccludedByOpaqueChild(node, hasRadius)) {

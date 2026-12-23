@@ -210,6 +210,18 @@ internal class CanvasPrimitives(
         canvas.restoreToCount(save)
     }
 
+    /** Draw the box's blurred backdrop under its own paint. True when the recorded pass stops here. */
+    fun drawBackdropBlur(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean): Boolean {
+        val blur = scene.backdrops
+        if (blur.reaches(canvas, node.id, wPx, hPx)) return true
+        if (!blur.drawn(node.id)) return false
+        val save = canvas.save()
+        if (hasRadius) clipCorners(canvas, node, wPx, hPx)
+        blur.draw(canvas, node.id)
+        canvas.restoreToCount(save)
+        return false
+    }
+
     fun drawBackground(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
         if (!EXACT_GRADIENTS_ENABLED || (node.bgColor != 0 && !scene.gradients.isOpaque(node.id))) {
             val blurred = MATERIAL_BACKDROPS && node.backdrop != null && drawBackdrop(
