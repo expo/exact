@@ -75,7 +75,6 @@ fn error(operation: &str) -> String {
 mod composition;
 #[cfg(feature = "quads")]
 mod quads;
-#[cfg(feature = "warp")]
 mod retained;
 
 #[cfg(feature = "warp")]
@@ -1133,21 +1132,13 @@ fn engine<C: crate::Sources>(
     })
 }
 
-// The shared painter stores opaque 0xFFRRGGBB pixels. A negative height
-// selects top-down rows, so the DIB needs no conversion or row reversal.
 #[cfg(not(feature = "warp"))]
 fn blit(
     hwnd: HWND,
     frame: &Frame,
-    (w, h): (u32, u32),
+    pixels: (u32, u32),
     #[cfg(feature = "titlebar")] cutout: &crate::titlebar::Cutout,
 ) -> Result<(), String> {
-    let mut info = BITMAPINFO::default();
-    info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-    info.bmiHeader.biWidth = frame.width as i32;
-    info.bmiHeader.biHeight = -(frame.height as i32);
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
     unsafe {
         let dc = GetDC(hwnd);
         if dc.is_null() {
@@ -1155,28 +1146,56 @@ fn blit(
         }
         #[cfg(feature = "titlebar")]
         cutout.clear(dc);
-        let mode = SetStretchBltMode(dc, COLORONCOLOR);
-        let rows = StretchDIBits(
-            dc,
-            0,
-            0,
-            w as i32,
-            h as i32,
-            0,
-            0,
-            frame.width as i32,
-            frame.height as i32,
-            frame.pixels.as_ptr().cast(),
-            &info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
+        let painted = draw_frame(dc, frame, pixels);
         ReleaseDC(hwnd, dc);
-        #[cfg(feature = "titlebar")]
-        cutout.tint(hwnd, frame, w);
-        if mode == 0 || (rows <= 0 && IsIconic(hwnd) == 0) {
+        if !painted? && IsIconic(hwnd) == 0 {
             return Err("could not display the window frame".into());
         }
+        #[cfg(feature = "titlebar")]
+        cutout.tint(hwnd, frame, pixels.0);
     }
     Ok(())
+}
+
+/// Copy a full CPU frame to the origin of a window or memory DC. GDI
+/// applies the destination clip. A false result means it copied no rows.
+///
+/// # Safety
+/// The caller owns a live DC on this thread for the duration of the call.
+pub unsafe fn draw_frame(dc: HDC, frame: &Frame, pixels: (u32, u32)) -> Result<bool, String> {
+    retained::pitch(frame.width, frame.height, frame.pixels.len())?;
+    let (w, h) = (pixels.0 as i32, pixels.1 as i32);
+    if w <= 0 || h <= 0 {
+        return Err("invalid destination extent".into());
+    }
+    // Negative height selects top-down rows. Opaque 0xFFRRGGBB needs no conversion.
+    let mut info = BITMAPINFO::default();
+    info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = frame.width as i32;
+    info.bmiHeader.biHeight = -(frame.height as i32);
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    let previous = SetStretchBltMode(dc, COLORONCOLOR);
+    if previous == 0 {
+        return Err(error("SetStretchBltMode"));
+    }
+    let rows = StretchDIBits(
+        dc,
+        0,
+        0,
+        w,
+        h,
+        0,
+        0,
+        frame.width as i32,
+        frame.height as i32,
+        frame.pixels.as_ptr().cast(),
+        &info,
+        DIB_RGB_COLORS,
+        SRCCOPY,
+    );
+    if SetStretchBltMode(dc, previous) == 0 {
+        return Err(error("restore stretch mode"));
+    }
+    Ok(rows > 0)
 }

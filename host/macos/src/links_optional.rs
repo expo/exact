@@ -1018,6 +1018,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
 @MainActor private func installMacToolbar(_ host: SessionView, _ snapshot: Snapshot, _ win: NSWindow,
   _ source: MacToolbarHost, _ th: MacToolbarHost, _ activeRoutes: Set<UInt32>,
   _ showBack: Bool, _ backRoute: UInt32?) {
+    let showBack = showBack && !macHidesBack(host, snapshot, backRoute)
     let actions = source.actions.values
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
     let items = actions.filter { action in
@@ -1050,6 +1051,25 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
 }
 "#,
+        if selected.hidden_bars {
+            r#"
+@MainActor func macHidesBack(_ host: SessionView, _ snapshot: Snapshot, _ route: UInt32?) -> Bool {
+  let entries = snapshot.entries
+  // A tab numbers the pages of each split column from zero, so any visible page can be in front.
+  let ordered = entries.contains {
+    $0.node != 0 && $0.node == route && ($0.modal_group != 0 || entryPresentedStack($0) == 0)
+  }
+  let pages = entries.filter {
+    ordered ? $0.node == route
+      : $0.modal_group == 0 && $0.column != 3 && host.routeRoots.visible.contains($0.node)
+  }
+  let modes = pages.compactMap { (snapshot.row($0.node, .chrome) as ExactSceneChrome?)?.mode }
+  return !modes.isEmpty && modes.allSatisfy { $0 == 1 }
+}
+"#
+        } else {
+            "@inline(__always) func macHidesBack(_: SessionView, _: Snapshot, _: UInt32?) -> Bool { false }\n"
+        },
         optional(selected.route_sheets && selected.captured.is_some() && !selected.origin, r#"@MainActor func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {
   guard let th = host.toolbarHostStorage as? MacToolbarHost else { return }
   for sheet in host.routeSheets.windows {
