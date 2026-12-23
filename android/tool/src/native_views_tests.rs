@@ -745,6 +745,8 @@ component App:
     for s in ["shop", "shop+return"] {
         assert!(xml.contains(&format!("android:scheme=\"{s}\"")));
     }
+    // A link reaches the open activity through onNewIntent, not a second activity over it.
+    assert!(xml.contains(r#"android:launchMode="singleTop""#), "{xml}");
     assert!(!xml.contains("archive"));
     let kt = fs::read_to_string(out.join("ExactProtocol.kt")).unwrap();
     assert!(
