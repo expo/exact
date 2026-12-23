@@ -2308,6 +2308,7 @@ grow = [
   [93, "Native apps can use Forma number tokens for opacity, flex growth and press feedback even when a conditional action or component argument supplies the token."],
   [4, "The engine decides from the node a style is mounted at whether the host needs a size that moves no layout box, so that launching an app does not search its whole plan for each computed width and height."],
   [17, "Hold a reload's visits and the send counter of development engines in one named allocation, so that an engine without them stays within the terminal host's size (LLP 1172.006)."],
+  [41, "Mark the tab list that a host with the optional controls can show as platform tabs, take the drawn one off the page there, and decide the room under the bar again with each page, scroll extent and padding (LLP 1209.005 D1)."],
 ]
 
 [[piece]]
@@ -3618,6 +3619,7 @@ grow = [
   [123, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
   [5, "The Android library links on a Mac again: the thread affinity call is compiled only where the system has it."],
   [50, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
+  [48, "Mark the tab list that a host with the optional controls can show as platform tabs, take the drawn one off the page there, and decide the room under the bar again with each page, scroll extent and padding (LLP 1209.005 D1)."],
 ]
 
 [[piece]]
