@@ -180,6 +180,7 @@ function styledEditor(){
 /*atoms{*/    rewrite(text,a,b){
       typing=before=null;
       value=text;start=a;end=b;
+      if(a===b)back=false;
       draw();
     },
 /*}else{*//*}atoms*/    replace(text,a,b){

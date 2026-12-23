@@ -594,13 +594,15 @@ pub(crate) fn script(
         && page.drag_style.is_empty();
     page.boot.early_actions = page.cold.actions();
     let fast_adopt = cold_rows && viewport_lists;
-    let adoption = if cold_patch {
+    // The projected spans belong to the editor and have no authored child rows.
+    let mut descend = String::from(pick(page.window_baked, "&&row.windowPitch===undefined"));
+    descend.push_if(f.replies.atoms, "&&!row.atoms");
+    let mut adoption = if cold_patch {
         String::new()
     } else if variable_address {
         let body = optional(!adopt_site.is_empty(), || {
             let flatten = pick(viewport_lists, "rows=viewportFlatten(rows);");
-            let window = pick(page.window_baked, "&&row.windowPitch===undefined");
-            format!("{flatten}const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));for(const row of rows){{const node=old.get(row.key);if(!node)continue;{adopt_site}if(row.children{window})adopt(node,row.children);}}")
+            format!("{flatten}const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));for(const row of rows){{const node=old.get(row.key);if(!node)continue;{adopt_site}if(row.children{descend})adopt(node,row.children);}}")
         });
         format!("function adopt(parent,rows){{{body}}}")
     } else if fast_adopt {
@@ -609,9 +611,17 @@ pub(crate) fn script(
         // Document metadata has no cold child in the keyed pane.
         let head = pick(crate::head::enabled(plan), "if(parent.children.length!==rows.length)rows=rows.filter(row=>!row.attrs?.['data-head']);");
         let rows = crate::viewport_list::adopt_rows(plan, development, startup);
-        let window = pick(page.window_baked, "&&row.windowPitch===undefined");
-        format!("function adopt(parent,rows){{{head}{rows}node.dataset.k=row.key;{adopt_site}if(row.children{window})adopt(node,row.children);}});}}")
+        format!("function adopt(parent,rows){{{head}{rows}node.dataset.k=row.key;{adopt_site}if(row.children{descend})adopt(node,row.children);}});}}")
     };
+    if f.replies.atoms {
+        // List adoption matches a cursor before the development host checks the chosen node.
+        for target in ["cursor", "node"] {
+            let mismatch = format!("{target}.localName!==row.tag");
+            if adoption.contains(&mismatch) {
+                adoption.after(&mismatch, &format!("&&!(row.atoms&&{target}._styled)"))?;
+            }
+        }
+    }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && data_module;
     census.cooperative_boot |= cooperative;

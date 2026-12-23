@@ -10,6 +10,7 @@ for(const field of r.querySelectorAll('textarea[data-exact-atoms]')){
   const active=field===document.activeElement;
   n.setSelectionRange(field.selectionStart,field.selectionEnd,field.selectionDirection);
   if(r._log)field._editorNode=n;
+  if(r._draftEdits)(r._draftEdits.upgrades??=[]).push([field,n]);
   field.replaceWith(n);
   if(active)n.focus({preventScroll:true});
 }
