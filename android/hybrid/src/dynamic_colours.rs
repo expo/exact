@@ -335,6 +335,10 @@ pub(crate) fn collect_role_invalidations(
         let id = r.key as u32;
         match Table::of(r.table) {
             Some(Table::Node) => state.remove_accent_text(id),
+            #[cfg(exact_native)]
+            Some(Table::TextColour) if snap.row::<ButtonFace>(id).is_some() => {
+                record_whole_accent_text(snap, id, state);
+            }
             #[cfg(exact_canvas_images)]
             Some(Table::ImageStyle) => record_whole_accent_text(snap, id, state),
             Some(Table::Paint | Table::Material | Table::ColourRoles | Table::ButtonFace) => {
@@ -352,6 +356,12 @@ pub(crate) fn collect_role_invalidations(
     #[cfg(exact_canvas_images)]
     for row in &rev.imagery {
         record_whole_accent_text(snap, row.node, state);
+    }
+    #[cfg(exact_native)]
+    for row in &rev.colours {
+        if snap.row::<ButtonFace>(row.node).is_some() {
+            record_whole_accent_text(snap, row.node, state);
+        }
     }
     #[cfg(exact_native)]
     for row in &rev.button_faces {
