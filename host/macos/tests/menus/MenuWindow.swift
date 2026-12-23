@@ -405,19 +405,24 @@ extension ExactMacAppDelegate {
       choose(mute)
       native.target = nil
     }
-    // A command that refuses presses cannot hold the key.
+    // A command that refuses presses cannot hold the key, and AppKit's validation keeps it disabled.
     let quit = app.items.last!
     let quitKey = key("q", .command, 12)
     let quitter = CommandTarget()
     quit.target = quitter
-    choose(mark)
-    guard quit.keyEquivalent == "q", !window.performKeyEquivalent(with: quitKey),
+    // Each press replaces the Settings command and remounts every item.
+    func leaves(afterMark enabled: Bool) -> Bool {
+      choose(edit.item(withTitle: "Mark read")!)
+      edit.update()
+      return edit.item(withTitle: "Leave")!.isEnabled == enabled
+        && quit.keyEquivalent == (enabled ? "" : "q")
+    }
+    guard leaves(afterMark: false), !window.performKeyEquivalent(with: quitKey),
       bar.performKeyEquivalent(with: quitKey), quitter.calls == 1, recorded() == sent
     else { fatalError("a command without pointer events kept ⌘Q from Quit") }
-    choose(mark)
-    precondition(quit.keyEquivalent.isEmpty)
+    precondition(leaves(afterMark: true))
     quit.target = nil
-    precondition(NSApp.sendAction(mark.action!, to: mark.target, from: mark))
+    choose(edit.item(withTitle: "Mark read")!)
     precondition(host.snapshot!.order.contains { host.snapshot!.text($0) == "Flagged" })
     let view = bar.items.first { $0.submenu?.title == "View" }!.submenu!
     precondition(view.items.first { $0.title == "Show unread" }?.state == .on)

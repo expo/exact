@@ -362,6 +362,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let mainMenu = NSApp?.mainMenu else { return }
     removeProjectedMenusFromMainMenu()
     guard !projectedItems.isEmpty else { return }
+    // Only a command with a shortcut can take one from a standard item.
+    var standard: [NSMenuItem] = []
+    if projectedItems.contains(where: { $0.chord != nil }) {
+      let edit = mainMenu.items.first { $0.submenu?.title == "Edit" }
+      standard = [mainMenu.items.first, edit].flatMap { $0?.submenu?.items ?? [] }
+    }
     let sections = Dictionary(grouping: projectedItems, by: \.menuTitle)
     var seen = Set<String>()
     for entry in projectedItems {
@@ -422,10 +428,6 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       mainMenu.insertItem(topItem, at: slot ?? mainMenu.numberOfItems)
       inserted.append(topItem)
     }
-    // Authored items have no key yet, so only a standard item can match.
-    lazy var standard = [
-      mainMenu.items.first, mainMenu.items.first { $0.submenu?.title == "Edit" },
-    ].flatMap { $0?.submenu?.items ?? [] }
     for entry in projectedItems {
       guard let chord = entry.chord, let item = mounted[entry.nodeId] else { continue }
       if keyItems[chord] == nil {
@@ -653,6 +655,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if macBarShortcut(snapshot, node) { return true }
     }
     return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
+      && snapshotEffectRow(snapshot, id)?.interactive != 0
   }
 
   @objc private func handleContextMenuItem(_ sender: NSMenuItem) {
