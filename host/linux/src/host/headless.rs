@@ -30,6 +30,8 @@
 //! opacity to each paint. Use `if` to omit a node. Dialogs, `display="none"`,
 //! scrolling, justified text and borders other than solid or none are unsupported.
 //! Keep state local to the session. It has no router, storage or running clock.
+//! Derive time and dimensions from the template or frame number. The session
+//! cannot answer `performanceNow()`, `frame()` or `measure()`.
 //! Each side of a frame or image takes 1 to 16,384 pixels, up to 16,777,216
 //! pixels in total.
 
@@ -38,7 +40,7 @@ use crate::font;
 pub use crate::Picture;
 use exact_core_plan::BindingKey;
 pub use exact_painted::Accessible;
-use exact_plan::{Plan, Value};
+use exact_plan::{bytecode, Opcode, Plan, Stdlib, Value};
 pub use exact_scene::Role;
 use exact_schema::{NodeType, PropId, StyleId};
 
@@ -158,12 +160,30 @@ fn admit(plan: &Plan) -> Result<(), String> {
             }
         }
     }
-    if !plan.sources.is_empty()
-        || !plan.keyframes.is_empty()
-        || !exact_core_plan::never_wakes(plan)
-        || exact_core_plan::any_command(plan, |_, _| true)
+    if !plan.sources.is_empty() || !plan.keyframes.is_empty() || !exact_core_plan::never_wakes(plan)
     {
-        return Err("replace timers, animations, commands and data sources with local state and a headless frame action".into());
+        return Err("replace timers, animations and data sources with local state and a headless frame action".into());
+    }
+    let mut service = None;
+    plan.each_code(&mut |code| {
+        if service.is_none() {
+            service = bytecode::instructions_of(plan.code_at(code)).find_map(|step| {
+                let ins = step.expect("validated Contract instruction");
+                match ins.op {
+                    Opcode::Command => Some("commands"),
+                    Opcode::Call => match Stdlib::from_wire(ins.args[0] as u8)? {
+                        Stdlib::Frame => Some("frame()"),
+                        Stdlib::Measure => Some("measure()"),
+                        Stdlib::PerformanceNow => Some("performanceNow()"),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            });
+        }
+    });
+    if let Some(name) = service {
+        return Err(format!("headless templates cannot use {name}. Derive values from local state and the frame number"));
     }
     Ok(())
 }

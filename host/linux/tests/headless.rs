@@ -229,3 +229,27 @@ fn seeded_glyph_check_follows_bitmap_whitespace_processing() {
         );
     }
 }
+
+#[test]
+fn seeded_templates_cannot_read_unavailable_geometry_or_time() {
+    for (expression, reason) in [
+        ("measure(\"tile\").width", "measure"),
+        ("frame(\"tile\").width", "frame()"),
+        ("performanceNow()", "performanceNow"),
+    ] {
+        let source = format!(
+            r#"component App
+  state size = 7
+  action seek(n: number)
+    size = {expression} + n
+  view
+    view id="tile" width=size height=1
+"#
+        );
+        refuses(&source, reason);
+    }
+    refuses(
+        "component App\n  view\n    text performanceNow().toString()\n",
+        "performanceNow",
+    );
+}

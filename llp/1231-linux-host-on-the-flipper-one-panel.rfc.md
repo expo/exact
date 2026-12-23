@@ -81,7 +81,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
     only local state and drawing the CPU host can present. Use conditional
     nodes to omit content from both pixels and tree. Refuse dialogs,
     `display="none"`, scrolling, routes, persistence, timers and external
-    services. Check glyphs after whitespace processing and pictures on the
+    services. Derive time and dimensions from the template or frame number.
+    Refuse `performanceNow()`, `frame()` and `measure()` at compile time.
+    Check glyphs after whitespace processing and pictures on the
     requested revision. Supplying a picture for a later frame leaves the
     current pixels intact. The caller owns timing and encoding. Only the
     `headless` feature brings the compiler and tree reader into the export path.
