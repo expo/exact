@@ -31,9 +31,31 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-23, Duo Lab declares 37 of the 40 screen URLs. Three still
-need routes in the shipping app. They are `bars`, `native-views` and
-`reach`. A route counts here even when some cases still need comparison.
+On 2026-12-23, Duo Lab declares 38 of the 40 screen URLs. Two still
+need routes in the shipping app, `bars` and `native-views`. A route
+counts here even when some cases still need comparison.
+
+## Reach (C39)
+
+In Combos, open Reach. The colors below the buttons belong to
+noninteractive backgrounds. Teal and indigo use
+`-exact-safe-area-ignore="container bottom"`. Orange uses the
+ordinary bounds. The example selects these behaviors explicitly.
+It does not implement automatic background selection or the old
+`-exact-safe-area-reach` property.
+
+On the iOS 27.2 simulators the three buttons end at 644 points on
+the folded Duo, 635 on the open Duo and 584 on the SE. Each button
+is 56 points high and reads zero bottom overlap. Teal and indigo
+paint another 34 points on both Duo configurations and 83 on the SE.
+Open gap lifts the row by 16 points and both fills stop at the row.
+Stop paint removes the extra color without moving the buttons.
+
+`duo_reach_keeps_paint_out_of_hit_targets_and_geometry` checks the
+caption pixels, the fills and the hit targets. XCTest reads each
+button’s frame. The native scroll view starts under the header.
+Its accessible viewport starts below the header and ends above
+the buttons.
 
 ## Feedback (C44)
 
