@@ -613,7 +613,70 @@ fn emit_dialog_and_origin_links(selected: &SelectedPlan, swift: &mut String) {
     }
 }
 
+// Each cell needs its native superclass. Share the overrides so editing,
+// selection and display agree on where the text starts.
+fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
+    const GEOMETRY: &str = r#"
+  var edges = NSEdgeInsets()
+  var pendingAlignment: NSTextAlignment?
+  var placeholderCache: MacPlaceholderCache?
+
+  override func endEditing(_ textObj: NSText) {
+    super.endEditing(textObj)
+    finishAlignment()
+  }
+
+  override func drawingRect(forBounds rect: NSRect) -> NSRect {
+    let box = contentRect(rect)
+    return isBezeled || isBordered ? super.drawingRect(forBounds: box) : box
+  }
+
+  override func edit(
+    withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?
+  ) {
+    super.edit(
+      withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, event: event)
+  }
+
+  override func select(
+    withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int
+  ) {
+    super.select(
+      withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, start: start,
+      length: length)
+  }
+}
+"#;
+    const ACCESSIBILITY: &str = r#"
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    if selector == #selector(setAccessibilityValue(_:)) { return isEnabled && isEditable }
+    return super.isAccessibilitySelectorAllowed(selector)
+  }
+
+  override func setAccessibilityValue(_ value: Any?) {
+    setAccessibleText(value, using: super.setAccessibilityValue)
+  }
+"#;
+    swift_sources! { swift;
+        selected.field => [
+            r#"final class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
+  // The first keystroke can precede controlTextDidBeginEditing.
+  override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
+    let editor = super.setUpFieldEditorAttributes(textObj)
+    if let field = controlView as? SceneTextField, let view = editor as? NSTextView {
+      MacWritingSettings(field.fieldHints).apply(to: view)
+    }
+    return editor
+  }
+"#, ACCESSIBILITY, GEOMETRY,
+            "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", ACCESSIBILITY, GEOMETRY
+        ];
+        selected.recipient_fields => ["final class SceneRecipientCell: NSTokenFieldCell, MacInsetCell {", GEOMETRY];
+    }
+}
+
 fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
+    emit_field_cells(selected, swift);
     swift.push_str(
         r#"struct MacFieldHints {
   let placeholder: String
