@@ -4,7 +4,7 @@ use exact_plan::{builder::PlanBuilder, ActionsId};
 use std::cell::Cell;
 
 thread_local! {
-    /// Row names that [`entry`] read on this thread.
+    /// Theme row names read on this thread.
     pub(super) static READ: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -78,5 +78,16 @@ fn a_search_answers_as_a_scan_of_the_declared_rows() {
         let [scanned, searched] = [entry(&plan, name), find(&plan, &theme.order, name)]
             .map(|r| r.map(std::ptr::from_ref));
         assert_eq!(searched, scanned, "{name:?}");
+    }
+}
+
+#[test]
+fn a_theme_is_indexed_from_sixteen_rows_with_one_word_a_row() {
+    let full = feed(1);
+    let mut plan = full.clone();
+    for (rows, indexed) in [(0, None), (1, Some(0)), (15, Some(0)), (16, Some(16))] {
+        plan.theme = full.theme[..rows].to_vec();
+        let theme = SessionTheme::of(Some(crate::THEME), &plan);
+        assert_eq!(theme.map(|t| t.order.capacity()), indexed, "{rows} rows");
     }
 }

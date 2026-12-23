@@ -720,7 +720,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.styles = styles;
         }
         if let Some(state) = self.state.as_mut() {
-            state.theme = links.theme.map(|link| (link.open)(&self.plan));
+            state.theme = crate::theme::SessionTheme::of(links.theme, &self.plan);
             if let Some(region) = &mut state.region {
                 #[cfg(exact_positions)]
                 if let Some(change) = replacement {

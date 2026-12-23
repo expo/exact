@@ -231,7 +231,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         routes,
         split_geometry: (p.router.is_some()).then_some(split_geom),
         run: Some(evaluator),
-        theme: links.theme.map(|link| (link.open)(p)),
+        theme: crate::theme::SessionTheme::of(links.theme, p),
         columns: links.selected_columns::<SELECT>(),
         derives: vec![None; settled_len],
         mutation_start: p.slots.len() + resource_slots,

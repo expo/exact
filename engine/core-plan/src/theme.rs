@@ -29,6 +29,12 @@ pub struct SessionTheme {
 }
 
 impl SessionTheme {
+    /// A plan without a theme has nothing to read, whatever its product links.
+    pub(crate) fn of(link: Option<ThemeLink>, p: &Plan) -> Option<Self> {
+        link.filter(|_| !p.theme.is_empty())
+            .map(|link| (link.open)(p))
+    }
+
     /// Rows of one name keep their order, so the first still answers for it.
     pub(crate) fn open<const FULL: bool>(p: &Plan) -> Self {
         let name = |i: u32| p.str(p.theme[i as usize].name);
