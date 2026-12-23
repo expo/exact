@@ -1456,6 +1456,7 @@ grow = [
   [10, "Let a list inside a coasting pager follow the same touch through one gesture-delegate method (LLP 1172.002)."],
   [9, "Let focus() reach an editor inside a pointer-events=\"none\" wrapper, while hidden, inert and disabled ancestors still refuse."],
   [7, "Refresh the pop guard when leading bar items change, through a stub that links nothing in apps without Back guards."],
+  [6, "5 lines tell a build whether an app can ever set navigationBar to none, so that other apps link no code for it. host/macos: 20 lines leave the Back item out of the toolbar while the page in front hides its bar, in windows, sheets and splits inside a tab."],
 ]
 
 [[piece]]
