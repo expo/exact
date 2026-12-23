@@ -1465,6 +1465,7 @@ grow = [
   [60, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
   [32, "Keep the native tab bar in its place while a docked keyboard covers it, and end the pages of every tab at the keyboard (LLP 1172.007)."],
   [69, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [9, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
 ]
 
 [[piece]]
@@ -2297,7 +2298,8 @@ grow = [
   [45, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
   [11, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [17, "Resolve computed px terms added to a fixed length or percentage in offsets and sizes on native products."],
-  [10, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
+  [273, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
+  [111, "Host/macos: 167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
 ]
 
 [[piece]]
@@ -3603,7 +3605,8 @@ grow = [
   [109, "Project Table::ButtonFace wire tag 7, glass/corner fallbacks, RTL alignment/placement, and stacked/padded button captions on Android (LLP 1069.011.001)."],
   [59, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
   [6, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
-  [50, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
+  [5, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
+  [123, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
 ]
 
 [[piece]]
@@ -4811,6 +4814,7 @@ grow = [
   [63, "69 lines pack an app's own template icons into its build and draw them, in their tint, wherever an image, button, toolbar item or menu bar item names a symbol."],
   [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
   [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [209, "167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
 ]
 
 [[piece]]
