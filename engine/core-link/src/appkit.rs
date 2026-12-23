@@ -101,5 +101,9 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "macOS native host supports only opacity, translate and planar rotate tracks in CSS keyframe animations (`Table::KeyframeAnim`)",
         "use opacity, translate or rotate keyframes with fixed timing choices or target iOS",
     );
+    if !is_origin {
+        let styles = crate::APPKIT_LITERAL_COLOURS.styles.unwrap();
+        out.extend(crate::native::length_refusals(plan, styles.parse));
+    }
     (out, presses || animations)
 }

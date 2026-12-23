@@ -508,6 +508,17 @@ fn link_product<const EMIT: bool>(
         return Err("Android openURL requires --cfg exact_android_open_url".into());
     }
     native::require_presenters(p, native_target)?;
+    // `appkit_presenter_refusals` reports these when AppKit admission emits no product.
+    if EMIT {
+        let mut unread = Vec::new();
+        for refusal in native::length_refusals(p, style_links.styles.unwrap().parse) {
+            sites.extend(refusal.sites);
+            unread.push(format!("{} {}", refusal.message, refusal.repair));
+        }
+        if !unread.is_empty() {
+            return Err(unread.join(" "));
+        }
+    }
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
     if !EMIT {
@@ -1213,14 +1224,9 @@ fn style_entries(
                         }
                         continue;
                     }
-                    if let Some(v) = exact_core_plan::fixed_template(p, &b) {
-                        if let Some(
-                            d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_)),
-                        ) = parse_fn(p, &b, &v)
-                        {
-                            arm(&v, d)?;
-                            continue;
-                        }
+                    if let Some((v, d)) = style::fixed_length(p, &b, parse_fn) {
+                        arm(&v, d)?;
+                        continue;
                     }
                     style::open_padding(p, &b, parse_fn, &mut arm)?;
                     for term in style::open_lengths(p, &b, parse_fn)? {

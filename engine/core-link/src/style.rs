@@ -1146,6 +1146,98 @@ fn length_template<'a>(
     })
 }
 
+/// The calculation a helper returns for constant arguments, when a product links it whole.
+pub(super) fn fixed_length(
+    plan: &Plan,
+    binding: &BindingsRow,
+    parse: exact_core_plan::StyleLink,
+) -> Option<(Value, Declaration)> {
+    let value = exact_core_plan::fixed_template(plan, binding)?;
+    let decl = parse(plan, binding, &value)?;
+    matches!(
+        decl,
+        Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))
+    )
+    .then_some((value, decl))
+}
+
+/// Whether the first parenthesis in `text` opens a CSS length function.
+fn names_function(text: &str) -> bool {
+    let name = text
+        .split_once('(')
+        .and_then(|(before, _)| before.rsplit(|c: char| !c.is_ascii_alphanumeric()).next());
+    name.is_some_and(|name| {
+        ["calc", "min", "max", "clamp", "env", "var"]
+            .iter()
+            .any(|function| function.eq_ignore_ascii_case(name))
+    })
+}
+
+/// Each text with a function call that joins the length `binding` returns, from its own code or
+/// from a derive that it always returns.
+pub(super) fn open_calls(plan: &Plan, binding: &BindingsRow) -> Vec<String> {
+    use exact_plan::Opcode;
+    let Some(expr) = exact_core_plan::value_expr(plan, binding) else {
+        return Vec::new();
+    };
+    let code = plan.code_at(expr);
+    let mut reader = exact_plan::bytes::Reader::new(&code);
+    let mut out = Vec::new();
+    while let Ok((op, args)) = exact_core_eval::instruction(&mut reader) {
+        if op != Opcode::Str {
+            continue;
+        }
+        let text = plan.str(exact_plan::StrId(args[0] as u32));
+        let at = reader.position();
+        // A template can compute the name in front of its parenthesis.
+        let mut next = exact_plan::bytes::Reader::new(&code[at..]);
+        let computed = text.starts_with('(')
+            && matches!(
+                exact_core_eval::instruction(&mut next),
+                Ok((Opcode::Concat, _))
+            );
+        if (computed || names_function(text)) && joins(&code, at) {
+            out.push(text.into());
+        }
+    }
+    out
+}
+
+/// Whether the text loaded before `at` joins the result. A comparison, a call or a local
+/// keeps it out.
+fn joins(code: &[u8], mut at: usize) -> bool {
+    use exact_plan::{Opcode as Op, Stdlib};
+    let mut above = 0;
+    while let Some(rest) = code.get(at..) {
+        let mut reader = exact_plan::bytes::Reader::new(rest);
+        let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
+            return false;
+        };
+        at += reader.position();
+        let inputs = match op {
+            Op::Return => return above == 0,
+            Op::Jump if args[0] >= at as u64 => {
+                at = args[0] as usize;
+                continue;
+            }
+            Op::DropLocal | Op::JumpIfNone => continue,
+            Op::JumpIfFalse | Op::Pop | Op::BindLocal if above > 0 => {
+                above -= 1;
+                continue;
+            }
+            Op::Call => Stdlib::from_wire(args[0] as u8).map(Stdlib::arity),
+            Op::List => Some(args[0] as usize),
+            op => exact_core_eval::fixed_inputs(op),
+        };
+        above = match inputs {
+            Some(n) if n <= above => above - n + 1,
+            Some(_) if op == Op::Concat => 0,
+            _ => return false,
+        };
+    }
+    false
+}
+
 /// A computed colour can return a system role through an optional argument
 /// or its fallback. Resolve those names before the product's sRGB reader runs.
 pub(super) fn open_roles(

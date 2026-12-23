@@ -207,8 +207,8 @@ component App:
       if seen:
         view testId="notice" position="absolute" top=(pane ? tablet(gap) : phone(gap)) left=`calc(env(safe-area-inset-left) - ${gap}px)` width=48 height=44
 "#,
-        "${gap}",
-        "10",
+        "(pane ? tablet(gap) : phone(gap))",
+        "16",
     ),
     (
         "route-colour",

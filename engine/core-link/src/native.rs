@@ -416,8 +416,108 @@ pub fn uikit_filter_repair<'a>(
     .then(|| UIKIT_FILTER_REPAIR.into())
 }
 
+const LENGTH_REPAIR: &str =
+    "Use a numeric pixel value or choose between supported literal lengths.";
+
+fn is_length(id: StyleId) -> bool {
+    super::style_operand(id).is_some_and(|p| {
+        exact_core_plan::open_style_supported(p)
+            && (id == StyleId::FontSize || p.font_relative_length())
+    })
+}
+
+/// The text on each side of a live value that `b` links, or a whole text and nothing.
+fn linked_lengths(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: exact_core_plan::StyleLink,
+) -> Vec<(String, String)> {
+    use super::style::{fixed_length, open_lengths, open_padding};
+    let mut out = Vec::new();
+    let mut whole = |v: &exact_plan::Value| {
+        out.extend(v.as_str().map(|text| (text.into(), String::new())));
+        Some(())
+    };
+    let fixed = exact_core_plan::literal_value(p, b)
+        .or_else(|| fixed_length(p, b, parse).map(|(value, _)| value));
+    if let Some(value) = fixed {
+        whole(&value);
+        return out;
+    }
+    let forms = exact_core_plan::guarded_forms::<{ super::STYLE_CHOICES }>(p, b, parse);
+    if let Some(forms) = forms {
+        forms.iter().for_each(|(value, _)| _ = whole(value));
+        return out;
+    }
+    open_padding(p, b, parse, &mut |value, _| whole(value));
+    let terms = open_lengths(p, b, parse).unwrap_or_default();
+    let terms = (terms.iter()).filter(|term| term.source.lower(&mut Vec::new()).is_some());
+    out.extend(terms.map(|term| (term.prefix.into(), term.suffix.into())));
+    out
+}
+
+/// Each computed length that can return a calculation its product has no reader for. The
+/// longhands of one shorthand share their code and their authored declaration.
+pub(super) fn length_refusals(
+    p: &Plan,
+    parse: exact_core_plan::StyleLink,
+) -> impl Iterator<Item = PresenterRefusal> {
+    use exact_core_plan::math_px;
+    use std::collections::BTreeMap;
+    let _batch = super::style::theme_batch::enter(p);
+    // An app that reads its platform can keep a web calculation from this host at run time.
+    let by_platform = p.resources.iter().any(|row| {
+        p.str(row.source) == exact_plan::page::SOURCE && p.field_index(row.ty, "platform").is_some()
+    });
+    let length = |b: &BindingsRow| !by_platform && b.style_id().is_some_and(is_length);
+    // A reader compares the property and whether the author wrote it, so it serves every node.
+    // Whole texts from other declarations can cover each result of a template.
+    let mut readers = BTreeMap::<_, Vec<_>>::new();
+    for b in p.bindings.iter().filter(length) {
+        let linked = linked_lengths(p, &b, parse).into_iter();
+        let readers = readers.entry((b.id, b.written)).or_default();
+        readers.extend(linked.map(|(prefix, suffix)| (b.expr.offset, prefix, suffix)));
+    }
+    let unread = |b: &BindingsRow| {
+        super::style::fixed_length(p, b, parse).is_none()
+            && super::style::open_calls(p, b).iter().any(|text| {
+                let value = exact_plan::Value::str(text);
+                !readers[&(b.id, b.written)]
+                    .iter()
+                    .any(|(owner, prefix, suffix)| {
+                        text == prefix
+                            || text == suffix
+                            || math_px(&value, prefix, suffix, false).is_some()
+                            || *owner != b.expr.offset && prefix.contains(text)
+                    })
+            })
+    };
+    let mut refused = BTreeMap::<_, (BTreeSet<_>, BTreeSet<_>)>::new();
+    for (index, node) in (0..).zip(p.nodes.iter()) {
+        for id in node.bindings.iter() {
+            let b = p.binding(id);
+            if length(&b) && unread(&b) {
+                let entry = refused.entry((index, b.expr.offset, b.expr.len));
+                let (names, sites) = entry.or_default();
+                names.extend(b.style_id().map(|id| id.name().replace('_', "-")));
+                sites.insert(AdmissionSite::NodeBinding(exact_plan::NodesId(index), id));
+            }
+        }
+    }
+    refused.into_values().map(|(names, sites)| {
+        let names = names.into_iter().collect::<Vec<_>>().join(", ");
+        PresenterRefusal {
+            key: "style-binding.computed".into(),
+            message: format!("The product cannot read the calculation computed for {names}."),
+            repair: LENGTH_REPAIR.into(),
+            sites,
+        }
+    })
+}
+
 pub fn uikit_paint_repair(binding: &BindingsRow) -> &'static str {
     match binding.style_id() {
+        Some(id) if is_length(id) => LENGTH_REPAIR,
         Some(StyleId::Filter) => UIKIT_FILTER_REPAIR,
         _ => UIKIT_PAINT_REPAIR,
     }
@@ -678,6 +778,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         };
         PresenterRefusal { key, message, repair, sites }
     })
+    .chain(length_refusals(p, super::dynamic(StyleColumn::Web).styles.unwrap().parse))
 }
 
 /// Check that the selected native target can present every admitted style and control.

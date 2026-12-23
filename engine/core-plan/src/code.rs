@@ -684,8 +684,9 @@ mod domain {
             || p.mutations.iter().any(|m| m.slot == slot)
     }
 
+    /// The code behind each derive that a binding returns directly.
     #[inline]
-    pub(crate) fn value_expr(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Code> {
+    pub fn value_expr(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Code> {
         let mut expr = b.expr;
         for _ in 0..8 {
             let Some(derive_id) = direct(&p.code_at(expr), Opcode::LoadDerive) else {
@@ -838,8 +839,9 @@ mod domain {
     }
 }
 
+pub use domain::value_expr;
 pub use domain::{display_toggles, literal_numbers, optional_displays, plain_list_border};
-pub(crate) use domain::{external_slot, local_display_guard, value_expr, values as binding_values};
+pub(crate) use domain::{external_slot, local_display_guard, values as binding_values};
 
 pub(crate) use scalar::{boolean_choice, filter_choice};
 #[cfg(not(exact_core_no_std))]

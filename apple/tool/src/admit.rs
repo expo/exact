@@ -101,7 +101,7 @@ pub(crate) fn paint_failure(
 ) -> Option<crate::Failure> {
     return_if!(gaps.is_empty() => None);
     let sources: BTreeMap<_, _> = map.compiled_sources().collect();
-    let findings: Vec<_> = paint_sites(plan, gaps)
+    let mut findings: Vec<_> = paint_sites(plan, gaps)
         .into_iter()
         .filter_map(|(node, id)| {
             let binding = plan.binding(id);
@@ -115,6 +115,7 @@ pub(crate) fn paint_failure(
             Some(finding)
         })
         .collect();
+    findings.dedup();
     (!findings.is_empty()).then_some(crate::Failure::Admission(findings))
 }
 
