@@ -94,6 +94,15 @@ internal class ExactFieldHost(
         var port = 0
         var portX = 0f
         var portY = 0f
+        var portScale = 1f
+        var fieldScale = 1f
+
+        fun applyFieldScale() {
+            pivotX = 0f
+            pivotY = 0f
+            scaleX = fieldScale
+            scaleY = fieldScale
+        }
         var backPreview = false
         val drawInPort: Boolean get() = port != 0 && !backPreview
         var viewportClip: Rect? = null
@@ -312,6 +321,31 @@ internal class ExactFieldHost(
         syncEditableIds(darkMode, density, dialogNodeId, promptOnly = true)
     }
 
+    private fun place(node: SceneNode, root: Int, density: Float): Boolean {
+        if (node.inert || node.isCovered || (node.isDialogRoot && root != node.id) ||
+            node.opacity <= 0f || node.width <= 0f || node.height <= 0f
+        ) return false
+        val cv = canvasView
+        if (!placement.resolve(scene, node, root, density) { cv?.gestureTransform(it) }) return false
+        return cv == null || !scene.coveredByLaterSibling(
+            node.id, placement.x, placement.y,
+            placement.x + node.width * placement.scale, placement.y + node.height * placement.scale,
+            cv::gestureTransform, cv.height / density, rootOverride = root,
+        )
+    }
+
+    // Keep the input connection and selection intact. Only a visibility change needs a full sync.
+    fun syncTransforms() {
+        val cv = canvasView ?: return
+        val density = cv.primitives.density
+        for (id in scene.editableIds) {
+            val node = scene.nodes[id] ?: continue
+            val binding = bindings[id]
+            if (place(node, cv.renderRootOverride, density) != (binding != null)) return sync(cv.isDarkMode)
+            if (binding != null) syncGeometry(binding, node, density)
+        }
+    }
+
     private fun syncEditableIds(
         darkMode: Boolean,
         density: Float,
@@ -332,25 +366,8 @@ internal class ExactFieldHost(
 
         for (id in orderedIds) {
             val node = scene.nodes[id] ?: continue
-            if (node.inert || node.isCovered || (node.isDialogRoot && rootOverride != id) || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
-
-            if (!placement.resolve(scene, node, rootOverride, density)) continue
-            val absX = placement.x
-            val absY = placement.y
+            if (!place(node, rootOverride, density)) continue
             val axHidden = scene.isEffectivelyAxHidden(id)
-            val cv = canvasView
-            if (!promptOnly && cv != null && scene.coveredByLaterSibling(
-                    id,
-                    absX,
-                    absY,
-                    absX + node.width,
-                    absY + node.height,
-                    cv::gestureTransform,
-                    cv.height / density,
-                    rootOverride = rootOverride,
-                )
-            ) continue
-
             live.add(id)
             val existingBinding = bindings[id]
             val isNewBinding = existingBinding == null
@@ -509,9 +526,7 @@ internal class ExactFieldHost(
             } else if (edit.backPreview) {
                 edit.translationX = 0f
                 edit.translationY = 0f
-                edit.scaleX = 1f
-                edit.scaleY = 1f
-                edit.resetPivot()
+                edit.applyFieldScale()
                 edit.clipBounds = edit.viewportClip
                 edit.backPreview = false
                 if (edit.port != 0) rootLayout.invalidate()
@@ -868,7 +883,12 @@ internal class ExactFieldHost(
             if (placement.port != 0) {
                 edit.portX = placement.portX * density
                 edit.portY = placement.portY * density
+                edit.portScale = placement.portScale
             }
+        }
+        if (edit.fieldScale != placement.scale) {
+            edit.fieldScale = placement.scale
+            if (!edit.backPreview) edit.applyFieldScale()
         }
         val left = (placement.left * density).roundToInt().coerceIn(0, wPx)
         val top = (placement.top * density).roundToInt().coerceIn(0, hPx)
@@ -1319,6 +1339,7 @@ internal class ExactFieldHost(
     }
 
     fun destroy() {
+        canvasView?.fieldHost = null
         clearPredictiveBackTransform()
         savedFocusByScope.clear()
         retireExcept(emptySet(), 0, promptOnly = true)

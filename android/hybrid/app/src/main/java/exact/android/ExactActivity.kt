@@ -558,7 +558,7 @@ class ExactActivity : MotionActivity() {
             suppressFocusRestore = {
                 targetCanvas == canvasView && ::dialogHost.isInitialized && dialogHost.hasDesiredOpenDialog()
             },
-        )
+        ).also { targetCanvas?.fieldHost = it }
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
         checkInputFrame()

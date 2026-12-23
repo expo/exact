@@ -18,6 +18,8 @@ import kotlin.math.roundToInt
 internal class FieldPlacement {
     var x = 0f
     var y = 0f
+    var scale = 1f
+    var portScale = 1f
     var port = 0
     var portX = 0f
     var portY = 0f
@@ -26,7 +28,11 @@ internal class FieldPlacement {
     var right = 0f
     var bottom = 0f
 
-    fun resolve(scene: SceneState, field: SceneNode, root: Int, density: Float): Boolean {
+    inline fun resolve(
+        scene: SceneState, field: SceneNode, root: Int, density: Float,
+        transformFor: (Int) -> GestureController.TransformState? = { null },
+    ): Boolean {
+        scale = 1f
         x = 0f
         y = 0f
         port = 0
@@ -38,8 +44,16 @@ internal class FieldPlacement {
         for (depth in 0 until scene.nodes.size) {
             if (node.id == root) return true
             if (node.isDialogRoot) return false
-            x += node.x + scene.transforms.dx(node) + (scene.columnOf(node.id)?.colX ?: 0f)
-            y += node.y + scene.transforms.dy(node)
+            val sample = transformFor(node.id)
+            if (sample != null) {
+                val factor = sample.scale
+                if (factor <= 0f) return false
+                x = x * factor + node.shownWidth * 0.5f * (1f - factor) + sample.tx
+                y = y * factor + sample.heightOr(node.shownHeight) * 0.5f * (1f - factor) + sample.ty
+                scale *= factor
+            }
+            x += node.shownX + scene.transforms.dx(node) + (scene.columnOf(node.id)?.colX ?: 0f)
+            y += node.shownY + scene.transforms.dy(node)
             if (node.parentId == 0) return root == 0
             node = scene.nodes[node.parentId] ?: return false
             if (node.isCovered || node.opacity <= 0f) return false
@@ -48,6 +62,7 @@ internal class FieldPlacement {
                     port = node.id
                     portX = x
                     portY = y
+                    portScale = scale
                 }
                 x -= (node.scrollX * density).roundToInt() / density
                 y -= (scene.shownScrollY(node) * density).roundToInt() / density
@@ -60,10 +75,10 @@ internal class FieldPlacement {
     }
 
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
-        left = maxOf(left, l - x)
-        top = maxOf(top, t - y)
-        right = minOf(right, l + w - x)
-        bottom = minOf(bottom, t + h - y)
+        left = maxOf(left, (l - x) / scale)
+        top = maxOf(top, (t - y) / scale)
+        right = minOf(right, (l + w - x) / scale)
+        bottom = minOf(bottom, (t + h - y) / scale)
     }
 }
 
@@ -185,6 +200,11 @@ internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
             val edit = group[i]
             if (!edit.drawInPort || edit.visibility != VISIBLE || edit.viewportClip?.isEmpty == true) continue
             val save = canvas.save()
+            // The canvas already includes the viewport's scale and that of its ancestors.
+            if (edit.portScale != edit.scaleX) {
+                val correction = edit.portScale / edit.scaleX
+                canvas.scale(correction, correction, edit.portX, edit.portY)
+            }
             canvas.translate(edit.portX - edit.left, edit.portY - edit.top)
             super.drawChild(canvas, edit, drawingTime)
             canvas.restoreToCount(save)

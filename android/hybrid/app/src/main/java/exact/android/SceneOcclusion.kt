@@ -7,6 +7,11 @@ internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Bo
     return color ushr 24 >= threshold || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(node.id))
 }
 
+internal fun GestureController.TransformState?.occlusionAlpha(node: SceneNode, forAccessibility: Boolean): Float {
+    val opacity = if (forAccessibility) node.opacity else opacityOr(node.opacity)
+    return opacity * (this?.opacity ?: 1f)
+}
+
 /**
  * Whether a later opaque sibling of [id] or of one of its ancestors (or an opaque node
  * within four levels of one) covers the rectangle `[l, t, r, b]` in view dp: a pushed
@@ -191,7 +196,7 @@ internal fun SceneState.coveredByLaterSiblingWithScanner(
         val cur = nodes[childId] ?: return false
         val gt = transformFor(childId)
         val curH = gt.heightOr(cur.shownHeight)
-        parentAlpha *= cur.opacity * (gt?.opacity ?: 1f)
+        parentAlpha *= gt.occlusionAlpha(cur, forAccessibility)
         if (parentAlpha <= 0f) return false
         parentMatrix.preTranslate(
             cur.shownX + (columnOf(childId)?.colX ?: 0f) + transforms.dx(cur) + (gt?.tx ?: 0f),
@@ -293,7 +298,9 @@ private fun SceneState.subtreeCovers(
     if (!solid && (n.children.isEmpty() || !canDescend)) return false
     val gt = transformFor(id)
     if (EXACT_NATIVE_VIEWS_ENABLED && gt != null && gt.scale <= 0f) return false
-    val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
+    // Even a nearly finished fade still shows the surface underneath.
+    if (!forAccessibility && gt != null && gt.opacityOverride < 1f) return false
+    val effAlpha = parentAlpha * gt.occlusionAlpha(n, forAccessibility)
     val effH = gt.heightOr(n.shownHeight)
     if (n.isCovered || n.isDialogRoot || effAlpha <= 0f) {
         return false

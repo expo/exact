@@ -45,29 +45,14 @@ class ExactCanvasView(
     internal fun hiddenReorderRowId(): Int = gestures.hiddenReorderRowId
     private var nativeTransformListener: (() -> Unit)? = null
     private var videoTransformListener: (() -> Unit)? = null
-    private fun refreshTransformListener() {
-        val nv = nativeTransformListener
-        val vid = videoTransformListener
-        gestures.onTransformUpdated = when {
-            nv == null -> vid
-            vid == null -> nv
-            else -> {
-                {
-                    nv()
-                    vid()
-                }
-            }
-        }
-    }
+    internal var fieldHost: ExactFieldHost? = null
 
     internal fun setNativeViewTransformListener(listener: (() -> Unit)?) {
         nativeTransformListener = listener
-        refreshTransformListener()
     }
 
     internal fun setVideoTransformListener(listener: (() -> Unit)?) {
         videoTransformListener = listener
-        refreshTransformListener()
     }
     private var hardwareLayerRefs: Int = 0
     internal fun acquireHardwareLayer() {
@@ -159,6 +144,11 @@ class ExactCanvasView(
     private var rippleNodeGen = 0
 
     init {
+        gestures.onTransformUpdated = {
+            nativeTransformListener?.invoke()
+            videoTransformListener?.invoke()
+            if (scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+        }
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
         setWillNotDraw(false)
         rippleLayer.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO

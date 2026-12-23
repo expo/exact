@@ -1054,6 +1054,7 @@ class ExactFieldHost {
         var port = 0
         var portX = 0f
         var portY = 0f
+        var portScale = 1f
         val drawInPort get() = port != 0
         var viewportClip: android.graphics.Rect? = null
     }
@@ -1071,28 +1072,12 @@ class GestureController : CanvasGestureState() {
     var canvasRoot = 0
     var density = 1f
     var onCommit: (Int, Int, String) -> Unit = { _, _, _ -> }
-    class TransformState {
-        var tx: Float = 0f
-        var ty: Float = 0f
-        var scale: Float = 1f
-        var rotateDeg: Float = 0f
-        var opacity: Float = 1f
-        var heightOverride: Float = Float.NaN
-        fun hasNonIdentity(): Boolean =
-            kotlin.math.abs(tx) > 0.01f || kotlin.math.abs(ty) > 0.01f ||
-                kotlin.math.abs(scale - 1f) > 0.0005f ||
-                kotlin.math.abs(rotateDeg) > 0.01f ||
-                kotlin.math.abs(opacity - 1f) > 0.002f
-    }
+    class TransformState : GestureTransform()
     var hiddenReorderRowId: Int = 0
     var testTransforms: Map<Int, TransformState> = emptyMap()
     fun transformFor(id: Int): TransformState? = testTransforms[id]
     fun reorderAvailableActions(id: Int): Array<String>? = null
     fun performReorderAction(id: Int, kind: Int, target: Long): Boolean = false
-}
-internal fun GestureController.TransformState?.heightOr(layoutHeight: Float): Float {
-    val sampled = this?.heightOverride ?: return layoutHeight
-    return if (sampled.isFinite() && sampled >= 0f) sampled else layoutHeight
 }
 class ExactCanvasView(context: android.content.Context) : android.view.View(context) {
     override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
@@ -1117,8 +1102,9 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     var invalidateCount: Int = 0
     var exposedIdsForTest: Set<Int> = emptySet()
     override fun invalidate() { invalidateCount++ }
-    fun gestureTransform(id: Int): GestureController.TransformState? = null
-    fun hasActiveGestureTransforms(): Boolean = false
+    var samples = emptyMap<Int, GestureController.TransformState>()
+    fun gestureTransform(id: Int): GestureController.TransformState? = samples[id]
+    fun hasActiveGestureTransforms(): Boolean = samples.isNotEmpty()
     fun hiddenReorderRowId(): Int = 0
     fun setNativeViewTransformListener(listener: (() -> Unit)?) {}
     fun acquireHardwareLayer() { hardwareLayerAcquireCount++ }
@@ -1164,6 +1150,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/BoxShadowStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
+            .arg(root.join("app/src/main/java/exact/android/GestureTransform.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
