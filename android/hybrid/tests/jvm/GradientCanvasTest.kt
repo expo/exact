@@ -163,7 +163,7 @@ object GradientCanvasTest {
         val bmp = Bitmap.createBitmap(node.width.toInt(), node.height.toInt(), Bitmap.Config.ARGB_8888)
         if (!primitives.isInvisibleLeaf(node, scene)) {
             val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
-            primitives.drawBackground(Canvas(bmp), scene, node, node.bgColor, node.width, node.height, hasRadius)
+            primitives.drawBackground(Canvas(bmp), scene, node, node.width, node.height, hasRadius)
         }
         return bmp
     }
@@ -374,7 +374,7 @@ object GradientCanvasTest {
             requireEquals(expected, fills, "backdrop fill count")
             requireEquals(null, paint.shader, "the next solid fill must not inherit a shader")
             val reference = Bitmap.createBitmap(400, 240, Bitmap.Config.ARGB_8888)
-            primitives.drawBackground(Canvas(reference), scene, scene.nodes.getValue(1), scene.nodes.getValue(1).bgColor, 400f, 240f, false)
+            primitives.drawBackground(Canvas(reference), scene, scene.nodes.getValue(1), 400f, 240f, false)
             requireEquals(reference.getPixel(120, 60), bitmap.getPixel(40, 20), "offset backdrop at 2x")
         }
         checkFills(first, 1)

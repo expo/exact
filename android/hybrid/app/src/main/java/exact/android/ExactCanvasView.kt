@@ -223,7 +223,6 @@ class ExactCanvasView(
     private fun cancelActivePress() {
         downTargetId = 0
         downTargetGen = 0
-        if (EXACT_PRESS_FEEDBACK_ENABLED) scene.presses.cancel()
         if (rippleNodeId != 0) clearPressRipple()
     }
 
@@ -822,7 +821,6 @@ class ExactCanvasView(
             (scene.gestureAncestors.isEmpty() || !scene.gestureAncestors.contains(node.id)) &&
             !scene.isOverflowAncestor(node.id) &&
             !(EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.blocksCache(node.id)) &&
-            !(EXACT_PRESS_FEEDBACK_ENABLED && scene.presses.blocksCache(scene, node.id)) &&
             (pb == null || !pb.isBypassCacheNode(node.id)) &&
             !isOverlayLeaf &&
             node.kind != KIND_SVG &&
@@ -916,7 +914,6 @@ class ExactCanvasView(
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
             }
         }
-        if (EXACT_PRESS_FEEDBACK_ENABLED) scene.presses.transform(canvas, node.id, wPx, hPx)
             drawNodeBody(
                 canvas, node, wPx, hPx,
                 childrenCanCache = canCache, childCacheDepth = cacheDepth,
@@ -959,13 +956,12 @@ class ExactCanvasView(
         // opaque root pixels hiding the TextureView underneath.
         val isOverlayLeaf = node.kind == KIND_VIDEO || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
-        val opacity = if (EXACT_PRESS_FEEDBACK_ENABLED) scene.presses.opacity(node) else node.opacity
-        val alphaSave = if (opacity < 0.999f && !isOverlayLeaf) {
+        val alphaSave = if (node.opacity < 0.999f && !isOverlayLeaf) {
             if (!suppressVideoPunch) {
                 if (hasVideoDescendant) invokePreLayerPunch(videoPreLayerPunch, canvas, node, wPx, hPx)
                 if (hasNativeViewDescendant) invokePreLayerPunch(nativeViewPreLayerPunch, canvas, node, wPx, hPx)
             }
-            canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (opacity * 255f).roundToInt().coerceIn(0, 255))
+            canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (node.opacity * 255f).roundToInt().coerceIn(0, 255))
         } else {
             -1
         }
@@ -980,11 +976,10 @@ class ExactCanvasView(
             scene.backdrops.draw(canvas, node.id)
             canvas.restoreToCount(save)
         }
-        val fill = if (EXACT_PRESS_FEEDBACK_ENABLED) scene.presses.background(node) else node.bgColor
         if (shouldPunch) {
             punchVideoShape(canvas, node, wPx, hPx)
-        } else if ((fill != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))) && wPx > 0f && hPx > 0f && !isOccludedByOpaqueChild(node, hasRadius)) {
-            primitives.drawBackground(canvas, scene, node, fill, wPx, hPx, hasRadius)
+        } else if ((node.bgColor != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.hasGradient(node.id))) && wPx > 0f && hPx > 0f && !isOccludedByOpaqueChild(node, hasRadius)) {
+            primitives.drawBackground(canvas, scene, node, wPx, hPx, hasRadius)
         }
 
         if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty() && wPx > 0f && hPx > 0f) {
@@ -1220,7 +1215,6 @@ class ExactCanvasView(
                 if (downTargetId != 0 && pressed != null && hits.pressableW > 0f && hits.pressableH > 0f &&
                     (!EXACT_VIDEO_CONTROLS_ENABLED || hits.videoTap == null)
                 ) {
-                    if (EXACT_PRESS_FEEDBACK_ENABLED && scene.presses.press(this, downTargetId, hits.canScrollAny(scene))) return true
                     rippleNodeId = downTargetId
                     rippleNodeGen = downTargetGen
                     ripple.pressNode(
@@ -1334,7 +1328,6 @@ class ExactCanvasView(
                     if (video != null) {
                         video.tap()
                     } else {
-                        if (EXACT_PRESS_FEEDBACK_ENABLED) scene.presses.release()
                         ripple.release()
                         onPress(downTargetRev, downTargetId, downTargetGen)
                     }

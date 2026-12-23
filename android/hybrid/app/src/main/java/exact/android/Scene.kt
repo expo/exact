@@ -300,7 +300,6 @@ class SceneState : PlacementOwner() {
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
     internal val backdrops = ExactBackdropBlur()
-    internal val presses = ExactPressFeedback()
     var revision: Long = 0L
     var generation: Int = 0
     var roots: IntArray = SceneNode.EMPTY_INTS

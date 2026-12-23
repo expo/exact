@@ -135,8 +135,6 @@ impl Session {
         self.gradient_schemes.clear();
         #[cfg(all(exact_native, exact_backdrop_blur))]
         self.sent_backdrops.clear();
-        #[cfg(all(exact_native, exact_press_feedback))]
-        self.sent_presses.clear();
         #[cfg(all(exact_native, exact_dialogs))]
         self.dialogs.clear_cache();
         #[cfg(all(exact_native, exact_scene_admission))]

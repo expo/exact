@@ -265,10 +265,6 @@ impl Session {
         if !_rev.gradients.is_empty() {
             return false;
         }
-        #[cfg(all(exact_native, exact_press_feedback))]
-        if !_rev.press_feedback.is_empty() {
-            return false;
-        }
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]
         if !_rev.glyph_lines.is_empty() {
             return false;
