@@ -492,3 +492,148 @@ fn geometry_resource_auxiliary_checks_both_rectangles_before_mount() {
         assert!(error.contains("resources.geometry-fields"), "{error}");
     }
 }
+
+#[test]
+fn box_padding_stays_local_inside_a_scroll_view() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  view
+    main width="100%" height="100%"
+      for page in stack(nav) key=page.id
+        column position="absolute" inset=0 testId="owner" navigationKey=`${page.id}`
+          scroll flex=1 min-height=0
+            column padding=16
+              column -exact-safe-area-padding="20px" testId="padded"
+                column height=30 testId="inside"
+                column height=24 -exact-safe-area-ignore="container" testId="reach"
+                  column margin-top="auto" height="var(--exact-safe-area-inset-bottom)" width="var(--exact-safe-area-inset-left)" testId="depth"
+              column padding=20 testId="plain"
+                column height=24 -exact-safe-area-ignore="container" testId="ordinary"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "owner");
+    for right in [84., 0., 84.] {
+        let sample = OwnerSample {
+            width: 402.,
+            height: 874.,
+            cover: 0,
+            safe_area: SafeAreaInsets {
+                top: 62.,
+                bottom: 34.,
+                right,
+                left: 0.,
+            },
+        };
+        assert!(matches!(
+            engine.update_owner(page, Some(sample)),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        let mut frame = |id| node_frame(&mut engine, &scene, id);
+        let width = frame("padded").2;
+        assert_eq!(width, 370. - right);
+        assert_eq!(frame("inside"), (20., 20., width - 40., 30.));
+        assert_eq!(frame("reach"), (0., 50., width, 44.));
+        assert_eq!(frame("padded").3, 94.);
+        assert_eq!(frame("depth"), (0., 24., 20., 20.));
+        assert_eq!(frame("ordinary"), (20., 20., width - 40., 24.));
+        for name in ["inside", "padded", "ordinary", "reach"] {
+            let id = mounted(&mut engine, &scene, name);
+            let edge = if name == "reach" { 20. } else { 0. };
+            assert_eq!(
+                engine.local_safe_area(id),
+                Some(SafeAreaInsets {
+                    top: 0.,
+                    left: edge,
+                    right: edge,
+                    bottom: edge
+                }),
+                "{name}"
+            );
+        }
+        assert_eq!(engine.update_owner(page, Some(sample)), Verdict::Idle);
+    }
+}
+
+#[test]
+fn box_padding_changes_without_moving_the_controller_or_reusing_old_clearance() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+component App
+  state active = true
+  action toggle
+    active = !active
+  view
+    main width="100%" height="100%"
+      for page in stack(nav) key=page.id
+        column navigationKey=`${page.id}` position="absolute" inset=0 testId="page"
+          column padding-left=3 -exact-safe-area-padding=(active ? "6.5px 7px 8px 9px" : "0px") testId="outer"
+            column -exact-safe-area-padding="4px" testId="inner"
+              column height=32 -exact-safe-area-ignore="container" testId="reaching"
+          button "Toggle" press=toggle testId="toggle"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "page");
+    let sample = OwnerSample {
+        width: 402.,
+        height: 874.,
+        cover: 1,
+        safe_area: SafeAreaInsets {
+            top: 62.,
+            bottom: 34.,
+            right: 0.,
+            left: 0.,
+        },
+    };
+    assert!(matches!(
+        engine.update_owner(page, Some(sample)),
+        Verdict::Accepted | Verdict::Idle
+    ));
+    sync_snapshot(&mut engine, &mut scene);
+    for enabled in [true, false, true] {
+        let mut frame = |id| node_frame(&mut engine, &scene, id);
+        let (left, top, width) = if enabled {
+            (12., 6.5, 383.)
+        } else {
+            (3., 0., 399.)
+        };
+        assert_eq!(frame("page"), (0., 0., 402., 874.));
+        assert_eq!(frame("inner"), (left, top, width, 40.));
+        assert_eq!(frame("reaching"), (0., 0., width, 40.));
+        let read = |e: &mut CoreEngine, name| {
+            let id = mounted(e, &scene, name);
+            e.local_safe_area(id).unwrap()
+        };
+        assert_eq!(read(&mut engine, "outer").top, 62.);
+        assert_eq!(read(&mut engine, "inner").top, 62.);
+        assert_eq!(
+            read(&mut engine, "reaching"),
+            SafeAreaInsets {
+                top: 66.,
+                right: 4.,
+                bottom: 4.,
+                left: 4.
+            }
+        );
+        let node = node_id(&mut engine, "toggle");
+        assert_eq!(
+            engine.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+    }
+}

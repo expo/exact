@@ -1,6 +1,26 @@
 //! Style syntax interpreted before a binding is emitted.
 use super::{four_sided, tags, Attr, Expr, StyleId};
 
+pub(crate) fn safe_area_padding(value: &Expr) -> Result<Expr, super::LowerError> {
+    match style_input(value) {
+        Expr::Ternary(condition, yes, no, span) => Ok(Expr::Ternary(
+            condition.clone(),
+            Box::new(safe_area_padding(yes)?),
+            Box::new(safe_area_padding(no)?),
+            *span,
+        )),
+        Expr::Str(words, span) if exact_kernel_style::safe_area::padding(words).is_some() => {
+            Ok(Expr::Str(format!("padding {words}"), *span))
+        }
+        Expr::Number(0., span) => Ok(Expr::Str("padding 0".into(), *span)),
+        _ => super::err(
+            "lower-attr-value",
+            "Use one to four nonnegative px lengths below 1024px or zero for safe-area padding",
+            value.span(),
+        ),
+    }
+}
+
 /// Forwarding a prop through another component can add several enum annotations.
 pub(crate) fn enum_argument(mut value: &Expr) -> Option<&Expr> {
     let mut argument = None;

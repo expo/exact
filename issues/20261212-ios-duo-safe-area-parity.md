@@ -490,10 +490,21 @@ label stays 16 points inside both safe edges. The bottom fill grows.
 The aligned block moves to the window edge without growing. Repeat
 with each page visible while opening and closing the Duo.
 
-C32 and C36 still need separate coverage. An iOS build of a column with
-`-exact-safe-area-padding` set to `20px` or `auto 0` reports
-`lower-unknown-attr`, as does `-exact-additional-safe-area` set to
-`0 0 20px 0`. A matching frame alone would miss the child's local reading.
+## Padding on 2026-12-22 (C32 and part of C36)
+
+Open Padding in Combinations. The top row keeps at least 16 points
+on each side. The right gap was 84 on the Duo cover and inner display,
+and 16 on the SE. Remove the padding and add it back. The label box
+moves from (20, 20) to (0, 0) and back. The teal strip reaches the
+sides and bottom of the outer box in each state. Its height goes from
+44 to 24 and back to 44. The outer box and label box both report zero.
+Only the strip reads 20 on the sides and bottom when padding is active.
+
+Compare the layout against `duo_padding_is_local_and_reversible`.
+The scroll view consumes the controller band. Nested boxes can still
+reserve their own edges. The separate `auto 0` case needs a measured
+platform default. C36 also needs signed `-exact-additional-safe-area`
+and a controller test that removes its own prior contribution.
 
 ## Keyboard List and Resizes Content on 2026-12-22 (C25, C27–C29)
 

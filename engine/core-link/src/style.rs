@@ -302,8 +302,13 @@ fn set(
         return value_in(prop, Literal::Str(value.as_str()?), None).map(Declaration::Set);
     }
     if id == K::SafeArea {
-        let policy = exact_kernel_style::safe_area::Ignore::from_plan(value.as_str()?)?;
-        return Some(Declaration::Set(StyleValue::Keyword(policy.bits())));
+        use exact_kernel_style::safe_area::Policy;
+        return Some(Declaration::Set(
+            match Policy::from_plan(value.as_str()?)? {
+                Policy::Ignore(p) => StyleValue::Keyword(p.bits()),
+                Policy::Padding(edges) => StyleValue::SafePadding(edges),
+            },
+        ));
     }
     if matches!(id, K::GridColumn | K::GridRow) {
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {

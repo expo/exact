@@ -101,6 +101,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         27 => V::GridPlacement([u32_le(input)?, u32_le(input)?]),
         13 => V::Factor(u32_le(input)?),
         34 => V::OverlayWidth(u32_le(input)?),
+        35 => V::SafePadding([short(input)?, short(input)?, short(input)?, short(input)?]),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32_le(input)?,
             basis_points: i32_le(input)?,
@@ -200,6 +201,12 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         V::Integer(id) => word(out, 21, id),
         V::Factor(bits) => word(out, 13, bits),
         V::OverlayWidth(x) => word(out, 34, x),
+        V::SafePadding(edges) => {
+            out.push(35);
+            for edge in edges {
+                out.extend_from_slice(&edge.to_le_bytes());
+            }
+        }
         V::Calc(c) => {
             out.extend_from_slice(&[9, 1]);
             out.extend_from_slice(&c.length.to_le_bytes());

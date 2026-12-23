@@ -25,6 +25,7 @@ pub(super) struct Builder<'a> {
     pub(super) tokens: HashMap<(ViewId, StyleId), SharedToken>,
     /// Sparse non-zero mode tuples (`view_tuple_at` defaults to 0).
     pub(super) tuples: HashMap<ViewId, u32>,
+    pub(super) safe_padding: HashMap<ViewId, [u16; 4]>,
     pub(super) collections: HashMap<ViewId, SsrCollection>,
     pub(super) active_regions: BTreeSet<(RegionsId, usize, Option<ComponentUsesId>)>,
     pub(super) journal: Vec<String>,
@@ -92,6 +93,7 @@ impl<'a> Builder<'a> {
             row_ordinals: false,
             sites: Vec::with_capacity(est),
             tokens: HashMap::new(),
+            safe_padding: HashMap::new(),
             tuples: HashMap::new(),
             collections: HashMap::new(),
             active_regions: BTreeSet::new(),
@@ -454,6 +456,17 @@ impl<'a> Builder<'a> {
                     let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {
                         continue;
                     };
+                    // The legacy snapshot byte holds edge waivers only. Preserve
+                    // all four lengths for both literal and computed reservations.
+                    if style_id == StyleId::SafeArea {
+                        if let Some(exact_kernel_style::safe_area::Policy::Padding(edges)) = val
+                            .as_str()
+                            .and_then(exact_kernel_style::safe_area::Policy::from_plan)
+                        {
+                            self.safe_padding.insert(id, edges);
+                            continue;
+                        }
+                    }
                     let patch = style_patch.get_or_insert_with(|| Box::new(StyleProps::default()));
                     match apply_style_binding(self.plan, &b, &val, patch) {
                         Ok(tok) => {

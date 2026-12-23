@@ -577,6 +577,8 @@ pub struct DevStyleSnapshot {
     /// Dense table indexed by `(view - 1) as usize`.
     sites: Vec<(NodesId, SharedFrames)>,
     tokens: HashMap<(ViewId, StyleId), SharedToken>,
+    /// Safe-area padding in layout units by mounted view, separate from waiver bits.
+    pub safe_padding: HashMap<ViewId, [u16; 4]>,
     /// Sparse non-zero mode tuples (`view_tuple_at` defaults to 0).
     tuples: HashMap<ViewId, u32>,
     collections: HashMap<ViewId, SsrCollection>,
@@ -1017,6 +1019,7 @@ fn build_snapshot(
     let Builder {
         sites,
         tokens,
+        safe_padding,
         tuples,
         collections,
         active_regions,
@@ -1030,6 +1033,7 @@ fn build_snapshot(
         mapping: NodeMapping::Identity(max_view),
         sites,
         tokens,
+        safe_padding,
         tuples,
         collections,
         active_regions,
