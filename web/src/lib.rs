@@ -7,7 +7,6 @@ pub(crate) use active::events;
 mod address_check;
 pub(crate) mod admission;
 mod agent_manifest;
-mod materials;
 mod press_haptic;
 mod shortcuts;
 mod tooltip;
@@ -1200,8 +1199,6 @@ pub(crate) mod census_tests;
 pub(crate) mod expr_tests;
 #[cfg(test)]
 pub(crate) mod external_paths_tests;
-#[cfg(test)]
-mod materials_tests;
 #[cfg(test)]
 pub(crate) mod regressions_tests;
 #[cfg(test)]
