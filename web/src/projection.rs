@@ -1437,11 +1437,8 @@ fn emit_window(
         total as f64 * window.pitch
     ));
     let mut occurrences = BTreeMap::new();
-    for row in collection
-        .rows
-        .iter()
-        .take_while(|row| row.index < window.cold_count(total))
-    {
+    let limit = window.cold_count(total);
+    for row in collection.rows.iter().take_while(|row| row.index < limit) {
         page.window_baked = true;
         let index = row.index;
         let child = runner
@@ -1466,6 +1463,8 @@ fn emit_window(
                 " style=\"position:absolute;inset-inline:0;top:{}px\"",
                 index as f64 * window.pitch,
             ));
+        } else if crate::list_window::contains_margin(child) {
+            page.html.push_str(" style=\"display:flow-root\"");
         }
         page.html.push('>');
         emit(child, index, page, context, collect_links, interactive);
