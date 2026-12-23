@@ -1363,12 +1363,7 @@ fn reads_percent_inside(
             continue;
         }
         let basis = col_flex && cs.flex_basis.reads_basis(calc);
-        let fills = basis
-            && keeps_height
-            && cs.flex_grow >= 1.
-            && cs.flex_basis.is_percentage()
-            && resolve_length(cs.flex_basis, Some(U::MAX), calc) == Ok(Some(ZERO))
-            && sole_grower();
+        let fills = basis && keeps_height && fills_column(cs, calc) && sole_grower();
         if basis && !fills {
             return true;
         }
