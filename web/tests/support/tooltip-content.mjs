@@ -156,7 +156,7 @@ export async function interestHints(build, visit, engine, mounted) {
 }
 
 export async function interestCopies(build, visit, mounted) {
-  const source = readFileSync(new URL('../../../host/macos/tests/menus/interest-copies.contract', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../../engine/core-engine/tests/fixtures/interest-copies.contract', import.meta.url), 'utf8');
   const {result, out} = build('interest-copies-' + mounted, source, false, {
     'app.json': JSON.stringify({name: 'Hints', app: {id: 'dev.exact.hints', name: 'Hints'}, web_mounted_references: mounted}),
   });

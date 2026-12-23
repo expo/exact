@@ -380,9 +380,7 @@ fn commands_require_the_right_target_kind_on_mount_and_afterwards() {
 #[test]
 #[cfg(exact_interest)]
 fn interestfor_keeps_the_component_and_branch_of_the_button() {
-    let mut host = presented(include_str!(
-        "../../../host/macos/tests/menus/interest-copies.contract"
-    ));
+    let mut host = presented(include_str!("../tests/fixtures/interest-copies.contract"));
     for name in ["First", "Second", "Third", "Fourth"] {
         let button = host.node(name);
         let tip = host.node(&format!("tip{name}"));
