@@ -980,3 +980,19 @@ fn a_scroll_container_limited_to_its_content_keeps_that_limit_in_a_shorter_grid(
         ],
     );
 }
+
+/// `stretch` gives a text with a ratio the width of its parent, not one from its height.
+#[test]
+fn a_stretched_text_with_a_ratio_keeps_its_width_after_an_edit() {
+    let square = |padding| BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        padding: [px(0.), px(0.), px(0.), px(padding)],
+        size: [LengthValue::Auto, px(74.)],
+        ..style(Display::Block)
+    };
+    let mut parent = style(Display::Block);
+    parent.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Stretch);
+    let edited = text(square(0.), 1).0;
+    let tree = node(parent, vec![text(square(7.), 1)]);
+    assert_fresh(tree, &[Edit::Style(1, edited)]);
+}

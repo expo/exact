@@ -902,6 +902,10 @@ fn simple_flex_intrinsic(
         count += 1;
     }
 
+    #[cfg(debug_assertions)]
+    {
+        budget.layout_work.content_width_items += count as u32;
+    }
     if let Some(c) = cost {
         *c = c.saturating_add((count as u32).saturating_mul(2).saturating_add(2));
     }
