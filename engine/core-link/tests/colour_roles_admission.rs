@@ -514,6 +514,7 @@ fn open_srgb_matches_literal_css_and_refuses_malformed_values() {
         StyleId::BorderColorTop,
         StyleId::BackgroundColor,
         StyleId::PressBackgroundColor,
+        StyleId::CaretColor,
         StyleId::TextColor,
     ] {
         binding.id = id as u16;
@@ -633,7 +634,7 @@ fn appkit_open_paints_match_the_linked_values() {
         (
             StyleId::CaretColor,
             r#"input aria-label="Name" caret-color=v"#,
-            ["auto", "#123456"],
+            ["auto", "#abc"],
         ),
         (
             StyleId::ColorScheme,
@@ -672,6 +673,9 @@ fn appkit_open_paints_match_the_linked_values() {
         let plan = contract::compile(&source).unwrap();
         let links = exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
         assert!(links.contains("dynamic_bound_with"), "{id:?}");
+        let srgb = id == StyleId::CaretColor;
+        let reader = format!("parse_scalar_open_with::<{srgb}>");
+        assert!(links.contains(&reader), "{id:?}");
         let binding = plan
             .bindings
             .iter()
@@ -679,10 +683,14 @@ fn appkit_open_paints_match_the_linked_values() {
             .unwrap();
         for s in alternatives {
             let value = Value::str(s);
-            let parsed =
-                exact_core_plan::parse_scalar_open_with::<false>(&plan, &binding, &value).unwrap();
+            let parsed = if srgb {
+                exact_core_plan::parse_scalar_open(&plan, &binding, &value)
+            } else {
+                exact_core_plan::parse_scalar_open_with::<false>(&plan, &binding, &value)
+            };
+            assert!(parsed.is_some(), "{id:?}: {s}");
             assert_eq!(
-                Some(parsed),
+                parsed,
                 exact_core_link::parse_style(&plan, &binding, &value),
                 "{id:?}: {s}"
             );

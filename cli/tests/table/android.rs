@@ -566,3 +566,35 @@ fn android_check_and_build_admit_field_caret_colours() {
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
+    let app = |theme: &str, caret: &str| {
+        format!(
+            r##"{theme}component App:
+  state ink = "#abc"
+  action set(next: string):
+    ink = next
+  view:
+    column accent-color="#a92d21":
+      input aria-label="Name" value=ink change=set caret-color={caret}
+"##
+        )
+    };
+    for caret in [
+        r#""AccentColor""#,
+        r#"(ink == "" ? "auto" : "CanvasText")"#,
+        r#"(ink == "" ? "AccentColor" : ink)"#,
+    ] {
+        let out = run_app("exact check android", &app("", caret));
+        let key = "host.android.caret-role";
+        assert_eq!(finding_sites(&out, key), [("app.contract", 7)], "{caret}");
+        let repair = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(repair.contains("light-dark"), "{repair}");
+    }
+    let theme = "theme:\n  AccentColor = \"#a92d21\"\n\n";
+    for (theme, caret) in [("", "ink"), (theme, r#""AccentColor""#)] {
+        let out = run_app("exact check android", &app(theme, caret));
+        assert_eq!(out.exit_code, 0, "{caret}: {:?}", out.findings);
+    }
+}

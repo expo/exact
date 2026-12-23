@@ -608,6 +608,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         BorderPattern,
+        CaretRole,
         Range,
         PullToRefresh,
     }
@@ -642,6 +643,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
+        } else if b.is_style(StyleId::CaretColor) && super::style::names_host_role(p, &b) {
+            record(Gap::CaretRole, site);
         }
     }
     gaps.into_iter().map(|(gap, sites)| {
@@ -663,6 +666,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.border-pattern".into(),
                 "Android draws dashed and dotted borders as solid lines.".into(),
                 "Use `solid` for the border style or `none` to hide the border.".into(),
+            ),
+            Gap::CaretRole => (
+                "host.android.caret-role".into(),
+                "Android cannot follow a system colour in `caret-color`.".into(),
+                "Use a fixed colour, such as `light-dark(#0b57d0, #a8c7fa)`, or omit `caret-color` to keep the device's cursor.".into(),
             ),
             Gap::Range => (
                 "input.range".into(),

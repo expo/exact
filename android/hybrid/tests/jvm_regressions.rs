@@ -145,6 +145,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/MotionPositionsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GrowingFieldTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/CaretTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListRevealsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ScrollSnapTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
@@ -438,6 +439,9 @@ object PlainStubParityTest {
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
         }
+        let fields = fs::read(host.join("ExactFieldHost.class")).unwrap();
+        let sync = b"syncCaret";
+        assert_eq!(fields.windows(sync.len()).any(|w| w == sync), selected);
         // Source maps name the inline stub even when no instruction calls it.
         let activity = run_checked(
             jdk.command("javap")

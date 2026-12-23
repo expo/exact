@@ -1374,6 +1374,7 @@ has_native_views=0
 has_local_calls=0
 has_color_scheme=0
 has_accent_color=0
+has_caret_color=0
 has_images=0
 has_fonts=0
 has_font_typography=0
@@ -1391,6 +1392,7 @@ if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
     touch "$stage/assets/fonts/Book.ttf"
 fi
+if [ "$3" = caret ]; then has_caret_color=1; fi
 {fonts}
 links=""
 stub_gestures=0
@@ -1406,9 +1408,10 @@ echo "$stub_gestures $rustflags"
             .unwrap()
     };
     for (profile, assets, expected) in [
-        ("release", "", [true, true, true, false]),
-        ("host-dev", "", [false; 4]),
-        ("release", "font", [false, true, true, true]),
+        ("release", "", [true, true, true, false, false, false]),
+        ("host-dev", "", [false; 6]),
+        ("release", "font", [false, true, true, true, false, false]),
+        ("release", "caret", [true, true, true, false, true, true]),
     ] {
         let out = select(profile, "text_root=1", "gestures=0", assets);
         assert!(
@@ -1423,6 +1426,8 @@ echo "$stub_gestures $rustflags"
             "exact_no_markdown",
             "exact_no_gestures",
             "exact_typography",
+            "exact_scene_admission",
+            "exact_caret_color",
         ];
         assert_eq!(
             names.map(|name| flags.split_whitespace().any(|arg| arg == name)),

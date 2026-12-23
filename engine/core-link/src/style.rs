@@ -1177,6 +1177,21 @@ pub(super) fn open_roles(
     Some(())
 }
 
+/// Whether a colour binding can give a role that the app's theme leaves to the host.
+pub(super) fn names_host_role(plan: &Plan, binding: &BindingsRow) -> bool {
+    let mut found = false;
+    let mut record = |value: &Value| {
+        let name = value.as_str()?;
+        found |= roles::role(name).is_some() && fixed_role_pair(plan, name.trim()).is_none();
+        Some(())
+    };
+    if exact_core_plan::binding_closed_values(plan, binding, |value| record(&value)).is_none() {
+        let any = |_: &Plan, _: &BindingsRow, _: &Value| Some(Declaration::Clear);
+        open_roles(plan, binding, any, &mut |value, _| record(value));
+    }
+    found
+}
+
 /// A numeric padding expression can share a class choice with a local
 /// inset or a platform length. The scalar fallback cannot read those names.
 /// Emit only strings returned directly, never operands of a predicate.

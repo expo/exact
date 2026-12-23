@@ -854,15 +854,6 @@ for f in "$host_dir"/*.kt; do
     if [ "$base" = "WindowFont.kt" ] && [ "$material_sp" != 0 ]; then
         f="$stage/WindowFont.kt"
     fi
-    if [ "$has_images" = 1 ] && { [ "$base" = ExactSymbolStub.kt ] || [ "$base" = ImageStoreStub.kt ]; }; then
-        continue
-    fi
-    if [ "$has_image_events" = "1" ] && [ "$base" = "ImageEventsStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_image_sizes" = "1" ] && [ "$base" = "ImageSizesStub.kt" ]; then
-        continue
-    fi
     if [ "$has_paragraphs" = 1 ] && [ "$base" = ParagraphStub.kt ]; then
         f="$host_dir/paragraph/Paragraph.kt"
     fi
@@ -882,63 +873,38 @@ for f in "$host_dir"/*.kt; do
     if [ "$has_tier2" != "1" ] && [ "$base" = "Tier2Shaper.kt" ]; then
         continue
     fi
-    if [ "$has_clock" = "1" ] && [ "$base" = "DeadlineWakeStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_wall_clock" = "1" ] && [ "$base" = "ExactWallClockStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_page" = "1" ] && [ "$base" = "ExactPageStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_vectors" = "1" ] && [ "$base" = "ExactVectorRendererStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_colour_roles" = "1" ] && [ "$base" = "ExactDynamicPaletteStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_clipboard" = "1" ] && [ "$base" = "ExactClipboardWriterStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_layout_motion" = "1" ] && [ "$base" = "LayoutMotionStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_transforms" = "1" ] && [ "$base" = "ExactTransformsStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_gradients" = "1" ] && [ "$base" = "ExactGradientsStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_hrefs" = "1" ] && [ "$base" = "ExactExternalLinkStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_ibc" = "1" ] && [ "$base" = "ExactIbexBootStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_video" = "1" ] && [ "$base" = "ExactVideoHostStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_fonts" = "1" ] && [ "$base" = "ExactFontRegistryStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_dialogs" = "1" ] && [ "$base" = "ExactDialogHostStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_field_sizing" = "1" ] && [ "$base" = "GrowingFieldStub.kt" ]; then
-        continue
-    fi
-    if [ "$has_routes" = "1" ] && [ "$base" = "ExactPredictiveBackStub.kt" ]; then
-        continue
-    fi
     if [ -f "$nv_stage/src/ExactProtocol.kt" ] && [ "$base" = ExactProtocolStub.kt ]; then
         continue
     fi
-    if [ "$has_local_calls" = 1 ] && [ "$base" = ExactLocalCallsStub.kt ]; then
-        continue
-    fi
-    if [ "$has_native_views" = "1" ] && [ "$base" = "ExactNativeViewHostStub.kt" ]; then
-        continue
-    fi
+    # The sources added after this loop replace these stubs.
+    for option in \
+        "$has_images:ExactSymbolStub.kt" \
+        "$has_images:ImageStoreStub.kt" \
+        "$has_image_events:ImageEventsStub.kt" \
+        "$has_image_sizes:ImageSizesStub.kt" \
+        "$has_clock:DeadlineWakeStub.kt" \
+        "$has_wall_clock:ExactWallClockStub.kt" \
+        "$has_page:ExactPageStub.kt" \
+        "$has_vectors:ExactVectorRendererStub.kt" \
+        "$has_colour_roles:ExactDynamicPaletteStub.kt" \
+        "$has_clipboard:ExactClipboardWriterStub.kt" \
+        "$has_layout_motion:LayoutMotionStub.kt" \
+        "$has_transforms:ExactTransformsStub.kt" \
+        "$has_gradients:ExactGradientsStub.kt" \
+        "$has_hrefs:ExactExternalLinkStub.kt" \
+        "$has_ibc:ExactIbexBootStub.kt" \
+        "$has_video:ExactVideoHostStub.kt" \
+        "$has_fonts:ExactFontRegistryStub.kt" \
+        "$has_dialogs:ExactDialogHostStub.kt" \
+        "$has_field_sizing:GrowingFieldStub.kt" \
+        "$has_routes:ExactPredictiveBackStub.kt" \
+        "$has_local_calls:ExactLocalCallsStub.kt" \
+        "$has_native_views:ExactNativeViewHostStub.kt"
+    do
+        if [ "$option" = "1:$base" ]; then
+            continue 2
+        fi
+    done
     set -- "$@" "$f"
 done
 if [ "$has_clock" = "1" ]; then
