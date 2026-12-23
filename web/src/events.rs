@@ -336,6 +336,7 @@ pub(crate) fn extended_events(
         EventKind::Submit,
         EventKind::Select,
         EventKind::Selectionchange,
+        EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
         EventKind::Pointerdown,
