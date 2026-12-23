@@ -250,7 +250,9 @@ extension SessionView: UITextFieldDelegate {
     func textInputIsChangeOnly(_ flags: UInt32) -> Bool {
       flags & SceneFlag.fieldPolicy != 0 && flags & SceneFlag.fieldInput == 0
     }
-    func textFieldShouldClear(_ field: UITextField) -> Bool { textInputPermitsEdit(field) }
+    func textFieldShouldClear(_ field: UITextField) -> Bool {
+      textInputPermitsEdit(field)
+    }
     func textField(
       _ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString text: String
     ) -> Bool {
