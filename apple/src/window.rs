@@ -488,6 +488,8 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
             (61, node)
         }
         HostCommand::Blur => (3, 0),
+        #[cfg(target_os = "ios")]
+        HostCommand::BlurBeforeModal(node) => (3, node),
         // Kind 4 releases a context menu request on the worker.
         HostCommand::FocusWindow => (5, 0),
         HostCommand::HideWindow => (6, 0),

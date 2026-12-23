@@ -38,6 +38,9 @@ pub enum HostCommand<Id = u32, Target = u32> {
     TextRange(Id, Box<TextRange>),
     RemoveAllRanges,
     Blur,
+    /// The next modal in the same action must see the editor resigned.
+    #[cfg(target_os = "ios")]
+    BlurBeforeModal(Id),
     #[cfg(exact_field_commands)]
     BlurField(Id),
     FocusWindow,
@@ -348,6 +351,21 @@ where
         let appkit = cfg!(exact_host_appkit);
         let apple = appkit || cfg!(target_os = "ios");
         let hostless_lists = reveal_targets && session.hostless_lists();
+        // Dialogs drain separately. Mark the last blur before each modal while
+        // the commands are still in action order.
+        #[cfg(all(exact_native, target_os = "ios"))]
+        let mut blurs = Vec::new();
+        #[cfg(all(exact_native, target_os = "ios"))]
+        if self.view.dialogs.selected && session.commands().len() > 1 {
+            let mut modal = None;
+            for (name, args) in session.commands().iter().rev() {
+                match name.as_str() {
+                    "showModal" => modal = args.first().and_then(Value::as_str),
+                    "blur" if args.is_empty() => blurs.push(modal.take().map(str::to_owned)),
+                    _ => {}
+                }
+            }
+        }
         let drained = session.drain_command_overloads(|name, n| match name {
             "setScheme" | "blur" => true,
             // The test viewport handles field focus but cannot present a window or a selection.
@@ -404,6 +422,8 @@ where
                 }
                 ("focus", []) if appkit => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
+                #[cfg(all(exact_native, target_os = "ios"))]
+                ("blur", []) => blurs.pop().flatten().map_or(Blur, BlurBeforeModal),
                 ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,
                 ("exitFullscreen", []) => ExitFullscreen,
@@ -576,6 +596,8 @@ where
                 TextExport(token, request) => Some(TextExport(token, request)),
                 SetScheme(s) => Some(SetScheme(s)),
                 Blur => Some(Blur),
+                #[cfg(target_os = "ios")]
+                BlurBeforeModal(id) => Some(node(&id).map_or(Blur, BlurBeforeModal)),
                 FocusWindow => Some(FocusWindow),
                 HideWindow => Some(HideWindow),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),

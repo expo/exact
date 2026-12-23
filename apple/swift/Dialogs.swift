@@ -176,9 +176,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
     #endif
 
-    func acknowledge(_ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement)
-      -> Bool
-    {
+    func acknowledge(
+      _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement,
+      beforeModal: (UInt32) -> Bool = { _ in true }
+    ) -> Bool {
       #if DEVELOPMENT
         let witness = argument("--dialog-command-witness")
         let start = CACurrentMediaTime()
@@ -226,6 +227,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           code == 1 || code == 4
           || (code == 6 && pendingShows[node] == nil
             && (presented[node] == nil || controllers[node].map(isRetiring) == true))
+        if code == 1 && dialog.kind == 1 && !beforeModal(node) { return true }
         if opens {
           guard presented[node] == nil || controllers[node].map(isRetiring) == true else {
             continue

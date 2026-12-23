@@ -858,15 +858,15 @@
       "file": "ApplierTake.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "            self.usesDialogCommands\n            ? self.dialogues.acknowledge(session, &ack)\n            : exact_session_acknowledge(session, &ack)\n",
-      "replace": "            self.usesDialogCommands\n            ? earlyDialogAck || self.dialogues.acknowledge(session, &ack)\n            : exact_session_acknowledge(session, &ack)\n"
+      "find": "            self.usesDialogCommands\n            ? self.dialogues.acknowledge(session, &ack, beforeModal: beforeModal)\n            : exact_session_acknowledge(session, &ack)\n",
+      "replace": "            self.usesDialogCommands\n            ? earlyDialogAck || self.dialogues.acknowledge(session, &ack, beforeModal: beforeModal)\n            : exact_session_acknowledge(session, &ack)\n"
     },
     {
       "file": "ApplierTake.swift",
       "seeds": [],
       "infrastructure": true,
       "find": "          }\n        #else\n",
-      "replace": "          }\n        #elseif DEVELOPMENT\n          let accepted = earlyDialogAck || self.dialogues.acknowledge(session, &ack)\n        #else\n"
+      "replace": "          }\n        #elseif DEVELOPMENT\n          let accepted = earlyDialogAck || self.dialogues.acknowledge(session, &ack, beforeModal: beforeModal)\n        #else\n"
     },
     {
       "file": "ApplierTake.swift",

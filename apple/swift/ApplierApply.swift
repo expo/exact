@@ -418,13 +418,24 @@ extension SessionView {
     #else
       let trackViews = trackReadouts || tracksFieldSwaps(self)
     #endif
+    // A lower paint rank can flatten a wrapper. Detaching it before its children
+    // move within the window makes UIKit resign the first responder.
+    var wrappers: [(UInt32, UIView)] = []
     for id in touched {
       let gated = gates.contains(id)
       #if SCROLL || NOTES
         if stableTree && !gated && translated.contains(id) { continue }
       #endif
       let prev = trackViews ? views[id] : nil
-      update(id, skipAccess: gated)
+      update(id, skipAccess: gated) { view in
+        #if APPEARANCE
+          guard !view.subviews.isEmpty else { return false }
+          wrappers.append((id, view))
+          return true
+        #else
+          return false
+        #endif
+      }
       guard trackViews, views[id] !== prev else { continue }
       finishFieldSwap(self, prev, id, &gates, &geometry, &replaced)
       #if COLOUR_SCOPES
@@ -607,6 +618,7 @@ extension SessionView {
       orderIndex = nil
       orderKeeps.removeAll(keepingCapacity: true)
     }
+    for (id, wrapper) in wrappers { detachView(id, wrapper) }
     #if SCROLL || NOTES
       syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
         scroll, id, size in
@@ -829,7 +841,12 @@ extension SessionView {
     retireAccess(id)
     removePresentation(id)
   }
-  private func removePresentation(_ id: UInt32) {
+  private func detachView(_ id: UInt32, _ view: UIView) {
+    if chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view) {
+      view.removeFromSuperview()
+    }
+  }
+  private func removePresentation(_ id: UInt32, hold: (UIView) -> Bool = { _ in false }) {
     prepareExitMotionHook(self, id)
     #if IMAGES
       #if !(NAVIGATION || ALERTS)
@@ -875,11 +892,8 @@ extension SessionView {
       retireScrollInset(id, view, keepingDisplay: departing)
     #endif
     retireScrollEdgeHook(self, id, view, departing)
-    if let view,
-      !nativeSearchField(view) && !departing
-        && (chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view))
-    {
-      view.removeFromSuperview()
+    if let view, !nativeSearchField(view) && !departing && !hold(view) {
+      detachView(id, view)
     }
     if let view { retireHatch(self, view) }
     #if APPEARANCE
@@ -941,7 +955,7 @@ extension SessionView {
       return n.tier
     #endif
   }
-  func update(_ id: UInt32, skipAccess: Bool = false) {
+  func update(_ id: UInt32, skipAccess: Bool = false, hold: (UIView) -> Bool = { _ in false }) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
     if let editor = views[id], nativeSearchField(editor) {
       editor.accessibilityLabel = snapshot.name(id)
@@ -954,10 +968,10 @@ extension SessionView {
     applyViewlessHint(n, snapshot)
     switch presentationTier(n, snapshot) {
     case .nothing:
-      removePresentation(id)
+      removePresentation(id, hold: hold)
     case .layer:
       #if APPEARANCE
-        if views[id] != nil { removePresentation(id) }
+        if views[id] != nil { removePresentation(id, hold: hold) }
         let item = layers[id] ?? takePooledLayer() ?? CALayer()
         suppressLayerActions(item)
         layers[id] = item

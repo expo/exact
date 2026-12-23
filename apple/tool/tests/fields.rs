@@ -102,6 +102,32 @@ fn standalone_search_input_selects_native_hints_without_other_hints() {
 }
 
 #[test]
+#[ignore = "reorders a composing editor and presents a sheet on UIKit"]
+fn field_focus_during_stacking_and_sheet_presentation() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "apple-fields",
+        &root().join("apps/apple-fields/focus.contract"),
+    )?;
+    let mut device = Simulator::named("field-focus")?;
+    device.install(&product)?;
+    for (mode, comparisons) in [("--stack", 7), ("--sheet", 2)] {
+        let report = device.documents(&product)?.join("fields.json");
+        let _ = fs::remove_file(report);
+        let pid = device.start(&product, &["--fields-suite", mode])?;
+        let row = device.tree(&product, "fields.json", pid)?;
+        device.stop(pid)?;
+        assert_eq!(row["failures"], serde_json::json!([]), "{mode}: {row}");
+        assert_eq!(row["comparisons"], comparisons, "{mode}: {row}");
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "presents fields and independent UIKit controls on an owned simulator"]
 fn fields_match_uikit_and_refuse_trait_mutations() -> Result<()> {
     hourly::catalogue(true)?;

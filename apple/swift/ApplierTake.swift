@@ -15,6 +15,10 @@ extension SessionView {
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
     false
   }
+  private func applyFieldCommands<T>(
+    _ session: T, _ ack: ExactSceneAcknowledgement?, _ pending: inout ArraySlice<(UInt32, UInt32)>?,
+    before modal: UInt32? = nil
+  ) -> Bool { false }
   private func applyAutofocus<T>(_ ids: T, owner: UnsafeMutableRawPointer) {}
   func fieldCompletionAcknowledged<T>(_ accepted: T) {}
   func fieldCompletionDidRun<T>(_ session: T, reported: Bool? = nil) {}
@@ -228,18 +232,34 @@ extension SessionView {
       #endif
       CFRunLoopObserverInvalidate(observer)
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
+      // Placement precedes the turn's reveals, which supersede it (LLP 1172.002.001).
+      var placed = false
+      func placeLists() {
+        if placed { return }
+        placed = true
+        applyListPlacementsHook(self)
+      }
       let h = snapshot.header
       var ack = ExactSceneAcknowledgement(
         session: h.session, revision: h.revision, generation: h.generation)
       #if CANVAS
         let accepted = settleCanvasPublication(session, &ack, refused: false)
       #elseif DIALOG_COMMANDS
+        var pending: ArraySlice<(UInt32, UInt32)>?
+        var blurred = false
+        let receipt = ack
+        func beforeModal(_ id: UInt32) -> Bool {
+          placeLists()
+          guard hatchObserverAlive(self, session, snapshot, observer) else { return false }
+          if self.applyFieldCommands(session, receipt, &pending, before: id) { blurred = true }
+          return self.session == session && hatchObserverAlive(self, session, snapshot, observer)
+        }
         #if RESIDENT
           let unselectedStart =
             self.dialogWitness != nil && !self.usesDialogCommands ? CACurrentMediaTime() : 0
           let accepted =
             self.usesDialogCommands
-            ? self.dialogues.acknowledge(session, &ack)
+            ? self.dialogues.acknowledge(session, &ack, beforeModal: beforeModal)
             : exact_session_acknowledge(session, &ack)
           if accepted, !self.usesDialogCommands {
             if self.usesNativeDialogInvokers { self.dialogues.publishRetiredStack() }
@@ -250,7 +270,7 @@ extension SessionView {
             }
           }
         #else
-          let accepted = self.dialogues.acknowledge(session, &ack)
+          let accepted = self.dialogues.acknowledge(session, &ack, beforeModal: beforeModal)
         #endif
       #else
         let accepted = exact_session_acknowledge(session, &ack)
@@ -266,12 +286,16 @@ extension SessionView {
       #else
         if !accepted { self.refuse(self.sessionError()) }
       #endif
-      // Placement precedes the turn's reveals, which supersede it (LLP 1172.002.001).
-      if accepted { applyListPlacementsHook(self) }
+      if accepted { placeLists() }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       #if !CANVAS
-        if accepted, !self.applyFieldCommands(session, ack) {
-          self.applyAutofocus(autofocus, owner: session)
+        if accepted {
+          #if DIALOG_COMMANDS
+            let explicit = self.applyFieldCommands(session, ack, &pending) || blurred
+          #else
+            let explicit = self.applyFieldCommands(session, ack)
+          #endif
+          if !explicit { self.applyAutofocus(autofocus, owner: session) }
         }
       #endif
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }

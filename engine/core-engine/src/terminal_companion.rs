@@ -781,6 +781,8 @@ where
                     }
                     SelectText(id) => ("selectText", text(&id)),
                     Blur => ("blur", Vec::new()),
+                    #[cfg(target_os = "ios")]
+                    BlurBeforeModal(_) => ("blur", Vec::new()),
                     #[cfg(exact_field_commands)]
                     BlurField(id) => ("blur", text(&id)),
                     OpenUrl(url) => ("openURL", text(&url)),
