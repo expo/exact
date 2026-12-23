@@ -569,6 +569,26 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
+    /// Record host travel without refilling a measured window. The next
+    /// mutation or restore still anchors at the last displayed position.
+    #[cfg(any(test, not(exact_core_no_std)))]
+    pub fn move_quiet_window(&mut self, id: SlotId, offset: f64) -> bool {
+        let within = |(lo, hi)| (lo..hi).contains(&offset);
+        if self.handler(id, EventKind::Scrollend).is_some()
+            || !self.window_quiet_interval(id).is_some_and(within)
+        {
+            return false;
+        }
+        let (list, _) = self.window_mut(id).expect("quiet window");
+        if list.remeasure || list.options.follow_end {
+            return false;
+        }
+        list.quiet_origin.get_or_insert(list.offset);
+        list.offset = offset - list.index.borrow().leading();
+        list.observed_offset = offset;
+        true
+    }
+
     pub fn observed_window_position(&self, id: SlotId) -> Option<(f64, f64)> {
         let l = self.list(id)?;
         let maximum = physical_max(&l.index.borrow(), &self.core.scroll_port(id)?);
@@ -627,7 +647,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // extra lead can delay the refill and enlarge the next batch.
         if list.retain_rows && !cfg!(exact_host_appkit) {
             let [above, below] = list.lead_mult.map(|n| n * height);
-            let start = list.offset.max(0.);
+            let start = list.quiet_origin.unwrap_or(list.offset).max(0.);
             let band = index.band((start - above).max(0.), start + height + below);
             first = first.max(band.start);
             last = last.min(band.end.checked_sub(1)?);
@@ -725,7 +745,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         // Measure movement between row windows. The host can be farther
         // along than the last full window while resting in a trailing inset.
-        let step = offset - (old.offset + before.0);
+        let origin = next.quiet_origin.take().unwrap_or(old.offset);
+        let step = if !report && offset == old.offset + before.0 {
+            0.
+        } else {
+            offset - (origin + before.0)
+        };
         let is_teleport = old.port.is_some() && jumps_window(step, height);
         let same_landing = old.jump_buffer.is_some() && step == 0.;
         let free_edges = !handles_start && !handles_end && !next.options.follow_end;

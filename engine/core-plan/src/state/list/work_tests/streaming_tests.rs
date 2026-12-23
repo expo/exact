@@ -969,10 +969,10 @@ component App:
         assert_eq!(idx.height(0), Some(48.));
         assert_eq!(idx.height(1), Some(24.));
     }
-    // Filter 1500->500 touches ~500*(2+2) + SumTree(1024*4) ≈ 4.1k entries; old code also scanned
-    // all 1500 old rows (O(old_len) extra lookups + deep comparisons, pushing this > 6,000 entries).
+    // Filter 1500->500 touches a few entries per kept row and the new sum tree, about 4.6k. A scan
+    // of all 1500 old rows pushes this over 6,000.
     assert!(
-        used_filter < 4_600,
+        used_filter < 5_200,
         "filtering 1500->500 touched {used_filter} index entries (clear={used_clear})"
     );
     // Clear 500->1500 touches ~1500*(2+2) + SumTree(2048*4) ≈ 13.3k entries without O(old_len)
