@@ -23,7 +23,9 @@ impl BlockMove {
     }
 
     /// One source replacement, or none if the selection cannot move.
-    #[inline]
+    // Keep this body out of unused Wasm modules. Inlining on native
+    // would export the offset constructor even for ordinary edits.
+    #[cfg_attr(target_arch = "wasm32", inline)]
     pub fn edit(self, source: &str, selection: Range) -> Option<Edit> {
         let offsets = Offsets::new(source);
         let sel = offsets.range8(selection);
