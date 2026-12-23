@@ -8,6 +8,7 @@ use crate::mode;
 use crate::projection::props;
 use crate::tx_opt::is_unconditional_static_keep as keep_static;
 use crate::{active, census::Census, plan::Plan, projection::Page, routes::plain_link};
+use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, Code, NodesId, Value};
 type Checked<T> = Result<T, String>;
@@ -161,7 +162,11 @@ fn transactional_fact(plan: &Plan) -> bool {
         || plan.facts.local_style_turn()
         || crate::window_mode::enabled(plan)
         || extended_events(plan)
-        || (crate::projection::nodes::controlled(plan) && !crate::control::admission::outside(plan))
+        // A live page without turns gets the resource script, which has no writer for a control.
+        // A list with `virtualized` makes a page live on its own.
+        || (crate::projection::nodes::controlled(plan)
+            && (!crate::control::admission::outside(plan)
+                || crate::active::events::reach::enabled(plan)))
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
@@ -191,6 +196,35 @@ pub(crate) fn row_key(key: &exact_plan::Value) -> String {
         exact_plan::Value::Bool(b) => b.to_string(),
         _ => serde_json::to_string(&key.as_str()).unwrap(),
     }
+}
+
+/// The standalone resource patcher finds published elements by key on its first render.
+pub(crate) fn adopts_by_key(plan: &Plan, development: bool) -> bool {
+    !(development || crate::routes::enabled(plan) || transactional(plan))
+}
+
+/// The patcher looks up keys among siblings. A loop can start a new key only
+/// when its rows have a different parent from the enclosing loop's rows.
+pub(crate) fn row_suffix<'a>(
+    plan: &Plan,
+    steps: impl Iterator<Item = SsrOccurrence<'a>>,
+) -> String {
+    use std::fmt::Write;
+    let mut suffix = String::new();
+    for step in steps {
+        match step {
+            SsrOccurrence::Component(id) => write!(suffix, ":u{}", id.0),
+            SsrOccurrence::Row(region, key, ordinal) => {
+                if !crate::viewport_list::nested_each(plan, region.0 as usize) {
+                    suffix.clear();
+                    write!(suffix, "r{}", region.0).unwrap();
+                }
+                write!(suffix, ":{}:{ordinal}", row_key(key))
+            }
+        }
+        .unwrap();
+    }
+    suffix
 }
 
 pub(crate) fn key_expr(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
@@ -465,6 +499,8 @@ impl<'a> NodeContext<'a> {
         }
         let mut style_parts = crate::bindings::styles::Parts::default();
         let (mut split_key, mut split_width) = (None, None);
+        let form = crate::active::events::form(plan, &node);
+        let mut form_attrs = (form && !plan.route_splits.is_empty()).then(Vec::new);
         let mut always_shown = false;
         let (mut presentation, mut modal_key) = (None, String::from("''"));
         let level = shape.map(|(_, site)| site.level);
@@ -705,9 +741,13 @@ impl<'a> NodeContext<'a> {
                             crate::routes::split::literal_value(plan, b.expr) == Some(key)
                         });
                         if split {
+                            let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
                             attrs.push(format!("'data-route-top':{value}==={outlet}"));
+                            if !plan.route_splits.is_empty() {
+                                attrs.push(format!("'data-exact-visit':{value}"));
+                            }
                             modal_key = value.clone();
-                            if crate::routes::split::pane_width(plan, node_site, &mut attrs) {
+                            if crate::routes::split::pane_width(plan, node_site, attrs) {
                                 split_key = Some(value.clone());
                             }
                         }
@@ -1167,6 +1207,8 @@ impl<'a> NodeContext<'a> {
                 .map(crate::active::events::event_field)
                 .unwrap_or_default();
             let fields = range_rows::fields(census, scope, id, level, &attrs);
+            let pane = form_attrs.filter(|attrs| !attrs.is_empty());
+            let form_inert = optional(pane.is_some(), || std::mem::take(&mut inert));
             let split_row = split_key.as_ref().map_or("", |_| ",split:splitActive");
             let window = window
                 .map(|window| window.row_fields(plan, scope))
@@ -1197,9 +1239,12 @@ impl<'a> NodeContext<'a> {
                 Some(children) => format!("((children)=>({row}))({children})"),
                 None => row,
             };
-            let row = if crate::active::events::form(plan, &node) {
-                let style = crate::projection::SUBMIT_FORM_STYLE;
-                format!("{{tag:'form',key:'f{id}'+k,attrs:{{novalidate:'',style:'{style}'}},children:[{row}]}}")
+            let row = if form {
+                let attrs = pane.map_or_else(
+                    || format!("style:'{}'", crate::projection::SUBMIT_FORM_STYLE),
+                    |attrs| attrs.join(","),
+                );
+                format!("{{tag:'form',key:'f{id}'+k,attrs:{{novalidate:'',{attrs}}}{form_inert},children:[{row}]}}")
             } else {
                 row
             };
@@ -1293,7 +1338,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     if crate::routes::enabled(plan) || census.development && plan.router.is_some() {
         return crate::routes::script(plan, page, census);
     }
-    if census.development || transactional(plan) {
+    if !adopts_by_key(plan, census.development) {
         return crate::mutation::script(plan, page, census, census.development, None);
     }
     if plan.router.is_some() || !plan.mutations.is_empty() {

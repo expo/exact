@@ -108,11 +108,10 @@ pub(crate) fn paint_failure(
             let (file, span) = map.binding_source(node.0 as usize, binding.kind, binding.id)?;
             let text = sources.get(file)?;
             let (start, end) = contract::edits::span_byte_range(text, span)?;
-            let mut finding = crate::failure::check_failed(reason, &["exact", "check", "ios"])
-                .range(Range::in_text(file.to_string_lossy(), text, start, end));
-            finding.actual = Some("style-binding.computed".into());
-            finding.expected = Some(link::uikit_paint_repair(&binding).into());
-            Some(finding)
+            let finding = crate::failure::check_failed(reason, &["exact", "check", "ios"])
+                .range(Range::in_text(file.to_string_lossy(), text, start, end))
+                .actual("style-binding.computed");
+            Some(finding.expected(link::uikit_paint_repair(&binding)))
         })
         .collect();
     findings.dedup();
