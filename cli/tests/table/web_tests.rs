@@ -63,6 +63,30 @@ fn burst_needs_the_hostless_reply_schedule() {
 }
 
 #[test]
+fn host_checks_report_a_burst_beside_an_unrelated_syntax_error() {
+    let suite = br#"test "edit"
+  burst
+    tap "go"
+test "invalid"
+  notACommand "go"
+"#;
+    for host in ["web", "ios"] {
+        let (out, _) = run(
+            &format!("exact check {host} app.test.contract"),
+            &[("app.test.contract", suite)],
+        );
+        assert_eq!(out.result["errors"], 2, "{out:?}");
+        for (line, reason) in [(2, "do not support `burst`"), (5, "notACommand")] {
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(reason)
+                    && f.range.as_ref().is_some_and(|r| r.line == line)),
+                "{out:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_an_explicit_web_host_selects_browser_tests() {
     let suite = b"test \"browser\" on web\n  back\n";
     for (line, root) in [("exact test", ""), ("exact test ./web", "web/")] {

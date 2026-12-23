@@ -396,7 +396,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
 | `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. | `type "draft" " and bread" append expect refusal` |
-| `type "<id>" key "<key>"` | Runs the focused control’s own `keydown` handler once. Enter has the separate submission rule below. | `type "list" key "j"` |
+| `type "<id>" key "<key>"` | Runs the focused control’s own `keydown` handler once. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |

@@ -1,29 +1,6 @@
 use super::*;
 
-const APP: &str = r#"component App:
-  state query = ""
-  state selected = 0
-  state current = false
-  state copied = false
-  mutation saved as shape bool then copyFocus
-  action edit(v: string):
-    query = v
-  action searchKey(k: string):
-    if k == "Escape":
-      current = true
-      focus("list")
-      send saved = leave()
-  action copyFocus:
-    copied = current
-  action listKey(k: string):
-    if k == "j" && current:
-      selected = selected + 1
-  view:
-    main:
-      input type="search" aria-label="Search" value=query input=edit keydown=searchKey testId="search" autofocus=true
-      column id="list" testId="list" tabindex=0 keydown=listKey:
-        text "Results"
-"#;
+const APP: &str = include_str!("../../tests/fixtures/burst/app.contract");
 
 const KEYS: &str = r#"answer call "leave" with true
 test "settled"
@@ -191,4 +168,91 @@ test "a repeated save cancels the first answer"
     .unwrap();
     let out = exact_test(&dir.0, "app.test.contract");
     assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn password_keys_do_not_leave_an_unreplayable_turn() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state escaped = false
+  action checkKey(key: string):
+    escaped = key == "Escape"
+  view:
+    input aria-label="Secret" type="password" testId="pwd" autofocus=true keydown=checkKey
+"#,
+    )
+    .unwrap();
+    let tests = contract::tests("test \"key\"\n  type \"pwd\" key \"Escape\"\n").unwrap();
+    run(
+        &dir.0,
+        crate::built_carrier(),
+        &tests[0],
+        CompileMode::Authored,
+        |client, result| {
+            let turns = recorded(client, Range::Since(None))?;
+            let checkpoint = client.checkpoint();
+            let reopened = call(client, Op::Reopen(checkpoint.clone()));
+            assert!(matches!(reopened, Ok(Answer::Url(_))), "{reopened:?}");
+            assert_eq!(client.checkpoint(), checkpoint);
+            assert_eq!(result.failures.len(), 1);
+            assert!(result.failures[0].1.contains("password"), "{result:?}");
+            assert_eq!(turns.len(), 1);
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn burst_stops_at_a_presenter_command_even_on_the_last_input() {
+    let dir = Dir::fresh().unwrap();
+    let source = APP
+        .replace("selected = selected + 1", "selectText(\"draft\")")
+        .replace("type=\"search\"", "type=\"search\" id=\"draft\"");
+    std::fs::write(dir.0.join("app.contract"), source).unwrap();
+    let tests = contract::tests(
+        r#"answer call "leave" with true
+test "last"
+  burst
+    type "search" key "Escape"
+    type "list" key "j"
+test "middle"
+  burst
+    type "search" key "Escape"
+    type "list" key "j"
+    type "search" "later"
+"#,
+    )
+    .unwrap();
+    let carrier = crate::built_carrier();
+    let app = TestApp::new(&dir.0, &carrier);
+    for (test, line) in tests.iter().zip([5, 9]) {
+        let (result, _) = app.authored(test).unwrap();
+        let (span, reason) = result.unknown.as_ref().unwrap();
+        assert_eq!(span.line, line);
+        assert!(reason.contains("selectText"), "{result:?}");
+        assert_eq!(result.turns.len(), 3, "{result:?}");
+        assert!(result.hits.is_empty());
+    }
+}
+
+#[test]
+fn authored_keys_require_a_bounded_nonempty_value() {
+    use exact_engine_api::{Engine, MAX_NATIVE_KEY_BYTES};
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), APP).unwrap();
+    let mut engine = CompileMode::Authored.engine(&dir.0).unwrap();
+    engine.open("/").unwrap();
+    let node = engine.authored_focus().unwrap();
+    let full = "é".repeat(MAX_NATIVE_KEY_BYTES / 2);
+    for (key, expected) in [
+        (String::new(), Verdict::AppRefused),
+        (format!("{full}x"), Verdict::AppRefused),
+        (full, Verdict::Accepted),
+    ] {
+        assert_eq!(engine.post(Event::Key { node, key }), Verdict::Queued);
+        assert_eq!(engine.run(), expected);
+    }
 }

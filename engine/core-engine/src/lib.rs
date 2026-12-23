@@ -1049,6 +1049,14 @@ where
         };
         #[cfg(exact_native)]
         let secure = queued.secure || self.secure(input);
+        #[cfg(all(exact_engine_development, not(exact_native)))]
+        let secure = matches!(input, Event::Key { node, .. } if self.secure_node(*node));
+        // A masked key cannot reproduce the action when the test reopens this turn.
+        #[cfg(exact_engine_development)]
+        if secure && matches!(input, Event::Key { .. }) {
+            self.finish_timed_arrival(false);
+            return Verdict::AppRefused;
+        }
         #[cfg(exact_engine_development)]
         let dev_aimed = self.dev_aim_input(input);
         #[cfg(exact_back_fence_active)]
@@ -1114,11 +1122,7 @@ where
         }
         #[cfg(exact_engine_development)]
         if let Some((target, handler, old)) = dev_aimed {
-            #[cfg(exact_native)]
-            let dev_secure = secure;
-            #[cfg(not(exact_native))]
-            let dev_secure = false;
-            self.describe_last_turn(target, handler, old, dev_secure);
+            self.describe_last_turn(target, handler, old, secure);
         }
         if due_verdict != Verdict::Accepted {
             due_verdict

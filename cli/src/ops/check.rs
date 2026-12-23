@@ -734,7 +734,9 @@ fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_synt
     if !text.contains("burst") {
         return Vec::new();
     }
-    let Ok(file) = contract_syntax::parse(text) else {
+    let Some(file) = contract_syntax::parse_source_partial(text, 0)
+        .map_or_else(|partial| partial.file.map(|file| *file), Some)
+    else {
         return Vec::new();
     };
     let tests_only = file.components.is_empty() || target.ends_with(".test.contract");

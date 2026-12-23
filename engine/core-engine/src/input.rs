@@ -200,6 +200,11 @@ where
             }
             _ => return false,
         };
+        self.secure_node(node)
+    }
+
+    #[cfg(any(exact_native, exact_engine_development))]
+    pub(super) fn secure_node(&self, node: u32) -> bool {
         let Some((session, id)) = self.mounted_node(node) else {
             return false;
         };

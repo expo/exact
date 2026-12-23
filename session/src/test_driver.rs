@@ -1335,38 +1335,7 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>, wait: bool) -> R
         Step::BeforeData { .. } => return Ok(()),
         _ => return Err(format!("the hostless test cannot run {}", step.kind())),
     };
-    let refused = || format!("the Contract test's {} was refused", step.kind());
-    match (step, call(client, Op::Input(event))?) {
-        (Step::TapRefusal { .. } | Step::TypeRefusal { .. }, verdict) => {
-            let kind = if matches!(step, Step::TapRefusal { .. }) { "Tap" } else { "Type" };
-            match verdict {
-                Answer::Verdict(Verdict::CommitRefused | Verdict::Dropped) => settle(client),
-                Answer::Verdict(Verdict::Accepted) => Err(format!(
-                    "the Contract test expected {kind} to be refused, but it was accepted"
-                )),
-                other => Err(format!("the Contract test expected {kind} to be refused, got {other:?}")),
-            }
-        }
-        (_, Answer::Verdict(Verdict::Accepted)) if !wait => Ok(()),
-        (_, Answer::Verdict(Verdict::Accepted)) => settle(client),
-        (Step::Key { target, key, .. }, Answer::Verdict(Verdict::Dropped)) if key != "Enter" => Err(format!(
-            "Key {key:?} needs a focused control with a keydown handler. Check the focus of {target:?}."
-        )),
-        (Step::Key { target, .. }, Answer::Verdict(Verdict::Dropped)) => Err(format!(
-            "Enter was refused for {target:?}. Use a visible, enabled input with a submit handler and no keydown handler."
-        )),
-        (Step::Pick { target, .. }, Answer::Verdict(Verdict::Dropped)) => Err(format!(
-            "pick {target:?} needs a visible, enabled file input"
-        )),
-        (Step::Pick { target, paths, .. }, Answer::Verdict(Verdict::AppRefused)) if paths.len() > 1 =>
-            Err(format!("picking several files on {target:?} requires multiple=true")),
-        // Only a refused commit ties a recorded cause to this input.
-        (_, Answer::Verdict(Verdict::CommitRefused)) => match recorded(client, Range::Last)?.as_slice() {
-            [Recorded { commit: Commit::Refused { cause }, .. }] => Err(format!("{} ({cause})", refused())),
-            _ => Err(refused()),
-        },
-        _ => Err(refused()),
-    }
+    input::post(client, step, event, wait)
 }
 
 fn advance(client: &Client, mut step: TestClock) -> Result<(), String> {
