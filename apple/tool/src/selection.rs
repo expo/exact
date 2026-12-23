@@ -467,7 +467,10 @@ pub fn appearance(plan: &Plan) -> bool {
         || selects_style(plan, |style| {
             let field = style.name();
             (!StyleMask::LAYOUT.has(style)
-                && !matches!(style, StyleId::OutlineStyle | StyleId::PositionArea))
+                && !matches!(
+                    style,
+                    StyleId::OutlineStyle | StyleId::PositionArea | StyleId::ScrollBehavior
+                ))
                 || field.starts_with("border_")
                 || ["overflow_x", "overflow_y"].contains(&field)
         })
