@@ -145,8 +145,12 @@ internal fun Window.preferFastestRefresh() {
 @Suppress("DEPRECATION")
 internal fun Window.applySystemBarAppearance(dark: Boolean) {
     if (Build.VERSION.SDK_INT >= 30) {
-        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+        // Seed both bars at launch. Once attached, the canvas owns the status icons.
+        val mask = if (STATUS_BAR_STYLE && decorView.isAttachedToWindow) {
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        } else {
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        }
         insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
     } else {
         val decor = decorView
