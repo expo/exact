@@ -89,7 +89,7 @@ ${item}`;
     }
   }, 60000);
 
-  test(`${mode} rows in rows keep their fields on a page with routes`, async () => {
+  test(`${mode} nested rows in a component keep their fields on a page with routes`, async () => {
     const source = `routes nav:
   home "/" render=build
   entry "/entries/:id" render=request
@@ -102,19 +102,24 @@ component App:
     column:
       if top(nav).name == "home":
         for name in (flip ? ["c", "a", "b"] : ["a", "b", "c"]) key=name:
-          for part in ["1", "2"] key=part:
-            input aria-label=part testId=\`\${name}\${part}\`
+          Pair(label=name)
+        Pair(label="z")
       else:
         text "Entry"
       button "Change" press=change
       link "Next" href=path("entry", "next")
+
+component Pair(label: string):
+  view:
+    for part in ["1", "2"] key=part:
+      input aria-label=part testId=\`\${label}\${part}\`
 `;
     await page(mode, source, async p => {
       const fields = () => p.evaluate(`[...document.querySelectorAll('input')].map(node => [node.dataset.testid, node.value].join('=')).join()`);
       await p.evaluate(`document.querySelectorAll('input').forEach(node => node.value = node.dataset.testid)`);
       await p.evaluate(`document.querySelector('button').click()`);
       await fixtureReady(p, 'reordered rows', "document.querySelector('input').dataset.testid === 'c1'");
-      expect(await fields()).toBe('c1=c1,c2=c2,a1=a1,a2=a2,b1=b1,b2=b2');
+      expect(await fields()).toBe('c1=c1,c2=c2,a1=a1,a2=a2,b1=b1,b2=b2,z1=z1,z2=z2');
     });
   }, 60000);
 
