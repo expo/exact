@@ -220,18 +220,16 @@ where
         // A structural change can replace a guard without touching the root.
         #[cfg(exact_host_appkit)]
         let direct = direct && !history;
-        let direct_update =
-            direct && !sites.navigation && self.view.last.as_ref().is_some_and(|l| l.nav.is_none());
-        if direct_update && !structural {
+        if direct && !structural && !self.view.status.routed() {
             if let (Some(change), Some(last)) = (change.as_mut(), &mut self.view.last) {
                 let original = change.updated.len();
-                if let Some(mut staged) = sites.update_in_place(
+                if let Some(mut staged) = sites.update_in_place::<EDITS>(
                     core,
                     &self.view.numbers,
                     last,
                     &mut change.updated,
-                    EDITS,
                     self.view.scene.snapshot(),
+                    &entries.pushed,
                 )? {
                     let stacking_updates = core::mem::take(&mut staged.stacking_updates);
                     let next = self.view.scene.publish_projected_delta(
@@ -553,12 +551,11 @@ where
         if let (Some(mut updates), Some(last)) = (updates, &self.view.last) {
             #[cfg(test)]
             let before = self.view.numbers.clone();
-            let staged = self.view.sites.update_in_place(
+            let staged = self.view.sites.update_in_place::<EDITS>(
                 core,
                 &self.view.numbers,
                 last,
                 &mut updates,
-                EDITS,
             )?;
             if let Some(mut staged) = staged {
                 #[cfg(test)]

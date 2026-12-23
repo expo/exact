@@ -29,6 +29,19 @@ impl<const SELECT: u32> Sites<SELECT> {
 }
 
 impl crate::native::Navigation {
+    fn watched(&self, name: Option<&str>) -> bool {
+        name.is_some_and(|n| self.watched_names.contains(n))
+    }
+
+    pub(super) fn keeps_node(&self, node: u32, update: &crate::native::NavUpdate) -> bool {
+        update.route.is_none()
+            && !self.routes.contains_key(&node)
+            && self.nodes.get(&node).map_or_else(
+                || !self.watched(update.props.name.as_deref()),
+                |old| old.props == update.props,
+            )
+    }
+
     /// True when a structural delta cannot alter `chrome`, `chrome_items`, `covered`,
     /// `tab_bars`, or navigation coverage, allowing direct delta publication without cloning
     /// the whole projection.
@@ -43,20 +56,14 @@ impl crate::native::Navigation {
         sides: &exact_scene::Sides,
         scene: &exact_scene::Snapshot,
     ) -> bool {
-        let watched = |name: Option<&str>| name.is_some_and(|n| self.watched_names.contains(n));
         if self.last_pushed != *pushed
             || removed.iter().any(|&(_, node, _)| {
                 self.routes.contains_key(&node)
-                    || watched(self.nodes.get(&node).and_then(|n| n.props.name.as_deref()))
+                    || self.watched(self.nodes.get(&node).and_then(|n| n.props.name.as_deref()))
             })
-            || nav_updates.iter().any(|(node, update)| {
-                update.route.is_some()
-                    || self.routes.contains_key(node)
-                    || self.nodes.get(node).map_or_else(
-                        || watched(update.props.name.as_deref()),
-                        |old| old.props != update.props,
-                    )
-            })
+            || nav_updates
+                .iter()
+                .any(|(node, update)| !self.keeps_node(*node, update))
         {
             return false;
         }

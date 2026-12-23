@@ -309,14 +309,58 @@ impl<const SELECT: u32> Sites<SELECT> {
         self.snap || self.reorder
     }
 
-    /// A change outside the edited nodes requires a comparison of the whole table.
-    pub(super) fn same_dependent_rows(
+    pub(super) fn keeps_navigation(
+        &self,
+        core: &exact_core::CoreSession,
+        last: &Projection,
+        updates: &[TextNode],
+        scene: &exact_scene::Snapshot,
+        pushed: &alloc::collections::BTreeSet<u64>,
+    ) -> Result<bool, String> {
+        let Some(nav) = &last.nav else {
+            return Ok(false);
+        };
+        if const { SELECT & exact_core_plan::NATIVE_BAR == 0 } || nav.last_pushed != *pushed {
+            return Ok(false);
+        }
+        let tabs = self.plan.routes.iter().filter(|r| r.tab).nth(1).is_some();
+        for row in updates {
+            let node = row.number;
+            let site = self.site(core, row.id).ok_or("missing mounted site")?;
+            let update = crate::native::Navigation::extract(node, row, site, &self.plan, None)?;
+            if !nav.keeps_node(node, &update)
+                || nav.touches_chrome(node, tabs, &last.tables.sides, scene)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// A leaf has no descendant snap targets. Scroll margins and padding
+    /// can change outside the node delta, and a handle can name another row.
+    pub(super) fn stage_dependent_rows(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
+        updates: &[TextNode],
         fresh: &mut exact_scene::Sides,
     ) -> bool {
+        if !self.reorder
+            && !self.snap_spacing
+            && updates.iter().all(|row| {
+                last.rows
+                    .index(row.id)
+                    .is_some_and(|i| last.tables.items[i].children.is_empty())
+            })
+        {
+            let reader = core.reader();
+            for row in updates {
+                self.snap_row(core, &reader, row, fresh);
+            }
+            return true;
+        }
         self.publish_scene_wide(core, numbers, Some(&last.tables.items), fresh);
         let old = &last.tables.sides;
         core.table_work().count(|c| {
@@ -328,8 +372,21 @@ impl<const SELECT: u32> Sites<SELECT> {
             && fresh.reorders == old.reorders
     }
 
+    pub(super) fn snap_row(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        row: &TextNode,
+        sides: &mut exact_scene::Sides,
+    ) {
+        let snap = reader.extended(row.id).map_or(0, |e| e.snap);
+        if snap != 0 {
+            self.publish_snap(core, reader, row, snap, sides);
+        }
+    }
+
     /// A snap area depends on every ancestor up to its nearest scroller.
-    pub(super) fn publish_snap(
+    fn publish_snap(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         reader: &exact_core::scene_delta::ReaderProjection,

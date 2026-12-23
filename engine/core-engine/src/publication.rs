@@ -82,6 +82,8 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
+    snap_spacing: bool,
+    #[cfg(exact_native)]
     pub reorder: bool,
     #[cfg(exact_native)]
     pub refresh: bool,
@@ -239,6 +241,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             pointer: crate::carried::uses_pointer(_uses),
             #[cfg(exact_native)]
             snap,
+            #[cfg(exact_native)]
+            snap_spacing: snap
+                && _uses.keys().any(|k| {
+                    k.starts_with("style.scroll_margin_") || k.starts_with("style.scroll_padding_")
+                }),
             #[cfg(exact_native)]
             reorder,
             #[cfg(exact_native)]
@@ -415,10 +422,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             #[cfg(exact_native)]
             if self.snap {
-                let snap = reader.extended(host.row.id).map_or(0, |e| e.snap);
-                if snap != 0 {
-                    self.publish_snap(core, &reader, &host.row, snap, &mut tables.sides);
-                }
+                self.snap_row(core, &reader, &host.row, &mut tables.sides);
             }
             tables
                 .items
@@ -610,21 +614,25 @@ impl<const SELECT: u32> Sites<SELECT> {
     /// changing it: each node's record and side rows that differ, ordered as the comparison
     /// of whole projections orders them. `None` for a row that decides or decided a visit's
     /// node or outlet: an entry's node or outlet, and where the product can edit nodes or
-    /// change its route (`navigation`), a row with or held as having a key or back action.
+    /// change its route (`EDITS`), a row with or held as having a key or back action.
     /// A product that can do neither has no visit a row can decide.
-    pub(super) fn update_in_place(
+    pub(super) fn update_in_place<const EDITS: bool>(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
         updates: &mut Vec<TextNode>,
-        navigation: bool,
         #[cfg(exact_native)] scene: &exact_scene::Snapshot,
+        #[cfg(exact_native)] pushed: &alloc::collections::BTreeSet<u64>,
     ) -> Result<Option<Staged>, String> {
         #[cfg(all(exact_native, exact_tier2_text))]
         self.add_text_ancestors(core, updates);
         #[cfg(exact_native)]
         self.add_button_parents(core, numbers, last, updates);
+        #[cfg(exact_native)]
+        if self.navigation && !self.keeps_navigation(core, last, updates, scene, pushed)? {
+            return Ok(None);
+        }
         let Some(stacking_updates) =
             self.check_stacking_updates(core, Some(numbers), last, updates)
         else {
@@ -637,7 +645,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let mut fresh = exact_scene::Sides::default();
         #[cfg(exact_native)]
-        if self.scene_wide() && !self.same_dependent_rows(core, numbers, last, &mut fresh) {
+        if self.scene_wide() && !self.stage_dependent_rows(core, numbers, last, updates, &mut fresh)
+        {
             return Ok(None);
         }
         let mut stand_in = Vec::new();
@@ -658,7 +667,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 // A keyed row, a back action or an entry's node is the structural builder's.
                 let entries = &last.tables.sides.entries;
-                if navigation && (navigates(row) || last.keyed.holds(node))
+                if EDITS && (navigates(row) || last.keyed.holds(node))
                     || entries
                         .values()
                         .any(|(e, _)| e.node == node || e.outlet == node)
