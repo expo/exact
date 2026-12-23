@@ -253,7 +253,7 @@ pub(crate) fn compile_publication_in(
             );
         }
         sources.allow_web_options = target == Some("web");
-        if let Some(host) = target.filter(|h| *h != "web" && capture == CaptureSites::Admission) {
+        if let Some(host) = target.filter(|h| *h != "web") {
             for test in &file.tests {
                 if !test.hosts.is_empty() && !test.hosts.iter().any(|h| h == host) {
                     continue;

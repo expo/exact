@@ -441,8 +441,11 @@ test "The label stays in place" on web:
 ```
 
 `at X Y` gives nonnegative offsets from the top left of the target’s bounding box.
-`size WIDTH HEIGHT` gives positive dimensions. Use whole CSS pixels and keep the
-entire region visible. Give the first crop a unique name with `as NAME`.
+`size WIDTH HEIGHT` gives positive dimensions. Use whole CSS pixels. The browser
+runs at 1× and rounds the crop’s origin to the nearest pixel. Keep both the
+requested and rounded regions inside the visible part of the target. For a box
+at a fractional position, leave a pixel of space at each edge.
+Give the first crop a unique name with `as NAME`.
 `matches NAME` compares an equally sized crop with that earlier one pixel by pixel.
 Optional `within N` permits a difference of up to N in each 8-bit channel, from 0
 (the default) through 255. It never shifts the images to improve the match.

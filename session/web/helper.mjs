@@ -97,7 +97,10 @@ function browserInput(host,verb,id,motion,testing){
     // Keep the actual element. A render can reuse a test ID before mouseup.
     const receipt=host.delivery={node,id,secure:node.type==='password'};
     const events=new AbortController();
-    receipt.finish=()=>events.abort();
+    receipt.finish=()=>{
+      events.abort();
+      delete host.delivery;
+    };
     // Capture sees clicks even when a descendant stops propagation below the control.
     node.addEventListener('click',event=>{
       if(event.isTrusted)receipt.click=true;
@@ -140,10 +143,37 @@ async function inputBox(verb,id){
   const box=await input(verb,id);
   for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...box,button:'left',clickCount:1});
 }
-async function requireFocus(id){
+async function requireFocus(verb,id){
   if(authored&&!await evaluate(`(()=>{const d=${surface}.delivery;
-    return d?.click&&!d.missed&&d.node===document.activeElement&&d.node===${surface}.node(d.id);
-  })()`))throw new InputRefusal('type',id,'the target did not receive focus');
+    if(d?.click&&!d.missed&&d.node===document.activeElement&&d.node===${surface}.node(d.id))return true;
+    d?.finish();
+    return false;
+  })()`))throw new InputRefusal(verb,id,'the target did not receive focus');
+}
+
+// DevTools can find password fields in both open and closed shadow roots.
+async function checkPasswords(clip){
+  function overlaps({x,y,width,height}){
+    if(this.type!=='password'||!this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
+    const r=this.getBoundingClientRect();
+    return x<scrollX+r.right&&y<scrollY+r.bottom&&x+width>scrollX+r.left&&y+height>scrollY+r.top;
+  }
+  await call('DOM.getDocument',{depth:0});
+  const {searchId,resultCount}=await call('DOM.performSearch',{query:'input[type=password]'});
+  try{
+    if(!resultCount)return;
+    const {nodeIds}=await call('DOM.getSearchResults',{searchId,fromIndex:0,toIndex:resultCount});
+    for(const nodeId of nodeIds){
+      const {object}=await call('DOM.resolveNode',{nodeId,objectGroup:searchId});
+      const {result}=await call('Runtime.callFunctionOn',{objectId:object.objectId,
+        functionDeclaration:overlaps.toString(),arguments:[{value:clip}],returnByValue:true});
+      if(result.value!==false)throw Error('Keep password fields outside the screenshot region');
+    }
+  }finally{
+    await call('DOM.discardSearchResults',{searchId});
+    if(resultCount)await call('Runtime.releaseObjectGroup',{objectGroup:searchId});
+    await call('DOM.disable');
+  }
 }
 
 // Take the reading synchronously with the revision that qualifies it. Wait
@@ -174,16 +204,11 @@ async function presented(documentId,op,value){
       });
       if(host.frame().at.applied!==at.presented||host.node(value.test_id)!==node)continue;
       const x=box.left+left,y=box.top+top;
+      const clip={x:Math.round(x+scrollX),y:Math.round(y+scrollY),width,height,scale:1};
+      const fits=(x,y)=>x>=visible.left&&y>=visible.top&&x+width<=visible.right&&y+height<=visible.bottom;
       if(!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})||
-         x<visible.left||y<visible.top||x+width>visible.right||y+height>visible.bottom)
+         !fits(x,y)||!fits(clip.x-scrollX,clip.y-scrollY))
         return {at,reason:'keep the whole screenshot region inside the visible target'};
-      for(const field of document.querySelectorAll('input[type=password]')){
-        const r=field.getBoundingClientRect();
-        if(x<r.right&&y<r.bottom&&x+width>r.left&&y+height>r.top)
-          return {at,unavailable:'Keep password fields outside the screenshot region'};
-      }
-      // DevTools clips the document. Round the origin once to keep the requested size.
-      const clip={x:Math.round(x+scrollX),y:Math.round(y+scrollY),width,height,scale:1/devicePixelRatio};
       return {at,clip};
     }
     if(op==='texts'){
@@ -199,7 +224,6 @@ async function presented(documentId,op,value){
     if(op==='press'||op==='type'||op==='enter'){
       const d=host.delivery,id=op==='type'?value.test_id:value;
       d?.finish();
-      delete host.delivery;
       if(!d?.pointerdown||!d.click||d.missed||d.id!==id){
         const cause=d?.missed||(!d?.click&&d?.origin&&'click from '+d.origin+' did not reach the control');
         return {at,reason:'the target did not receive the trusted press'+(cause?': '+cause:'')};
@@ -223,7 +247,7 @@ async function presented(documentId,op,value){
 async function observe(op,value){
   const found=await evaluate(`(${presented})(${JSON.stringify(documentId)},${JSON.stringify(op)},${JSON.stringify(value)})`);
   at=found.at;
-  if(found.unavailable)throw Error(found.unavailable);
+  if(found.clip)await checkPasswords(found.clip);
   if(found.secure)throw Error('Cannot compare secure text for '+value+' ('+found.secure+')');
   if(found.field)throw Error('Cannot compare text for `'+value+'` because it contains field `'+found.field+'`. Assert on the field or on the text node directly.');
   if(found.missing)throw new InputRefusal(op==='texts'?'expect text':op,value.test_id??value,'missing mounted target',true);
@@ -523,8 +547,8 @@ async function act(record,receipt){
     return {screenshot:data};
   }
   if(authored&&op==='enter'){
-    await inputBox('enter',value);
-    await requireFocus(value);
+    await inputBox(op,value);
+    await requireFocus(op,value);
     const key={key:'Enter',code:'Enter',windowsVirtualKeyCode:13};
     await call('Input.dispatchKeyEvent',{type:'keyDown',...key,text:'\r'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',...key});
@@ -545,10 +569,10 @@ async function act(record,receipt){
     case 'press': await inputBox('press',value);break;
     case 'type': {
       await inputBox('type',value.test_id);
-      await requireFocus(value.test_id);
+      await requireFocus(op,value.test_id);
       await call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:process.platform==='darwin'?4:2,commands:['selectAll']});
       await call('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65});
-      await requireFocus(value.test_id);
+      await requireFocus(op,value.test_id);
       secureType=await typeText(value.text);
       break;
     }
@@ -714,7 +738,9 @@ async function recoverRefusal(lines){
 try{
   server=await serve(join(dir,initialSite));
   const {executable,unavailable}=chromium();if(unavailable)throw Error(unavailable);
-  browser=spawn(executable,['--headless=new','--remote-debugging-pipe',`--user-data-dir=${join(dir,profile)}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+  // Fix rasterization before layout. Rescaling a screenshot can change text edges.
+  const scale=authored?['--force-device-scale-factor=1']:[];
+  browser=spawn(executable,['--headless=new',...scale,'--remote-debugging-pipe',`--user-data-dir=${join(dir,profile)}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
   exited=new Promise((resolve,reject)=>{browser.once('exit',resolve);browser.once('error',reject);});
   cdp=new Cdp(browser.stdio[3],browser.stdio[4]);
   cdp.listeners.push(restoreEdit);

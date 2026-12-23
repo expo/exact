@@ -336,6 +336,13 @@ test "read":
     assert!(out.findings[0].message.contains("exact test web"));
     assert_eq!(out.findings[0].range.as_ref().unwrap().line, 5);
     assert_eq!(check("exact check web", source).exit_code, 0);
+    let app = Scratch::new(&[("app.contract", source.as_bytes()), ("app.json", manifest)]);
+    for host in ["ios", "windows"] {
+        let errors = contract::compile_path_ported_for_target(&app.0.join("app.contract"), host)
+            .err()
+            .expect("native publication must agree with admission");
+        assert_eq!(errors[0].id, "screenshot-target");
+    }
     let web = source.replace("\"read\":", "\"read\" on web:");
     assert_eq!(check("exact check ios", &web).exit_code, 0);
 }
