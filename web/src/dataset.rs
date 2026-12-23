@@ -25,7 +25,7 @@ pub(crate) fn collect_dataset(
 }
 
 /// Lower `Opcode::NativeProps` for an admitted `NodeType::NativeView` into a JS object literal
-/// of stringified scalar props (omitting `Option::None`), matching `exact_core_eval::native_props`.
+/// of strings, including JSON for typed lists and records, as in `exact_core_eval::native_props`.
 pub(crate) fn collect_native_props(
     plan: &Plan,
     code: Code,
@@ -165,10 +165,48 @@ fn object(fields: Vec<String>, checked: bool) -> Entry {
     entry(js, false)
 }
 
+// NativeProps carries the field order in the key. Generate the projection once
+// so the widget sees named records even when a nested list changes.
+fn native_json(schema: &serde_json::Value, value: &str) -> Checked<String> {
+    if schema == 0 {
+        return Ok(value.into());
+    }
+    if let Some(inner) = schema.get("o") {
+        let some = native_json(inner, value)?;
+        return Ok(format!("({value}==null?undefined:{some})"));
+    }
+    if let Some(item) = schema.get("l") {
+        let body = native_json(item, "x")?;
+        return Ok(format!("{value}.map(x=>({body}))"));
+    }
+    let fields = schema["r"].as_array().ok_or("invalid native prop schema")?;
+    let mut members = Vec::new();
+    for (i, field) in fields.iter().enumerate() {
+        let name = field[0].as_str().ok_or("missing native prop field")?;
+        let member = native_json(&field[1], &format!("{value}[{i}]"))?;
+        members.push(format!("[{}]:{member}", quote(name)));
+    }
+    Ok(format!("{{{}}}", members.join(",")))
+}
+
 fn lower_native(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
     let mut fields = Vec::with_capacity(pairs.len() / 2);
     let mut pairs = pairs.into_iter();
     while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
+        if let Some(Value::List(pair)) = &key.value {
+            let [name, shape] = &pair[..] else {
+                return Err("invalid native prop key".into());
+            };
+            let name = quote(name.as_str().ok_or("missing native prop name")?);
+            let schema = serde_json::from_str(shape.as_str().ok_or("missing native prop schema")?)
+                .map_err(|e| e.to_string())?;
+            let json = native_json(&schema, "v")?;
+            fields.push(format!(
+                "...(v=>v==null?{{}}:{{[{name}]:JSON.stringify({json})}})({})",
+                value.js
+            ));
+            continue;
+        }
         let raw_key = key
             .value
             .as_ref()

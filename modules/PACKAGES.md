@@ -435,4 +435,5 @@ The Exact 2 docs name packages that are not in this list, such as
 `@exact/purchases`, `@exact/push`, `@exact/speech-recognition` and
 `@exact/widgets`. `exact check` refuses an import from one of them with
 `contract-use-standard-unavailable`. Build an [app-owned
-module](AUTHORING.md) for one of these features.
+module](AUTHORING.md) for one of these features. To draw routes and
+areas under tappable markers on the web, [install the maps view](AUTHORING.md#draw-routes-and-areas-on-the-web).

@@ -24,7 +24,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, exactBin;
+let temp, browser, session, server, mediaSite, nativeSite, metroSite, exactBin;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression) => {
@@ -209,7 +209,44 @@ component App
   nativeSite = resolve(temp, 'native-site');
   buildWeb(nativeApp, nativeSite);
 
-  // Start HTTP server serving both sites + a real WebM clip generated once via Chrome canvas.
+  // Observe the provider's layer and marker operations without fetching an SDK or tiles.
+  const metro = resolve(temp, 'metro');
+  metroSite = resolve(temp, 'metro-site');
+  const source = resolve(root, 'modules/schema/src/local/install/maps');
+  const sdk = resolve(metro, 'node_modules/maplibre-gl');
+  mkdirSync(resolve(metro, 'modules/maps/web'), { recursive: true });
+  mkdirSync(resolve(sdk, 'dist'), { recursive: true });
+  writeFileSync(resolve(metro, 'app.json'), '{"app":{"id":"example.metro","name":"Metro"},"packages":["local/maps"]}');
+  for (const [file, input] of [['app.contract', 'metro.contract'], ['modules/maps/module.contract', 'module.contract'],
+    ['modules/maps/web/index.mjs', 'index.mjs']]) {
+    writeFileSync(resolve(metro, file), readFileSync(resolve(source, input)));
+  }
+  writeFileSync(resolve(sdk, 'dist/maplibre-gl.css'), '');
+  writeFileSync(resolve(sdk, 'index.js'), `
+export default {
+  Map: class {
+    layers = []
+    sources = new Map()
+    constructor({container}) { this.container = container; window.metro = this }
+    on(event, handler) { if (event === 'style.load') this.load = handler }
+    setStyle() { queueMicrotask(this.load) }
+    jumpTo(camera) { this.camera = camera }
+    addSource(id, {data}) { this.sources.set(id, data.geometry) }
+    removeSource(id) { this.sources.delete(id) }
+    addLayer(layer) { this.layers.push(layer) }
+    removeLayer(id) { this.layers = this.layers.filter(layer => layer.id !== id) }
+  },
+  Marker: class {
+    constructor({element}) { this.button = element }
+    getElement() { return this.button }
+    getLngLat() { return {toArray: () => this.point} }
+    setLngLat(point) { this.point = point; return this }
+    addTo(map) { map.container.append(this.button); map.pin = this.button; return this }
+  },
+}
+`);
+  buildWeb(metro, metroSite);
+
   let webmBytes = new Uint8Array(0);
   server = Bun.serve({
     hostname: '127.0.0.1',
@@ -221,8 +258,8 @@ component App
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix ? nativeSite : mediaSite;
+      const prefix = ['/native/', '/changed/', '/metro/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/metro/' ? metroSite : prefix ? nativeSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
       const full = resolve(siteRoot, clean);
@@ -419,4 +456,23 @@ test('web app-owned native view mounts, updates props, emits events, destroys cl
   expect(afterUnmount.destroyed).toBe(true);
   expect(afterUnmount.state).toBe('loads:1|msg:pin:sf@11|zoom:11');
   expect(afterUnmount.log.map((e) => e[0])).toEqual(['create', 'setProps', 'destroy']);
+}, 60000);
+
+test('metro overlays update beneath a retained price button', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/metro/`, 'window.metro?.layers.length === 3');
+  expect(await evaluate('metro.camera')).toEqual({center: [20, 10], zoom: 13});
+  expect(await evaluate('metro.layers.map(layer => layer.paint)')).toEqual([
+    {'fill-color': '#64b5f6'}, {'line-color': '#164985', 'line-width': 2},
+    {'line-color': '#d42e12', 'line-width': 6},
+  ]);
+  expect(await evaluate('[...metro.sources.values()]')).toEqual([
+    {type: 'Polygon', coordinates: [[[19.99,10],[20,10.01],[20.01,10],[19.99,10]]]},
+    {type: 'LineString', coordinates: [[19.99,10],[20,10],[20.01,10]]},
+  ]);
+  await evaluate("window.price = metro.pin; window.area = metro.layers[0]; document.querySelector('button').click()");
+  await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2 && metro.sources.size === 1');
+  expect(await evaluate('metro.pin === price && metro.layers[0] === area')).toBe(true);
+  expect(await evaluate('price.getAttribute("aria-label")')).toBe('$249');
+  await evaluate('price.click()');
+  await fixtureReady({ evaluate }, 'price selected', "document.body.innerText.includes('flat')");
 }, 60000);
