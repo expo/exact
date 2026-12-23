@@ -157,6 +157,15 @@ fn guard_only_back_and_swipe_match_both_publications() -> Result<()> {
     let scratch = super::Scratch::create()?;
     let (source, image, stock) = guard_only_sources()?;
     build::prebuild(true)?;
+    // The hidden route selects native navigation chrome even in the stock copy.
+    let check_archive = |map: &str, name: &str, piece: &str| -> Result<()> {
+        let archive =
+            format!("/rust-native/aarch64-apple-ios-sim/release/libexact_apple_{piece}.a(");
+        if !map.contains(&archive) {
+            return Err(format!("{name} must link the native {piece} catalogue").into());
+        }
+        Ok(())
+    };
     let mut profiles = Vec::new();
     let mut products = Vec::new();
     for (carrier, fixture) in [("ordinary", source), ("image", image.as_str())] {
@@ -189,10 +198,7 @@ fn guard_only_back_and_swipe_match_both_publications() -> Result<()> {
             } else {
                 "shown"
             };
-            let archive = format!("/rust/aarch64-apple-ios-sim/release/libexact_apple_{piece}.a(");
-            if !map.contains(&archive) {
-                return Err(format!("{name} must link the base {piece} catalogue").into());
-            }
+            check_archive(&map, &name, piece)?;
             if carrier == "ordinary" && development {
                 for seed in ["premature-pop", "swipe", "no-animation", "stale-action"] {
                     profiles.push((format!("guard-only-{seed}"), product.identifier.clone()));
@@ -215,7 +221,9 @@ fn guard_only_back_and_swipe_match_both_publications() -> Result<()> {
     )?;
     let map = stock.bundle.parent().unwrap().join("link.map");
     let map = fs::read(map).map_err(|error| error.to_string())?;
-    if String::from_utf8_lossy(&map).contains("GuardedNavigationController") {
+    let map = String::from_utf8_lossy(&map);
+    check_archive(&map, "stock-back", "shown")?;
+    if map.contains("GuardedNavigationController") {
         return Err("stock Back must link a plain UINavigationController".into());
     }
     profiles.push(("stock-back".into(), stock.identifier.clone()));
