@@ -508,7 +508,7 @@ fn use_contexts<'a>(
     };
     // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor)
     let mut stack: Vec<_> = (caller.view.iter().rev())
-        .map(|n| (n, false, false, false, false))
+        .map(|n| (n, n.is_keyed_use(), false, false, false))
         .collect();
     while let Some((n, plain, pop, merged, bad)) = stack.pop() {
         let (plain, pop, merged, bad) = match n {
@@ -658,12 +658,18 @@ pub(crate) fn prepare_with_expanded_tier(
     for instance in expanded.instances.iter().skip(1) {
         *use_counts.entry(&instance.component).or_default() += 1;
     }
-    if allow_frames {
-        for (name, count) in crate::components_frames::reachable_component_use_counts(file) {
+    let keyed = if allow_frames {
+        let (counts, targets) = crate::components_frames::reachable_component_uses(file);
+        for (name, count) in counts {
             let entry = use_counts.entry(name).or_default();
             *entry = (*entry).max(count);
         }
-    }
+        targets
+    } else {
+        BTreeSet::new()
+    };
+    let single_use =
+        |name: &str| allow_frames && (keyed.contains(name) || expanded.unexpanded.contains(name));
     let keep_ids = needs_expanded_ids(file, expanded);
     let classes = !file.styles.iter().any(|s| s.attrs.iter().any(placed));
     let style_map: BTreeMap<&str, &[Attr]> = file
@@ -704,11 +710,7 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
-        let min_count = if allow_frames && expanded.unexpanded.contains(&c.name) {
-            1
-        } else {
-            2
-        };
+        let min_count = if single_use(&c.name) { 1 } else { 2 };
         let count = use_counts.get(c.name.as_str()).copied().unwrap_or(0);
         if count < min_count {
             if let Some(cs) = census.as_deref_mut() {
@@ -902,9 +904,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 by_ctx.entry(ctx).or_default().push(span);
             }
             let had_valid_ctx = !by_ctx.is_empty();
-            let min_uses = if allow_frames
-                && (body_called.contains(name.as_str()) || expanded.unexpanded.contains(name))
-            {
+            let min_uses = if single_use(name) || body_called.contains(name.as_str()) {
                 1
             } else {
                 2

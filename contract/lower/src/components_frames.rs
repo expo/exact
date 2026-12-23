@@ -526,13 +526,11 @@ fn collect_stmt_idents<'a>(stmts: &'a [Stmt], names: &mut BTreeSet<&'a str>) {
     }
 }
 
-/// Count total static use occurrences of each component in `file` across the root and all
-/// components reachable from it — without needing exponential full inlining first!
-/// Used for `ComponentTier::Frames` so even a depth-12 binary-branch `slot` wrapper gets
-/// admitted before full expansion blows up.
-pub(crate) fn reachable_component_use_counts<'a>(
-    file: &'a contract_syntax::File,
-) -> BTreeMap<&'a str, usize> {
+/// Count reachable calls without expanding slot fills. A keyed call and its
+/// descendants can need frames even when the file contains only one call.
+pub(crate) fn reachable_component_uses(
+    file: &contract_syntax::File,
+) -> (BTreeMap<&str, usize>, BTreeSet<&str>) {
     let by_name: BTreeMap<&str, &Component> = file
         .components
         .iter()
@@ -557,7 +555,27 @@ pub(crate) fn reachable_component_use_counts<'a>(
             stack.push(target);
         }
     }
-    counts
+
+    // A route screen can contain a keyed call without an authored call to the screen.
+    let mut keyed = BTreeSet::new();
+    let mut pending = Vec::new();
+    for c in &file.components {
+        for node in Node::walk(&c.view).filter(|n| n.is_keyed_use()) {
+            for child in Node::walk(std::slice::from_ref(node)) {
+                if let Node::Use { name, .. } = child {
+                    pending.push(name.as_str());
+                }
+            }
+        }
+    }
+    while let Some(name) = pending.pop() {
+        if keyed.insert(name) {
+            if let Some(c) = by_name.get(name) {
+                pending.extend(direct_use_targets(c));
+            }
+        }
+    }
+    (counts, keyed)
 }
 
 /// Link each selectively inlined use to the same child of the same checked

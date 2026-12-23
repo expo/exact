@@ -842,6 +842,10 @@ handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))
 the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
 the caller indents under the use, as `Card` does. Props are read-only.
 
+In `Card(id=selected) key=selected`, the suffix gives the child a string, finite number or
+Boolean key. Changing the key starts the child and its descendants with fresh state.
+Changing only a prop keeps their state. A `key` inside the parentheses is a prop.
+
 ```contract
 component App
   state chosen = ""

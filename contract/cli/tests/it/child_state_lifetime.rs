@@ -44,6 +44,10 @@ impl DataSource for Items {
 
 fn boot(src: &str) -> Runner<Items> {
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("{e:?}"));
+    boot_plan(plan)
+}
+
+fn boot_plan(plan: exact_plan::Plan) -> Runner<Items> {
     Runner::boot(
         plan,
         Items,
@@ -92,6 +96,88 @@ component Counter
   view
     text `${c}` press=bump testId=id role="button"
 "#;
+
+const KEYED_CARD: &str = r#"component App:
+  state selected = 1
+  state title = "first"
+  action edit:
+    title = "second"
+  action select(n: number):
+    selected = n
+  view:
+    column:
+      Card(key=title) key=selected
+
+component Card(key: string):
+  state initial = key
+  view:
+    column:
+      text `${initial} ${key}` testId="card"
+      Count()
+
+component Count:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      button "Add" press=add testId="add"
+      text n.toString() testId="count"
+"#;
+
+#[test]
+fn a_component_key_owns_the_child_and_its_descendants() {
+    for key in ["selected", "selected.toString()", "selected == 1"] {
+        let src = KEYED_CARD.replace("key=selected", &format!("key={key}"));
+        let plan = contract::compile(&src).unwrap();
+        assert_eq!(plan.component_def_frames.len(), 2);
+        assert!(plan.timers.is_empty());
+        let mut host = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web);
+        host.property_mask &= !exact_core_plan::TIMERS;
+        assert!(host.admit(&plan).unwrap().missing.is_empty());
+        let mut r = boot_plan(plan);
+        press(&mut r, "add").unwrap();
+        r.act("edit", vec![]).unwrap();
+        assert_eq!(text(&r, "card"), "first second");
+        assert_eq!(text(&r, "count"), "1");
+        for next in [2., 1.] {
+            r.act("select", vec![Value::Number(next)]).unwrap();
+            assert_eq!(text(&r, "card"), "second second");
+            assert_eq!(text(&r, "count"), "0");
+            press(&mut r, "add").unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_component_key_checks_the_same_values_as_a_row_key() {
+    let bad = KEYED_CARD.replace("key=selected", "key=[selected]");
+    assert_eq!(contract::compile(&bad).unwrap_err().id, "type-each-key");
+    let mut r = boot(&KEYED_CARD.replace("key=selected", "key=1 / selected"));
+    press(&mut r, "add").unwrap();
+    let err = r.act("select", vec![Value::Number(0.)]).unwrap_err();
+    assert!(err.contains("NonFiniteKey"), "{err}");
+    assert_eq!(text(&r, "count"), "1");
+}
+
+#[test]
+fn a_component_key_needs_a_frame_and_preserves_a_key_prop() {
+    let formatted = contract_syntax::fmt::format_canonical(KEYED_CARD).unwrap();
+    assert!(
+        formatted.contains("Card(key=title) key=selected"),
+        "{formatted}"
+    );
+    let unsupported = KEYED_CARD.replace("column:\n      text `", "scroll:\n      text `");
+    for err in [
+        contract::compile_inline(KEYED_CARD).unwrap_err(),
+        contract::compile(&unsupported).unwrap_err(),
+    ] {
+        assert_eq!(err.id, "lower-component-key", "{err}");
+        assert!(err.message.contains("key="), "{err}");
+        assert!(err.message.contains("parent"), "{err}");
+        assert!(err.message.contains("for "), "{err}");
+    }
+}
 
 #[test]
 fn a_child_state_initializes_from_a_resource_a_derive_and_a_binding_everywhere() {
