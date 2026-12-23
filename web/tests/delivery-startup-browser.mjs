@@ -39,8 +39,9 @@ const seeds = {
     'cold.then(()=>{', 'new Promise(done=>setTimeout(done)).then(()=>{'),
   http: html => once(html, badStatus, 'if(reply.status<200||reply.status>=600)'),
   retireEarly: html => once(html, 'launchScript.remove();', 'launchScript.remove();launch.retire();'),
-  activationThrow: html => once(html, 'adopt(r,view());adoption=undefined;',
-    'adopt(r,(()=>{throw Error("view preparation failed")})());adoption=false;'),
+  // Both positional adoption and the first cold patch prepare their rows here.
+  activationThrow: html => once(html, 'const view=()=>{',
+    'const view=()=>{throw Error("view preparation failed");'),
   interceptEarly: html => once(html, 'if(adoption||publishing||!r.isConnected',
     'if(publishing||!r.isConnected'),
   staleEntry: html => {
