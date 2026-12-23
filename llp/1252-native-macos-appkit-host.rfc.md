@@ -899,8 +899,8 @@ A view placed at zero scale stays hidden. Move the origin on the scale
 clock so that a separate translation keeps its own timing. When an exit
 interrupts an entry, resolve its stops against the displayed scale and
 shrink about the displayed centre. If that scale is zero, the exit stays
-hidden. The exit takes the sign of the static scale. An entry that shows the
-opposite sign therefore exits through zero.
+hidden. The exit takes the sign of the static scale. If the entry shows the
+opposite sign, the exit ends at the negated stop.
 
 The exit can start away from the displayed centre when a rotation track is
 running, paused or held on the entry. The in-process presentation layer
