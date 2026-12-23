@@ -268,8 +268,8 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
   guard let snapshot = control.enclosingSessionView()?.snapshot else { return false }
   var node = control.nodeId
   while let parent = UInt32(exactly: snapshot.parent(node)) {
-    if let row: ExactSceneKeyboardHints = snapshot.row(parent, .keyboardhints), row.flags >> 2 != 0 {
-      return row.flags >> 2 == 2
+    if let row: ExactSceneKeyboardHints = snapshot.row(parent, .keyboardhints), row.flags >> 2 & 3 != 0 {
+      return row.flags >> 2 & 3 == 2
     }
     node = parent
   }

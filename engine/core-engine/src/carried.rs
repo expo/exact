@@ -399,8 +399,7 @@ fn style_index(set: Option<&dyn Set>, key: PropId, names: &[&str]) -> u32 {
         .map_or(0, |index| (index + 1) as u32)
 }
 
-#[cfg(exact_native)]
-fn spacing(value: exact_core::style_ir::StyleValue) -> Option<f32> {
+pub(crate) fn spacing(value: exact_core::style_ir::StyleValue) -> Option<f32> {
     use exact_core::style_ir::StyleValue;
     match value {
         StyleValue::Length(units) => Some((units as f32 / 64.0).max(0.0)),
@@ -981,19 +980,18 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
 
 #[cfg(all(exact_native, exact_host_appkit))]
 pub(super) fn keyboard_hints(
-    carried: &dyn Set,
+    carried: Option<&dyn Set>,
+    paste: bool,
     node: u32,
     sides: &mut exact_scene::Sides,
 ) -> Result<(), exact_core::CoreFault> {
-    let (rank, explicit) = match carried.get(PropId::TabIndex as u16) {
+    let get = |id: PropId| carried?.get(id as u16);
+    let (rank, explicit) = match get(PropId::TabIndex) {
         Some(Value::Int(rank)) => (*rank, 1),
         _ => (0, 0),
     };
-    let retain = matches!(
-        carried.get(PropId::RetainFocus as u16),
-        Some(Value::Bool(true))
-    );
-    let activation = match carried.get(PropId::ReturnPresses as u16) {
+    let retain = matches!(get(PropId::RetainFocus), Some(Value::Bool(true)));
+    let activation = match get(PropId::ReturnPresses) {
         Some(Value::Str(policy)) => policy.with_str(|word| match word {
             "descendants" => 2,
             "none" => 1,
@@ -1001,11 +999,12 @@ pub(super) fn keyboard_hints(
         }),
         _ => 0,
     };
-    let flags = explicit | (u32::from(retain) << 1) | (activation << 2);
+    let flags = explicit | (u32::from(retain) << 1) | (activation << 2) | (u32::from(paste) << 4);
     let hints = exact_scene::KeyboardHints::new(node, flags, rank);
     #[cfg(exact_mac_type_select)]
-    if let Some(reading) =
-        column_text(carried, PropId::TypeSelect).filter(|s| !s.with_str(str::is_empty))
+    if let Some(reading) = carried
+        .and_then(|set| column_text(set, PropId::TypeSelect))
+        .filter(|s| !s.with_str(str::is_empty))
     {
         crate::publication::insert(sides, hints, reading.try_string()?);
         return Ok(());
