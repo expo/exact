@@ -747,6 +747,7 @@ component App:
     }
     // Android delivers a link to onNewIntent when this activity tops its task.
     assert!(xml.contains(r#"android:launchMode="singleTop""#), "{xml}");
+    assert!(!xml.contains("ExactDocumentActivity"));
     assert!(!xml.contains("archive"));
     let kt = fs::read_to_string(out.join("ExactProtocol.kt")).unwrap();
     assert!(
@@ -756,6 +757,50 @@ component App:
     );
     assert!(!kt.contains("archived"));
     assert_eq!(fs::read_dir(out).unwrap().count(), 2);
+}
+
+#[test]
+fn seeded_protocol_windows_keep_a_private_standard_document_activity() {
+    let (tmp, plan, _) = compile_app(
+        r#"{"app":{"id":"dev.exact.orders","name":"Orders"},"orientation":"portrait","protocol_handlers":[{"protocol":"shop","url":"/item?url=%s"}]}"#,
+        r#"routes nav:
+  home "/":
+    order "/item"
+component App:
+  derive link = searchParam(top(nav), "url")
+  action newWindow:
+    openWindow(path("home"), reuse=false)
+  view:
+    button press=newWindow:
+      text link
+"#,
+    );
+    let out = tmp.path().join("staged");
+    stage_android_native_views(&plan, &tmp.path().join("app"), &out).unwrap();
+    let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    let manifest = roxmltree::Document::parse(&xml).unwrap();
+    let ns = "http://schemas.android.com/apk/res/android";
+    let mut activities = manifest
+        .descendants()
+        .filter(|n| n.has_tag_name("activity"));
+    let primary = activities.next().unwrap();
+    let document = activities
+        .next()
+        .expect("singleTop would reuse the primary window");
+    assert!(activities.next().is_none());
+    assert_eq!(primary.attribute((ns, "launchMode")), Some("singleTop"));
+    assert_eq!(
+        document.attribute((ns, "name")),
+        Some("exact.android.ExactDocumentActivity")
+    );
+    assert_eq!(document.attribute((ns, "exported")), Some("false"));
+    assert_eq!(document.attribute((ns, "launchMode")), None);
+    assert_eq!(
+        document.attribute((ns, "screenOrientation")),
+        Some("sensorPortrait")
+    );
+    assert!(!document.children().any(|n| n.is_element()));
+    assert!(out.join("document-activity").is_file());
 }
 
 #[test]

@@ -3,13 +3,16 @@ use crate::{verify::quoted, Result};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub(crate) const DOCUMENT: &str = "exact.android.ExactDocumentActivity";
+
 pub(super) fn literal(s: &str) -> Result<String> {
     serde_json::to_string(s)
         .map(|quoted| quoted.replace('$', "\\$"))
         .map_err(|e| e.to_string())
 }
 
-pub(crate) fn validate(plan: &exact_plan::Plan, routes: &BTreeMap<String, String>) -> Result<()> {
+/// Check the routes and report whether new windows need a separate document activity.
+pub(crate) fn validate(plan: &exact_plan::Plan, routes: &BTreeMap<String, String>) -> Result<bool> {
     for (scheme, template) in routes {
         // The activity percent-encodes the complete external URI before opening the app URL.
         let url = template.replace("%s", &format!("{scheme}%3A%2F%2Fexample%2Fitem%3Fx%3D1"));
@@ -17,13 +20,17 @@ pub(crate) fn validate(plan: &exact_plan::Plan, routes: &BTreeMap<String, String
             format!("app.json protocol_handlers: {scheme} cannot open {template}: {e}. Declare the destination route and its query parameters in the app.")
         })?;
     }
-    Ok(())
+    Ok(!routes.is_empty()
+        && (!plan.route_windows.is_empty()
+            || exact_core_link::plan_uses_open_window(plan)
+            || exact_core_plan::native_tables::plan_uses_scene_links(plan)))
 }
 
 pub(super) fn stage(
     dir: &Path,
     manifest: String,
     routes: &BTreeMap<String, String>,
+    document: bool,
 ) -> Result<String> {
     if routes.is_empty() {
         return Ok(manifest);
@@ -44,11 +51,26 @@ pub(super) fn stage(
     }
     kotlin.push_str("    else -> null\n}\n");
     super::write(dir, "ExactProtocol.kt", &kotlin)?;
-    let close = "        </activity>";
-    if manifest.matches(close).count() != 1 {
-        return Err("Android protocol handlers require one launch activity".into());
+    let missing = "Android protocol handlers require one launch activity";
+    let (start, activity) = manifest.split_once("<activity").ok_or(missing)?;
+    let (body, end) = activity.split_once("        </activity>").ok_or(missing)?;
+    if end.contains("<activity") {
+        return Err(missing.into());
     }
-    Ok(manifest.replace(close, &format!("{filters}{close}")))
+    let mut xml = format!(
+        "{start}<activity android:launchMode=\"singleTop\"{body}{filters}        </activity>"
+    );
+    if document {
+        // Share the launcher's orientation, resize and configuration rules, without its filters.
+        let (attrs, _) = body.split_once('>').ok_or(missing)?;
+        let attrs = attrs
+            .replace(crate::hybrid_verify::HYBRID_ACTIVITY, DOCUMENT)
+            .replace(r#"android:exported="true""#, r#"android:exported="false""#);
+        xml.push_str(&format!("\n        <activity{attrs} />"));
+        super::write(dir, "document-activity", "")?;
+    }
+    xml.push_str(end);
+    Ok(xml)
 }
 
 // The pinned aapt2 emits direct filter children indented by four spaces and
@@ -72,9 +94,28 @@ pub(crate) fn verify(
     tree: &str,
     activity: &str,
     mut routes: BTreeMap<String, String>,
+    document: bool,
 ) -> Result<()> {
     const ACTIVITY: &str = "          E: activity ";
     let invalid = "unexpected Android protocol intent filter in packaged manifest";
+    let tree = if document {
+        let (offset, _) = tree
+            .match_indices(ACTIVITY)
+            .nth(1)
+            .ok_or("missing Android protocol document activity")?;
+        let (primary, secondary) = tree.split_at(offset);
+        let attr = |key| crate::verify::attribute(secondary, ACTIVITY, key);
+        if !matches!(attr("name(0x01010003)").as_deref(), Some([name]) if quoted(name) == Some(DOCUMENT))
+            || attr("exported(0x01010010)").as_deref() != Some(&["false"])
+            || attr("launchMode(0x0101001d)").as_deref() != Some(&[])
+            || secondary.contains("E: intent-filter ")
+        {
+            bail!("Android protocol windows require a private {DOCUMENT} with the default launch mode");
+        }
+        primary
+    } else {
+        tree
+    };
     if !routes.is_empty() {
         let attribute = |key| crate::verify::attribute(tree, ACTIVITY, key);
         let name = attribute("name(0x01010003)");

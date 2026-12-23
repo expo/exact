@@ -17,6 +17,7 @@
 -keep class exact.android.ExactActivity {
     public *;
 }
+-keep class exact.android.ExactDocumentActivity { public <init>(); }
 -keep class exact.android.OpenUrlNative {
     public static native <methods>;
 }

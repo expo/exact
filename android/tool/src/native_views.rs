@@ -253,7 +253,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let open_url = exact_core_link::android_open_url(plan, app, false)
         .map_err(|(key, message)| format!("{key}: {message}"))?;
     let orientation = crate::activity::orientation(app)?;
-    protocol::validate(plan, &routes)?;
+    let document = protocol::validate(plan, &routes)?;
     let has_local = packages.values().any(|id| id.starts_with("local/"));
     let has_account = plan.account_call().is_some();
     let folds = needs_window_extensions(plan);
@@ -366,16 +366,12 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let base = crate::hybrid_verify::hybrid_manifest(min_sdk);
     let mut manifest =
         exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
-    let launch = r#"android:name="exact.android.ExactActivity""#;
-    let at = manifest
-        .find(launch)
-        .ok_or("missing Android launch activity")?
-        + launch.len();
-    if !routes.is_empty() {
-        manifest.insert_str(at, r#" android:launchMode="singleTop""#);
-    }
     if let Some((name, _)) = orientation {
-        manifest.insert_str(at, &format!(r#" android:screenOrientation="{name}""#));
+        let launch = r#"android:name="exact.android.ExactActivity""#;
+        let (before, after) = manifest
+            .split_once(launch)
+            .ok_or("missing Android launch activity")?;
+        manifest = format!(r#"{before}{launch} android:screenOrientation="{name}"{after}"#);
         if name == "nosensor" {
             write(dir, "natural-orientation", "")?;
         }
@@ -391,7 +387,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;
     }
-    let manifest = protocol::stage(dir, manifest, &routes)?;
+    let manifest = protocol::stage(dir, manifest, &routes, document)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if has_local {
         let release = local::release(&root, plan, Target::Android)?
