@@ -18,7 +18,99 @@
 //! ([`early_states`]).
 
 use super::*;
-use crate::ast::BinOp;
+use crate::ast::{BinOp, ResourceEach};
+
+#[derive(Clone)]
+pub(super) struct Row {
+    each: ResourceEach,
+    index: Option<String>,
+}
+
+#[inline(never)]
+pub(super) fn inline_each(
+    var: &str,
+    index: Option<&String>,
+    list: &Expr,
+    key: &Expr,
+    body: &[Node],
+    span: crate::Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    let tag = ctx.tag();
+    let list = subst_expr(list, subst);
+    let tabs = ctx.tabs;
+    if ctx
+        .declared_router
+        .is_some_and(|slot| routes::is_stack_list(&list, slot))
+    {
+        ctx.tabs = false;
+    }
+    let key = subst_expr(key, subst);
+    let mut index = index.cloned();
+    let can_own = ctx.gates.is_empty() && !ctx.row_blocked && vnext::mounts(body);
+    if can_own {
+        ctx.row = Some(Box::new(Row {
+            each: ResourceEach {
+                item: var.to_owned(),
+                list: list.clone(),
+                key: Some(key.clone()),
+                span,
+            },
+            index: index.clone(),
+        }));
+    }
+    let body = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(body, subst, ctx));
+    if can_own {
+        index = ctx.row.take().and_then(|row| row.index);
+    }
+    ctx.tabs = tabs;
+    out.push(Node::Each {
+        tag,
+        var: var.to_string(),
+        index,
+        list,
+        key,
+        body: body?,
+        span,
+    });
+    Ok(())
+}
+
+impl Ctx<'_> {
+    pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
+        self.row.as_deref_mut().filter(|_| {
+            self.gates.len() == 1
+                && !self.row_blocked
+                && c.mutations.is_empty()
+                && c.tasks.is_empty()
+        })
+    }
+}
+
+impl Row {
+    /// The key owns the request. The index only selects its answer from
+    /// the family in current view order. Leave other loops unchanged.
+    pub(super) fn answer(&mut self, name: &str, fallback: Expr, span: crate::Span) -> Expr {
+        let index = self.index.get_or_insert_with(|| "@rowIndex".into());
+        let at = Expr::Call(
+            "at".into(),
+            vec![
+                Expr::Ident(name.into(), span),
+                Expr::Ident(index.clone(), span),
+            ],
+            span,
+        );
+        Expr::Match {
+            subject: Box::new(at),
+            var: "@answer".into(),
+            some: Box::new(Expr::Ident("@answer".into(), span)),
+            none: Box::new(fallback),
+            span,
+        }
+    }
+}
 
 /// The root's name for each of `c`'s owned requests at use `n`: its data
 /// resources and its mutations.
@@ -83,14 +175,18 @@ pub(super) fn lift(
         );
         return None;
     }
-    let Some(shown) = placement(ctx, span) else {
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!(
-                "`{name}` owns a request (a `resource` or `mutation`), and this use sits in a `for` row, an optional `match` arm or a tab panel, whose instances no root row can own yet: use `{name}` outside them or under an `if` or a view `match` arm, or declare the request in the root and pass its value and the actions that send it as props"
-            ),
-            span,
-        );
+    let row = ctx.request_row(c).cloned();
+    let shown = if row.is_some() {
+        None
+    } else if let Some(shown) = placement(ctx, span) {
+        shown
+    } else {
+        let message = if let Some(m) = c.mutations.first() {
+            format!("`{name}` owns mutation `{}`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.", m.name)
+        } else {
+            format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
+        };
+        ctx.refuse("syntax-child-request-place", message, span);
         return None;
     };
     if let (Some(m), Some(_)) = (c.mutations.first(), &shown) {
@@ -140,17 +236,42 @@ pub(super) fn lift(
         let (args, pages) = super::subst::subst_request(r, &mut renamed);
         let own = r.gate.as_ref().map(|g| subst_expr(g, &mut renamed));
         let gate = gated(&shown, own, span);
-        let lifted = ResourceDecl {
+        let mut lifted = ResourceDecl {
             name: owned[&r.name].clone(),
             args,
             pages,
             gate,
             ..r.clone()
         };
-        let read = lifted
-            .request_reads()
-            .into_iter()
-            .find(|id| framed.contains(id));
+        if let Some(row) = &row {
+            if r.keep
+                || r.pages.is_some()
+                || r.placeholder
+                    .as_ref()
+                    .is_some_and(|p| p.source != "empty" || !p.args.is_empty())
+            {
+                ctx.refuse(
+                    "syntax-child-request-place",
+                    format!("Declare row resource `{}` without `keep`, `pages` or a custom placeholder. Each key starts with the shape's empty value.", r.name),
+                    r.span,
+                );
+                return None;
+            }
+            lifted.each = Some(row.each.clone());
+            lifted.placeholder = None;
+        }
+        let reads = lifted.request_reads();
+        if let Some(index) = row.as_ref().and_then(|row| row.index.as_ref()) {
+            if reads.contains(index) {
+                ctx.refuse(
+                    "syntax-child-request-state",
+                    format!("Row resource `{}` needs a key and inputs from the row item or the root. Use the item instead of the row index or another row answer.", r.name),
+                    r.span,
+                );
+                return None;
+            }
+        }
+        let read = reads.into_iter().find(|id| framed.contains(id));
         if let Some(state) = read {
             let state = state.split('#').next().unwrap_or(&state).to_string();
             ctx.refuse(
@@ -161,6 +282,9 @@ pub(super) fn lift(
                 ),
                 r.span,
             );
+            if row.is_some() {
+                return None;
+            }
             continue;
         }
         ctx.owned.push(OwnedRow {

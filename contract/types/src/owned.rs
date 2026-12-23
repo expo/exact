@@ -35,7 +35,7 @@ pub(crate) fn host_rows_by_placement(
 }
 
 #[test]
-fn a_keyed_row_reports_only_the_child_request_placement() {
+fn a_keyed_row_allows_independent_reads_and_reports_unsafe_uses_once() {
     let source = "component App:
   view:
     column:
@@ -53,17 +53,49 @@ component Row:
         let file = contract_syntax::parse(source).unwrap();
         crate::check_all(&file, false, |_| false, None)
             .err()
-            .expect("a row cannot own a request")
+            .unwrap_or_default()
             .into_iter()
             .map(|e| (e.id, e.span.line, e.span.col))
             .collect::<Vec<_>>()
     };
     let placement = ("syntax-child-request-place", 5, 9);
-    assert_eq!(diagnostics(source), [placement]);
+    assert_eq!(diagnostics(source), []);
+    let mutation = source.replace("  resource", "  mutation saved as shape string\n  resource");
+    assert_eq!(diagnostics(&mutation), [placement]);
     assert_eq!(
-        diagnostics(&source.replace("Row(id=id)", "Row(id=id)\n      text missing")),
+        diagnostics(&mutation.replace("Row(id=id)", "Row(id=id)\n      text missing")),
         [placement, ("type-unknown-name", 6, 12)]
     );
+    for app in [
+        source.replace("column:", "list virtualized=true:"),
+        source.replace("Row(id=id)", "if id == 1:\n          Row(id=id)"),
+        source.replace("Row(id=id)", "for x in [1] key=x:\n          Row(id=id)"),
+    ] {
+        let errors = diagnostics(&app);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].0, placement.0);
+    }
+    let indexed = source.replace("for id in", "for id, i in");
+    for app in [
+        indexed.replace("key=id", "key=i"),
+        indexed.replace("Row(id=id)", "Row(id=i)"),
+        source.replace(
+            "resource name = getName(id)",
+            "state local = 1\n  resource name = getName(local)",
+        ),
+    ] {
+        let errors = diagnostics(&app);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].0, "syntax-child-request-state");
+    }
+    for usage in [
+        "view:\n    text (pending(name) ? \"Wait\" : name)",
+        "derive busy = name is Pending\n  view:\n    text (busy ? \"Wait\" : name)",
+        "action reload:\n    refresh name\n  view:\n    button name press=reload",
+    ] {
+        let app = source.replace("view:\n    text name", usage);
+        assert_eq!(diagnostics(&app), [placement], "{usage}");
+    }
 }
 
 #[test]
