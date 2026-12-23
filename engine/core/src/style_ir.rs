@@ -1462,7 +1462,7 @@ impl ComputedStyle {
     }
 }
 
-/// Two resolved values among width, height and ratio determine an image's box.
+/// Android counts percentage widths as specified and checks the basis of percentage heights.
 #[inline]
 pub fn image_needs_measurement([width, height, ratio]: [bool; 3]) -> bool {
     !(width && height || ratio && (width || height))

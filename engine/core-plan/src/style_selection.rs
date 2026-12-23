@@ -675,34 +675,49 @@ fn root_view(root: &NodesRow) -> bool {
         && root.node_type == NodeType::View as u8
 }
 
-/// Follow percentage heights to a fixed height, an absolute fill or the
-/// viewport. A component body can have callers with different heights.
+/// A percentage can depend on a flex or grid allocation several boxes up.
+/// A component body can have callers with different heights.
 pub(super) fn image_height_basis(p: &Plan, image: &NodesRow) -> bool {
     use exact_core::layout_seam::eligibility::BoxStyle;
-    use StyleId::{Bottom, Display, Height, PositionType, Top};
+    use exact_core::style_ir::StyleValue;
+    use StyleId::*;
     let mut node = *image;
+    let mut auto_child = None;
     while let Some(parent) = crate::sites::enclosing_row(p, &node) {
         node = p.node(parent);
         let mut style = BoxStyle::default();
+        let mut ratio = None;
         for (key, b) in crate::sites::styles(p, &node) {
-            if !matches!(key, Height | Display | PositionType | Top | Bottom) {
-                continue;
+            match key {
+                Height | Width | AspectRatio | PositionType | Top | Bottom => {}
+                FlexGrow | AlignSelf => {}
+                Display | FlexDirection | AlignItems if auto_child.is_some() => {}
+                _ => continue,
             }
             let Some(property) = style_operand(key) else {
                 return false;
             };
-            let Some(value) =
-                unthemed_literal(p, &b).and_then(|v| crate::baked::scalar(property, &v, None))
-            else {
+            let value =
+                unthemed_literal(p, &b).and_then(|v| crate::baked::scalar(property, &v, None));
+            if key == AspectRatio {
+                ratio = value;
+            } else if let Some(v) = value {
+                style.apply(property, v);
+            } else if matches!(key, Top | Bottom | Width | Height)
+                && !crate::may_return_unit(p, &b, "")
+            {
+                // Only the presence of a length matters for these numeric expressions.
+                style.apply(property, StyleValue::Length(0));
+            } else {
                 return false;
-            };
-            style.apply(property, value);
+            }
         }
-        if let Some(definite) = style.child_image_basis() {
+        if let Some(definite) = style.child_image_basis(auto_child.as_ref(), ratio) {
             return definite;
         }
+        auto_child = style.auto_height().then_some(style);
     }
-    node.arm.is_none() && node.surface.is_none()
+    node.arm.is_none() && node.surface.is_none() && auto_child.is_none()
 }
 
 /// Only block flow is proven here. A grid item resolves against its grid area.

@@ -1114,7 +1114,7 @@ pub fn workspace_columns(
     Ok(ids.into_iter().map(alloc::string::String::from).collect())
 }
 
-/// Only omit measurement when the plan determines the image box.
+/// Select Android natural sizing for images that can need it.
 #[inline]
 pub fn uses_image_sizes(plan: &Plan) -> bool {
     use crate::Declaration::Set;

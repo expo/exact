@@ -1149,12 +1149,15 @@ fn only_images_missing_an_axis_select_natural_size_reporting() {
 fn percentage_images_with_a_definite_height_basis_skip_reporting() {
     let plan = contract::compile(
         r#"component App:
+  state moved = false
   view:
     main height="100%":
       column height="100%":
         image "assets/card.jpg" width="100%" height="52%"
       view height=240:
         image "assets/card.jpg" width="100%" height="100%"
+      view position="absolute" top=(moved ? 20 : 0) bottom=0:
+        image "assets/card.jpg" width="100%" height="52%"
       scroll position="absolute" inset=0:
         row height="100%":
           for i in range(2) key=i:

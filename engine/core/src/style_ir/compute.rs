@@ -279,8 +279,17 @@ impl StyleSite {
             style.color = p.color;
             style.dark = p.dark;
         }
-        if super::ANDROID_IMAGE_SIZES && style.height.image_size_needs_basis() {
-            style.inherits |= if parent.is_none_or(ComputedStyle::supplies_image_height) {
+        if super::ANDROID_IMAGE_SIZES
+            && (style.height.image_size_needs_basis()
+                || !kind.is_leaf()
+                    && !kind.is_top_layer()
+                    && style.height == StyleValue::Auto
+                    && style.position != 2)
+        {
+            let definite = parent.map_or(style.height != StyleValue::Auto, |p| {
+                p.sizes_child(&style) && p.supplies_image_height()
+            });
+            style.inherits |= if definite {
                 DEFINITE_HEIGHT
             } else {
                 INDEFINITE_HEIGHT
@@ -290,8 +299,7 @@ impl StyleSite {
     }
 }
 
-// The subscription records which answer the parent gave. Only a change
-// between definite and indefinite can change the need for a natural size.
+// The subscription also records whether the parent supplied a height.
 const DEFINITE_HEIGHT: u16 = 1 << 13;
 const INDEFINITE_HEIGHT: u16 = 1 << 14;
 
@@ -311,26 +319,49 @@ impl ComputedStyle {
         self.inherits & DEFINITE_HEIGHT != 0
     }
 
-    /// None means the box takes its answer from its own containing block.
-    pub(crate) fn child_image_basis(&self) -> Option<bool> {
-        use StyleValue::{Auto, Length};
+    // A growing column item takes its share of the main axis. A row or
+    // grid item needs stretch to take its parent's available height.
+    pub(crate) fn sizes_child(&self, child: &Self) -> bool {
+        use super::{Align, FlexDirection::*};
+        if child.height != StyleValue::Auto {
+            return true;
+        }
+        match (self.display, self.flex_direction) {
+            (Display::Flex, Column | ColumnReverse) => child.grow() > 0.,
+            (Display::Flex | Display::Grid, _) => match child.align_self {
+                0 => self.align == Align::Stretch,
+                1 | 7 => true,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// None means the box needs its parent's allocation.
+    pub(crate) fn child_image_basis(&self, ratio: Option<StyleValue>) -> Option<bool> {
+        use super::specifies_image_size;
+        use StyleValue::Auto;
+        let fixed_ratio = ratio.is_some_and(|r| specifies_image_size(r, true));
         match self.height {
-            // A grid area can size itself from its contents.
-            _ if self.display == Display::Grid => Some(false),
-            Auto => Some(self.position == 2 && matches!(self.insets, [Length(_), _, Length(_), _])),
+            Auto if fixed_ratio && specifies_image_size(self.width, true) => Some(true),
+            Auto if self.position == 2 => Some(self.insets[0] != Auto && self.insets[2] != Auto),
+            Auto => None,
             h if h.image_size_needs_basis() => None,
-            h => Some(super::specifies_image_size(h, false)),
+            h => Some(specifies_image_size(h, false)),
         }
     }
 
     fn supplies_image_height(&self) -> bool {
-        self.child_image_basis()
+        self.child_image_basis(self.extension(StylePropId::ASPECT_RATIO))
             .unwrap_or(self.image_height_basis())
     }
 
     pub(super) fn image_basis_changes(&self, other: &Self) -> u16 {
         if super::ANDROID_IMAGE_SIZES
-            && self.supplies_image_height() != other.supplies_image_height()
+            && (self.supplies_image_height() != other.supplies_image_height()
+                || self.display != other.display
+                || self.flex_direction != other.flex_direction
+                || self.align != other.align)
         {
             DEFINITE_HEIGHT | INDEFINITE_HEIGHT
         } else {
