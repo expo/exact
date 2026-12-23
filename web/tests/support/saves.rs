@@ -535,6 +535,15 @@ fn cases(t: &mut Trace, s: &Scenario) {
                     t.answer("PATCH", 0);
                     t.land();
                     t.answer("PATCH", 1);
+                    t.land();
+                    // The second mutation has no handler. A failed head must let the next send start.
+                    t.act("invalid");
+                    t.act("valid");
+                    t.act("invalid");
+                    t.act("valid");
+                    t.answer("PATCH", 200);
+                    t.land();
+                    t.answer("PATCH", 200);
                 }
                 _ => unreachable!(),
             }

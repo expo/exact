@@ -950,12 +950,9 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
     if plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN {
         // Resolve against the document origin even when markup supplies a different base URL.
         let message = quote(exact_plan::Plan::MISSING_SERVING_ORIGIN);
-        let failure = if plan.mutation_failures.is_empty() {
-            format!("Error({message})")
-        } else {
-            format!("new RequestFailure({message},'refused')")
-        };
-        url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw {failure};return new URL(origin+path).href}})({url})");
+        // A routed send can share the formatter defined in the early request script.
+        let cause = pick(!plan.mutation_failures.is_empty(), ",{cause:'refused'}");
+        url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});return new URL(origin+path).href}})({url})");
     }
     Ok(format!(
         "args=>({{method:{},url:{url},body:{body},headers:$headers([{headers}])}})",

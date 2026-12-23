@@ -206,6 +206,11 @@ pub(crate) fn runtime(
         script = script.replacen(from, &to, 1);
     }
     if !plan.mutation_failures.is_empty() {
+        // A request can fail during preparation, before it reaches accountSend.
+        template.after(
+            "function send(index,source,args){",
+            "if(accountHold)throw Error('login changed');",
+        )?;
         script.after(
             "m.value=accountUnsent[i];",
             "if(m.completed)m.completed=[];",

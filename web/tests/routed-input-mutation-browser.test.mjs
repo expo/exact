@@ -595,8 +595,12 @@ test('a new login discards queued failures from the previous login', async () =>
       const queued = document.querySelector('[data-testid=status]').textContent;
       dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
       dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
-      return queued;
-    })).toBe('true / 0');
+      document.querySelector('button').click();
+      const {exact} = document.body;
+      const held = exact.verdict;
+      exact.land();
+      return [queued, held, document.querySelector('[data-testid=status]').textContent];
+    })).toEqual(['true / 0', 'CommitRefused', 'false / 0']);
     await show('reader2');
     expect(await page.evaluate(() => {
       document.querySelector('button').click();
@@ -607,29 +611,56 @@ test('a new login discards queued failures from the previous login', async () =>
 }, 30000);
 
 test('a missing serving origin queues a refusal for the send', async () => {
-  const source = `source save() -> bool:
-  origin serving
-  url "/write"
-  method "POST"
-
-component App:
-  state reason = ""
+  const save = `  state reason = ""
   mutation saved as shape bool
     on failed(e):
       reason = e.code + " / " + e.message
   action save:
-    send saved = save()
-  view:
-    column:
-      button "Save" press=save
-      text \`\${failed(saved)} / \${reason}\` testId="status"
-`;
-  await exerciseSource(source, [[], ['--dev']], async (page, {file}) => {
+    send saved = save()`;
+  const controls = `      button "Save" press=save
+      text \`\${failed(saved)} / \${reason}\` testId="status"`;
+  const check = async (page, {file}) => {
     await page.goto(file);
     expect(await page.evaluate(() => {
       document.querySelector('button').click();
       return document.querySelector('[data-testid=status]').textContent;
     })).toBe('true / ');
     await page.getByText('true / refused / save: This source needs a serving HTTP(S) origin.').waitFor();
+  };
+  await exerciseSource(`source save() -> bool:
+  origin serving
+  url "/write"
+  method "POST"
+
+component App:
+${save}
+  view:
+    column:
+${controls}
+`, [[], ['--dev']], check);
+
+  // The home document shares its early read's formatter with the send. The file URL
+  // opens the fallback route, where the read stays gated and only the button uses it.
+  await exerciseSource(`routes nav:
+  home "/" render=client
+  notfound render=build
+
+source save() -> bool:
+  origin serving
+  url "/write"
+
+component App:
+  resource initial = save() when top(nav).name == "home" as shape bool
+${save}
+  action follow(url: string):
+    nav = replace(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      text top(nav).url
+      text \`Read \${initial}\`
+${controls}
+`, [['--dev']], async (page, helpers) => {
+    expect(readFileSync(new URL(helpers.file), 'utf8').includes('data-exact-route-requests')).toBe(true);
+    await check(page, helpers);
   });
 }, 30000);

@@ -19,19 +19,12 @@ function runReply(m) {
 }
 
 /*preparation{*/
-class RequestFailure extends Error {
-  constructor(message, code = 'error') {
-    super(message);
-    this.code = code;
-  }
-}
-
 function startSend(m, head) {
   try {
     head.request = requestFor(head.source, head.args);
   } catch (error) {
-    if (!m.failed || !(error instanceof RequestFailure)) throw error;
-    const failure = [error.code, sourceNames[head.source] + ': ' + error.message, ''];
+    if (error?.cause !== 'refused' && error?.cause !== 'error') throw error;
+    const failure = [error.cause, sourceNames[head.source] + ': ' + error.message, ''];
     if (conclude(m, head.number)) m.failure = failure;
     recordReply(m, failure);
     /*refresh{*/reconcile(head.mutation);/*}else{*//*}refresh*/

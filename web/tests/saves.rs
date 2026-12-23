@@ -548,10 +548,11 @@ fn saves_failure_actions_match_the_engine() {
     for mode in ["newest", "queue", "parallel"] {
         let mut scenario = saves_product::Scenario {
             mode: mode.into(),
+            count: if mode == "queue" { 2 } else { 1 },
             case: "failure-arm".into(),
             ..saves_product::base()
         };
-        let source = saves_product::source(&scenario).replace(
+        let mut source = saves_product::source(&scenario).replace(
             "  action follow0:",
             r#"    on failed(e):
       writes = writes + 1
@@ -559,6 +560,26 @@ fn saves_failure_actions_match_the_engine() {
       saved0 = none
   action follow0:"#,
         );
+        if mode == "queue" {
+            source = source
+                .replace(
+                    "  body json",
+                    "  header \"X-Title\" \"{title}\"\n  body json",
+                )
+                .replace(
+                    "    send saved1 = rename(currentId, title)",
+                    r#"  action invalid:
+    send saved1 = rename(currentId, "a\nb")
+  action valid:
+    send saved1 = rename(currentId, title)"#,
+                )
+                .replace(
+                    "      text captured",
+                    r#"      button "Invalid" press=invalid testId="invalid"
+      button "Valid" press=valid testId="valid"
+      text captured"#,
+                );
+        }
         let path = app.join("app.contract");
         std::fs::write(&path, source).unwrap();
         let mut options = support::options(&app, &temp.path().join(mode));

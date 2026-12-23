@@ -383,8 +383,8 @@ pub(crate) fn script(
         let mut helpers = crate::resource::sources::helpers(plan);
         if preparation_failures {
             helpers.patch(
-                "throw Error('the header `'",
-                "throw new RequestFailure('the header `'",
+                "would have a line break');",
+                "would have a line break',{cause:'error'});",
             )?;
         }
         js.push_str(&helpers);
