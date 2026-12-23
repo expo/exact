@@ -1,6 +1,6 @@
 routes nav:
   tab home "/":
-    folder "/folder" split width=280 minWidth=600:
+    folder "/folder" split width=280 minWidth=600 empty=Nothing:
       bare "/folder/bare"
       auto "/folder/auto"
       plain "/folder/plain"
@@ -34,9 +34,10 @@ component App:
             text "Bare"
         if e.name == "auto":
           column navigationKey=`${e.id}` position="absolute" inset=0:
-            header:
-              h1 "Auto"
-              button "Share" press=toggle
+            text "Auto"
         if e.name == "plain":
           column navigationKey=`${e.id}` position="absolute" inset=0:
             text "Plain"
+component Nothing:
+  view:
+    text "Choose a page"

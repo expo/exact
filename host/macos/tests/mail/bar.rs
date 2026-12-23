@@ -24,7 +24,7 @@ fn follow(case: &str, contract: &str, steps: &str) {
 
 #[test]
 #[ignore = "opens a split inside a tab beside a leading search field"]
-fn the_detail_decides_back_in_a_tabbed_split() {
+fn the_newest_page_decides_back_in_a_tabbed_split() {
     follow(
         "BarTabs",
         include_str!("bar-tabs.contract"),
@@ -35,7 +35,7 @@ fn the_detail_decides_back_in_a_tabbed_split() {
           ("bare", ["Search"]),
           ("back", ["Back", "Search"]),
           ("quiet", nil),
-          ("auto", ["Back", "Share"]),
+          ("auto", ["Back"]),
         ]"#,
     );
 }
