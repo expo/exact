@@ -893,6 +893,52 @@ fn spreading_a_string_keeps_unpaired_surrogates() {
     );
 }
 
+/// A class in an `iv` expression matches either case of a letter beyond ASCII, as one in an
+/// `iu` expression does (https://tc39.es/ecma262/#sec-maybesimplecasefolding).
+#[test]
+fn case_insensitive_v_classes_match_any_letter() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                const found = ["\u00E9", "\u00C9", "e"].map((c) => /^[\u00E9]$/iv.test(c));
+                return `${found} ${"\u00D1and\u00FA".replace(/[\u00F1\u00DA]/giv, "_")}`;
+            }
+            "#
+        ),
+        "true,true,false _and_"
+    );
+}
+
+/// Assignment runs the setter of a frozen class or array and of any kind of prototype
+/// (https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor). A sealed array refuses a
+/// shorter length and keeps its elements (https://tc39.es/ecma262/#sec-arraysetlength).
+#[test]
+fn assignment_runs_setters_and_keeps_sealed_elements() {
+    assert_eq!(
+        text_result(
+            r#"
+            export function answer() {
+                const seen = [];
+                let target;
+                const add = { set(n) { seen.push(this === target ? n : "lost"); } };
+                target = class { static set add(n) { seen.push(n); } };
+                Object.freeze(target).add = 1;
+                target = Object.defineProperty([0], "add", add);
+                Object.freeze(target).add = 2;
+                target = Object.create(Object.defineProperty(new Map(), "add", add));
+                target.add = 3;
+                const list = Object.seal([1, 2, 3]);
+                let refused = "";
+                try { list.length = 0; } catch (error) { refused = error.name; }
+                return `${seen} ${refused} ${list}`;
+            }
+            "#
+        ),
+        "1,2,3 TypeError 1,2,3"
+    );
+}
+
 /// A collection constructor adds its entries through the subclass's own `set` or `add`
 /// (https://tc39.es/ecma262/#sec-map-iterable).
 #[test]
