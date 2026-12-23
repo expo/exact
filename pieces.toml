@@ -1477,6 +1477,7 @@ grow = [
   [147, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
   [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
   [25, "TypeScript mutations on iOS and macOS can send headers and binary bodies and read response fields within their byte limits."],
+  [10, "These lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
 ]
 
 [[piece]]
@@ -1549,6 +1550,7 @@ grow = [
   [93, "Type-check authored source and module replies, apply a notification permission per test, and send explicit setup requests to the selected loopback listener (LLP 1172.025.000 §1.8)."],
   [48, "Rotate an authored hinge with its safe edges and preserve unequal panes on reload (LLP 1245.000 S1)."],
   [255, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
+  [155, "Apple: these lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
 ]
 
 [[piece]]
