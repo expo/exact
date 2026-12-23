@@ -1,4 +1,6 @@
 import {afterAll, beforeAll, expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {observedBrowser} from './observed-browser.mjs';
 import {publications, site} from './sites.mjs';
 
@@ -142,6 +144,15 @@ component App:
       input aria-label="Tail" value=draft
 `,
 };
+pages.pending = pages.branch.replace('current(vp)', 'pending(page)');
+pages.platform = pages.branch.replace('onLine: bool', 'platform: string, onLine: bool')
+  .replace('current(vp)', 'page.platform == "web" && current(vp)');
+pages.restored = pages.branch.replace('  state count', '  state ready = false persist\n  state mirror = ready\n  state count')
+  .replace('current(vp) && !page.onLine', 'ready != mirror');
+pages.nested = pages.reverse.replace('        input', '        for j in [1] key=j:\n          input');
+pages.retryRows = pages.reverse.replace('  action increment:', `  derive value = 10 / ((page.onLine && count == 0) ? 0 : 1)
+  action increment:`).replace('text `${count}`', 'button "Accept" press=increment\n      text `${value}`');
+
 let browser, published;
 beforeAll(async () => {
   published = publications(pages);
@@ -154,7 +165,8 @@ afterAll(async () => {
 
 for (const mode of ['release', 'development']) {
   for (const kind of Object.keys(pages)) test(`${kind} at first activation in ${mode}`, async () => {
-    const server = site(published.dirs.get(kind + '/' + mode), 'script');
+    const dir = published.dirs.get(kind + '/' + mode);
+    const server = site(dir, 'script');
     const page = await browser.newPage();
     try {
       const loaded = page.goto(server.url);
@@ -167,13 +179,12 @@ for (const mode of ['release', 'development']) {
       } else if (kind === 'choice') {
         await page.getByRole('button').click();
       } else if (kind !== 'retry') {
-        if (kind === 'branch') expect(await page.innerText('body')).toBe('0\nOffline');
-        if (kind === 'persist') await page.evaluate(() => {
-          const get = Storage.prototype.getItem;
-          Storage.prototype.getItem = function(key) {
-            return key.endsWith(':ready') ? 'true' : get.call(this, key);
-          };
-        });
+        if (['branch', 'pending', 'platform'].includes(kind)) expect(await page.innerText('body')).toBe('0\nOffline');
+        if (kind === 'persist' || kind === 'restored') {
+          const html = readFileSync(join(dir, 'index.html'), 'utf8');
+          const [prefix] = html.match(/exact:persist:v1:\w+:/);
+          await page.evaluate(key => localStorage.setItem(key, 'true'), prefix + 'ready');
+        }
         await page.getByLabel('Note 1').fill('first draft');
         await page.getByLabel('Note 2').fill('second draft');
         await page.evaluate(() => {
@@ -194,13 +205,17 @@ for (const mode of ['release', 'development']) {
         await page.getByRole('button').click();
         return expect(await text()).toBe('Accept\n10\nYes');
       }
-      if (kind === 'branch') {
+      if (kind === 'retryRows') {
+        expect(await text()).toBe('Accept\n10');
+        await page.getByRole('button').evaluate(node => node.click());
+      }
+      if (['branch', 'pending', 'platform', 'restored'].includes(kind)) {
         await page.getByRole('button', {name:'Add'}).evaluate(node => node.click());
         expect(await text()).toBe('1\nAdd');
       }
       if (kind === 'badge') expect(await text()).toBe('Yes\nYes');
       if (kind === 'window') expect(await text()).toBe('Online\nOnline');
-      const reverse = kind === 'reverse' || kind === 'persist';
+      const reverse = ['reverse', 'persist', 'nested', 'retryRows'].includes(kind);
       expect(await page.evaluate(() => {
         const note = notes[1];
         return [
