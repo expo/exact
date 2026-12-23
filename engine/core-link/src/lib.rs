@@ -1110,11 +1110,9 @@ fn style_entries(
         let height = id == StyleId::LineHeight && literal.is_none() && forms.is_none();
         // A restored slot can name both authored calculations and new scalar lengths.
         // Base lengths need their own declaration in every supported host column.
-        let (known, closed) = if height {
-            exact_core_plan::LineHeights::known(p, &b)
-        } else {
-            Default::default()
-        };
+        let (known, closed) = height
+            .then(|| exact_core_plan::LineHeights::known(p, &b))
+            .unwrap_or_default();
         for v in literal.iter().chain(&known) {
             let mut decided = false;
             for &col in metric_cols {

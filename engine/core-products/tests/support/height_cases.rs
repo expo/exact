@@ -456,4 +456,60 @@ component App:
 "#,
         "height",
     ),
+    metric_pair!(
+        "statement-leading",
+        r#"component App:
+  state height = "26px" persist
+  state flag = true
+  action change:
+    if flag:
+      height = "space.md"
+    else:
+      height = "space.sm"
+    flag = !flag
+"#,
+        "height",
+    ),
+    metric_pair!(
+        "match-leading",
+        r#"component App:
+  state height = "26px" persist
+  state entry = some("space.md")
+  action change:
+    match entry:
+      some(v):
+        height = v
+      none:
+        height = "space.sm"
+    entry = none
+"#,
+        "height",
+    ),
+    (
+        "prop-leading",
+        r#"component App:
+  state count = 0
+  action bump(n: number):
+    count = count + n
+  view:
+    column:
+      Control(label="go", target="direct", go=bump)
+      Control(label="other", target="other-target", go=bump)
+component Control:
+  props:
+    label: string
+    target: string
+    go: action(number)
+  state height = "26px"
+  action forward:
+    go(1)
+    height = "space.md"
+  view:
+    column:
+      text label testId=target line-height=height
+      button "Forward" testId=label press=forward
+"#,
+        "md",
+        "sm",
+    ),
 ];

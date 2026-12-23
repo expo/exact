@@ -1221,3 +1221,14 @@ fn rotating_an_optional_guard_keeps_the_height_writer() {
 fn a_shared_condition_chooses_both_height_fragments() {
     metric_height!("two-fragments-leading", base, &[26., base, 8., base]);
 }
+
+#[test]
+fn action_statements_keep_the_height_written_on_each_path() {
+    metric_height!("statement-leading", base, &[26., base, 8.]);
+    metric_height!("match-leading", base, &[26., base, 8.]);
+}
+
+#[test]
+fn a_component_action_can_write_a_height_after_calling_its_action_prop() {
+    columns!("prop-leading", base, &["direct"], &[26., base]);
+}
