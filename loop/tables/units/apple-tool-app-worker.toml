@@ -1,5 +1,6 @@
 check = "cargo test -p exact-apple-tool --test carrier_off_main --test http_carrier -- --ignored --test-threads=1"
 
+builds = "Build the worker and HTTP apps with their generated core links and the drawing app with its Canvas archive."
 exclusive = ["simulator", "cache:apple-session"]
 prebuilt = ["cache:apple-simulator"]
 
