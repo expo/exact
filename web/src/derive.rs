@@ -331,7 +331,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let joined = d.owner.is_some() && crate::routes::joined(plan);
         let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
-        declared.instances = true;
         declared.pending_derives = Some(pending.clone());
         // A cached root can be reached first by either a view or a request.
         declared.page = d.owner.is_none() && !plan.resource_pages.is_empty();
@@ -397,6 +396,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }
             if plan.facts.development {
                 body = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})");
+            }
+            // Read each visit's slot once. The body can use it for every row of a list.
+            for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
+                if plan.slots[slot as usize].owner.is_some() {
+                    if let Ok(i) = slots(plan).binary_search(&slot) {
+                        definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
+                    }
+                }
             }
             definition.push_str(&format!("return derived({id},k,{deps},()=>{body});"));
         }

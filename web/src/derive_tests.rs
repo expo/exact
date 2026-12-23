@@ -146,16 +146,14 @@ fn a_refused_dependency_leaves_its_caller_uncached() {
 }
 
 #[test]
-fn a_visit_draft_is_keyed_at_the_cache_input() {
+fn a_cached_derive_reads_a_visit_draft_once() {
     let source = include_str!("../tests/fixtures/reply-visits.contract")
         .replace("action edit", "derive echo = draft + draft\n  action edit")
         .replace("value=draft", "value=echo");
     let compiled = contract::compile(&source).unwrap();
     let plan = Plan::new(&compiled);
     define(&plan, 0).unwrap();
-    let code = prelude(&plan);
-    let (_, cache) = code.split_once("return derived(").unwrap();
-    assert!(cache.split_once("()=>").unwrap().0.contains("routeLocal("));
+    assert_eq!(prelude(&plan).matches("routeLocal(").count(), 1);
 }
 
 #[test]
