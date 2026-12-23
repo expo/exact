@@ -964,18 +964,20 @@ fn seeded_inline_runs_keep_ink_opacity_and_interior_space() {
     let mut expected = Frame::new(240, 162, 0xffffffff);
     let clip = Clip::to(expected.bounds());
     let advance = |s: &str| (font::width(s) + 1) as i32;
-    for (x, y, word) in [
-        (advance("A"), 0, " "),
-        (advance("🌊 "), 36, "Ticket "),
-        (0, 72, "Ticket"),
-        (0, 108, "A"),
-        (0, 144, "B"),
+    let width = |s: &str| font::width(s) as i32;
+    // Only a mark that ends its line leaves out the space after its last glyph.
+    for (x, y, w) in [
+        (advance("A"), 0, advance(" ")),
+        (advance("🌊 "), 36, advance("Ticket ")),
+        (0, 72, width("Ticket")),
+        (0, 108, width("A")),
+        (0, 144, width("B")),
     ] {
         expected.fill(
             Rect {
                 x,
                 y,
-                w: advance(word),
+                w,
                 h: font::LINE as i32,
             },
             SQUARE,
