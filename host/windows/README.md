@@ -1062,6 +1062,21 @@ zero and skip labels and blanks. An average with no numbers gives
 `#DIV/0!`. Use two rectangles of the same shape. Omit the last range
 to sum or average the matching numbers in the first range.
 
+For several conditions, open [Sales.tsv](../../apps/sheet/Sales.tsv).
+The report beside the orders groups payments by shop. In B3, change
+Late to Paid. North's total rises from 60 to 138 and its mean from
+30 to 46. All three North orders are now paid. South stays at 64.
+
+- E2 adds North's payments with
+  `=SUMIFS(C$2:C$7,A$2:A$7,D2,B$2:B$7,"Paid")`.
+- F2 uses AVERAGEIFS with the same arguments.
+- E6 counts orders with `=COUNTIFS($A$2:$A$7,$D6,$B$2:$B$7,E$5)`.
+
+Start SUMIFS and AVERAGEIFS with the amounts. Then give each range
+and its criterion together. COUNTIFS needs just the pairs. Keep all
+ranges the same shape. A cell must pass every test. Sheet checks
+them in order and skips later tests and the amount on a mismatch.
+
 To track bike trips, put the travel mode in B and distance in C,
 starting at row 2. Fill these formulas down for a running count,
 total distance and mean distance.

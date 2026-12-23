@@ -1120,11 +1120,19 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     references outside quotes. [Check a last-row refund, fill to
     another group, undo, reopening and a quoted address in a 1,024-row
     table](../host/windows/tests/sheet/conditions.rs).
+  - Accept one or more range and criterion pairs in
+    [COUNTIFS](https://support.microsoft.com/en-us/excel/functions/countifs-function).
+    SUMIFS and AVERAGEIFS take the amounts first. Require equal
+    shapes. Apply the same comparisons as COUNTIF. Stop testing
+    a position on the first mismatch. Read an amount only after
+    every test passes. [Check](../host/windows/tests/sheet/conditions.rs)
+    a [payment](../apps/sheet/Sales.tsv), undo, reopening, skipped
+    errors and 512 running totals followed by a change of criterion.
   - Retain two conditional summaries per calculation. COUNTIF counts
     every matching key. SUMIF and AVERAGEIF share the total and count
     of numeric amounts. Reuse only a complete prefix with the same
-    comparison, criterion, width and starting cells for keys and
-    amounts. Read any new rows in order. Apply the same depth and
+    ordered comparisons, criteria, width and starting cells for
+    every range. Read any new rows in order. Apply the same depth and
     read limits as ordinary totals. [Check a full year of trips,
     an edit and undo](../host/windows/tests/sheet/conditions.rs).
   - Evaluate `ROUND(value, places)` on the shortest decimal spelling
