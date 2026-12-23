@@ -893,23 +893,26 @@ test('a context menu can run an action without taking the browser menu', async (
     const menu = page.getByTestId('menu');
     await menu.click();
     expect(await read(page, 'count')).toBe('0');
-    await menu.evaluate(n => n.addEventListener('contextmenu', e => {globalThis.menuEvent = e;}, {capture: true, once: true}));
+    await menu.evaluate(n => n.addEventListener('contextmenu', e => { n.dataset.menuTaken = e.defaultPrevented; }, {once: true}));
     await menu.click({button: 'right'});
     expect(await read(page, 'count')).toBe('1');
-    expect(await page.evaluate(() => globalThis.menuEvent.defaultPrevented)).toBe(false);
+    expect(await menu.getAttribute('data-menu-taken')).toBe('false');
   });
 });
 
 test('captured pointers stay on the pressed row and finish once', async () => {
   const html = publish('pointer-rows', readFileSync(new URL('./fixtures/pointer-rows.contract', import.meta.url), 'utf8'), false);
   await visitHome(html, async page => {
+    const log = [];
+    const recorded = async (...events) => {
+      log.push(...events);
+      expect((await read(page, 'log')).trim()).toBe(log.join(' '));
+    };
     const row = page.getByRole('button').last();
-    await page.evaluate(() => {
-      document.addEventListener('contextmenu', e => { globalThis.menuEvent = e; }, {capture: true, once: true});
-    });
+    await row.evaluate(n => n.addEventListener('contextmenu', e => { n.dataset.menuTaken = e.defaultPrevented; }, {once: true}));
     await row.click({button: 'right'});
     expect(await read(page, 'sample')).toBe('1/mouse/2');
-    expect(await page.evaluate(() => globalThis.menuEvent.defaultPrevented)).toBe(true);
+    expect(await row.getAttribute('data-menu-taken')).toBe('true');
     const node = await row.elementHandle();
     const { x, y } = await row.boundingBox();
     const border = await row.evaluate(n => n.clientLeft);
@@ -923,38 +926,39 @@ test('captured pointers stay on the pressed row and finish once', async () => {
     expect(await read(page, 'sample')).toBe('mouse/1/130/shift');
     await page.mouse.move(x + 10, y + 20);
     await page.mouse.up();
-    expect(await read(page, 'counts')).toBe('1/1/0');
+    await recorded('down end(0)');
     await row.click();
-    expect(await read(page, 'counts')).toBe('2/2/1');
-    await page.mouse.down();
-    await page.mouse.move(x + 12, y + 20);
-    await page.mouse.move(x + 14, y + 20);
-    expect(await node.evaluate(n => n.hasPointerCapture(1))).toBe(true);
-    await node.evaluate(n => n.releasePointerCapture(1));
-    await page.mouse.move(x + 18, y + 20);
-    expect(await read(page, 'counts')).toBe('3/3/1');
-    await page.mouse.up();
-    expect(await read(page, 'counts')).toBe('3/3/1');
+    await recorded('down end(0) click');
+    for (const end of ['loss on move', 'loss on up', 'pointercancel']) {
+      await row.hover();
+      await page.mouse.down();
+      await page.mouse.move(x + 14, y + 20, { steps: 2 });
+      expect(await node.evaluate(n => n.hasPointerCapture(1))).toBe(true);
+      if (end === 'pointercancel') await node.dispatchEvent('pointercancel', { pointerId: 1 });
+      else await node.evaluate(n => n.releasePointerCapture(1));
+      if (end === 'loss on move') await page.mouse.move(x + 18, y + 20);
+      if (end === 'loss on up') await page.mouse.up();
+      await recorded('down end(-1)');
+      if (end !== 'loss on up') await page.mouse.up();
+      await recorded();
+    }
     await row.press('Space');
-    expect(await read(page, 'counts')).toBe('3/3/2');
-    await page.mouse.down();
-    await node.evaluate(n => n.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 })));
-    await page.mouse.up();
-    expect(await read(page, 'counts')).toBe('4/4/2');
+    await recorded('click');
     await page.mouse.down();
     await page.getByText('Remove').evaluate(n => n.click());
     await page.mouse.up();
     expect(await node.evaluate(n => n.isConnected)).toBe(false);
+    await recorded('down');
     await row.click();
-    expect(await read(page, 'counts')).toBe('6/5/3');
+    await recorded('down end(0) click');
 
     const hold = await page.getByRole('button', { name: 'Hold' }).boundingBox();
     const cdp = await page.context().newCDPSession(page);
     const point = { x: hold.x + 40, y: hold.y + 20 };
-    for (const [type, counts] of [['touchCancel', '7/6/3'], ['touchEnd', '8/7/4']]) {
+    for (const [type, events] of [['touchCancel', 'down end(-1)'], ['touchEnd', 'down end(0) click']]) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
       await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [] });
-      expect(await read(page, 'counts')).toBe(counts);
+      await recorded(events);
     }
   });
 });
