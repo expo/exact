@@ -646,6 +646,7 @@ grow = [
   [199, "Validate manifest background_tasks once to derive UIBackgroundModes and deduplicated physical BGTaskSchedulerPermittedIdentifiers slots while leaving plain apps unchanged (LLP 1266.003)."],
   [14, "Emit the development or production APS environment for push registration (LLP 1209.003 D1)."],
   [30, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
+  [1, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
 ]
 
 [[piece]]
@@ -1466,6 +1467,7 @@ grow = [
   [32, "Keep the native tab bar in its place while a docked keyboard covers it, and end the pages of every tab at the keyboard (LLP 1172.007)."],
   [69, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [9, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
+  [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
 ]
 
 [[piece]]
@@ -2300,7 +2302,7 @@ grow = [
   [17, "Resolve computed px terms added to a fixed length or percentage in offsets and sizes on native products."],
   [273, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
   [111, "Host/macos: 167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
-  [11, "The engine decides from the node a style is mounted at whether the host needs a size that moves no layout box, so that launching an app does not search its whole plan for each computed width and height."],
+  [93, "Native apps can use Forma number tokens for opacity, flex growth and press feedback even when a conditional action or component argument supplies the token."],
 ]
 
 [[piece]]
@@ -3608,6 +3610,7 @@ grow = [
   [6, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [5, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
   [123, "Android apps can keep a drag on its original control across sheet movement and finish it once when a dialog covers that control."],
+  [5, "The Android library links on a Mac again: the thread affinity call is compiled only where the system has it."],
 ]
 
 [[piece]]
