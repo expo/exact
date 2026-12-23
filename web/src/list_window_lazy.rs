@@ -1,25 +1,9 @@
 //! Lazy virtualized row materialization and same-frame slot recycling helpers.
-use crate::control_emission::{pick, when};
+use crate::control_emission::{choose, pick, when};
 use crate::list_window::{Selection, Window};
-use crate::plan::Plan;
+use crate::plan::{descendants, Plan};
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode};
-
-pub(super) struct LazyParts {
-    pub recycle_selection: &'static str,
-    pub close_scopes: String,
-    pub discover_open: &'static str,
-    pub discover_close: &'static str,
-    pub slot_scope_drop: &'static str,
-    pub clear_stub: &'static str,
-    pub leave_slot: String,
-    pub enter_slot: String,
-    pub pool_drain: &'static str,
-    pub drop_node_scope: &'static str,
-    pub patch_runtime: String,
-    pub slot_item: String,
-    pub lazy_runtime: String,
-}
 
 pub(super) fn classify(
     plan: &Plan,
@@ -29,16 +13,10 @@ pub(super) fn classify(
     region: &exact_plan::RegionsRow,
     fragments: bool,
     patch_items: bool,
-    descendants: &impl Fn(
-        &Plan,
-        Option<NodesId>,
-        Option<exact_plan::ArmsId>,
-        u32,
-        &dyn Fn(&NodesRow, u32) -> bool,
-    ) -> bool,
 ) -> (bool, bool, bool) {
     let parent = Some(NodesId(root as u32));
-    let composite = descendants(plan, parent, row.arm, 0, &|_, _| true)
+    // Any deeper descendant must first pass through a child or a region.
+    let composite = plan.nodes_at(parent, row.arm).next().is_some()
         || plan
             .regions
             .iter()
@@ -64,10 +42,7 @@ pub(super) fn classify(
             NodeType::from_wire(node.node_type),
             Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::Image)
         ) || node.handlers.len > 1
-            || node
-                .handlers
-                .iter()
-                .any(|h| !matches!(plan.handler(h).event, EventKind::Press))
+            || plan.events(node).any(|event| event != EventKind::Press)
             || crate::active::events::form(plan, node)
             || plan.facts.drawings.admits(plan, node)
             || plan.facts.worlds.admits(plan, node)
@@ -83,13 +58,22 @@ pub(super) fn classify(
     (lazy, recycle, item_only_key)
 }
 
+pub(super) fn image(plan: &Plan, node: &NodesRow) -> bool {
+    NodeType::from_wire(node.node_type) == Some(NodeType::Image)
+        && crate::plan::bindings(plan, node).any(|b| {
+            b.kind == BindingKind::Prop
+                && b.id == PropId::ImageSource as u16
+                && !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+        })
+}
+
 fn arm_has_owned(plan: &Plan, root: exact_plan::ArmsId) -> bool {
     plan.slots
         .iter()
         .any(|slot| plan.arm_path(slot.owner).any(|(id, _)| id == root))
 }
 
-pub(super) fn lazy_parent(
+pub(crate) fn lazy_parent(
     plan: &Plan,
     parent: Option<NodesId>,
     has_outlet: bool,
@@ -108,9 +92,9 @@ pub(super) fn parts(
     mixed_recycle: bool,
     retained: bool,
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
-) -> Result<LazyParts, String> {
+) -> Result<(String, String), String> {
     let dev = when(development);
-    let measured = when(selection.estimated());
+    let measured = when(selection.estimated);
     let lazy = when(selection.lazy);
     let recycle = when(selection.recycle);
     let discover = when(!development && selection.lazy);
@@ -190,11 +174,11 @@ pub(super) fn parts(
         } else {
             "const pre='r'+regionId+':';"
         };
-        let key = if qualified_keys {
-            "nodeKey+pre+JSON.stringify(rk)+']]'"
-        } else {
-            "nodeKey+pre+rk"
-        };
+        let key = choose(
+            qualified_keys,
+            "nodeKey+pre+JSON.stringify(rk)+']]'",
+            "nodeKey+pre+rk",
+        );
         let mut runtime = crate::control_emission::parts(
             include_str!("list-window-lazy.js"),
             &[
@@ -238,40 +222,53 @@ pub(super) fn parts(
                     ("key-budget", &exact_plan::strings::MAX_STRING.to_string()),
                     ("lazy-prefix", prefix),
                     ("lazy-key", key),
-                    (
-                        "page-item",
-                        if indexed {
-                            "[view.at(i),i]"
-                        } else {
-                            "view.at(i)"
-                        },
-                    ),
+                    ("page-item", choose(indexed, "[view.at(i),i]", "view.at(i)")),
                 ],
+            )?);
+        }
+        if selection.images {
+            runtime.push_str(&crate::control_emission::parts(
+                include_str!("list-window-images.js"),
+                &[(
+                    // No slot owns the scope yet, so take and drop its references together.
+                    "release-scope",
+                    scope("scopeRetire(null,row._scope);scopeRetire(row._scope,null);"),
+                )],
             )?);
         }
         runtime
     } else {
         String::new()
     };
-    Ok(LazyParts {
-        recycle_selection: if mixed_recycle {
-            "recycle:row.windowRecycle,pool:[],"
-        } else {
-            pick(selection.recycle, "pool:[],")
-        },
-        close_scopes,
-        discover_open: discover("if(!(rows._same&&before._same===rows._same)){"),
-        discover_close: discover("}"),
-        slot_scope_drop,
-        clear_stub,
-        leave_slot,
-        enter_slot,
-        pool_drain: recycle("while(state.pool.length>6)patch(state.pool.pop(),[]);"),
-        drop_node_scope,
-        patch_runtime,
-        slot_item,
-        lazy_runtime,
-    })
+    let pool = if mixed_recycle {
+        "recycle:row.windowRecycle,pool:[],"
+    } else {
+        pick(selection.recycle, "pool:[],")
+    };
+    let source = crate::control_emission::parts(
+        include_str!("list-window.js"),
+        &[
+            ("recycle-selection", pool),
+            ("close-scopes", &close_scopes),
+            (
+                "discover-open",
+                discover("if(!(rows._same&&before._same===rows._same)){"),
+            ),
+            ("discover-close", discover("}")),
+            ("slot-scope-drop", slot_scope_drop),
+            ("clear-stub", clear_stub),
+            ("leave-slot", &leave_slot),
+            ("enter-slot", &enter_slot),
+            (
+                "pool-drain",
+                recycle("while(state.pool.length>6)patch(state.pool.pop(),[]);"),
+            ),
+            ("drop-node-scope", drop_node_scope),
+            ("item-runtime", &patch_runtime),
+            ("slot-item", &slot_item),
+        ],
+    )?;
+    Ok((source, lazy_runtime))
 }
 
 #[cfg(test)]

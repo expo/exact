@@ -36,13 +36,7 @@ fn valid_scheme(scheme: &str) -> bool {
 /// A Kotlin package segment may need quoting even for a valid module slug.
 pub fn kotlin_package(slug: &str) -> String {
     let ident = slug.replace('-', "_");
-    match ident.as_str() {
-        "as" | "break" | "class" | "continue" | "do" | "else" | "false" | "for" | "fun" | "if"
-        | "in" | "interface" | "is" | "null" | "object" | "package" | "return" | "super"
-        | "this" | "throw" | "true" | "try" | "typealias" | "typeof" | "val" | "var" | "when"
-        | "while" => format!("exact.local.`{ident}`"),
-        _ => format!("exact.local.{ident}"),
-    }
+    format!("exact.local.{}", codegen::names::kotlin(&ident))
 }
 #[cfg(test)]
 mod tests;
@@ -54,6 +48,18 @@ struct Interface {
     push_line: Option<u32>,
 }
 
+#[path = "../../packages/maps/src/schema.rs"]
+pub mod maps;
+pub use maps::PACKAGE_ID as MAPS;
+pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+
+/// Both app-owned packages and linked standard providers use this namespace.
+pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
+    plan.package_extensions()
+        .into_values()
+        .filter(|id| id.starts_with("local/"))
+}
+
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
 pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS, call `subscribePush()` from `@exact/notifications` for one registration result.";
 
@@ -63,6 +69,9 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
+    if id == MAPS_PROVIDER {
+        return format!("exact-{}", declared.to_ascii_lowercase());
+    }
     let slug = id.strip_prefix("local/").unwrap_or(id);
     format!("local-s{}-{slug}-{declared}", slug.len())
 }
