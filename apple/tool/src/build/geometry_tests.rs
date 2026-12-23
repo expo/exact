@@ -349,6 +349,9 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
             hooks.emit(&mut out);
             for entry in [
                 "exact_session_reads_native_hierarchy",
+                "func wantsReserved(_ view: SessionView) -> Bool { loadedRoutes(view)?.insets.reserved == true }",
+                "func usesOwnerRegions(_ view: SessionView) -> Bool { loadedRoutes(view)?.insets.regions == true }",
+                "func usesScrollPadding(_ view: SessionView) -> Bool { loadedRoutes(view)?.insets.padding == true }",
                 "route != 0 && usesLoadedOwners(view)",
                 "func usesOwnerViewport(_ view: SessionView) -> Bool { usesLoadedOwners(view, routed: true) }",
                 "func usesScrollTerms(_ view: SessionView) -> Bool { usesLoadedOwners(view) }",
