@@ -264,6 +264,18 @@ mod native {
     }
 
     #[test]
+    fn seeded_directwrite_paints_the_implied_weight_that_layout_measured() {
+        let page = |text: &str| {
+            render(&format!(
+                "component App:\n  view:\n    column width=372 background-color=\"#ffffff\":\n      {text}\n"
+            ))
+        };
+        let joined =
+            page("text width=372 font-size=24:\n        strong \"Find \"\n        text \"Ticket\"");
+        assert!(joined == page("text \"Find Ticket\" width=372 font-size=24 font-weight=700"));
+    }
+
+    #[test]
     fn seeded_directwrite_takes_the_font_of_an_empty_first_run() {
         let page = |text: &str| {
             render(&format!(

@@ -14,6 +14,8 @@ pub(super) struct Paragraph {
     pub runs: Vec<Run>,
     /// The first source run, which measurement takes the font from. Its text can collapse away.
     pub face: Option<u32>,
+    /// Inside a run with `display: none`. It shows nothing, but layout still measures it.
+    hidden: bool,
     /// The nodes read, for the count of a frame's work.
     pub visited: usize,
     backgrounds: Vec<u32>,
@@ -59,6 +61,9 @@ impl Paragraph {
             let meta = view.companion.node(id);
             let alpha = opacity(from.alpha, meta);
             let depth = self.backgrounds.len();
+            let hidden = self.hidden;
+            let authored = view.snapshot.row::<Authored>(id);
+            self.hidden |= authored.is_some_and(|(r, _)| r.state & state::DISPLAYNONE != 0);
             let (change, paint) = sample(id);
             if let Some(p) = paint {
                 let color = change
@@ -84,11 +89,12 @@ impl Paragraph {
             } else {
                 self.face.get_or_insert(id);
             }
-            if let Some((_, raw)) = text {
+            if let Some((_, raw)) = text.filter(|_| !self.hidden) {
                 let ink = faded(ink.unwrap_or_else(|| palette.canvas_text()), alpha);
                 self.append(raw, space, ink);
             }
             self.backgrounds.truncate(depth);
+            self.hidden = hidden;
         }
         Some(())
     }

@@ -176,7 +176,7 @@ fn presentation<const SPARSE: bool>(
         meta.paragraph = Some(ParagraphFacts {
             size,
             family: text.face.family,
-            weight: text.weight,
+            weight: text.scene_weight(false),
             numeric: text.face.numeric,
             line_height: text.start.line_height(size),
             spacing: f32::from_bits(typo.spacing),
@@ -1180,6 +1180,8 @@ where
         let mut last = BTreeMap::<u32, Arc<TerminalNodeMeta>>::new();
         let plain = TerminalNodeMeta::plain();
         use exact_scene::Kind;
+        // Items come in preorder, so a paragraph names its runs before they are read.
+        let mut runs = BTreeSet::<u32>::new();
         let mut append = |item: &exact_scene::Item, row: &TextNode| {
             let node_num = item.node.node;
             let box_size = [item.node.width, item.node.height];
@@ -1255,7 +1257,11 @@ where
             if let Some(style) = reader.computed_style(slot_id) {
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
-                let run = Kind::of(item.node.kind) == Some(Kind::Text);
+                let run = Kind::of(item.node.kind) == Some(Kind::Text)
+                    && (runs.remove(&node_num) || !item.children.is_empty());
+                if run {
+                    runs.extend(&item.children);
+                }
                 presentation::<SPARSE>(session.core(), row, &style, run, &mut meta);
             }
             let paint =

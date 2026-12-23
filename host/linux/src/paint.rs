@@ -1391,7 +1391,9 @@ fn lines<const HARDWARE: bool>(
         for run in runs.take_while(|r| r.bytes.start < end) {
             let part = &label.text[run.bytes.start.max(start)..run.bytes.end.min(end)];
             let width = (part.chars().map(|c| font::glyph(c).0).sum::<u32>() * scale) as i32;
-            let area = Rect::new(x, top, width, (font::LINE * scale) as i32);
+            // The measured line leaves out the space after its last glyph.
+            let space = if run.bytes.end >= end { scale } else { 0 };
+            let area = Rect::new(x, top, width - space as i32, (font::LINE * scale) as i32);
             for &rgba in &run.backgrounds {
                 fill_inline::<HARDWARE>(frame, batch, native, area, clip, rgba);
             }

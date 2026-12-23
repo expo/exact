@@ -124,6 +124,48 @@ fn seeded_joined_runs_break_and_scale_like_one_label() {
 }
 
 #[test]
+fn seeded_a_run_without_display_shows_neither_text_nor_mark() {
+    let page = |hidden: &str| {
+        let source = format!(
+            r##"component App:
+  view:
+    column background-color="#ffffff":
+      text:
+        text "Find "{hidden}
+        text "home"
+"##
+        );
+        painted(&source, (160, 32))
+    };
+    let mark = r##"background-color="#00ff00""##;
+    let none = r#"display="none""#;
+    let shown = page("");
+    assert!(page(&format!("\n        text \"it\" {mark}")) != shown);
+    assert!(page(&format!("\n        text \"it\" {mark} {none}")) == shown);
+    assert!(
+        page(&format!(
+            "\n        text {none}:\n          text \"it\" {mark}"
+        )) == shown
+    );
+}
+
+#[test]
+fn seeded_the_last_mark_of_a_line_ends_at_the_content_edge() {
+    let source = r##"component App:
+  view:
+    column background-color="#ffffff":
+      text width=100 text-align="right":
+        text "Find "
+        text "it" background-color="#00ff00"
+"##;
+    let frame = painted(source, (160, 32));
+    let green = frame.pixels.iter().enumerate();
+    let green = green.filter(|(_, &p)| p & 0xff_ffff == 0x00ff00);
+    let right = green.map(|(i, _)| i % 160).max();
+    assert_eq!(right, Some(99));
+}
+
+#[test]
 fn seeded_inline_backgrounds_take_the_inherited_opacity() {
     let page = |rest: &str| {
         let source = format!(
