@@ -550,6 +550,10 @@ fn browser_inputs_refuse_before_work() {
 fn published_assets_and_metadata_survive_removing_the_sources() {
     let source = edit("          text id", "          image \"assets/picture.svg\" alt=\"Picture\" width=16 height=16\n          text id font-family=\"Book\" color=\"#123456\"");
     let source = source.replace(
+        "main navigationKey",
+        r##"main background-color="#102a43" navigationKey"##,
+    );
+    let source = source.replace(
         r#"            text "List""#,
         r##"            :hover:
               color="#345678"
@@ -606,6 +610,7 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
         "data-exact-control=",
         ":hover",
         ":focus-visible",
+        "body{background-color:#102a43ff",
         "#345678",
         "#abcdef",
         &assets[0],
