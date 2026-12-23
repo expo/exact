@@ -149,7 +149,6 @@ pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
 
 /// The `(mutation, source)` calls allowed to send `exact:http` requests, and the flag the
 /// carrier reads.
-#[derive(Clone)]
 pub(crate) struct HttpOperations {
     pub(crate) sends: Vec<(String, String)>,
     pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
@@ -270,7 +269,7 @@ pub struct IbexEngine {
     fixed_now_ms: Option<i64>,
     runtime_profile: RuntimeProfile,
     install_policy: Option<Box<dyn Fn(&mut Vm) + Send>>,
-    http_operations: Option<HttpOperations>,
+    http_operations: Option<Arc<HttpOperations>>,
     turn_host: Option<turn_host::HostBinding>,
     web_events: bool,
     last_pumps: u64,
@@ -346,7 +345,7 @@ impl IbexEngine {
 
     /// Send `exact:http` requests only while one of `operations` runs: module evaluation,
     /// every other export and a call issued for any other target find the gate shut.
-    pub(crate) fn set_http_operations(&mut self, operations: HttpOperations) {
+    pub(crate) fn set_http_operations(&mut self, operations: Arc<HttpOperations>) {
         self.http_operations = Some(operations);
     }
 
@@ -358,7 +357,11 @@ impl IbexEngine {
                 .as_ref()
                 .filter(|ops| {
                     target.is_some_and(|target| {
-                        ops.sends.iter().any(|(m, s)| m == target && s == export)
+                        ops.sends
+                            .binary_search_by(|(m, s)| {
+                                (m.as_str(), s.as_str()).cmp(&(target, export))
+                            })
+                            .is_ok()
                     })
                 })
                 .map(|ops| {
@@ -1484,3 +1487,5 @@ impl JsEngine for IbexEngine {
 
 #[cfg(test)]
 mod tests;
+
+exact_plan::link_ibex_url! { pub mod links; }

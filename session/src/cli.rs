@@ -19,6 +19,7 @@ use std::process::{Command, Stdio};
 mod lookup;
 pub use lookup::{lookup, provenance};
 mod selection;
+mod web_test;
 pub use selection::{deselect, select};
 
 type Done = Result<Outcome, Diagnostic>;
@@ -65,7 +66,7 @@ fn app(request: &Request) -> Result<PathBuf, Diagnostic> {
 
 /// Runs an authored Contract test in its own hostless session.
 pub fn authored_test(request: &Request) -> Outcome {
-    run_tests(request, None)
+    run_tests(request, None, None)
 }
 
 pub type RustAnswers = std::collections::BTreeMap<(String, Vec<u8>), Vec<u8>>;
@@ -86,14 +87,18 @@ pub struct AppBuilder {
 }
 
 pub fn test_with_builder(request: &Request, build: AppBuilder) -> Outcome {
-    run_tests(request, Some(build))
+    run_tests(request, Some(build), None)
 }
 
 fn offline_images() -> bool {
     std::env::var_os("EXACT_TEST_OFFLINE_IMAGES").is_some_and(|v| v == "1")
 }
 
-fn run_tests(request: &Request, build: Option<AppBuilder>) -> Outcome {
+pub fn web_test(request: &Request, hosts: crate::Hosts) -> Outcome {
+    run_tests(request, None, Some(hosts))
+}
+
+fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Hosts>) -> Outcome {
     use crate::test_driver;
     let mut file = PathBuf::from(request.target.as_deref().unwrap_or("app.test.contract"));
     if request.cwd.join(&file).is_dir() {
@@ -128,54 +133,84 @@ fn run_tests(request: &Request, build: Option<AppBuilder>) -> Outcome {
         },
     };
     let mode = test_driver::CompileMode::Authored;
-    let tests = text.and_then(|text| {
-        if let Some(root) = root {
-            test_driver::standalone(&root, &mode.engine(&app)?)?;
-        }
-        test_driver::parse(&app, &text, mode)
-    });
-    let tests = match tests {
-        Ok(tests) if tests.is_empty() => return refused("declare at least one test".into()),
-        Ok(tests) => tests,
+    let text = match text {
+        Ok(text) => text,
         Err(why) => return refused(why),
     };
-    let shared = tests.len() > 1 || tests.iter().any(test_driver::reloads);
-    let suite = crate::startup::SuitePlan::new(shared, build).with_offline_images(offline_images());
+    let tests = match contract::tests(&text) {
+        Ok(tests) if tests.is_empty() => return refused("declare at least one test".into()),
+        Ok(tests) => tests,
+        Err(why) => return refused(why.to_string()),
+    };
+    let mut findings = Vec::new();
+    let needs_host = |test| test_driver::host_requirement_at(test).is_some();
+    let hostless = if web.is_some() || tests.iter().all(needs_host) {
+        None
+    } else {
+        match crate::startup::ordinary(&app, mode) {
+            Err(error) if root.is_some() => return refused(error.to_string()),
+            Err(error) => {
+                findings.push(compile_finding(&request.cwd, &app, error));
+                None
+            }
+            Ok(compiled) => {
+                let plan = compiled.as_ref().map(|(plan, _)| plan);
+                if let (Some(name), Some(plan)) = (&root, plan) {
+                    if let Err(why) = test_driver::standalone(name, plan) {
+                        return refused(why);
+                    }
+                }
+                if let Err(why) = test_driver::check_calls(&tests, &app, mode, plan) {
+                    return refused(why);
+                }
+                let shared = tests.len() > 1 || tests.iter().any(test_driver::reloads);
+                let suite = test_driver::SuitePlan::new(compiled, shared, build)
+                    .with_offline_images(offline_images());
+                Some((crate::built_carrier(), suite))
+            }
+        }
+    };
     let mut rows = Vec::with_capacity(tests.len());
     let mut failed = 0;
     let mut unknown = 0;
-    let mut findings = Vec::new();
-    let cases = test_driver::TestApp {
-        path: &app,
-        fixtures,
-        carrying: &crate::built_carrier(),
-        suite: Some(&suite),
-    };
-    for test in tests {
+    for test in &tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
-        if let Some(reason) = test_driver::host_requirement(&test) {
-            unknown += 1;
-            findings.push(explain(ids::VERIFY_INCOMPLETE, &reason));
-            rows.push(json!({
-                "name": test.name, "unknown": reason, "failures": [], "injected": [],
-                "carrier_asks": 0, "inputs": [], "checkpoint": null,
-            }));
-            continue;
-        }
-        let (mut result, said) = cases.authored(&test).unwrap_or_else(|why| {
-            let mut refused = crate::test_driver::TestResult::default();
-            refused.failures.push(why);
-            (refused, vec![])
+        let mut inputs = Vec::new();
+        let run = if let Some(hosts) = &web {
+            web_test::run(hosts, &app, &text, test, &mut inputs)
+                .map(|result| (result, vec![]))
+                .map_err(|(span, why)| (span, format!("{}:{span}: {why}", file.display())))
+        } else if let Some(reason) = test_driver::host_requirement_at(test) {
+            Err(reason)
+        } else if let Some((carrying, suite)) = &hostless {
+            let cases = test_driver::TestApp {
+                path: &app,
+                fixtures,
+                carrying,
+                suite: Some(suite),
+            };
+            Ok(cases.authored(test).unwrap_or_else(|why| {
+                let mut refused = test_driver::TestResult::default();
+                refused.failures.push(why);
+                (refused, vec![])
+            }))
+        } else {
+            Ok((test_driver::TestResult::default(), vec![]))
+        };
+        let (mut result, said) = run.unwrap_or_else(|reason| {
+            let result = test_driver::TestResult {
+                unknown: Some(reason),
+                ..Default::default()
+            };
+            (result, vec![])
         });
-        let turns = result.turns.into_iter();
-        let inputs: Vec<_> = turns.map(|turn| turn.input.to_string()).collect();
+        inputs.extend(result.turns.into_iter().map(|turn| turn.input.to_string()));
         let hits: Vec<_> = result
             .hits
             .into_iter()
             .map(|hit| json!({"ticket": hit.work.capability.ticket, "reply": hit.reply}))
             .collect();
         result.failures.append(&mut result.assertions);
-        failed += usize::from(!result.failures.is_empty());
         // What the session's end said that fails nothing: beside the test's row, and a
         // warning.
         for sentence in &said {
@@ -185,13 +220,13 @@ fn run_tests(request: &Request, build: Option<AppBuilder>) -> Outcome {
         }
         // A launch preference can fail at the initial checkpoint, before any input.
         let end = result.checkpoint.as_deref().filter(|_| !inputs.is_empty());
+        let trace = |checkpoint| format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
         for (index, why) in result.failures.iter().enumerate() {
             let mut finding = explain(ids::VERIFY_FALSE, why);
             if let Some(checkpoint) = end {
                 finding = finding.lost("The test failed.");
                 if index == 0 {
-                    let trace = format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
-                    finding = finding.actual(trace);
+                    finding = finding.actual(trace(checkpoint));
                 }
             }
             findings.push(finding);
@@ -200,6 +235,26 @@ fn run_tests(request: &Request, build: Option<AppBuilder>) -> Outcome {
             "name": test.name, "failures": result.failures, "injected": hits,
             "carrier_asks": result.carrier_asks, "inputs": inputs, "checkpoint": result.checkpoint,
         });
+        if let Some((span, reason)) = result.unknown {
+            unknown += 1;
+            let mut finding = explain(ids::VERIFY_INCOMPLETE, &reason);
+            if let Some(checkpoint) = end {
+                finding = finding.lost("The test did not finish.");
+                if result.failures.is_empty() {
+                    finding = finding.actual(trace(checkpoint));
+                }
+            } else if !inputs.is_empty() {
+                finding = finding.lost("The browser test did not finish.");
+            }
+            finding.range = source_range(&file, &text, span);
+            findings.push(finding);
+            row["unknown"] = json!(reason);
+        } else if web.is_none() && hostless.is_none() {
+            unknown += 1;
+            row["unknown"] = json!("The app did not compile.");
+        } else if !result.failures.is_empty() {
+            failed += 1;
+        }
         if !said.is_empty() {
             row["closed"] = json!(said);
         }
@@ -212,6 +267,29 @@ fn run_tests(request: &Request, build: Option<AppBuilder>) -> Outcome {
     let mut result = Outcome::new(json!({ "tests": rows }), summary);
     result.findings = findings;
     result
+}
+
+fn source_range(file: &Path, text: &str, span: contract_syntax::Span) -> Option<exact_diag::Range> {
+    let (start, end) = contract::edits::span_byte_range(text, span)?;
+    let file = file.to_string_lossy();
+    Some(exact_diag::Range::in_text(file, text, start, end))
+}
+
+fn compile_finding(cwd: &Path, app: &Path, error: contract::CompileError) -> Diagnostic {
+    let entry = crate::test_driver::entry(app);
+    let file = error.file.as_deref().unwrap_or(&entry);
+    let relative = file
+        .strip_prefix(cwd)
+        .ok()
+        .or_else(|| file.strip_prefix(cwd.canonicalize().ok()?).ok())
+        .unwrap_or(file);
+    let fix = Fix::command("Check the app", Applicability::None, ["exact", "check"]);
+    let message = format!("[{}] {}", error.id, error.message);
+    let mut finding = record(ids::SESSION_REFUSED, message, fix);
+    if let Ok(text) = std::fs::read_to_string(file) {
+        finding.range = source_range(relative, &text, error.span);
+    }
+    finding
 }
 
 fn attach(app: &Path) -> Result<Client, Diagnostic> {
@@ -1349,8 +1427,7 @@ pub(crate) fn open_host(
     dir: &Path,
 ) -> crate::api::OpenVerdict {
     let mut on = |r| -> Result<Hosted, Diagnostic> {
-        let record = serde_json::to_value(r).map_err(|e| internal(&e.to_string()))?;
-        let answer = hosts.record(host, record).map_err(|r| {
+        let answer = hosts.drive(host, r).map_err(|r| {
             let d = refused(r);
             if d.id == ids::CLI_HOST_UNSUPPORTED.name {
                 d.host_fact(host, "the session holds no host by this name")
@@ -1358,11 +1435,6 @@ pub(crate) fn open_host(
                 d
             }
         })?;
-        let Answer::Host(answer) = answer else {
-            return Err(internal("another open answer"));
-        };
-        let answer: exact_session_host::Answer =
-            serde_json::from_value(answer).map_err(|e| internal(&e.to_string()))?;
         answer.result.map_err(|d| *d)
     };
     let result = (|| {

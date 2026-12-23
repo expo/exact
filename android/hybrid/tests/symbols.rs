@@ -4,6 +4,9 @@
 #![cfg(all(exact_native, exact_typography, exact_canvas_images))]
 
 #[cfg(exact_dynamic_colours)]
+mod wire;
+
+#[cfg(exact_dynamic_colours)]
 use exact_android::{FixedMeasure, Session};
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_core_plan::StyleColumn;
@@ -144,15 +147,7 @@ fn decode_images_from_delta(buf: &[u8]) -> Vec<DecodedImage> {
             let _test_id = read_str(&mut off);
             image_url = read_str(&mut off);
             let _placeholder = read_str(&mut off);
-            let has_hints = read_u8(&mut off);
-            off += match has_hints {
-                0 => 0,
-                1 | 2 => 8,
-                3 | 7 => 24,
-                4 | 5 => 16,
-                6 => 32,
-                _ => panic!("unexpected field_hints tag {has_hints}"),
-            };
+            off += wire::field_hints_len(&buf[off..]);
         }
         if kind == Kind::Image as u8 {
             images.push(DecodedImage {
@@ -349,4 +344,17 @@ fn history_draws_from_a_literal_and_a_bound_source() {
             }
         }
     }
+}
+
+#[test]
+fn a_small_view_box_still_draws_a_triangle() {
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fine-symbol/app.contract");
+    let plan = contract::compile_path(&file).unwrap();
+    let icon = exact_core_plan::icons::icon_of(&plan, &plan.icons[0]).unwrap();
+    let payload = exact_android::symbols::encode_symbol(&icon.form()).unwrap();
+    assert_eq!(
+        payload,
+        "exact-vec:0,0,0.0004,0.0004,1:M0.0002,0;L0.0004,0.0004;L0,0.0004;Z;"
+    );
 }

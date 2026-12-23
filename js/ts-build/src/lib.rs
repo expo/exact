@@ -7,6 +7,10 @@ mod check;
 mod collected;
 mod define;
 mod local;
+mod maps;
+pub use maps::{MapWriter, SourceMap};
+mod native;
+pub use native::{native_product, native_product_with_map};
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
@@ -15,7 +19,7 @@ pub use define::{define_args, PublicEnv};
 pub use exact_js_admit::{app_grant_export, check_app_grants, GrantedCapabilities};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
-pub use web::{bundle_app_sources, AppBundleCache};
+pub use web::{account_esm, bundle_app_sources, AppBundleCache};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,6 +32,7 @@ pub const TOOLS_DIR_ENV: &str = "EXACT_TS_TOOLS_DIR";
 pub const TOOLS_CACHE_SUBDIR: &str = "esbuild-0.28.2-tsc-7.0.2";
 pub const TARGET_ECMASCRIPT_EDITION: &str = "es2020";
 pub const BUNDLE_FILENAME: &str = "app.bundle.mjs";
+const MAP: &str = "app.bundle.mjs.map";
 pub const MANIFEST_FILENAME: &str = "app.bundle.json";
 pub const BYTECODE_FILENAME: &str = "app.ibc";
 
@@ -303,14 +308,8 @@ fn app_bytecode_with_env(
         grants: Default::default(),
         mode,
     };
-    build_app(&request, env)
-        .and_then(|bundle| {
-            if actor {
-                exact_js_admit::check_actor_globals(&bundle.bundle_mjs)
-                    .map_err(|why| BuildError::new("contract-ts-admission", why))?;
-            }
-            compile_to_ibc(&bundle)
-        })
+    native_product(&request, env, actor)
+        .map(|(_, _, bytes)| bytes)
         .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
 }
 
@@ -342,6 +341,17 @@ fn build_snapshot(
         Some(roots) => snapshot::copy_hoisted(req, roots)?,
         None => snapshot::copy(req)?,
     };
+    build_staged(tools, req, public_env, output, roots.as_ref(), &snapshot)
+}
+
+fn build_staged(
+    tools: &Tools,
+    req: &BuildRequest<'_>,
+    public_env: &PublicEnv,
+    output: &ToolOutput<'_>,
+    roots: Option<&snapshot::PackageRoots>,
+    snapshot: &snapshot::Snapshot,
+) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
     let original = fs::read_to_string(&entry)?;
@@ -374,7 +384,7 @@ fn build_snapshot(
                 req,
                 &source,
                 output,
-                roots.as_ref(),
+                roots,
                 &snapshot.work,
             )
         })
@@ -509,7 +519,6 @@ fn run_bundler(
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
 ) -> Result<(Metafile, Output), BuildError> {
-    const MAP: &str = "app.bundle.mjs.map";
     let out = output(
         Command::new(&tools.bundler)
             .arg(format!("./{}", req.entry_file))
@@ -574,7 +583,6 @@ fn bundle(
     checker: Option<ToolDigest>,
     output: &ToolOutput<'_>,
 ) -> Result<BuiltBundle, BuildError> {
-    const MAP: &str = "app.bundle.mjs.map";
     let stage = snapshot.path();
     let (mut meta, mut out) = run_bundler(tools, stage, req, public_env, output)?;
     let mut local = local::enabled(stage);

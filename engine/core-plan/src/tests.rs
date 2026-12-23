@@ -58,7 +58,7 @@ pub(crate) const DYNAMIC: Links = Links {
     styles: Some(&StyleUnit {
         borders: Some(exact_core::layout_seam::read_border),
         block: Some(unsupported_blocks::<true>),
-        display_scope: Some(display_in_scope::<true>),
+        display_scope: Some(style_in_scope::<true, true>),
         grid: Some(grid::LINK),
         offsets: Some(&OFFSET_BASES),
         math: Some(dynamic_style::math::attach),
@@ -71,7 +71,7 @@ pub(crate) const DYNAMIC: Links = Links {
         paint: Some(
             const {
                 &paint::dynamic_bound_with::<{ UNREAD_ROWS | GUARD_CALLS }>()
-                    .with_rotation::<true, true>()
+                    .rotation_checks::<{ presentation::ROTATION_GUARDS }, true>()
                     .with_scale_origin()
             },
         ),
@@ -711,7 +711,10 @@ component App:
                 Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
             ));
         }
-        if !matches!(host, AdmissionHost::AppKit | AdmissionHost::Gtk) {
+        if !matches!(
+            host,
+            AdmissionHost::AppKit | AdmissionHost::Gtk | AdmissionHost::AndroidCanvas
+        ) {
             assert!(expected.remove("style.caret_color"));
         }
         if host != AdmissionHost::AppKit {

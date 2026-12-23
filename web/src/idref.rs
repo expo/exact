@@ -12,7 +12,9 @@ type MountedView = (
 
 #[derive(Default)]
 pub(crate) struct MountedIds {
+    pub(in crate::projection) references: Vec<(String, NodesId, PropId)>,
     pub(in crate::projection) names: Vec<String>,
+    pub(super) first_alert: BTreeMap<usize, exact_core_engine::SsrViewId>,
     pub(super) by_site: std::cell::OnceCell<std::collections::BTreeMap<usize, Vec<MountedView>>>,
 }
 
@@ -39,14 +41,18 @@ pub(crate) fn repeated_id(plan: &Plan, site: usize) -> Option<String> {
         })
 }
 
-pub(crate) fn instance_id(plan: &crate::plan::Plan, site: usize, name: &str) -> String {
-    let depth = plan
-        .repeat_regions(plan.node(NodesId(site as u32)).arm)
-        .count();
-    format!(
-        "{}+encodeURIComponent(JSON.stringify($ids.slice(0,{depth})))",
-        crate::resource::quote(&format!("{name}@{site}:"))
-    )
+pub(crate) fn instance_id(plan: &Plan, from: usize, site: usize, name: &str) -> String {
+    let arm = plan.node(NodesId(site as u32)).arm;
+    if !plan.repeated(arm) {
+        return quote(name);
+    }
+    let keys = if arm == plan.node(NodesId(from as u32)).arm {
+        "$ids".to_owned()
+    } else {
+        format!("$ids.slice(0,{})", plan.repeat_regions(arm).count())
+    };
+    let prefix = quote(&format!("{name}@{site}:"));
+    format!("{prefix}+encodeURIComponent(JSON.stringify({keys}))")
 }
 fn route_owner(plan: &crate::plan::Plan, site: usize) -> Option<usize> {
     crate::mode::ancestry(plan, Some(NodesId(site as u32)))
@@ -120,11 +126,16 @@ fn existing_target(
     name: &str,
 ) -> Result<usize, String> {
     let ids = declarations(plan);
-    let mut candidates = ids.constants.get(name).cloned().unwrap_or_default();
-    candidates.extend(&ids.dynamic);
-    candidates.sort_unstable();
-    candidates.dedup();
-    candidates.retain(|&i| possible_id(plan, i, name));
+    // Candidate names depend on the declarations. Visibility depends on the caller.
+    let mut cache = ids.candidates.borrow_mut();
+    let candidates = cache.entry(name.to_owned()).or_insert_with(|| {
+        let mut sites = ids.constants.get(name).cloned().unwrap_or_default();
+        sites.extend(&ids.dynamic);
+        sites.sort_unstable();
+        sites.dedup();
+        sites.retain(|&site| possible_id(plan, site, name));
+        sites
+    });
     let context = from.map(|i| arms(plan, i)).unwrap_or_default();
     let visible: Vec<_> = candidates
         .iter()
@@ -182,6 +193,7 @@ impl IdText {
 
 #[derive(Default)]
 pub(crate) struct Declarations {
+    candidates: std::cell::RefCell<BTreeMap<String, Vec<usize>>>,
     dynamic: Vec<usize>,
     constants: BTreeMap<String, Vec<usize>>,
     open: Vec<(usize, IdText)>,
@@ -258,8 +270,16 @@ fn conditional(plan: &Plan, site: usize) -> bool {
         .any(|(_, id)| plan.region(id).kind != RegionKind::Each)
 }
 
+// `web_mounted_references` resolves the reference in the browser instead.
+const MOUNTED_FIX: &str =
+    "or set \"web_mounted_references\": true in app.json to resolve it after mount";
+
+pub(super) fn nonconstant() -> String {
+    format!("id reference is not constant; use a literal id or the matching id of a target in the same keyed row, {MOUNTED_FIX}")
+}
+
 fn conditional_target(name: &str) -> String {
-    format!("id reference {name:?} target is conditional; place the target outside the conditional")
+    format!("id reference {name:?} target is conditional; place the target outside the conditional, {MOUNTED_FIX}")
 }
 
 const DUPLICATE_DIALOG_FIX: &str = "For alternate layouts, put the conditional inside one dialog. If the dialogs can appear together, give each a distinct id.";
@@ -571,7 +591,7 @@ pub(super) fn expression(
         for name in text.split_ascii_whitespace() {
             let target = reference_target(plan, site, id, name)?;
             values.push(if repeated_id(plan, target).is_some() {
-                instance_id(plan, target, name)
+                instance_id(plan, site, target, name)
             } else {
                 quote(name)
             });
@@ -620,17 +640,12 @@ pub(super) fn expression(
                         })
                         .count();
                     if matches != 1 {
-                        return Err("id reference is not constant; use a literal id or the matching id of a target in the same keyed row".into());
+                        return Err(nonconstant());
                     }
                     retained()?
                 }
             }
         }
     };
-    let name = if name.contains('-') {
-        format!("'{name}'")
-    } else {
-        name.into()
-    };
-    Ok(format!("{name}:{lowered}"))
+    Ok(super::script_attribute(name, &lowered))
 }

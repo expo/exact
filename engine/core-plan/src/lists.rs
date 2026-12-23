@@ -22,6 +22,34 @@ use exact_plan::{ArmsId, BindingKind, BindingsRow, EventKind, NodesId, Plan, Reg
 mod margin;
 use margin::Margin;
 
+// Check even the arms that have not mounted. A component can supply
+// another photo outside the row declarations, so leave those rows alone.
+pub(crate) fn allows_nearby_images(p: &Plan, region: u32) -> bool {
+    let in_row = |arm| {
+        core::iter::successors(arm, |&a| p.region(p.arm(a).region).arm)
+            .any(|a| p.arm(a).region.0 == region)
+    };
+    let displayed = |id| {
+        style_bindings(p, id).all(|(key, b)| match key {
+            StyleId::Display => matches!(b.direct_text(p), Some("flex" | "block")),
+            StyleId::Opacity => false,
+            _ => true,
+        })
+    };
+    !p.component_uses.iter().any(|u| in_row(u.arm))
+        && !p.component_slots.iter().any(|s| in_row(s.arm))
+        && p.nodes.iter().enumerate().all(|(i, n)| {
+            if n.node_type != NodeType::Image as u8 || !in_row(n.arm) {
+                return true;
+            }
+            let id = NodesId(i as u32);
+            n.handlers.is_empty()
+                && !bindings(p, id).any(|b| b.is_prop(PropId::Loading))
+                && displayed(id)
+                && ancestors(p, id).all(displayed)
+        })
+}
+
 pub(crate) const JUMP_THRESHOLD: f64 = 0.45;
 pub(crate) const QUIET_MARGIN: f64 = 0.65;
 
@@ -126,6 +154,22 @@ pub fn starts_at_end(p: &Plan) -> bool {
 
 fn option(b: &BindingsRow, id: PropId) -> bool {
     b.is_prop(id)
+}
+
+/// An ordinary vertical scroll can follow its measured end on the desktop display.
+pub fn plain_follow_end(p: &Plan, node: &exact_plan::NodesRow) -> Result<bool, &'static str> {
+    if node.node_type == NodeType::ScrollView as u8 {
+        for id in node.bindings.iter() {
+            let binding = p.binding(id);
+            if option(&binding, PropId::ScrollFollowEnd) {
+                return match crate::literal_value(p, &binding) {
+                    Some(Value::Bool(value)) => Ok(value),
+                    _ => Err("Use a literal boolean for scrollFollowEnd on a desktop scroll."),
+                };
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Only a host with a placement consumer can open a list at its end (LLP 1172.002.001).
@@ -636,15 +680,19 @@ fn local_values<const COMPONENTS: bool>(
         }
         Opcode::LoadSlot => {
             let slot = SlotsId(i.args[0] as u32);
-            scoped &= crate::code::guard_slot::<COMPONENTS>(p, p.node(site).arm, slot).is_some()
-                && (!direct || !crate::code::external_slot(p, slot));
+            scoped &=
+                crate::display_scope::guard_slot::<COMPONENTS>(p, p.node(site).arm, slot, false)
+                    .is_some()
+                    && (!direct || !crate::code::external_slot(p, slot));
         }
         _ => {}
     });
     let minimum = b.id == StyleId::MinWidth as u16;
     scoped
-        && crate::code::binding_values::<0>(p, b, minimum, false, |v| accepted(&v).then_some(()))
-            .is_some()
+        && crate::code::binding_values::<0>(p, b, None, minimum, false, |v| {
+            accepted(&v).then_some(())
+        })
+        .is_some()
 }
 
 fn keyed_min_width<const COMPONENTS: bool>(p: &Plan, port: NodesId) -> bool {
@@ -970,9 +1018,10 @@ fn row_geometry<const COMPONENTS: bool>(
         }
         let root = crate::sites::enclosing(p, id) == Some(port);
         for (site, key, b) in written_styles(p, id) {
-            let inset = |v: &Value| {
-                if v.as_str() != Some("0%") {
-                    return absolute(v);
+            // A shorthand can vary horizontally and leave both vertical arms equal.
+            let inset = |text: &str| {
+                if text != "0%" {
+                    return !text.contains('%');
                 }
                 !window
                     || matches!(key, StyleId::PaddingTop | StyleId::PaddingBottom)
@@ -982,7 +1031,7 @@ fn row_geometry<const COMPONENTS: bool>(
             use StyleId::*;
             let reason = match key {
                 PaddingTop | PaddingBottom | MarginTop | MarginBottom
-                    if !every_value(p, &b, inset) =>
+                    if !crate::code::word_domain::<false>(p, &b, inset) =>
                 {
                     "list.row-percentage-inset"
                 }

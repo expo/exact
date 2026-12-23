@@ -523,6 +523,10 @@ impl<'a> Lowerer<'a> {
                 inner.push(params);
                 self.action_body(def.local_actions[ai], &a.body, &inner)?;
             }
+            if !c.tasks.is_empty() {
+                self.def_timers(def.id, &c.tasks, &scope)
+                    .map_err(|mut errors| errors.remove(0))?;
+            }
             let mut view = std::borrow::Cow::Borrowed(c.view.as_slice());
             if def.context.a11y_merged {
                 crate::a11y_merge::mark_merged_view(view.to_mut(), c.span)?;
@@ -544,6 +548,7 @@ impl<'a> Lowerer<'a> {
                     .map_err(|mut errs| errs.remove(0))?;
             }
             let outer_arm_owners = std::mem::take(&mut self.sharing.svg_arm_owners);
+            let view = self.scene_view(&view);
             self.nodes(&view, None, Some(def.arm), &scope, 0, None)?;
             self.sharing.svg_arm_owners = outer_arm_owners;
             self.swap_mappings(&mut tables);

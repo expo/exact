@@ -1,7 +1,10 @@
 #![cfg(target_os = "macos")]
 //! UIKit presents frames while an app call is pending and displays its answer.
-use exact_apple_tool::{build, ledger, simulator::Simulator, Result};
+use exact_apple_tool::{build, simulator::Simulator, Result};
 use std::fs;
+
+#[path = "carrier/http_symbols.rs"]
+mod http_symbols;
 
 const CONTRACT: &str = r#"component App:
   resource slow = slowAnswer() as shape string else empty()
@@ -56,14 +59,7 @@ fn run(fixture: &str, canvas: bool) -> Result<()> {
     } else {
         build::build_app_core_from(options, name, &source)?
     };
-    let map = ledger::product_link_map(&product)?;
-    for symbol in ledger::live_symbols(&map)? {
-        let symbol = String::from_utf8_lossy(symbol);
-        assert!(
-            !symbol.contains("HttpSender") && !symbol.contains("exact_apple_session11url_session"),
-            "non-HTTP worker linked {symbol}"
-        );
-    }
+    http_symbols::check(&product, false)?;
     let mut device = Simulator::fresh_named(name)?;
     let result = (|| -> Result<()> {
         device.install(&product)?;

@@ -42,6 +42,12 @@ private final class MacMaterialView: NSView {
     return next
   }
 
+  func configure(_ material: MacMaterial, row: ExactSceneMaterial, radius: CGFloat, active: Bool) {
+    configure(
+      material, tinted: row.tinted != 0, tintLight: row.tint_light, tintDark: row.tint_dark,
+      interactive: row.interactive, radius: radius, active: active)
+  }
+
   func configure(
     _ material: MacMaterial, tinted: Bool, tintLight: UInt32, tintDark: UInt32,
     interactive: UInt32, radius: CGFloat, capsule: Bool = false, active: Bool
@@ -144,6 +150,17 @@ func macGlassOwner(_ view: NSView) -> UInt32? {
 func isAppBackdropSubview(_ view: NSView) -> Bool {
   if #available(macOS 26.0, *), view is NSGlassEffectContainerView { return true }
   return (view as? MacMaterialView)?.behindField == false
+}
+
+// The corner radius of a backdrop that does not take it from the box's border.
+func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? {
+  guard let backdrop = box.subviews.first as? MacMaterialView, !backdrop.behindField
+  else { return nil }
+  var radius = backdrop.effect?.layer?.cornerRadius
+  if #available(macOS 26.0, *), let glass = backdrop.effect as? NSGlassEffectView {
+    radius = glass.cornerRadius
+  }
+  return radius == box.paint.map { CGFloat($0.top_left_x) } ? nil : radius
 }
 
 // Reopening a panel usually creates new scene IDs. Keep only the two
@@ -259,8 +276,7 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let active = box.isPressable && !box.isDisabled
   if let row {
     background.configure(
-      material, tinted: row.tinted != 0, tintLight: row.tint_light, tintDark: row.tint_dark,
-      interactive: row.interactive, radius: CGFloat(box.paint?.top_left_x ?? 0), active: active)
+      material, row: row, radius: CGFloat(box.paint?.top_left_x ?? 0), active: active)
   } else if let face {
     let fixed = (face.flags & (1 << 5)) != 0
     let paintRadius = CGFloat(box.paint?.top_left_x ?? 0)

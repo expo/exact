@@ -15,8 +15,19 @@ impl StyleTarget {
     ) -> Result<(), CoreFault> {
         let Self(site, field, forms, view, binding) = self;
         let value = value.ok_or(CoreFault::TypeMismatch)?;
-        let result = forms.publish(plan, paint, turn, *site, *field, value, journal, *view);
-        if result == Err(CoreFault::MalformedStyle) {
+        let result = forms.publish(
+            value,
+            crate::StyleWrite {
+                plan,
+                paint,
+                turn,
+                site: *site,
+                field: *field,
+                journal,
+                view: *view,
+            },
+        );
+        if result == Err(CoreFault::MalformedStyle) || crate::field::unreadable(*field, result) {
             refused.set(Some(*binding));
         }
         result
@@ -186,6 +197,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        #[cfg(not(exact_core_product))]
+        let mut staged_sends = Vec::new();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
                 mut writes,
@@ -214,6 +227,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 _ => (None, None, None),
             };
+            // Transport consumes the typed arguments here. Publish them only after commit.
+            #[cfg(not(exact_core_product))]
+            if state.sent.is_some() {
+                staged_sends.extend(sends.iter().map(|s| (s.source.0, s.args.clone())));
+            }
             let mutation_changes = if DATA {
                 state
                     .data
@@ -471,8 +489,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     match binding.target {
                         Destination::Resource(_) => unreachable!("settled resource question"),
                         Destination::Property(node, field, _) => {
-                            let value = match state.theme {
-                                Some(t) => value.map(|v| (t.themed)(&self.plan, field, v)),
+                            let value = match &state.theme {
+                                Some(t) => value.map(|v| t.themed(&self.plan, field, v)),
                                 None => value,
                             };
                             if let Err(err) = crate::field::publish::<SELECT>(
@@ -566,6 +584,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     region_reads = Some(RegionChange::Unread(locals));
                 } else if inputs_changed || !locals.is_empty() {
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
+                    image.selecting = locals.is_empty()
+                        && questions.is_empty()
+                        && changed
+                            .iter()
+                            .all(|&id| self.plan.slots.get(id).is_some_and(|s| s.owner.is_none()));
                     image.questions = Some(&questions);
                     // A family aggregate and each page projection read the
                     // value cell of the resource whose draft they consult.
@@ -575,7 +598,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                     }
                     let base = region.kept_links.map(|links| {
-                        let mut program = rows::Program::new(
+                        let mut program = rows::Program::new::<SELECT>(
                             state,
                             links,
                             region.program::<SELECT>(),
@@ -615,6 +638,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             image.siblings = Some(region.reads.candidate(&changed, &locals));
                         }
                         let kept = match (&region.rows, &program) {
+                            #[cfg(test)]
+                            _ if state.force_whole => None,
                             (Some((k, rows)), Some(program)) => (k.fns.turn)(
                                 rows.as_ref(),
                                 program,
@@ -714,6 +739,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 })
                 .map(SlotsId)
                 .collect();
+            // Each instance's gate, key and delay read the turn's candidate state, so a
+            // refusal refuses the turn as a root timer's does.
+            let instance_timers = (const { SELECT & crate::TIMERS != 0 }
+                && !self.plan.component_def_timers.is_empty())
+            .then(|| {
+                let lives = super::instance_lives::<SELECT>(state, region_reads.as_ref());
+                // Unread local writes reach the standing frames only at the commit.
+                let unread = match &region_reads {
+                    Some(RegionChange::Unread(writes)) => writes,
+                    _ => &LocalWrites::new(),
+                };
+                timers::reconcile::<DATA>(
+                    &self.plan,
+                    state,
+                    &lives,
+                    &candidate.changes,
+                    unread,
+                    Some(&questions),
+                    state.now_ms,
+                )
+            })
+            .transpose()
+            .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             let timer_updates = if const { SELECT & crate::TIMERS != 0 } && !state.timers.is_empty()
             {
                 timers::gate_step::<DATA>(
@@ -777,11 +825,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             let effects = (!commands.is_empty()
                 || !timer_updates.is_empty()
+                || instance_timers.is_some()
                 || live_times.is_some())
             .then(|| {
                 Box::new(PreparedEffects {
                     commands,
                     timer_updates,
+                    instance_timers,
                     live_times,
                 })
             });
@@ -876,6 +926,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         work_tests::count_install(commit);
         #[cfg(not(test))]
         commit();
+        #[cfg(not(exact_core_product))]
+        if let Some(sent) = &mut state.sent {
+            for (source, args) in staged_sends {
+                let (count, last) = sent.entry(source).or_default();
+                *count += 1;
+                *last = args;
+            }
+        }
         #[cfg(not(exact_core_no_std))]
         if let Some(store) = &state.settings {
             for &id in &written {

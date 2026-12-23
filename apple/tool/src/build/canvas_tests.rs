@@ -2,6 +2,29 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn canvas_button_hints_follow_the_plan_or_reload_capability() {
+    for (attribute, hints) in [("", false), (r#"aria-description="Sends a copy""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    button \"Share\" {attribute}\n"
+        ))
+        .unwrap();
+        let config = Configuration::for_plan(&plan);
+        for (ibex_carrier, app_http) in [(false, false), (true, false), (true, true)] {
+            let fixed = Host::Standalone {
+                ibex_carrier,
+                app_http,
+            };
+            let flags = config.rust_flags(fixed, false);
+            assert_eq!(flags.contains("exact_advisory"), hints);
+            assert_eq!(flags.contains("exact_app_http"), app_http);
+        }
+        let flags = config.rust_flags(Host::Resident(ResidentKind::Canvas), true);
+        assert!(flags.contains("exact_advisory"));
+        assert!(!flags.contains("exact_app_http"));
+    }
+}
+
+#[test]
 fn canvas_shim_selects_the_call_provider_for_each_host() {
     let app = root().join("apple/tool/tests/canvas/resident");
     let out = tempfile::tempdir().unwrap();
@@ -9,18 +32,6 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
     let bundled: &[_] = &["canvas-draw", "ibex-carrier"];
     let remote: &[_] = &["canvas-draw", "app-calls"];
     let resident = Host::Resident(ResidentKind::CanvasCalls);
-    for app_http in [false, true] {
-        let host = Host::Standalone {
-            ibex_carrier: true,
-            app_http,
-        };
-        assert_eq!(
-            Configuration::default()
-                .rust_flags(host, false)
-                .contains("exact_app_http"),
-            app_http
-        );
-    }
     for (host, session, development) in [
         (
             Host::Standalone {

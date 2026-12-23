@@ -126,6 +126,7 @@ fn non_list_scroll_and_mismatched_list_archetypes_never_pair() {
     );
 }
 
+#[cfg(debug_assertions)] // probe_window_position exists only in debug builds
 #[test]
 fn virtual_list_replace_revives_suffix_zero_height_row_when_head_drops() {
     let src = r#"type Row = {
@@ -1471,4 +1472,28 @@ fn markdown_links_follow_the_displayed_words_and_the_current_destination() {
             assert_eq!(links(node), None);
         }
     }
+}
+
+#[cfg(all(exact_native, not(exact_android_canvas)))]
+#[test]
+fn popover_default_closedby_follows_html_mode_unless_authored() {
+    let plan = contract::compile(
+        "component App:\n  view:\n    column:\n      column id=\"a\" popover=\"auto\" testId=\"a\":\n        text \"Auto\"\n      column id=\"m\" popover=\"manual\" testId=\"m\":\n        text \"Manual\"\n      column id=\"an\" popover=\"auto\" closedby=\"none\" testId=\"an\":\n        text \"AutoNone\"\n      column id=\"ac\" popover=\"auto\" closedby=\"closerequest\" testId=\"ac\":\n        text \"AutoCloseRequest\"\n      dialog id=\"ma\" popover=\"manual\" closedby=\"any\" testId=\"ma\":\n        text \"ManualAny\"\n",
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let rev = engine.take_revision().unwrap().unwrap();
+    let mut snap = Snapshot::default();
+    snap.apply(&rev).unwrap();
+    let dlg = |id| snap.row::<exact_scene::Dialog>(id).unwrap().0;
+    let mut policy = |t| {
+        let d = dlg(find_node(&mut engine, t));
+        (d.kind, d.closedby)
+    };
+    assert_eq!(policy("a"), (3, 2));
+    assert_eq!(policy("m"), (3, 0));
+    assert_eq!(policy("an"), (3, 0));
+    assert_eq!(policy("ac"), (3, 1));
+    assert_eq!(policy("ma"), (3, 2));
 }

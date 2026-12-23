@@ -5,7 +5,9 @@
 use super::*;
 use contract::resolved_use::{EnclosingArm, ResolvedNode, UseViews};
 use contract::{ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap};
-use exact_core::scene_delta::StringProperty;
+use exact_core::scene_delta::{StringProperty, TextNode};
+use exact_core::SlotId;
+use exact_core_plan::paint::Reader;
 use exact_plan::{ComponentUsesId, EventKind, Opcode, Plan, RegionKind, SlotsId};
 use exact_plan_observe as persist;
 use serde_json::Value as Json;
@@ -19,6 +21,13 @@ mod menus;
 mod named;
 mod offline_images;
 mod viewport;
+
+type Mount = (SlotId, u32);
+
+fn mount(row: &TextNode, style: &Reader<'_>) -> Mount {
+    let list_generation = style.list_generation(row.id);
+    (row.id, list_generation.unwrap_or(row.mount_generation))
+}
 
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -167,9 +176,19 @@ impl Compiled {
         &self.plan
     }
 
+    /// Keep the walk and its engines on the same grant if the manifest changes.
+    pub fn clipboard_writer(&self) -> Result<bool, String> {
+        self.clipboard_writer.clone()
+    }
+
     /// Whether portable admission failed before boot, without authored list simulation.
     pub fn preview_refused(&self) -> bool {
         self.portable[0].get().is_some_and(Result::is_err)
+    }
+
+    /// Both hostless models refused the plan before either engine booted.
+    pub fn verification_refused(&self) -> bool {
+        self.preview_refused() && self.native[0].get().is_some_and(Result::is_err)
     }
 
     /// An app compiled elsewhere: `plan` with the source `map` and its capture mode,
@@ -198,7 +217,7 @@ impl Compiled {
 #[derive(Clone)]
 pub(super) struct DevState {
     pub(super) authored: bool,
-    focused: Option<focus::Mount>,
+    focused: Option<Mount>,
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
@@ -265,6 +284,13 @@ impl DevState {
             site.range,
             &mut self.files,
         ))
+    }
+
+    fn display_file(&self, path: &Path) -> String {
+        path.strip_prefix(&self.directory)
+            .unwrap_or(path)
+            .display()
+            .to_string()
     }
 }
 
@@ -458,7 +484,7 @@ impl CoreEngine {
     ) -> Result<Self, String> {
         use exact_core_plan::{native_tables::NativeTables, StyleColumn};
         let plan = &app.plan;
-        let writer = app.clipboard_writer.clone()?;
+        let writer = app.clipboard_writer()?;
         let test = matches!(mode, Mode::Authored);
         let hostless = test && exact_core_plan::lists::uses_window(plan);
         let index = usize::from(hostless);
@@ -500,6 +526,7 @@ impl CoreEngine {
             if engine.admitted.used().contains_key("prop.autofocus") {
                 dev.autofocus = Some(Box::default());
             }
+            engine.admitted.watch_sends = !plan.mutations.is_empty();
             dev.scroll_requests = authored_scroll::bound(plan).then(BTreeMap::new);
             #[cfg(exact_native)]
             {
@@ -551,12 +578,7 @@ where
         };
         dev.files
             .iter()
-            .map(|p| {
-                p.strip_prefix(&dev.directory)
-                    .unwrap_or(p)
-                    .display()
-                    .to_string()
-            })
+            .map(|path| dev.display_file(path))
             .collect()
     }
 
@@ -582,17 +604,10 @@ where
         let source = dev.source(0, u64::from(declaration))?;
         let instance = use_id.and_then(|u| {
             let (path, range) = dev.locations.uses.as_ref()?.get(ComponentUsesId(u))?;
-            let path = path.to_path_buf();
-            let source = intern_location(&path, range, &mut dev.files);
-            let file = dev
-                .files
-                .get(source.file as usize)
-                .and_then(|p| p.to_str())
-                .map(str::to_owned);
             Some(exact_engine_api::ComponentUseSource {
                 use_id: u,
-                file,
-                source,
+                file: path.to_str().map(str::to_owned),
+                source: intern_location(path, range, &mut dev.files),
             })
         });
         let contract_revision = instance
@@ -686,13 +701,15 @@ where
             Event::Field { node, action } => (*node, crate::input::field_kind(action)),
             Event::Enter { node } => (*node, EventKind::Submit),
             Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
-            Event::Press { node } => (*node, EventKind::Press),
+            Event::Press { node } | Event::MousePress { node, .. } => (*node, EventKind::Press),
             Event::Pick { node, wire: None } => (*node, EventKind::Cancel),
             Event::Text { node, .. } | Event::Paste { node, .. } | Event::Pick { node, .. } => {
                 (*node, EventKind::Input)
             }
             #[cfg(exact_native)]
             Event::Submit { target } => (target.node, EventKind::Submit),
+            Event::Reveal { node } => (*node, EventKind::Scroll),
+            Event::Touch(touch) => (touch.node, viewport::pointer_kind(touch.phase)),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),
         };
@@ -709,7 +726,7 @@ where
             Event::Paste { .. } | Event::Pick { wire: Some(_), .. } => {
                 self.edit_kind(id).unwrap_or(kind)
             }
-            Event::Press { .. } => self.authored_kind(id, kind),
+            Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
             _ => kind,
         };
         let handler = session
@@ -781,6 +798,14 @@ where
         }
     }
 
+    /// Committed sends in the current launch, including those still queued.
+    pub fn sent(&self, source: exact_plan::StrId) -> (u64, &[exact_plan::Value]) {
+        self.session
+            .as_ref()
+            .and_then(|s| s.sent(source))
+            .unwrap_or_default()
+    }
+
     /// Borrow the open engine's running plan and app directory for development reads.
     pub fn read_development<T>(
         &self,
@@ -825,21 +850,19 @@ where
         Ok(projection.tables)
     }
 
-    fn read_scene(&self) -> Result<(&Session<DATA, SELECT>, exact_scene::Producer), String> {
+    fn read_scene(&self) -> Result<(&Session<DATA, SELECT>, exact_scene::Snapshot), String> {
         let session = self
             .session
             .as_ref()
             .ok_or("open the app before reading the screen")?;
         let tables = Self::walked(session, &self.view, self.inspect.dev.as_deref())?;
-        let mut producer = exact_scene::Producer::new(1, 1)?;
-        producer.walked(tables)?;
-        Ok((session, producer))
+        let scene = exact_scene::Snapshot::for_reading(tables, self.selected_tab_orders())?;
+        Ok((session, scene))
     }
 
     /// The active screen's text, in the scene's reading order, for development sessions.
     pub fn screen(&self) -> Result<Vec<String>, String> {
-        let (_, producer) = self.read_scene()?;
-        let scene = producer.snapshot();
+        let (_, scene) = self.read_scene()?;
         Ok(scene
             .reading_order()
             .into_iter()
@@ -896,11 +919,7 @@ where
         let before = text.get(..source.start as usize)?;
         let line = before.matches('\n').count() as u32 + 1;
         let col = (before.len() - before.rfind('\n').map_or(0, |i| i + 1)) as u32 + 1;
-        let file = file
-            .strip_prefix(&dev.directory)
-            .unwrap_or(file)
-            .display()
-            .to_string();
+        let file = dev.display_file(file);
         Some(Place { file, line, col })
     }
 
@@ -917,13 +936,8 @@ where
 
     /// The public extents of a shared use's enclosing callers when unique.
     pub fn enclosing_callers(&self, id: u32) -> Option<impl Iterator<Item = (&Path, [u32; 2])>> {
-        self.inspect
-            .dev
-            .as_ref()?
-            .locations
-            .uses
-            .as_ref()?
-            .enclosing(ComponentUsesId(id))
+        let (_, uses) = self.development_locations()?;
+        uses?.enclosing(ComponentUsesId(id))
     }
 
     /// Node and call locations from the mounted development publication.
@@ -979,13 +993,8 @@ where
         line: u32,
         col: u32,
     ) -> Option<(DevelopmentLocation, Vec<u64>, Vec<Mounted>)> {
-        let declared = self
-            .inspect
-            .dev
-            .as_ref()?
-            .locations
-            .table
-            .nodes_at(file, line, col);
+        let (table, _) = self.development_locations()?;
+        let declared = table.nodes_at(file, line, col);
         let location = declared.first()?.1.clone();
         let sites: Vec<_> = declared.into_iter().map(|(site, _)| site).collect();
         let nodes = self.mounted(&sites);
@@ -1088,7 +1097,6 @@ where
             .ok()
             .map_or_else(BTreeSet::new, |snap| snap.active_regions().clone());
         let mut out = Vec::new();
-        let mut files = Vec::new();
         for node in declared {
             let mut frame_reads = Vec::new();
             for (depth, scope) in node.arms().iter().enumerate() {
@@ -1113,15 +1121,13 @@ where
                     (RegionKind::Match, _) => ("match", "some"),
                 };
                 let caller = node.use_id.and_then(|id| {
-                    let source = if let Some(uses) = &dev.locations.uses {
-                        let (path, range) = uses.get(id)?;
-                        intern_location(path, range, &mut files)
+                    let (path, [start, end]) = if let Some(uses) = &dev.locations.uses {
+                        uses.get(id)?
                     } else {
                         let site = dev.locations.table.component_use(id)?;
-                        intern_location(Path::new(&site.path), site.range, &mut files)
+                        (Path::new(&site.path), site.range)
                     };
-                    let file = files.get(source.file as usize)?.to_str()?;
-                    Some((file.to_owned(), source.start..source.end))
+                    Some((path.to_str()?.to_owned(), start..end))
                 });
                 out.push(Exclusion {
                     site: u64::from(node.node.0),
@@ -1137,13 +1143,7 @@ where
         }
         Some(out)
     }
-}
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
-{
     /// Replace only the design/theme publication of the running plan while preserving state
     /// and mounted node identities. Refuses any structural plan change.
     pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -1297,16 +1297,7 @@ fn subject_reads(
                 Opcode::LoadSlot => {
                     out.extend(plan.slots.get(at).map(|s| plan.str(s.name).to_string()))
                 }
-                Opcode::LoadResource
-                | Opcode::PendingResource
-                | Opcode::FailedResource
-                | Opcode::FailureResource
-                | Opcode::CurrentResource
-                | Opcode::HasMoreResource
-                | Opcode::CappedResource
-                | Opcode::PendingMoreResource
-                | Opcode::FailedMoreResource
-                | Opcode::FailureMoreResource => {
+                op if exact_core_eval::reads_resource(op) => {
                     out.extend(plan.resources.get(at).map(|r| plan.str(r.name).to_string()))
                 }
                 Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {

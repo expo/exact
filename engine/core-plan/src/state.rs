@@ -95,6 +95,10 @@ enum RegionChange {
 struct State {
     geometry: Option<Box<geometry::Samples>>,
     #[cfg(test)]
+    force_whole: bool,
+    #[cfg(test)]
+    disable_selection: bool,
+    #[cfg(test)]
     evaluations: usize,
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
@@ -105,7 +109,7 @@ struct State {
     routes: Option<(MountedRoutes, crate::RouteLinks)>,
     /// The evaluator the product linked; boot refuses a stateful plan without one.
     run: Option<crate::RunLink>,
-    theme: Option<crate::ThemeLink>,
+    theme: Option<crate::theme::SessionTheme>,
     /// The carried columns' link, in a product whose plan sets a carried property.
     columns: Option<&'static crate::ColumnLink>,
     now_ms: f64,
@@ -123,10 +127,14 @@ struct State {
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
     validate_dialog_commands: bool,
+    #[cfg(not(exact_core_product))]
+    sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
     #[cfg(any(exact_host_appkit, exact_key_routes))]
     stopped_key: bool,
     timers: Vec<timers::TimerSlot>,
+    /// Each mounted framed instance's own timers (`component_def_timers`).
+    instance_timers: timers::Instances,
     split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
     split_saved_styles: splits::PaneStyleState,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
@@ -216,8 +224,9 @@ pub(crate) mod scheduled;
 mod settlement;
 mod splits;
 pub use geometry::{
-    geometry_bar, geometry_chrome, geometry_hierarchy, geometry_keyboard, geometry_keyboard_guide,
-    geometry_keyboard_tracking, geometry_view, NativeBand,
+    geometry_auxiliary, geometry_bar, geometry_chrome, geometry_hierarchy, geometry_insets,
+    geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view,
+    reads_resource, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, ReservedRegion,
 };
 pub use splits::OwnerBlock;
 mod timers;
@@ -532,12 +541,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         payload: Option<Value>,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        self.dispatch_input(target, kind, payload, now, None)
+    }
+
+    fn dispatch_input(
+        &mut self,
+        target: SlotId,
+        kind: EventKind,
+        payload: Option<Value>,
+        now: Option<f64>,
+        mouse: Option<&dyn Fn() -> Value>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         self.sampled(now, missing, |s| {
             // Only the resolved action determines whether it takes a trailing record.
             let input = payload.is_some() && matches!(kind, EventKind::Input | EventKind::Change);
             let (action, mut args, context) = if kind == EventKind::Press {
-                s.press_invocation(target, payload)?
+                s.press_invocation(target, || payload.or_else(|| mouse.map(|read| read())))?
             } else {
                 s.invocation(target, kind, payload)?
             };
@@ -627,8 +647,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
             crate::Due::Timer(index) => {
-                if let Some(slot) = state.timers.get_mut(index) {
-                    timers::reschedule_live(&self.plan.timers[index], slot, nominal, done, cutoff);
+                let row = &self.plan.timers[index];
+                if index >= state.timers.len() {
+                    // Every instance of the row that fired live at `nominal` takes this sample.
+                    for (_, t) in (state.instance_timers.iter_mut())
+                        .filter(|((i, _), t)| *i == index && t.fired == Some(nominal))
+                    {
+                        t.fired = None;
+                        timers::reschedule_live(row, &mut t.slot, nominal, done, cutoff);
+                    }
+                } else if let Some(slot) = state.timers.get_mut(index) {
+                    timers::reschedule_live(row, slot, nominal, done, cutoff);
                 }
             }
             _ => {}
@@ -714,8 +743,8 @@ impl MountedRegion {
             .as_mut()
             .map(|s| &mut **s as &mut dyn exact_core_regions::template::Sole);
         let (mut nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
-        if let Some(theme) = image.state.theme {
-            (theme.rows)(p, &mut nodes);
+        if let Some(theme) = &image.state.theme {
+            theme.rows(p, &mut nodes);
         }
         Ok((nodes, live, None))
     }
@@ -731,6 +760,8 @@ impl MountedRegion {
         sites: Option<&core::cell::RefCell<list::forest::Sites<'_>>>,
         publish: &crate::Repeated<'_>,
     ) -> Result<(RegionChange, usize), rows::Failure> {
+        #[cfg(exact_positions)]
+        turn.retire_positions();
         let keyed = program
             .filter(|_| self.rows.is_some())
             .and_then(|p| (p.links.rows)(p.program));
@@ -770,6 +801,7 @@ impl MountedRegion {
                 &mut live,
                 image.siblings.as_deref(),
                 publish,
+                crate::baked::row_literals::<SELECT>(),
             )?;
         }
         let rows = kept.map(|(links, mut rows)| {
@@ -849,6 +881,7 @@ impl MountedRegion {
 struct PreparedEffects {
     commands: Vec<(String, Vec<Value>)>,
     timer_updates: Vec<timers::TimerUpdate>,
+    instance_timers: Option<timers::Instances>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
 }
 struct Prepared {
@@ -885,9 +918,14 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
     sites.names = prepared.names;
     journal.extend(prepared.lines);
-    let (commands, timer_updates, live_times) = match prepared.effects {
-        Some(effects) => (effects.commands, effects.timer_updates, effects.live_times),
-        None => (Vec::new(), Vec::new(), None),
+    let (commands, timer_updates, instance_timers, live_times) = match prepared.effects {
+        Some(effects) => (
+            effects.commands,
+            effects.timer_updates,
+            effects.instance_timers,
+            effects.live_times,
+        ),
+        None => (Vec::new(), Vec::new(), None, None),
     };
     #[cfg(any(exact_host_appkit, exact_key_routes))]
     {
@@ -916,6 +954,9 @@ fn install<const DATA: bool, const SELECT: u32>(
     prepared.candidate.install(&mut state.graph);
     if const { SELECT & crate::TIMERS != 0 } && !timer_updates.is_empty() {
         timers::apply(&mut state.timers, timer_updates);
+    }
+    if let Some(instance_timers) = instance_timers {
+        state.instance_timers = instance_timers;
     }
     if let (true, Some(work)) = (DATA, prepared.work) {
         state
@@ -956,12 +997,65 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
 }
 
+/// The instances of the mounted region and of each of its windows, as `change` leaves
+/// them, or as they stand.
+fn instance_lives<'a, const SELECT: u32>(
+    state: &'a State,
+    change: Option<&'a RegionChange>,
+) -> Vec<&'a Instances<Value>> {
+    let Some(region) = state.region.as_ref() else {
+        return Vec::new();
+    };
+    let (outer, windows) = match change {
+        Some(RegionChange::WithWindows(change)) if const { SELECT & crate::WINDOWS != 0 } => {
+            let (outer, windows) = change
+                .downcast_ref::<(Option<RegionChange>, list::forest::Changes)>()
+                .expect("window changes");
+            (outer.as_ref(), Some(windows))
+        }
+        other => (other, None),
+    };
+    let mut live = vec![match outer {
+        Some(RegionChange::Whole { live, .. }) => live,
+        Some(RegionChange::Rows(patch)) => (region.rows.as_ref())
+            .and_then(|(kept, _)| (kept.fns.staged)(patch.as_ref()))
+            .unwrap_or(&region.live),
+        _ => &region.live,
+    }];
+    if const { SELECT & crate::WINDOWS != 0 } {
+        if let Some(lists) = region.windows() {
+            live.extend(lists.lives(windows));
+        }
+    }
+    live
+}
+
+/// Arm each mounted framed instance's timers at boot, as [`timers::init`] arms the root's.
+fn boot_instance_timers<const DATA: bool, const SELECT: u32>(
+    plan: &Plan,
+    state: &mut State,
+    questions: &BTreeMap<usize, exact_core_data::Question>,
+) -> Result<(), ActionError> {
+    if const { SELECT & crate::TIMERS == 0 } || plan.component_def_timers.is_empty() {
+        return Ok(());
+    }
+    let lives = instance_lives::<SELECT>(state, None);
+    let changes = BTreeMap::new();
+    let none = LocalWrites::new();
+    let now = state.now_ms;
+    let armed =
+        timers::reconcile::<DATA>(plan, state, &lives, &changes, &none, Some(questions), now)?;
+    state.instance_timers = armed;
+    Ok(())
+}
+
 struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     turn: ActionIntents,
     context: Context<Value>,
     state: &'a State,
     siblings: Option<Box<Siblings<Value>>>,
     deriving: u32,
+    selecting: bool,
     questions: Option<&'a BTreeMap<usize, exact_core_data::Question>>,
     changes: &'a BTreeMap<usize, Value>,
     reads: BTreeSet<usize>,
@@ -977,6 +1071,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             context: Default::default(),
             siblings: None,
             deriving: u32::MAX,
+            selecting: false,
             questions: None,
             turn: Default::default(),
             changes,
@@ -995,6 +1090,20 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
     }
 }
 impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
+    fn slot_changes(&self) -> Option<exact_core_eval::SlotChanges<'_>> {
+        #[cfg(test)]
+        if self.state.disable_selection {
+            return None;
+        }
+        // A scroll can mount rows against a direct write before it settles.
+        #[cfg(not(exact_core_no_std))]
+        if !self.state.pending_direct_slots.is_empty() {
+            return None;
+        }
+        self.selecting
+            .then_some((&self.state.graph.slots, self.changes))
+    }
+
     fn siblings(&mut self) -> Option<(&mut Siblings<Value>, &mut BTreeSet<usize>)> {
         Some((self.siblings.as_deref_mut()?, &mut self.reads))
     }
@@ -1107,7 +1216,8 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         callee.turn = core::mem::take(&mut self.turn);
         callee.call_depth = self.call_depth + 1;
         let (action, args) = resolve_action_prop(plan, &mut callee, prop, args).map_err(trap)?;
-        callee.evaluate(plan, action, &args).map_err(trap)?;
+        let call = actions::Call::new(plan, action, &args).map_err(trap)?;
+        callee.evaluate(plan, call).map_err(trap)?;
         self.turn = callee.turn;
         Ok(())
     }
@@ -1198,31 +1308,11 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         }
         Ok(value)
     }
-    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.context
-            .bound(depth)
-            .cloned()
-            .ok_or(Trap::BadScope { pc, depth })
-    }
-    fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.context
-            .item(depth)
-            .map(|(v, _)| v.clone())
-            .ok_or(Trap::BadScope { pc, depth })
-    }
-    fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.context
-            .item(depth)
-            .map(|(_, i)| Value::Number(i as f64))
-            .ok_or(Trap::BadScope { pc, depth })
-    }
+    exact_core_eval::context_reads!();
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         let plan = self.state.plan.as_deref()?;
         let row = plan.unsettled_body(id)?;
         self.state.bodies.resolve(plan, row.body).ok()
-    }
-    fn cut(&self, region: Option<u32>) -> Option<u16> {
-        self.context.cut(region)
     }
     fn derive(&mut self, i: u32, pc: usize) -> Result<Value, Trap> {
         let derived = self

@@ -2,15 +2,13 @@ import Foundation
 
 // One `exact:http` hop, after the carrier checked it against the app's grants. URLSession
 // applies App Transport Security and the system TLS stack. The carrier follows redirects
-// itself, re-checking each hop, so a hop refuses them. Each hop has its own session, whose
-// SOCKS5 relay (`url_session.rs`) connects to the address the carrier checked.
+// itself. The relay accepts one connection per hop, including on loopback.
 private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   typealias Event =
     @convention(c) (UnsafeRawPointer?, UInt8, UInt16, UnsafePointer<UInt8>?, Int)
     -> Bool
   private let out: UnsafeRawPointer?
   private let event: Event
-  private var task: URLSessionDataTask?
 
   init(out: UnsafeRawPointer?, event: @escaping Event) {
     self.out = out
@@ -23,16 +21,16 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     }
   }
 
-  /// Starts the hop, or reports its error and returns false.
-  func start(head: [String], body: Data) -> Bool {
+  func start(head: [String], body: Data) -> URLSessionDataTask? {
     guard head.count >= 3, head.count % 2 == 1, let url = URL(string: head[0]),
       let port = Int(head[2])
     else {
       _ = send(3, 0, Data("malformed request".utf8))
-      return false
+      return nil
     }
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 30
+    config.timeoutIntervalForResource = 35
     config.httpCookieStorage = nil
     config.urlCache = nil
     config.urlCredentialStorage = nil
@@ -44,18 +42,15 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     var request = URLRequest(url: url)
     request.httpMethod = head[1]
     for i in stride(from: 3, to: head.count, by: 2) {
-      request.setValue(head[i + 1], forHTTPHeaderField: head[i])
+      request.addValue(head[i + 1], forHTTPHeaderField: head[i])
     }
     if !body.isEmpty { request.httpBody = body }
     let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-    task = session.dataTask(with: request)
-    task?.resume()
+    let task = session.dataTask(with: request)
     // The session keeps this delegate until the task completes.
     session.finishTasksAndInvalidate()
-    return true
+    return task
   }
-
-  func cancel() { task?.cancel() }
 
   func urlSession(
     _ session: URLSession, task: URLSessionTask,
@@ -68,11 +63,20 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
     guard let http = response as? HTTPURLResponse else { return completionHandler(.cancel) }
-    let headers = http.allHeaderFields.compactMap { key, value -> [String]? in
-      guard let k = key as? String, let v = value as? String else { return nil }
-      return [k.lowercased(), v]
+    var bytes = 3
+    var fields: [String] = []
+    for (key, field) in http.allHeaderFields {
+      guard let name = key as? String, let value = field as? String,
+        !name.utf8.contains(10), !value.utf8.contains(10)
+      else {
+        return completionHandler(.cancel)
+      }
+      bytes += name.utf8.count + value.utf8.count
+      fields.append(name)
+      fields.append(value)
     }
-    let text = Data(headers.joined().joined(separator: "\n").utf8)
+    guard event(out, 4, 0, nil, bytes) else { return completionHandler(.cancel) }
+    let text = Data(fields.joined(separator: "\n").utf8)
     completionHandler(send(0, UInt16(clamping: http.statusCode), text) ? .allow : .cancel)
   }
 
@@ -86,25 +90,27 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
   }
 }
 
-func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> Bool {
-  exact_http_sender_install(
+// Both hosts transfer a newly started worker and retain it only on success.
+func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+  let installed = exact_http_sender_install(
     worker,
     { head, headLen, body, bodyLen, out, event in
-      let headText = head.map {
-        String(decoding: UnsafeBufferPointer(start: $0, count: headLen), as: UTF8.self)
-      }
+      let text = String(decoding: UnsafeBufferPointer(start: head, count: headLen), as: UTF8.self)
+      let data = Data(UnsafeBufferPointer(start: body, count: bodyLen))
       let hop = HttpHop(out: out, event: event!)
-      guard
-        hop.start(
-          head: (headText ?? "").components(separatedBy: "\n"),
-          body: body.map { Data(bytes: $0, count: bodyLen) } ?? Data())
-      else { return nil }
-      return Unmanaged.passRetained(hop).toOpaque()
+      let task = hop.start(head: text.components(separatedBy: "\n"), body: data)
+      return task.map { Unmanaged.passRetained($0).toOpaque() }
     },
-    { hop in
-      guard let hop else { return }
-      let unmanaged = Unmanaged<HttpHop>.fromOpaque(hop)
-      unmanaged.takeUnretainedValue().cancel()
-      unmanaged.release()
+    { task, resume in
+      guard let task else { return }
+      let handle = Unmanaged<URLSessionDataTask>.fromOpaque(task)
+      if resume {
+        handle.takeUnretainedValue().resume()
+      } else {
+        handle.takeRetainedValue().cancel()
+      }
     })
+  if installed { return worker }
+  exact_mac_calls_close(worker)
+  return nil
 }

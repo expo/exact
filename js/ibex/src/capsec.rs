@@ -767,16 +767,17 @@ impl CapSecResolver {
                     let Some(url) = args.first().copied().and_then(|v| js_str(vm, v)) else {
                         return Err(vm.make_type_error("http.fetch(url, method?) requires a URL"));
                     };
-                    let headroom = |vm: &Vm| {
-                        vm.heap
-                            .max_heap_bytes
-                            .saturating_sub(vm.heap.charged_bytes())
-                    };
                     if let Some(options) = args.get(1).copied().filter(|v| v.is_object()) {
                         let url = url.into_owned();
                         let (method, headers, body) = http_options(vm, options)?;
-                        return match carrier.fetch(&pkg, &url, &method, headers, body, headroom(vm))
-                        {
+                        return match carrier.fetch(
+                            &pkg,
+                            &url,
+                            &method,
+                            headers,
+                            body,
+                            http_headroom(vm),
+                        ) {
                             Ok(resp) => http_response_js(vm, resp),
                             Err(err) => Err(err.into_js_error(vm)),
                         };
@@ -792,8 +793,13 @@ impl CapSecResolver {
                         .and_then(|v| js_str(vm, v))
                         .map(Cow::into_owned)
                         .unwrap_or_default();
-                    let fetch_res =
-                        carrier.fetch_simple(&pkg, &url, &method, body.into_bytes(), headroom(vm));
+                    let fetch_res = carrier.fetch_simple(
+                        &pkg,
+                        &url,
+                        &method,
+                        body.into_bytes(),
+                        http_headroom(vm),
+                    );
                     drop(method);
                     drop(url);
                     match fetch_res {
@@ -938,6 +944,12 @@ fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
 
 type HttpOptions = (String, Vec<(String, String)>, Vec<u8>);
 
+fn http_headroom(vm: &Vm) -> usize {
+    vm.heap
+        .max_heap_bytes
+        .saturating_sub(vm.heap.charged_bytes())
+}
+
 fn http_bytes(vm: &Vm, body: JsValue) -> Option<&[u8]> {
     use ibex_seam::views::as_bytes;
     as_bytes(vm, body).or_else(|| {
@@ -987,17 +999,25 @@ fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
         return Err(vm.make_type_error("fetch: headers must be an object"));
     }
     let entries = ibex_vm::descriptor::builtin_object_keys_values_entries(vm, headers, 2)?;
-    let pairs = ArrayView::new(vm, entries)
-        .and_then(|list| {
-            list.iter()
-                .map(|entry| {
-                    let pair = ArrayView::new(vm, entry)?;
-                    let text = |i| js_str(vm, pair.get(i)?).map(Cow::into_owned);
-                    Some((text(0)?, text(1)?))
-                })
-                .collect::<Option<Vec<_>>>()
-        })
-        .ok_or_else(|| vm.make_type_error("fetch: each header value must be a string"))?;
+    let Some(list) = ArrayView::new(vm, entries) else {
+        return Err(vm.make_type_error("fetch: expected header entries"));
+    };
+    // Many fields can reference one string. Bound their combined size before
+    // expanding those references into separate native copies.
+    let mut remaining = http_headroom(vm).saturating_sub(body.len());
+    let mut pairs = Vec::new();
+    for entry in list {
+        let pair = ArrayView::new(vm, entry);
+        let text = |i| js_str(vm, pair?.get(i)?);
+        let (Some(name), Some(value)) = (text(0), text(1)) else {
+            return Err(vm.make_type_error("fetch: each header value must be a string"));
+        };
+        let Some(left) = remaining.checked_sub(name.len() + value.len()) else {
+            return Err(vm.make_range_error("request exceeds VM heap headroom"));
+        };
+        remaining = left;
+        pairs.push((name.into_owned(), value.into_owned()));
+    }
     Ok((method, pairs, body))
 }
 

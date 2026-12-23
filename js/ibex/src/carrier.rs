@@ -6,7 +6,7 @@
 //! zero compile-time/Oxc dependencies.
 
 use crate::{verify_ibc_bytes, CachedEntry, IbexEngine};
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Kind, Reply};
 use exact_js_api::{BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault};
 use exact_js_value::{PlanShapes, Shape};
 use exact_plan::{Plan, TypesId};
@@ -24,6 +24,8 @@ struct SourceSpec {
     signature: CallSignature,
 }
 
+// Keep the resolver out of hosts that only run local operations.
+type InstallHttp = Box<dyn Fn(&mut IbexEngine)>;
 type LocalAllowedMap = BTreeMap<String, (Option<Shape>, Shape)>;
 
 /// Session-owned precompiled `.ibc` carrier answering typed [`Plan`] app calls.
@@ -39,12 +41,11 @@ pub struct IbexAppCarrier {
     local_allowed: OnceCell<Rc<LocalAllowedMap>>,
     local_shell: OnceCell<Rc<RefCell<Option<ibex_vm::Vm>>>>,
     retire_replacements: usize,
-    http: Option<(crate::CapSecResolver, crate::HttpOperations)>,
+    install_http: Option<InstallHttp>,
 }
 
-/// Each `(mutation, source)` an action `send`s: the calls the engine issues from a turn, as
-/// opposed to a resource read the module answers whenever it is asked (LLP 1198 D3). A
-/// resource may call the same source, so a call is matched by the target it answers too.
+/// A resource can call the same source as a mutation. Match both operands of each
+/// `send` to distinguish them (LLP 1209.001 D1).
 fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
     let mut sends: Vec<(String, String)> = plan
         .actions
@@ -58,12 +59,19 @@ fn sent_operations(plan: &Plan) -> Vec<(String, String)> {
                     let source = plan.str(exact_plan::StrId(ins.args[1] as u32));
                     Some((plan.str(mutation.name).to_owned(), source.to_owned()))
                 })
-                .collect::<Vec<_>>()
         })
         .collect();
     sends.sort();
     sends.dedup();
     sends
+}
+
+// A durable replay can have the same mutation and source as a one-shot send.
+fn one_shot(target: Option<(&str, Kind)>) -> Option<&str> {
+    match target {
+        Some((name, Kind::OneShot)) => Some(name),
+        _ => None,
+    }
 }
 
 impl IbexAppCarrier {
@@ -127,7 +135,7 @@ impl IbexAppCarrier {
             local_allowed: OnceCell::new(),
             local_shell: OnceCell::new(),
             retire_replacements: 0,
-            http: None,
+            install_http: None,
         })
     }
 
@@ -176,27 +184,27 @@ impl IbexAppCarrier {
         .resolve(&Default::default())
         .map_err(|errors| errors.join("; "))?;
         let session = crate::CapSecSession::new(std::sync::Arc::new(policy));
-        let operations = crate::HttpOperations {
+        let operations = std::sync::Arc::new(crate::HttpOperations {
             sends: sent_operations(&self.plan),
             armed: Default::default(),
-        };
+        });
         let resolver = crate::CapSecResolver::new(session)
             .with_gated_http(transport, operations.armed.clone());
-        self.http = Some((resolver, operations));
-        self.engine = self
-            .engine_for(self.engine.config.clone())
-            .map_err(|e| e.to_string())?;
-        Ok(self)
-    }
-
-    /// An engine for this carrier's module: the HTTP capability, its policy and its declared
-    /// operations when the carrier has a transport. Ordinary and local calls both open theirs here.
-    pub(crate) fn engine_for(&self, config: EngineConfig) -> Result<IbexEngine, RuntimeFault> {
-        let mut engine = IbexEngine::new(config)?;
-        if let Some((resolver, operations)) = &self.http {
+        let install = move |engine: &mut IbexEngine| {
             engine.allow_fetch_profile();
             engine.set_capability_resolver(resolver.clone());
             engine.set_http_operations(operations.clone());
+        };
+        install(self.engine_mut());
+        self.install_http = Some(Box::new(install));
+        Ok(self)
+    }
+
+    /// Local calls have private realms and share the ordinary carrier's HTTP policy.
+    pub(crate) fn engine_for(&self, config: EngineConfig) -> Result<IbexEngine, RuntimeFault> {
+        let mut engine = IbexEngine::new(config)?;
+        if let Some(install) = &self.install_http {
+            install(&mut engine);
         }
         Ok(engine)
     }
@@ -289,15 +297,20 @@ impl IbexAppCarrier {
     }
 
     /// Answer an [`exact_engine_api::Call`] directly as a [`Reply`].
-    pub fn answer<C>(&mut self, call: &Call<C>) -> Reply {
-        self.reply(Some(&call.target), &call.source, &call.args)
+    pub fn answer<C>(&mut self, call: &Call<C>, kind: Kind) -> Reply {
+        self.reply(Some((&call.target, kind)), &call.source, &call.args)
     }
 
     /// Answer a call the engine issued for `target`, a resource or mutation, or for none. Only
     /// a call issued for a mutation an action `send`s may send `exact:http` requests.
-    pub fn reply(&mut self, target: Option<&str>, source: &str, args_bytes: &[u8]) -> Reply {
+    pub fn reply(
+        &mut self,
+        target: Option<(&str, Kind)>,
+        source: &str,
+        args_bytes: &[u8],
+    ) -> Reply {
         Reply::Called(
-            self.invoke_issued(target, source, args_bytes)
+            self.invoke_issued(one_shot(target), source, args_bytes)
                 .map(|(bytes, _)| bytes)
                 .map_err(|fault| fault.to_call_failure(source)),
         )
@@ -320,6 +333,18 @@ impl IbexCarrierWorker {
         config: EngineConfig,
         thread_name: &str,
     ) -> Result<Self, String> {
+        Self::spawn(plan_bytes, ibc_bytes, config, thread_name, |mut carrier| {
+            move |source: &str, args: &[u8]| carrier.call_reply(source, args)
+        })
+    }
+
+    fn spawn<F: FnMut(&str, &[u8]) -> Reply>(
+        plan_bytes: Vec<u8>,
+        ibc_bytes: Vec<u8>,
+        config: EngineConfig,
+        thread_name: &str,
+        dispatch: impl FnOnce(IbexAppCarrier) -> F + Send + 'static,
+    ) -> Result<Self, String> {
         let (send, recv) = mpsc::channel::<WorkerRequest>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(1);
         let thread = thread::Builder::new()
@@ -327,9 +352,10 @@ impl IbexCarrierWorker {
             .spawn(move || {
                 let res = IbexAppCarrier::from_bytes(&plan_bytes, ibc_bytes, config);
                 let _ = ready_tx.send(res.as_ref().map(|_| ()).map_err(Clone::clone));
-                if let Ok(mut carrier) = res {
+                if let Ok(carrier) = res {
+                    let mut answer = dispatch(carrier);
                     for (source, args, reply_tx) in recv {
-                        let _ = reply_tx.send(carrier.call_reply(&source, &args));
+                        let _ = reply_tx.send(answer(&source, &args));
                     }
                 }
             })
