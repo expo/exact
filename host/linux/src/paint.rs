@@ -289,7 +289,7 @@ fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Na
         crate::frame::Sampling::Smooth,
         #[cfg(not(feature = "smooth-view-pictures"))]
         Default::default(),
-        &Navigation::read(view.snapshot, view.companion, None, palette),
+        &Navigation::read(view.snapshot, view.companion, palette),
         palette,
         None,
         Vec::new(),
