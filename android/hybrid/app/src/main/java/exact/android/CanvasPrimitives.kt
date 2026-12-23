@@ -211,11 +211,12 @@ internal class CanvasPrimitives(
 
     fun drawBackground(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
         if (!EXACT_GRADIENTS_ENABLED || (node.bgColor != 0 && !scene.gradients.isOpaque(node.id))) {
-            val glass = MATERIAL_BACKDROPS && node.backdrop != null
-            val path = if (glass && hasRadius) roundPath(node, wPx, hPx) else null
-            if (!glass || !drawBackdrop(canvas, node, density, wPx, hPx, path)) {
+            val blurred = MATERIAL_BACKDROPS && node.backdrop != null && drawBackdrop(
+                canvas, node, density, wPx, hPx, if (hasRadius) roundPath(node, wPx, hPx) else null,
+            )
+            if (!blurred) {
                 val paint = if (hasRadius) fillPaint else rectFillPaint
-                paint.color = node.paintedBackground
+                paint.color = if (MATERIAL_BACKDROPS) node.paintedBackground else node.bgColor
                 drawFill(canvas, paint, node, wPx, hPx, hasRadius)
             }
         }

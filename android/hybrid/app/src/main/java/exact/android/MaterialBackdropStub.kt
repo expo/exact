@@ -9,7 +9,7 @@ import java.nio.ByteBuffer
 internal const val MATERIAL_BACKDROPS = false
 typealias BackdropNode = ChildOrder
 internal typealias BackdropCanvas = Any
-internal inline val SceneNode.paintedBackground: Int get() = bgColor
+internal val SceneNode.paintedBackground: Int get() = bgColor
 internal val SceneNode.backdrop: Any? get() = null
 internal fun SceneNode.updateBackdropLayer(scene: SceneState, gestureOpacity: Float) {}
 internal fun SceneNode.resetBackdrop(stamp: Long) {}
