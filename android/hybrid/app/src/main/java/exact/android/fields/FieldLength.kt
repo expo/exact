@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
 
 internal const val FIELD_LENGTH = true
 
-internal open class FieldLengthHints {
+internal open class FieldLengthHints : CaretHint() {
     var maxLength = -1
 }
 

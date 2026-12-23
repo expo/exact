@@ -87,6 +87,8 @@ fn run() -> Result<()> {
             let limited = exact_core_plan::native_tables::uses_field_length(&plan);
             println!("field_length={}", u8::from(limited));
             println!("child_order={}", u8::from(needs_child_order(&plan)));
+            let backdrop = exact_android_tool::needs_material_backdrop(&plan);
+            println!("material_backdrop={}", u8::from(backdrop));
             println!(
                 "gestures={}",
                 u8::from(exact_android_tool::needs_gestures(&plan))

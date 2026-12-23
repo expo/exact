@@ -274,7 +274,8 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   vid.axHidden = snapshot.isAccessibilityHidden(id)
   vid.configure(
-    source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint)
+    source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
+    volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1)
   if enabledChanged || previous !== vid.controls {
     host.keyViewLoopDirty = true
     if focused { host.restoreRootResponder() }
@@ -549,8 +550,8 @@ fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut S
             "(app?.windowRegistryStorage as? MacWindowRegistry)?.liveCount ?? 1", "1";
     }
 
-    // A URL opens Core immediately. Captured windows also open "/" for null links.
-    let opens = !selected.worker_engine && !selected.system_scheme;
+    // A child can save its initial viewport. Defer both the URL and the default route.
+    let opens = !selected.worker_engine && !selected.viewport;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
     let windows = selected.multi_window && !selected.origin;
     hooks! { swift, windows;
