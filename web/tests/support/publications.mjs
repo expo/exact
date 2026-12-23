@@ -885,16 +885,18 @@ component App:
         await page.evaluate(() => new Promise(requestAnimationFrame));
         expect(await notes.evaluate(el => el.scrollTop)).toBe(80);
         expect((await detail.boundingBox()).x).toBe(360);
-        // The child keeps its visible layout box. The pane clips its paint and blocks focus.
+        // The child keeps its layout box even when the pane suppresses paint and input.
         const painted = async () => countMagentaPixels(await page.screenshot());
         expect(await painted()).toBeGreaterThan(100);
         await page.setViewportSize({width:480,height:640});
         await list.waitFor({state:'hidden'});
         expect(await painted()).toBe(0);
         expect(await page.getByTestId('resize').evaluate(button => {
+          const {x, y, width, height} = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(x + width / 2, y + height / 2);
           button.focus();
-          return button.matches(':focus');
-        })).toBe(false);
+          return {pointer:button.contains(hit), focus:button.matches(':focus')};
+        })).toEqual({pointer:false, focus:false});
         expect(new URL(page.url()).pathname).toBe('/items/123');
         expect(await detail.isVisible()).toBe(true);
         await page.setViewportSize({width:1200,height:640});
