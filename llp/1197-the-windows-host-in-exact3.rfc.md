@@ -4874,6 +4874,12 @@ dismissal against the picker window itself.
     delimiters. Preserve the selection on undo and redo. Ignore
     formatting during composition and refuse the whole edit when
     the markers would exceed the field limit.
+  - On Ctrl+K or **Add or remove link** in either menu, use the
+    shared link command with an empty target. Start in the destination
+    for selected text or in the label for an empty selection. Inside
+    an existing link keep the label and remove its markup. Never
+    open the destination. [Check the UTF-16 selection, undo and
+    redo](../host/windows/editor/tests/markdown.rs) after an emoji.
   - In the document Format menu, offer heading levels 1 through 3,
     bulleted and numbered lists and block quotes. Apply the shared
     paragraph command to the selected lines. A heading or list can
