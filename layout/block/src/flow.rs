@@ -1066,8 +1066,9 @@ impl Child {
 }
 
 #[cfg(all(test, debug_assertions))]
-mod work_seed {
+mod rescan {
     use super::*;
+    use crate::work_seed;
     use alloc::rc::Rc;
 
     /// Restarts a linear scan of every exclusion at each band probe, as a
@@ -1079,8 +1080,6 @@ mod work_seed {
 
     impl SolverFrame for Rescan {
         fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
-            let held = budget.remaining.saturating_sub(1);
-            budget.remaining -= held;
             let probing = matches!(self.frame.flow.phase, Phase::Flow)
                 && self
                     .frame
@@ -1096,9 +1095,7 @@ mod work_seed {
                 }
                 self.frame.flow.exclusion_visits += visits;
             }
-            let step = self.frame.step(ctx, budget);
-            budget.remaining += held;
-            step
+            work_seed::step_once(&mut self.frame, ctx, budget)
         }
     }
 
@@ -1142,38 +1139,11 @@ mod work_seed {
             tree.set_measured_leaf(node, tree.epoch(node), Some(Rc::new(leaf())))
                 .unwrap();
         }
-        let mut registry = SolverRegistry::new(block_factory);
-        registry.register_measured_leaves();
-        let registry = registry.with_configured_factory(move |q| {
-            let frame = BlockFrame::new(&q.kind);
-            let rescan = Rescan { frame, seeded };
-            (q.solver == Solver::Block).then(|| Ok(Box::new(rescan) as Box<dyn SolverFrame>))
-        });
-        let releases = LayoutReleases::default();
-        let mut job = releases.job(1, 1, tree, registry);
-        let available = [
-            Available::Definite(U::from_raw(100 * 64)),
-            Available::MaxContent,
-        ];
-        job.start(
-            root,
-            ConstraintSpace::root(available, EnvRevision(1)),
-            Solver::Block,
-        )
-        .unwrap();
         let mut visits = 0;
-        loop {
-            let mut budget = Budget::new(8);
-            let poll = job.step(&mut budget);
-            visits += budget.layout_work.exclusion_visits;
-            match poll {
-                Poll::Done(accepted) => {
-                    return (visits, job.arena().get(accepted.root).size.height);
-                }
-                Poll::Yielded => (),
-                other => panic!("{other:?}"),
-            }
-        }
+        let frame = move |frame| -> Box<dyn SolverFrame> { Box::new(Rescan { frame, seeded }) };
+        let record = |work: &LayoutWork| visits += work.exclusion_visits;
+        let height = work_seed::run((tree, root), (100, 8), frame, record, |_, f| f.size.height);
+        (visits, height)
     }
 
     /// Each float and each measured block probes the index at most twice,
