@@ -96,12 +96,10 @@ impl Sent {
 
 impl Held {
     pub(super) fn require_replay(&self, verb: &str, code: Code) -> Result<(), Refused> {
-        if self.live {
+        if let Some(name) = &self.live {
             return Err(Refused::new(
                 code,
-                format!(
-                    "Live time disables `{verb}`. Run `exact close ios` and open without --live."
-                ),
+                format!("Live time disables `{verb}`. First close {name} and open without --live."),
             ));
         }
         Ok(())
@@ -217,7 +215,7 @@ impl Held {
 
 impl super::Running {
     pub(crate) fn live(&self, name: &str) -> bool {
-        self.held.get(name).is_some_and(|held| held.live)
+        self.held.get(name).is_some_and(|held| held.live.is_some())
     }
 
     /// A live timer can change the app between any two records. Keep no replay
@@ -230,7 +228,7 @@ impl super::Running {
         if !first && !self.live(name) {
             return Err(Refused::new(
                 Code::Busy,
-                "The iOS clock is held. Run `exact close ios` before opening with --live.",
+                format!("The clock of {name} is held. First close {name}, then open with --live."),
             ));
         }
         let held = self.get(name)?;
@@ -251,7 +249,7 @@ impl super::Running {
         let answer = held.send(record);
         if first {
             if matches!(answer.result, Ok(Answered::Opened(Ok(_)))) {
-                held.live = true;
+                held.live = Some(name.into());
             } else {
                 // The device may already have lent its clock to the failed boot.
                 self.end_host(name);

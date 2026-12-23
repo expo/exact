@@ -179,7 +179,8 @@ struct ReplayScope {
 
 pub(crate) struct Held {
     host: Launched,
-    live: bool,
+    /// This host's name, once it runs on live time.
+    live: Option<String>,
     launch: ReplayLaunch,
     replay_dir: Option<tempfile::TempDir>,
     at: Revisions,
@@ -395,7 +396,7 @@ impl Held {
     }
 
     fn note_answers(&mut self) -> Result<bool, String> {
-        if self.live {
+        if self.live.is_some() {
             return Ok(false);
         }
         if let Some(scope) = &self.replay {
@@ -642,7 +643,7 @@ impl Held {
     }
 
     fn checkpoint(&self, n: usize) -> String {
-        if self.live {
+        if self.live.is_some() {
             return "live".into();
         }
         api::checkpoint(n as u64, self.points[n].0)
@@ -997,7 +998,7 @@ impl Running {
             };
             let mut held = Held {
                 host,
-                live: false,
+                live: None,
                 launch,
                 replay_dir: None,
                 at,

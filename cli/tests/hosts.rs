@@ -289,6 +289,12 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
         })
         .unwrap();
     assert_eq!(client.checkpoint(), "live");
+    let held = client.call(exact_session::api::Op::Host {
+        host: "ios#2".into(),
+        record: serde_json::json!({"clock": {"by_ms": 1.0}}),
+    });
+    let held = held.unwrap_err().message;
+    assert!(held.contains("close ios#2"), "{held}");
     assert_eq!(run("clock ios +1").result["now_ms"], 1.);
     drop(client);
     exact_session::close(&dir).unwrap();

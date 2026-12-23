@@ -883,7 +883,7 @@ fn seeded_frame_refusal_is_not_an_open_success() {
 #[test]
 #[ignore = "uses the simulator's monotonic clock and UIKit scroll reports"]
 fn live_ios_open_times_scroll_reports_and_wakes_without_clock_input() {
-    use exact_session_host::{ScrollMotion, Through};
+    use exact_session_host::{ScrollMotion, StagedStyle, Through};
     let scratch = caltrain::Scratch::new();
     let app = scratch.0.join("app");
     fs::create_dir_all(&app).unwrap();
@@ -938,6 +938,8 @@ fn live_ios_open_times_scroll_reports_and_wakes_without_clock_input() {
         );
     }
     assert!(read(&mut host, "took") > 0.);
+    let edit = host.staged_style(Record::Url, "", Box::new(|| Ok(())));
+    assert!(edit.err().unwrap().1.message.contains("live iOS host"));
     assert!(host.journal.is_empty());
 }
 
