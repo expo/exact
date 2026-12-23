@@ -241,6 +241,14 @@ pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(contract_syntax::S
                 form, modifiers, ..
             } => tap_requirement(form, modifiers)?,
             Step::Key { .. } if !is_enter(step) => "keyboard input beyond a single Enter",
+            Step::Drag {
+                to: None,
+                into: None,
+                mouse: false,
+                path,
+                during,
+                ..
+            } if path.is_empty() && during.is_empty() => return None,
             Step::Drag { .. } => "a drag",
             _ => return None,
         };
@@ -740,6 +748,87 @@ fn run_lines(
                     _ => return Err(format!("could not read focus for {target:?}")),
                 }
             }
+            Step::Drag {
+                target,
+                dx,
+                dy,
+                from,
+                press,
+                over,
+                hold,
+                span,
+                ..
+            } => {
+                use exact_engine_api::{Touch, TouchPhase};
+                let node =
+                    find(client, target)?.ok_or_else(|| format!("no drag target {target:?}"))?;
+                let Answer::TestPointerMount(mount) = call(client, Op::TestPointerMount(node))?
+                else {
+                    return Err("could not inspect the drag target".into());
+                };
+                let Some(mount) = mount else {
+                    let reason =
+                        format!("drag on {target:?} needs a host or explicit pointer handlers");
+                    result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
+                    break;
+                };
+                let measures =
+                    ["left", "top", "width", "height"].map(|key| (target.clone(), key.into()));
+                let Answer::Layout(frame) = call(client, Op::Layout(measures.into()))? else {
+                    return Err("could not read the drag frame".into());
+                };
+                let [left, top, width, height]: [f64; 4] =
+                    frame?.try_into().map_err(|_| "missing drag frame")?;
+                let (x, y) = from.unwrap_or((width / 2., height / 2.));
+                for &ms in [press, over, hold].into_iter().flatten() {
+                    if ms < 0. || !ms.is_finite() {
+                        return Err("drag durations must be finite and nonnegative".into());
+                    }
+                }
+                if has_request_assertions {
+                    take_requests(client)?;
+                }
+                let end = (x + dx, y + dy);
+                for (phase, (x, y), delays) in [
+                    (TouchPhase::Down, (x, y), [None, None]),
+                    (TouchPhase::Move, end, [*press, *over]),
+                    (TouchPhase::Up, end, [*hold, None]),
+                ] {
+                    for ms in delays.into_iter().flatten() {
+                        advance(client, TestClock::Advance(ms))?;
+                        settle(client)?;
+                    }
+                    let event = Event::Touch(Touch {
+                        node,
+                        mount,
+                        phase,
+                        offset: [x, y],
+                        client: [x + left, y + top],
+                    });
+                    if !matches!(
+                        call(client, Op::Input(event))?,
+                        Answer::Verdict(Verdict::Accepted)
+                    ) {
+                        return Err(format!("touch {phase:?} refused on {target:?}"));
+                    }
+                    settle(client)?;
+                }
+            }
+            Step::DismissBrowser { .. } => {
+                if has_request_assertions {
+                    take_requests(client)?;
+                }
+                match call(client, Op::TestDismissBrowser)? {
+                    Answer::Verdict(Verdict::Accepted) => settle(client)?,
+                    Answer::Verdict(Verdict::Dropped) => {
+                        assertions.push("no open browser to dismiss".into())
+                    }
+                    Answer::Verdict(Verdict::AppRefused) => {
+                        assertions.push("dismissal needs exactly one open browser".into())
+                    }
+                    _ => return Err("the session refused the browser dismissal".into()),
+                }
+            }
             Step::ExpectDrag {
                 target,
                 kind,
@@ -791,18 +880,13 @@ fn run_lines(
                     assertions.push(format!("expected {expected} {target:?}"));
                 }
             }
-            Step::ExpectState {
-                name,
-                comparison,
-                value,
-                ..
-            } => {
-                let request = crate::test_value::request(name, *comparison, value)?;
+            Step::ExpectState { .. } | Step::ExpectSent { .. } => {
+                let (label, request) = crate::test_value::request(step)?;
                 let Answer::TestMatches(result) = call(client, request)? else {
                     return Err("the session did not return a state assertion".into());
                 };
                 if let Err(why) = result {
-                    assertions.push(format!("state {name}: {why}"));
+                    assertions.push(format!("{label}: {why}"));
                 }
             }
             Step::ExpectLayout {
@@ -943,7 +1027,8 @@ fn run_lines(
             }
             _ => {
                 let target = match step {
-                    Step::Pick { target, .. }
+                    Step::Scroll { target, .. }
+                    | Step::Pick { target, .. }
                     | Step::Tap { target, .. }
                     | Step::TapRefusal { target, .. }
                     | Step::Clipboard { target, .. }
@@ -1219,6 +1304,9 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), St
             };
             Event::Text { node, text }
         }
+        Step::Scroll { target, .. } => Event::Reveal {
+            node: require(target, "scroll target")?,
+        },
         Step::Back { .. } => Event::Back,
         Step::Clock { arg, .. } if arg == "data" => return settle(client),
         Step::Clock { arg, .. } if arg == "settle" => return clock_settle(client),

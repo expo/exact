@@ -43,6 +43,21 @@ fn closed_input(event: exact_engine_api::Event) {
         } => {
             let _ = (node, x, y, modifiers);
         }
+        #[cfg(not(exact_core_no_std))]
+        Event::Touch(touch) => {
+            let exact_engine_api::Touch {
+                node,
+                mount,
+                phase,
+                offset,
+                client,
+            } = touch;
+            let _ = (node, mount, phase, offset, client);
+        }
+        #[cfg(not(exact_core_no_std))]
+        Event::Reveal { node } => {
+            let _ = node;
+        }
         Event::KeyboardHeight { points } => {
             let _ = points;
         }

@@ -288,3 +288,33 @@ fn a_reopened_checkpoint_replays_a_frame_read_after_a_moved_offset() {
     )
     .unwrap();
 }
+
+#[test]
+fn seeded_committed_scroll_reveals_a_middle_control_without_pressing_it() {
+    let rows = super::expect_no_failures_tests::reported(
+        r#"component App:
+  state distance = 0
+  state pressed = false
+  action moved(x: number, y: number):
+    distance = y
+  action select:
+    pressed = true
+  view:
+    scroll scroll=moved height=100 testId="messages":
+      column:
+        text "First" height=200
+        button "Open" height=40 press=select testId="older"
+        text "Last" height=200
+"#,
+        r#"test "reveal":
+  scroll "older"
+  expect state distance == 140
+  expect layout "older" bottom == layout "messages" bottom
+  expect state pressed == false
+test "missing":
+  scroll "missing"
+"#,
+    );
+    assert!(rows[0].1.is_empty(), "{rows:?}");
+    assert!(rows[1].1[0].contains("missing"));
+}
