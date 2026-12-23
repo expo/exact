@@ -271,27 +271,22 @@ fn run_tests(request: &Request, build: Option<AppBuilder>, web: Option<crate::Ho
 
 fn source_range(file: &Path, text: &str, span: contract_syntax::Span) -> Option<exact_diag::Range> {
     let (start, end) = contract::edits::span_byte_range(text, span)?;
-    Some(exact_diag::Range::in_text(
-        file.to_string_lossy(),
-        text,
-        start,
-        end,
-    ))
+    let file = file.to_string_lossy();
+    Some(exact_diag::Range::in_text(file, text, start, end))
 }
 
 fn compile_finding(cwd: &Path, app: &Path, error: contract::CompileError) -> Diagnostic {
-    let file = error
-        .file
-        .unwrap_or_else(|| crate::test_driver::entry(app).into_boxed_path());
+    let entry = crate::test_driver::entry(app);
+    let file = error.file.as_deref().unwrap_or(&entry);
     let relative = file
         .strip_prefix(cwd)
         .ok()
         .or_else(|| file.strip_prefix(cwd.canonicalize().ok()?).ok())
-        .unwrap_or(&file);
+        .unwrap_or(file);
     let fix = Fix::command("Check the app", Applicability::None, ["exact", "check"]);
     let message = format!("[{}] {}", error.id, error.message);
     let mut finding = record(ids::SESSION_REFUSED, message, fix);
-    if let Ok(text) = std::fs::read_to_string(&file) {
+    if let Ok(text) = std::fs::read_to_string(file) {
         finding.range = source_range(relative, &text, error.span);
     }
     finding
