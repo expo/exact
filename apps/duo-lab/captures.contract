@@ -36,7 +36,7 @@ component Captures:
         column padding=16 gap=12:
           text "The teal bar uses the strip’s top inset. Open the sheet to compare the same reading with the sheet’s own inset."
           button "Read in sheet" command="show-modal" commandfor="capture-dialog" buttonStyle="filled" testId="capture-open"
-      dialog id="capture-dialog" width="100%" height="100%" navigationDetent="large" aria-label="Insets across views" testId="capture-dialog":
+      dialog id="capture-dialog" width="100%" height="100%" aria-label="Insets across views" testId="capture-dialog":
         CaptureSheet(stripTop=top, navigationTop=topOr(navigation, 1))
 
 component CaptureSheet:
