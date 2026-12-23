@@ -1623,7 +1623,7 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/site/pages/pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
+More: docs/site/pages/pitfalls.md ("Layout"), docs/site/pages/styles.md ("Safe areas and layout regions"), docs/contract-grammar.md (length strings)
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css

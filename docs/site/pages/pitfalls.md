@@ -67,15 +67,15 @@ component App:
 
 ### A full-width box is wider than its parent
 
-Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in a parent of 300. Add `box-sizing="border-box"`.
+Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in a parent of 300. Add `box-sizing="border-box"`. The compiler warns with `lower-width-padding`.
 
 ### A scroll area doesn't scroll
 
-In a `column`, a `scroll` with `flex=1` grows to fit its content, so there is nothing left to scroll. Add `min-height=0` to it. The compiler warns about this layout with `lower-scroll-grows`.
+A `scroll` directly inside a bounded `column` scrolls on its own. When a flex wrapper `column` sits between the bounded container and the `scroll` (such as a screen component's root `column` with `flex=1`), that wrapper is at least as tall as its content and stops the `scroll` from scrolling. Add `min-height=0` to the wrapper `column`. The compiler warns about this layout with `lower-scroll-grows`.
 
 ### A safe-area inset is always zero
 
-`padding-top="var(--exact-safe-area-inset-top)"` compiles, but nothing sets that variable and the padding is 0. Read the inset with `env()`, as in `padding-top="env(safe-area-inset-top)"`. See [Safe areas and layout regions](styles.md#safe-areas-and-layout-regions) for the names. In a test, `prefer safe-area "47 0 34 0"` gives the screen insets to check against.
+On iOS and Android, the default `viewport-fit="auto"` lays out routes inside the safe area and leaves `env(safe-area-inset-top)` at 0. Inside an ordinary route, omit extra inset padding. To draw behind the bars and read the window insets with `env()`, set `viewport-fit="cover"` on the root element. `var(--exact-safe-area-inset-top)` reads the remaining overlap at that box, so it is 0 inside a route that already clears the top edge, on a box that doesn't touch that edge, or inside a `scroll`; release that edge on the route with `-exact-safe-area-ignore="container top"` if you want to pad it yourself. See [Safe areas and layout regions](styles.md#safe-areas-and-layout-regions) for the names. In a test, `prefer safe-area "47 0 34 0"` gives the screen insets to check against.
 
 ## Lists and scrolling
 
@@ -129,7 +129,7 @@ component App:
 
 ### A list passes on iOS and fails on the web
 
-The web refuses a `list` with a `for` unless it is virtualized. It also refuses `delete` on a row. For a page that ships to both, repeat the rows in a `column` or use `list virtualized=true`, and give each row a Delete button. [Long and grouped lists](interactions.md#long-and-grouped-lists) shows what each host draws.
+The web refuses a `list` with a `for` unless it is virtualized, and both the web and Linux refuse `delete` on a row. For an app that ships to those hosts, repeat the rows in a `column` or use `list virtualized=true`, and give each row a Delete button. [Long and grouped lists](interactions.md#long-and-grouped-lists) shows what each host draws.
 
 ### Rows in a closed dialog still use memory
 
@@ -178,7 +178,11 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### Back ignores the Cancel button
 
-`navigationBack` takes the `id` of a control, not the name of an action. If no control has that ID, Back goes to the router and skips your action. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns with `lower-navigation-back-id`.
+`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be enabled and in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
+
+### A box with `role="dialog"` doesn't open as a sheet
+
+`role="dialog"` or `role="alertdialog"` on a `box` or `column` is only a label: the element is drawn in place with no iOS sheet, no Escape to close it, and no focus kept inside it. For a form or editor, use a route with `navigationPresentation="modal"`. For a confirmation of text and buttons, use `dialog role="alertdialog"` opened with `showModal`. The compiler warns with `lower-dialog-role`.
 
 ### `replace` leaves the first screen open
 
@@ -196,7 +200,6 @@ The first component in the file is the app. If you add a helper above `App`, the
 
 ```contract
 component App:
-  state startedAt = 0
   state seconds = 0
   task beat mount:
     every(1000, tick)
@@ -289,9 +292,7 @@ During the drag, the host moves the photo itself. On release, it returns to the 
 
 ### Dragging one photo moves them all
 
-Rows that share one `x` and `y` move together after a release. Put the photo, its handle and its position in a child component and use the child once per row, so each row has its own state.
-
-The compiler warns with `lower-transform-drag-owners` when several photos on screen have handles. On the web, each photo in its own child moves by itself. Try it on a device for each other host you ship.
+Rows that share one `x` and `y` move together after a release. Keep each photo's position in its own state, and mount `transformDragFor` only for the active photo (for example, in a detail view or on one selected row). When several targets mount `transformDragFor` handles at once, the compiler warns with `lower-transform-drag-owners` because only the first valid target owns the drag and other targets' handles can stay inactive.
 
 ### A second finger on another handle does nothing
 
@@ -299,7 +300,7 @@ A photo follows one handle at a time. While a finger holds one of its handles, t
 
 ### A drag works on Android and is refused on iOS
 
-`transformDragFor` must match one literal `id`. If the name is misspelled, or two elements share the ID, `exact check ios` and `exact check web` refuse the handle while `exact check android` and `exact check macos` pass. iOS also refuses an ID built from a value, such as ``id=`photo-${name}` ``. Check every host you ship. [Drag handles](motion.md#drag-handles) lists the other requirements.
+`transformDragFor` must match one literal ancestor `id`. If the name is misspelled, two ancestors share the ID, or the ID is built from a value such as ``id=`photo-${name}` ``, `exact check ios` and `exact check web` refuse the handle while `exact check android` and `exact check macos` pass. Linux refuses `transformDragFor` altogether. Check every host you ship. [Drag handles](motion.md#drag-handles) lists the other requirements.
 
 ## Access hatches
 
@@ -345,7 +346,7 @@ final class Glow: ExactModule, ExactHatchProvider {
 
 ### The hatch does nothing
 
-If no Swift file in `modules/apple/` handles the word, the app shows the plain element and reports no error. Check that `exactModule` names your class and that the class conforms to `ExactHatchProvider`. Every hatch word goes to that one class, so compare `name` before you change the view.
+If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the app draws the plain element and reports no error. If a Swift file is present and `exactModule` doesn't conform to `ExactHatchProvider`, iOS refuses the hatch at run time. A `hatch` word used in Contract without an entry under `hatches` in `app.json` fails the build with `bake-undeclared-hatch`. Every hatch word goes to your one `exactModule` class, so check `name` before changing the view.
 
 ### The web refuses a hatch that works on iOS
 
@@ -353,7 +354,7 @@ If no Swift file in `modules/apple/` handles the word, the app shows the plain e
 
 ### `exact dev ios` refuses the Swift file
 
-The prebuilt development host can't load an app's own files from `modules/apple/`. [Build a standalone app](platforms/ios.md#build-the-app) to run them.
+The prebuilt development host can't load an app's own files from `modules/apple/` (`host.ios.hatches.standalone`). [Build a standalone app](platforms/ios.md#build-the-app) to run them.
 
 ### A change to the view stays after the hatch ends
 
@@ -438,4 +439,4 @@ A host can accept a control that it doesn't draw yet, as Android does with a `se
 
 ### A resource stays pending in a test
 
-`exact test` sends no HTTP requests. A resource waits until the test answers it. Add an `answer fetch` step and then `clock data` to deliver the reply. [Answer requests](testing.md#answer-requests) shows both.
+`exact test` sends no HTTP requests, so a resource waits until the test answers it. Put an `answer fetch` rule above the tests, or at the start of the test before any request is sent, to deliver the reply at launch. If the test starts with `before data` to check the loading state first, register `answer fetch` before `before data` and then call `clock data` to deliver the held reply; changing a fixture affects only future requests. [Answer requests](testing.md#answer-requests) shows both.

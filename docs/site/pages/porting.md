@@ -47,7 +47,7 @@ Then move one screen with a list, a detail screen and one write. It covers route
 | `Alert` | `dialog role="alertdialog"` |
 | A sheet | A route with `navigationPresentation="modal"` |
 | A pull-down menu | `column popover="auto" role="menu"`, opened by a [button's `popovertarget`](interactions.md#dialogs-menus-and-sheets) |
-| A long-press menu | The same menu, named by `contextPopover` on the element |
+| A long-press menu | The same menu, named by [`contextPopover`](interactions.md#dialogs-menus-and-sheets) with a `contextmenu` action (on routed `link` elements on iOS) |
 
 ### Navigation, motion and storage
 
@@ -105,7 +105,7 @@ source loadTasks() -> Task[500]:
 
 component Tasks:
   state showDone = true
-  resource tasks = loadTasks() as shape Task[500] else empty()
+  resource tasks = loadTasks() else empty()
   derive visible = tasks.filter(t => showDone || !t.done)
   action toggleDone:
     showDone = !showDone
@@ -145,7 +145,7 @@ Keep short calculations in a `derive`. Move parsing, formatting and validation t
 
 Three things change for most code that comes from another app:
 
-- **No request in a function.** `fetch` and `setTimeout` aren't available in an ordinary source. Declare the request as a Contract `source` and pass the reply to your function.
+- **No request in a function.** `fetch` and `setTimeout` aren't available as globals in an ordinary source. Declare the request as a Contract `source` and pass the reply to your function.
 - **No state between calls.** The web refuses a top-level `let`. Keep the value in Contract state, or see [Share TypeScript state across calls](typescript.md#share-typescript-state-across-calls) for Apple hosts.
 - **Not every package loads.** The web refuses imports from `node_modules`. Copy the function you need into a file beside `app.ts`. ibex has no `Intl`, so format dates and numbers with [Contract's functions](contract.md#the-date).
 

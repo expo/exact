@@ -548,7 +548,7 @@ export const sections: NavSection[] = [
         sectionDescriptions: {
           layout: 'Fix titles that push neighbours away, photos that fill a row, hidden text, collapsed widths and scroll areas that never scroll.',
           'lists-and-scrolling': 'Keep state with the right row, scroll to a row that is not drawn yet and find out why the web refuses a list.',
-          'native-presentation-and-navigation-ios': 'Fix a missing title in the iOS navigation bar, overlapping screens, a skipped Cancel action and a replace that does nothing.',
+          'native-presentation-and-navigation-ios': 'Fix a missing iOS navigation bar title, overlapping screens, a skipped Cancel action, a box that stays in place instead of a sheet and a refused replace.',
           actions: 'Find out why a press changes nothing, a clock stands still, a child component starts again or the wrong component opens.',
           input: 'Fix a dialog that stays open after Save, Enter that does nothing, late field values and keys that never reach a phone.',
           'drag-handles': 'Fix a photo that does not move, springs back on release, moves with its neighbours or works on only some hosts.',
@@ -666,9 +666,9 @@ export const sections: NavSection[] = [
 ];
 
 export const searchSuggestions: { title: string; routes: string[] }[] = [
-  { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration'] },
+  { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration', 'porting'] },
   { title: 'Learn', routes: ['contractForHumans', 'packages', 'testing', 'platforms', 'data', 'interactions', 'forma', 'motion', 'modules'] },
-  { title: 'Reference', routes: ['commands', 'appManifest', 'contractGrammar', 'contractFunctions', 'elements', 'controls', 'webBuild', 'diagnostics', 'compilerDiagnostics', 'security'] },
+  { title: 'Reference', routes: ['commands', 'appManifest', 'contractGrammar', 'pitfalls', 'contractFunctions', 'elements', 'controls', 'webBuild', 'gamePitfalls', 'diagnostics', 'compilerDiagnostics', 'security'] },
   { title: 'For AI agents', routes: ['agents', 'contractCard'] },
 ];
 
