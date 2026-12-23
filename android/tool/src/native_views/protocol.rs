@@ -98,28 +98,47 @@ pub(crate) fn verify(
 ) -> Result<()> {
     const ACTIVITY: &str = "          E: activity ";
     let invalid = "unexpected Android protocol intent filter in packaged manifest";
-    let tree = if document {
+    let named = |section: &str, expected: &str| {
+        matches!(crate::verify::attribute(section, ACTIVITY, "name(0x01010003)").as_deref(),
+            Some([name]) if quoted(name) == Some(expected))
+    };
+    let launcher = if document {
         let (offset, _) = tree
             .match_indices(ACTIVITY)
             .nth(1)
             .ok_or("missing Android protocol document activity")?;
-        let (primary, secondary) = tree.split_at(offset);
+        let (first, second) = tree.split_at(offset);
+        let (primary, secondary) = if named(first, DOCUMENT) {
+            (second, first)
+        } else {
+            (first, second)
+        };
         let attr = |key| crate::verify::attribute(secondary, ACTIVITY, key);
-        if !matches!(attr("name(0x01010003)").as_deref(), Some([name]) if quoted(name) == Some(DOCUMENT))
+        if !named(secondary, DOCUMENT)
             || attr("exported(0x01010010)").as_deref() != Some(&["false"])
-            || attr("launchMode(0x0101001d)").as_deref() != Some(&[])
-            || secondary.contains("E: intent-filter ")
+            || !matches!(attr("launchMode(0x0101001d)").as_deref(), Some([] | ["0"]))
         {
-            bail!("Android protocol windows require a private {DOCUMENT} with the default launch mode");
+            bail!("Android protocol windows require a private {DOCUMENT} with the standard launch mode");
+        }
+        for key in [
+            "screenOrientation(0x0101001e)",
+            "configChanges(0x0101001f)",
+            "windowSoftInputMode(0x0101022b)",
+            "resizeableActivity(0x010104f6)",
+        ] {
+            if attr(key) != crate::verify::attribute(primary, ACTIVITY, key) {
+                bail!(
+                    "Android protocol windows require the same {key} on {DOCUMENT} and {activity}"
+                );
+            }
         }
         primary
     } else {
         tree
     };
     if !routes.is_empty() {
-        let attribute = |key| crate::verify::attribute(tree, ACTIVITY, key);
-        let name = attribute("name(0x01010003)");
-        if !matches!(name.as_deref(), Some([value]) if quoted(value) == Some(activity))
+        let attribute = |key| crate::verify::attribute(launcher, ACTIVITY, key);
+        if !named(launcher, activity)
             || attribute("exported(0x01010010)").as_deref() != Some(&["true"])
         {
             bail!("Android protocol filters require the exported launch activity");
@@ -130,16 +149,20 @@ pub(crate) fn verify(
     }
 
     let mut lines = tree.lines().peekable();
-    let mut in_activity = false;
+    let mut in_launcher = false;
     while let Some(line) = lines.next() {
         let element = line.trim_start();
         if element.starts_with("E: ") && line.len() - element.len() <= 10 {
-            in_activity = line.starts_with(ACTIVITY);
+            in_launcher = line.starts_with(ACTIVITY);
+        } else if let Some(value) = line.strip_prefix(
+            "            A: http://schemas.android.com/apk/res/android:name(0x01010003)=",
+        ) {
+            in_launcher &= quoted(value) == Some(activity);
         }
         if !element.starts_with("E: intent-filter ") {
             continue;
         }
-        if !in_activity || !line.starts_with("              E: intent-filter ") {
+        if !in_launcher || !line.starts_with("              E: intent-filter ") {
             return Err(invalid.into());
         }
         let mut tags = Vec::new();
