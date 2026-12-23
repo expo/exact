@@ -388,6 +388,12 @@ The current row reads **Stops here** and then **Finished**. The track
 stops even with Repeat on. Press Play to replay it with your previous
 Repeat setting. Changing tracks or a playback error clears the stop.
 
+With the queue visible, press Home or End to focus the first or
+last title. Use Up and Down to browse from the focused title or
+the current track. Enter plays the focused track. Escape on a title
+returns to the current track without changing playback. A focused
+slider keeps its own navigation keys.
+
 Choose **Move** beside a track. **First** and **Last** send it to
 either end of the queue. **Up** and **Down** move it one place.
 Choose **Done** or press Escape to hide the controls. Each move
@@ -1633,14 +1639,14 @@ Changing focus cancels the second step. A fast reply to the first
 step waits until the display checks the next queued message.
 Modifiers and auto-repeat keep individual dispatch.
 
-With `ROOT_ARROWS`, set `Sources::BUTTON_KEYS` to bind the same
-action on buttons inside the root. In [Files](../../apps/files/app.contract)
-the root binds `keydown=navigate(-1)` and each row button binds
+With `ROOT_ARROWS` or `ROOT_HORIZONTAL`, set `Sources::BUTTON_KEYS`
+to bind the same action on buttons inside the root.
+In [Files](../../apps/files/app.contract) the root binds `keydown=navigate(-1)` and each row button binds
 `keydown=navigate(i)`. In `navigate(rowIndex: number, key: string,
 event: KeyboardEvent)`, a negative index means the key reached
 the root. Tab moves focus without requiring a second cursor in
 application state. A button listener gets one key at a time.
-Use this option only for the ordinary root arrow policy.
+Leave this option off for grids.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to
 the id or test id of its permanent focus target. [Sheet](../../apps/sheet/app.contract)
@@ -1655,12 +1661,14 @@ shortcut, a focus change or a request ends the sequence.
 
 For horizontal movement without a grid, enable `paired-arrows` and set
 `Sources::ROOT_HORIZONTAL` to true. [Player](../../apps/player/app.contract)
-handles plain Left and Right in a single permanent root listener. Check
-the modifiers and repeat flag, update the target synchronously and call
+binds its transport action on the root and on each queue title.
+Check the modifiers and repeat flag, update the target synchronously and call
 `preventDefault()` for each handled step. Keep the same navigation
 scope and focus throughout, including when nothing has focus. Leave
 shortcut bindings off those two keys. A focused slider takes its own
-steps. Up to four adjacent key presses can share one frame.
+steps. At the root, up to four adjacent key presses can share one
+frame. A title binds the row index for Up and Down, so its keys
+dispatch individually.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)

@@ -828,6 +828,13 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     path, picker default or URL. [Check](../host/windows/tests/player/app.rs)
     replacement during review, unselected siblings, Unicode, extra
     entries and the track limit.
+  - With the queue visible, Home and End focus its first and last
+    titles. Up and Down move one track from the focused title or
+    the current track. Reveal the target by ID. Enter on the title
+    starts playback. Escape on a title returns to the current track.
+    Leaving full screen and closing move controls take priority.
+    [Check](../host/windows/tests/player/commands.rs) both ends,
+    duplicate titles, a stale Enter and uninterrupted playback.
   - **Play next** moves an existing queue entry immediately after the
     current track. Key the list by track ID. Keep the same media load,
     clock and pause state when the current position changes. Restore
@@ -1431,8 +1438,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../host/windows/tests/files/folder.rs) photo order, focus
   transfer, a competing listener, an immediate read failure, a reversal
   and a stale Enter.
-  - With `ROOT_ARROWS`, `BUTTON_KEYS` permits additional bindings
-    of the same action on buttons below that root. A pressable row
+  - With `ROOT_ARROWS` or `ROOT_HORIZONTAL`, `BUTTON_KEYS` permits
+    bindings of the same action on buttons below that root. A pressable row
     can bind its own index. Reject other key actions and keep the
     grid and horizontal policies separate. Before each sampled step,
     walk from the focused node toward the root. A key listener below
@@ -1451,7 +1458,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     to D2, scrolling and reversal against separate frames, End then
     Left to K512, remount, focus transfer, requests and stale edits.
   - A permanent root that handles synchronous horizontal steps can
-    opt into `Sources::ROOT_HORIZONTAL` alone. Share the grid limit
+    opt into `Sources::ROOT_HORIZONTAL`. Share the grid limit
     and checks for up to four Left or Right presses in either order.
     Preserve the session, root and focus generations. With no focus,
     require focus to stay absent. Leave both sliders and fields to
