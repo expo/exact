@@ -7,17 +7,6 @@ pub(crate) enum Lending {
 }
 
 impl Plan {
-    /// Bound arguments occupy the first slots. Only a remaining parameter needs the lift.
-    pub fn takes_tap_position(&self, handler: &crate::HandlersRow) -> bool {
-        handler.event == crate::EventKind::Dblclick
-            && self.action(handler.action).params.len > handler.args.len
-    }
-
-    /// Whether the host needs to project recognized taps into local coordinates.
-    pub fn uses_tap_positions(&self) -> bool {
-        self.handlers.iter().any(|h| self.takes_tap_position(&h))
-    }
-
     /// This plan's bytes through the decoder of its own surface's hosts
     /// (LLP 1101.003 D9): how a tool that reads a plan of either surface, a
     /// type generator, checks one a caller built.

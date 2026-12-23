@@ -86,6 +86,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn framed_photo_actions_select_lift_projection() {
+        let photos = include_str!("../../../contract/tests/fixtures/tap-positions.contract");
+        let plan = contract::compile(photos).unwrap();
+        assert_eq!(plan.component_def_frames.len(), 1);
+        assert_eq!(plan.component_use_actions.len(), 2);
+        assert_eq!(plan.component_use_actions[0].curried.len, 0);
+        assert_eq!(plan.component_use_actions[1].curried.len, 1);
+        assert!(needs_gestures(&plan) && plan.uses_tap_positions());
+    }
+
+    #[test]
     fn only_a_motion_or_gesture_channel_needs_the_controller() {
         for (binding, expected) in [
             ("", false),

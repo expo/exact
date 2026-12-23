@@ -367,15 +367,13 @@ test('two sandboxed previews deliver readiness only from their current documents
   }
 }, 60000);
 
-test('the motion guide zooms at the panned centre and keeps the scale on the next drag', async () => {
+async function withPhoto(source, check) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-photo-'));
   const out = resolve(app, 'out');
   let browser;
   try {
-    const guide = readFileSync(resolve(root,'docs/site/pages/motion.md'),'utf8');
-    const [source] = guide.match(/component Photo:\n[^]*?(?=\n```)/);
     copyFileSync(resolve(root,'apps/hello/app.json'),resolve(app,'app.json'));
-    writeFileSync(resolve(app,'app.contract'), source.replace('component Photo:', 'component App:')+'\n');
+    writeFileSync(resolve(app,'app.contract'), source);
     const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN),'--static-web','build',app,'--out',out,'--json'], {cwd:root});
     expect(build.exitCode, build.stdout.toString()).toBe(0);
     browser = await suiteBrowser();
@@ -385,8 +383,76 @@ test('the motion guide zooms at the panned centre and keeps the scale on the nex
       return route.fulfill({path:resolve(out,path === '/' ? 'index.html' : path.slice(1))});
     });
     await page.goto('http://localhost/');
-    const photo = page.locator('[data-exact-gesture]');
+    const photo = page.locator('[data-exact-gesture]').first();
     await page.waitForFunction(el => !!el.$gestureDetach, await photo.elementHandle(), {timeout:5000});
+    await check(page, photo);
+  } finally {
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+}
+
+for (const position of [true, false]) {
+  test('a standalone dblclick ' + (position ? 'reports the lift' : 'runs without arguments'), async () => {
+    await withPhoto(`component App:
+  state label = "waiting"
+  action zoom${position ? '(e: TapEvent)' : ''}:
+    label = ${position ? 'e.offsetX.toString() + "," + e.offsetY.toString()' : '"done"'}
+  view:
+    column width="100%" height="100%" justify-content="center" align-items="center":
+      column width="100%" height="100%" gesture="tap(taps=2)" dblclick=zoom testId="photo":
+        text label
+`, async (page, photo) => {
+      expect(await photo.evaluate(el => el.hasAttribute('data-exact-tap'))).toBe(position);
+      const {x,y} = await photo.boundingBox();
+      await page.touchscreen.tap(x+100,y+75);
+      expect(await photo.textContent()).toBe('waiting');
+      await page.touchscreen.tap(x+100,y+75);
+      expect(await photo.textContent()).toBe(position ? '100,75' : 'done');
+    });
+  }, 60000);
+}
+
+test('a standalone dblclick zooms around the tapped point', async () => {
+  await withPhoto(`component App:
+  state x = 0
+  state y = 0
+  state scale = 1
+  action zoom(e: TapEvent):
+    x = (200 - e.offsetX) * 1.6
+    y = (100 - e.offsetY) * 1.6
+    scale = 2.6
+  view:
+    column width=400 height=200 gesture="tap(taps=2)" dblclick=zoom scale=scale translate=\`\${x}px \${y}px\`:
+      text "Photo"
+`, async (page, photo) => {
+    const {x,y} = await photo.boundingBox();
+    await page.touchscreen.tap(x+100,y+75);
+    await page.touchscreen.tap(x+100,y+75);
+    const box = await photo.boundingBox();
+    expect([box.width,box.height]).toEqual([1040,520]);
+    expect([box.x+260,box.y+195]).toEqual([x+100,y+75]);
+  });
+}, 60000);
+
+test('framed photos pass the lift to bare and curried actions', async () => {
+  const source = readFileSync(resolve(root,'contract/tests/fixtures/tap-positions.contract'),'utf8');
+  await withPhoto(source, async page => {
+    const photos = page.locator('[data-exact-tap]');
+    expect(await photos.count()).toBe(2);
+    for (const [i, expected] of ['100','107'].entries()) {
+      const {x,y} = await photos.nth(i).boundingBox();
+      await page.touchscreen.tap(x+100,y+40);
+      await page.touchscreen.tap(x+100,y+40);
+      expect(await page.getByTestId('result').textContent()).toBe(expected);
+    }
+  });
+}, 60000);
+
+test('the motion guide zooms at the panned centre and keeps the scale on the next drag', async () => {
+  const guide = readFileSync(resolve(root,'docs/site/pages/motion.md'),'utf8');
+  const [source] = guide.match(/component Photo:\n[^]*?(?=\n```)/);
+  await withPhoto(source.replace('component Photo:', 'component App:')+'\n', async (page, photo) => {
     const drag = async () => {
       await page.mouse.move(70,76);
       await page.mouse.down();
@@ -402,8 +468,5 @@ test('the motion guide zooms at the panned centre and keeps the scale on the nex
     await page.touchscreen.tap(136,76);
     const {x,width} = await photo.boundingBox();
     expect([[x+width/2,width],await drag()]).toEqual([[136,520],[156,520]]);
-  } finally {
-    await browser?.close();
-    rmSync(app,{recursive:true,force:true});
-  }
+  });
 }, 60000);

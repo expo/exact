@@ -367,6 +367,16 @@ fn only_position_readers_project_the_lift() {
         BuildAction,
     };
     let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    let check = |plan: &exact_plan::Plan, reads: bool| {
+        let mut hooks = SwiftHooks::default();
+        hooks.select_gestures(plan, &own, None);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("touch.location(in: target)"), reads);
+        assert!(links.contains("func tapPositions("));
+    };
+    let photos = include_str!("../../../../contract/tests/fixtures/tap-positions.contract");
+    check(&contract::compile(photos).unwrap(), true);
     for (handler, reads) in [("zoom(1)", false), ("zoom", true)] {
         let action = if reads { "e: TapEvent" } else { "n: number" };
         let value = if reads { "e.offsetX" } else { "n" };
@@ -380,11 +390,6 @@ fn only_position_readers_project_the_lift() {
 "#
         ))
         .unwrap();
-        let mut hooks = SwiftHooks::default();
-        hooks.select_gestures(&plan, &own, None);
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        assert_eq!(links.contains("touch.location(in: target)"), reads);
-        assert!(links.contains("func tapPositions("));
+        check(&plan, reads);
     }
 }

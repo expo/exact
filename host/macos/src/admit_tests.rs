@@ -11,9 +11,12 @@ fn macos_refuses_a_dblclick_position_after_bound_arguments() {
 "#;
     let dir = tempfile::tempdir().unwrap();
     let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
-    let errors = check(src).unwrap_err();
-    assert!(errors.iter().any(|e| e.message.contains("dblclick")
-        && e.guidance.as_deref().is_some_and(|g| g.contains("press"))));
+    let photos = include_str!("../../../contract/tests/fixtures/tap-positions.contract");
+    for source in [src, photos] {
+        let errors = check(source).unwrap_err();
+        assert!(errors.iter().any(|e| e.message.contains("dblclick")
+            && e.guidance.as_deref().is_some_and(|g| g.contains("press"))));
+    }
     check(&src.replace(", e: TapEvent", "").replace(" + e.offsetX", "")).unwrap();
 }
 

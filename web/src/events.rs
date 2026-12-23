@@ -343,6 +343,7 @@ pub(crate) fn extended_events(
     mut events: impl Iterator<Item = EventKind>,
 ) -> bool {
     const EXTENDED: &[EventKind] = &[
+        EventKind::Dblclick,
         EventKind::Submit,
         EventKind::Select,
         EventKind::Selectionchange,
