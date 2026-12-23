@@ -178,16 +178,10 @@ fn decode_reply(
                         format!("record({value},[])")
                     });
                 }
-                let mut defaults = String::new();
-                for id in row.fields.iter() {
-                    if let Some(row) = plan.default_for(id) {
-                        let name = quote(plan.str(plan.field(id).name));
-                        let literal = plan.default_value(row).ok_or("invalid field default")?;
-                        defaults.push_str(&format!("[{name}]:{},", self::value(&literal)?));
-                    }
-                }
                 let input = value;
-                let value = if defaults.is_empty() { input } else { "v" };
+                let has_defaults = row.fields.iter().any(|id| plan.default_for(id).is_some());
+                let value = if has_defaults { "v" } else { input };
+                let mut defaults = String::new();
                 let fields = row
                     .fields
                     .iter()
@@ -196,13 +190,20 @@ fn decode_reply(
                         let field = path.map(|path| format!("{path}.{}", plan.str(f.name)));
                         let name = quote(plan.str(f.name));
                         let decode = child(f.ty, "v", field.as_deref())?;
+                        let param = if let Some(row) = plan.default_for(id) {
+                            let literal = plan.default_value(row).ok_or("invalid field default")?;
+                            defaults.push_str(&format!("[{name}]:undefined,"));
+                            format!("(v={})", self::value(&literal)?)
+                        } else {
+                            "v".into()
+                        };
                         Ok(if strict {
                             let optional = plan.type_(f.ty).kind == TypeKind::Option;
-                            format!("[{name},v=>{decode},{optional}]")
+                            format!("[{name},{param}=>{decode},{optional}]")
                         } else if structured {
-                            format!("field({value},{name},v=>{decode})")
+                            format!("field({value},{name},{param}=>{decode})")
                         } else {
-                            format!("[{name},v=>{decode}]")
+                            format!("[{name},{param}=>{decode}]")
                         })
                     })
                     .collect::<Checked<Vec<_>>>()?
@@ -216,16 +217,17 @@ fn decode_reply(
                 } else {
                     format!("record({value},[{fields}])")
                 };
-                if defaults.is_empty() {
+                if !has_defaults {
                     record
                 } else {
-                    // A module reply can have getters. Read each declared own field once.
+                    // Forward reads to the reply as each field is decoded. An omitted
+                    // field passes undefined to the default parameter above.
                     let names = crate::resource::comma(
                         row.fields
                             .iter()
                             .map(|id| quote(plan.str(plan.field(id).name))),
                     );
-                    format!("((v,d)=>{{if(v&&typeof v==='object'&&!Array.isArray(v)){{for(const n of [{names}])if(Object.hasOwn(v,n)){{const x=v[n];if(x!==undefined||!Object.hasOwn(d,n))d[n]=x}}v=d}}return {record}}})({input},{{__proto__:null,{defaults}}})")
+                    format!("((o,v)=>{{if(o&&typeof o==='object'&&!Array.isArray(o)){{for(const n of [{names}])if(Object.hasOwn(o,n))Object.defineProperty(v,n,{{get:()=>o[n]}})}}else v=o;return {record}}})({input},{{{defaults}}})")
                 }
             }
             Form::Refused(why) => return Err(why.into()),

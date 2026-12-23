@@ -73,6 +73,10 @@ component App:
           if(second[0]!=='own'||second[1]!==true)throw Error(second);
           const json=decode(JSON.parse('{{"__proto__":"json"}}'));
           if(json[0]!=='json'||json[1]!==true)throw Error(json);
+          let late=false, rejected=false;
+          try {{decode({{['__proto__']:0,get pin(){{late=true;return true}}}})}}
+          catch {{rejected=true}}
+          if(!rejected||late)throw Error('expected decoding to stop at the first invalid field');
         }}"#,
         super::helpers(&plan),
     );
