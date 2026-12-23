@@ -355,7 +355,7 @@ native screen parity.
 | Ignore | Full box reads the strip. Side and bottom probes read 84 and 34 respectively. The aligned 44-point child ends at 874. | The same Duo row test checks the full allocation, local readings and aligned child as the strip appears and disappears. The route narrows to 318 while the side row spans 402. |
 | Safe-area padding | Minimum 16 leaves 84 on the strip side. Parent and cleared child read zero. A child that reaches back sees 20. | Core checks reentry and a narrower strip in `owners::nested_padding_only_charges_the_strip_a_child_reenters`. |
 | Additional inset | Removing the addition leaves both boxes at 874 and both readings at 34. | Pending the removal and both readings. |
-| Attribute lowering | Keep keyboard-bottom/top alignment distinct from both regions/center. Expand the addition to 0 above and 20 below and padding to auto above and 0 left. | Pending the alignment and shorthand comparisons. |
+| Attribute lowering | Keep keyboard-bottom/top alignment distinct from both regions/center. Expand the addition to 0 above and 20 below and padding to auto above and 0 left. | The padding shorthand is covered by `box_padding_uses_the_session_default_only_on_auto_edges`. Compare alignment and addition separately. |
 | Keyboard variables | Lower docked, undocked and fallback forms. Refuse an unknown nested variable. | Core checks fallback substitution in `owners::keyboard_remains_live_after_environment_fallback_substitution`. The undocked and invalid forms remain pending. |
 | Outside overlay | Reads 62 above, then 62 on each side after rotation, with no bottom overlap. | Core compares the bar and page in `local_regions::outside_overlay_reads_only_the_session_edges_it_overlaps`. The bar follows the top and side insets through rotation and a strip change. Only the page reads the bottom inset. |
 | Owner segments | Endpoints 7/7 → 455.5/495.5 → 7/7 at fixed size. | `duo_uses_the_routes_own_regions_through_fixed_size_folds` checks the page probes in both orientations. `regions_follow_the_controller` compares the region list with UIKit. |
@@ -502,8 +502,11 @@ Only the strip reads 20 on the sides and bottom when padding is active.
 
 Compare the layout against `duo_padding_is_local_and_reversible`.
 The scroll view consumes the controller band. Nested boxes can still
-reserve their own edges. The separate `auto 0` case needs a measured
-platform default. C36 also needs signed `-exact-additional-safe-area`
+reserve their own edges. The second box uses `auto 0`. Its label
+moves down 16 points with both horizontal edges unchanged. The iOS
+test compares all four gaps with a view using `safeAreaPadding(.vertical)`.
+The same modifier on macOS 27 gave 16 points above and below at
+both Large and Accessibility 3. C36 still needs signed `-exact-additional-safe-area`
 and a controller test that removes its own prior contribution.
 
 ## Keyboard List and Resizes Content on 2026-12-22 (C25, C27–C29)

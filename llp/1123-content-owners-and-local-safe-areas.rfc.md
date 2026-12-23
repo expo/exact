@@ -177,13 +177,24 @@ result with each reader. A scroll view consumes the incoming band.
 A reservation inside its document still reaches the children there.
 Keep keyboard and region readings in their original coordinate space.
 
-Accept one to four nonnegative px lengths in physical CSS order, or
-zero. Store each as an unsigned 16-bit count of 1/64 point units.
-Reject overflow, percentages and expressions that read the reservation.
+Accept one to four values in physical CSS order. Each can be a
+nonnegative px length, zero or `auto`. Resolve `auto` on each selected
+edge before layout. For example, `auto 0` reserves the platform default
+above and below, with no space at the sides. Use zero when the host
+has no default. Store each resolved length as an unsigned 16-bit count
+of 1/64 point units. Reject overflow, percentages and expressions that
+read the reservation.
+
+The Apple metric is 16 points per edge, measured with
+`safeAreaPadding` on iOS and macOS. It stays fixed across text sizes.
+Link the metric into the selected style so changing a controller inset
+requires no measurement of default padding. Compare against the
+native modifier in the iOS acceptance test. Do not derive this length
+from a controller margin or the depth of an unsafe region.
+
 The box policy is a reservation or an edge waiver. Put the waiver on
-the child that needs to reach the edge. Controller roots, simultaneous
-waivers on the reserving box and platform-default padding need separate
-support. Check `layout_env_1245::reserved::box_padding` for nested
+the child that needs to reach the edge. Controller roots and simultaneous
+waivers on the reserving box need separate support. Check `layout_env_1245::reserved::box_padding` for nested
 boxes, changing side bands, ordinary padding and withdrawal.
 
 ### D12 — Bars
@@ -309,7 +320,7 @@ animation, focus or pixels.
 | C24, C24b | Content-sized sheets and adapting popovers settle against native placement. | `fit_sheet_measures_children_while_owner_updates_edges_and_width` checks layout. `duo_sheet_detents_follow_the_live_presentation` checks the mounted sheet after growth and shrinkage. Measure the popover arrow and fitted pane independently. |
 | C24c | The lower pane fits its content plus its own safe area. | `duo_fitted_pane_measures_content_independently_of_the_allocation` checks growth and shrinkage. `fitted_panes` compares the mounted frames in a split. |
 | C25, C27, C28, C29, C29a | Docked, floating and hardware keyboards preserve reveal, resize policy and tracking. | D7 and LLP 1263.002. In Duo Lab, use Keyboard List for reveal across a fold, Resizes Content for the four region choices and Keyboard Tracking for the guide and edge constraints. Check floating and hardware keyboards separately. |
-| C30, C31, C32 | Artwork can reach an edge while its controls honour an opt-out and minimum padding. | D4, D5 and LLP 1263.001. In Duo Lab, `duo_art_and_edge_choices_follow_the_page` checks the picture, captions and both bottom treatments against UIKit. `duo_padding_is_local_and_reversible` checks the larger of the side band and 16 points, plus a 20-point reservation through removal and restoration. |
+| C30, C31, C32 | Artwork can reach an edge while its controls honour an opt-out and minimum padding. | D4, D5 and LLP 1263.001. In Duo Lab, `duo_art_and_edge_choices_follow_the_page` checks the picture, captions and both bottom treatments against UIKit. `duo_padding_is_local_and_reversible` checks the larger of the side band and 16 points, plus fixed and automatic reservations through removal and restoration. |
 | C33, C33a, C40 | Adjacent and contained scrollers keep content, tracks and effects independent. | Duo Lab Carousel and Composer, D13–D14 and LLP 1245.000 S3–S4. Only the list reaches under the side strip. Its text and accessibility frame stay clear. |
 | C34 | Each view reports its own margins, corners, readable region and guide. | Duo Lab Margins and `view_margins` compare readings and text edges with UIKit within half a point before and after exchanging directional margins and restoring them. |
 | C35, C36 | Logic and reservations follow the reader’s own column. | LLP 1263.000 D5. Change only the column minimum, then withdraw it. |
