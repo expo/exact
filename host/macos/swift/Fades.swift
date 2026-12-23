@@ -54,11 +54,12 @@
 
   private var states: [UInt32: State] = [:]
 
-  func scales(_ id: UInt32) -> Bool { states[id]?.channels.scale != nil }
-
   // An implicit stop takes the new placement's scale at the same local time.
-  func scale(_ id: UInt32, at now: Double, resting: CGFloat) -> CGFloat? {
-    guard let state = states[id], let i = state.channels.scale else { return nil }
+  func scale(_ id: UInt32, at time: Double? = nil, resting: CGFloat) -> CGFloat? {
+    guard let state = states[id], let i = state.channels.scale, let layer = state.layer else {
+      return nil
+    }
+    let now = time ?? layer.convertTime(CACurrentMediaTime(), from: nil)
     let spec = state.enter[i]
     let clock = state.clocks[i]
     guard let p = Self.directedProgress(spec, atLocalTime: clock.pause ?? (now - clock.start))

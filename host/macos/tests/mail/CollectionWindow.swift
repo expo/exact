@@ -427,10 +427,10 @@ extension ExactMacAppDelegate {
         let poses = heldViews.map {
           ($0.presentation()!.position, $0.presentation()!.affineTransform().a)
         }
-        guard abs(poses[0].1 - 0.75) < 0.01, abs(poses[1].1 - 0.75) < 0.01,
+        guard abs(poses[0].1 + 0.75) < 0.01, abs(poses[1].1 + 0.75) < 0.01,
           heldViews[0].animation(forKey: layoutKey) != nil,
           heldViews[2].animation(forKey: "exact.transform.scale.x") != nil,
-          abs(poses[0].0.x + 15 - poses[2].0.x - 20 * poses[2].1) < 0.5
+          abs(poses[0].0.x - 15 - poses[2].0.x - 20 * poses[2].1) < 0.5
         else { fatalError("scale keyframes lost the centre during a transition") }
         precondition(host.performAccessiblePress(reorder.key))
         wait("reversed favorites") { park.frame == start && lake.frame == target }

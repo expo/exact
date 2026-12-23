@@ -96,19 +96,29 @@
     // A layout spring and a centred scale both add to position. Recover
     // the scale part from its own clock before replacing either animation.
     if row.transitions & 16 != 0, macScaleKeyframes || row.transitions & 1 != 0,
-      let layer = view.layer,
-      (row.transitions & 1 != 0 && layer.animation(forKey: "exact.transform.scale.x") != nil)
-        || (macScaleKeyframes && host.fades.scales(id)), let live = layer.presentation()
+      let layer = view.layer
     {
-      let matrix = live.affineTransform()
-      let delta = CGFloat(row.scale) - hypot(matrix.a, matrix.b)
-      let half = row.rotatedHalf(view.bounds.size)
-      correction = CGPoint(x: half.x * delta, y: half.y * delta)
+      let placed = CGFloat(row.scale)
+      let sample = macScaleKeyframes ? host.fades.scale(id, resting: placed) : nil
+      if sample != nil || layer.animation(forKey: "exact.transform.scale.x") != nil,
+        let live = layer.presentation()
+      {
+        let delta = placed - Self.displayedScale(live, sign: sample ?? placed)
+        let half = row.rotatedHalf(view.bounds.size)
+        correction = CGPoint(x: half.x * delta, y: half.y * delta)
+      }
     }
     prior[id] = Before(
       view: view, generation: node.generation, row: row, opacity: view.alphaValue,
       size: view.bounds.size, position: view.layer?.position ?? .zero,
       parent: view.superview, correction: correction)
+  }
+
+  // Rotation hides the sign of a uniform scale. Take it from the active track.
+  private static func displayedScale(_ layer: CALayer, sign: CGFloat) -> CGFloat {
+    let matrix = layer.affineTransform()
+    let scale = hypot(matrix.a, matrix.b)
+    return macScaleKeyframes ? copysign(scale, sign) : scale
   }
 
   private static let scaleKeys = [
@@ -235,8 +245,7 @@
           if macScaleKeyframes, let target = host.fades.scale(id, at: now, resting: to),
             let live = layer.presentation()
           {
-            let matrix = live.affineTransform()
-            from = hypot(matrix.a, matrix.b) - target
+            from = Self.displayedScale(live, sign: target) - target
             to = 0
             base = 0
             Self.settleScale(view)
