@@ -40,6 +40,7 @@
     "css-pointer-auto",
     "css-snap",
     "cuts-curved-border",
+    "detach-wrapper",
     "dialog-behind-reachable",
     "dialog-keeps-stale-request",
     "dialog-labels-retirement-refusal",
@@ -736,6 +737,15 @@
       "infrastructure": false,
       "find": "    switch presentationTier(n, snapshot) {\n    case .nothing:\n",
       "replace": "    var shownTier = presentationTier(n, snapshot)\n    #if DOCUMENT_HEAD\n      if n.kind == SceneKind.head.rawValue && seeded(\"head-mounts-view\") { shownTier = .view }\n    #endif\n    switch shownTier {\n    case .nothing:\n      if seeded(\"keeps-tier\") { return }\n"
+    },
+    {
+      "file": "ApplierApply.swift",
+      "seeds": [
+        "detach-wrapper"
+      ],
+      "infrastructure": false,
+      "find": "let held = removable && hold(view)",
+      "replace": "let held = removable && !seeded(\"detach-wrapper\") && hold(view)"
     },
     {
       "file": "ApplierApply.swift",

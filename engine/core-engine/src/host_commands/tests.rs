@@ -236,6 +236,17 @@ component App:
     }
 
     #[test]
+    fn window_focus_and_selection_do_not_refocus_a_blurred_editor() {
+        for call in ["focus()", r#"setSelectionRange("query", 0, 1)"#] {
+            let mut host = open(&format!("blur()\n    {call}\n    showModal(\"pick\")"));
+            host.apply(&Op::Press("open"));
+            let target = host.node("pick");
+            let result = commands(&mut host);
+            assert_eq!(result[0], BlurBeforeModal(target), "{call}: {result:?}");
+        }
+    }
+
+    #[test]
     fn intervening_editor_command() {
         for call in [
             r#"focus("query")"#,

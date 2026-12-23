@@ -628,6 +628,7 @@ extension SessionView {
     }
     #if APPEARANCE
       for (id, view) in wrappers {
+        removeEmptyMaterial(from: view)
         if view.subviews.isEmpty { detachView(id, view) } else { view.removeFromSuperview() }
       }
     #endif
@@ -1378,6 +1379,7 @@ private func frameNewNativeView(_: some UIView, _: UIView, _: CGRect) -> Bool { 
 private func retireNativeView(_: some UIView, _: UIView) {}
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func affectsNativeRootScroll(_: some UIView, _: UIView) -> Bool { false }
+private func removeEmptyMaterial<T>(from _: T) {}
 private func materialFace(_: some UIView, _: UInt32) {}
 private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView { view }
 private func retireMaterial(_: some UIView, _: UInt32, _: UIView, keepingDisplay: Bool) {}

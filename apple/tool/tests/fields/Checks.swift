@@ -305,7 +305,7 @@ final class FieldChecks {
     }
     if sheet {
       guard let root = host.window?.rootViewController else { return failures.append("no window") }
-      for label in ["Preview", "Pick", "Confirm"] {
+      for label in ["Preview", "Pick", "Confirm", "Choose"] {
         if !editor.isFirstResponder {
           guard editor.becomeFirstResponder(), await settled() else {
             return failures.append("could not refocus Query")
@@ -319,11 +319,15 @@ final class FieldChecks {
           }
         }
         defer { NotificationCenter.default.removeObserver(token) }
-        press(label == "Pick" && CommandLine.arguments.contains("--late") ? "Late" : label)
+        press(label == "Pick" && host.seeded("late-blur") ? "Late" : label)
         guard await settled({ root.presentedViewController?.isBeingPresented == false }),
           let controller = root.presentedViewController
         else { return }
-        if label == "Confirm" {
+        if label == "Confirm" || label == "Choose" {
+          let style: UIAlertController.Style = label == "Choose" ? .actionSheet : .alert
+          if (controller as? UIAlertController)?.preferredStyle != style {
+            failures.append("wrong presentation for \(label)")
+          }
           controller.dismiss(animated: false)
         } else {
           press("Done")
@@ -381,19 +385,20 @@ final class FieldChecks {
     }
     editor.insertText("a")
     guard await check("a", rank: 10) else { return }
-    if CommandLine.arguments.contains("--detach"), let box = editor.superview {
-      box.removeFromSuperview()
-      stack.addSubview(box)
-    }
     editor.deleteBackward()
     guard await check("", rank: 0) else { return }
     editor.insertText("b")
     guard await check("b", rank: 10) else { return }
     editor.setMarkedText("かな", selectedRange: NSRange(location: 1, length: 1))
     guard await check("bかな", rank: 10, marked: true) else { return }
+    weak var materialBox: UIView?
     for rank in [1, 0, 10] {
       press("Reorder")
       guard await check("bかな", rank: rank, marked: true) else { return }
+      if rank == 1 { materialBox = stack.subviews.first?.subviews.first }
+      if rank == 0 && materialBox?.subviews.isEmpty != true {
+        failures.append("material wrapper did not return empty to the pool")
+      }
     }
   }
 

@@ -105,7 +105,10 @@ fn standalone_search_input_selects_native_hints_without_other_hints() {
 #[ignore = "reorders a composing editor and presents UIKit sheets and alerts"]
 fn field_focus_during_stacking_and_sheet_presentation() -> Result<()> {
     let mut device = Simulator::named("field-focus")?;
-    for development in [true, false] {
+    for (development, fixture) in [
+        (true, "apps/apple-fields/focus.contract"),
+        (false, "apple/tool/tests/fields/focus.contract"),
+    ] {
         let product = build::build_app_core_from(
             Options {
                 simulator: true,
@@ -113,19 +116,28 @@ fn field_focus_during_stacking_and_sheet_presentation() -> Result<()> {
                 reference: false,
             },
             "apple-fields",
-            &root().join("apps/apple-fields/focus.contract"),
+            &root().join(fixture),
         )?;
+        let map = exact_apple_tool::ledger::product_link_map(&product)?;
+        assert_eq!(
+            String::from_utf8_lossy(&map).contains("FieldChecks"),
+            development
+        );
+        if !development {
+            continue;
+        }
         device.install(&product)?;
         for (mode, comparisons, mutation, failure) in [
-            ("--stack", 7, "--detach", "lost edit"),
-            ("--sheet", 3, "--late", "blur after presenting Pick"),
+            ("--stack", 7, "detach-wrapper", "lost edit"),
+            ("--sheet", 4, "late-blur", "blur after presenting Pick"),
         ] {
             for seed in ["", mutation] {
                 let report = device.documents(&product)?.join("fields.json");
                 if report.exists() {
                     fs::remove_file(report)?;
                 }
-                let pid = device.start(&product, &["--fields-suite", mode, seed])?;
+                let pid =
+                    device.start(&product, &["--fields-suite", mode, "--applier-seed", seed])?;
                 let row = device.tree(&product, "fields.json", pid);
                 device.stop(pid)?;
                 let row = row?;

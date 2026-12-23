@@ -10,7 +10,7 @@ fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
     for (name, args) in commands.iter_mut().rev() {
         match name.as_str() {
             "showModal" => modal = args.first(),
-            "focus" | "selectText" | "setRangeText" => modal = None,
+            "focus" | "selectText" | "setRangeText" if !args.is_empty() => modal = None,
             "blur" if args.is_empty() => {
                 if let Some(target) = modal.take() {
                     *name = crate::BLUR_BEFORE_MODAL.to_owned();

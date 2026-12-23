@@ -508,7 +508,7 @@ private func drainHapticCommands(_: some UIView) {}
 @MainActor private func reconcileRefreshHost(_: some UIView, _: UInt64) {}
 private func sampleScrollGeometry(_: some UIView) {}
 private func renewNearbyImagesHook(_: some UIView) {}
-private func applyListPlacementsHook(_: some UIView) {}
+func applyListPlacementsHook(_: some UIView) {}
 @MainActor private func finishListRestHook(_: some UIView) {}
 
 private func drainClipboardWrites(_: some UIView) {}
