@@ -26,6 +26,7 @@ impl CoreLayoutDriver {
 
     /// Dialogs fit the block axis. Popovers fit both axes.
     pub(crate) fn fit_top_layer(out: &mut BoxStyle, kind: LayoutKind, space: Constraints) {
+        let positioned = out.position == Position::Absolute;
         let dialog = kind == LayoutKind::Dialog;
         if !dialog {
             out.position = Position::Absolute;
@@ -55,7 +56,16 @@ impl CoreLayoutDriver {
             if axis == 0 && dialog {
                 continue;
             }
-            for side in if axis == 0 { [1, 3] } else { [0, 2] } {
+            let sides = if axis == 0 { [1, 3] } else { [0, 2] };
+            // Explicit insets and auto margins place the box in its document viewport.
+            if positioned
+                && sides
+                    .iter()
+                    .any(|&side| out.inset[side] != LengthValue::Auto)
+            {
+                continue;
+            }
+            for side in sides {
                 out.inset[side] = LengthValue::Auto;
                 if matches!(out.margin[side], LengthValue::Auto) {
                     out.margin[side] = LengthValue::Px(0.);
@@ -143,7 +153,7 @@ impl CoreLayoutDriver {
         meta.root_mut().space = Some(space);
         let is_top = meta.kind.is_top_layer();
         if let Some(viewport) = meta.viewport() {
-            let vp = if meta.kind == LayoutKind::Dialog {
+            let vp = if is_top {
                 self.dialog_viewport(id, space)
             } else {
                 self.viewport_box_style(space)
@@ -274,7 +284,11 @@ impl CoreLayoutDriver {
             if p_meta.placed_parent == meta.placed_parent {
                 break;
             }
-            cur = p_meta.parent;
+            cur = self.table_placing(p_slot).or(p_meta.parent);
+            if let Some(anon) = cur.and_then(|p| self.table_anon_offset(p_meta.placed_parent, p)) {
+                sum_x += i64::from(anon.x.raw());
+                sum_y += i64::from(anon.y.raw());
+            }
         }
         LayoutPoint {
             x: LayoutUnit::from_raw((i64::from(meta.placed_offset.x.raw()) - sum_x) as i32),

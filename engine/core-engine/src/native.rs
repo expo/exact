@@ -16,6 +16,8 @@ use exact_schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod items;
+
 pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {
     (bar.bar != Bar::Hidden as u32 && bar.scroll != 0).then_some(bar.mode == 2)
 }
@@ -24,6 +26,7 @@ pub(super) fn content_scroll_bar(bar: &Chrome) -> Option<bool> {
 pub(super) struct NavProps {
     pub(super) facts: u32,
     pub(super) name: Option<String>,
+    pub(super) bottom_toolbar: bool,
     scrolls: bool,
     implicit_background: bool,
     disabled: bool,
@@ -184,6 +187,10 @@ impl Navigation {
             props: NavProps {
                 facts,
                 name,
+                bottom_toolbar: cfg!(target_os = "ios") && role.as_deref() == Some("toolbar")
+                    && props_read.carried().is_some_and(|c| {
+                        matches!(c.get(PropId::ToolbarPlacement as u16), Some(Value::Str(s)) if s.with_str(|word| word == "bottom"))
+                    }),
                 scrolls,
                 implicit_background,
                 disabled,
@@ -360,50 +367,19 @@ impl Navigation {
                             encode_chrome_spec("", "", ""),
                         );
                     }
-                    let mut emit_items = |ids: &[u32], trailing: bool| {
-                        for (ordinal, &item_id) in ids.iter().enumerate() {
-                            let Some(nav_node) = self.nodes.get(&item_id) else {
-                                continue;
-                            };
-                            // The schema places passive status readouts alongside actions.
-                            // Restrict bar custom-view projection to direct self-sizing leaves.
-                            let action_mask =
-                                fact::PRESS | fact::OPENS | fact::DISABLED | fact::LINK;
-                            let is_action = nav_node.props.facts & action_mask != 0;
-                            let readout = nav_node.props.readout_kind
-                                && nav_node.children.is_empty()
-                                && nav_node.props.facts & fact::STATUS != 0
-                                && !is_action;
-                            if !readout && !is_action {
-                                continue;
-                            }
-                            let (item_title, item_symbol, item_label) =
-                                self.chrome_item_spec(item_id, sides);
-                            if !readout
-                                && item_title.is_empty()
-                                && item_symbol.is_empty()
-                                && item_label.is_empty()
+                    for (ids, flags) in [(&shape.leading, 0), (&shape.trailing, 1)] {
+                        for (ordinal, &id) in ids.iter().enumerate() {
+                            if let Some((item, spec)) =
+                                self.bar_item(sides, id, r.node, header, ordinal, flags)
                             {
-                                continue;
+                                insert(sides, item, spec);
                             }
-                            let disabled = nav_node.props.disabled
-                                || (!readout
-                                    && nav_node.props.facts & (fact::PRESS | fact::OPENS) == 0
-                                    && !sides.hrefs.contains_key(&u64::from(item_id)));
-                            let flags = u32::from(trailing)
-                                | (u32::from(disabled) << 1)
-                                | (u32::from(readout) << 5);
-                            let spec = encode_chrome_spec(&item_title, &item_symbol, &item_label);
-                            insert(
-                                sides,
-                                ChromeItem::new(item_id, r.node, header, ordinal as u32, flags, 0),
-                                spec,
-                            );
                         }
-                    };
-                    emit_items(&shape.leading, false);
-                    emit_items(&shape.trailing, true);
+                    }
                 }
+            }
+            if !self.drawn_bars {
+                self.publish_toolbar(sides, r.node);
             }
             let back = route_back.map_or(0, |name| self.find_back_control(r.node, name));
             let implicit_backgrounds =
@@ -705,7 +681,7 @@ struct DialogRoot {
     id: Option<Text>,
     label: Option<String>,
     kind: u32,
-    commanded: bool,
+    accepts_modal: bool,
     closes: u32,
     detents: String,
     grabber: u32,
@@ -765,16 +741,15 @@ impl Dialogs {
         let prop = |id: PropId| columns.as_ref()?.get(id as u16);
         let popover = prop(PropId::Popover);
         let has_popover = popover.is_some();
-        let commanded = props
+        let dialog = props
             .string(StringProperty::SemanticTag)
-            .is_some_and(|s| s == "dialog")
-            || has_popover;
+            .is_some_and(|s| s == "dialog");
         let mut entry = DialogEntry {
             root: None,
             id: None,
             part: None,
         };
-        if alert || commanded {
+        if alert || dialog || has_popover {
             let label = props
                 .owned(StringProperty::Label)
                 .map_err(|e| format!("{e:?}"))?;
@@ -803,7 +778,7 @@ impl Dialogs {
                 id: props.string(StringProperty::Id),
                 label,
                 kind,
-                commanded,
+                accepts_modal: exact_core::DialogTarget::Modal.accepts(dialog, alert, has_popover),
                 closes,
                 detents,
                 grabber,
@@ -985,7 +960,7 @@ impl Dialogs {
                 let path = invocation_scope(_core, numbers.id(node)?);
                 let (_, target) = (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?;
                 let root = self.roots.get(target)?;
-                let valid = (popover && root.popover) || (!popover && root.kind != 3);
+                let valid = (popover && root.popover) || (!popover && root.accepts_modal);
                 valid.then_some(*target)
             }
         };
@@ -1135,7 +1110,7 @@ impl Dialogs {
                 }
                 stack.extend(item.children.iter().copied().rev());
             }
-            let has_detents = root.kind == 1 && !root.detents.is_empty();
+            let has_detents = matches!(root.kind, 1 | 3) && !root.detents.is_empty();
             let text = if has_detents {
                 root.detents.clone()
             } else {
@@ -1148,7 +1123,7 @@ impl Dialogs {
                 Dialog::new(
                     node,
                     root.kind,
-                    u32::from(root.commanded),
+                    u32::from(root.accepts_modal || root.popover),
                     root.closes,
                     u32::from(has_detents),
                     root.grabber,
@@ -1225,7 +1200,8 @@ pub(super) fn field(
         correction_off: special.into(),
         search: u32::from(ty == "search"),
         secure: u32::from(ty == "password"),
-        selection_change: ((is_textarea || Site::SELECTION) && site.selection_change).into(),
+        editor_events: u32::from((is_textarea || Site::SELECTION) && site.selection_change)
+            | (u32::from(site.composition_end) << 1),
         content_sizing: u32::from(is_textarea && site.content_sizing),
         coloured: site.placeholder_colour.is_some().into(),
         light,
