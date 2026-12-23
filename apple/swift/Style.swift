@@ -684,7 +684,11 @@ extension SessionView {
   ) {
     #if COLOUR_SCOPES
       let scoped = layer as? ScopedPaintLayer
-      let traits = scoped?.traitOwner?.traitCollection ?? traitCollection
+      let owner = scoped?.traitOwner ?? self
+      // Before insertion, an inheriting view still reports the device scheme.
+      let traits =
+        owner.superview == nil && owner.overrideUserInterfaceStyle == .unspecified
+        ? traitCollection : owner.traitCollection
       scoped?.paintedTraits = traits
     #else
       let traits = traitCollection
