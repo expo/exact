@@ -109,15 +109,20 @@ fn forward<T: Clone + Default>(
     Some(joins.is_empty())
 }
 
-/// The attributes of a link that can take an address no route matches.
-pub(crate) fn away_link(plan: &Plan, code: exact_plan::Code, value: &str) -> Option<String> {
-    (opens_unmatched(plan) && unmatched_link(plan, code)).then(|| {
-        if plan.facts.route_options.external_paths.is_empty() {
-            format!("routeLink({value})")
-        } else {
-            format!("((s,l=routeLink(s))=>({{...l,'data-exact-local':+(s!==l.href)}}))({value})")
-        }
-    })
+/// The attributes of a link with a computed address, and whether the browser can have to open it.
+pub(crate) fn link(plan: &Plan, code: exact_plan::Code, value: &str) -> (String, bool) {
+    let away = opens_unmatched(plan) && unmatched_link(plan, code);
+    let (helper, marks, href) = if away {
+        ("routeLink", "...h", "h.href")
+    } else {
+        ("routeHref", "href:h", "h")
+    };
+    let attributes = if plan.facts.route_options.external_paths.is_empty() {
+        format!("{}{helper}({value})", if away { "..." } else { "href:" })
+    } else {
+        format!("...((s,h={helper}(s))=>({{{marks},'data-exact-local':+(s!=={href})}}))({value})")
+    };
+    (attributes, away)
 }
 
 fn external_anchor(plan: &Plan, anchor: &str) -> Option<String> {
@@ -133,13 +138,12 @@ fn external_anchor(plan: &Plan, anchor: &str) -> Option<String> {
 /// show for it, so `routeLink` marks the link and every listener leaves it to the browser.
 pub(crate) fn opens_unmatched(plan: &Plan) -> bool {
     *plan.facts.view.opens_unmatched.get_or_init(|| {
-        let href = exact_kernel_style::PropId::Href as u16;
         plan.router.is_some()
             && !plan.routes.iter().any(|route| route.notfound)
-            && plan.bindings.iter().any(|b| {
-                b.kind == exact_plan::BindingKind::Prop
-                    && b.id == href
-                    && unmatched_link(plan, b.expr)
+            && plan.nodes.iter().any(|node| {
+                node.node_type != exact_kernel_style::NodeType::SvgUse as u8
+                    && crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::Href)
+                        .is_some_and(|href| unmatched_link(plan, href.expr))
             })
     })
 }

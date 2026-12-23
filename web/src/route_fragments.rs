@@ -3,6 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // Stands in an address for text that publication cannot know.
 const UNKNOWN: &str = "\u{1}";
+// Stands for one encoded segment. Any parameter of a route takes it, and no literal does.
+const SEGMENT: &str = "\u{2}";
 
 pub(crate) fn fragment_link(plan: &Plan, code: exact_plan::Code) -> bool {
     can_hold(plan, code, false)
@@ -15,8 +17,14 @@ pub(crate) fn unmatched_link(plan: &Plan, code: exact_plan::Code) -> bool {
 
 fn matched(plan: &Plan, address: &str) -> bool {
     let path = address.split(['?', '#']).next().unwrap_or_default();
+    let fits = |(part, text): (&str, &str)| part.starts_with(':') || part == text;
     !path.contains(UNKNOWN)
-        && (super::href(plan, path).is_ok() || plan.route_pattern(path).is_some())
+        && (super::href(plan, path).is_ok()
+            || plan.routes.iter().any(|route| {
+                let parts = plan.str(route.pattern).split('/');
+                parts.clone().count() == path.split('/').count()
+                    && parts.zip(path.split('/')).all(fits)
+            }))
 }
 
 /// Follow an address through state and derived values, to a fragment or to a missing route.
@@ -38,7 +46,14 @@ fn can_hold(plan: &Plan, code: exact_plan::Code, missing: bool) -> bool {
             return true;
         }
         for id in sources.derives {
-            pending.push((None, plan.derives[id as usize].body));
+            let Some((def, prop)) = plan.component_prop(id) else {
+                pending.push((None, plan.derives[id as usize].body));
+                continue;
+            };
+            // Each use of a component gives the prop its own value.
+            let uses = plan.component_uses.iter().filter(|site| site.def == def);
+            let args = uses.filter_map(|site| site.args.iter().nth(prop as usize));
+            pending.extend(args.map(|arg| (None, plan.arg(arg).expr)));
         }
         for id in sources.slots {
             if !slots.insert(id) {
@@ -99,7 +114,8 @@ impl FragmentSources {
         if starts.contains(UNKNOWN) && past_the_path {
             return self.clone();
         }
-        if starts.len() * ends.len() > 64 {
+        let size = |texts: &BTreeSet<String>| texts.iter().map(String::len).sum::<usize>();
+        if starts.len() * ends.len() > 64 || size(&starts) + size(&ends) > 4096 {
             return Self::text(UNKNOWN, true);
         }
         let joined = starts
@@ -203,8 +219,7 @@ fn fragment_sources(
             }
             O::Call => match F::from_wire(id as u8)? {
                 F::EncodeURIComponent => Some(FragmentSources::text(UNKNOWN, false)),
-                // Any segment fits a route's parameter, and this one stands for them all.
-                F::EncodeRouteSegment => Some(FragmentSources::text("0", false)),
+                F::EncodeRouteSegment => Some(FragmentSources::text(SEGMENT, false)),
                 F::SearchParam | F::Fragment | F::T => Some(FragmentSources::text(UNKNOWN, true)),
                 _ => missing.then(|| FragmentSources::text(UNKNOWN, true)),
             },

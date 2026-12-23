@@ -168,8 +168,8 @@ pub(super) fn script(
             if crate::routes::fragment_link(plan, binding.expr) {
                 plan.facts.fragment_href.set(true);
             }
-            let away = crate::routes::away_link(plan, binding.expr, &value);
-            urls.push((site, value, away));
+            let (attributes, away) = crate::routes::link(plan, binding.expr, &value);
+            urls.push((site, value, away.then_some(attributes)));
         }
     }
     let encodes = (literal_build || !urls.is_empty()) && crate::routes::prelude_encodes(plan);
@@ -186,7 +186,7 @@ pub(super) fn script(
         js.push_str(&crate::routes::href_helper(plan)?);
         for (site, value, away) in urls {
             if let Some(link) = away {
-                js.push_str(&format!(r#"for(const [k,v]of Object.entries({link}))r.querySelector('[data-k="n{}"]').setAttribute(k,v);"#,site.0));
+                js.push_str(&format!(r#"for(const [k,v]of Object.entries({{{link}}}))r.querySelector('[data-k="n{}"]').setAttribute(k,v);"#,site.0));
                 continue;
             }
             if !plan.facts.route_options.external_paths.is_empty() {

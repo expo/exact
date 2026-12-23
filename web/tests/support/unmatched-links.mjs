@@ -15,6 +15,8 @@ function app(split) {
     'url == "/legacy" ? "/other" : url',
     `      for item in items key=item.name:
         link item.name href=item.url
+      Named(name="Shown", address=to)
+      Named(name="Known", address="/other")
       link "Window" href=to window="new"
       text "[Moved](/legacy)" markup="markdown"
 `,
@@ -38,13 +40,17 @@ ${resource}  action choose(url: string):
       button "Page" press=choose("/other")
       button "Legacy file" press=choose("/legacy?from=file")
       button "Refused" press=choose("/other?_context=%2Fretired")
+      button "Malformed" press=choose("/files/Q1 report.pdf")
       link "Open" href=to
       text \`\${presses}\` testId="presses"
 ${rows}      if top(nav).name == "home":
         h1 "Home"
 ${split ? lines('Home') : ''}      if top(nav).name == "other":
         h1 "Other"
-${split ? lines('Other') : ''}`;
+${split ? lines('Other') : `component Named(name: string, address: string):
+  view:
+    link name href=address
+`}`;
 }
 
 export function unmatchedLinks(build, visit, read) {
@@ -96,9 +102,10 @@ export function unmatchedLinks(build, visit, read) {
         await link('Open').click();
         await arrive('File', `${file}?download`);
         await page.goBack();
-        // A route that refuses a parameter still ends the turn.
+        // A route that refuses a parameter and a path with a raw space still end the turn.
         await press('Page');
         await press('Refused');
+        await press('Malformed');
         await presses('1');
         documents.length = 0;
         await link('Open').click();
@@ -113,6 +120,9 @@ export function unmatchedLinks(build, visit, read) {
           await page.goBack();
         }
         await press('File');
+        await link('Shown').click();
+        await arrive('File', `${file}?page=2#end`);
+        await page.goBack();
         const opened = page.waitForEvent('popup');
         await link('Window').click();
         expect((await opened).url()).toBe(`${url.origin}${file}?page=2#end`);
