@@ -8,6 +8,7 @@ internal fun testNativePress() {
     }
     val first = button(1)
     val second = button(2)
+    scene.roots = intArrayOf(first.id, second.id)
     val calls = mutableListOf<Pair<Long, Int>>()
     val pending = ArrayDeque<() -> Unit>()
     var focused = true

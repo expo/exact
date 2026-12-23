@@ -22,7 +22,7 @@ open class ControlNode : BackdropNode() {
     internal var nativeControl = false
 }
 
-open class ControlOwner : PlacementOwner() {
+open class ControlOwner : CanvasPanState() {
     internal var controls: ExactControls? = null
     internal var tabBar = 0
     internal val focus = FocusQueue()

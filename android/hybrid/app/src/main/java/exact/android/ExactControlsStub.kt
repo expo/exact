@@ -7,7 +7,7 @@ import android.widget.FrameLayout
 internal const val NATIVE_CONTROLS = false
 internal typealias ExactControls = FrameLayout
 typealias ControlNode = BackdropNode
-typealias ControlOwner = PlacementOwner
+internal typealias ControlOwner = CanvasPanState
 
 // Callers test NATIVE_CONTROLS, so the compiler drops these calls. An inline function would leave
 // this file's name in the caller's debug map.
