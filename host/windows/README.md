@@ -1233,7 +1233,8 @@ Ctrl+Shift+S in the grid. Choose a new `.tsv` name. The copy keeps
 formulas even when the grid shows their values. It includes empty
 cells through the last column of every row. That padding counts
 towards the 64 KiB limit. The original stays unchanged. Sheet still
-asks before discarding changes when you close the window. Choose
+asks before discarding changes when you close the window. The
+prompt appears below Find, keeping both inputs in place. Choose
 **Keep editing** or press Escape to return to the table. To discard
 the changes, tab from **Keep editing** to **Discard and close** and
 press Enter.
