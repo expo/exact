@@ -30,7 +30,7 @@ function routeMove(op,live,raw,d,arrival){
   /*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*continuation{*//*}else{*//*route-scroll{*/d||(fresh=0);/*}else{*//*}route-scroll*//*}continuation*/routeCapture();
   const out=/*tabs{*/routeShape({tabs:live.tabs.map(t=>[...t]),tab:live.tab,next:live.next})/*}else{*/{...live}/*}tabs*/;
   /*saved-router{*/out.next=Math.max(live.next,nav.next);/*}else{*//*}saved-router*/
-  const mint=(row,url/*visit-params{*/,params/*}else{*//*}visit-params*//*tabs{*/,tab=out.tab/*}else{*//*}tabs*/,frag=''/*redo{*/,id=out.next++/*}else{*//*}redo*/)=>[/*redo{*/id/*}else{*/out.next++/*}redo*/,row.name,url,/*tabs{*/tab/*}else{*/routeRoot.name/*}tabs*/,/*path-params{*/paramNames.map(n=>params?.[n]||'')/*}else{*/[]/*}path-params*/,frag];
+  const mint=(row,url/*visit-params{*/,params/*}else{*//*}visit-params*//*tabs{*/,tab=out.tab/*}else{*//*}tabs*/,frag/*mint-id{*/,id=out.next++/*}else{*//*}mint-id*/)=>[/*mint-id{*/id/*}else{*/out.next++/*}mint-id*/,row.name,url,/*tabs{*/tab/*}else{*/routeRoot.name/*}tabs*/,/*path-params{*/paramNames.map(n=>params?.[n]||'')/*}else{*/[]/*}path-params*/,frag];
   /*redo{*/if(arrival){
     /*other-tabs{*/const tab=routeTab(out.tabs,arrival.tab);if(tab)out.tab=tab[0];/*}else{*//*}other-tabs*/
     const saved=arrival.stack,stack=out.stack,top=saved.at(-1),id=top?.[0],index=stack.findLastIndex(e=>e[0]===id);
@@ -71,9 +71,9 @@ function routeMove(op,live,raw,d,arrival){
   /*replace{*/else if(op==='replace'){
     const last=stack.length-1,old=stack[last];
     if(last===0&&old[1]!==d.row.name)throw Error('replace cannot change the root route');
-    const np=/*path-params{*/paramNames.map(n=>d.params[n]||'')/*}else{*/[]/*}path-params*/;
-    const same=old[1]===d.row.name&&np.every((v,i)=>v===old[4][i])/*id-queries{*/&&(!d.row.idQ||d.row.idQ.every(([k,def])=>(routeQ(old[2],k)??def)===(routeQ(d.url,k)??def)))/*}else{*//*}id-queries*/;
-    out.stack=stack.slice();out.stack[last]=[same?old[0]:out.next++,d.row.name,d.url,old[3],np,d.fragment||''];
+    const next=mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,old[3]/*}else{*//*}tabs*/,d.fragment||'',old[0]);
+    if(old[1]!==next[1]/*path-params{*/||next[4].some((v,i)=>v!==old[4][i])/*}else{*//*}path-params*//*id-queries{*/||d.row.idQ?.some(([k,def])=>(routeQ(old[2],k)??def)!==(routeQ(d.url,k)??def))/*}else{*//*}id-queries*/)next[0]=out.next++;
+    out.stack=stack.slice();out.stack[last]=next;
   }/*}else{*//*}replace*/
   else if(found>=0){out.stack=stack.slice(0,found+1);const f=d.fragment||'';if((found===stack.length-1||f)&&out.stack[found][5]!==f)out.stack[found]=[...out.stack[found].slice(0,5),f];}
   else if(stack.at(-1)[2]!==d.url)/*owner-kept{*/{

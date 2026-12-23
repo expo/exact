@@ -41,6 +41,14 @@ function blockedScroller(blocked) {
 export class RouteNode extends Node {
   scrollLeft = 0;
   scrollTop = 0;
+  appendChild(node) {
+    this.insertBefore(node, null);
+    return node;
+  }
+  scrollTo({left, top}) {
+    this.scrollLeft = left;
+    this.scrollTop = top;
+  }
   get isConnected() { return this.document.body.contains(this); }
   setAttribute(name, value) {
     super.setAttribute(name, value);

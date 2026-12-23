@@ -530,14 +530,17 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "for i, idx in range(32) key=i\n            text `Item ${top(nav).params.id}, row ${i} (${idx})`",
     );
     assert_ne!(indexed_src, routes_src);
-    let indexed_page = crate::expr_tests::build(&indexed_src).unwrap();
+    let label = indexed_src.replace("text \"Open\"", "text \"Show items and indices\"");
+    let indexed_page = crate::expr_tests::build(&label).unwrap();
     assert!(
         indexed_page.contains("const indices=env.at("),
         "joined view function that references `indices` must emit it"
     );
     assert!(
-        indexed_page.contains("(_,k){return {tag:'div',key:'n4'+k,attrs:{},text:\"Open\"}}"),
-        "sibling view function in an indexed joined page should still omit unused `items` and `indices`"
+        indexed_page.contains(
+            "(_,k){return {tag:'div',key:'n4'+k,attrs:{},text:\"Show items and indices\"}}"
+        ),
+        "a label that mentions row variables does not read them"
     );
 
     // 3. A page with a resource + mutation keeps `forced=new Set()`, and a routed page with
