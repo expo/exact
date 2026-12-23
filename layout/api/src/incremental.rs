@@ -417,9 +417,10 @@ impl LayoutJob {
         if added == LayoutUnit::ZERO {
             return value;
         }
+        finished!(self, "add_length", "turn", "batch of writes", "layout");
         let calc = &mut self.tree.calc;
         if let LengthValue::Calc(id) = value {
-            if let Some(grown) = calc.offset_comparison(id, added) {
+            if let Some(grown) = calc.offset_comparison(id, added, least) {
                 return LengthValue::Calc(grown);
             }
         }

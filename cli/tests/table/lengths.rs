@@ -11,6 +11,12 @@ fn native_checks_locate_unlinked_box_calculations_and_accept_the_repair() {
             "calc(50% - ${n}px)",
             "numeric",
         ),
+        (
+            "height",
+            "calc(${a}% - ${(n == 2 ? 8 : 10)}px)",
+            "calc(50% - ${(n == 2 ? 8 : 10)}px)",
+            "one",
+        ),
         ("max-height", "max(1rem, ${n}em)", "max(1rem, ${n}px)", "px"),
     ] {
         let source = format!("component App:\n  state a = 50\n  state n = 2\n  view:\n    view position=\"absolute\" {property}=`{expression}`\n");
@@ -28,6 +34,28 @@ fn native_checks_locate_unlinked_box_calculations_and_accept_the_repair() {
             assert!(problem.expected.as_deref().unwrap().contains(hint));
             let fixed = check(&source.replace(expression, repair));
             assert_eq!(fixed.exit_code, 0, "{:?}", fixed.findings);
+        }
+    }
+}
+
+#[test]
+fn account_collections_report_each_bad_length_at_its_binding() {
+    let source = include_str!("../../../contract/tests/fixtures/account/app.contract").replace(
+        "  view:\n    column:",
+        "  state size = 2\n  view:\n    column:\n      view width=`min(${size}px, 0)` height=`calc(${size}% - ${size}px)`",
+    );
+    let manifest = include_bytes!("../../../contract/tests/fixtures/account/app.json");
+    for host in ["ios", "macos"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes()), ("app.json", manifest)],
+        );
+        for key in ["style.width", "style.height"] {
+            assert_eq!(
+                finding_sites(&out, key),
+                [("app.contract", 43)],
+                "{host} {key}"
+            );
         }
     }
 }

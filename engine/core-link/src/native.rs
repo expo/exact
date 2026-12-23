@@ -333,7 +333,7 @@ pub(super) fn admit_product(
     sites: &mut Vec<AdmissionSite>,
 ) -> Result<(Admission, u32), String> {
     sites.clear();
-    if let Some(issue) = box_math_refusals(plan).next() {
+    if let Some(issue) = box_math_refusals(plan, links).next() {
         sites.extend(issue.sites);
         return Err(format!("{} {}", issue.message, issue.repair));
     }
@@ -573,17 +573,21 @@ pub struct PresenterRefusal {
     pub sites: BTreeSet<AdmissionSite>,
 }
 
-pub fn box_math_refusals(plan: &Plan) -> impl Iterator<Item = PresenterRefusal> + '_ {
-    plan.bindings.iter().enumerate().filter_map(|(i, b)| {
+pub fn box_math_refusals(
+    plan: &Plan,
+    links: super::Links,
+) -> impl Iterator<Item = PresenterRefusal> + '_ {
+    plan.bindings.iter().enumerate().filter_map(move |(i, b)| {
+        let parse = links.styles?.parse;
         let id = b.style_id()?;
         if id == StyleId::FontSize || !super::style_operand(id)?.accepts_math_input()
             || super::literal_value(plan, &b).is_some()
         {
             return None;
         }
-        let name = super::style::open_lengths(plan, &b, super::style::parse).err()?;
+        let name = super::style::open_lengths(plan, &b, i, parse).err()?;
         if exact_core_plan::fixed_template(plan, &b).is_some_and(|v| {
-            matches!(super::style::parse(plan, &b, &v), Some(super::Declaration::Set(_)))
+            matches!(parse(plan, &b, &v), Some(super::Declaration::Set(_)))
         }) {
             return None;
         }

@@ -96,7 +96,7 @@ impl MathEnv<'_> {
     }
 
     fn font_percent(&self, amount: f64) -> Option<f64> {
-        // A box reaches scalar evaluation only when no term reads a basis.
+        // The scalar path retains an authored zero percentage on the result.
         if self.font.is_none() && amount == 0. {
             return Some(0.);
         }
@@ -439,7 +439,7 @@ fn linear(percent: f64, px: f64) -> CalcExpression {
     CalcExpression {
         px,
         fraction: percent / 100.,
-        percent: AuthoredPercentage::from_basis_points(0),
+        percent: AuthoredPercentage::default(),
     }
 }
 
@@ -540,6 +540,7 @@ pub fn eval_ops<'a>(
                 LengthValue::Percent(p / 100.0)
             })
         }
+        MathOp::Calc(0., _) => expression(ops, root, env, signed, intern_calc),
         MathOp::Calc(p, v) => {
             let expr = linear(f64::from(p), f64::from(v));
             let val = if signed {
@@ -563,10 +564,14 @@ pub fn eval_ops<'a>(
 
 // Check that a `MathOp` subtree is pure-scalar, dimensionally valid, and within `CalcValue`'s
 // 64-node cap so `expression` can run `eval_scalar` directly without heap allocations.
-fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
+fn scalar_check(ops: &[MathOp], idx: u16, percent: &mut bool) -> Option<(i8, usize)> {
     const MAX: usize = 64;
     let op = *ops.get(usize::from(idx))?;
     match op {
+        MathOp::Percent(0.) | MathOp::PercentF64(0.) | MathOp::Calc(0., _) => {
+            *percent = true;
+            Some((1, 1))
+        }
         MathOp::Percent(_)
         | MathOp::PercentF64(_)
         | MathOp::Calc(..)
@@ -574,7 +579,7 @@ fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
         | MathOp::Auto => None,
         MathOp::Number(_) => Some((0, 1)),
         MathOp::Negate(i) | MathOp::Invert(i) => {
-            let (p, n) = scalar_check(ops, i)?;
+            let (p, n) = scalar_check(ops, i, percent)?;
             let pow = if matches!(op, MathOp::Invert(_)) {
                 p.checked_neg()?
             } else {
@@ -588,10 +593,10 @@ fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
                 matches!(op, MathOp::Product(..)),
                 matches!(op, MathOp::Min(..) | MathOp::Max(..)),
             );
-            let (mut pow, mut nodes) = scalar_check(ops, s)?;
+            let (mut pow, mut nodes) = scalar_check(ops, s, percent)?;
             nodes = nodes.saturating_add(usize::from(cmp));
             for i in (s + 1)..end {
-                let (rp, rn) = scalar_check(ops, i)?;
+                let (rp, rn) = scalar_check(ops, i, percent)?;
                 pow = if mul {
                     pow.checked_add(rp)?
                 } else if pow == rp {
@@ -607,9 +612,9 @@ fn scalar_check(ops: &[MathOp], idx: u16) -> Option<(i8, usize)> {
             (nodes <= MAX).then_some((pow, nodes))
         }
         MathOp::Clamp(lo, val, hi) => {
-            let (pow, mut nodes) = scalar_check(ops, val)?;
+            let (pow, mut nodes) = scalar_check(ops, val, percent)?;
             for arm in [lo, hi].into_iter().filter(|&a| a != u16::MAX) {
-                let (p, n) = scalar_check(ops, arm)?;
+                let (p, n) = scalar_check(ops, arm, percent)?;
                 if p != pow {
                     return None;
                 }
@@ -634,8 +639,18 @@ fn expression(
     if let Some(px) = px_leaf(op, env) {
         return clamp_px(narrow_px(px?), signed);
     }
-    if scalar_check(ops, root).is_some() {
-        return clamp_px(narrow_px(eval_scalar(ops, root, env)?), signed);
+    let mut percent = false;
+    if scalar_check(ops, root, &mut percent).is_some() {
+        let px = narrow_px(eval_scalar(ops, root, env)?);
+        if percent {
+            let value = CalcExpression {
+                px: f64::from(if signed { px } else { px.max(0.) }),
+                percent: AuthoredPercentage::from_basis_points(0),
+                ..Default::default()
+            };
+            return Some(LengthValue::Calc(intern_calc(value.into())));
+        }
+        return clamp_px(px, signed);
     }
     let calc = eval_calc(ops, root, env)?;
     if !calc.reads_basis() {

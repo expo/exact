@@ -79,7 +79,13 @@ fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
             ("bounds", [9.1875, 106.65625]),
             ("precision", [1., 0.]),
             ("choice", [184., 17.]),
-            ("saved", [95., 126.]),
+            ("saved", [95., 113.]),
+            ("local", [100., 143.]),
+            ("option", [158., 145.]),
+            ("scale", [304., 15.]),
+            ("field", [158., 145.]),
+            ("indefinite", [40., 40.]),
+            ("bound", [158., 145.]),
             ("release", [298., 285.]),
             ("release-cap", [29.1875, 132.]),
         ] {
@@ -94,6 +100,7 @@ fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
             match id {
                 "call" => assert_eq!(got[..2], [[150.796875, 1.], [18.296875, -131.5]][step]),
                 "zero" => assert_eq!(got[3], [16., 19.][step]),
+                "indefinite" => assert_eq!(got[3], 32.),
                 "bounds" => assert_eq!(got[3], [8., 15.][step]),
                 "compare" => assert_eq!(got[3], [9.1875, 141.6875][step]),
                 _ => {}

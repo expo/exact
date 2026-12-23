@@ -1230,7 +1230,7 @@ fn style_entries(
                         }
                     }
                     style::open_padding(p, &b, parse_fn, &mut arm)?;
-                    let lengths = style::open_lengths(p, &b, parse_fn).ok()?;
+                    let lengths = style::open_lengths(p, &b, index, parse_fn).ok()?;
                     for (v, d) in lengths.fixed {
                         arm(&v, d)?;
                     }

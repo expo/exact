@@ -170,7 +170,11 @@ browser does, each term is evaluated in single precision as
 value is truncated to layout units once. A comparison that reads no basis
 is folded to its pixels when stored. A value that reads a percentage basis
 is unresolved when that basis is indefinite, leaving the consumer to apply
-its usual automatic sizing rule. A comparison tree has at most 64 nodes.
+its usual automatic sizing rule. This includes an explicit `0%`.
+A comparison tree has at most 64 nodes. A released safe-area edge
+refers to the original tree and records a floor and a pixel offset.
+Apply the floor before adding the offset. Further releases combine
+these two values without extending the tree.
 `CalcTable::insert` stores a linear expression whose fraction is not finite
 as not a number, so only `insert_value` writes a comparison's entry;
 `CalcTable::resolve` and `resolve_length` evaluate either kind, the column

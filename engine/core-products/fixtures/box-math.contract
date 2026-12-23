@@ -1,18 +1,26 @@
 fn offset(n: number) -> string = `calc(50% - ${n}px)`
+type Row = { gap: number }
+fn choose(n: number, msg: string) -> string:
+  let x = n + 2
+  msg == "calc(2% - 2px)" ? "100px" : `calc(50% - ${x}px)`
 component App:
+  state rows = [Row(gap=2)]
+  state opt: number? = some(2)
   state n = 9.2
   state b = 5.7
   state gap = 2
   state saved = "calc(30% - 1px)"
   derive size = `calc(25% - ${n}px)`
-  action update:
+  action update(next: number):
+    rows = [Row(gap=next)]
+    opt = some(next)
     n = 141.7
     b = 8.7
-    saved = `calc(40% - ${gap}px)`
+    saved = `calc(40% - ${next}px)`
     gap = 15
   view:
     main width=320 height=500 viewport-fit="cover" position="relative":
-      button "Update" testId="update" press=update
+      button "Update" testId="update" press=update(15)
       view testId="third" width=`calc(33.333% - ${n}px)` height=12
       view testId="eighth" width=`calc(15.625% - ${gap}px)` height=12
       view testId="cap" width=`min(${n}px, 33.333%)` height=12
@@ -27,6 +35,19 @@ component App:
       view testId="precision" width=`calc(10.2px - ${n}px)` height=12
       view testId="choice" width=(gap == 2 ? "calc(60% - 8px)" : `max(1rem, ${gap}px)`) height=12
       view testId="saved" width=saved height=12
+      view testId="local" width=choose(gap, `calc(${gap}% - ${gap}px)`) height=10
+      view testId="option" width=(match opt { case some(v) => `calc(50% - ${v}px)`, case none => "10px" }) height=10
+      view testId="scale" width=(gap == 2 ? "calc(100% - space.md)" : `max(0px, ${gap}px)`) height=10
+      for item in rows key=item.gap:
+        view testId="field" width=`calc(50% - ${item.gap}px)` height=10
+      match opt:
+        some(v):
+          view testId="bound" width=`calc(50% - ${v}px)` height=10
+        none:
+          view height=10
+      view width=320:
+        view testId="indefinite" width=40 height=`calc(0% + ${gap}px)`:
+          view height=32
       column -exact-safe-area-padding="0 20px":
         view testId="release" width=`calc(100% - ${gap}px)` height=12 -exact-safe-area-ignore="container left"
         view testId="release-cap" width=`min(${n}px, 40%)` height=12 -exact-safe-area-ignore="container left"

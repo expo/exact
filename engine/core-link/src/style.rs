@@ -69,6 +69,18 @@ pub(super) fn product_literal(
     if !b.written && value.as_str() == Some("-exact-grouped-list-bottom") {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
+    if value.as_str().and_then(calc::math_function).is_some()
+        && b.style_id()
+            .and_then(super::style_operand)
+            .is_some_and(|p| p.accepts_math_input())
+    {
+        let column = if column == Column::Mac {
+            Column::Web
+        } else {
+            column
+        };
+        return parse_in_column(plan, b, value, column);
+    }
     parse_with_roles(plan, b, value, allow_roles)
 }
 
@@ -1043,94 +1055,16 @@ pub(super) struct OpenLengths<'a> {
 
 type LengthTemplate<'a> = (&'a str, &'a str, math::Source);
 
-/// The template lowering appends the formatted value and then the suffix.
-/// Reject any other number of joins, even when the first two look complete.
-fn length_template<'a>(
-    plan: &'a Plan,
-    code: &[u8],
-    font: bool,
-) -> Result<Option<LengthTemplate<'a>>, &'static str> {
-    use exact_plan::{
-        Opcode::{
-            Add, BindLocal, Call, Concat, Div, DropLocal, Eq, JumpIfFalse, LoadDerive, LoadIndex,
-            LoadLocal, LoadSlot, Mul, Ne, Neg, Number, Rem, Str, Sub,
-        },
-        SlotsId, Stdlib, StrId, TypeKind,
-    };
-    let mut head = None;
-    let mut joins = 0;
-    let mut locals = Vec::new();
-    let mut numeric = false;
-    let mut formatted = false;
-    let mut suffix = None;
-    let mut reader = exact_plan::bytes::Reader::new(code);
-    while let Ok((op, args)) = exact_core_eval::instruction(&mut reader) {
-        let arg = args[0] as u32;
-        if op == Concat {
-            joins += 1;
-            if reader.is_empty() {
-                break;
-            }
-        }
-        suffix = (op == Str).then(|| plan.str(StrId(arg)));
-        if let Some(text) = suffix {
-            if let Some(name) = calc::math_function(text) {
-                head = Some((name, text));
-                joins = 0;
-            }
-        }
-        if joins != 0 && matches!(op, Eq | Ne | JumpIfFalse) {
-            head = None;
-        }
-        // ToString also accepts booleans. Only a number can fill the pixel token.
-        if joins == 0 {
-            formatted = op == Call && arg == Stdlib::ToString as u32 && numeric;
-        }
-        numeric = match op {
-            Number | Add | Sub | Mul | Div | Rem | Neg | LoadIndex => true,
-            LoadSlot => plan.type_(plan.slot(SlotsId(arg)).ty).kind == TypeKind::Number,
-            LoadDerive => plan.type_(plan.derives[arg as usize].ty).kind == TypeKind::Number,
-            Call => Stdlib::from_wire(arg as u8).is_some_and(|f| f.returns() == "number"),
-            BindLocal => {
-                locals.push(numeric);
-                false
-            }
-            LoadLocal => locals.get(arg as usize).copied().unwrap_or(false),
-            DropLocal => {
-                locals.pop();
-                numeric
-            }
-            _ => false,
-        };
-    }
-    let Some((name, prefix)) = head else {
-        return Ok(None);
-    };
-    if let Some(suffix) = suffix.filter(|_| joins == 2) {
-        let tree = if font {
-            calc::font_size_template(prefix, suffix)
-        } else if formatted {
-            math::link_segments();
-            calc::box_template(prefix, suffix)
-        } else {
-            None
-        };
-        if let Some(tree) = tree {
-            return Ok(Some((prefix, suffix, math::Source::Template(tree))));
-        }
-    }
-    if font {
-        Ok(None)
-    } else {
-        Err(name)
-    }
-}
+#[path = "lengths.rs"]
+mod lengths;
+use lengths::Scope;
 
 /// A choice can return a complete literal on one arm and a live calculation
 /// on another. Check and emit both with the same readers.
 pub(super) fn open_lengths<'a>(
     plan: &'a Plan,
     binding: &BindingsRow,
+    index: usize,
     parse: exact_core_plan::StyleLink,
 ) -> Result<OpenLengths<'a>, &'static str> {
     use exact_plan::{Opcode, StrId};
@@ -1143,9 +1077,10 @@ pub(super) fn open_lengths<'a>(
         return Ok(out);
     }
     let font = binding.is_style(StyleId::FontSize);
-    open_results(plan, binding, |op, id, code| {
+    open_results(plan, binding, |op, id, code, scope| {
         if op == Opcode::Concat {
-            out.terms.extend(length_template(plan, code, font)?);
+            out.terms
+                .extend(lengths::template(plan, index, scope, code, font)?);
         } else if !font {
             let text = plan.str(StrId(id));
             if let Some(name) = calc::math_function(text) {
@@ -1245,7 +1180,7 @@ pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
 /// actions that set that state and from the arguments of their handlers. A word that only a
 /// predicate reads is not one of them. A word that a local keeps may be.
 fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
-    open_results(plan, binding, |op, id, _| {
+    open_results(plan, binding, |op, id, _, _| {
         if op == exact_plan::Opcode::Str {
             word(plan.str(exact_plan::StrId(id)));
         }
@@ -1257,33 +1192,61 @@ fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
 fn open_results<E>(
     plan: &Plan,
     binding: &BindingsRow,
-    mut visit: impl FnMut(exact_plan::Opcode, u32, &[u8]) -> Result<(), E>,
+    mut visit: impl FnMut(
+        exact_plan::Opcode,
+        u32,
+        &[exact_plan::bytecode::Instruction],
+        Scope,
+    ) -> Result<(), E>,
 ) -> Result<(), E> {
-    use exact_plan::{Opcode, TypeKind};
+    use exact_plan::{bytecode, Opcode, TypeKind};
     let may_name = |ty| !matches!(plan.type_(ty).kind, TypeKind::Number | TypeKind::Bool);
-    let mut bodies = vec![(binding.expr, None)];
+    let mut bodies = vec![(binding.expr, None, Scope::Binding)];
     let mut seen = std::collections::BTreeSet::new();
-    while let Some((body, slot)) = bodies.pop() {
-        if !seen.insert((body.offset, slot)) {
+    while let Some((body, slot, scope)) = bodies.pop() {
+        if !seen.insert((body.offset, slot, scope)) {
             continue;
         }
         let code = plan.code_at(body);
-        let mut reader = exact_plan::bytes::Reader::new(&code);
-        let mut start = 0;
-        while let Ok((op, args)) = exact_core_eval::instruction(&mut reader) {
-            if !becomes(&code, reader.position(), slot) {
+        // Walk back from each return or write. A local carries a result only
+        // when one of its reads reaches that result, possibly via another local.
+        let ops: Vec<_> = bytecode::instructions(&code)
+            .map_while(Result::ok)
+            .collect();
+        let mut locals = Vec::new();
+        let mut carries = vec![false; code.len() + 1];
+        let mut result = false;
+        for (index, step) in ops.iter().enumerate().rev() {
+            let op = step.op;
+            let id = step.args[0] as u32;
+            let returned = result;
+            result = match op {
+                Opcode::Return => slot.is_none(),
+                Opcode::StoreSlot => slot == Some(id),
+                Opcode::DropLocal => {
+                    locals.push(false);
+                    result
+                }
+                Opcode::BindLocal => locals.pop().unwrap_or(false),
+                Opcode::Jump => carries.get(id as usize).copied().unwrap_or(false),
+                Opcode::Some | Opcode::JumpIfNone | Opcode::Unwrap => result,
+                _ => false,
+            };
+            carries[step.pc] = result;
+            if !returned {
                 continue;
             }
-            let id = args[0] as u32;
             match op {
-                Opcode::Str | Opcode::Concat => {
-                    visit(op, id, &code[start..reader.position()])?;
-                    start = reader.position();
+                Opcode::Str | Opcode::Concat => visit(op, id, &ops[..=index], scope)?,
+                Opcode::LoadLocal => {
+                    if let Some(used) = locals.get_mut(id as usize) {
+                        *used = true;
+                    }
                 }
                 Opcode::LoadDerive => {
                     let row = &plan.derives[id as usize];
                     if may_name(row.ty) {
-                        bodies.push((row.body, None));
+                        bodies.push((row.body, None, Scope::Arm(row.owner)));
                     }
                 }
                 Opcode::LoadSlot => {
@@ -1291,14 +1254,21 @@ fn open_results<E>(
                     if !may_name(row.ty) {
                         continue;
                     }
-                    bodies.push((row.init, None));
-                    let sets = |i| plan.write(i).slot.0 == id;
+                    bodies.push((row.init, None, Scope::Arm(row.owner)));
                     for (at, action) in plan.actions.iter().enumerate() {
-                        if action.writes.iter().any(sets) {
-                            bodies.push((action.body, Some(id)));
-                            let calls = plan.handlers.iter().filter(|h| h.action.0 as usize == at);
-                            let args = calls.flat_map(|h| h.args.iter());
-                            bodies.extend(args.map(|arg| (plan.arg(arg).expr, None)));
+                        if action.writes.iter().any(|i| plan.write(i).slot.0 == id) {
+                            bodies.push((action.body, Some(id), Scope::Action(at)));
+                        }
+                    }
+                }
+                Opcode::LoadParam => {
+                    for handler in plan
+                        .handlers
+                        .iter()
+                        .filter(|h| Scope::Action(h.action.0 as usize) == scope)
+                    {
+                        if let Some(arg) = handler.args.iter().nth(id as usize) {
+                            bodies.push((plan.arg(arg).expr, None, Scope::Binding));
                         }
                     }
                 }
@@ -1307,26 +1277,6 @@ fn open_results<E>(
         }
     }
     Ok(())
-}
-
-/// Whether the value just loaded is what the code returns, or what it stores in `slot`.
-fn becomes(code: &[u8], mut at: usize, slot: Option<u32>) -> bool {
-    use exact_plan::Opcode;
-    while let Some(rest) = code.get(at..) {
-        let mut reader = exact_plan::bytes::Reader::new(rest);
-        let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
-            return false;
-        };
-        match op {
-            Opcode::Return => return slot.is_none(),
-            Opcode::BindLocal => return true,
-            Opcode::StoreSlot => return slot.map(u64::from) == Some(args[0]),
-            Opcode::DropLocal | Opcode::Some | Opcode::JumpIfNone => at += reader.position(),
-            Opcode::Jump if args[0] > at as u64 => at = args[0] as usize,
-            _ => return false,
-        }
-    }
-    false
 }
 
 /// A numeric padding expression can share a class choice with a local

@@ -275,6 +275,7 @@ pub(super) fn check_source(
     };
 
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
+    let mut findings = Vec::with_capacity(report.diagnostics.len());
     let mut target_findings = Vec::new();
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
@@ -297,7 +298,35 @@ pub(super) fn check_source(
             }
             return None;
         }
-        match session.check_target(&path, request.host, &mut report.files) {
+        let compiled = session.check_target(&path, request.host, &mut report.files);
+        // Account product admission reports its first error at the collection.
+        // Locate every bad length while each binding still has its source site.
+        if let (Ok(app), "ios" | "macos" | "android") = (&compiled, host) {
+            let (plan, map) = match app {
+                Ordinary(plan, map) => (plan, map),
+                Collection(coll) => (coll.plan.plan(), &coll.map),
+            };
+            let ctx = admit::AdmissionContext {
+                plan,
+                map,
+                cwd: &request.cwd,
+                host,
+            };
+            let (links, _) = contract::target_links(host, plan);
+            for issue in exact_core_link::box_math_refusals(plan, links) {
+                let ranges = admit::refusal_ranges(&ctx, Some(&issue.key), &issue.sites);
+                findings.push(admit::host_finding(
+                    issue.message,
+                    Some(issue.key),
+                    Some(issue.repair),
+                    ranges,
+                ));
+            }
+            if !findings.is_empty() && matches!(compiled, Ok(Collection(_))) {
+                return None;
+            }
+        }
+        match compiled {
             Ok(Ordinary(plan, map)) if host == "ios" => {
                 match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
                     Ok(plan) => Some((host, plan, map, false)),
@@ -349,7 +378,6 @@ pub(super) fn check_source(
             }
         }
     });
-    let mut findings = Vec::with_capacity(report.diagnostics.len());
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -485,17 +513,6 @@ pub(super) fn check_source(
                 Ok(adm) if !adm.missing.is_empty() => gaps = Some((adm.missing, admission_sites)),
                 Err(err) => findings.push(Diagnostic::new(ids::CHECK_FINDING, err.to_string())),
                 _ => {}
-            }
-        }
-        if matches!(host, "ios" | "macos" | "android") {
-            for issue in exact_core_link::box_math_refusals(&plan) {
-                let ranges = admit::refusal_ranges(&ctx, Some(&issue.key), &issue.sites);
-                findings.push(admit::host_finding(
-                    issue.message,
-                    Some(issue.key),
-                    Some(issue.repair),
-                    ranges,
-                ));
             }
         }
         let engine_admitted = gaps.is_none() && !findings.iter().any(is_error);

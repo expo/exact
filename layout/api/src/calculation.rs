@@ -239,29 +239,45 @@ impl CalcTable {
         )
     }
 
-    /// Add a released edge outside the comparison. Its header encodes the
-    /// operator, so only a linear entry can have its pixel field adjusted.
-    pub(crate) fn offset_comparison(&mut self, id: CalcId, extra: LayoutUnit) -> Option<CalcId> {
-        let start = id.0 as usize;
-        if !is_header(&self.expressions[start]) {
+    // A released edge refers to the original comparison, even at MAX_NODES.
+    // Negative infinity marks a one-based root index followed by its pixel
+    // offset and floor. Fold repeated releases into the same two values.
+    pub(crate) fn offset_comparison(
+        &mut self,
+        id: CalcId,
+        extra: LayoutUnit,
+        least: LayoutUnit,
+    ) -> Option<CalcId> {
+        if !is_header(self.get(id)) {
             return None;
         }
-        let (_, end) = walk(
-            &self.expressions,
-            start,
-            false,
-            &mut |_, _| (),
-            &|_, _, _| (),
-        );
-        let root = self.reserve_comparison(end - start + 2);
-        self.expressions
-            .push(header(Operation::Binary(CalcOperator::Add), 2));
-        self.expressions.extend_from_within(start..end);
+        let (root, offset, floor) = self.adjustment(id);
+        let next = self.reserve_comparison(2);
         self.expressions.push(CalcExpression {
-            px: extra.to_f64(),
+            fraction: f64::NEG_INFINITY,
+            px: f64::from(root.0) + 1.,
             ..Default::default()
         });
-        Some(root)
+        self.expressions.push(CalcExpression {
+            px: offset + extra.to_f64(),
+            fraction: floor.max(least.to_f64() - offset),
+            ..Default::default()
+        });
+        Some(next)
+    }
+
+    fn adjustment(&self, id: CalcId) -> (CalcId, f64, f64) {
+        let entry = self.get(id);
+        if entry.fraction == f64::NEG_INFINITY && is_header(entry) {
+            let adjustment = self.expressions[id.0 as usize + 1];
+            (
+                CalcId((entry.px - 1.) as u32),
+                adjustment.px,
+                adjustment.fraction,
+            )
+        } else {
+            (id, 0., f64::NEG_INFINITY)
+        }
     }
 
     /// Install a calculation only if its final dimension is a length.
@@ -326,14 +342,20 @@ impl CalcTable {
             let percent = term.percent.fraction() * 100.;
             f64::from(term.px as f32 + percent as f32 / 100. * basis + term.fraction as f32 * basis)
         };
-        walk(
+        let (root, offset, floor) = self.adjustment(id);
+        let result = walk(
             &self.expressions,
-            id.0 as usize,
+            root.0 as usize,
             false,
             &mut { term },
             &scalar,
         )
-        .0
+        .0;
+        if result.is_nan() {
+            result
+        } else {
+            result.max(floor) + offset
+        }
     }
 
     /// An upper bound of the expression `id` over nonnegative containing
@@ -362,14 +384,16 @@ impl CalcTable {
                 corners.into_iter().fold(f64::NEG_INFINITY, f64::max),
             ]
         };
-        walk(
+        let (root, offset, floor) = self.adjustment(id);
+        let result = walk(
             &self.expressions,
-            id.0 as usize,
+            root.0 as usize,
             false,
             &mut { limits },
             &combine,
         )
-        .0[1]
+        .0[1];
+        result.max(floor) + offset
     }
 }
 
@@ -430,6 +454,29 @@ mod tests {
             Some(LayoutUnit::from_raw(640)),
             "a comparison without a basis folds to its pixels"
         );
+    }
+
+    #[test]
+    fn a_released_edge_keeps_the_comparison_within_the_node_limit() {
+        let mut table = CalcTable::default();
+        let term = CalcExpression {
+            fraction: -0.5,
+            ..Default::default()
+        };
+        let args = vec![term.into(); MAX_NODES - 1];
+        let root = table.insert_value(CalcValue::compare(CalcFunction::Min, args).unwrap());
+        let one = LayoutUnit::from_raw(64);
+        let grown = table
+            .offset_comparison(root, one, LayoutUnit::ZERO)
+            .unwrap();
+        assert_eq!(table.expressions.len(), MAX_NODES + 2);
+        let again = table
+            .offset_comparison(grown, one, LayoutUnit::MIN)
+            .unwrap();
+        assert_eq!(table.at(again, one), 2.);
+        assert_eq!(table.at(root, one), -0.5);
+        assert_eq!(table.at(grown, one), 1.);
+        assert_eq!(table.upper_bound(grown, 100.), 1.);
     }
 
     #[test]

@@ -1423,3 +1423,38 @@ component App:
         exact_core_link::emit(&plan).unwrap();
     }
 }
+
+#[test]
+fn only_returned_lengths_select_native_calculations() {
+    let source = r#"
+type Item = { gap: number, flag: bool }
+fn pick(msg: string) -> string = msg == "a" ? "10px" : "20px"
+component App:
+  state item = Item(gap=2, flag=false)
+  state values = [5]
+  view:
+    column:
+      view width=pick(`calc(${item.gap}% - ${item.gap}px)`)
+      view width=(item.flag ? "calc(25% + 8px)" : `${item.gap}px`)
+      view width=(item.flag ? "calc(100% - space.md)" : "auto")
+      for v in values key=v:
+        view width=`min(${v}px, 40%)` height=`max(${item.gap}px, 5px)`
+"#;
+    let plan = contract::compile(source).unwrap();
+    for result in [
+        exact_core_link::emit_android(&plan),
+        exact_core_link::emit_uikit(&plan, false, false, true, false),
+        exact_core_link::emit_appkit(&plan, false, false, true, false),
+    ] {
+        assert_eq!(result.unwrap().matches("Op::InputPx").count(), 2);
+    }
+    for bad in [
+        source.replace("msg == \"a\" ? \"10px\" : \"20px\"", "msg"),
+        source.replace("max(${item.gap}px", "max(${item.flag}px"),
+    ] {
+        let plan = contract::compile(&bad).unwrap();
+        assert!(exact_core_link::emit_android(&plan)
+            .unwrap_err()
+            .contains("cannot link"));
+    }
+}
