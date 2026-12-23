@@ -946,7 +946,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     leave other commands to Windows. This registers no global shortcut.
     [Check the full queue](../host/windows/tests/player/app.rs) through
     wraparound, repeated play and pause, and automatic advance. Keep
-    the current row visible by its source ID.
+    the current row visible by its source ID. Disable Next and Previous
+    for one track. [Check](../host/windows/tests/player/commands.rs)
+    that a skip cannot clear Finished or hide a playback error.
     Let Player choose the next track at completion. Stop at the end
     by default. Repeat all wraps to the first entry in the current
     order. To replay the same entry, change the key of the media
