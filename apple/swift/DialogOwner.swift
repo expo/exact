@@ -50,8 +50,10 @@ import UIKit
   guard host.dialogues.row(id) != nil else { return nil }
   return {
     guard let panel = host.dialogues.controllers[id] as? DialogHost.ContentController,
-      panel.presentingViewController != nil, !host.dialogues.isRetiring(panel)
+      !host.dialogues.isRetiring(panel)
     else { return nil }
-    return panel
+    // A painted manual popover is a subview of the session.
+    if panel.viewIfLoaded?.superview === host { return host.dialogues.hostController() }
+    return panel.presentingViewController == nil ? nil : panel
   }
 }

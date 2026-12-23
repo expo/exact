@@ -175,6 +175,7 @@ public func deadModuleHelper() -> Int32 { 88 }
 fn the_module_worker_wake_forwards_imports_before_requesting_a_take() {
     assert!(calls::WORKER.contains("bool exact_mac_calls_transfer(void *, void *);"));
     assert!(!calls::HEADER.contains("exact_mac_calls_transfer"));
+    assert!(!calls::HEADER.contains("exact_app_modules_retire"));
     let imports = include_str!("../../../native-views/ModuleCarrier.swift");
     let (guard, forward) = imports.split_once("exact_mac_calls_transfer(").unwrap();
     assert!(guard.contains("acknowledgement != nil"));

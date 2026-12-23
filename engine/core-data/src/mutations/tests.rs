@@ -65,11 +65,13 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
             fetch: None,
         }],
         mutations: vec![Mutation::default()],
+        refresh_writers: vec![0],
         next: 1,
         ..Data::default()
     };
     let mut changes = MutationChanges::<0> {
         refresh: vec![0; 5],
+        refresh_writers: [(0, 1)].into(),
         ..MutationChanges::default()
     };
     changes.rows.insert(0, Mutation::default());
@@ -108,4 +110,21 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
     // Four requests and four newest sends give way to their successors.
     assert_eq!(data.cancelled, [1, 2, 3, 4, 6, 7, 8, 9]);
     assert_eq!(data.issued.len(), 10);
+
+    // Retiring the surviving send must reconcile the last writer without a reply.
+    let last = data.issued.last().unwrap().capability;
+    let retired = data
+        .mutations(
+            plan,
+            vec![],
+            vec![],
+            &mut vec![],
+            None,
+            Some((last, Err(Failure::retired()))),
+        )
+        .unwrap();
+    assert_eq!(retired.refresh, [0]);
+    assert_eq!(retired.refresh_writers[&0], 0);
+    let row = &retired.rows[&0];
+    assert!(retired.value.is_none() && row.failure.is_none() && !row.follow);
 }

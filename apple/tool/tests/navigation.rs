@@ -1160,6 +1160,7 @@ fn sheet_picker_respects_the_originating_action() -> Result<()> {
   mutation covered as shape Crop
   action change:
     draft = draft + 1
+    outcome = "new"
   action attach:
     send result = edit()
   action finish:
@@ -1173,12 +1174,14 @@ fn sheet_picker_respects_the_originating_action() -> Result<()> {
     outcome = "new"
   action open:
     send covered = edit()"#)
+        .replace("            button press=open:", r#"            button "Banner" popovertarget="banner"
+            button press=open:"#)
         .replace("            button press=options:", r#"            text (failed(covered) ? "Root refused" : "Root waiting")
             button press=options:"#)
         .replace("            column id=", r#"            column height=40
             button "Change" press=change
             if draft < 2:
-              button "Attach" press=attach
+              button "Attach" disabled=pending(result) press=attach
               button "Replace" press=replace
             else:
               button "Attach new" press=attach
@@ -1186,9 +1189,14 @@ fn sheet_picker_respects_the_originating_action() -> Result<()> {
             button "Dialog" commandfor="editor" command="show-modal"
             dialog id="editor" aria-label="Editor" width=300 height=260:
               column height=50
-              button "Add" press=attach
+              if !pending(result):
+                button "Add" press=attach
               button "Close" commandfor="editor" command="close"
-            column id="#);
+            column id="#)
+        + r#"      column id="banner" popover="manual" position="absolute" top=180 left=0 right=0 background-color="white" padding=16:
+        button "Pick" press=attach
+        text outcome
+"#;
     let path = app.join("app.contract");
     fs::write(&path, source).unwrap();
     let product = build::build_path(

@@ -164,9 +164,16 @@ func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {
       -> (Bool) -> UIViewController?
     {
       let owner = presentationOwner(node, generation, starting: false)
+      let parent = snapshot.flatMap { $0.node($0.parent(node)) }.map { ($0.node, $0.generation) }
+      var mount = (node: node, generation: generation)
       return { [weak self, weak owner] starting in
-        guard let self, let owner,
-          self.presentationOwner(node, generation, starting: starting) === owner
+        guard let self, let owner else { return nil }
+        // The press can replace its button with a pending indicator. In that
+        // case pin the original container before the provider opens its UI.
+        if starting, self.snapshot?.node(node) == nil, let parent {
+          mount = parent
+        }
+        guard self.presentationOwner(mount.node, mount.generation, starting: starting) === owner
         else { return nil }
         return owner
       }
@@ -176,7 +183,7 @@ func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {
       -> UIViewController?
     {
       guard let snapshot, snapshot.node(node)?.generation == generation,
-        !starting || snapshot.acceptsTarget(node, generation: generation)
+        !starting || !snapshot.inert(node)
       else { return nil }
       var at = Int64(node)
       while let id = UInt32(exactly: at) {

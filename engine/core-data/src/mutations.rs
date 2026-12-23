@@ -332,13 +332,10 @@ impl<
                 Ok(value) => (Some(value), None),
                 Err(cause) => (None, Some(cause)),
             };
-            if CALLS && matches!(cause, Some(Failure(Cause::Retired))) {
-                result.adjust_refreshes(self, plan, index, -1, None)?;
-            } else {
-                result.adjust_refreshes(self, plan, index, -1, Some(answer.is_some()))?;
-                if candidate.conclude(plan, index, seq, cause) {
-                    result.value = answer.map(|value| (row.slot, Value::some(value)));
-                }
+            result.adjust_refreshes(self, plan, index, -1, Some(answer.is_some()))?;
+            let retired = CALLS && matches!(cause, Some(Failure(Cause::Retired)));
+            if !retired && candidate.conclude(plan, index, seq, cause) {
+                result.value = answer.map(|value| (row.slot, Value::some(value)));
             }
         }
         if let Some(index) = head {

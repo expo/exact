@@ -25,6 +25,27 @@ extension NavigationChecks {
         return nil
       }
       let root = host.window?.rootViewController
+      press("Banner")
+      guard await waitUntil({ button("Pick")?.window != nil }) else {
+        return check(false, "missing banner")
+      }
+      press("Pick")
+      guard await waitUntil({ ready(root?.presentedViewController) }),
+        let picker = root?.presentedViewController, let cancel = control("Cancel", in: picker.view)
+      else { return check(false, "missing banner picker") }
+      cancel.sendActions(for: .touchUpInside)
+      guard
+        await waitUntil({
+          guard let scene = host.snapshot, root?.presentedViewController == nil else {
+            return false
+          }
+          return scene.all.contains { scene.text($0) == "cancelled" }
+        })
+      else { return check(false, "banner did not receive cancellation") }
+      press("Banner")
+      guard await waitUntil({ button("Pick")?.window == nil }) else {
+        return check(false, "banner did not close")
+      }
       press("Open form")
       guard await waitUntil({ ready(root?.presentedViewController) }),
         let form = root?.presentedViewController

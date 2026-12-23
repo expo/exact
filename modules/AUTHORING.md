@@ -1298,9 +1298,12 @@ Return cleanup code that unregisters the callback or dismisses the view.
 On iOS, an Attach button inside a Contract sheet can use the same
 `try await self.context.present(context) { presenter, reply in … }` as a
 button on the main page. Present the picker from `presenter` and dismiss
-only the picker before sending the reply. A covered page or a sheet in
-transition cannot present. Removing the originating control or closing
-its sheet retires the request.
+only the picker before sending the reply. The pending state can disable
+the button or replace it with a progress indicator. Keep the draft in
+its own mounted container so replacing it retires the picker.
+
+A covered page or a sheet in transition cannot present. Start the call
+from a regular button. Native alert actions do not grant user activation.
 
 For browser authentication, declare `requires auth.redirect` and register
 a dedicated callback scheme in `host.ios.urlSchemes` or
