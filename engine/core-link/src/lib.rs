@@ -22,6 +22,10 @@ pub use appkit::appkit_presenter_refusals;
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
+#[cfg(feature = "desktop")]
+mod dynamic_desktop;
+#[cfg(feature = "desktop")]
+pub use dynamic_desktop::dynamic_desktop;
 mod fonts;
 mod grid;
 mod layout;
