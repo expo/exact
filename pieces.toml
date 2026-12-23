@@ -1477,6 +1477,7 @@ grow = [
   [147, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
   [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
   [25, "TypeScript mutations on iOS and macOS can send headers and binary bodies and read response fields within their byte limits."],
+  [40, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
 ]
 
 [[piece]]
@@ -4893,6 +4894,7 @@ grow = [
   [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [209, "167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
   [74, "Gives a Mac app that declares Japanese the standard menus in Japanese, and finds a standard menu by a fixed identifier so that a translated title never decides where a command goes."],
+  [21, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
 ]
 
 [[piece]]
