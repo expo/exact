@@ -28,6 +28,7 @@ mod repeat;
 mod simple_inline;
 mod sizing;
 mod style;
+mod table;
 mod tracks;
 
 use alloc::collections::{BTreeMap, VecDeque};
@@ -42,6 +43,9 @@ use repeat::RepeatPlan;
 use simple_inline::support::{retire_fragments, ChildFragments};
 use sizing::{AxisSizing, Progress};
 use style::{as_self, resolve_alignment, ContentAlign};
+pub use table::{
+    set_table_tracks, use_sizes_as_minimums, TableArea, TableGroup, MAX_TABLE_COLUMNS,
+};
 use tracks::{unit, Contribution};
 
 pub fn register_grid(registry: &mut SolverRegistry) {

@@ -17,6 +17,7 @@ use exact_layout::*;
 #[cfg(exact_button_metrics)]
 pub(super) mod button;
 mod reservation;
+pub(crate) use reservation::auto_ratio;
 #[cfg(exact_select_control)]
 mod select;
 mod width_cache;
@@ -56,6 +57,7 @@ impl CoreLeaf {
                     reservation,
                     natural,
                     button_chrome,
+                    authored_ratio: None,
                 })
             });
         Self {
@@ -221,7 +223,7 @@ impl CoreLeaf {
                 let mut m = constrained(u(300 * 64), u(150 * 64));
                 m.has_natural_size = false;
                 m.contributions[0].min_content = LayoutUnit::ZERO;
-                m.ratio = self.natural().map(|(w, h)| f64::from(w) / f64::from(h));
+                m.ratio = self.ratio();
                 return Ok(m);
             }
             LayoutKind::NativeView | LayoutKind::WebView => {
@@ -237,19 +239,19 @@ impl CoreLeaf {
                 let mut m = constrained(iw, ih);
                 m.has_natural_size = natural.is_some();
                 m.contributions[0].min_content = LayoutUnit::ZERO;
-                m.ratio = natural
-                    .filter(|&(w, h)| !native || (w > 0.0 && h > 0.0))
-                    .map(|(w, h)| f64::from(w) / f64::from(h));
+                m.ratio = self.ratio();
                 return Ok(m);
             }
             LayoutKind::Image => {
-                let Some((w, h)) = self.natural() else {
+                let (natural, ratio) = (self.natural(), self.ratio());
+                if natural.is_none() && ratio.is_none() {
                     let mut m = constrained(LayoutUnit::ZERO, LayoutUnit::ZERO);
                     m.has_natural_size = false;
                     return Ok(m);
-                };
+                }
+                let (w, h) = natural.unwrap_or_default();
                 let mut m = LeafMetrics::fixed([units(w)?, units(h)?]);
-                m.ratio = Some(f64::from(w) / f64::from(h));
+                m.ratio = ratio;
                 return m.measure(known);
             }
             LayoutKind::AbsentText if runs.is_none() => {
@@ -536,7 +538,7 @@ impl super::CoreLayoutDriver {
             } else {
                 (kind, text, reservation)
             };
-        let leaf = CoreLeaf::with_natural(
+        let mut leaf = CoreLeaf::with_natural(
             measured_kind,
             text,
             reservation,
@@ -546,6 +548,7 @@ impl super::CoreLayoutDriver {
             self.measurer.clone(),
             self.asked.clone(),
         );
+        leaf.set_authored_ratio(style);
         if let Some(runs) = self.text_runs.get(&id).filter(|_| label) {
             let typography = self.typography.and_then(|_| style.measurement_typography());
             Rc::new(TypographicLeaf {

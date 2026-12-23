@@ -540,7 +540,7 @@ impl ItemGeometry {
             // to shrink-wrapping tables while the row is unresolved.
             let normal_inline = !orthogonal
                 && grid_axis == 0
-                && (measured && align[1] != AlignSelf::Stretch
+                && (measured && (measure || align[1] != AlignSelf::Stretch)
                     || measure && style.display == Display::Table)
                 && resolve_length(style.size[1], child_basis[1], calc)?.is_none();
             // A replaced leaf fits intrinsic limits to an explicit stretch
