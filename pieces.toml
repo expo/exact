@@ -2317,6 +2317,7 @@ grow = [
   [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
   [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
   [34, "Android previews use the natural image ratio when a percentage height has no definite basis."],
+  [1, "A virtualized Android list can leave room above its first and below its last row, for example for a floating tab bar."],
 ]
 
 [[piece]]
