@@ -276,16 +276,16 @@ pub(super) fn host_finding(
     mut ranges: Vec<Range>,
 ) -> Diagnostic {
     let mut diag = Diagnostic::new(ids::CHECK_FINDING, message);
-    diag.actual = key;
-    diag.expected = hint;
     // Compare the displayed paths so a Windows prefix cannot change the primary site.
     ranges.sort_unstable_by(|x, y| (&x.file, x.start, x.end).cmp(&(&y.file, y.start, y.end)));
     let mut ranges = ranges.into_iter();
     diag.range = ranges.next();
     for range in ranges {
-        let key = diag.actual.as_deref().unwrap_or("this construct");
+        let key = key.as_deref().unwrap_or("this construct");
         diag = diag.related(range, format!("Another authored use of `{key}`."));
     }
+    diag.actual = key;
+    diag.expected = hint;
     diag
 }
 
