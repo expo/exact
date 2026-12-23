@@ -2293,6 +2293,7 @@ grow = [
   [22, "Resolve automatic safe-area padding for Apple and share it with the style inspector (LLP 1123 D11)."],
   [91, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
   [88, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
+  [45, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
 ]
 
 [[piece]]
@@ -3811,6 +3812,7 @@ grow = [
   [19, "Build the Notes executable with its matching editor and search plans while retaining separate plans for the form runner (LLP 1197 D6)."],
   [17, "Restore the original note names with their directory handle after a group search without reopening the folder (LLP 1197 D6)."],
   [82, "Search saved text on the directory worker and keep only the confirmed group of matching snapshots and the next position (LLP 1197 D6)."],
+  [17, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
 ]
 
 [[piece]]
