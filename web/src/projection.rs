@@ -4,6 +4,7 @@ use crate::{
     diagnostic::{refusal, STATIC},
     events::Template,
     grouped, provenance,
+    routes::split,
 };
 use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
 use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
@@ -29,7 +30,7 @@ pub(crate) mod styles;
 mod styles_tests;
 pub(crate) use crate::sanitize::escape;
 
-// The form owns submission. Its input keeps the authored position in the parent layout.
+// The input keeps its place in the parent layout unless its form is itself a split pane.
 pub(crate) const SUBMIT_FORM_STYLE: &str = "display:contents";
 
 #[derive(Default)]
@@ -68,6 +69,7 @@ pub(crate) struct Page {
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
     pub root_height: bool,
+    pub(crate) ground: crate::ground::Ground,
     pub drag_style: String,
     pub covered: bool,
     pub split_style: String,
@@ -122,6 +124,7 @@ struct Context<'a> {
     routes: &'a [(String, String)],
     census: &'a mut crate::census::Census,
     live: bool,
+    resource_keys: bool,
     split: bool,
     split_root: Option<String>,
     outlet: ColdOutlet<'a>,
@@ -361,6 +364,7 @@ pub(crate) fn project_plan<'p>(
     }
     let row_markup = census.row_markup.clone();
     let mut context = Context {
+        resource_keys: live && crate::resource::adopts_by_key(plan, census.development),
         runner,
         path: String::new(),
         row_markup: row_markup.as_deref(),
@@ -469,7 +473,6 @@ pub(crate) fn project_plan<'p>(
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
     let tail = page.html.len();
-    page.html.push_str(&page.shape_data);
     if plan
         .facts
         .part_rules
@@ -495,6 +498,7 @@ pub(crate) fn project_plan<'p>(
     if let Some(policy) = &plan.facts.shortcuts {
         crate::shortcuts::publish(policy, &mut page, crate::events::modal_keys(plan));
     }
+    page.close_root();
     crate::routes::requests::join_constant_launch(&mut page, context.census);
     page.tail = page.html.len() - tail;
     if !context.census.defer_activation() {
@@ -679,6 +683,7 @@ fn open(
     let runner = context.runner;
     let Context {
         runner: _,
+        resource_keys,
         path,
         row_markup,
         plan,
@@ -704,7 +709,7 @@ fn open(
         }
     })?;
     if node.is_root {
-        page.root_height |= styles::root_value(node.style);
+        page.open_root(plan, site, &node, *live, runner, census)?;
     }
     if !*live
         && !*split
@@ -726,8 +731,9 @@ fn open(
             }
         }
     }
-    // Match the qualified paths from component factories and keyed loops.
-    let suffix = optional(plan.facts.variable_address, || {
+    let occurrences = || runner.view_occurrences(node.id);
+    let suffix = if plan.facts.variable_address {
+        // Match the qualified paths from component factories and keyed loops.
         let step = |part| match part {
             Component(id) => format!(r#"["u",{}]"#, id.0),
             Row(region, key, ordinal) => {
@@ -735,9 +741,13 @@ fn open(
                 serde_json::to_string(&(region.0, format!("{key}:{ordinal}"))).unwrap()
             }
         };
-        let path = crate::resource::comma(runner.view_occurrences(node.id).map(step));
+        let path = crate::resource::comma(occurrences().map(step));
         optional(!path.is_empty(), || escape(&format!("[{path}]")))
-    });
+    } else if *resource_keys {
+        escape(&crate::resource::row_suffix(plan, occurrences()))
+    } else {
+        String::new()
+    };
     let live_key = |prefix: char| {
         live.then(|| format!(" data-k=\"{prefix}{}{suffix}\"", site.0))
             .unwrap_or_default()
@@ -751,10 +761,7 @@ fn open(
     let window = cold_mount
         .then(|| crate::list_window::pitch(plan, site))
         .flatten();
-    if cold_mount
-        && window.is_none()
-        && !(*split && crate::routes::split::pane(plan, site.0 as usize))
-    {
+    if cold_mount && window.is_none() && !(*split && split::pane(plan, site.0 as usize)) {
         if census.split_regions {
             page.region_site(site);
         }
@@ -815,7 +822,6 @@ fn open(
     } else {
         None
     };
-    let markup = row.or(constant.as_ref());
     let heading = heading_tag(node.props).map_err(|e| unsupported(e).range(range.clone()))?;
     let tag = heading.as_deref().unwrap_or(tag);
     if tag == "button" && node.props.bool(PropId::Destructive) == Some(true) {
@@ -983,18 +989,10 @@ fn open(
         ));
     }
     if *split && namespace == nodes::HTML && crate::resource::navigation_shell(plan, site) {
-        let top = node.child_nodes().any(|child| {
-            let key = child.props.str(PropId::NavigationKey);
-            key.is_some()
-                && runner
-                    .view_site(child.id)
-                    .is_some_and(|site| !outlet.covers(plan, site, key, census.pattern_cover))
+        let top = split::cold_shell_top(plan, runner, &node, |site, key| {
+            outlet.covers(plan, site, key, census.pattern_cover)
         });
-        attrs.push_str(if top {
-            " data-route-top=\"true\""
-        } else {
-            " data-route-top=\"false\""
-        });
+        attrs.push_str(&format!(r#" data-route-top="{top}""#));
         if !top {
             collect_links = false;
             if node.props.bool(PropId::Inert) != Some(true) {
@@ -1020,7 +1018,16 @@ fn open(
     let mut symbol = None;
     let mut region_link = None;
     let mut img_src_at = None;
-    for (id, value) in node.props.iter() {
+    let form = crate::active::events::form(plan, &authored);
+    let mut form_attrs = (form && *split && !plan.route_splits.is_empty()).then(String::new);
+    let visit = split
+        .then(|| split::cold_visit_key(plan, runner, &node, site))
+        .flatten();
+    let implied = visit
+        .as_ref()
+        .filter(|_| node.props.str(PropId::NavigationKey).is_none())
+        .map(|key| (PropId::NavigationKey, key));
+    for (id, value) in node.props.iter().chain(implied) {
         let key = format!("property {}:{}", site.0, id.name());
         census.want(key.clone());
         if census.drops(&key) {
@@ -1052,29 +1059,29 @@ fn open(
                         NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
                     ) => {}
                 PropId::NavigationKey if namespace == nodes::HTML => {
-                    use crate::routes::split;
                     let key = value.as_str();
                     let covered = outlet.covers(plan, site, key, census.pattern_cover);
                     let list = (split_root.as_deref() == key)
                         .then(|| split::width(plan, site.0 as usize))
                         .flatten();
-                    let decl_info = key
-                        .filter(|_| *split && !plan.route_splits.is_empty())
-                        .and_then(|k| {
-                            split::cold_decl_split_info(plan, runner, k, census.embed.is_some())
-                        });
-                    let decl_list = decl_info.and_then(|(spec, _, _)| spec);
-                    if *split && split::pane(plan, site.0 as usize) {
-                        split::append_cold_split_attrs(covered, decl_info, list, &mut attrs);
-                    }
-                    split::append_cold_modal_attrs(plan, site.0 as usize, &node, &mut attrs);
+                    let pane = *split && (implied.is_some() || split::pane(plan, site.0 as usize));
+                    let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
+                    let shown = pane
+                        && split::append_cold_split_attrs(
+                            plan,
+                            runner,
+                            visit.as_ref().and_then(|v| v.as_str()).or(key),
+                            census.embed.is_some(),
+                            covered,
+                            list,
+                            attrs,
+                        );
+                    split::append_cold_modal_attrs(plan, site.0 as usize, &node, attrs);
                     if covered {
                         page.covered = true;
                         collect_links = false;
-                        if (list.is_none() && decl_list.is_none())
-                            || split::cold_modal(plan, &node, runner)
-                        {
-                            attrs.push_if(!*split && list.is_none(), " data-route-pane");
+                        if !shown || split::cold_modal(plan, &node, runner) {
+                            attrs.push_if(!*split, " data-route-pane");
                             if node.props.bool(PropId::Inert) != Some(true) {
                                 interactive = false;
                                 attrs.push_str(" inert");
@@ -1090,8 +1097,8 @@ fn open(
                 PropId::NavigationKey => {}
                 PropId::NavigationSplit
                     if *split
-                        && crate::routes::split::width(plan, site.0 as usize).is_some()
-                        && !crate::routes::split::stack_root(&node, runner) =>
+                        && split::width(plan, site.0 as usize).is_some()
+                        && !split::stack_root(&node, runner) =>
                 {
                     return Err(unsupported(
                         "navigationSplit belongs on the stack's root visit pane",
@@ -1100,12 +1107,12 @@ fn open(
                     .into());
                 }
                 PropId::NavigationSplit
-                    if *split && crate::routes::split::is_placeholder(plan, site.0 as usize) =>
+                    if *split && split::is_placeholder(plan, site.0 as usize) =>
                 {
                     attrs.push_str(" data-route-split-empty=\"\"");
                 }
-                id if *split && crate::routes::split::owns_property(plan, site.0 as usize, id) => {}
-                id if crate::routes::split::browser_default(id, || value.as_str()) => {}
+                id if *split && split::owns_property(plan, site.0 as usize, id) => {}
+                id if split::browser_default(id, || value.as_str()) => {}
                 PropId::SemanticTag => {
                     if value.as_str() == Some("remote-surface") {
                         attrs.push_str(" data-exact-surface=\"remote\"");
@@ -1257,7 +1264,6 @@ fn open(
     );
     let in_dialog = tag == "dialog";
     let hero_visible = interactive && !in_dialog;
-    let form = crate::active::events::form(plan, &authored);
     if let Some(role) = part.wrapper {
         let hidden =
             crate::control_emission::pick(grouped::excluded(node), r#" aria-hidden="true""#);
@@ -1273,10 +1279,11 @@ fn open(
             page.cold.submit = true;
             attrs.push_str(" data-submit");
         }
-        page.html.push_str(&format!(
-            "<form novalidate style=\"{SUBMIT_FORM_STYLE}\"{}>",
-            live_key('f')
-        ));
+        let wrapper = form_attrs
+            .filter(|a| !a.is_empty())
+            .unwrap_or_else(|| format!(" style=\"{SUBMIT_FORM_STYLE}\""));
+        page.html
+            .push_str(&format!("<form novalidate{wrapper}{}>", live_key('f')));
     }
     if census.development {
         page.elements.insert(path.clone(), range);
@@ -1336,11 +1343,13 @@ fn open(
     if !cold_mount {
         if tag == "textarea" {
             crate::control::textarea_markup(&mut page.html, node.props.str(PropId::Value));
-        } else if let Some(markup) = markup {
-            census.layout_defaults.markdown.include(&markup);
+        } else if let Some(markup) = row.or(constant.as_ref()) {
+            census.layout_defaults.markdown.include(markup);
             let links = collect_links.then_some((*plan, &mut page.region_links));
+            // Content::data gives baked children keys local to their row.
+            let suffix = if row.is_some() { "" } else { &suffix };
             page.html
-                .push_str(&markup.html(live.then_some(site.0 as usize), links));
+                .push_str(&markup.html(live.then_some((site.0 as usize, suffix)), links));
         } else if matches!(
             node.node_type,
             NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
@@ -1427,11 +1436,8 @@ fn emit_window(
         total as f64 * window.pitch
     ));
     let mut occurrences = BTreeMap::new();
-    for row in collection
-        .rows
-        .iter()
-        .take_while(|row| row.index < window.cold_count(total))
-    {
+    let limit = window.cold_count(total);
+    for row in collection.rows.iter().take_while(|row| row.index < limit) {
         page.window_baked = true;
         let index = row.index;
         let child = runner
@@ -1456,6 +1462,8 @@ fn emit_window(
                 " style=\"position:absolute;inset-inline:0;top:{}px\"",
                 index as f64 * window.pitch,
             ));
+        } else if crate::list_window::contains_margin(child) {
+            page.html.push_str(" style=\"display:flow-root\"");
         }
         page.html.push('>');
         emit(child, index, page, context, collect_links, interactive);

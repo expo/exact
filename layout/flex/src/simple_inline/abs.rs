@@ -1,8 +1,8 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
 use super::support::{
-    scroll_axes, simple_childless_box, simple_max_content_width, SubtreeCheck, ALLOW_BLOCK,
-    ALLOW_GRID,
+    scroll_axes, simple_childless_box, simple_max_content_width, zero_gutter_overflow,
+    SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
 };
 use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
@@ -38,7 +38,8 @@ pub(super) fn abs_child_is_simple(
         };
         if !solver_ok
             || cinfo.has_leaf
-            || !non_scrolling_overflow(cs)
+            || !zero_gutter_overflow(cs)
+            || is_grid && !non_scrolling_overflow(cs)
             || (cs.size[0] == LengthValue::Auto
                 && (cs.inset[3] == LengthValue::Auto || cs.inset[1] == LengthValue::Auto)
                 && !shrinks_to_max_content(cs))
@@ -66,7 +67,6 @@ pub(super) fn place_simple_abs_children(
     parent_size: LayoutSize,
     [parent_padding, _]: [LayoutSides; 2],
     kids: &[NodeKey],
-    provisional: Option<EstimateRevision>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -106,7 +106,8 @@ pub(super) fn place_simple_abs_children(
             if abs.shrinks {
                 // The shrink-to-fit width is the max-content width when that fits
                 // (CSS Positioned Layout 3 §5.1); otherwise it reads min-content too.
-                if !shrinks_to_max_content(cs) || crate::intrinsic::holds_wrapping_column(tree, ch)
+                if !shrinks_to_max_content(cs)
+                    || crate::intrinsic::holds_wrapping_column(tree, ctx.arena, ch)
                 {
                     return None;
                 }
@@ -118,24 +119,15 @@ pub(super) fn place_simple_abs_children(
                 abs.space.available[0] = Available::Definite(w);
             }
             let slot = prev.map(|pf| (pf, placed.len()));
-            let reused = cold.reuse_child(ctx.arena, slot, (ch, &cinfo), &abs.space);
-            let (id, child_run) = if let Some((id, _)) = reused {
-                (id, 0)
-            } else {
-                let child_prev = slot.and_then(|(pf, i)| ctx.arena.prev_child_at(pf, i, ch));
-                let id = solve_child_container(
-                    ch,
-                    cs.display,
-                    &abs.space,
-                    provisional,
-                    ctx,
-                    cold,
-                    child_prev.map(|(id, _)| id),
-                    budget,
-                    depth,
-                    false,
-                )?;
-                (id, cold.last_serial())
+            let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &abs.space);
+            let (id, child_run) = match reused {
+                Ok((id, _)) => (id, 0),
+                Err(earlier) => {
+                    let id = solve_child_container(
+                        ch, cs.display, &abs.space, ctx, cold, earlier, budget, depth, false,
+                    )?;
+                    (id, cold.last_serial())
+                }
             };
             (id, child_run, ctx.arena.read_child(id, cs)?)
         };
@@ -160,7 +152,6 @@ pub(super) fn solve_abs_only_flex(
     s: &BoxStyle,
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
-    provisional: Option<EstimateRevision>,
     kids: &[NodeKey],
     abs_count: usize,
     ctx: &StepContext<'_>,
@@ -188,7 +179,6 @@ pub(super) fn solve_abs_only_flex(
         size,
         [c.metrics.padding, c.metrics.border],
         kids,
-        provisional,
         ctx,
         cold,
         budget,
@@ -221,7 +211,6 @@ pub(super) fn solve_abs_only_flex(
         padding: c.metrics.padding,
         border: s.border,
         children: placed.finish(),
-        provisional,
         ..Default::default()
     };
     let id = ctx

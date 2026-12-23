@@ -168,7 +168,11 @@ fn enclosed_navigation_fixture_publishes() {
         tabs = tabs.replacen(&tab, &route, 1);
     }
     let app = format!("{tabs}          column navigationSplit=\"placeholder\"\n");
-    publish("enclosed", &app, true);
+    publish_with("enclosed", &app, true, |out| {
+        let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(html.contains(r#"data-exact-visit="0""#));
+        assert!(html.contains(r#"data-exact-visit="1""#));
+    });
 }
 
 #[test]

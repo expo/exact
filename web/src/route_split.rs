@@ -13,6 +13,90 @@ pub(crate) fn pane(plan: &Plan, site: usize) -> bool {
         && !props::has_prop(plan, site, PropId::NavigationBack)
 }
 
+// A shared component body has no binding for the caller's visit. Only a use
+// directly in the stack supplies a pane. An intervening element owns it instead.
+pub(crate) fn visit_depth(plan: &Plan, site: &exact_plan::ComponentUsesRow) -> Option<u64> {
+    if plan.route_splits.is_empty() || site.parent.is_some() {
+        return None;
+    }
+    stack_depth(plan, site.arm)
+}
+
+fn stack_depth(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> Option<u64> {
+    for (depth, (_, id)) in plan.arm_path(arm).enumerate() {
+        let region = plan.region(id);
+        if region.kind == exact_plan::RegionKind::Each {
+            return crate::route_scroll::entries(plan, id, false).map(|_| depth as u64);
+        }
+        if region.parent.is_some() {
+            break;
+        }
+    }
+    None
+}
+
+// The navigation key selects a screen. The stack row identifies its visit.
+pub(crate) fn visit_attr(
+    plan: &Plan,
+    scope: &crate::expr::Scope,
+    arm: Option<exact_plan::ArmsId>,
+    key: &str,
+) -> String {
+    let id = stack_depth(plan, arm)
+        .and_then(|depth| scope.row_item(plan, depth))
+        .map(|entry| format!("{entry}[0]"));
+    format!("'data-exact-visit':{}", id.as_deref().unwrap_or(key))
+}
+
+pub(crate) fn cold_visit_key(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    node: &SsrNode<'_>,
+    site: exact_plan::NodesId,
+) -> Option<exact_kernel_style::PropValue> {
+    use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
+    let mut visit = node.props.str(PropId::NavigationKey).is_some();
+    if plan.route_splits.is_empty()
+        || !visit && crate::mode::parent(plan, &plan.node(site)).is_some()
+    {
+        return None;
+    }
+    for step in runner.view_occurrences(node.id).rev() {
+        match step {
+            Component(id) => visit = visit_depth(plan, plan.component_use(id)).is_some(),
+            Row(region, Value::Number(id), _) if visit => {
+                crate::route_scroll::entries(plan, region, false)?;
+                // A slot fill has its caller's frames but a different DOM parent.
+                let stack = plan.region(region);
+                let host = crate::mode::dom_parent(plan, stack.parent, stack.arm);
+                return (node.parent.and_then(|id| runner.view_site(id)) == host)
+                    .then(|| id.to_string().into());
+            }
+            Row(..) => return None,
+        }
+    }
+    None
+}
+
+pub(crate) fn cold_shell_top(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    node: &SsrNode<'_>,
+    covered: impl Fn(exact_plan::NodesId, Option<&str>) -> bool,
+) -> bool {
+    node.child_nodes().any(|child| {
+        let Some(site) = runner.view_site(child.id) else {
+            return false;
+        };
+        let shared = cold_visit_key(plan, runner, &child, site);
+        let key = child
+            .props
+            .str(PropId::NavigationKey)
+            .or_else(|| shared.as_ref()?.as_str());
+        key.is_some() && !covered(site, key)
+    })
+}
+
 pub(crate) fn default_binding(
     plan: &exact_plan::Plan,
     prop: PropId,
@@ -294,7 +378,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         style.push_str(
             "}[data-route-top=false]{visibility:hidden;pointer-events:none}\
 [data-route-split-empty]{display:none}\
-[data-route-split-host],:has(>[data-route-top]){container:exact-split/inline-size;min-inline-size:0}",
+[data-route-split-host],:has(>[data-exact-visit]){container:exact-split/inline-size;min-inline-size:0}",
         );
         let resizable = has_resizable(plan);
         if resizable {
@@ -468,15 +552,12 @@ fn visit_route_name(value: &Value) -> Option<&str> {
 
 /// Cold SSR column assignment for declarative `plan.route_splits` (`LLP 1212.002` D2).
 /// Returns `(Some((width, min_width)) if this visit is a split list column, col_index, fold_hide)`.
-pub(crate) fn cold_decl_split_info(
+fn cold_decl_split_info(
     plan: &Plan,
     runner: &DevStyleSnapshot,
     key: &str,
     embed: bool,
 ) -> Option<(Option<(u32, u32)>, usize, bool)> {
-    if plan.route_splits.is_empty() {
-        return None;
-    }
     let stack = selected_stack(plan, runner)?;
     let split_for = |r_idx: usize| {
         plan.route_splits
@@ -504,26 +585,41 @@ pub(crate) fn cold_decl_split_info(
             owner.get_or_insert(index);
             previous = route;
         }
-        if found.is_none() && visit_key(entry).as_deref() == Some(key) {
-            found = Some((i + 1 == stack.len(), route.map_or(0, |_| column), route));
+        if let Some((_, selected, pane)) = &mut found {
+            if *selected == column {
+                *pane = None;
+            }
+        } else if visit_key(entry).as_deref() == Some(key) {
+            found = Some((i + 1 == stack.len(), column, route));
         }
     }
     let (top, selected, route) = found?;
-    let spec = route
-        .filter(|_| top || selected < column)
-        .and_then(split_for)
-        .map(|s| (s.width, threshold(s)));
+    let spec = route.and_then(split_for).map(|s| (s.width, threshold(s)));
     let fold_hide = !embed && !top && spec.is_some() && selected == 0 && column >= 2;
     Some((spec, selected, fold_hide))
 }
 
+/// A covered list can still paint beside its detail at the wide breakpoint.
 pub(crate) fn append_cold_split_attrs(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    key: Option<&str>,
+    embed: bool,
     covered: bool,
-    decl_info: Option<(Option<(u32, u32)>, usize, bool)>,
     list: Option<f64>,
     attrs: &mut String,
-) {
+) -> bool {
     use std::fmt::Write;
+    let decl_info = key
+        .filter(|_| !plan.route_splits.is_empty())
+        .and_then(|key| {
+            let _ = write!(
+                attrs,
+                r#" data-exact-visit="{}""#,
+                crate::projection::escape(key)
+            );
+            cold_decl_split_info(plan, runner, key, embed)
+        });
     let _ = write!(attrs, " data-route-top=\"{}\"", !covered);
     if let Some((spec, col, fold_hide)) = decl_info {
         if let Some((w, min_w)) = spec {
@@ -531,9 +627,12 @@ pub(crate) fn append_cold_split_attrs(
         }
         let _ = write!(attrs, " data-route-col=\"{col}\"");
         attrs.push_if(fold_hide, " data-route-split-fold-hide=\"\"");
-    } else if let Some(width) = list {
+        return spec.is_some();
+    }
+    if let Some(width) = list {
         let _ = write!(attrs, " data-route-list=\"{width}\"");
     }
+    list.is_some()
 }
 
 pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String> {
@@ -640,10 +739,17 @@ pub(crate) fn runtime_for(
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
-    // A visit can be a form, and a field in it with the id `style` hides the form's own `style`.
     let mut source = include_str!("route-split.js").to_owned();
     // Inner markers (`split-tabs`, `split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
     for (choice, selected) in [
+        // A field named style shadows its form's CSS declaration.
+        (
+            "split-form",
+            decl_split
+                && plan
+                    .view_nodes()
+                    .any(|(_, node)| crate::active::events::form(plan, &node)),
+        ),
         ("split-tabs", super::tab_contexts(plan)),
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),

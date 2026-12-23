@@ -107,10 +107,8 @@ async function enclosed(evaluate,send){
   const point=await evaluate(`(()=>{const b=get('press-${name}')?.getBoundingClientRect();return b?{x:b.x+b.width/2,y:b.y+b.height/2}:null;})()`);
   if(point)for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
   for(const url of trail)await evaluate(`document.body.routeCheck.move('push','${url}')`);
-  dividers.push(await evaluate(`[...document.querySelectorAll('[role=separator]')].map(n=>{
-   const panel=n.closest('[role=tabpanel]');
-   return [panel.id, panel.querySelectorAll('[data-route-list]').length, n.getBoundingClientRect().x + n.offsetWidth/2];
-  })`));
+  dividers.push(await evaluate(`Array.from(document.querySelectorAll('[role=separator]'), n =>
+    [n.closest('[role=tabpanel]').id, document.querySelectorAll('[data-route-list]').length, n.offsetLeft + n.offsetWidth/2])`));
  }
  const visits=await evaluate('document.body.routeCheck.frame().visits.map(([,url])=>url)');
  return {states,dividers,visits,last:await read()};
@@ -232,7 +230,7 @@ for(const variant of ['shared','local','timed']){
   const run=(mutate,refuse=false)=>page(name,e=>signup(e,refuse),source=>{
    expect(source).toContain('const loadNav=');
    expect(source).not.toContain('function routeFocus(');
-   const checked=once(mutate(source),'location.assign(event.destination.url);','pageErrors.push(error.message);');
+   const checked=once(mutate(source),'event.signal.aborted)location.reload();','event.signal.aborted)pageErrors.push(error.message);');
    return once(checked,'turn.error=error;', 'turn.error=error;pageErrors.push(error.message);');
   },"!!document.querySelector('[data-testid=vip-input]')");
   const submissions=afterBlur=>[[['POST','/',false],['POST','/order',afterBlur],['POST','/',true]],'Joined 3',[]];
@@ -343,7 +341,7 @@ async function storefrontLinks(){
 test('deferred links preserve Back and Forward and the pending address during input',async()=>{
  // A fallback download can intercept the same URL again and hide the first failure.
  const run=mutate=>page('blur-store',evaluate=>evaluate(`(${storefrontLinks})()`),s=>once(mutate(s),
-  'location.assign(event.destination.url);','pageErrors.push(error.message);'),
+  'event.signal.aborted)location.reload();','event.signal.aborted)pageErrors.push(error.message);'),
   "!!document.querySelector('[data-testid=vip-input]')");
  const order=['/order','/order','order'];
  const result=await run(s=>s);
