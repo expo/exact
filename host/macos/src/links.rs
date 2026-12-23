@@ -251,7 +251,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 selected.viewport, "int32_t", "resize_with_insets",
                     "void *, float, float, float, ExactSafeAreaInsets" => "let exact_session_resize_with_insets";
                 selected.viewport, "bool", "viewport_cover", "void *" => "let exact_session_viewport_cover";
-                selected.navigation_scroll, "bool", "navigation_clearance",
+                selected.navigation_scroll || selected.editor_padding, "bool", "navigation_clearance",
                     "void *, uint64_t, uint32_t, ExactNavigationClearance *" => "let exact_session_navigation_clearance";
             }
         } else {
@@ -629,6 +629,16 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   return NSEdgeInsets(top: CGFloat(row.top), left: CGFloat(row.left), bottom: CGFloat(row.bottom), right: CGFloat(row.right))
 }"#], "NSEdgeInsets()";
     }
+    swift_sources!(swift; selected.editor_padding && !selected.origin => [r#"@MainActor func creditEditorPadding(_ area: SceneTextAreaView, _ clip: NSEdgeInsets, _ edges: inout NSEdgeInsets) {
+  guard let host = area.host, let session = host.session, let snapshot = host.snapshot else { return }
+  var value = ExactNavigationClearance()
+  guard exact_session_navigation_clearance(session, snapshot.header.revision, area.nodeId, &value) else { return }
+  edges.top -= min(max(0, clip.top), CGFloat(value.credit.top))
+  edges.left -= min(max(0, clip.left), CGFloat(value.credit.left))
+  edges.bottom -= min(max(0, clip.bottom), CGFloat(value.credit.bottom))
+  edges.right -= min(max(0, clip.right), CGFloat(value.credit.right))
+}
+"#]);
     hooks! { swift, selected.field && selected.native_hints;
         "snapshotFieldHints(_ snapshot: Snapshot, _ id: UInt32) -> MacFieldHints?" => [r#"{
   guard let row: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return nil }

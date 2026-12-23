@@ -65,7 +65,7 @@ struct MacWritingSettings: Equatable {
       scroll.borderType = border
       scroll.drawsBackground = !bare
     }
-    scroll.textArea.applyContentBox(edges, bare: bare)
+    scroll.textArea.applyContentBox(edges, in: scroll)
   } else {
     return
   }
@@ -422,8 +422,10 @@ class SceneTextAreaView: NSTextView {
     return NSPoint(x: edges.left, y: edges.top)
   }
 
-  func applyContentBox(_ edges: NSEdgeInsets, bare: Bool) {
-    let custom = bare || !NSEdgeInsetsEqual(edges, NSEdgeInsets())
+  func applyContentBox(_ padding: NSEdgeInsets, in scroll: SceneTextAreaScroll) {
+    let custom = scroll.borderType == .noBorder || !NSEdgeInsetsEqual(padding, NSEdgeInsets())
+    var edges = padding
+    creditEditorPadding(self, scroll.contentView.contentInsets, &edges)
     if contentEdges.map({ custom && NSEdgeInsetsEqual($0, edges) }) ?? !custom { return }
     contentEdges = custom ? edges : nil
     // TextKit tracks the available size with two equal insets. Use the
@@ -674,6 +676,8 @@ extension NSTextView {
   }
 }
 
+private func creditEditorPadding(_: some NSTextView, _: NSEdgeInsets, _: inout NSEdgeInsets) {}
+
 final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
   // Mounted scroll views always have a document. AppKit can still ask
@@ -771,6 +775,9 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     super.layout()
     edgeLayers?.layout(self)
     guard let textArea = documentView as? SceneTextAreaView else { return }
+    if !NSEdgeInsetsEqual(clip.contentInsets, prior), let snapshot = textArea.host?.snapshot {
+      textArea.applyContentBox(macFieldInsets(snapshot, textArea.nodeId), in: self)
+    }
     if clip.contentInsets.bottom > prior.bottom, visible.minY > -prior.top,
       abs(visible.maxY - prior.bottom - clip.documentRect.maxY)
         < clip.convertFromBacking(NSSize(width: 1, height: 1)).height
