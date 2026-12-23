@@ -477,6 +477,10 @@ fn linked_lengths_round_trip_only_on_sizes_and_positions_with_a_finite_term() {
     for property in [
         StylePropId::HEIGHT,
         StylePropId::WIDTH,
+        StylePropId::MIN_WIDTH,
+        StylePropId::MIN_HEIGHT,
+        StylePropId::MAX_WIDTH,
+        StylePropId::MAX_HEIGHT,
         StylePropId::TOP,
         StylePropId::RIGHT,
         StylePropId::BOTTOM,

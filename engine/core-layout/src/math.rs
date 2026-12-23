@@ -96,6 +96,10 @@ impl MathEnv<'_> {
     }
 
     fn font_percent(&self, amount: f64) -> Option<f64> {
+        // A box reaches scalar evaluation only when no term reads a basis.
+        if self.font.is_none() && amount == 0. {
+            return Some(0.);
+        }
         let (parent, _) = self.font?;
         self.mark_font(|r| r.reads_parent = true);
         Some(f64::from(parent) * amount / 100.)

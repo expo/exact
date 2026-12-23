@@ -228,6 +228,37 @@ fn evaluate(
 }
 
 impl CalcTable {
+    /// Add a released edge outside the comparison. Its header encodes the
+    /// operator, so only a linear entry can have its pixel field adjusted.
+    pub(crate) fn offset_comparison(&mut self, id: CalcId, extra: LayoutUnit) -> Option<CalcId> {
+        let start = id.0 as usize;
+        if !is_header(&self.expressions[start]) {
+            return None;
+        }
+        let (_, end) = walk(
+            &self.expressions,
+            start,
+            false,
+            &mut |_, _| (),
+            &|_, _, _| (),
+        );
+        let root = CalcId(
+            self.expressions
+                .len()
+                .try_into()
+                .expect("calc table exhausted"),
+        );
+        self.expressions.reserve(end - start + 2);
+        self.expressions
+            .push(header(Operation::Binary(CalcOperator::Add), 2));
+        self.expressions.extend_from_within(start..end);
+        self.expressions.push(CalcExpression {
+            px: extra.to_f64(),
+            ..Default::default()
+        });
+        Some(root)
+    }
+
     /// Install a calculation only if its final dimension is a length.
     pub fn insert_length(&mut self, value: CalcValue) -> Result<CalcId, &'static str> {
         if value.length_power() != 1 {

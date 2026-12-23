@@ -852,15 +852,15 @@ component App:
         "{links}"
     );
     assert!(
-        links.contains("Op::LocalInset(0)") && links.contains("Op::Env(1,"),
+        links.contains("Op::LocalInset(0)") && links.contains("Op::EnvInset(1)"),
         "{links}"
     );
     assert_eq!(links.matches("Op::InputPx").count(), 2);
-    assert!(!links.contains("Op::Env(2,"));
+    assert!(!links.contains("Op::EnvInset(2)"));
 }
 
 #[test]
-fn a_partial_position_calculation_does_not_select_a_reader() {
+fn native_products_refuse_a_partial_position_calculation() {
     let source = r#"
 component App:
   state gap = 12
@@ -868,21 +868,28 @@ component App:
   view:
     view position="absolute" top=`calc(env(safe-area-inset-top) + ${gap}px)${suffix}`
 "#;
-    let links = exact_core_link::emit_tier2(&contract::compile(source).unwrap()).unwrap();
-    assert!(!links.contains("Op::InputPx"));
-    assert!(!links.contains("enable_insets"));
+    let plan = contract::compile(source).unwrap();
+    for result in [
+        exact_core_link::emit_tier2(&plan),
+        exact_core_link::emit_android(&plan),
+        exact_core_link::emit_uikit(&plan, false, false, true, false),
+        exact_core_link::emit_appkit(&plan, false, false, true, false),
+    ] {
+        let problem = result.unwrap_err();
+        assert!(problem.contains("top") && problem.contains("calc()") && problem.contains("px"));
+    }
 }
 
 #[test]
 fn pull_offset_accepts_one_finite_css_number_only() {
     let term = |text: &str| {
-        exact_core_plan::math_px(&exact_plan::Value::str(text), "calc(50cqh - ", "px)", true)
+        exact_core_plan::math_px(&exact_plan::Value::str(text), "calc(50cqh - ", "px)")
             .map(f64::from_le_bytes)
     };
     assert_eq!(term("calc(50cqh - 0px)").map(f64::to_bits), Some(0));
     assert_eq!(term("calc(50cqh - -0px)").map(f64::to_bits), Some(0));
-    assert_eq!(term("calc(50cqh - -.125px)"), Some(0.125));
-    assert_eq!(term("calc(50cqh - 1.234567891e1px)"), Some(-12.34567891));
+    assert_eq!(term("calc(50cqh - -.125px)"), Some(-0.125));
+    assert_eq!(term("calc(50cqh - 1.234567891e1px)"), Some(12.34567891));
     for invalid in ["1.", "NaN", "inf", "1e500", "", "1px + 2", " 12", "1e"] {
         assert_eq!(term(&format!("calc(50cqh - {invalid}px)")), None);
     }

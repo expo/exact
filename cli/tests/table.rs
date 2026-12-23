@@ -8,6 +8,8 @@ mod android;
 mod authored;
 #[path = "table/ios.rs"]
 mod ios;
+#[path = "table/lengths.rs"]
+mod lengths;
 #[path = "table/macos.rs"]
 mod macos;
 #[path = "support/mobile.rs"]

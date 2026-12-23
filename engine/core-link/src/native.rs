@@ -333,6 +333,10 @@ pub(super) fn admit_product(
     sites: &mut Vec<AdmissionSite>,
 ) -> Result<(Admission, u32), String> {
     sites.clear();
+    if let Some(issue) = super::box_math_refusals(plan).next() {
+        sites.extend(issue.sites);
+        return Err(format!("{} {}", issue.message, issue.repair));
+    }
     let host = target.presenter();
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;

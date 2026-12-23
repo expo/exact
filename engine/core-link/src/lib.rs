@@ -42,7 +42,7 @@ pub use post_stream::PostStream;
 mod predicates;
 pub mod reader;
 mod style;
-pub use style::app_accent;
+pub use style::{app_accent, box_math_refusals};
 pub mod tier2;
 
 pub use development::development;
@@ -966,7 +966,7 @@ fn style_entries(
                     format!("Set(Inset(exact_core::style_ir::{v:?}))")
                 }
                 Declaration::Set(StyleValue::Math(orig_id)) => {
-                    let local_id = link_math(style::math::Source::Dimension(orig_id, None), &mut insets)?;
+                    let local_id = link_math(style::math::Source::Dimension(orig_id), &mut insets)?;
                     format!("Set(Math({local_id}))")
                 }
                 Declaration::Set(v) => format!("Set({v:?})"),
@@ -1218,21 +1218,27 @@ fn style_entries(
                         continue;
                     }
                     if let Some(v) = exact_core_plan::fixed_template(p, &b) {
-                        if let Some(
-                            d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_)),
-                        ) = parse_fn(p, &b, &v)
-                        {
-                            arm(&v, d)?;
-                            continue;
+                        if let Some(d @ Declaration::Set(value)) = parse_fn(p, &b, &v) {
+                            if matches!(value, StyleValue::Math(_) | StyleValue::Inset(_))
+                                || v.as_str()
+                                    .and_then(exact_kernel_style::style::calc::math_function)
+                                    .is_some()
+                            {
+                                arm(&v, d)?;
+                                continue;
+                            }
                         }
                     }
                     style::open_padding(p, &b, parse_fn, &mut arm)?;
-                    for term in style::open_lengths(p, &b, parse_fn)? {
-                        let (prefix, suffix, subtract) = (term.prefix, term.suffix, term.subtract);
+                    let lengths = style::open_lengths(p, &b, parse_fn).ok()?;
+                    for (v, d) in lengths.fixed {
+                        arm(&v, d)?;
+                    }
+                    for (prefix, suffix, source) in lengths.terms {
                         table_choices.insert(binding);
-                        let root = u16::try_from(link_math(term.source, &mut insets)?).ok()?;
+                        let root = u16::try_from(link_math(source, &mut insets)?).ok()?;
                         open_values.insert(format!(
-                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::math_px(v, {prefix:?}, {suffix:?}, {subtract}) {{ return Some(Set(MathPx({root}, px))); }} }}",
+                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::math_px(v, {prefix:?}, {suffix:?}) {{ return Some(Set(MathPx({root}, px))); }} }}",
                             b.id, b.written
                         ));
                     }

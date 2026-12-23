@@ -487,6 +487,17 @@ pub(super) fn check_source(
                 _ => {}
             }
         }
+        if matches!(host, "ios" | "macos" | "android") {
+            for issue in exact_core_link::box_math_refusals(&plan) {
+                let ranges = admit::refusal_ranges(&ctx, Some(&issue.key), &issue.sites);
+                findings.push(admit::host_finding(
+                    issue.message,
+                    Some(issue.key),
+                    Some(issue.repair),
+                    ranges,
+                ));
+            }
+        }
         let engine_admitted = gaps.is_none() && !findings.iter().any(is_error);
         let mut ios_refusals = Vec::new();
         if host == "ios" {

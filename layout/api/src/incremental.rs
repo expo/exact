@@ -414,9 +414,16 @@ impl LayoutJob {
         added: LayoutUnit,
         least: LayoutUnit,
     ) -> LengthValue {
-        let calc = &self.tree.calc;
+        if added == LayoutUnit::ZERO {
+            return value;
+        }
+        let calc = &mut self.tree.calc;
+        if let LengthValue::Calc(id) = value {
+            if let Some(grown) = calc.offset_comparison(id, added) {
+                return LengthValue::Calc(grown);
+            }
+        }
         let sum = match value {
-            _ if added == LayoutUnit::ZERO => return value,
             LengthValue::Auto => added,
             LengthValue::Px(_) => match resolve_length(value, None, calc) {
                 Ok(Some(own)) => own.max(least) + added,

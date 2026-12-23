@@ -37,3 +37,67 @@ fn list_length_selects_a_calculated_width_on_mount_and_update() {
     );
     assert_eq!(WITH.selection() ^ WITHOUT.selection(), GUARD_CALLS);
 }
+
+#[test]
+fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/box-math.links.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/box-math.plan"))).unwrap();
+    let mut dynamic = CoreEngine::new(&plan, 7, measured()).unwrap();
+    let mut product = CoreEngine::<
+        { L.data.is_some() },
+        { edits(&L) },
+        { routes(&L) },
+        { L.selection() },
+    >::product(&plan, 7, measured(), L)
+    .unwrap();
+
+    let mut scenes = [Snapshot::default(), Snapshot::default()];
+    for step in 0..2 {
+        fn advance(engine: &mut impl Engine, scene: &mut Snapshot, step: usize) {
+            if step == 0 {
+                engine.open("/").unwrap();
+            } else {
+                let node = find(engine, "update");
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            drain_scene(engine, scene);
+        }
+        advance(&mut dynamic, &mut scenes[0], step);
+        advance(&mut product, &mut scenes[1], step);
+        for (id, widths) in [
+            ("third", [97.453125, 0.]),
+            ("eighth", [48., 35.]),
+            ("cap", [9.1875, 106.65625]),
+            ("root", [7.796875, 0.]),
+            ("first", [169.1875, 301.6875]),
+            ("after", [142.796875, 10.296875]),
+            ("derive", [70.796875, 0.]),
+            ("call", [5., 5.]),
+            ("zero", [9.1875, 141.6875]),
+            ("compare", [0., 0.]),
+            ("bounds", [9.1875, 106.65625]),
+            ("precision", [1., 0.]),
+            ("choice", [184., 17.]),
+            ("saved", [95., 126.]),
+            ("release", [298., 285.]),
+            ("release-cap", [29.1875, 132.]),
+        ] {
+            let frame = |scene: &Snapshot, key| {
+                let n = scene.item(key).unwrap().node;
+                [n.x, n.y, n.width, n.height]
+            };
+            let want = frame(&scenes[0], find(&mut dynamic, id));
+            let got = frame(&scenes[1], find(&mut product, id));
+            assert_eq!(got, want, "{id} at step {step}");
+            assert_eq!(got[2], widths[step], "{id} at step {step}");
+            match id {
+                "call" => assert_eq!(got[..2], [[150.796875, 1.], [18.296875, -131.5]][step]),
+                "zero" => assert_eq!(got[3], [16., 19.][step]),
+                "bounds" => assert_eq!(got[3], [8., 15.][step]),
+                "compare" => assert_eq!(got[3], [9.1875, 141.6875][step]),
+                _ => {}
+            }
+        }
+    }
+}
