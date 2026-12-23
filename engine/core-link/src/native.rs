@@ -382,15 +382,12 @@ pub(super) fn supports_open_paint(
 ) -> bool {
     use exact_core_plan::paint::PaintField as F;
     field.is_some_and(F::supports_open_scalar)
-        || host == AdmissionHost::AndroidCanvas && field == Some(F::CaretColor)
-        || host == AdmissionHost::AppKit
-            && (id == StyleId::PlaceholderColor
-                || matches!(
-                    field,
-                    Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
-                ))
-        || host == AdmissionHost::AndroidCanvas
-            && matches!(field, Some(F::Fill | F::Stroke | F::ColorScheme))
+        || host == AdmissionHost::AppKit && id == StyleId::PlaceholderColor
+        || matches!(host, AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
+            && matches!(
+                field,
+                Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
+            )
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
