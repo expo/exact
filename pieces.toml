@@ -643,6 +643,7 @@ grow = [
   [226, "Derive PRODUCT_NAME and NFC Unicode XID Swift module names, ICU case-folded APFS checks, XML 1.0 plist validation for linked and stamped bundles, manifest_display_entry, and parameterized UISceneDelegateClassName."],
   [199, "Validate manifest background_tasks once to derive UIBackgroundModes and deduplicated physical BGTaskSchedulerPermittedIdentifiers slots while leaving plain apps unchanged (LLP 1266.003)."],
   [14, "Emit the development or production APS environment for push registration (LLP 1209.003 D1)."],
+  [27, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
 ]
 
 [[piece]]
@@ -1457,6 +1458,7 @@ grow = [
   [9, "Let focus() reach an editor inside a pointer-events=\"none\" wrapper, while hidden, inert and disabled ancestors still refuse."],
   [7, "Refresh the pop guard when leading bar items change, through a stub that links nothing in apps without Back guards."],
   [131, "An iOS app can present a picker from the sheet that received the press and discard the reply when its draft goes away."],
+  [59, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
 ]
 
 [[piece]]
