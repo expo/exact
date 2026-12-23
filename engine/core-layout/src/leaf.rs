@@ -35,7 +35,7 @@ pub(crate) struct CoreLeaf {
     // A natural size can be known before the first minimum-width question.
     intrinsic: Cell<Option<(Measurement, Option<i32>)>>,
     /// The first line's baseline from the content top as the host last measured it,
-    /// which the box's own baseline (held inside its height) does not state.
+    /// which a control's own baseline (held inside its height) does not state.
     pub(crate) first_line: Cell<i32>,
 }
 
@@ -123,7 +123,11 @@ impl CoreLeaf {
         };
         let with_baseline = |w, h, baseline: LayoutUnit| {
             let mut m = constrained(w, h);
-            m.baseline = Some(baseline.min(m.size[1]));
+            m.baseline = Some(if self.baseline_stays_in_box() {
+                baseline.min(m.size[1])
+            } else {
+                baseline
+            });
             m
         };
         let control = |w, h| with_baseline(u(w), u(h), u(h));
@@ -449,6 +453,10 @@ impl MeasureLeaf for CoreLeaf {
         use LayoutKind::{Image, NativeView, Svg, Video, WebView};
         !matches!(self.kind, Image | Svg | WebView | Video | NativeView)
             && !self.measurer.borrow().uses_custom_measurer()
+    }
+
+    fn baseline_stays_in_box(&self) -> bool {
+        !matches!(self.kind, LayoutKind::Text | LayoutKind::AbsentText)
     }
 
     fn width_invariant_from(&self) -> Option<LayoutUnit> {
