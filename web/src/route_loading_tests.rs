@@ -130,13 +130,6 @@ fn a_required_route_leaves_the_page_that_carried_it() {
         "{}",
         listed.result["route_loading"]
     );
-    // The module that follows the link names the one root its visits share.
-    let navigation = std::fs::read_dir(temp.path().join("site/regions"))
-        .unwrap()
-        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
-        .find(|module| module.contains("handleLink"))
-        .unwrap();
-    assert!(navigation.contains("const routeRoot=routeRows[0];"));
     // The page nobody listed still answers a press without a fetch.
     let index = read(&temp, "index.html");
     assert!(index.contains("addEventListener") && !index.contains("import(\"regions/"));

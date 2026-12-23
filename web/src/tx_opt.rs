@@ -738,11 +738,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // In an app with a password, the rules that keep private rows out of history come next.
     let scope_part = take(&["function routeShape(", "const routeTop="], "routeTop")?;
     let (_, private_rules) = split_scope(scope_part)?;
-    // The page's own session declares the rest of this section, but not the single root.
-    let root = take(&["function routeMove("], "routeMove")?
-        .split_once("const routeRoot=")
-        .and_then(|(_, rest)| rest.split_once(';'))
-        .map_or_else(String::new, |(root, _)| format!("const routeRoot={root};"));
+    take(&["function routeMove("], "routeMove")?;
     let move_part =
         take(&["let nav="], "let nav")?.replacen("function routeMove(", "function _routeMove(", 1);
 
@@ -819,7 +815,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     );
 
     Ok(format!(
-        "(()=>{{const launch=nav;{codec_part}{root}{private_rules}{local_decls}{move_part}{write_record_part}{stamp_part}{tail_part}{href_code}\
+        "(()=>{{const launch=nav;{codec_part}{private_rules}{local_decls}{move_part}{write_record_part}{stamp_part}{tail_part}{href_code}\
 routeMove=_routeMove;routeHref=_routeHref;routeCommitFn=_routeCommit;\
 return {{async handleLink(event,url,owner,seq){{let destination;try{{destination=routeURL(url.pathname+url.search).url;}}catch(error){{event.preventDefault?.();routeInput(url.pathname+url.search,owner);return;}}const target=routeURL(destination).row.name;await regionLoad(target);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;routeInput(destination,owner);}},onEntryChange}};}})()"
     ))
@@ -991,8 +987,6 @@ fn mutation_handler(plan: &Plan, census: &mut crate::census::Census, index: usiz
     format!("({})=>{{{body}}}", crate::window_mode::argument(plan))
 }
 
-/// The navigation has committed its URL when this runs, so a route that fails to load reloads
-/// that URL as a document. Assigning it again would be intercepted again.
 pub(crate) const TX_NAV_HANDLER: &str = concat!(
     "async handler(){const seq=++regionNavSeq;try{",
     "await regionLoad(routeURL(destination).row.name);",
