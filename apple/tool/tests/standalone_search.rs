@@ -182,6 +182,9 @@ final class Snapshot {
     !inert(id) && node(id)?.generation == generation
   }
   func shown(_ target: ExactSceneTarget) -> ShownTarget? { ShownTarget(target: target) }
+  func nativeTarget(_ id: UInt32) -> ExactSceneTarget? {
+    node(id).map { ExactSceneTarget(revision: 1, node: id, generation: $0.generation) }
+  }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
     case .fieldhints: return hints[id] as? T
@@ -192,10 +195,20 @@ final class Snapshot {
   }
 }
 
+extension SessionView {
+  @discardableResult func nativeInput(
+    _ target: ExactSceneTarget, _ kind: SceneNativeEvent, request: UInt64, value: String
+  ) -> Bool {
+    if kind == .compositionend { completions.append(value) }
+    return true
+  }
+}
+
 final class SessionView: UIView {
   let textAreaSelections = TextAreaSelections()
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var postedTexts: [(UInt32, String)] = []
+  var completions: [String] = []
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var adoptedPromptFields = Set<UInt32>()
@@ -361,6 +374,12 @@ struct Runner {
     host.writeTextInput(1, field, "wxyz", from: nil, source: .assignment)
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
     check(field.text == "wxyz", "keep a longer assignment after a composition")
+    snap.hints[1]!.editor_events = 2
+    compose()
+    host.textInputDidChangeSelection(field)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+    check(host.completions == ["helhel"], "report the limited composition as completed")
+    snap.hints[1]!.editor_events = 0
 
     // UIKit can end editing in the same turn as the composition, before any callback.
     snap.nodes[1] = makeNode(1, flags: SceneFlag.editable | SceneFlag.fieldPolicy | SceneFlag.fieldChange)
@@ -669,6 +688,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         let mut source = exact_apple_tool::build::standalone_search_hooks(padded);
         source.push_str(include_str!("../../controls/FieldLength.swift"));
         source.push_str(include_str!("../../swift/FieldCompletionReturn.swift"));
+        source.push_str(include_str!("../../swift/CompositionEnd.swift"));
         source.push_str(include_str!("../../swift/SearchField.swift"));
         let field = swift.join("Field.swift");
         let font = swift.join("SearchFont.swift");
@@ -721,6 +741,14 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
                 )),
             ),
             "post the limited composition at the end of editing",
+        ),
+        (
+            compile(
+                "completion",
+                false,
+                Some(("      self.settleFieldLength(input)\n", "")),
+            ),
+            "report the limited composition as completed",
         ),
         (
             compile("return", false, Some(("    settleFieldLength(field)\n", ""))),

@@ -679,6 +679,8 @@ fn build_at(
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         hooks.field_selection = hooks.field && enabled(selection::field_selection);
         own.config.selection_events = hooks.field_selection;
+        own.config.composition = hooks.field
+            && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
         own.config.field_length = origin.is_none() && enabled(selection::field_length);
         flags.field_policy = own.config.field_length || enabled(selection::field_policy);
         let resident_submit = is_resident && !canvas;
@@ -702,10 +704,10 @@ fn build_at(
             hooks.field_keys = is_resident || selection::window_keys(&plan);
             hooks.hover = is_resident || selection::listens(&plan, EventKind::Hover);
         }
-        flags.field_input = reloadable
+        let field_input = reloadable
             || own.config.field_length
-            || flags.field_change
             || selection::field_handles(&plan, EventKind::Input);
+        flags.field_input = field_input || flags.field_change || own.config.composition;
         hooks.select_gestures(&plan, &own, resident);
         own.config.gestures = hooks.gestures;
         let separator_keys = resident_submit || selection::separator_keys(&plan);
@@ -715,7 +717,8 @@ fn build_at(
         let input_controls =
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
         let direct_input = hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;
-        let native_interactions = direct_input || keys || hooks.gesture_commits || search;
+        let native_interactions =
+            direct_input || keys || hooks.gesture_commits || search || own.config.composition;
         captured_inputs::add_event_sources(
             &mut sources,
             &plan,
@@ -1170,7 +1173,8 @@ fn build_at(
                 hooks.gesture_commits && !account,
             ],
         );
-        hooks.fields_acceptance = development && app == "apple-fields";
+        hooks.fields_acceptance =
+            development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "swift/FieldKeys");
         sources.swift(hooks.hover, "swift/Hover");
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");

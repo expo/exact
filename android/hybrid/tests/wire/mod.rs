@@ -53,6 +53,8 @@ pub struct Node {
     pub content_width: f32,
     pub content_height: f32,
     pub background: u32,
+    pub light_icons: Option<bool>,
+    pub shadow: Option<([f32; 4], u32)>,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -339,10 +341,25 @@ impl Mirror {
                 node.test_id = r.string();
                 node.image_url = r.string();
                 node.placeholder = r.string();
-                let tag = r.u8();
-                let has_limit = matches!(tag, 9 | 11 | 13 | 14);
+                let mut has_hints = r.u8();
+                node.light_icons = match has_hints {
+                    0x40 | 0x41 => {
+                        let light = has_hints == 0x41;
+                        has_hints = r.u8();
+                        Some(light)
+                    }
+                    _ => None,
+                };
+                node.shadow = (has_hints == 0x80).then(|| {
+                    let shadow = (std::array::from_fn(|_| r.f32()), r.u32());
+                    has_hints = r.u8();
+                    shadow
+                });
+                let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
-                let has_hints = if has_limit { tag - 8 } else { tag };
+                if has_limit {
+                    has_hints -= 8;
+                }
                 node.picker = None;
                 node.caret_color = None;
                 node.field_hints = match has_hints {
