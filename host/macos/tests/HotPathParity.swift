@@ -547,8 +547,7 @@ struct MacEditorIdle { mutating func activity() {} }
 struct MacScrollGeometry { func schedule(_ h: SessionView, node: UInt32) {} }
 final class MacRowImages { var active = false }
 
-class MacChoiceBox: SceneBoxView {}
-typealias MacInterestControl = MacChoiceBox
+typealias MacInterestControl = SceneBoxView
 final class AppSceneControl: SceneControlView {}
 
 final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
