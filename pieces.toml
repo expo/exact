@@ -4822,6 +4822,7 @@ grow = [
   [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
   [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [209, "167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
+  [74, "Gives a Mac app that declares Japanese the standard menus in Japanese, and finds a standard menu by a fixed identifier so that a translated title never decides where a command goes."],
 ]
 
 [[piece]]
