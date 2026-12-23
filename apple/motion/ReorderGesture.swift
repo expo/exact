@@ -114,13 +114,14 @@ private func finishedReorderScroll(_ current: inout UInt32?, next: UInt32?) -> U
 extension SessionView {
   func measureReorder(_ id: UInt32, _ out: UnsafeMutablePointer<Double>) -> Bool {
     guard let list = views[id] else { return false }
-    return reorderViewport(list, in: self, out, credit: reorderCredit(self, id))
+    return reorderViewport(list, in: reorderContainer(), out, credit: reorderCredit(self, id))
   }
 
-  var reorderRoot: CALayer? { layer }
+  var reorderRoot: CALayer? { reorderContainer().layer }
+
   func measureReorderRow(_ id: UInt32, _ out: UnsafeMutablePointer<Double>) -> Bool {
     guard let layer = views[id]?.layer ?? reorderPaintLayer(id) else { return false }
-    return reorderLiftRect(layer, in: self, out)
+    return reorderLiftRect(layer, in: reorderContainer(), out)
   }
 }
 
@@ -302,7 +303,8 @@ final class ExactReorderRecognizer: ReorderGrip, UIGestureRecognizerDelegate {
     }
     if phase == 0 { activeTouch = touch }
     let bits = hostSession.feedReorder(
-      handleNode, phase, touch.location(in: sv), touch.timestamp, pointer: pointerId)
+      handleNode, phase, touch.location(in: sv.reorderContainer()), touch.timestamp,
+      pointer: pointerId)
     if phase >= 2 {
       activeTouch = nil
       hostSession.reorder.contact.release(self)

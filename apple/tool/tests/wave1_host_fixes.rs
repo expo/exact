@@ -1248,7 +1248,7 @@ mod tab_stacks;
 #[test]
 fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
     let src = include_str!("../../motion/ReorderGesture.swift");
-    let geometry = src.split_once("extension SessionView {").unwrap().0;
+    let geometry = src.split_once("@MainActor\nstruct ReorderState").unwrap().0;
     let resize = include_str!("../../swift/GestureBridge.swift")
         .split_once("@MainActor private func cancelFoldAnimations")
         .unwrap()

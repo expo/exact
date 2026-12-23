@@ -31,7 +31,42 @@
   host.cancelled = true
 }
 
+final class SessionView: UIView {
+  var views: [UInt32: UIView] = [:]
+  var sheet: UIView?
+  func reorderContainer() -> UIView { sheet ?? self }
+  func reorderPaintLayer(_ id: UInt32) -> CALayer? { nil }
+}
+
+func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
+
 @main struct Probe {
+  @MainActor static func checkPresentation() {
+    let root = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 840))
+    let host = SessionView(frame: root.bounds)
+    root.addSubview(host)
+    let list = UIScrollView(frame: CGRect(x: 12, y: 48, width: 320, height: 300))
+    let row = UIView(frame: CGRect(x: 0, y: 52, width: 320, height: 52))
+    list.addSubview(row)
+    host.views = [1: list, 2: row]
+    func check(_ surface: UIView) {
+      var g = [Double](repeating: 0, count: 9)
+      surface.addSubview(list)
+      precondition(host.reorderRoot === surface.layer, "lift behind the visible route")
+      precondition(host.measureReorder(1, &g))
+      precondition(g[0] == list.frame.minX && g[1] == list.frame.minY)
+      precondition(host.measureReorderRow(2, &g))
+      let rect = row.convert(row.bounds, to: surface)
+      precondition(CGRect(x: g[0], y: g[1], width: g[2], height: g[3]) == rect)
+    }
+    check(host)
+    let sheet = UIView(frame: CGRect(x: 16, y: 96, width: 358, height: 744))
+    root.addSubview(sheet)
+    host.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+    host.sheet = sheet
+    check(sheet)
+  }
+
   @MainActor static func checkClipping(
     _ root: UIView, _ parent: UIScrollView, _ list: UIScrollView, _ row: UIView
   ) {
@@ -86,6 +121,7 @@
   }
 
   @MainActor static func main() {
+    checkPresentation()
     let root = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 840))
     let parent = UIScrollView(frame: CGRect(x: 10, y: 30, width: 360, height: 500))
     parent.contentSize = CGSize(width: 360, height: 1200)
