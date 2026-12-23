@@ -1,4 +1,4 @@
-check = """cargo test --release -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-text -p exact-text-coretext \
+check = """cargo test --release --no-fail-fast -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-text -p exact-text-coretext \
     -p exact-kernel-style -p exact-painted -p exact-canvas-painter \
     --test pending_lines_alloc --test hot_path_alloc --test simple_inline_alloc --test prepare_alloc --test word_cache_churn \
     --test style_hot_paths --test read_perf --test rect_perf -- --ignored --nocapture --test-threads=1"""
