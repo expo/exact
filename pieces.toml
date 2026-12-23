@@ -2332,6 +2332,7 @@ grow = [
   [25, "Allow retiring a top-level pieces.toml row when every tracked file under its directory is deleted in the same change."],
   [115, "Key gate receipts by symlink targets and blocking package directories (unit-inputs-v21), enforce per-unit undeclared-input paths, purge leaked ignored files in queue integration, pass -ww to ps, harden file:// and // comment privacy scanning, and decode diff-tree lossily."],
   [9, "Distinguish unavailable external privacy categories from stale rows while requiring the full list in the queue (LLP 1172.025 B4)."],
+  [11, "Simulator checks for apps with worker calls or HTTP grants compile each app’s generated core links and archive in a private directory isolated from other builds."],
 ]
 
 [[piece]]
