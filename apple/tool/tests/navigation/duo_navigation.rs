@@ -1362,3 +1362,64 @@ fn duo_popover_moves_between_anchors_without_inheriting_the_presenter() -> Resul
     assert_eq!(states[5]["clockWakes"], 0);
     Ok(())
 }
+
+fn extended_photo(photo: Frame, sharp: Frame, paint: Frame, expected: Frame, band: Frame) -> bool {
+    [(photo, expected), (sharp, expected), (paint, band)]
+        .into_iter()
+        .all(|(actual, target)| actual.into_iter().zip(target).all(|(a, b)| close(a, b)))
+}
+
+#[test]
+fn extending_the_photo_preserves_both_boxes_and_covers_the_band() {
+    let sharp = [8., 82., 380., 160.];
+    let band = [8., 0., 380., 242.];
+    assert!(extended_photo(sharp, sharp, band, sharp, band));
+    assert!(!extended_photo(band, sharp, band, sharp, band));
+    assert!(!extended_photo(sharp, band, band, sharp, band));
+    assert!(!extended_photo(sharp, sharp, sharp, sharp, band));
+}
+
+#[test]
+#[ignore = "compares both image extensions with the live controller on push and return"]
+fn duo_extension_keeps_the_photo_inside_the_safe_guide() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"open":"/safe-areas/edge-art","wait-for-clock":"settle","check-photo":"yes"}),
+        json!({"back":"yes","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+    ];
+    let states = duo_presentations("Extend", "/safe-areas/extend", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for index in [1, 3, 4] {
+        let state = &states[index];
+        let layout = &state["artLayout"];
+        let [_, y, _, h] = frame(&layout["owner"]);
+        let [left, top, width, height] = frame(&layout["safe"]);
+        let bottom = top + height;
+        assert!(top > y && bottom < y + h);
+        for (key, start, size, edge, end) in [
+            ("sa-extend-picture", top, 160., y, top + 160.),
+            ("sa-extend-foot", bottom - 120., 120., bottom - 120., y + h),
+        ] {
+            assert_eq!(layout[format!("{key}-outside")], false);
+            let outer = frame(&layout[key]);
+            let sharp = frame(&layout[format!("{key}-sharp")]);
+            let paint = frame(&layout[format!("{key}-paint")]);
+            assert!(
+                extended_photo(
+                    outer,
+                    sharp,
+                    paint,
+                    [left, start, width, size],
+                    [left, edge, width, end - edge]
+                ),
+                "{key} {layout}"
+            );
+            assert_eq!(layout[format!("{key}-single")], true, "{key} {layout}");
+        }
+    }
+    assert_eq!(states[2]["artLayout"]["loaded"], true);
+    assert_eq!(states[3]["clockRevision"], states[4]["clockRevision"]);
+    assert_eq!(states[4]["clockWakes"], 0);
+    Ok(())
+}

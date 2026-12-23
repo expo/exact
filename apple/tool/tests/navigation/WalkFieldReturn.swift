@@ -477,7 +477,7 @@ extension FrameObserver {
         guard let id = h.testIdentifier(key),
           id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-") || id.hasPrefix("sa-padding-")
             || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
-            || id.hasPrefix("popover-")
+            || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
         if id == "popover-content",
@@ -501,7 +501,22 @@ extension FrameObserver {
           layout["loaded"] = picture.image != nil
           layout["cover"] = picture.contentMode == .scaleAspectFill
         }
-        if id == "sa-art-hero" || id == "sa-ignore-top-text" || id == "sa-padding-row-text"
+        if #available(iOS 26.0, *), id.hasPrefix("sa-extend-"), let image = view as? UIImageView,
+          let background = image.subviews.compactMap({ $0 as? UIBackgroundExtensionView }).first,
+          let photo = background.contentView as? UIImageView
+        {
+          layout[id + "-sharp"] = rect(photo.convert(photo.bounds, to: window))
+          layout[id + "-paint"] = rect(background.convert(background.bounds, to: window))
+          let outside = CGPoint(
+            x: image.bounds.midX, y: id == "sa-extend-picture" ? -1 : image.bounds.maxY + 1)
+          layout[id + "-outside"] = image.point(inside: outside, with: nil)
+          layout[id + "-single"] =
+            image.image == nil && photo.image != nil
+            && photo.contentMode == .scaleAspectFill && !background.isUserInteractionEnabled
+            && background.accessibilityElementsHidden
+        }
+        if id == "sa-extend-picture" || id == "sa-art-hero" || id == "sa-ignore-top-text"
+          || id == "sa-padding-row-text"
           || id == "sa-additional-title" || id == "sa-geometry-units",
           let page = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded

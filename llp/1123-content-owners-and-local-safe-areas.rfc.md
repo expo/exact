@@ -266,6 +266,13 @@ edge while keeping its first item clear. A composer or another pane
 between the scroller and the edge breaks that adjacency. Check drawing,
 hit testing and the visible accessibility frame separately.
 
+For a photo at a safe edge, extend only its paint (LLP 1263.001 D2).
+Keep its frame and the sharp bitmap inside the guide. In Duo Lab,
+`duo_extension_keeps_the_photo_inside_the_safe_guide` checks the top
+and bottom through a navigation round trip. On AppKit,
+`image_extension_follows_the_local_title_bar_with_one_bitmap` moves
+the same photo between owners and changes the local insets.
+
 ### D14 — Scroll insets and edge effects
 
 Give each scroll view one writer. Start with the host’s automatic

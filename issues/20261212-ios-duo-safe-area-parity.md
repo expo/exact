@@ -31,11 +31,23 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 32 of the 40 screen URLs. Eight still
+On 2026-12-22, Duo Lab declares 33 of the 40 screen URLs. Seven still
 need routes in the shipping app. They are `bars`, `captures`, `dialog`,
-`extend`, `extended-layout`, `feedback`, `native-views` and
-`reach`. A route counts here even when some of its cases still need
-comparison.
+`extended-layout`, `feedback`, `native-views` and `reach`. A route counts
+here even when some of its cases still need comparison.
+
+## Image extension (C39)
+
+In Combos, open Extend. The sharp photos start at the top safe edge
+and end at the bottom safe edge. The upper photo stays 160 points tall
+and the lower one stays 120 points tall. Only the reflected paint
+reaches the bars. Open Edge Art and return. Check both edges again.
+
+`duo_extension_keeps_the_photo_inside_the_safe_guide` checks the
+two frames against UIKit, the single bitmap at each edge and the
+upper photo’s accessibility frame. One point beyond either image is
+outside the target. The lower example uses a photo. Extension of
+a gradient containing a scrolling list remains open.
 
 ## Native popover on 2026-12-22 (C24b)
 
