@@ -4,7 +4,7 @@ package exact.android
 
 import android.view.View
 
-typealias KeyboardOwner = PlacementOwner
+typealias KeyboardOwner = ScrollSnapHost
 internal inline val SceneState.keyboardMotion get() = KeyboardMotionStub
 
 internal object KeyboardMotionStub {

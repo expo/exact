@@ -6,7 +6,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
 import kotlin.math.abs
 
-open class KeyboardOwner : PlacementOwner() {
+open class KeyboardOwner : ScrollSnapHost() {
     internal val keyboardMotion = KeyboardMotion(this as SceneState)
 }
 
