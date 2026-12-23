@@ -2489,6 +2489,16 @@ An option whose icon comes from data shows the same system symbol as a
 literal reference to the icon. Check the first mount and reuse of a
 keyed row with a different icon (LLP 1190 C7).
 
+An icon in the app's Forma file with a template SVG and no `sf` name is a
+drawing, not a system symbol. The build writes these icons after the plan's
+own drawings in `vectors.bin`, as it does for iOS. An image, a button, a
+toolbar item and a menu bar item each look for the name there first. The
+longer side of the icon takes the font size in an image or a button, 17
+points in the toolbar and 18 in the menu bar. In the toolbar and the menu bar,
+and in a button without a tint, the icon is a template image and takes the
+color of its control. Drawings ship with the app, so a changed icon needs a
+new build. A release build without such an icon links no reader for them.
+
 AppKit clears the old bitmap on a source change. It batches natural sizes at the
 end of the turn so a cache hit during scene application cannot reenter the
 presenter. A full queue leaves the batch pending for retry. A replacement
