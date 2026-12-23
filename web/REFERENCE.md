@@ -667,12 +667,12 @@ when `id` is empty. Exact skips this message if the length check already
 reports the error.
 
 Exact evaluates a link's `href` when the view opens, before anyone presses
-the link. If the next chapter ID arrives with a reply, wait for it before
-building the path. Keep the controls that load the chapter outside the guard.
+the link. If a reply supplies the item ID, wait for it before building the
+path. Keep the controls that request the item outside the guard.
 
 ```contract
-if next != "":
-  link "Next" href=path("read", next)
+if id != "":
+  link "Open item" href=path("item", id)
 ```
 
 ## Viewport

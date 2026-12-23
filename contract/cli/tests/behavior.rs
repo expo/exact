@@ -66,11 +66,49 @@ component App:
     for source in [
         reader.replace("link ", "if next != \"\":\n          link "),
         reader.replace("state next = \"\"", "state next = \"2\""),
+        reader.replace("state next = \"\"", "state next: string = \"2\""),
         reader.replace("next)", "\"1\", from=next)"),
         format!("fn path(route: string, value: string) -> string = \"/\"\n{reader}"),
     ] {
         assert!(check(&source).is_empty(), "{source}");
     }
+
+    let blocks = "        view align-items=\"center\":\n          text \"Block\"\n"
+        .repeat(contract_lower::MAX_WARNINGS);
+    let crowded = check(&format!("{reader}{blocks}"));
+    assert_eq!(crowded.len(), contract_lower::MAX_WARNINGS);
+    assert_eq!(crowded[0].id, warning.id);
+    assert!(crowded[1..].iter().all(|w| w.id == "lower-flex-on-block"));
+}
+
+#[test]
+fn empty_path_segments_survive_annotations_view_bindings_and_url_suffixes() {
+    let (plan, warnings) = contract::compile_warned(
+        r##"routes nav:
+  home "/"
+  item "/item/:id"
+component App:
+  state typed: string = ""
+  state id = ""
+  view:
+    column:
+      link "Typed" href=path("item", typed)
+      link "Fragment" href=(path("item", id) + "#top")
+      link "Query" href=(path("item", id) + "?from=1")
+      with style(color="#6E6A63"):
+        link "Styled" href=path("item", id)
+      let label = "Next"
+      link label href=path("item", id)
+      if id != "":
+        link label href=(path("item", id) + "#top")
+"##,
+    );
+    plan.unwrap();
+    assert!(warnings
+        .iter()
+        .all(|w| w.id == "lower-empty-path-parameter"));
+    let lines: Vec<_> = warnings.iter().map(|w| w.span.line).collect();
+    assert_eq!(lines, [9, 10, 11, 13, 15]);
 }
 
 #[test]

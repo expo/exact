@@ -83,7 +83,13 @@ fn empty_path_parameters(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     let empty: BTreeSet<_> = root
         .states
         .iter()
-        .filter(|s| matches!(&s.expr, Expr::Str(value, _) if value.is_empty()))
+        .filter(|s| {
+            let mut init = &s.expr;
+            while let Expr::Typed(inner, ..) = init {
+                init = inner;
+            }
+            matches!(init, Expr::Str(value, _) if value.is_empty())
+        })
         .map(|s| s.name.as_str())
         .collect();
     if empty.is_empty() {
@@ -97,6 +103,11 @@ fn empty_path_parameters(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
             } => {
                 stack.extend(children.iter().rev());
                 attrs
+            }
+            // A checked view let cannot shadow a state (LLP 1223.001 D5).
+            Node::Let { body, .. } | Node::WithStyle { body, .. } => {
+                stack.extend(body.iter().rev());
+                continue;
             }
             Node::When {
                 cond,
@@ -133,7 +144,11 @@ fn empty_path_parameters(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
 
 fn link_path(attrs: &[Attr]) -> Option<(&str, &[Expr])> {
     let href = attrs.iter().rev().find(|a| a.name == "href")?;
-    let Expr::Call(function, args, _) = &href.value else {
+    let mut base = &href.value;
+    while let Expr::Binary(BinOp::Add, left, ..) = base {
+        base = left;
+    }
+    let Expr::Call(function, args, _) = base else {
         return None;
     };
     match args.as_slice() {
