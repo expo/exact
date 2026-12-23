@@ -17,7 +17,7 @@ enum Scope {
 }
 
 impl Scope {
-    fn read(self, plan: &Plan, index: usize, step: Instruction) -> Option<Input> {
+    fn read(self, plan: &Plan, index: usize, step: Instruction, depth: usize) -> Option<Input> {
         let load = |op, id: u32| {
             Some(Input::Declared(match op {
                 Op::LoadSlot => plan.slots.get(id as usize)?.ty,
@@ -44,11 +44,12 @@ impl Scope {
                 if let Some(input) = Input::direct_payload(plan, region, step.op, load) {
                     return Some(input);
                 }
+                let remaining = depth.checked_sub(1)?;
                 let mut types = StackTypes::<0>::default();
                 let (_, items) = types.trace(
                     plan,
                     &plan.code_at(region.subject),
-                    |s| load(s.op, s.args[0] as u32),
+                    |s| Self::Arm(region.arm).read(plan, index, s, remaining),
                     |_, _| {},
                 )?;
                 // The subject's local origins belong to its own walk.
@@ -100,7 +101,7 @@ pub(super) fn open_results(plan: &Plan, expr: Code, index: usize, font: bool) ->
         let value = types.trace(
             plan,
             &code,
-            |s| scope.read(plan, index, s),
+            |s| scope.read(plan, index, s, exact_plan::MAX_SITE_DEPTH),
             |step, stack| {
                 let id = step.args[0] as u32;
                 let origin = match (step.op, stack) {
@@ -150,7 +151,15 @@ pub(super) fn open_results(plan: &Plan, expr: Code, index: usize, font: bool) ->
             match source(detail, &origins) {
                 Load(Op::LoadDerive, id) => {
                     let row = &plan.derives[id as usize];
-                    bodies.push((row.body, None, Scope::Arm(row.owner)));
+                    if let Some((def, prop)) = plan.component_prop(id) {
+                        for site in plan.component_uses.iter().filter(|site| site.def == def) {
+                            if let Some(arg) = site.args.iter().nth(prop as usize) {
+                                bodies.push((plan.arg(arg).expr, None, Scope::Arm(site.arm)));
+                            }
+                        }
+                    } else {
+                        bodies.push((row.body, None, Scope::Arm(row.owner)));
+                    }
                 }
                 Load(Op::LoadSlot, id) => {
                     let row = plan.slot(exact_plan::SlotsId(id));

@@ -64,14 +64,17 @@ fn refused_release(path: &Path) -> Vec<exact_diag::Diagnostic> {
 fn a_standalone_build_keeps_each_calculation_and_its_repair() {
     let source = r#"component App:
   state n = 2
+  state query = "none"
   view:
     column:
       view width=`min(${n}px, 0)`
       view position="absolute" left=`calc(${n}% - ${n}px)`
+      text "Lake" filter=(query.trim())
 "#;
     let (app, _) = compile_ios_plan(source);
     let findings = refused_release(&app.path().join("app.contract"));
-    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert_eq!(findings.len(), 3, "{findings:?}");
+    assert!(findings.iter().any(|d| d.message.contains("filter")));
     for (finding, (name, function, hint)) in findings
         .iter()
         .zip([("width", "min()", "0px"), ("left", "calc()", "one numeric")])

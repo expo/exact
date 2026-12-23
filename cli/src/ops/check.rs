@@ -277,6 +277,21 @@ pub(super) fn check_source(
 
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut findings = Vec::with_capacity(report.diagnostics.len());
+    let calculations = |ctx: &admit::AdmissionContext, errors: &mut Vec<Diagnostic>| {
+        let links = contract::target_links(ctx.host, ctx.plan).0;
+        let mut summary = None;
+        for issue in exact_core_link::box_math_refusals(ctx.plan, links) {
+            summary.get_or_insert_with(|| format!("{} {}", issue.message, issue.repair));
+            let ranges = admit::refusal_ranges(ctx, Some(&issue.key), &issue.sites);
+            errors.push(admit::host_finding(
+                issue.message,
+                Some(issue.key),
+                Some(issue.repair),
+                ranges,
+            ));
+        }
+        summary
+    };
     let mut target_findings = Vec::new();
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
@@ -299,35 +314,7 @@ pub(super) fn check_source(
             }
             return None;
         }
-        let compiled = session.check_target(&path, request.host, &mut report.files);
-        // Account product admission reports its first error at the collection.
-        // Locate every bad length while each binding still has its source site.
-        if let (Ok(app), "ios" | "macos" | "android") = (&compiled, host) {
-            let (plan, map) = match app {
-                Ordinary(plan, map) => (plan, map),
-                Collection(coll) => (coll.plan.plan(), &coll.map),
-            };
-            let ctx = admit::AdmissionContext {
-                plan,
-                map,
-                cwd: &request.cwd,
-                host,
-            };
-            let (links, _) = contract::target_links(host, plan);
-            for issue in exact_core_link::box_math_refusals(plan, links) {
-                let ranges = admit::refusal_ranges(&ctx, Some(&issue.key), &issue.sites);
-                findings.push(admit::host_finding(
-                    issue.message,
-                    Some(issue.key),
-                    Some(issue.repair),
-                    ranges,
-                ));
-            }
-            if !findings.is_empty() && matches!(compiled, Ok(Collection(_))) {
-                return None;
-            }
-        }
-        match compiled {
+        match session.check_target(&path, request.host, &mut report.files) {
             Ok(Ordinary(plan, map)) if host == "ios" => {
                 match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
                     Ok(plan) => Some((host, plan, map, false)),
@@ -358,6 +345,18 @@ pub(super) fn check_source(
                     _ => Ok(()),
                 };
                 if let Err(message) = admission {
+                    if host == "macos" {
+                        let ctx = admit::AdmissionContext {
+                            plan: coll.plan.plan(),
+                            map: &coll.map,
+                            cwd: &request.cwd,
+                            host,
+                        };
+                        // Replace the account product's first link error with all its binding sites.
+                        if calculations(&ctx, &mut findings).as_ref() == Some(&message) {
+                            return None;
+                        }
+                    }
                     let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
                     finding.range =
                         exact_apple_tool::build::collection_declaration_range(&coll.map);
@@ -518,6 +517,11 @@ pub(super) fn check_source(
             }
         }
         let engine_admitted = gaps.is_none() && !findings.iter().any(is_error);
+        let summary = if matches!(host, "macos" | "android") || host == "ios" && !engine_admitted {
+            calculations(&ctx, &mut findings)
+        } else {
+            None
+        };
         let mut ios_refusals = Vec::new();
         if host == "ios" {
             // Prepared archives supply their own Info.plist, checked at export.
@@ -705,6 +709,9 @@ pub(super) fn check_source(
                 engine_admitted,
             ) {
                 for r in refusals {
+                    if r.key.is_none() && summary.as_ref().is_some_and(|s| r.message.ends_with(s)) {
+                        continue;
+                    }
                     refuse(r.message, r.key, r.guidance, r.sites);
                 }
             }

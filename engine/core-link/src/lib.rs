@@ -1210,6 +1210,7 @@ fn style_entries(
                                     .and_then(exact_kernel_style::style::calc::math_function)
                                     .is_some()
                             {
+                                table_choices.insert(binding);
                                 arm(&v, d)?;
                                 continue;
                             }
@@ -1218,6 +1219,7 @@ fn style_entries(
                     style::open_padding(p, &b, parse_fn, &mut arm)?;
                     let lengths = style::open_lengths(p, &b, index, parse_fn).ok()?;
                     for (v, d) in lengths.fixed {
+                        table_choices.insert(binding);
                         arm(&v, d)?;
                     }
                     for (prefix, suffix, source) in lengths.terms {

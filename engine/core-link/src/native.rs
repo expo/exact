@@ -365,9 +365,6 @@ pub(super) fn admit_product(
 ) -> Result<(Admission, u32), String> {
     *sites = ProductGaps::default();
     sites.calculations.extend(box_math_refusals(plan, links));
-    if let Some(issue) = sites.calculations.first() {
-        return Err(format!("{} {}", issue.message, issue.repair));
-    }
     let host = target.presenter();
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
@@ -383,13 +380,18 @@ pub(super) fn admit_product(
         }
     })?;
     reported.retain(|key, _| admission.missing.contains_key(key));
-    if refused_filter(plan, |key| reported.get(key).map(|(_, sites)| sites)) {
+    if host == AdmissionHost::UIKit && !sites.calculations.is_empty()
+        || refused_filter(plan, |key| reported.get(key).map(|(_, sites)| sites))
+    {
         sites.collect(plan, &admission.missing, reported);
-        if sites.other.is_empty() {
+        if !sites.paint.is_empty() && sites.other.is_empty() {
             return Err(paint_refusal(plan, &sites.paint).0);
         }
     }
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
+    if let Some(issue) = sites.calculations.first() {
+        return Err(format!("{} {}", issue.message, issue.repair));
+    }
     Ok((admission, providers))
 }
 
@@ -700,9 +702,11 @@ pub fn box_math_refusals(
             return None;
         }
         let name = super::style::open_lengths(plan, &b, i, parse).err()?;
-        if exact_core_plan::fixed_template(plan, &b).is_some_and(|v| {
-            matches!(parse(plan, &b, &v), Some(super::Declaration::Set(_)))
-        }) {
+        if exact_core_plan::guarded_forms::<{ super::STYLE_CHOICES }>(plan, &b, parse).is_some()
+            || exact_core_plan::fixed_template(plan, &b).is_some_and(|v| {
+                matches!(parse(plan, &b, &v), Some(super::Declaration::Set(_)))
+            })
+        {
             return None;
         }
         let property = id.name().replace('_', "-");

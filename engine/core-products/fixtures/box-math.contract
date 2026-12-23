@@ -49,7 +49,6 @@ component App:
       view testId="compare" width=`min(${n}px, 0%)` height=`max(${n}px, 0%)`
       view testId="bounds" width=200 max-width=`min(${n}px, 33.333%)` height=1 min-height=`max(${gap}px, 8px)`
       view testId="precision" width=`calc(10.2px - ${n}px)` height=12
-      view testId="choice" width=(gap == 2 ? "calc(60% - 8px)" : `max(1rem, ${gap}px)`) height=12
       view testId="saved" width=saved height=12
       view testId="local" width=choose(gap, `calc(${gap}% - ${gap}px)`) height=10
       view testId="option" width=(match opt { case some(v) => `calc(50% - ${v}px)`, case none => "10px" }) height=10
@@ -63,6 +62,12 @@ component App:
       for item in rows key=item.gap:
         view testId="field" width=`calc(50% - ${item.gap}px)` height=10
         button "Save" press=save(`calc(50% - ${item.gap}px)`) testId="save"
+        view testId="choice" width=(gap == 2 ? "calc(60% - 8px)" : `max(1rem, ${gap}px)`) height=12
+        Pane(w=`calc(62.5% - ${item.gap}px)`)
+        for child in rows.filter(r => r.gap == item.gap) key=child.gap:
+          view testId="child" width=`calc(75% - ${child.gap}px)` height=10
+      if gap == 0:
+        Pane(w="20px")
       view testId="received" width=300 max-width=received height=10
       for item in rows.filter(r => r.gap > 0) key=item.gap:
         view testId="filtered" width=1 min-width=`calc(50% - ${item.gap}px)` height=10
@@ -74,6 +79,12 @@ component App:
       view width=320:
         view testId="indefinite" width=40 height=`calc(0% + ${gap}px)`:
           view height=32
+        view testId="title" width=40 height=`calc(0% + env(titlebar-area-width, 0px) + ${gap}px)`:
+          view height=32
       column -exact-safe-area-padding="0 20px":
         view testId="release" width=`calc(100% - ${gap}px)` height=12 -exact-safe-area-ignore="container left"
         view testId="release-cap" width=`min(${n}px, 40%)` height=12 -exact-safe-area-ignore="container left"
+component Pane(w: string):
+  state size = w
+  view:
+    view testId="pane" width=size height=10

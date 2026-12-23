@@ -154,7 +154,11 @@ impl MathEnv<'_> {
             Some(area) => (0., *area.get(usize::from(var))?),
             None => fallback?,
         };
-        Some(linear(f64::from(percent), f64::from(px)))
+        Some(if percent == 0. {
+            CalcExpression::pixels(f64::from(px))
+        } else {
+            linear(f64::from(percent), f64::from(px))
+        })
     }
 
     fn region_depth(&self, region: u8, edge: u8) -> Option<f64> {
@@ -439,13 +443,13 @@ fn linear(percent: f64, px: f64) -> CalcExpression {
     CalcExpression {
         px,
         fraction: percent / 100.,
-        percent: AuthoredPercentage::default(),
+        percent: AuthoredPercentage::from_basis_points(0),
     }
 }
 
 #[inline]
 fn linear_px(px: f64) -> CalcValue {
-    CalcValue::Linear(linear(0., px))
+    CalcValue::Linear(CalcExpression::pixels(px))
 }
 
 fn eval_calc(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<CalcValue> {

@@ -25,6 +25,7 @@ fn native_checks_locate_unlinked_box_calculations_and_accept_the_repair() {
             let check = |s: &str| run(&command, &[("app.contract", s.as_bytes())]).0;
             let out = check(&source);
             assert_eq!(out.exit_code, 1, "{host} {expression}");
+            assert_eq!(out.result["errors"], 1, "{host} {:?}", out.findings);
             let key = format!("style.{property}");
             assert_eq!(finding_sites(&out, &key), [("app.contract", 5)]);
             let problem = finding(&out, &key).unwrap();
@@ -42,7 +43,7 @@ fn native_checks_locate_unlinked_box_calculations_and_accept_the_repair() {
 fn account_collections_report_each_bad_length_at_its_binding() {
     let source = include_str!("../../../contract/tests/fixtures/account/app.contract").replace(
         "  view:\n    column:",
-        "  state size = 2\n  view:\n    column:\n      view width=`min(${size}px, 0)` height=`calc(${size}% - ${size}px)`",
+        "  state query = \"none\"\n  state size = 2\n  view:\n    column:\n      view width=`min(${size}px, 0)` height=`calc(${size}% - ${size}px)`\n      text \"Lake\" filter=(query.trim())",
     );
     let manifest = include_bytes!("../../../contract/tests/fixtures/account/app.json");
     for host in ["ios", "macos"] {
@@ -53,11 +54,32 @@ fn account_collections_report_each_bad_length_at_its_binding() {
         for key in ["style.width", "style.height"] {
             assert_eq!(
                 finding_sites(&out, key),
-                [("app.contract", 43)],
+                [("app.contract", 44)],
                 "{host} {key}"
             );
         }
+        assert!(
+            out.findings.iter().any(|d| d.message.contains("filter")),
+            "{host} {:?}",
+            out.findings
+        );
     }
+}
+
+#[test]
+fn a_bad_length_keeps_independent_paint_refusals() {
+    let source = r#"component App:
+  state n = 2
+  state scheme = "dark"
+  view:
+    view width=`min(${n}px, 0)` color-scheme=(scheme.trim())
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
+    assert_eq!(finding_sites(&out, "style.width"), [("app.contract", 5)]);
+    assert_eq!(
+        finding_sites(&out, "style-binding.computed"),
+        [("app.contract", 5)]
+    );
 }
 
 #[test]
@@ -107,7 +129,7 @@ component App:
 }
 
 #[test]
-fn an_unresolved_predicate_does_not_supply_a_length() {
+fn a_filtered_row_predicate_does_not_supply_a_length() {
     let source = r#"type Row = { gap: number, msg: string }
 component App:
   state rows: Row[2] = [Row(gap=2, msg="Hi")]
@@ -119,4 +141,53 @@ component App:
 "#;
     let (out, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
+fn row_calculations_reach_nested_filters_and_shared_component_props() {
+    let source = r#"type Row = { gap: number }
+component App:
+  state rows: Row[2] = [Row(gap=2)]
+  view:
+    column:
+      Pane(w="20px")
+      for outer in rows key=outer.gap:
+        Pane(w=`min(${outer.gap}px, 0)`)
+        for item in rows.filter(r => r.gap == outer.gap) key=item.gap:
+          view height=`min(${item.gap}px, 0)`
+component Pane(w: string):
+  state size = w
+  view:
+    view width=size
+"#;
+    for host in ["ios", "macos", "android"] {
+        let command = format!("exact check {host}");
+        let check = |s: &str| run(&command, &[("app.contract", s.as_bytes())]).0;
+        let out = check(source);
+        for (key, line) in [("style.width", 14), ("style.height", 10)] {
+            assert_eq!(
+                finding_sites(&out, key),
+                [("app.contract", line)],
+                "{host} {key}"
+            );
+        }
+        assert_eq!(check(&source.replace(", 0)", ", 0px)")).exit_code, 0);
+    }
+}
+
+#[test]
+fn closed_length_choices_keep_literal_validation() {
+    let source = r#"component App:
+  state flag = true
+  derive size = flag ? "min(10px, 0)" : "20px"
+  view:
+    view width=size
+"#;
+    for host in ["ios", "macos", "android"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        );
+        assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
+    }
 }
