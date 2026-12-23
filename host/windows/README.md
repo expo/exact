@@ -1454,8 +1454,10 @@ Next, Previous and Refresh keep the search. If the last page disappears,
 Files shows the last page still available.
 
 In a folder with 129 to 8,192 items, choose **All names** or press
-Ctrl+G. In a name search choose **All matches**. Filter the list
-with Ctrl+F. In the list, use Home, End or the up and down arrows.
+Ctrl+G. In a name search choose **All matches**. If you selected
+one item, the list starts at that name when it is still present.
+Otherwise it starts at the top. Filter the list with Ctrl+F.
+In the list, use Home, End or the up and down arrows.
 Click a name or choose **Show on page** to reveal it without opening
 it. Escape returns to the page. If you typed a filter it still applies.
 
