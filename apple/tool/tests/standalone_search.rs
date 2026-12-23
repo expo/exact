@@ -341,6 +341,27 @@ struct Runner {
       }
     }
 
+    // Blur and Return can come before the run loop settles a composition that UIKit unmarked.
+    snap.hints[1]!.max_length_plus_one = 4
+    func compose() {
+      field.text = ""
+      host.postedTexts.removeAll()
+      insert("hello", marked: true)
+      field.unmarkText()
+    }
+    compose()
+    host.textFieldDidEndEditing(field)
+    check(field.text == "hel" && host.postedTexts.map { $0.1 } == ["hello", "hel"],
+      "post the limited composition at the end of editing")
+    compose()
+    _ = host.textFieldShouldReturn(field)
+    check(field.text == "hel" && host.postedTexts.map { $0.1 } == ["hello", "hel"],
+      "post the limited composition before Return")
+    compose()
+    host.writeTextInput(1, field, "wxyz", from: nil, source: .assignment)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+    check(field.text == "wxyz", "keep a longer assignment after a composition")
+
     // UIKit can end editing in the same turn as the composition, before any callback.
     snap.nodes[1] = makeNode(1, flags: SceneFlag.editable | SceneFlag.fieldPolicy | SceneFlag.fieldChange)
     snap.hints[1]!.max_length_plus_one = 4
@@ -647,6 +668,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         ];
         let mut source = exact_apple_tool::build::standalone_search_hooks(padded);
         source.push_str(include_str!("../../controls/FieldLength.swift"));
+        source.push_str(include_str!("../../swift/FieldCompletionReturn.swift"));
         source.push_str(include_str!("../../swift/SearchField.swift"));
         let field = swift.join("Field.swift");
         let font = swift.join("SearchFont.swift");
@@ -688,6 +710,29 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
                 )),
             ),
             "limit the composition before the change event",
+        ),
+        (
+            compile(
+                "deliver",
+                false,
+                Some((
+                    "      textInputDidEdit(input)\n    }\n  }",
+                    "      _ = acceptFieldLength(input, nil)\n    }\n  }",
+                )),
+            ),
+            "post the limited composition at the end of editing",
+        ),
+        (
+            compile("return", false, Some(("    settleFieldLength(field)\n", ""))),
+            "post the limited composition before Return",
+        ),
+        (
+            compile(
+                "assignment",
+                false,
+                Some(("{ rememberReplacement(input, nil) }", "{}")),
+            ),
+            "keep a longer assignment after a composition",
         ),
         (
             compile("selection", false, Some(("edit.removed > 0", "false"))),

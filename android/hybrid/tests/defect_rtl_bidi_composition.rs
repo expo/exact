@@ -287,7 +287,13 @@ class BidiProbeInstrumentation : Instrumentation() {
                 edit.clearFocus()
             }
             expectEdit("la", 12, "delivered an unlimited composition on blur")
-            onUi { edit.requestFocus() }
+            onUi {
+                edit.requestFocus()
+                val text = Bundle()
+                text.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "paste")
+                check(edit.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
+            }
+            expectEdit("pa", 13, "lost the limit on text set through accessibility")
             if (errors.isNotEmpty()) return reportErrors()
             results.putString("final_state", finalState)
             results.putString("status", "ok")

@@ -17,10 +17,7 @@ extension SessionView {
     let key = FieldReplacement.key
     let edit = objc_getAssociatedObject(input, key) as? FieldReplacement
     if edit?.correcting == true { return proposal != nil }
-    func remember(_ change: FieldReplacement?) {
-      edit?.observer.map(CFRunLoopObserverInvalidate)
-      objc_setAssociatedObject(input, key, change, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
+    func remember(_ change: FieldReplacement?) { rememberReplacement(input, change) }
     let row: ExactSceneFieldHints? = snapshot?.row(id, .fieldhints)
     let limit = Int(row?.max_length_plus_one ?? 0) - 1
     guard limit >= 0 else {
@@ -78,4 +75,28 @@ extension SessionView {
     input.replace(range, withText: "")
     return edit.observer != nil || edit.removed > 0 || cut > edit.start
   }
+
+  private func rememberReplacement(_ input: TextInputView, _ change: FieldReplacement?) {
+    let key = FieldReplacement.key
+    let edit = objc_getAssociatedObject(input, key) as? FieldReplacement
+    edit?.observer.map(CFRunLoopObserverInvalidate)
+    objc_setAssociatedObject(input, key, change, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  // Return or the end of editing can come before the run loop settles an unmarked composition.
+  func settleFieldLength(_ input: TextInputView) {
+    let edit = objc_getAssociatedObject(input, FieldReplacement.key) as? FieldReplacement
+    guard edit?.observer != nil, input.markedTextRange == nil,
+      let node = snapshot?.node(UInt32(clamping: input.tag))
+    else { return }
+    // The change event reads the field. An input handler needs the corrected text.
+    if textInputIsChangeOnly(node.flags) {
+      _ = acceptFieldLength(input, nil)
+    } else {
+      textInputDidEdit(input)
+    }
+  }
+
+  // The limit does not apply to a value that the app assigns.
+  func forgetFieldLength(_ input: TextInputView) { rememberReplacement(input, nil) }
 }

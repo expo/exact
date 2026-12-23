@@ -2,6 +2,7 @@ package exact.android
 
 import android.text.Editable
 import android.text.InputFilter
+import android.text.Spannable
 import android.text.Spanned
 import android.view.inputmethod.BaseInputConnection
 import android.widget.EditText
@@ -53,9 +54,10 @@ private class FieldLimit(
     ): CharSequence? {
         // An edit beside a live composition leaves it in place. An assignment replaces it.
         val assigned = binding.suppressWatch
-        if (assigned || BaseInputConnection.getComposingSpanStart(dest as Editable) < 0) from = -1
+        // TextView.setText passes a destination without spans.
+        if (assigned || dest !is Spannable || BaseInputConnection.getComposingSpanStart(dest) < 0) from = -1
         if (assigned) return null
-        if (source is android.text.Spannable && BaseInputConnection.getComposingSpanStart(source) >= 0) {
+        if (source is Spannable && BaseInputConnection.getComposingSpanStart(source) >= 0) {
             from = dstart
             to = dstart + end - start
             return null

@@ -112,6 +112,8 @@ extension SessionView {
   @inline(__always) func acceptFieldLength<T>(_ input: T, _ edit: (NSRange, String)?) -> Bool {
     true
   }
+  @inline(__always) func settleFieldLength<T>(_ input: T) {}
+  @inline(__always) func forgetFieldLength<T>(_ input: T) {}
   @inline(__always) func textInputIsChangeOnly<T>(_ flags: T) -> Bool { false }
   @inline(__always) func beginTextInputChange<T>(_ id: T, _ input: TextInputView) {}
   @inline(__always) func finishTextInputChange<T>(_ id: T, _ input: TextInputView) {}
@@ -185,7 +187,7 @@ extension SessionView: UITextFieldDelegate {
       changeDrafts[id] = FieldChangeDraft(original: readTextInput(id, input), owner: nil)
     }
     func finishTextInputChange(_ id: UInt32, _ input: TextInputView) {
-      _ = acceptFieldLength(input, nil)
+      settleFieldLength(input)
       guard views[id] === input, !fieldCompletion(input, .end),
         let draft = changeDrafts.removeValue(forKey: id),
         var shown = draft.owner
@@ -271,6 +273,7 @@ extension SessionView: UITextFieldDelegate {
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     (fieldValues[id], dirtyFields[id], composingFields[id]) = (nil, nil, nil)
     fieldCompletion(input, .cancel)
+    forgetFieldLength(input)
     clearTextInputChange(id)
     clearTextInputHeldKeys(id)
     clearTextInputPrivateCapture(id)
@@ -290,6 +293,7 @@ extension SessionView: UITextFieldDelegate {
     if equivalent && source == .input { return }
     if equivalent || source != .assignment, known?.utf8.elementsEqual(live.utf8) == false { return }
     worked("field-write", id)
+    forgetFieldLength(input)
     if !equivalent, fieldCompletion(input, .cancel) { clearTextInputChange(id) }
     if let field = input as? UITextField, field.isFirstResponder, field.delegate === self,
       listensToFieldEdits(),
@@ -351,6 +355,7 @@ extension SessionView: UITextFieldDelegate {
     endTextInputFocus(id, input)
   }
   private func endTextInputFocus(_ id: UInt32, _ input: TextInputView) {
+    settleFieldLength(input)
     clearTextInputHeldKeys(id)
     #if FIELD_KEYS
       if let window = input.window as? KeyWindow, window.editing === input { window.editing = nil }
