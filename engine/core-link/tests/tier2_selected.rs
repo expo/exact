@@ -768,6 +768,28 @@ fn inline_paragraphs_select_android_spans_without_promoting_plain_text() {
 }
 
 #[test]
+fn only_regions_in_paragraphs_select_inline_admission() {
+    use exact_core_plan::{regions_with, Links};
+    let source = include_str!("fixtures/products/branch.contract");
+    let ordinary = contract::compile(source).unwrap();
+    let inline = contract::compile(&source.replace("    view:", "    text:")).unwrap();
+    for (plan, selected) in [(&ordinary, false), (&inline, true)] {
+        let emitted = exact_core_link::emit(plan).unwrap();
+        assert_eq!(emitted.contains(".with_paragraphs"), selected);
+        let links = Links {
+            regions: Some(regions_with::<0>()),
+            ..exact_core_link::DYNAMIC
+        };
+        let missing = links.admit(plan).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("regions.container"),
+            selected,
+            "{missing:?}"
+        );
+    }
+}
+
+#[test]
 fn local_region_variables_keep_their_edge_and_owner() {
     let source = r#"
 component App
@@ -1418,23 +1440,30 @@ component App:
 }
 
 #[test]
-fn only_regions_in_paragraphs_select_inline_admission() {
-    use exact_core_plan::{regions_with, Links};
-    let source = include_str!("fixtures/products/branch.contract");
-    let ordinary = contract::compile(source).unwrap();
-    let inline = contract::compile(&source.replace("    view:", "    text:")).unwrap();
-    for (plan, selected) in [(&ordinary, false), (&inline, true)] {
-        let emitted = exact_core_link::emit(plan).unwrap();
-        assert_eq!(emitted.contains(".with_paragraphs"), selected);
-        let links = Links {
-            regions: Some(regions_with::<0>()),
-            ..exact_core_link::DYNAMIC
-        };
-        let missing = links.admit(plan).unwrap().missing;
+fn android_selects_status_icons_and_shadows_independently() {
+    let path = std::env::temp_dir().join(format!("exact-paint-{}.plan", std::process::id()));
+    for (style, flags) in [
+        ("", "0 0"),
+        (r#"status-bar-style=(on ? "auto" : "light-content")"#, "1 0"),
+        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1"),
+        (
+            r#"status-bar-style="dark-content" box-shadow="0 0 4px red""#,
+            "1 1",
+        ),
+    ] {
+        let source = format!("component App:\n  state on = true\n  view:\n    main {style}\n");
+        std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .args(["--has-status-bar-style", "--has-box-shadows"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(out.status.success(), "{out:?}");
         assert_eq!(
-            missing.contains_key("regions.container"),
-            selected,
-            "{missing:?}"
+            String::from_utf8(out.stdout).unwrap().trim(),
+            flags,
+            "{style}"
         );
     }
 }
