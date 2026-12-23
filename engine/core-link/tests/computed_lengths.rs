@@ -242,6 +242,24 @@ fn a_calculation_with_a_reader_stays_linked() {
 
 /// A length can wait until the state holds a size, so its other texts are no lengths.
 #[test]
+fn a_derive_that_the_length_tests_is_not_refused() {
+    for text in ["space.sm", UNHELD, "min(1rem, 17px)", "(none)"] {
+        for (value, live) in [
+            (
+                &format!("(size == \"{text}\" ? \"8px\" : size)")[..],
+                "`${n}px`",
+            ),
+            ("(size.length > 5 ? \"8px\" : size)", "`${n}px`"),
+            ("(size.length > 5 ? \"8px\" : `${size}px`)", "`${n}`"),
+        ] {
+            let derive = format!("  derive size = n == 0 ? \"{text}\" : {live}\n");
+            let plan = compile(value, "padding-top", &derive, "");
+            assert_eq!(refusals(&plan), [""; 0], "{value}");
+        }
+    }
+}
+
+#[test]
 fn a_whole_text_kept_in_state_is_not_refused() {
     let unheld = "calc(env(viewport-segment-width 1 0, 17px) + 1px)";
     for text in ["space.sm", unheld, "min(1rem, 17px)", "(none)"] {
@@ -324,7 +342,12 @@ fn a_reader_that_another_node_links_serves_the_same_property() {
 
 #[test]
 fn a_label_for_an_unmounted_length_is_not_refused() {
-    for label in ["\"Auto (default)\"", "\"(none)\"", "`(auto ${n}px)`"] {
+    for label in [
+        "\"Auto (default)\"",
+        "\"(none)\"",
+        "`(auto ${n}px)`",
+        "`(${n}px)`",
+    ] {
         let source = format!(
             r#"component App:
   state n = 0

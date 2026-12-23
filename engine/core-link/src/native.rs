@@ -481,7 +481,7 @@ pub(super) fn length_refusals(
         !by_platform
             && super::style::fixed_length(p, b, parse).is_none()
             && texts.iter().any(|(text, whole, kept)| {
-                // The app can hold another text in state while the length reads it.
+                // The app can hold another text while the length reads the value.
                 !kept
                     && super::style::text_needs_link(p, b, parse, text, *whole)
                     && !readers[&(b.id, b.written)]
