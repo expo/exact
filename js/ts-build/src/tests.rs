@@ -781,6 +781,8 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
         declared.expect_err(source).message
     };
     for expr in [
+        "import.meta.env",
+        "import.meta.env['TEST_BASE']",
         "import.meta['env'].TEST_BASE",
         "import.meta.env?.TEST_BASE",
         "import.meta?.env.TEST_BASE",
