@@ -12,7 +12,7 @@ internal open class RecordingProvider : AutoCloseable {
     protected val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var session: ExactMediaSession? = null
-    private var current: Any? = null
+    @Volatile private var current: Any? = null
     protected var onRecorder: ((MediaRecorder?) -> Unit)? = null
 
     private suspend fun <T> onWorker(block: () -> T): T = suspendCoroutine { reply ->
@@ -32,7 +32,7 @@ internal open class RecordingProvider : AutoCloseable {
             val app = checkNotNull(context.androidContext).applicationContext
             val recorder = onWorker {
                 val active = session ?: ExactMediaSession(app).also { session = it }
-                active.start()
+                active.start { current === token }
             }
             if (current === token) onRecorder?.invoke(recorder)
         } catch (error: Throwable) {
@@ -45,7 +45,7 @@ internal open class RecordingProvider : AutoCloseable {
         suspendCoroutine<Unit> { ready -> main.post { ready.resumeWith(Result.success(Unit)) } }
         current = null
         onRecorder?.invoke(null)
-        return onWorker { checkNotNull(session).stop() }
+        return onWorker { session?.stop() ?: error(ExactMediaSession.NOT_RECORDING) }
     }
 
     override fun close() {

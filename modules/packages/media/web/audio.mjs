@@ -116,7 +116,7 @@ export function createAudioMediaSession(context = {}) {
   }
 
   function observe() {
-    if (!active || detach || !listeners.size) return;
+    if (!active || active.recorder.state === "inactive" || detach || !listeners.size) return;
     const {recorder} = active;
     let audio, source, timer;
     const close = () => {
@@ -242,11 +242,14 @@ export function createAudioMediaSession(context = {}) {
           finish = () => resolve();
         });
         const capture = { recorder, bytes: 0, chunks: [], promise, finish };
-        recorder.onstop = finish;
+        /*levels{*/finish = () => {
+          if (active === capture) reset();
+          capture.finish();
+        };
+        /*}else{*//*}levels*/recorder.onstop = finish;
         recorder.onerror = () => {
           capture.failed = true;
-          /*levels{*/if (active === capture) reset();
-          /*}else{*//*}levels*/finish();
+          finish();
         };
         recorder.ondataavailable = (ev) => {
           const size = Number(ev?.data?.size ?? 0);

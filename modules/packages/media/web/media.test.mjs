@@ -472,17 +472,33 @@ test("audioLevel observes one recorder, coalesces peaks and retires old ticks", 
   expect(ticks.size).toBe(0);
   expect(closed).toBe(2);
   expect(recorders[1].state).toBe("recording");
+  const active = session.audioLevel({signal: new AbortController().signal});
+  const [last] = ticks;
+  last();
+  recorders[1].state = "inactive";
+  recorders[1].onstop();
+  expect(ticks.size).toBe(0);
+  expect((await active.next()).value).toBe(0);
+  const late = session.audioLevel({signal: new AbortController().signal});
+  expect((await late.next()).value).toBe(0);
+  expect(ticks.size).toBe(0);
   session.destroy();
 });
 
 test("an unavailable analyser fails the meter and leaves the recorder running", async () => {
-  for (const blocked of [true, false]) {
+  for (const blocked of ["context", "source", "resume"]) {
     const {env, recorders, tracks} = makeMediaEnv({now: 0});
     env.AudioContext = class {
       constructor() {
-        if (blocked) throw Error("AudioContext blocked");
+        if (blocked === "context") throw Error("AudioContext blocked");
       }
-      createMediaStreamSource() { throw Error("Cannot attach analyser"); }
+      state = "suspended";
+      createMediaStreamSource() {
+        if (blocked === "source") throw Error("Cannot attach analyser");
+        return {connect() {}, disconnect() {}};
+      }
+      createAnalyser() { return {}; }
+      async resume() { throw Error("Cannot resume audio"); }
       async close() { throw Error("Already closed"); }
     };
     const session = createAudioMediaSession(env);
