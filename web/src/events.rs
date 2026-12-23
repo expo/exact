@@ -1,5 +1,5 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
-use crate::control_emission::{choose, optional, pick, RowHooks};
+use crate::control_emission::{choose, optional, pick, select_template, RowHooks};
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesRow, Plan};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
@@ -365,7 +365,10 @@ pub(crate) fn source_selection(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub(crate) fn selects_source(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| source_selection(plan, &node))
+    plan.handlers
+        .iter()
+        .any(|h| h.event == EventKind::Selectionchange)
+        && plan.nodes.iter().any(|node| source_selection(plan, &node))
 }
 
 /// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
@@ -693,7 +696,7 @@ fn runtime_for(
     out.push_if(hooks.route_blur && kinds.contains(&EventKind::Blur), "if(row.event[0]==='blur'){n.addEventListener('blur',e=>e.isTrusted?routeFieldEvent(e,run):run(e),row.event[1]==='Capture');return;}");
     if kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select) {
         removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
-        removal.push_str(&crate::routes::select_template(
+        removal.push_str(&select_template(
             include_str!("selection.js"),
             "source",
             hooks.source_selection,
