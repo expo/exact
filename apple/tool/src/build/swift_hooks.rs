@@ -743,6 +743,7 @@ impl SwiftHooks {
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
+            self.accessibility, "retireAccess(_ id: UInt32)";
             self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" => r"
     let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
     return hint.isEmpty ? nil : hint

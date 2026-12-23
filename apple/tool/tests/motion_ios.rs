@@ -91,7 +91,7 @@ fn applier_remove_captures_exit_motion_before_retiring_navigation_or_image() {
     let applier_apply =
         fs::read_to_string(repo_root().join("apple/swift/ApplierApply.swift")).unwrap();
     let (_, remove_body) = applier_apply
-        .split_once("func remove(_ id: UInt32")
+        .split_once("func remove(_ id: UInt32)")
         .expect("func remove in ApplierApply.swift");
     let remove_body = remove_body
         .split_once("func platformFont(")

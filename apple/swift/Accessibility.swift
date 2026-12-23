@@ -104,8 +104,8 @@ import UIKit
       object.accessibilityElements = nil
       setAutomationElements(object, nil)
     }
-    func retireAccess(_ id: UInt32, keepingElement: Bool = false) {
-      if !keepingElement, let element = accessObjects.removeValue(forKey: id)?.1 {
+    func retireAccess(_ id: UInt32) {
+      if let element = accessObjects.removeValue(forKey: id)?.1 {
         containerAccess.remove(ObjectIdentifier(element))
       }
       presentedStates.removeValue(forKey: id)
