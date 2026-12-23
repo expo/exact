@@ -1,8 +1,8 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
 use super::support::{
-    scroll_axes, simple_childless_box, simple_max_content_width, SubtreeCheck, ALLOW_BLOCK,
-    ALLOW_GRID,
+    scroll_axes, simple_childless_box, simple_max_content_width, zero_gutter_overflow,
+    SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
 };
 use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
@@ -38,7 +38,8 @@ pub(super) fn abs_child_is_simple(
         };
         if !solver_ok
             || cinfo.has_leaf
-            || !non_scrolling_overflow(cs)
+            || !zero_gutter_overflow(cs)
+            || is_grid && !non_scrolling_overflow(cs)
             || (cs.size[0] == LengthValue::Auto
                 && (cs.inset[3] == LengthValue::Auto || cs.inset[1] == LengthValue::Auto)
                 && !shrinks_to_max_content(cs))
@@ -106,7 +107,8 @@ pub(super) fn place_simple_abs_children(
             if abs.shrinks {
                 // The shrink-to-fit width is the max-content width when that fits
                 // (CSS Positioned Layout 3 §5.1); otherwise it reads min-content too.
-                if !shrinks_to_max_content(cs) || crate::intrinsic::holds_wrapping_column(tree, ch)
+                if !shrinks_to_max_content(cs)
+                    || crate::intrinsic::holds_wrapping_column(tree, ctx.arena, ch)
                 {
                     return None;
                 }
@@ -118,7 +120,7 @@ pub(super) fn place_simple_abs_children(
                 abs.space.available[0] = Available::Definite(w);
             }
             let slot = prev.map(|pf| (pf, placed.len()));
-            let reused = cold.reuse_child(ctx.arena, slot, (ch, &cinfo), &abs.space);
+            let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &abs.space);
             let (id, child_run) = if let Some((id, _)) = reused {
                 (id, 0)
             } else {

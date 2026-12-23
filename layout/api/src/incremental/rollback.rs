@@ -28,6 +28,7 @@ impl LayoutJob {
     #[must_use]
     pub fn commit_txn(&mut self, budget: &mut Budget) -> bool {
         finished!(self, "commit_txn", "turn", "commit");
+        self.state.placed.get_mut().clear();
         if !self.state.txn.active {
             return true;
         }
@@ -87,6 +88,7 @@ impl LayoutJob {
     #[must_use]
     pub fn rollback_txn(&mut self, budget: &mut Budget) -> Option<usize> {
         finished!(self, "rollback_txn", "turn", "revalidation", "rollback");
+        self.state.placed.get_mut().clear();
         if !self.state.txn.active {
             return Some(0);
         }
@@ -99,6 +101,9 @@ impl LayoutJob {
                 self.cancel();
                 self.state.txn.retired.clear();
                 self.state.deferred.drop_turn(&self.state.arena);
+                if let Some(work) = &mut self.state.spare_work {
+                    work.memos_of = Default::default();
+                }
                 // What an abandoned revalidation kept goes with the turn's releases.
                 self.retire_isolated();
                 let count = self.state.txn.undo.len();
