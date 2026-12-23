@@ -239,7 +239,8 @@ two children fit in the reader entry.
 
 When a revision releases its pending records with an empty journal,
 trim each empty scratch list to at most 2 KiB. Shrink the layout preimage
-directory when at most a quarter of its capacity is in use. Release bulk
+directory when at most a quarter of its capacity is in use. Allocate the
+directory on first use and keep one pointer to it in the session. Release bulk
 mark and staged text pages. A single edit at a high slot keeps its scratch
 pages for reuse. The first removal reserves one bit per page, 128 bytes
 per session. Mark the pages touched by removals independently of the
@@ -248,7 +249,9 @@ pages and discard those with no live rows. This works in either order of
 acknowledgement and release. A refused turn can leave a mark on a live page.
 
 Freezing a revision links its removed slots in the delta's ascending
-slot order. A replacement for a refused revision keeps the earlier
+slot order. Each list head stores the slot number plus one. Zero denotes
+an empty list. Removal epochs start at one, so zero also marks the
+absence of pending removals. A replacement for a refused revision keeps the earlier
 batch in quarantine too. Acknowledgement links the batch to the front
 of the ready list in constant work. Cancelled creations are reused first.
 After 1,000 rows unmount, 30 replacements of a 12-row window must stay
@@ -935,6 +938,8 @@ Offsets run to the right from zero, so the row needs the default direction or a 
 Both overflow choices clip on both axes, so the published clip stays fixed across a switch. Only a bound horizontal axis selects the port check. Only a bound list selects the list port check. A scroll view nested in a list needs the list entry too, so admission can rule out implicit cell padding. Products without lists omit that padding check. A computed binding outside all node ranges selects neither the check nor a style binder for that axis.
 
 With a 240 px child in a 100 px port, scrolling to the end and moving by −25 and 10 px across two switches gives offsets of 140, 115 and 125 px. A second 20 px child raises the maximum to 160 px. For scroll events delivered to CoreEngine on either port type, the handler receives the offset in its first argument and in `scrollLeft`, with `scrollWidth` equal to the maximum plus the 100 px client width (`bound_scroll_overflow_keeps_the_clip_and_horizontal_position`).
+
+A Forma number token supplies the same number as a literal to `opacity`, `flex-grow`, `-exact-press-opacity` and the opacity and scale of an `:active` block. Admission, the generated guards and the paint choices preserve the token’s kind so a mounted row and a later update select the same declaration. An open binding can receive a token through a component argument or a conditional write. The product links the number reader only when it has both an open numeric binding and a number token. Relative press opacity and active scale of one need no press presenter. A length property must never read a number token as pixels. The generated iOS and Android products check the scene before and after a press (`number_tokens` in `exact-core-products`).
 
 A regional row records the paint choice within its own binding. The paint reader uses that binding’s slice of the operation table. A grid-column operand names a typed template in the session's layout driver. Plans with grid templates or safe-area operands enter through session boot, which supplies those layout resources. The product generator emits the templates from authored declarations and supplies their table when it selects the grid layout link. A safe-area operand carries one physical edge and a signed adjustment in layout units. The optional viewport link accepts all four edges as one sample, and each edge has an index of the boxes whose winning declarations read it. The scene's extended layout byte uses bit 2 for typography and bit 3 for pointer events, after border and scroll bounds. Typography is two little-endian words for letter spacing and line clamp followed by bytes for white space, overflow and the node’s authored decoration. Pointer events is one boolean byte.
 
