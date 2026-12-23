@@ -48,7 +48,7 @@ final class CanvasHandoffTest {
         scene.setRoots(new int[]{1});
         if (sheetGesture) scene.getGestureNodeIds().add(1);
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
-                new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
+                new ImageStore(), new ExactVectorRenderer(new AssetManager(null)), new ExactThemeState(),
                 (revision, id, generation) -> { presses++; return Unit.INSTANCE; },
                 (id, y) -> { reports.add(y); return Unit.INSTANCE; },
                 (rev, id, gen, kind, value) -> { commits.add(kind); return Unit.INSTANCE; },

@@ -249,8 +249,10 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         None,
         &mut gestures,
     );
-    gestures.push(root.join("android/hybrid/tests/jvm/stubs/android/graphics/Matrix.java"));
-    gestures.push(root.join("android/hybrid/tests/jvm/stubs/android/widget/OverScroller.java"));
+    let stubs = root.join("android/hybrid/tests/jvm/stubs/android");
+    gestures.push(stubs.join("content/res/AssetManager.java"));
+    gestures.push(stubs.join("graphics/Matrix.java"));
+    gestures.push(stubs.join("widget/OverScroller.java"));
     gestures.push(
         root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/images/ImageStore.java"),
     );
