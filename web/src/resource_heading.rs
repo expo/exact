@@ -54,7 +54,7 @@ pub(crate) fn heading_tag(
     crate::projection::heading_tag(&props)
 }
 
-// An empty detail follows its tab. It cannot keep an inactive tab open to input.
+// An empty detail follows its tab. A generated outlet already sets panel inertness.
 pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
     fn visits(plan: &Plan, parent: Option<NodesId>, arm: Option<ArmsId>) -> Option<bool> {
         let mut found = false;
@@ -76,6 +76,7 @@ pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
     }
     let node = plan.node(id);
     node.handlers.is_empty()
+        && crate::plan::first_prop(plan, &node, PropId::Inert).is_none_or(|b| b.written)
         && crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_none()
         && visits(plan, Some(id), node.arm) == Some(true)
 }
