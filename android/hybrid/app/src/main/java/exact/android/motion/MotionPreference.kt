@@ -25,6 +25,12 @@ open class MotionActivity : PageActivity() {
         }
     }
 
+    // Content mounted as the window becomes visible must read the current setting.
+    override fun onStart() {
+        report()
+        super.onStart()
+    }
+
     override fun onResume() {
         super.onResume()
         if (listener != null) ValueAnimator.registerDurationScaleChangeListener(listener)
