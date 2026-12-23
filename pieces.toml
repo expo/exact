@@ -60,6 +60,7 @@ grow = [
   [591, "Add separated offline DevPreflightSession MCP surface, exact-agent-mcp dev-preflight subcommand, and 6 end-to-end containment/budget/normalization integration tests (LLP 1238.001 D1-D4)."],
   [18, "Keep the local web check command in size-limited editor reports"],
   [9, "Own a contract::CompileSession in DevPreflightSession to reuse Layer 1 parsed-file, Forma, and static-data caches across preflight calls (LLP 1243.003 D3)."],
+  [252, "Mac apps can bundle a stdio helper and serve local MCP calls over a private socket with separate consent for connections and approval for writes."],
 ]
 
 [[piece]]
@@ -4822,6 +4823,7 @@ grow = [
   [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
   [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [209, "167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
+  [146, "Mac apps can bundle a stdio helper and serve local MCP calls over a private socket with separate consent for connections and approval for writes."],
 ]
 
 [[piece]]
