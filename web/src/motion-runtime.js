@@ -7,6 +7,26 @@ const GP_HAPTICS = ['selection', 'impact-light', 'impact-medium', 'commit'];
 const GP_PHASES = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'];
 const GP_SAMPLES = GP_PHASES.slice(1);
 
+/*tap{*/
+// Translations and scroll move the displayed centre. Undo the linear part of
+// each transform around that point, including transforms on ancestors.
+function tapPosition(el, e) {
+  const box = el.getBoundingClientRect();
+  const linear = new DOMMatrix();
+  for (let n = el; n; n = n.parentElement) {
+    const {rotate, scale, transform} = getComputedStyle(n);
+    const m = new DOMMatrix();
+    if (rotate !== 'none') m.rotateSelf(parseFloat(rotate));
+    if (scale !== 'none') m.scaleSelf(...scale.split(' ').map(Number));
+    if (transform !== 'none') m.multiplySelf(new DOMMatrix(transform));
+    linear.preMultiplySelf(m);
+  }
+  const v = new DOMPoint(e.clientX-box.left-box.width/2, e.clientY-box.top-box.height/2, 0, 0)
+    .matrixTransform(linear.inverse());
+  return [v.x + el.offsetWidth/2, v.y + el.offsetHeight/2];
+}
+/*}else{*//*}tap*/
+
 function touchActionCss(mask) {
   const m = mask & 0x3f;
   if (m === 0) return 'none';
@@ -102,9 +122,9 @@ export async function engine({
     if (b.length > 0) new Uint8Array(w.memory.buffer, p, b.length).set(b);
     return b.length;
   };
-  const putF64 = (arr) => {
-    if (!w.m_in_f64) return 0;
-    const p = w.m_in_f64(arr.length);
+  const putF64 = (arr, allocate = w.m_in_f64) => {
+    if (!allocate) return 0;
+    const p = allocate(arr.length);
     if (!p && arr.length > 0) return 0;
     if (arr.length > 0) new Float64Array(w.memory.buffer, p, arr.length).set(arr);
     return arr.length;
@@ -277,7 +297,7 @@ export async function engine({
     },
     pointer(pointerId, phase, x, y, timeS, hitChain = [], edgeLeading = Infinity, edgeTrailing = Infinity) {
       if (!w.m_gp_pointer) return { status: 0, events: [] };
-      const hitLen = phase === 0 ? putF64(hitChain) : 0;
+      const hitLen = phase === 0 ? putF64(hitChain) : /*tap{*/phase === 2 && hitChain.length ? putF64(hitChain, w.m_gp_tap_positions) : /*}else{*//*}tap*/0;
       const status = w.m_gp_pointer(pointerId, phase, x, y, timeS, edgeLeading, edgeTrailing, hitLen);
       return { status, events: status & 2 ? readGpEvents() : [] };
     },
@@ -342,7 +362,7 @@ export async function engine({
                 const receiver = ev.node === id && handleBinding ? handleBinding.receiver() : targetEl;
                 receiver?.$trelease?.(...v);
               }
-              else if (ev.wireKind === 14) targetEl.$dblclick?.();
+              else if (ev.wireKind === 14) targetEl.$dblclick?.(/*tap{*/v[0],v[1]/*}else{*//*}tap*/);
               else if (ev.wireKind === 15) targetEl.$longpress?.();
               else if (ev.wireKind === 16 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$panrelease?.(v[0], v[1]);
               onCommit?.(ev);
@@ -394,6 +414,14 @@ export async function engine({
         const timeS = (typeof e.timeStamp === 'number' && Number.isFinite(e.timeStamp) && e.timeStamp >= 0 ? e.timeStamp : now()) / 1000;
         const [lead, trail] = phase === 0 ? edgeDistances(e) : [Infinity, Infinity];
         const chain = phase === 0 ? hitChainOf(el) : [];
+        /*tap{*/
+        if (phase === 2 && !handleBinding) {
+          for (const key of hitChainOf(el)) {
+            const box = views.get(key);
+            if (box?.$dblclick && box.getBoundingClientRect) chain.push(key, ...tapPosition(box,e));
+          }
+        }
+        /*}else{*//*}tap*/
         const batch = gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
         dispatchBatch(batch, phase === 1 ? e : null);
         handleBinding?.afterSample(e, phase);

@@ -83,12 +83,25 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         await ready('photo');
         await checkPhotoPaging(page, counter);
         await ready('always');
-        await taps('always',2); await counter(1,'always');
+        await page.getByTestId('always').evaluate(el => {
+          el.parentElement.style.scale = '1.5';
+          el.style.translate = '40px 10px';
+          el.style.scale = '2';
+          const rect = el.getBoundingClientRect();
+          for (const x of [72,73,74,75]) {
+            const type = x%2 ? 'pointerup' : 'pointerdown';
+            el.firstElementChild.dispatchEvent(new PointerEvent(type, {
+              pointerId:1, clientX:rect.left+x, clientY:rect.top+45, bubbles:true,
+            }));
+          }
+          el.parentElement.style.scale = '';
+        });
+        await counter(1,'always 25,15');
         await page.getByRole('button',{name:'Toggle'}).click(); await ready('later');
         await taps('later',1);
         await page.getByRole('button',{name:'Toggle'}).click();
         await page.getByRole('button',{name:'Toggle'}).click(); await ready('later');
-        await taps('later',1); await counter(1,'always');
+        await taps('later',1); await counter(1,'always 25,15');
         await taps('later',1); await counter(2,'later');
         await taps('b',1);
         await page.getByRole('button',{name:'Swap'}).evaluate(button => button.click());

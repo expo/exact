@@ -73,6 +73,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         // A `contextmenu` is DOM's `PointerEvent` too (UI Events): where the secondary click
         // was.
         "pointerdown" | "pointerup" | "pointermove" | "contextmenu" => Some("PointerEvent"),
+        "dblclick" => Some("TapEvent"),
         "wheel" => Some("WheelEvent"),
         "drop" | "dragenter" | "dragover" | "dragleave" => Some("DragEvent"),
         "atompress" => Some("AtomEvent"),
@@ -332,6 +333,13 @@ pub(super) fn declare(shapes: &mut Shapes) {
                 "rects".into(),
                 Ty::List(Box::new(Ty::Record("Geometry".into()))),
             ),
+        ],
+    );
+    shapes.map.insert(
+        "TapEvent".into(),
+        vec![
+            ("offsetX".into(), Ty::Number),
+            ("offsetY".into(), Ty::Number),
         ],
     );
     // DOM's `PointerEvent`, the subset every host measures, in the order

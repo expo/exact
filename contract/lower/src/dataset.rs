@@ -431,6 +431,17 @@ impl Lowerer<'_> {
             } else {
                 gesture_ok = true;
             }
+        } else if let Some(a) = attrs.iter().find(|a| a.name == "dblclick") {
+            if self
+                .handler_target(a)
+                .is_ok_and(|(_, args, _, params)| params.len() > args.len())
+            {
+                self.errors.push(LowerError {
+                    id: "lower-gesture-handler",
+                    message: r#"`dblclick` needs a tap recognizer to supply a `TapEvent`. Add `gesture="tap(taps=2)"` to this element."#.into(),
+                    span: a.span,
+                });
+            }
         }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
         for a in attrs.iter().filter(|a| paint_part(&a.name)) {
@@ -717,8 +728,12 @@ mod tests {
     h = height
   action onTransform(x: number, y: number, s: number, vx: number, vy: number, vs: number)
     scale = s
+  action zoom(e: TapEvent)
+    scale = e.offsetX + e.offsetY
   view
     column
+      column gesture="tap(taps=2)" dblclick=zoom
+        text "Zoom"
       column gesture="swipe(both, knee=64, commit=110)" swiperight=onRight swipeleft=onLeft
         text "Swipe"
       column gesture="detents(translate, -220, -110, 0)" detentrelease=onDetent
@@ -728,6 +743,8 @@ mod tests {
       column gesture="photo-transform(min-scale=0.6, max-scale=3.0)" transformrelease=onTransform
         text "Photo"
 "#;
+        let missing = ok.replace(r#"gesture="tap(taps=2)" "#, "");
+        assert_eq!(lower_src(&missing).unwrap_err().id, "lower-gesture-handler");
         let plan = lower_src(ok).expect("valid gesture commit pairings must lower");
         assert!(plan
             .handlers

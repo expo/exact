@@ -919,7 +919,10 @@ where
             let (event, args): (_, &[exact_plan::Value]) = match kind {
                 SwipeLeft => (Event::Swipeleft, &[]),
                 SwipeRight => (Event::Swiperight, &[]),
-                DoubleTap => (Event::Dblclick, &[]),
+                DoubleTap { x, y } => (
+                    Event::Dblclick,
+                    &[exact_plan::Value::record(vec![Number(x), Number(y)])],
+                ),
                 TransformRelease {
                     x,
                     y,

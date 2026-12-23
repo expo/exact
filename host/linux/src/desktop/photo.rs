@@ -120,6 +120,15 @@ impl Photo {
         point.time_s = point.time_s.max(self.runtime.arena().now());
         let events = if point.phase == Phase::Down {
             self.runtime.step_down(point, &[key], &mut self.engine)
+        } else if point.phase == Phase::Up {
+            let pose = self.pose;
+            let local = |value: f64, shift: f32, size: f64| {
+                (value - f64::from(shift)) / f64::from(pose.scale) + size / 2.
+            };
+            let x = local(point.x, pose.offset[0], pose.rect.w as f64);
+            let y = local(point.y, pose.offset[1], pose.rect.h as f64);
+            self.runtime
+                .step_at(point, &|_| Some([x, y]), &mut self.engine)
         } else {
             self.runtime.step(point, &mut self.engine)
         }

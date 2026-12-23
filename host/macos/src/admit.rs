@@ -127,6 +127,17 @@ pub(super) fn plan_refusals(
                 r.sites.insert(AdmissionSite::Node(id));
             }
         };
+        if node.handlers.iter().any(|id| {
+            let h = plan.handler(id);
+            h.event == exact_plan::EventKind::Dblclick
+                && plan.action(h.action).params.len > h.args.len
+        }) {
+            refuse(
+                "handlers.event.dblclick".into(),
+                "AppKit cannot deliver a TapEvent to dblclick.".into(),
+                "Use press with MouseEvent.detail to detect a double click on macOS.",
+            );
+        }
         if is_origin && exact_core_plan::native_tables::is_audio(plan, &node) {
             refuse(
                 "node.Audio".into(),

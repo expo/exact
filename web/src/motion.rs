@@ -63,6 +63,7 @@ pub(crate) struct Motion {
     pub(crate) enabled: bool,
     wasm: bool,
     reorder: bool,
+    tap_position: bool,
     photo_geometry: bool,
     photo_release: bool,
 }
@@ -81,6 +82,9 @@ impl Motion {
             enabled: wasm || handles(EventKind::Pan) || handles(EventKind::Panrelease),
             wasm,
             reorder: handles(EventKind::Reorderdrop),
+            tap_position: plan.handlers.iter().any(|h| {
+                h.event == EventKind::Dblclick && plan.action(h.action).params.len > h.args.len
+            }),
             photo_geometry: handles(EventKind::Transformgeometry),
             photo_release: handles(EventKind::Transformrelease),
         }
@@ -107,6 +111,7 @@ impl Motion {
             "photo",
             motion.photo_geometry,
         );
+        let module = crate::routes::select_template(&module, "tap", motion.tap_position);
         let module = crate::routes::select_template(&module, "order", motion.reorder);
         let module = crate::routes::select_template(&module, "release", motion.photo_release);
         assets.insert("exact-motion.mjs".into(), module.into_bytes());
@@ -150,6 +155,9 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         ("m_gp_register_dsl", ExternalKind::Func),
         ("m_gp_pointer", ExternalKind::Func),
     ]);
+    if motion.tap_position {
+        required.insert("m_gp_tap_positions", ExternalKind::Func);
+    }
     if motion.reorder {
         for name in [
             "m_order_reset",

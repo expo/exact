@@ -64,7 +64,19 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
         let expected = args.iter().copied().map(Value::Number).collect();
         assert_eq!(parse_core_gesture_commit(kind, payload), Some(expected));
     }
+    assert_eq!(
+        parse_core_gesture_commit(DoubleTap, "100.5,-7"),
+        Some(vec![Value::record(vec![
+            Value::Number(100.5),
+            Value::Number(-7.)
+        ])])
+    );
     for (kind, payload) in [
+        (DoubleTap, ""),
+        (DoubleTap, "1"),
+        (DoubleTap, "1,2,3"),
+        (DoubleTap, "NaN,2"),
+        (DoubleTap, "3,1e80"),
         (TransformGeometry, "0,-1,2,3"),
         (TransformGeometry, "1,2,3"),
         (TransformGeometry, "1,2,3,4,5"),

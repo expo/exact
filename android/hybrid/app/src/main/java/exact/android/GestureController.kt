@@ -1062,8 +1062,11 @@ class GestureController(
         val right = (viewWDp - xDp).coerceAtLeast(0.0)
         val leading = if (isRtl) right else left
         val trailing = if (isRtl) left else right
+        val points = if (phase == PHASE_UP && activeHitChain.isNotEmpty()) {
+            scene.tapPositions(activeHitChain, canvasRoot, xDp.toFloat(), yDp.toFloat(), ::transformFor)
+        } else hitNodes
         val state = Native.gestureStepPointer(
-            h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes,
+            h, pointerId, phase, relX, relY, timeS, leading, trailing, points,
         )
         deliverGestures()
         if (phase == PHASE_CANCEL || phase == PHASE_UP) {
@@ -1220,4 +1223,49 @@ class GestureController(
         private const val STATE_BEGAN = 1
         private const val STATE_CHANGED = 2
     }
+}
+
+// Follow the captured path even if the lift is outside the box or over another child.
+internal fun SceneState.tapPositions(
+    chain: LongArray, root: Int, xDp: Float, yDp: Float,
+    transformFor: (Int) -> GestureController.TransformState?,
+): LongArray {
+    val positions = LongArray(chain.size * 3)
+    var id = chain.first().toInt()
+    val path = ArrayList<SceneNode>()
+    while (id != 0 && path.size < MAX_SCENE_DEPTH) {
+        val node = nodes[id] ?: return positions
+        path.add(node)
+        if (id == root) break
+        id = node.parentId
+    }
+    var x = xDp
+    var y = yDp
+    var index = chain.lastIndex
+    for (i in path.indices.reversed()) {
+        val node = path[i]
+        if (node.id != root) {
+            x -= node.shownX + transforms.dx(node) + (columnOf(node.id)?.colX ?: 0f)
+            y -= node.shownY + transforms.dy(node)
+        }
+        val gt = transformFor(node.id)
+        if (gt != null && gt.hasNonIdentity()) {
+            if (gt.scale <= 0f) return positions
+            gt.localPoint(x, y, node.shownWidth, gt.heightOr(node.shownHeight)) { nx, ny ->
+                x = nx
+                y = ny
+            }
+        }
+        if (node.id.toLong() == chain[index]) {
+            positions[index * 3] = chain[index]
+            positions[index * 3 + 1] = x.toDouble().toBits()
+            positions[index * 3 + 2] = y.toDouble().toBits()
+            if (--index < 0) break
+        }
+        if (node.isScrollable) {
+            x += node.scrollX
+            y += shownScrollY(node)
+        }
+    }
+    return positions
 }

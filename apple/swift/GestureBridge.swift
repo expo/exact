@@ -449,12 +449,27 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     return pose.active
   }
 
-  private func ancestorHitChain() -> [UInt64] {
-    guard let parent = view?.superview else { return [nodeId] }
-    return [nodeId]
-      + sequence(first: parent, next: \.superview).flatMap { ancestor in
-        (ancestor.gestureRecognizers ?? []).compactMap { ($0 as? ExactGestureBridge)?.nodeId }
+  // A child can track a touch for an ancestor. Project each lift into the handling view.
+  private func ancestorHitChain(_ lift: UITouch? = nil) -> [UInt64] {
+    var input: [UInt64] = []
+    func append(_ bridge: ExactGestureBridge) {
+      guard let target = bridge.view else { return }
+      input.append(bridge.nodeId)
+      if let lift {
+        let p = lift.location(in: target)
+        input.append(Double(p.x - target.bounds.minX).bitPattern)
+        input.append(Double(p.y - target.bounds.minY).bitPattern)
       }
+    }
+    append(self)
+    var parent = view?.superview
+    while let ancestor = parent {
+      for case let bridge as ExactGestureBridge in ancestor.gestureRecognizers ?? [] {
+        append(bridge)
+      }
+      parent = ancestor.superview
+    }
+    return input
   }
 
   private func edgeDistances(for point: CGPoint) -> (Double, Double) {
@@ -519,10 +534,11 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       }
       if phase >= 2 { hostSession.releaseTouch(touch) }
       let (leading, trailing) = phase == 0 ? edgeDistances(for: winPt) : (.infinity, .infinity)
-      let nextState = hit.withUnsafeBufferPointer {
+      let points = phase == 2 ? ancestorHitChain(touch) : hit
+      let nextState = points.withUnsafeBufferPointer {
         exact_gesture_step_pointer(
           raw, id, phase, Double(rawPt.x), feedY, touch.timestamp, leading, trailing,
-          phase == 0 ? $0.baseAddress : nil, phase == 0 ? $0.count : 0)
+          $0.baseAddress, $0.count)
       }
       applyState(nextState, phase: phase)
     }
