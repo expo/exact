@@ -1,5 +1,11 @@
 use super::*;
 
+fn control_app(source: &str) -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), source).unwrap();
+    dir
+}
+
 #[test]
 fn hostless_test_drives_select_range_dialog_modal_route_svg_role_and_app_ts() {
     let dir = Dir::fresh().unwrap();
@@ -187,9 +193,7 @@ test "missing control":
 
 #[test]
 fn seeded_expect_name_reads_only_the_target_controls_current_name() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"component App:
   state opened = false
   action toggle:
@@ -208,8 +212,7 @@ fn seeded_expect_name_reads_only_the_target_controls_current_name() {
         button "Private" press=toggle testId="private"
       input aria-label=(opened ? "Title" : "  ") testId="blank"
 "#,
-    )
-    .unwrap();
+    );
     let script = r#"test "read the name":
   expect text "photo" == "View"
   expect name "photo" == "Open photo"
@@ -263,8 +266,8 @@ fn seeded_expect_name_reads_only_the_target_controls_current_name() {
 
 #[test]
 fn authored_field_taps_follow_focus_without_typing_or_repeating() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), r#"component App:
+    let dir = control_app(
+        r#"component App:
   state query = ""
   state history = ""
   state shown = true
@@ -281,7 +284,8 @@ fn authored_field_taps_follow_focus_without_typing_or_repeating() {
           input type="search" aria-label="Search" value=query input=edit focus=record("S") blur=record("s") testId="search"
       input aria-label="Title" value=query input=edit focus=record("T") blur=record("t") testId="title"
       button "Toggle" press=toggle testId="toggle"
-"#).unwrap();
+"#,
+    );
     std::fs::write(
         dir.0.join("app.test.contract"),
         r#"test "field transfer"
@@ -346,9 +350,7 @@ fn authored_field_taps_follow_focus_without_typing_or_repeating() {
 
 #[test]
 fn authored_field_focus_survives_replay_and_rechecks_the_target_after_blur() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"component App:
   state log = ""
   state live = true
@@ -368,8 +370,7 @@ fn authored_field_focus_survives_replay_and_rechecks_the_target_after_blur() {
       if live:
         input aria-label="Next" focus=wrong testId="next"
 "#,
-    )
-    .unwrap();
+    );
     let mode = CompileMode::Authored;
     let test = parse(&dir.0, "test \"focus\"\n  tap \"first\"\n", mode).unwrap();
     run(
@@ -418,9 +419,7 @@ fn authored_field_focus_survives_replay_and_rechecks_the_target_after_blur() {
 
 #[test]
 fn authored_field_text_and_incoming_locations_have_distinct_targets() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"routes nav:
   home "/"
   detail "/detail/:id"
@@ -436,8 +435,7 @@ component App:
       input aria-label="Title" value=value input=edit testId="title"
       text "No handler" testId="label"
 "#,
-    )
-    .unwrap();
+    );
     std::fs::write(
         dir.0.join("app.test.contract"),
         r#"test "incoming location"
@@ -467,9 +465,7 @@ component App:
 
 #[test]
 fn authored_paste_appends_plain_text_and_identifies_the_edit() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"component App:
   state query = ""
   state draft = "🫖 "
@@ -503,8 +499,7 @@ test "type the same URL":
   expect state draft == "https://example.com"
   expect state source == "insertText"
 "#,
-    )
-    .unwrap();
+    );
     let out = exact_test(&dir.0, "app.contract");
     assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
     assert_eq!(
@@ -515,9 +510,7 @@ test "type the same URL":
 
 #[test]
 fn authored_paste_requires_an_editable_field_and_replays_the_insert() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"component App:
   state draft = "a"
   action edit(text: string):
@@ -530,8 +523,7 @@ fn authored_paste_requires_an_editable_field_and_replays_the_insert() {
       input value=draft input=edit display="none" aria-label="Hidden" testId="hidden"
       text draft testId="label"
 "#,
-    )
-    .unwrap();
+    );
     let mode = CompileMode::Authored;
     let test = parse(
         &dir.0,
@@ -570,9 +562,7 @@ fn authored_paste_requires_an_editable_field_and_replays_the_insert() {
 
 #[test]
 fn seeded_enter_submits_the_edited_value_and_replays_the_handler() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"component App:
   state query = ""
   state sent = ""
@@ -593,8 +583,7 @@ fn seeded_enter_submits_the_edited_value_and_replays_the_handler() {
       column display="none":
         input submit=send aria-label="Hidden" testId="hidden"
 "#,
-    )
-    .unwrap();
+    );
     let mode = CompileMode::Authored;
     let cases = parse(
         &dir.0,
@@ -677,9 +666,7 @@ test "unavailable":
 
 #[test]
 fn authored_keyboard_settles_the_committed_overlap_once_and_replays() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"type Viewport = { keyboardHeight: number, width: number }
 component App:
   resource viewport = exactViewport() as shape Viewport
@@ -695,8 +682,7 @@ component App:
       input type="search" aria-label="Search" focus=start testId="search"
       text events testId="events"
 "#,
-    )
-    .unwrap();
+    );
     let mode = CompileMode::Authored;
     let test = parse(
         &dir.0,
@@ -766,12 +752,7 @@ component App:
 #[test]
 fn authored_keyboard_preserves_the_viewport_and_order_and_cannot_drive_a_live_session() {
     use exact_engine_api::Engine;
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        "component App:\n  view:\n    text \"Ready\"\n",
-    )
-    .unwrap();
+    let dir = control_app("component App:\n  view:\n    text \"Ready\"\n");
     let keyboard = |height| Event::KeyboardHeight {
         points: Some(height),
     };
@@ -868,9 +849,7 @@ fn a_hostless_pointer_step_cannot_earn_a_refusal_or_a_press() {
 
 #[test]
 fn seeded_pick_delivers_fixture_metadata_only_to_a_live_file_input() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"component App:
   state selected: Picked[] = []
   state live = true
@@ -895,8 +874,7 @@ fn seeded_pick_delivers_fixture_metadata_only_to_a_live_file_input() {
       if live:
         input aria-label="Once" type="file" testId="once" input=hide change=picked
 "#,
-    )
-    .unwrap();
+    );
     let root = dir.0.join("cases");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("photo.jpg"), [0xff, 0xd8, 0xff, 0xd9]).unwrap();
@@ -1031,9 +1009,7 @@ fn authored_pick_reopens_without_the_fixture_and_cannot_drive_a_live_session() {
 
 #[test]
 fn seeded_rotation_commits_the_viewport_and_safe_edges_together() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"type Bounds = {
   width: number, height: number, keyboardHeight: number,
   safeAreaTop: number, safeAreaRight: number, safeAreaBottom: number, safeAreaLeft: number
@@ -1044,8 +1020,7 @@ component App:
     column testId="page" padding-left="env(safe-area-inset-left)":
       text `${v.width}x${v.height} ${v.safeAreaTop},${v.safeAreaRight},${v.safeAreaBottom},${v.safeAreaLeft} ${v.keyboardHeight}` testId="bounds"
 "#,
-    )
-    .unwrap();
+    );
     let mode = CompileMode::Authored;
     let tests = parse(
         &dir.0,
@@ -1178,9 +1153,7 @@ fn rotation_refuses_invalid_insets_before_layout() {
 
 #[test]
 fn authored_focus_follows_autofocus_and_element_commands() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"component App:
   state history = ""
   state shown = true
@@ -1212,8 +1185,7 @@ fn authored_focus_follows_autofocus_and_element_commands() {
       button "Dismiss" press=dismiss testId="dismiss"
       button "Toggle" press=toggle testId="toggle"
 "#,
-    )
-    .unwrap();
+    );
     let mode = CompileMode::Authored;
     let test = parse(
         &dir.0,
@@ -1268,9 +1240,7 @@ fn authored_focus_follows_autofocus_and_element_commands() {
 
 #[test]
 fn authored_autofocus_on_a_new_route_survives_blur() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"routes nav
   home "/"
   find "/find"
@@ -1299,8 +1269,7 @@ component App
             button "Open" press=open testId="open"
             button "Direct" press=direct testId="direct"
 "#,
-    )
-    .unwrap();
+    );
     std::fs::write(
         dir.0.join("app.test.contract"),
         r#"test "blur before navigation"
@@ -1331,9 +1300,7 @@ test "navigation alone"
 
 #[test]
 fn authored_autofocus_respects_the_current_editor_and_explicit_focus() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let dir = control_app(
         r#"component App
   state shown = false
   state history = ""
@@ -1360,8 +1327,7 @@ fn authored_autofocus_respects_the_current_editor_and_explicit_focus() {
       button "Choose" press=choose testId="choose"
       button "Dismiss" press=dismiss testId="dismiss"
 "#,
-    )
-    .unwrap();
+    );
     std::fs::write(
         dir.0.join("app.test.contract"),
         r#"test "a retained field does not retry after dismissal"
@@ -1388,8 +1354,8 @@ test "a named editor takes priority and its handler can move focus"
 
 #[test]
 fn authored_duo_postures_drive_segment_layout_across_rotation_and_reload() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"),r#"type Display = { devicePosture: string, horizontalViewportSegments: number, verticalViewportSegments: number }
+    let dir = control_app(
+        r#"type Display = { devicePosture: string, horizontalViewportSegments: number, verticalViewportSegments: number }
 component App:
   resource v = exactViewport() as shape Display
   derive book = v.horizontalViewportSegments == 2
@@ -1451,7 +1417,8 @@ test "square":
   fold 130
   expect layout "pane" left == 390
   expect layout "pane" width == 210
-"#).unwrap();
+"#,
+    );
     let out = exact_test(&dir.0, "app.contract");
     assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
 }
