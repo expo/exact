@@ -89,6 +89,20 @@ component Panel(label: string, query: string):
 
 pub const CASES: &[(&str, &str, &str, &str)] = &[
     (
+        "called-size",
+        r#"component App:
+  state name = "Al"
+  action rename:
+    name = name == "Al" ? "Alexandria" : "Al"
+  view:
+    column:
+      button "Rename" press=rename testId="go"
+      text name testId="letter" font-size=(name.length > 8 ? "min(1rem, 15px)" : "min(2rem, 30px)") line-height=(name.length > 8 ? "min(2rem, 20px)" : "min(3rem, 44px)")
+"#,
+        "name.length > 8",
+        r#"name == "Alexandria""#,
+    ),
+    (
         "outline",
         r#"component App:
   state shown = true

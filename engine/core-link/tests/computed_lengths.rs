@@ -65,6 +65,7 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
         ("margin-top", "margin-top"),
         ("max-height", "max-height"),
         ("gap", "column-gap, row-gap"),
+        ("line-height", "line-height"),
     ] {
         for value in [live.into(), format!("(n == 0 ? \"24px\" : {live})")] {
             let [message] = &refusals(&compile(&value, field, "", ""))[..] else {
@@ -100,24 +101,100 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
             "{value}"
         );
     }
-    // A height links one live pixel term. It has no reader for another unit or for a
-    // literal calculation beside a live value.
+    // A height links one live pixel term. It has no reader for another unit.
     for value in [
         "`calc(10vw + ${n}rem)`",
+        "`${n}vw`",
         "`calc(env(viewport-segment-width 1 0, 17px) + ${n}px)`",
-        "(n == 0 ? \"max(10vw, 24px)\" : `${n}px`)",
-        "(n == 0 ? \"var(--exact-safe-area-inset-top)\" : `${n}px`)",
     ] {
         let plan = compile(value, "height", "", "");
         assert_eq!(refusals(&plan).len(), 1, "{value}");
     }
 }
 
+/// The condition contains a call, so the values are not a closed choice.
 #[test]
-fn a_calculation_is_followed_through_the_derive_a_length_returns() {
-    let derive = "  derive pad = `calc(10vw + ${n}px)`\n";
-    let plan = compile("pad", "padding-top", derive, "");
-    assert_eq!(refusals(&plan).len(), 1);
+fn a_size_the_source_writes_is_linked_whatever_chooses_it() {
+    let (small, large) = ("min(1rem, 17px)", "clamp(8px, 10vw, 34px)");
+    let choice = format!("tag.length > 8 ? \"{small}\" : \"{large}\"");
+    let arms = format!("  derive small = \"{small}\"\n  derive large = \"{large}\"\n");
+    for (value, state, store) in [
+        (format!("({choice})"), String::new(), String::new()),
+        (
+            "size".into(),
+            format!("  derive size = {choice}\n"),
+            "".into(),
+        ),
+        ("(tag.length > 8 ? small : large)".into(), arms, "".into()),
+        (
+            "size".into(),
+            format!("  state size = \"{large}\"\n"),
+            format!("    size = tag.length > 8 ? \"{small}\" : \"24px\"\n"),
+        ),
+    ] {
+        for field in [
+            "font-size",
+            "line-height",
+            "width",
+            "height",
+            "max-height",
+            "margin-top",
+            "padding-top",
+            "flex-basis",
+        ] {
+            let plan = compile(&value, field, &state, &store);
+            assert_eq!(refusals(&plan), [""; 0], "{field}={value}");
+            for links in [
+                exact_core_link::emit(&plan),
+                exact_core_link::emit_android(&plan),
+                exact_core_link::emit_uikit(&plan, false, false, true, false),
+                exact_core_link::emit_appkit(&plan, false, false, true, true),
+            ] {
+                let links = links.unwrap();
+                for size in [small, large] {
+                    assert!(links.contains(size), "{field}={value} {size}");
+                }
+            }
+        }
+    }
+}
+
+/// The host's column decides a theme length, and only a literal declaration asks for it.
+#[test]
+fn a_theme_length_behind_a_call_is_refused_on_apple_hosts() {
+    let value = "(tag.length > 8 ? \"space.sm\" : \"space.md\")";
+    let plan = compile(value, "padding-top", "", "");
+    let (mac, _) = exact_core_link::appkit_presenter_refusals(&plan, false);
+    assert_eq!(mac.len(), 1);
+    exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap_err();
+    exact_core_link::emit_android(&plan).unwrap();
+    // An open line height reads the words of literal declarations.
+    for (other, refused) in [("20px", 1), ("space.sm", 0)] {
+        let value = format!(
+            "(tag.length > 8 ? \" space.sm \" : \"20px\"):\n      column line-height=\"{other}\""
+        );
+        let plan = compile(&value, "line-height", "", "");
+        let (mac, _) = exact_core_link::appkit_presenter_refusals(&plan, false);
+        assert_eq!(mac.len(), refused, "{other}");
+    }
+}
+
+#[test]
+fn a_calculation_is_followed_through_the_derive_or_state_a_length_returns() {
+    let live = "`calc(10vw + ${n}px)`";
+    let derive = format!("  derive pad = {live}\n");
+    let state = "  state pad = \"24px\"\n".to_owned();
+    let store = format!("    pad = {live}\n");
+    let name = "    pad = `${n == 0 ? \"min\" : \"max\"}(10vw, 24px)`\n".to_owned();
+    for (value, state, store) in [
+        ("pad", &derive, String::new()),
+        ("(n == 0 ? \"24px\" : pad)", &derive, String::new()),
+        ("pad", &state, store),
+        ("pad", &state, name),
+    ] {
+        let plan = compile(value, "padding-top", state, &store);
+        assert_eq!(refusals(&plan).len(), 1, "{value} {state}{store}");
+    }
 }
 
 #[test]
@@ -150,6 +227,10 @@ fn a_calculation_with_a_reader_stays_linked() {
             "height",
             "(n == 0 ? `calc(10vw + ${n}px)` : `calc(20vw - ${n}px)`)",
         ),
+        (
+            "height",
+            "(n == 0 ? \"var(--exact-safe-area-inset-top)\" : `${n}px`)",
+        ),
         ("padding-top", "(n == 0 ? \"max(10vw, 24px)\" : `${n}px`)"),
         ("padding-top", "(n == 0 ? \"24px\" : \"calc(10vw + 2px)\")"),
         ("font-size", "`min(2rem, clamp(20px, 6vw, ${n}px))`"),
@@ -161,7 +242,7 @@ fn a_calculation_with_a_reader_stays_linked() {
 
 /// The app decides when a declaration that reads a state value is mounted.
 #[test]
-fn a_calculation_kept_in_state_is_not_refused() {
+fn a_whole_calculation_kept_in_state_is_not_refused() {
     let source = r#"component App:
   state n = 0
   state size = "Auto (default)"
@@ -183,25 +264,11 @@ fn a_calculation_kept_in_state_is_not_refused() {
 fn a_reader_that_another_node_links_serves_the_same_property() {
     for (field, value, other) in [
         (
-            "margin-top",
-            "n > 3 ? \"env(safe-area-inset-top)\" : `${n}px`",
-            "\"env(safe-area-inset-top)\"",
-        ),
-        (
-            "margin-top",
-            "n > 3 ? \"clamp(8px, 3vw, 20px)\" : `${n}px`",
-            "size(8, 20)",
-        ),
-        (
             "padding-top",
             "`calc(10vw + ${n == 0 ? 8 : 16}px)`",
             "(n == 0 ? \"calc(10vw + 8px)\" : \"calc(10vw + 16px)\")",
         ),
-        (
-            "height",
-            "n > 3 ? \"calc(10vw + 8px)\" : `${n}px`",
-            "`calc(10vw + ${n}px)`",
-        ),
+        ("margin-top", "size(n == 0 ? 8 : 12, 20)", "size(8, 20)"),
     ] {
         let derive = format!("  derive late = {value}\n");
         let plan = |value: &str| {

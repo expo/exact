@@ -1213,6 +1213,13 @@ fn style_entries(
                     {
                         table_choices.insert(binding);
                     }
+                    style::open_literals(p, &b, parse_fn, &mut |v, d| {
+                        let table = |prop| exact_core_plan::baked::needs_table(prop, v, &d);
+                        if !p.regions.is_empty() && operand.is_some_and(table) {
+                            table_choices.insert(binding);
+                        }
+                        arm(v, d)
+                    })?;
                     if id == StyleId::LineHeight {
                         table_choices.insert(binding);
                         if let Some(v) = exact_core_plan::fixed_template(p, &b) {
@@ -1228,7 +1235,6 @@ fn style_entries(
                         arm(&v, d)?;
                         continue;
                     }
-                    style::open_padding(p, &b, parse_fn, &mut arm)?;
                     for term in style::open_lengths(p, &b, parse_fn)? {
                         let (prefix, suffix, subtract) = (term.prefix, term.suffix, term.subtract);
                         table_choices.insert(binding);

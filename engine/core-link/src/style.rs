@@ -13,6 +13,7 @@ use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_rol
 use exact_kernel_style::style::{metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
+use std::collections::BTreeSet;
 
 #[path = "box_values.rs"]
 mod box_values;
@@ -1068,7 +1069,7 @@ pub(super) fn open_lengths<'a>(
             continue;
         };
         if exact_core_eval::instruction(&mut tail).ok()?.0 != Opcode::Concat
-            || !returns(&code, reader.position() + tail.position())
+            || joins(&code, reader.position() + tail.position(), None) != Some(true)
         {
             continue;
         }
@@ -1089,25 +1090,6 @@ pub(super) fn open_lengths<'a>(
         }
     }
     Some(out)
-}
-
-// A helper drops its locals and a branch may jump over its alternative.
-// Never select a host reader from a predicate or a partial concatenation.
-fn returns(code: &[u8], mut at: usize) -> bool {
-    use exact_plan::Opcode;
-    while let Some(rest) = code.get(at..) {
-        let mut reader = exact_plan::bytes::Reader::new(rest);
-        let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
-            return false;
-        };
-        match op {
-            Opcode::Return => return true,
-            Opcode::DropLocal => at += reader.position(),
-            Opcode::Jump if args[0] > at as u64 => at = args[0] as usize,
-            _ => return false,
-        }
-    }
-    false
 }
 
 fn length_template<'a>(
@@ -1154,11 +1136,11 @@ pub(super) fn fixed_length(
 ) -> Option<(Value, Declaration)> {
     let value = exact_core_plan::fixed_template(plan, binding)?;
     let decl = parse(plan, binding, &value)?;
-    matches!(
+    let whole = matches!(
         decl,
         Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))
-    )
-    .then_some((value, decl))
+    );
+    (whole || binding.is_style(StyleId::LineHeight)).then_some((value, decl))
 }
 
 /// Whether the first parenthesis in `text` opens a CSS length function.
@@ -1173,49 +1155,80 @@ fn names_function(text: &str) -> bool {
     })
 }
 
-/// Each text with a function call that joins the length `binding` returns, from its own code or
-/// from a derive that it always returns.
-pub(super) fn open_calls(plan: &Plan, binding: &BindingsRow) -> Vec<String> {
-    use exact_plan::Opcode;
-    let Some(expr) = exact_core_plan::value_expr(plan, binding) else {
-        return Vec::new();
-    };
-    let code = plan.code_at(expr);
-    let mut reader = exact_plan::bytes::Reader::new(&code);
-    let mut out = Vec::new();
-    while let Ok((op, args)) = exact_core_eval::instruction(&mut reader) {
-        if op != Opcode::Str {
+/// Whether a text of a length needs a link: a function call or its arguments, a theme length,
+/// or a unit after a live number.
+pub(super) fn text_needs_link(
+    plan: &Plan,
+    binding: &BindingsRow,
+    parse: exact_core_plan::StyleLink,
+    text: &str,
+    whole: bool,
+) -> bool {
+    let number = if whole { "" } else { "1" };
+    let value = Value::str(&format!("{number}{text}"));
+    names_function(text)
+        || !whole && text.starts_with('(')
+        || needs_link(plan, binding, &value)
+            && if whole {
+                in_column(plan, binding, &value, Column::Web).is_some()
+            } else {
+                matches!(parse(plan, binding, &value), Some(Declaration::Set(_)))
+            }
+}
+
+/// Each text that joins the length `binding` returns, from its own code, a derive or a value
+/// kept in state, and whether it is the whole length.
+pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String, bool)> {
+    use exact_plan::{bytes::Reader, Opcode, SlotsId, StrId};
+    let mut out = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut next = vec![(binding.expr, None, true)];
+    while let Some((expr, slot, whole)) = next.pop() {
+        if !seen.insert((expr.offset, expr.len, slot, whole)) {
             continue;
         }
-        let text = plan.str(exact_plan::StrId(args[0] as u32));
-        let at = reader.position();
-        // A template can compute the name in front of its parenthesis.
-        let mut next = exact_plan::bytes::Reader::new(&code[at..]);
-        let computed = text.starts_with('(')
-            && matches!(
-                exact_core_eval::instruction(&mut next),
-                Ok((Opcode::Concat, _))
-            );
-        if (computed || names_function(text)) && joins(&code, at) {
-            out.push(text.into());
+        let code = plan.code_at(expr);
+        let mut reader = Reader::new(&code);
+        while let Ok((op, args)) = exact_core_eval::instruction(&mut reader) {
+            let at = reader.position();
+            if !matches!(op, Opcode::Str | Opcode::LoadDerive | Opcode::LoadSlot) {
+                continue;
+            }
+            let Some(alone) = joins(&code, at, slot) else {
+                continue;
+            };
+            let whole = whole && alone;
+            let id = args[0] as u32;
+            match op {
+                Opcode::LoadDerive => next.push((plan.derives[id as usize].body, None, whole)),
+                Opcode::LoadSlot => {
+                    next.push((plan.slot(SlotsId(id)).init, None, whole));
+                    next.extend((plan.actions.iter()).map(|action| (action.body, Some(id), whole)));
+                }
+                _ => _ = out.insert((plan.str(StrId(id)).into(), whole)),
+            }
         }
     }
     out
 }
 
-/// Whether the text loaded before `at` joins the result. A comparison, a call or a local
-/// keeps it out.
-fn joins(code: &[u8], mut at: usize) -> bool {
+/// Whether the value loaded before `at` alone makes the result, or what the code stores in
+/// `slot`. `None` if a comparison, a call or a local keeps it out.
+fn joins(code: &[u8], mut at: usize, slot: Option<u32>) -> Option<bool> {
     use exact_plan::{Opcode as Op, Stdlib};
     let mut above = 0;
+    let mut alone = true;
     while let Some(rest) = code.get(at..) {
         let mut reader = exact_plan::bytes::Reader::new(rest);
         let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
-            return false;
+            return None;
         };
         at += reader.position();
         let inputs = match op {
-            Op::Return => return above == 0,
+            Op::Return => return (slot.is_none() && above == 0).then_some(alone),
+            Op::StoreSlot if slot.is_some_and(|slot| args[0] == u64::from(slot)) => {
+                return (above == 0).then_some(alone);
+            }
             Op::Jump if args[0] >= at as u64 => {
                 at = args[0] as usize;
                 continue;
@@ -1231,11 +1244,14 @@ fn joins(code: &[u8], mut at: usize) -> bool {
         };
         above = match inputs {
             Some(n) if n <= above => above - n + 1,
-            Some(_) if op == Op::Concat => 0,
-            _ => return false,
+            Some(_) if op == Op::Concat => {
+                alone = false;
+                0
+            }
+            _ => return None,
         };
     }
-    false
+    None
 }
 
 /// A computed colour can return a system role through an optional argument
@@ -1269,33 +1285,38 @@ pub(super) fn open_roles(
     Some(())
 }
 
-/// A numeric padding expression can share a class choice with a local
-/// inset or a platform length. The scalar fallback cannot read those names.
-/// Emit only strings returned directly, never operands of a predicate.
-pub(super) fn open_padding(
+pub(super) fn is_length(id: StyleId) -> bool {
+    super::style_operand(id).is_some_and(|p| {
+        exact_core_plan::open_style_supported(p)
+            && (matches!(id, StyleId::FontSize | StyleId::LineHeight) || p.font_relative_length())
+    })
+}
+
+/// Whether the product's reader for live values cannot take this value of a length.
+fn needs_link(plan: &Plan, binding: &BindingsRow, value: &Value) -> bool {
+    let live = match StyleId::from_bit(binding.id.into()) {
+        Some(StyleId::LineHeight) => exact_core_plan::themed_line_height,
+        Some(id) if is_length(id) => exact_core_plan::parse_scalar_open,
+        _ => return false,
+    };
+    live(plan, binding, value).is_none()
+}
+
+/// Link each whole length the source writes that the reader for live values cannot take. The
+/// condition that chooses it does not matter.
+pub(super) fn open_literals(
     plan: &Plan,
     binding: &BindingsRow,
-    parse: fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>,
+    parse: exact_core_plan::StyleLink,
     arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
 ) -> Option<()> {
-    use exact_plan::{Opcode, StrId};
-    use StyleValue::{Inset, Length, Math};
-    let property = StyleId::from_bit(binding.id.into()).and_then(super::style_operand);
-    if property.and_then(|p| p.padding_side()).is_none() {
-        return Some(());
-    }
-    let code = plan.code_at(binding.expr);
-    let mut reader = exact_plan::bytes::Reader::new(&code);
-    while !reader.is_empty() {
-        let (op, args) = exact_core_eval::instruction(&mut reader).ok()?;
-        if op != Opcode::Str || !returns(&code, reader.position()) {
+    for (text, whole) in open_texts(plan, binding) {
+        let value = Value::str(&text);
+        if !whole || !needs_link(plan, binding, &value) {
             continue;
         }
-        let value = Value::str(plan.str(StrId(args[0] as u32)));
-        if let Some(d @ Declaration::Set(Math(_) | Inset(_) | Length(_))) =
-            parse(plan, binding, &value)
-        {
-            arm(&value, d)?;
+        if let Some(decl @ Declaration::Set(_)) = parse(plan, binding, &value) {
+            arm(&value, decl)?;
         }
     }
     Some(())
