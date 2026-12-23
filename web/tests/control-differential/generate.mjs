@@ -51,7 +51,7 @@ export function fixtures() {
     add('range', 'plain', 'open', 'input', {siblings, edge:edges.find(edge => edge[0] === 'tiny')});
   }
   add('range', 'plain', 'open', 'change', {changeResult:'rewrite'});
-  add('select', 'plain', 'open', 'change', {changeResult:'refuse'});
+  for (const kind of ['select', 'checkbox']) add(kind, 'plain', 'open', 'change', {changeResult:'refuse'});
   return result.filter((fixture, i) => result.findIndex(f => f.id === fixture.id) === i);
 }
 

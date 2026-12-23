@@ -168,7 +168,8 @@
       "range-plain-open-input-tiny-8": [2,"c13a34340ecb6e0ba337800cbb26a969cad53bdd62b35d97b92469d7b46ebf8a"],
       "range-plain-open-input-tiny-64": [2,"78e32d46f2d7a617379f6c2d4449ee83c208219dba8dc0b1c1eb8932cffc3c9c"],
       "range-plain-open-change-decimal-rewrite": [2,"932f851e48b8e61c2e58e46f3ff070ce669d4cf8bfbecddb5abcb19436863ad4"],
-      "select-plain-open-change-refuse": [2,"aa1a7834682e9d110ea0640d857e9502244309a68026610d72db11d273b2d44d"]
+      "select-plain-open-change-refuse": [2,"aa1a7834682e9d110ea0640d857e9502244309a68026610d72db11d273b2d44d"],
+      "checkbox-plain-open-change-refuse": [2,"6871a09a2220495d39836f43816d1cc736fdb482104029149877c1361b691bbf"]
     },
     "development": {
       "checkbox-plain-open-both": [3,"14c05e25c569c38292e18175fae3686ed6f20fe0e8592aead5bcd3d0ef3926c6"],
@@ -320,7 +321,8 @@
       "range-plain-open-input-tiny-8": [3,"8e337ca0c0e030187792afb636f09bbf47064e36bac29146a2c4c8c1bac306d6"],
       "range-plain-open-input-tiny-64": [3,"f2f42e640aeff674ff65cf2782871438fe85b07ba6a643c32cacf7c914512019"],
       "range-plain-open-change-decimal-rewrite": [3,"435fd93b6ffe51fc2da7dcb89f78c15034f5b3bafa8efc52914d66e53125483b"],
-      "select-plain-open-change-refuse": [3,"6e9066f7a8cf9f4f8abb55c5661de82289a0741d9ca8ff444b14fcb7fef9b13b"]
+      "select-plain-open-change-refuse": [3,"6e9066f7a8cf9f4f8abb55c5661de82289a0741d9ca8ff444b14fcb7fef9b13b"],
+      "checkbox-plain-open-change-refuse": [3,"26c49817c954530f51c3019857aceadb9b638717c19674497a1f390200325263"]
     }
   },
   "publications": {

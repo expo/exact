@@ -1,5 +1,4 @@
 use exact_core_plan::ActionError;
-use exact_engine_api::Engine;
 use exact_kernel_style::style_tree::{StyleNodeRef as NodeRef, StyleTree as Kernel};
 use exact_kernel_style::PropId;
 use serde::Deserialize;
@@ -241,27 +240,23 @@ impl<'a> Model<'a> {
 
     fn deliver(&mut self, id: u32, kind: &str, event: Event) -> bool {
         let result = self.runner.dispatch(id, event);
-        // An invalid choice never enters an action.
-        if matches!(&result, Err(e) if e.starts_with("InvalidValue:")) {
-            return false;
-        }
         let f = self.fixture;
         let refuses =
             kind == "refuse" || (kind == "change" && f.change_result.as_deref() == Some("refuse"));
-        assert_eq!(result.is_err(), refuses, "{} {kind}: {result:?}", f.id);
-        if refuses {
-            // Both refusal fixtures divide by zero when writing count. A missing handler
-            // also leaves the model unchanged, but never reaches that write.
-            let engine = &self.runner.engine;
-            let error = engine
-                .action_refusal(engine.next_turn_index())
-                .map(|r| &r.error);
-            assert!(
-                matches!(error, Some(ActionError::NonFiniteValue { name }) if name == "count"),
-                "{} {kind}: {result:?}",
-                f.id
-            );
-        }
+        let expected = match &result {
+            Ok(()) => !refuses,
+            // An invalid choice never enters an action.
+            Err(error) if error.starts_with("InvalidValue:") => return false,
+            // Direct dispatches can share a turn index. The dispatch itself returns the
+            // action error, bare for a checked argument and wrapped for a payload.
+            Err(error) => {
+                let write = ActionError::NonFiniteValue {
+                    name: "count".into(),
+                };
+                refuses && error.contains(&format!("{write:?}"))
+            }
+        };
+        assert!(expected, "{} {kind}: {result:?}", f.id);
         self.turns += 1;
         result.is_ok()
     }

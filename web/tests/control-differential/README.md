@@ -27,9 +27,10 @@ shapes.
 Replay dispatches a button press at its captured click, before any `change`
 that removing a dragged range triggers. If the click is missing, replay still
 dispatches the scheduled press so the comparison can catch a missing button.
-Navigation follows the schedule. The refusal button and the refusing select
-must reach the division by zero in their actions. A missing handler fails the
-check even when the displayed value stays the same.
+Navigation follows the schedule. The actions that refuse a button press, a
+selection or a checkbox change must reach the division by zero in `count`.
+Replay checks each dispatch separately so an earlier refusal cannot hide a
+missing handler or a failed write to another field.
 The accepted slot on the web is read through its authored text projection.
 The windowed fixtures record whether their first keyed slot intersects its
 port before scrolling or focusing it. The synthetic input step records a

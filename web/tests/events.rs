@@ -432,19 +432,20 @@ fn root_all_published_artifacts_keep_main_bytes() {
         .iter()
         .flat_map(|app| publication_hashes(app))
         .collect();
-    let expected = if recording { actual.clone() } else { pinned };
     assert!(
         actual.len() >= 25 && actual.values().map(|files| files.len()).sum::<usize>() >= 80,
         "retain at least 25 accepted apps and 80 published artifacts"
     );
-    // An asset's published name carries a hash of its bytes.
-    let fixture = &expected["apps/web-fixture"];
+    let fixture = &actual["apps/web-fixture"];
     let assets: Vec<_> = fixture
         .keys()
         .map(String::as_str)
         .filter(|file| file.starts_with("assets/"))
         .collect();
     assert_eq!(assets.len(), 2, "{assets:?}");
+    for (&file, stem) in assets.iter().zip(["hero", "object"]) {
+        assert_eq!(file, format!("assets/{stem}.{}.svg", &fixture[file][..12]));
+    }
     for file in ["index.html", "docs/index.html", "404.html"]
         .into_iter()
         .chain(assets)
@@ -452,13 +453,15 @@ fn root_all_published_artifacts_keep_main_bytes() {
         let hash = fixture
             .get(file)
             .unwrap_or_else(|| panic!("missing static fixture file: {file}"));
-        assert_eq!(
-            actual["apps/web-fixture"].get(file),
-            Some(hash),
-            "static fixture identity: {file}"
-        );
+        if !recording {
+            assert_eq!(
+                pinned["apps/web-fixture"].get(file),
+                Some(hash),
+                "static fixture identity: {file}"
+            );
+        }
     }
-    let mut expected = expected;
+    let mut expected = if recording { actual.clone() } else { pinned };
     let current: PageHashes = serde_json::from_value(recorded::json("events-baseline")).unwrap();
     if std::env::var("EXACT_ROOT_DEVELOPMENT").as_deref() != Ok("1") {
         expected.insert(
