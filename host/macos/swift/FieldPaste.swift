@@ -126,7 +126,7 @@ final class MacAreaView: MacPasteBase {
     }
     if !files.isEmpty { return (text, files.map(Source.file)) }
     // Office apps add a picture of the text they copy. A browser adds an image's address as text.
-    guard text.isEmpty || text == NSURL(from: board)?.absoluteString,
+    guard text.isEmpty || NSURL(from: board).map({ $0 as URL == URL(string: text) }) == true,
       let type = board.availableType(from: [.png, .tiff]),
       let data = reading ? board.data(forType: type) : Data()
     else { return (text, []) }

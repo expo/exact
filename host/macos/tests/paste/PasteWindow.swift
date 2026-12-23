@@ -115,13 +115,16 @@ extension ExactMacAppDelegate {
         try! Data(contentsOf: files[0]) == Data("report".utf8)
       else { fatalError("\(label) files \(files)") }
 
-      put {
-        board.writeObjects([NSURL(string: "https://example.test/cat.png")!])
-        board.setString("https://example.test/cat.png", forType: .string)
-        board.setData(try! Data(contentsOf: chart), forType: .png)
-      }
-      guard paste(editor, "https://example.test/cat.png", files: 1).count == 1 else {
-        fatalError("\(label) browser image")
+      for name in ["cat", "café"] {
+        let address = "https://example.test/\(name).png"
+        put {
+          board.writeObjects([URL(string: address)! as NSURL])
+          board.setString(address, forType: .string)
+          board.setData(try! Data(contentsOf: chart), forType: .png)
+        }
+        guard paste(editor, address, files: 1).count == 1 else {
+          fatalError("\(label) browser image \(address)")
+        }
       }
       guard editor.string == typed, text("\(label)State") == typed else {
         fatalError("\(label) typed \(editor.string) for a file")
