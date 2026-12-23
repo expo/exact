@@ -278,11 +278,12 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, legacy.softInputMode, "legacy IME")
 
     val frame = FrameLayout.LayoutParams(1080, 0)
-    for ((bottom, navigation) in listOf(63 to 63, 800 to 63, 126 to 126, 0 to 0)) {
-        frame.setSheetHeight(400, navigation)
+    for ((bottom, navigation) in listOf(63 to 63, 800 to 63, 126 to 126, 800 to 126, 0 to 126, 0 to 0)) {
+        frame.setSheetHeight(400, sheetNavigationExtension(bottom, navigation))
         val edge = 2424 - bottom - frame.bottomMargin
         requireHybridEquals(2424 - bottom - 400, edge - frame.height, "content clears the larger inset once")
-        if (bottom == navigation) requireHybridEquals(2424, edge, "the sheet fills the navigation inset")
+        val expectedEdge = if (bottom == navigation) 2424 else 2424 - bottom
+        requireHybridEquals(expectedEdge, edge, "the sheet stops at the keyboard or fills the navigation inset")
     }
 
     // 8. Scene revision updating sheet height cancels an in-flight settle animator.

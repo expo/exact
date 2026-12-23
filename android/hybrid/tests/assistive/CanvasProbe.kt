@@ -19,6 +19,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsetsController
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.widget.EditText
@@ -119,6 +120,7 @@ class CanvasProbe : Instrumentation() {
         val run = runCatching {
             onMain {
                 checkBoxClips(targetContext)
+                checkSheetBars(targetContext)
                 checkDefaultSheetDrag(targetContext)
                 val inkErrors = mutableListOf<String>()
                 for (dpi in listOf(160, 240, 320, 420, 560)) {
@@ -540,6 +542,29 @@ private fun checkBoxClips(context: Context) {
     expectPixel(32, 56, Color.TRANSPARENT)
 }
 
+private fun checkSheetBars(context: Context) {
+    if (Build.VERSION.SDK_INT < 30) return
+    val window = checkNotNull(android.app.Dialog(context).window)
+    window.applyEdgeToEdge(Color.TRANSPARENT)
+    val backdrop = FrameLayout(context)
+    val status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+    val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+    fun checkIcons(dark: Boolean, ground: Int, expected: Int) {
+        backdrop.applySheetBars(window, dark, ground, buttons = 2)
+        val appearance = checkNotNull(window.insetsController).systemBarsAppearance
+        check(appearance and (status or navigation) == expected)
+    }
+    checkIcons(true, Color.WHITE, navigation)
+    val pixels = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+    backdrop.layout(0, 0, 4, 4)
+    backdrop.draw(Canvas(pixels))
+    check(pixels.getPixel(0, 1) == Color.TRANSPARENT && Color.red(pixels.getPixel(0, 2)) == 255)
+    checkIcons(false, Color.BLACK, status)
+    check(backdrop.background == null)
+    checkIcons(false, Color.TRANSPARENT, status or navigation)
+    checkIcons(true, Color.TRANSPARENT, 0)
+}
+
 internal fun checkDefaultSheetDrag(context: Context) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
@@ -561,8 +586,13 @@ internal fun checkDefaultSheetDrag(context: Context) {
         state.handleInsetPx(106f, available, density),
     )
     fun exact(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
-    card.measure(exact(px(390)), exact(height))
-    card.layout(0, 0, px(390), height)
+    val navigation = px(24)
+    card.setPadding(0, 0, 0, navigation)
+    card.measure(exact(px(390)), exact(height + navigation))
+    card.layout(0, 0, px(390), height + navigation)
+    check(card.detentHeightPx() == stops.single())
+    card.animateToSelectedDetent()
+    check(!card.isAnimatingToHeight(height)) { "The navigation background changed the selected height" }
     check(!card.isImportantForAccessibility) { "The card exposes an unnamed action around the sheet" }
     check(card.content.top == px(28) && card.content.height == ceil(106f * density).toInt())
     val start = SystemClock.uptimeMillis()

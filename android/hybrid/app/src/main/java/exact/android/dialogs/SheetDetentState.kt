@@ -5,13 +5,18 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.Window
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -117,6 +122,43 @@ internal fun WindowInsets.sheetInsets() = if (Build.VERSION.SDK_INT >= 30) {
 } else {
     systemWindowInsets
 }
+
+@Suppress("DEPRECATION")
+internal fun FrameLayout.applySheetBars(window: Window, darkMode: Boolean, ground: Int, buttons: Int) {
+    val darkNavigation = if (ground == Color.TRANSPARENT) darkMode else Color.luminance(ground) < 0.18f
+    window.applySystemBarAppearance(darkMode)
+    if (darkNavigation != darkMode) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (darkNavigation) 0 else navigation, navigation)
+        } else {
+            val decor = window.decorView
+            decor.systemUiVisibility = decor.systemUiVisibility xor View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
+    }
+    // Android uses one icon color across the bar. Protect dark buttons outside a narrow
+    // card with a light scrim behind the card, confined to the tappable navigation area.
+    background = if (buttons > 0 && !darkNavigation) {
+        LayerDrawable(arrayOf(ColorDrawable(0xCCFFFFFF.toInt()))).apply {
+            setLayerHeight(0, buttons)
+            setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+        }
+    } else null
+}
+
+@Suppress("DEPRECATION")
+internal fun WindowInsets.sheetNavigationExtension(bottom: Int): Int {
+    val navigation = if (Build.VERSION.SDK_INT >= 30) {
+        getInsets(WindowInsets.Type.navigationBars()).bottom
+    } else {
+        stableInsetBottom
+    }
+    return sheetNavigationExtension(bottom, navigation)
+}
+
+// A keyboard lifts the whole card, even if part of the keyboard is transparent.
+internal fun sheetNavigationExtension(bottom: Int, navigation: Int): Int =
+    if (bottom == navigation) bottom else 0
 
 // Extend only the card background into the backdrop's padding. Detents measure the content.
 internal fun FrameLayout.LayoutParams.setSheetHeight(contentHeight: Int, navigation: Int) {
@@ -618,7 +660,7 @@ internal class SheetCardLayout(
         anim?.cancel()
     }
 
-    private fun detentHeightPx(): Int =
+    fun detentHeightPx(): Int =
         ((layoutParams?.height?.takeIf { it > 0 } ?: height) - paddingBottom).coerceAtLeast(1)
 
     fun animateToHeightPx(targetHeightPx: Int) {

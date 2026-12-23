@@ -16,7 +16,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -153,6 +152,9 @@ internal class ExactDialogHost(
         var backdropInsetsApplied: Boolean = false,
         var lastCardGravity: Int = 0,
         var lastSurfaceBg: Int = Int.MIN_VALUE,
+        var lastDarkMode: Boolean = false,
+        var buttonInset: Int = 0,
+        var lastButtonInset: Int = 0,
         var lastTopRadius: Float = -1f,
         var lastBottomRadius: Float = -1f,
     ) {
@@ -403,7 +405,7 @@ internal class ExactDialogHost(
         }
         val density = activity.resources.displayMetrics.density
         val w = if (card.width > 0) card.width.toFloat() else record.lastCardW.coerceAtLeast(1).toFloat()
-        val h = if (card.height > 0) card.height.toFloat() else record.lastCardH.coerceAtLeast(1).toFloat()
+        val h = card.detentHeightPx().toFloat()
         val frame = computeSheetPredictiveBackFrame(
             rawProgress = pb.progress,
             swipeEdge = pb.swipeEdge,
@@ -1180,14 +1182,10 @@ internal class ExactDialogHost(
         record.sheetBackdrop?.setOnApplyWindowInsetsListener { v, insets ->
             val sys = insets.sheetInsets()
             v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+            @Suppress("DEPRECATION")
+            record.buttonInset = insets.tappableElementInsets.bottom
             if (spec.kind == 1) {
-                @Suppress("DEPRECATION")
-                val navigation = if (Build.VERSION.SDK_INT >= 30) {
-                    insets.getInsets(WindowInsets.Type.navigationBars()).bottom
-                } else {
-                    minOf(insets.stableInsetBottom, sys.bottom)
-                }
-                card.setPadding(0, 0, 0, navigation)
+                card.setPadding(0, 0, 0, insets.sheetNavigationExtension(sys.bottom))
             }
             record.backdropInsetsApplied = true
             if (presented[record.spec.node] === record) {
@@ -1383,6 +1381,15 @@ internal class ExactDialogHost(
                 20f * density
             }
             val bottomRadiusPx = if (spec.kind == 3) topRadiusPx else 0f
+            val ground = if (spec.kind == 1) surfaceBg else Color.TRANSPARENT
+            val buttons = if (wPx < availW || ground == Color.TRANSPARENT) record.buttonInset else 0
+            if (backdrop != null && (surfaceBg != record.lastSurfaceBg ||
+                    darkMode != record.lastDarkMode || buttons != record.lastButtonInset)
+            ) {
+                record.dialog.window?.let { backdrop.applySheetBars(it, darkMode, ground, buttons) }
+                record.lastDarkMode = darkMode
+                record.lastButtonInset = buttons
+            }
             if (surfaceBg != record.lastSurfaceBg || topRadiusPx != record.lastTopRadius || bottomRadiusPx != record.lastBottomRadius) {
                 card.background = GradientDrawable().apply {
                     setColor(surfaceBg)
@@ -1392,10 +1399,6 @@ internal class ExactDialogHost(
                         bottomRadiusPx, bottomRadiusPx,
                         bottomRadiusPx, bottomRadiusPx,
                     )
-                }
-                if (spec.kind == 1) {
-                    val dark = if (surfaceBg == Color.TRANSPARENT) darkMode else Color.luminance(surfaceBg) < 0.18f
-                    record.dialog.window?.applySystemBarAppearance(dark)
                 }
                 record.lastSurfaceBg = surfaceBg
                 record.lastTopRadius = topRadiusPx
