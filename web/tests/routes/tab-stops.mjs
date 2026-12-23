@@ -81,6 +81,34 @@ const recovery = {
     await key(p,'ArrowLeft','one');
     await stop(p,'tablist','one');
   },
+  async 'replacement keeps focus for the next arrow'(p) {
+    await focus(p,'one');
+    await key(p,'Enter','new-one');
+    await stop(p,'tablist','new-one');
+    await key(p,'ArrowRight','two');
+    assert.equal(await selected(p),'new-one');
+  },
+  async 'a panel must identify one tab before and after replacement'(p) {
+    const one=node('one'), two=node('two');
+    const share=id=>`${one}.setAttribute('aria-controls','${id}')`;
+    await p.evaluate(`${two}.setAttribute('aria-controls','details')`);
+    for(const [from,to] of [['details','other'],['other','details'],['other details','other']]){
+      await p.evaluate(share(from));
+      await focus(p,'two');
+      await p.evaluate(`${share(to)};${two}.replaceWith(${two}.cloneNode(true))`);
+      assert.equal(await active(p),'three',`sibling controls "${from}" then "${to}"`);
+    }
+  },
+  async 'a declared reference names one panel before it mounts'(p) {
+    const two=node('two');
+    const reference=id=>`${two}.dataset.exactRefAriaControls='${id}'`;
+    for(const [from,to,expected] of [[' details ','details','two'],[' ',' ','three'],['a b','a b','three']]){
+      await focus(p,'two');
+      await p.evaluate(reference(from));
+      await p.evaluate(`${two}.replaceWith(${two}.cloneNode(true));${reference(to)}`);
+      assert.equal(await active(p),expected,`declared "${from}" then "${to}"`);
+    }
+  },
   async 'late list uses its previous order and leaves other groups alone'(p) {
     const buttons=['a','b','c','d'].map(id=>
       `<button role="tab" data-testid="${id}" data-exact-ref-aria-controls="panel-${id}">${id}</button>`);
@@ -614,6 +642,8 @@ export function tabStopTests({test,tab,afterAll}) {
   }
   test('tab lists release focus bytes stay under the ceiling',async()=>{
     await (built??=fixtures());
+    const plain=readFileSync(join(output,'local-fragment-recovery','release','index.html'),'utf8');
+    assert.ok(!plain.includes('aria-controls'),'a list without panels omits panel recovery');
     const {tab_focus:{brotli:ceiling}}=Bun.TOML.parse(
       readFileSync(new URL('../../ratchets/tab_focus.toml',import.meta.url),'utf8'));
     const brotli=body=>brotliCompressSync(body,{params:{

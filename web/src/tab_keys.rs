@@ -15,6 +15,7 @@ pub(crate) enum Script {
     Tabs,
     Guarded,
     Roving,
+    PanelTabs,
 }
 
 pub(crate) fn select(plan: &Plan) -> Selection {
@@ -70,6 +71,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
     }
     let mut roving = BTreeSet::new();
+    let mut panel_lists = BTreeSet::new();
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys) in members {
@@ -90,6 +92,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
+            if tab && changing && has(PropId::AccessibilityControls) {
+                panel_lists.insert(parent.0);
+            }
             if tab && changing
                 || radio
                 || groups.contains("toolbar") && indexed
@@ -102,23 +107,23 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
         }
     }
-    let mut script = None;
-    for (id, groups) in lists {
-        if authored.contains(&id) {
-            continue;
-        }
-        if roving.contains(&id) {
-            script = Some(Script::Roving);
-            break;
-        }
-        if groups.contains("tablist") {
-            script = Some(if authored.is_empty() {
-                Script::Tabs
-            } else {
-                Script::Guarded
-            });
-        }
-    }
+    let free = |id: &u32| !authored.contains(id);
+    let script = if panel_lists.iter().any(free) {
+        Some(Script::PanelTabs)
+    } else if roving.iter().any(free) {
+        Some(Script::Roving)
+    } else if lists
+        .iter()
+        .any(|(id, groups)| free(id) && groups.contains("tablist"))
+    {
+        Some(if authored.is_empty() {
+            Script::Tabs
+        } else {
+            Script::Guarded
+        })
+    } else {
+        None
+    };
     if script.is_none() {
         authored.clear();
     }
@@ -170,11 +175,16 @@ fn rules() -> String {
 
 fn install(script: Script, fragment: bool) -> String {
     let root = if fragment { "r" } else { "document" };
-    let roving = script == Script::Roving;
+    let roving = matches!(script, Script::Roving | Script::PanelTabs);
     let mut out = String::new();
     if roving {
         out = format!("(()=>{{const root={root},rules={};", rules());
-        out.extend(include_str!("tab-recovery.js").lines().map(str::trim));
+        let recovery = crate::routes::select_template(
+            include_str!("tab-recovery.js"),
+            "panels",
+            script == Script::PanelTabs,
+        );
+        out.extend(recovery.lines().map(str::trim));
     }
     let mut keys = include_str!("tab-keys.js").to_owned();
     for (part, selected) in [
