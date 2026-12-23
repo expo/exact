@@ -232,6 +232,7 @@ pub(super) fn lift(
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
+    let mut resources = Vec::new();
     for r in c.resources.iter().filter(|r| owned.contains_key(&r.name)) {
         let (args, pages) = super::subst::subst_request(r, &mut renamed);
         let own = r.gate.as_ref().map(|g| subst_expr(g, &mut renamed));
@@ -244,17 +245,8 @@ pub(super) fn lift(
             ..r.clone()
         };
         if let Some(row) = &row {
-            if r.keep
-                || r.pages.is_some()
-                || r.placeholder
-                    .as_ref()
-                    .is_some_and(|p| p.source != "empty" || !p.args.is_empty())
-            {
-                ctx.refuse(
-                    "syntax-child-request-place",
-                    format!("Declare row resource `{}` without `keep`, `pages` or a custom placeholder. Each key starts with the shape's empty value.", r.name),
-                    r.span,
-                );
+            if let Some(message) = row_refusal(r) {
+                ctx.refuse("syntax-child-request-place", message, r.span);
                 return None;
             }
             lifted.each = Some(row.each.clone());
@@ -287,8 +279,12 @@ pub(super) fn lift(
             }
             continue;
         }
+        resources.push(lifted);
+    }
+    // A refusal drops the whole use, including its earlier reads.
+    for lifted in resources {
         ctx.owned.push(OwnedRow {
-            name: owned[&r.name].clone(),
+            name: lifted.name.clone(),
             component: name.clone(),
             span,
             shown: shown.clone(),
@@ -318,6 +314,42 @@ pub(super) fn lift(
         });
     }
     Some(wrappers)
+}
+
+fn row_refusal(r: &ResourceDecl) -> Option<String> {
+    let name = &r.name;
+    if device_fact(r) {
+        return Some(format!(
+            "`{}` is shared by every row. Remove `when` from `{name}` and test the condition in the view.",
+            r.source
+        ));
+    }
+    if r.identity.is_some() {
+        return Some(format!(
+            "Row resource `{name}` cannot use `with`. Pass the context in the source call so it identifies the answer."
+        ));
+    }
+    if r.tests_idle {
+        let remedy = if r.gate.is_some() {
+            "Test the `when` condition directly."
+        } else {
+            "Remove the test. A read without `when` is never idle."
+        };
+        return Some(format!(
+            "Row resource `{name}` exposes only its value, so `{name} is Idle` is unavailable. {remedy}"
+        ));
+    }
+    if r.keep
+        || r.pages.is_some()
+        || r.placeholder
+            .as_ref()
+            .is_some_and(|p| p.source != "empty" || !p.args.is_empty())
+    {
+        return Some(format!(
+            "Declare row resource `{name}` without `keep`, `pages` or a custom placeholder. Each key starts with the shape's empty value."
+        ));
+    }
+    None
 }
 
 /// A lifted action takes its captured props before any argument from the
@@ -511,16 +543,18 @@ impl ResourceDecl {
         use super::routes::collect_expr_idents;
         let mut free = BTreeSet::new();
         let mut bound = BTreeSet::new();
-        if let Some(gate) = &self.gate {
-            collect_expr_idents(gate, &mut bound, &mut free);
-        }
         if let Some(each) = &self.each {
             collect_expr_idents(&each.list, &mut bound, &mut free);
             bound.insert(each.item.clone());
             if let Some(key) = &each.key {
                 collect_expr_idents(key, &mut bound, &mut free);
             }
-        } else if let Some(pages) = &self.pages {
+        }
+        // A gate sees the row item, while a page cursor binds only in the call.
+        if let Some(gate) = &self.gate {
+            collect_expr_idents(gate, &mut bound, &mut free);
+        }
+        if let Some(pages) = &self.pages {
             bound.insert(pages.page.clone());
             bound.extend(pages.prev.iter().cloned());
             collect_expr_idents(&pages.next, &mut bound, &mut free);

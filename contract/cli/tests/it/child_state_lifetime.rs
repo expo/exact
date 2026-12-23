@@ -307,6 +307,7 @@ source load(id: number) -> Detail:
 component App:
   view:
     column:
+      let id = 0
       for id, i in [3, 4] key=id:
         row:
           text i.toString()

@@ -701,6 +701,7 @@ fn prepare_use<'a>(
                     span: r.span,
                 }),
                 gate: r_gate,
+                tests_idle: r.tests_idle,
                 shape: r.shape.clone(),
                 placeholder: None,
                 transient: r.transient,
