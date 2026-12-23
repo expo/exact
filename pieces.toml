@@ -524,6 +524,7 @@ grow = [
   [169, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
   [273, "Check, develop, build and archive an app for Windows by stamping an installed program (LLP 1271.001)."],
   [20, "Share the development loop between the Linux and Windows hosts (LLP 1271.001 D5)."],
+  [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
 ]
 
 [[piece]]
@@ -2328,6 +2329,7 @@ grow = [
   [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
   [87, "A scrolling grid reuses unchanged thumbnail paths between replies while HTTP-only lists omit the array writer."],
   [35, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
+  [55, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
 ]
 
 [[piece]]
