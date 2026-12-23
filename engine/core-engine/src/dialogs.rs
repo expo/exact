@@ -159,7 +159,14 @@ where
                     continue;
                 };
                 if modal.is_some_and(|mount| {
-                    !is(ShowModal) || mount != (inv.target, target.node.generation)
+                    !is(ShowModal)
+                        || mount != (inv.target, target.node.generation)
+                        || !scene.accepts_target(&Target::new(
+                            scene.header.revision,
+                            source.0,
+                            source.1,
+                        ))
+                        || scene.inert(inv.target)
                 }) {
                     continue;
                 }
@@ -347,15 +354,27 @@ where
         if projected_only {
             return false;
         }
+        #[cfg(exact_invokers)]
+        if d.openers
+            .iter()
+            .filter_map(|o| o.modal)
+            .any(|(id, _)| !d.presented.contains(&id) && self.dialog_can_open(id, false))
+        {
+            return true;
+        }
         d.pending.iter().copied().any(|c| changes(c, false))
             || d.invoker_shows
                 .iter()
                 .any(|&id| self.dialog_can_open(id, false))
     }
 
-    /// True when an imperative `showModal` command is staged or in flight to the host.
+    /// A queued Back invocation also fences dismissal before its revision is taken.
     pub fn has_pending_dialog_show(&self) -> bool {
         let (d, s) = (&self.view.dialogs, DialogAction::ShowModal);
+        #[cfg(exact_invokers)]
+        if d.openers.iter().any(|o| o.modal.is_some()) {
+            return true;
+        }
         let fl = d.in_flight.as_ref().map_or(&[][..], |(_, c)| c);
         d.pending.iter().chain(fl).any(|c| c.action == s)
     }

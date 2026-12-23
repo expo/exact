@@ -481,7 +481,7 @@ component App:
           text `${count} ${ways}`
 "#;
 
-fn swipe(host: &mut Host, direction: &str) -> Vec<Write> {
+fn send_swipe(host: &mut Host, direction: &str) -> Vec<Write> {
     let (target, visit) = swipe_target(host);
     let mut writes = vec![];
     for phase in ["began", "ended"] {
@@ -492,6 +492,11 @@ fn swipe(host: &mut Host, direction: &str) -> Vec<Write> {
             Verdict::Accepted
         );
     }
+    writes
+}
+
+fn swipe(host: &mut Host, direction: &str) -> Vec<Write> {
+    let writes = send_swipe(host, direction);
     host.apply(&Op::Present);
     writes
 }
@@ -527,22 +532,50 @@ fn swipe_back_checks_the_named_guard_before_navigate() {
 
 #[test]
 fn swipe_back_opens_the_named_dialog_instead_of_navigating() {
+    use exact_engine_api::{DialogAction, DialogCommands};
     let source = STACK.replace(
         "disabled=editing press=confirm",
-        r#"commandfor="discard" command="show-modal"
-          dialog id="discard":
+        r#"commandfor="discard" command="show-modal" disabled=(count == 2)
+          dialog id="discard" testId=e.name:
             text "Discard?""#,
     );
-    let mut host = Host::new(&contract::compile(&source).unwrap());
-    assert!(host.engine.select_dialog_commands().unwrap());
-    host.engine.open("/").unwrap();
-    host.apply(&Op::Present);
-    assert_eq!(host.engine.go("/page", &mut vec![]), Verdict::Accepted);
-    host.apply(&Op::Present);
-    let writes = swipe(&mut host, "back");
-    assert_eq!(host.engine.url(), "/page");
-    assert_eq!(writes.len(), 1);
-    assert!(host.engine.has_in_flight_dialog_commands());
+    for (report, url) in [
+        ("count = 1", "/page"),
+        (r#"nav = push(nav, "/other")"#, "/other"),
+        ("count = 2", "/page"),
+    ] {
+        let plan =
+            contract::compile(&source.replace("count = count + 1\n", &format!("{report}\n")))
+                .unwrap();
+        let mut host = Host::new(&plan);
+        assert!(host.engine.select_dialog_commands().unwrap());
+        host.engine.open("/").unwrap();
+        host.apply(&Op::Present);
+        assert_eq!(host.engine.go("/page", &mut vec![]), Verdict::Accepted);
+        host.apply(&Op::Present);
+        let (target, _) = swipe_target(&mut host);
+        assert_eq!(
+            host.scene
+                .row::<exact_scene::PointerTarget>(target.node)
+                .unwrap()
+                .0
+                .history,
+            BACK
+        );
+        let writes = send_swipe(&mut host, "back");
+        assert_eq!(host.engine.url(), url);
+        assert_eq!(writes.len(), 1);
+        assert!(host.apply(&Op::Take).starts_with("taken"));
+        let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+        if report == "count = 1" {
+            assert_eq!(commands.len(), 1);
+            assert_eq!(commands[0].target, host.node("page"));
+            assert_eq!(commands[0].action, DialogAction::ShowModal);
+        } else {
+            assert!(commands.is_empty(), "{report}: {commands:?}");
+        }
+        assert!(host.engine.take_revision().unwrap().is_none());
+    }
 }
 
 #[test]

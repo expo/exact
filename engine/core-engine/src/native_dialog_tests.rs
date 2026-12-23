@@ -459,3 +459,65 @@ component App:
     assert_eq!(commands[0].action, DialogAction::ShowModal);
     assert!(host.engine.take_revision().unwrap().is_none());
 }
+
+const CANCEL: &str = r#"routes nav:
+  home "/"
+  editor "/editor"
+component App:
+  state locked = false
+  action lock:
+    locked = true
+  view:
+    main navigationBack="cancel" navigationKey=`${top(nav).id}`:
+      button "Cancel" id="cancel" commandfor="discard" command="show-modal" disabled=locked
+      button "Lock" testId="lock" press=lock
+      dialog id="discard" testId="prompt":
+        text "Discard?"
+"#;
+
+#[test]
+fn queued_back_requires_enabled_mounts() {
+    use exact_engine_api::DialogCommands;
+    for source in [
+        CANCEL.to_owned(),
+        CANCEL.replace("disabled", "inert"),
+        CANCEL.replace("dialog id", "dialog inert=locked id"),
+    ] {
+        let mut host = presented(&source);
+        assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
+        assert_eq!(host.apply(&Op::Press("lock")), "(Queued, Accepted)");
+        assert!(host.apply(&Op::Take).starts_with("taken"));
+        let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+        assert!(commands.is_empty(), "{source}: {commands:?}");
+    }
+}
+
+#[test]
+fn back_fences_a_second_dismissal_until_publication() {
+    use exact_engine_api::{Engine, Verdict};
+    let mut host = presented(CANCEL);
+    assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
+    assert!(host.engine.has_pending_dialog_show());
+    #[cfg(all(exact_canvas_pans, exact_dialogs))]
+    assert!(!host.engine.begin_pan_request(false));
+    let mut second = host.engine.post_back_fenced(None);
+    if second == Verdict::Queued {
+        second = host.engine.run();
+    }
+    assert_eq!(second, Verdict::Dropped);
+}
+
+#[test]
+fn back_command_selection_uses_the_resolved_action() {
+    let required =
+        |s: &str| exact_core_plan::dialog_commands_required(&contract::compile(s).unwrap());
+    let mixed = CANCEL.replace("show-modal", "Show-Modal");
+    let mut host = presented(&mixed);
+    assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
+    let press = CANCEL.replace("disabled=locked", "press=lock");
+    let unrelated = CANCEL.replace("id=\"cancel\"", r#"id=(locked ? "first" : "other")"#);
+    let possible = CANCEL.replace("id=\"cancel\"", r#"id=(locked ? "first" : "cancel")"#);
+    assert!(!required(&press));
+    assert!(!required(&unrelated));
+    assert!(required(&possible));
+}

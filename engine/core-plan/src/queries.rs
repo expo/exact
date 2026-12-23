@@ -78,22 +78,29 @@ pub fn dialog_commands_required(plan: &Plan) -> bool {
     // Back can invoke a dialog without a host button press.
     #[cfg(exact_invokers)]
     if back_guards_required(plan) {
-        let matches_back = |id: Option<&str>| {
-            plan.bindings.iter().any(|b| {
-                b.is_prop(PropId::NavigationBack)
-                    && b.direct_text(plan)
-                        .zip(id)
-                        .is_none_or(|(name, id)| name == id)
-            })
+        let possible = |b: &exact_plan::BindingsRow, test: &dyn Fn(&str) -> bool| {
+            if let Some(word) = b.direct_text(plan) {
+                return test(word);
+            }
+            let mut found = false;
+            !crate::closed_string_words(plan, b, |s| found |= test(s)) || found
+        };
+        let matches_back = |id: &str| {
+            !id.is_empty()
+                && plan
+                    .bindings
+                    .iter()
+                    .any(|b| b.is_prop(PropId::NavigationBack) && possible(&b, &|name| name == id))
         };
         if plan.nodes.iter().any(|node| {
             let bindings = || crate::sites::node_bindings(plan, &node);
             bindings().any(|b| b.is_prop(PropId::Commandfor))
+                && !crate::sites::press_handler(plan, &node)
                 && bindings().any(|b| {
                     b.is_prop(PropId::Command)
-                        && b.direct_text(plan).is_none_or(|s| s == "show-modal")
+                        && possible(&b, &|s| s.eq_ignore_ascii_case("show-modal"))
                 })
-                && bindings().any(|b| b.is_prop(PropId::Id) && matches_back(b.direct_text(plan)))
+                && bindings().any(|b| b.is_prop(PropId::Id) && possible(&b, &matches_back))
         }) {
             return true;
         }

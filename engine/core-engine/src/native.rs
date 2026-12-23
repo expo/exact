@@ -105,6 +105,40 @@ impl Tree for RouteTree<'_> {
     }
 }
 
+impl super::publication::Projection {
+    // UIKit menus need this revision's bar items. A bar's Back control
+    // in turn depends on the invocations resolved with those menus.
+    pub(super) fn publish_bars_and_dialogs(
+        &mut self,
+        core: &exact_core::CoreSession,
+        numbers: &NodeNumbers,
+        pushed: &BTreeSet<u64>,
+        plan: &Plan,
+        dialogs: bool,
+        links: Option<NativeTables>,
+    ) -> Result<(), String> {
+        let reader = core.reader();
+        let backs = if let Some(nav) = &mut self.nav {
+            nav.publish(&reader, numbers, &mut self.tables.sides, pushed, plan)?
+        } else {
+            Vec::new()
+        };
+        if dialogs {
+            self.dialogs
+                .publish(&mut self.tables, links, numbers, &self.rows, &reader, core)?;
+        }
+        if let Some(nav) = &mut self.nav {
+            let sides = &mut self.tables.sides;
+            for (route, name) in backs {
+                let back = nav.find_back_control(route, &name, sides);
+                sides.chrome.get_mut(&u64::from(route)).unwrap().0.back = back;
+                nav.watched_names.insert(name);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Navigation {
     pub fn new(plan: &Plan, drawn_bars: bool) -> Self {
         Self {
@@ -249,24 +283,24 @@ impl Navigation {
         remove_named_node(&mut self.names, name, node);
     }
 
-    pub fn publish(
+    fn publish(
         &mut self,
         reader: &ReaderProjection,
         numbers: &NodeNumbers,
         sides: &mut Sides,
         pushed: &BTreeSet<u64>,
         plan: &Plan,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<(u32, String)>, String> {
         sides.chrome.clear();
         sides.chrome_items.clear();
         sides.covered.clear();
         self.last_pushed.clone_from(pushed);
         self.watched_names.clear();
-        let mut extra_watched = Vec::new();
+        let mut backs = Vec::new();
         for r in self.routes.values() {
             let mut scroll = 0;
             if let Some(name) = &r.scroll_selector {
-                extra_watched.push(name.clone());
+                self.watched_names.insert(name.clone());
                 if let Some(candidates) = self.names.get(name) {
                     let target = numbers.resolve(reader, r.node);
                     let mut found = candidates.iter().copied().filter(|&cand| {
@@ -329,7 +363,7 @@ impl Navigation {
                 .filter(|s| !s.is_empty())
                 .or(ancestor_back.as_deref());
             if let Some(back_name) = route_back {
-                extra_watched.push(back_name.to_owned());
+                backs.push((r.node, back_name.to_owned()));
             }
             let tree = RouteTree(&self.nodes, route_back);
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
@@ -361,7 +395,7 @@ impl Navigation {
                         let (flags, results, watched) =
                             self.search_item(reader, numbers, id, r.node, header);
                         if let Some(name) = watched {
-                            extra_watched.push(name);
+                            self.watched_names.insert(name);
                         }
                         insert(
                             sides,
@@ -390,7 +424,6 @@ impl Navigation {
             if !self.drawn_bars {
                 self.publish_toolbar(sides, r.node);
             }
-            let back = route_back.map_or(0, |name| self.find_back_control(r.node, name, sides));
             let implicit_backgrounds =
                 if r.key
                     .and_then(|key| sides.entries.get(&key))
@@ -454,7 +487,7 @@ impl Navigation {
                     large.into(),
                     scroll,
                     header,
-                    back,
+                    0,
                     title_weight,
                     subtitle,
                     implicit_backgrounds,
@@ -465,8 +498,7 @@ impl Navigation {
                 title,
             );
         }
-        self.watched_names.extend(extra_watched);
-        Ok(())
+        Ok(backs)
     }
 
     // An unresolved relation still declares placement. Its controller may

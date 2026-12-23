@@ -497,6 +497,15 @@ impl Built {
         });
         #[cfg(exact_native)]
         {
+            if let Some(nav) = &mut last.nav {
+                for &(_, node, _) in &self.removed {
+                    nav.remove(node);
+                }
+                for (node, update) in self.nav_updates {
+                    nav.apply(node, update);
+                }
+            }
+            let rebuild_dialogs = self.has_dialogs && self.staged_menus.is_none();
             if self.has_dialogs {
                 for &(_, node, _) in &self.removed {
                     last.dialogs.remove(node);
@@ -508,34 +517,17 @@ impl Built {
                     menus
                         .into_iter()
                         .for_each(|menu| side(&mut last.tables.sides, menu));
-                } else {
-                    self.nav_unchanged = false;
-                    last.dialogs.publish(
-                        &mut last.tables,
-                        self.links,
-                        numbers,
-                        &last.rows,
-                        &core.reader(),
-                        core,
-                    )?;
                 }
             }
-            if let Some(nav) = &mut last.nav {
-                for &(_, node, _) in &self.removed {
-                    nav.remove(node);
-                }
-                for (node, update) in self.nav_updates {
-                    nav.apply(node, update);
-                }
-                if !self.nav_unchanged {
-                    nav.publish(
-                        &core.reader(),
-                        numbers,
-                        &mut last.tables.sides,
-                        pushed,
-                        plan,
-                    )?;
-                }
+            if !self.nav_unchanged || rebuild_dialogs {
+                last.publish_bars_and_dialogs(
+                    core,
+                    numbers,
+                    pushed,
+                    plan,
+                    rebuild_dialogs,
+                    self.links,
+                )?;
             }
         }
         Ok(())
