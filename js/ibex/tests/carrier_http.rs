@@ -68,7 +68,7 @@ function sneak(url) {
 function upload(url) {
     const bytes = new Uint8Array(4096);
     for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31) & 255;
-    const headers = { Authorization: "Bearer t", "Content-Type": "application/octet-stream", "x-trace": "abc" };
+    const headers = { Authorization: "Bearer t", "Content-Type": "application/octet-stream", "x-trace": "abc", "x-tab": "a\tb" };
     try {
         const r = fetch(url, { method: "PUT", headers, body: bytes });
         if (!Object.isFrozen(r) || !Object.isFrozen(r.headers)) return "mutable response";
@@ -77,6 +77,13 @@ function upload(url) {
 }
 function parts(url) {
     const bytes = new Uint8Array([1, 128, 255, 4]);
+    function refuses(bodies) {
+        for (const body of bodies) {
+            try { fetch(url, { method: "POST", body }); }
+            catch (e) { if (e instanceof TypeError) continue; throw e; }
+            throw new Error("sent an unreadable body");
+        }
+    }
     try {
         for (const body of [bytes.buffer, bytes.subarray(1, 3), new DataView(bytes.buffer, 2, 1), "é", "語🌐"]) {
             fetch(url, { method: "POST", body });
@@ -87,17 +94,16 @@ function parts(url) {
         const data = new DataView(buffer, 4);
         const fixed = new Int32Array(buffer, 4, 1);
         fetch(url, { method: "POST", body: fixed });
+        const four = new DataView(buffer, 4, 4);
         buffer.resize(7);
+        refuses([fixed, four]);
         for (const body of [words, data]) fetch(url, { method: "POST", body });
         buffer.resize(8);
         fetch(url, { method: "POST", body: words });
         fetch(url, { method: "POST", body: new ArrayBuffer(0) });
         const whole = new DataView(buffer);
         buffer.transfer();
-        for (const body of [buffer, fixed, words, whole]) {
-            try { fetch(url, { method: "POST", body }); return "sent detached body"; }
-            catch (e) { if (!(e instanceof TypeError)) return e.message; }
-        }
+        refuses([buffer, fixed, words, whole]);
         return "sent";
     } catch (e) { return e.message; }
 }
@@ -274,6 +280,7 @@ fn the_options_form_carries_headers_and_bytes_both_ways() {
         ("Authorization", "Bearer t"),
         ("Content-Type", "application/octet-stream"),
         ("x-trace", "abc"),
+        ("x-tab", "a\tb"),
     ]
     .map(|(n, v)| (n.to_owned(), v.to_owned()));
     assert_eq!(req.headers, headers);
