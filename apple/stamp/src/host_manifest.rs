@@ -208,26 +208,24 @@ impl HostTemplate {
             .any(|e| e.package_id == "runtime/ibex3")
     }
 
-    pub(crate) fn has_material_reader(&self) -> bool {
-        self.materials
-            || self.engine == "interim"
-            || self.supports_surface("exact/material", "material")
+    fn has_reader(&self, built_in: bool, package: &str, symbol: &str) -> bool {
+        built_in || self.engine == "interim" || self.supports_surface(package, symbol)
+    }
+
+    pub(crate) fn has_materials(&self) -> bool {
+        self.has_reader(self.materials, "exact/material", "material")
     }
 
     pub(crate) fn has_image_reader(&self) -> bool {
-        self.images || self.engine == "interim" || self.supports_surface("exact/images", "image")
+        self.has_reader(self.images, "exact/images", "image")
     }
 
     pub(crate) fn has_font_reader(&self) -> bool {
-        self.custom_fonts
-            || self.engine == "interim"
-            || self.supports_surface("exact/fonts", "fonts")
+        self.has_reader(self.custom_fonts, "exact/fonts", "fonts")
     }
 
     pub(crate) fn has_vector_reader(&self) -> bool {
-        self.svg_vectors
-            || self.engine == "interim"
-            || self.supports_surface("exact/vectors", "svg")
+        self.has_reader(self.svg_vectors, "exact/vectors", "svg")
     }
 }
 

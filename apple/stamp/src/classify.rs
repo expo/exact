@@ -346,8 +346,7 @@ pub(crate) fn classify_and_compile(
         if (needs_link || !host.gesture_bridge) && needs_gesture_readers(full) {
             unsupported("gesture_bridge_unsupported", "gesture and layout pan");
         }
-        if (needs_link || !host.has_material_reader()) && exact_core_link::plan_uses_material(full)
-        {
+        if (needs_link || !host.has_materials()) && exact_core_link::plan_uses_material(full) {
             unsupported("material_unsupported", "UIKit glass and blur");
         }
         if (needs_link || !host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
