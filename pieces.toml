@@ -2288,7 +2288,7 @@ grow = [
   [38, "Mount new rows in one order and keep the rows under a condition that still holds (LLP 1190)."],
   [54, "Direct item-0 key evaluation, pre-sized std duplicate numbering, and SizeIndex ReplaceSummary for keyed virtualized list filtering."],
   [22, "Resolve automatic safe-area padding for Apple and share it with the style inspector (LLP 1123 D11)."],
-  [16, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
+  [91, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
 ]
 
 [[piece]]
