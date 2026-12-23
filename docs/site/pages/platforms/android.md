@@ -63,11 +63,12 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 
 - Text fields
 - Alerts and action sheets, and the window that holds a sheet or popover
+- The menu that a `select` opens (`PopupMenu`)
 - Pickers that a package opens, such as the photo picker
 - Web views and video
 - Haptic feedback for gestures, predictive back, dynamic color and scroll physics
 
-Checkboxes, switches, radio buttons, selects, date and time inputs and progress bars do not appear on Android yet, and `exact check android` does not report them. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
+Checkboxes, switches, radio buttons, date and time inputs and progress bars do not appear on Android yet, and `exact check android` does not report them. It refuses a slider (`input type="range"`, `input.range`): use buttons that set the value or change it by one step. Which controls Android draws next is decided by measurement on phones.
 
 ### Popovers and menus
 

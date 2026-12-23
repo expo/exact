@@ -3,7 +3,9 @@
 
 #[cfg(exact_native)]
 use crate::delta::rgba_to_argb;
-use exact_scene::{Kind, Label, Snapshot, Text};
+#[cfg(exact_select_control)]
+use exact_core_engine::forms::Choices;
+use exact_scene::Snapshot;
 
 /// Bit shift / mask layout for the packed `FieldHints` trait word emitted inside
 /// `MASK_META_STR` (`scene/tables/scene.json`, `LLP 1246.000` D2, `LLP 1245.001` D3).
@@ -88,63 +90,57 @@ pub const fn unpack_traits(packed: u32, placeholder_color: u32) -> DecodedFieldH
 }
 
 pub(crate) fn field_surface(kind: u32) -> bool {
-    kind == Kind::Field as u32 || picker(kind)
+    kind == exact_scene::Kind::Field as u32 || picker(kind)
 }
 
+/// A button that opens an Android picker and names the chosen value.
 pub(crate) fn picker(kind: u32) -> bool {
+    use exact_scene::Kind;
     cfg!(all(exact_native, exact_date_input)) && kind == Kind::Date as u32
         || cfg!(all(exact_native, exact_select_control)) && kind == Kind::Select as u32
 }
 
-pub(crate) fn option(scene: &Snapshot, node: u32) -> bool {
-    let parent = scene.parent(node).and_then(|id| scene.item(id));
-    cfg!(all(exact_native, exact_select_control))
-        && parent.is_some_and(|p| p.node.kind == Kind::Select as u32)
-}
-
-// Resolve the fallback before the wire turns both an absent and an empty label into "".
-pub(crate) fn label(scene: &Snapshot, node: u32) -> &str {
-    match scene.row::<Label>(node) {
-        Some((_, label)) => label,
-        None if option(scene, node) => scene.row::<Text>(node).map_or("", |(_, text)| text),
-        None => "",
+/// The select whose record a change to `id` renews. Its record carries its options.
+#[cfg(exact_select_control)]
+pub(crate) fn changed_select(scene: &Snapshot, id: u32, bit: u8) -> Option<u32> {
+    use crate::delta::{MASK_CHILDREN, MASK_META_STR, MASK_TEXT_STR};
+    let select = |id: u32| {
+        let kind = scene.item(id)?.node.kind;
+        (kind == exact_scene::Kind::Select as u32).then_some(id)
+    };
+    match select(id) {
+        Some(_) if bit & (MASK_CHILDREN | MASK_META_STR | MASK_TEXT_STR) == 0 => None,
+        Some(id) => Some(id),
+        None => scene.parent(id).and_then(select),
     }
 }
 
-#[cfg(all(exact_native, exact_select_control))]
-pub(crate) fn accepts_option(scene: &Snapshot, node: u32, value: &str) -> bool {
-    use exact_scene::flag;
-    let Some(item) = scene.item(node) else {
-        return false;
-    };
-    item.node.kind != Kind::Select as u32
-        || item.children.iter().any(|&id| {
-            label(scene, id) == value
-                && !scene.authored_inert(id)
-                && scene
-                    .item(id)
-                    .is_some_and(|option| option.node.flags & flag::DISABLED == 0)
-        })
+/// The title of a select's chosen option.
+#[cfg(exact_select_control)]
+pub(crate) fn chosen_title(scene: &Snapshot, id: u32) -> Option<String> {
+    let mut choices = Choices::read(scene, id)?;
+    Some(choices.options.swap_remove(choices.selected?).title)
 }
 
 #[cfg(all(exact_native, exact_date_input))]
 pub(crate) fn is_date(snapshot: &Snapshot, id: u32) -> bool {
-    snapshot.item(id).map(|i| i.node.kind) == Some(Kind::Date as u32)
+    snapshot.item(id).map(|i| i.node.kind) == Some(exact_scene::Kind::Date as u32)
 }
 
 #[cfg(exact_native)]
 pub(crate) fn uses_insets(snapshot: &Snapshot, id: u32) -> bool {
     snapshot.item(id).is_some_and(|item| {
-        item.node.kind == Kind::Text as u32
+        item.node.kind == exact_scene::Kind::Text as u32
             || item.node.flags & exact_scene::flag::FIELDMULTILINE != 0
             || cfg!(any(exact_single_line_inputs, not(exact_core_product)))
-                && item.node.kind == Kind::Field as u32
+                && item.node.kind == exact_scene::Kind::Field as u32
     })
 }
 
 /// Encode the optional self-framing `FieldHints` tail inside `MASK_META_STR`:
-/// - Tag 8 marks a select with options in its ordered children.
 /// - tag 2 carries the minimum and maximum in epoch days. An absent bound uses i32::MIN.
+/// - Tag 8 carries a select's chosen index, or -1, then a title, a value and an enabled byte for
+///   each option.
 /// - `0u8` when both hints and insets are absent (or under `not(exact_native)` / seeded drop).
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
 /// - Tag 3 adds the field's nonzero `FieldInsets` row after the two words.
@@ -162,11 +158,16 @@ pub fn encode_field_hints(
     #[cfg(exact_native)]
     {
         #[cfg(exact_select_control)]
-        if snapshot
-            .item(node)
-            .is_some_and(|i| i.node.kind == Kind::Select as u32)
-        {
+        if let Some(choices) = Choices::read(snapshot, node) {
             buf.push(8);
+            let chosen = choices.selected.map_or(-1, |i| i as i32);
+            buf.extend_from_slice(&chosen.to_le_bytes());
+            buf.extend_from_slice(&(choices.options.len() as u32).to_le_bytes());
+            for option in &choices.options {
+                crate::delta::push_str(buf, &option.title);
+                crate::delta::push_str(buf, &option.value);
+                buf.push(u8::from(option.enabled));
+            }
             return;
         }
         #[cfg(exact_date_input)]
@@ -187,7 +188,7 @@ pub fn encode_field_hints(
         if !seed_drop {
             if snapshot
                 .item(node)
-                .is_some_and(|i| i.node.kind == Kind::Button as u32)
+                .is_some_and(|i| i.node.kind == exact_scene::Kind::Button as u32)
             {
                 if let Some((face, _)) = snapshot.row::<exact_scene::ButtonFace>(node) {
                     let packed = (face.image_placement & 7)

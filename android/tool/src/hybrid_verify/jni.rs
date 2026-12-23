@@ -47,12 +47,10 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: &[(&str, bool, &[&str])] = &[
-        (
-            "ExactPickerHost",
-            needs_date_picker(plan) || exact_core_link::plan_uses_select(plan),
-            &[],
-        ),
+        ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
+        ("SelectHost", exact_core_link::plan_uses_select(plan), &[]),
+        ("SelectMenuStubKt", false, &[]),
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),
         ("SettingsNative", settings, &["createApp"]),
         ("LocalCalls", calls, &["take", "complete", "sample"]),

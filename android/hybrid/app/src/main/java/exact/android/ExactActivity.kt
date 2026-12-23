@@ -559,8 +559,8 @@ class ExactActivity : PageActivity() {
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
         checkInputFrame()
-        if (NATIVE_PICKERS) {
-            val handled = scene.showPicker(this, node, gen, darkMode, dialogHost.topCanvas() ?: canvasView) { value ->
+        if (DATE_PICKERS || SELECT_MENUS) {
+            val commit = { value: String ->
                 checkInputFrame()
                 owner.execute {
                     val h = sessionHandle
@@ -569,7 +569,11 @@ class ExactActivity : PageActivity() {
                     drainOwner()
                 }
             }
-            if (handled) return
+            if (DATE_PICKERS && scene.showPicker(this, node, gen, darkMode, commit)) return
+            if (SELECT_MENUS) {
+                val canvas = scene.nodes[node]?.let(dialogHost::sheetCanvasFor) ?: canvasView
+                if (scene.showMenu(this, node, gen, darkMode, canvas, commit)) return
+            }
         }
         owner.execute {
             val h = sessionHandle; if (h == 0L) return@execute
@@ -649,7 +653,6 @@ class ExactActivity : PageActivity() {
     override fun onPause() {
         activityPaused = true
         activityResumed = false
-        if (NATIVE_PICKERS) scene.dismissPicker()
         if (ExactClipboardWriter.selected) clipboard?.setResumed(false)
         if (::canvasView.isInitialized) canvasView.onSurfaceActivityChanged(false)
         if (::dialogHost.isInitialized) dialogHost.onActivityActiveChanged(false)
@@ -890,7 +893,8 @@ class ExactActivity : PageActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (NATIVE_PICKERS) scene.dismissPicker()
+        // Its button moves.
+        if (SELECT_MENUS) scene.dismissMenu()
         windowInsets.resample()
         val nextDark = isNightMode(newConfig)
         val paletteChanged = themeState.updateFrom(this)
@@ -1315,7 +1319,8 @@ class ExactActivity : PageActivity() {
 
     override fun onDestroy() {
         splashExit.finish()
-        if (NATIVE_PICKERS) scene.dismissPicker()
+        if (DATE_PICKERS) scene.dismissPicker()
+        if (SELECT_MENUS) scene.dismissMenu()
         scene.layoutMotion.clear()
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()

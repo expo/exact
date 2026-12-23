@@ -103,8 +103,7 @@ impl Session {
                 k if k == Kind::Text as u32 => 1,
                 k if k == Kind::Pressable as u32 => 2,
                 k if k == Kind::Button as u32 => 3,
-                #[cfg(all(exact_native, exact_date_input))]
-                k if k == Kind::Date as u32 => 3,
+                k if crate::fields::picker(k) => 3,
                 k if k == Kind::Field as u32 => 4,
                 k if k == Kind::Scroll as u32 => 5,
                 #[cfg(exact_canvas_images)]

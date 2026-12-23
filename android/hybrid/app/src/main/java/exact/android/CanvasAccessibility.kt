@@ -854,6 +854,12 @@ internal class CanvasAccessibility(
         }
     }
 
+    /** What is drawn of a node, on the screen. */
+    internal fun shownBounds(id: Int): Rect? {
+        refresh()
+        return absRects[id]?.bounds
+    }
+
     private fun rawVirtualViewAt(xPx: Float, yPx: Float, includeSentinels: Boolean): Int {
         refresh()
         return hitVirtualAt(
@@ -1153,7 +1159,7 @@ internal class CanvasAccessibility(
         if (actionable(virtualViewId) == null) return false
         val expAction = expandCollapseActionOf(node)
         if (action == AccessibilityNodeInfo.ACTION_CLICK || (expAction != 0 && action == expAction)) {
-            if (NATIVE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) return false
+            if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) return false
             if (!node.isPressable) return false
             onPress(scene.revision, node.id, node.generation)
             sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
@@ -1478,7 +1484,7 @@ internal class CanvasAccessibility(
         fun applyNodeSemantics(info: AccessibilityNodeInfo, node: SceneNode) {
             info.isEnabled = !node.isDisabled
             info.isClickable = node.isPressable && !node.isDisabled && !node.isPointerNone
-            if (NATIVE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
+            if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
             info.isScrollable = node.canScrollX || node.canScrollY
             applyAccessibilityNodeRoleAndRange(info, node)
         }

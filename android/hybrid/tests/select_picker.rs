@@ -8,16 +8,28 @@ fn boot() -> Result<Session, String> {
     let plan = contract::compile(
         r#"component App:
   state size = "s"
-  action choose(next: string):
+  state large = "Large"
+  state seen = ""
+  action preview(next: string):
     size = next
+    seen = "input " + next
+  action choose(next: string):
+    seen = seen + " change " + next
+  action rename:
+    large = "Huge"
+  action lose:
+    size = "gone"
   view:
     column:
-      select value=size change=choose aria-label="Size" testId="size":
+      select value=size input=preview change=choose aria-label="Size" testId="size":
         option "Small" value="s"
-        option "Large" value="l"
+        option large value="l"
         option "None" value=""
         option "Other"
-      text size testId="value"
+        option "Sold out" value="x" disabled=true
+      button "Rename" press=rename testId="rename"
+      button "Lose" press=lose testId="lose"
+      text seen testId="seen"
 "#,
     )
     .unwrap();
@@ -32,45 +44,76 @@ fn boot() -> Result<Session, String> {
 
 #[cfg(not(all(exact_native, exact_select_control)))]
 #[test]
-fn refuses_a_select_without_the_native_presenter() {
+fn an_unlinked_select_is_refused_before_mount() {
     let error = boot().err().expect("unlinked select");
     assert!(error.contains("exact_select_control"), "{error}");
 }
 
 #[cfg(all(exact_native, exact_select_control))]
 #[test]
-fn options_supply_the_menu_but_only_the_trigger_receives_input() {
+fn a_select_carries_its_options_and_accepts_only_one_that_is_still_offered() {
     let mut session = boot().unwrap();
     let mut scene = wire::Mirror::default();
     scene.apply(&session.take_and_acknowledge_delta().unwrap());
     let id = scene.by_test_id("size").unwrap();
+    let generation = scene.nodes[&id].generation;
+    let row = |title: &str, value: &str, enabled| (title.to_owned(), value.to_owned(), enabled);
+    let mut options = vec![
+        row("Small", "s", true),
+        row("Large", "l", true),
+        row("None", "", true),
+        row("Other", "Other", true),
+        row("Sold out", "x", false),
+    ];
+    let shown = |scene: &wire::Mirror| {
+        let node = &scene.nodes[&id];
+        (node.text.clone(), node.choices.clone().unwrap())
+    };
     let select = &scene.nodes[&id];
-    let generation = select.generation;
-    assert_eq!(select.text, "s");
-    assert_eq!(select.label, "Size");
-    assert_eq!(select.children.len(), 4);
-    let last = &scene.nodes[&select.children[1]];
-    assert_eq!(last.text, "Large");
-    assert_eq!(last.label, "l");
-    assert_eq!(scene.nodes[&select.children[2]].label, "");
-    assert_eq!(scene.nodes[&select.children[3]].label, "Other");
-    assert_eq!(select.kind, 3);
-    assert_eq!(select.picker, Some((8, 0, 0)));
+    assert_eq!((select.kind, select.label.as_str()), (3, "Size"));
     assert_ne!(select.flags & wire::PRESSABLE, 0);
-    assert_ne!(last.flags & wire::COVERED, 0);
-    assert!(!last.inert);
-    assert!(!session.text(scene.revision, id, generation + 1, "l".into(), 1));
-    assert!(!session.text(scene.revision, id, generation, "missing".into(), 2));
-    assert!(!session.text(scene.revision, id, generation, "None".into(), 3));
-    assert!(session.text(scene.revision, id, generation, "".into(), 4));
-    while let Some(delta) = session.take_and_acknowledge_delta() {
-        scene.apply(&delta);
+    assert_eq!(shown(&scene), ("Small".into(), (0, options.clone())));
+
+    let mut now = 0;
+    let mut send = |scene: &mut wire::Mirror, target: &str, choice: Option<(&str, &str)>| {
+        now += 1;
+        let node = scene.by_test_id(target).unwrap();
+        let generation = scene.nodes[&node].generation;
+        let taken = match choice {
+            Some((title, value)) => {
+                let text = format!("{title}\0{value}");
+                session.text(scene.revision, node, generation, text, now)
+            }
+            None => session.press(scene.revision, node, generation, now),
+        };
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+        taken
+    };
+    assert!(send(&mut scene, "rename", None));
+    options[1] = row("Huge", "l", true);
+    assert_eq!(shown(&scene), ("Small".into(), (0, options.clone())));
+    for (title, value) in [
+        ("Large", "l"),
+        ("Sold out", "x"),
+        ("Medium", "m"),
+        ("", "l"),
+    ] {
+        assert!(!send(&mut scene, "size", Some((title, value))), "{title}");
     }
-    assert_eq!(scene.nodes[&id].text, "");
-    assert!(session.text(scene.revision, id, generation, "l".into(), 5));
-    while let Some(delta) = session.take_and_acknowledge_delta() {
-        scene.apply(&delta);
+    let seen = scene.by_test_id("seen").unwrap();
+    assert_eq!(scene.nodes[&seen].text, "");
+    for (index, title, value) in [(1, "Huge", "l"), (2, "None", ""), (3, "Other", "Other")] {
+        assert!(send(&mut scene, "size", Some((title, value))), "{title}");
+        assert_eq!(shown(&scene), (title.into(), (index, options.clone())));
+        assert_eq!(
+            scene.nodes[&seen].text,
+            format!("input {value} change {value}")
+        );
     }
-    assert_eq!(scene.nodes[&id].text, "l");
-    assert_eq!(scene.nodes[&scene.by_test_id("value").unwrap()].text, "l");
+    // Core names the first enabled option when the value matches none.
+    assert!(send(&mut scene, "lose", None));
+    assert_eq!(shown(&scene), ("Small".into(), (0, options.clone())));
+    assert!(!session.text(scene.revision, id, generation + 1, "Small\0s".into(), 100));
 }

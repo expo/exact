@@ -495,10 +495,8 @@ class SceneState : PlacementOwner() {
         nodeChunkCounts = SceneNode.EMPTY_INTS
         nodeChunksEnabled = false
         if (SCROLL_SNAP) clearSnap()
-        if (NATIVE_PICKERS) {
-            if (hardReset) dismissPicker()
-            clearPickers()
-        }
+        if (DATE_PICKERS) clearPickers(hardReset)
+        if (SELECT_MENUS) clearSelects(hardReset)
         imageNodesByUrl.clear()
         editableIds.clear()
         _liveRegionIds?.clear()
@@ -645,7 +643,8 @@ class SceneState : PlacementOwner() {
             for (id in removedIds) {
                 scrollRequests?.remove(id)
                 val old = removeNodeEntry(id)
-                if (NATIVE_PICKERS) removePicker(id)
+                if (DATE_PICKERS) removePicker(id)
+                if (SELECT_MENUS) removeSelect(id)
                 if (SCROLL_SNAP) removeSnap(id)
                 vectorRemoveHook?.invoke(id)
                 layoutMotion.remove(id)
@@ -898,16 +897,18 @@ class SceneState : PlacementOwner() {
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
                 node.placeholder = readUtf8(buf)
-                if (NATIVE_PICKERS) removePicker(id)
+                if (DATE_PICKERS) removePicker(id)
+                if (SELECT_MENUS) removeSelect(id)
                 node.fieldHints = when (val tag = buf.get().toInt() and 0xFF) {
                     0 -> null
                     1, 3, 5, 6, 7 -> buf.readFieldHints(tag)
-                    2, 8 -> {
-                        check(NATIVE_PICKERS && mask and MASK_TEXT_STR != 0)
-                        readPicker(node, buf, tag)
+                    2 -> {
+                        check(DATE_PICKERS && mask and MASK_TEXT_STR != 0)
+                        readPicker(node, buf)
                         null
                     }
                     4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
+                    8 -> readSelect(node, buf)
                     else -> error("unexpected field_hints tag $tag")
                 }
             }
@@ -1167,7 +1168,8 @@ class SceneState : PlacementOwner() {
         }
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
-        if (NATIVE_PICKERS) reconcilePicker()
+        if (DATE_PICKERS) reconcilePicker()
+        if (SELECT_MENUS) reconcileMenu()
         return commands
     }
 

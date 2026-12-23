@@ -526,9 +526,13 @@ if [ "$profile" = host-dev ]; then
     rustflags="--cfg exact_android_diagnostics $rustflags"
 fi
 cargo_feature_flags=""
-if [ "$back_to_first_tab" = "1" ]; then
-    cargo_feature_flags="--features back-to-first-tab"
-fi
+add_feature() {
+    if [ "$1" = 1 ]; then
+        cargo_feature_flags="$cargo_feature_flags --features $2"
+    fi
+}
+add_feature "$back_to_first_tab" back-to-first-tab
+add_feature "$has_select" select
 if [ "$has_native_views$has_local_calls" != "00" ]; then
     cargo_feature_flags="$cargo_feature_flags --features app-modules"
 fi
@@ -539,15 +543,9 @@ if [ "$has_tier2" = "1" ]; then
     fi
     cargo_feature_flags="$cargo_feature_flags --features tier2-text"
 fi
-if [ "$has_paragraphs" = "1" ]; then
-    cargo_feature_flags="$cargo_feature_flags --features inline-text"
-fi
-if [ "$has_ibc" = "1" ]; then
-    cargo_feature_flags="$cargo_feature_flags --features ibex-carrier"
-fi
-if [ "$has_clipboard" = "1" ]; then
-    cargo_feature_flags="$cargo_feature_flags --features clipboard-writer"
-fi
+add_feature "$has_paragraphs" inline-text
+add_feature "$has_ibc" ibex-carrier
+add_feature "$has_clipboard" clipboard-writer
 jni_map_file="$storage/jni.map"
 if [ "$has_image_sizes" = "1" ]; then
     rustflags="--cfg exact_android_image_sizes $rustflags"
@@ -809,8 +807,11 @@ for f in "$host_dir"/*.kt; do
     if [ "$base" = PopoverStub.kt ] && [ "$has_popovers" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/dialogs/Popover.kt"
     fi
-    if [ "$base" = ExactPickerHostStub.kt ] && [ "$has_date_picker$has_select" != 00 ]; then
+    if [ "$base" = ExactPickerHostStub.kt ] && [ "$has_date_picker" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/pickers/ExactPickerHost.kt"
+    fi
+    if [ "$base" = SelectMenuStub.kt ] && [ "$has_select" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/pickers/SelectMenu.kt"
     fi
     if [ "$base" = InputEditText.kt ] && [ "$has_inputs" = 0 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/fields/InputEditTextStub.kt"
@@ -1218,6 +1219,7 @@ compile_host() {
         rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
     fi
     rm -f "$stage/classes/exact/android/ExactPickerHostStubKt.class" \
+        "$stage/classes/exact/android/SelectMenuStubKt.class" \
         "$stage/classes/exact/android/FieldCommandsStubKt.class" \
         "$stage/classes/exact/android/ListRevealsStubKt.class" \
         "$stage/classes/exact/android/ExactLocalCallsStubKt.class" \

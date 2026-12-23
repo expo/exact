@@ -25,7 +25,7 @@ internal fun testPickerButtons(emptyScene: () -> ByteArray) {
     requireHybridEquals("2027-04-14", bounded.copy(max = today).dateResult(2027, 3, 14), "reversed dates")
     requireHybridEquals("2027-01-01", bounded.copy(max = bounded.min).day(today).toString(), "single day")
 
-    fun delta(value: String, whole: Boolean, min: Int = Int.MIN_VALUE, select: Boolean = false): ByteArray {
+    fun delta(value: String, whole: Boolean, min: Int = Int.MIN_VALUE): ByteArray {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         fun string(text: String) {
             val bytes = text.toByteArray()
@@ -42,11 +42,11 @@ internal fun testPickerButtons(emptyScene: () -> ByteArray) {
             buf.putFloat(0f).putFloat(0f).putFloat(150f).putFloat(44f).put(0.toByte())
         }
         string(value)
-        string(if (select) "Size" else "Date")
+        string("Date")
         string("date")
         string("")
         string("")
-        if (select) buf.put(8.toByte()) else buf.put(2.toByte()).putInt(min).putInt(Int.MIN_VALUE)
+        buf.put(2.toByte()).putInt(min).putInt(Int.MIN_VALUE)
         repeat(4) { buf.putInt(0) }
         return buf.array().copyOf(buf.position())
     }
@@ -105,30 +105,6 @@ internal fun testPickerButtons(emptyScene: () -> ByteArray) {
     scene.nodes.getValue(7).flags = FLAG_PRESSABLE or FLAG_DISABLED
     scene.reconcilePicker()
     check(!blocked.live() && dismissed == 5 && scene.activePicker == null)
-
-    scene.applyDelta(delta("s", true, select = true))
-    val trigger = scene.nodes.getValue(7)
-    check(tap() == null)
-    val first = SceneNode(11).apply { text = "Small"; label = "s"; flags = FLAG_COVERED }
-    val last = SceneNode(12).apply { text = "Large"; flags = FLAG_COVERED or FLAG_DISABLED }
-    scene.nodes[first.id] = first
-    scene.nodes[last.id] = last
-    trigger.children = intArrayOf(first.id, last.id)
-    scene.reconcilePicker()
-    requireHybridEquals("Small", scene.buttonCaption(trigger).title.toString(), "hide option keys")
-    requireHybridEquals("Size, Small", trigger.label, "accessible selected value")
-    val menu = checkNotNull(tap())
-    requireHybridEquals(listOf("s", ""), menu.choices.map { it.value }, "ordered values")
-    check(!menu.choices.last().enabled)
-    menu.dismiss = { dismissed++ }
-    first.text = "Short"
-    scene.reconcilePicker()
-    check(!menu.live() && dismissed == 6 && scene.activePicker == null)
-    requireHybridEquals("Short", trigger.text, "renaming an option refreshes its trigger")
-    val pending = checkNotNull(tap())
-    first.generation++
-    scene.reconcilePicker()
-    check(!pending.live() && scene.activePicker == null)
 
     // ButtonFace (tag 7) and FLAG_LAYOUT_RTL changes must mark fixed-size KIND_BUTTON dirtyVisual.
     fun buttonFaceDelta(rev: Long, whole: Boolean, geom: Boolean, flags: Int, packed: Int, padTop: Float): ByteArray {

@@ -14,6 +14,7 @@
 -keep class exact.android.MaterialBackdrop
 -keep class exact.android.GestureController$ScaleSlot
 -keep class exact.android.ExactPickerHost
+-keep class exact.android.SelectHost
 -keep class exact.android.ExactActivity {
     public *;
 }
