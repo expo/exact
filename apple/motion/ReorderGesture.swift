@@ -50,18 +50,6 @@ private func reorderViewport(
 }
 
 @MainActor
-private func reorderLiftRect(_ layer: CALayer, in root: UIView, _ out: UnsafeMutablePointer<Double>)
-  -> Bool
-{
-  let rect = layer.convert(layer.bounds, to: root.layer)
-  out[0] = rect.minX
-  out[1] = rect.minY
-  out[2] = rect.width
-  out[3] = rect.height
-  return true
-}
-
-@MainActor
 class ReorderGrip: UIGestureRecognizer {
   fileprivate var activeTouch: UITouch?
 
@@ -121,7 +109,12 @@ extension SessionView {
 
   func measureReorderRow(_ id: UInt32, _ out: UnsafeMutablePointer<Double>) -> Bool {
     guard let layer = views[id]?.layer ?? reorderPaintLayer(id) else { return false }
-    return reorderLiftRect(layer, in: reorderContainer(), out)
+    let rect = layer.convert(layer.bounds, to: reorderRoot)
+    out[0] = rect.minX
+    out[1] = rect.minY
+    out[2] = rect.width
+    out[3] = rect.height
+    return true
   }
 }
 

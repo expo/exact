@@ -122,7 +122,7 @@ func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
 
   @MainActor static func main() {
     checkPresentation()
-    let root = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 840))
+    let root = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 840))
     let parent = UIScrollView(frame: CGRect(x: 10, y: 30, width: 360, height: 500))
     parent.contentSize = CGSize(width: 360, height: 1200)
     root.addSubview(parent)
@@ -151,7 +151,8 @@ func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
     precondition(g[0] + g[2] <= edge, "left inset moved hit testing into the adjacent list")
     let actualRow = row.convert(row.bounds, to: root)
     precondition(g[2] == 276)
-    precondition(reorderLiftRect(row.layer, in: root, &g))
+    root.views[2] = row
+    precondition(root.measureReorderRow(2, &g))
     precondition(
       g[2] == actualRow.width && g[0] + g[2] * 0.5 == actualRow.midX, "hit interval clipped lift")
     list.contentOffset.x = 0
