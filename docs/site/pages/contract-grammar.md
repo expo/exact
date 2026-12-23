@@ -1304,7 +1304,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
-| `load` | `image`, `iframe` | | All five on an `image`. Web and Android on an `iframe`. |
+| `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. |
 | `error` | `image`, `video`, `audio` | `message: string` | iOS, macOS, Android and Linux on an `image`. Web on a `video` or `audio`. |
 | `loadedmetadata`, `canplay`, `play`, `playing`, `pause`, `waiting`, `ended`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number` | Web |
@@ -1327,7 +1327,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | `capture` | `iframe` | | `FrameCapture` | None yet |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
 
-On macOS, a click on an HTTP or HTTPS link that targets the same frame leaves the message in place. The action receives the link in `e.destination`. The committed URL in `e.url` stays `about:blank`. The frame blocks the navigation even without `preventDefault()`. To open the link in the default browser, call `openURL` in the action.
+On macOS, `navigate=` requires a passive frame with `sandbox=""` and no `message=` or `close=` handler. When someone clicks an HTTP or HTTPS link that targets the same frame, the action receives the link in `e.destination`. The frame blocks the navigation even without `preventDefault()`. The message stays visible and the committed URL in `e.url` stays `about:blank`. To open the link in the default browser, call `openURL` in the action.
 
 ```contract
 component App

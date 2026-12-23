@@ -145,7 +145,8 @@ macro_rules! selection_flags {
                 add("store", mac_store.is_some() || mac_store_package.is_some() || !mac_store_sources.is_empty());
                 add("launch", !self.launch.is_empty());
                 add("route_heights", !self.route_heights.is_empty());
-                add("reader", !self.reader_loads.is_empty() || !self.reader_messages.is_empty() || !self.reader_closes.is_empty());
+                add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
+                    || !self.reader_messages.is_empty() || !self.reader_closes.is_empty());
                 flags
             }
         }

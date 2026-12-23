@@ -270,7 +270,7 @@ fn seeded_symlink_cannot_bundle_html_from_outside_the_app() {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "compiles and runs the WebKit navigation delegate without a window server"]
+#[ignore = "compiles and runs the WebKit navigation delegates"]
 fn seeded_local_policy_is_single_use_and_drops_stale_decisions() {
     use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
@@ -298,6 +298,7 @@ fn seeded_local_policy_is_single_use_and_drops_stale_decisions() {
         .arg(dir.path())
         .args([
             "../../modules/packages/webview/swift/ExactWebView.swift",
+            "swift/ReaderLinkGate.swift",
             "tests/ReaderPolicy.swift",
             "-o"
         ])
