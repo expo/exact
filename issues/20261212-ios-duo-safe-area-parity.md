@@ -534,8 +534,10 @@ the box and the child. Only the child changes. Its teal line ends
 8 points above its local bottom band. The box extends to the controller
 edge even when the child reads zero.
 
-The route still needs to write its contribution through the native
-controller. Start with an independent 9 points, add 20, then let another
+Under Controller top, add 20, subtract 20 and remove the adjustment.
+The upper line follows the controller’s safe edge once. The lower box
+remains at the screen edge. Check the mounted controller separately.
+Start with an independent 9 points, add 20, then let another
 writer add 4. Replace the 20 with −20, then −200, then zero. The native
 additional inset must end at 13. Repeat the addition and removal and
 check that the same 13 points remain.

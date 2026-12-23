@@ -725,7 +725,7 @@ impl CoreLayoutDriver {
                 ..Default::default()
             }));
         }
-        let (policy, padding) = style.safe_area_policy();
+        let (policy, padding, _) = style.safe_area_policy();
         let expansion = self.observe_expansion(id, policy);
         if !(kind.is_top_layer()
             || expansion.is_some()

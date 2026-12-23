@@ -209,9 +209,21 @@ Round each to the nearest 1/64 point, with ties away from zero, and
 require the result to fit a signed 16-bit integer. The policy carries
 the incoming `-exact-safe-area-ignore` choice separately, so a box
 can reach a controller edge and still pass a modified band to its child.
-Reject combinations with safe-area padding and reject additional insets
-on controller roots until the controller can own the contribution.
-Check `signed_box_adjustment_changes_only_the_band_passed_to_children`
+Reject combinations with safe-area padding. A navigation root or tab
+panel cannot stand in for a mounted page.
+
+On a keyed page, send the signed edges to the mounted view controller
+or AppKit route pane. Replace only the page’s contribution to
+`additionalSafeAreaInsets`. Record it on that native object before
+setting the property, since the setter can trigger layout. Do not infer
+it from the effective inset, which the system can clip. On removal,
+subtract the previous contribution from the current native value.
+Layout continues to use the measured edges until the host reports a
+change. Never pass the request down as a second reservation.
+Check `route_adjustment_waits_for_the_native_report_without_charging_children_twice`
+and `zoomed_inspector`.
+
+For descendant adjustments, check `signed_box_adjustment_changes_only_the_band_passed_to_children`
 and `duo_additional_insets_leave_the_box_on_the_controller_edge`.
 
 ### D12 — Bars

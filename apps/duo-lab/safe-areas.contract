@@ -1345,6 +1345,12 @@ component PaddingScreen:
           EdgeReading(label="Label box", value=clearOfBars(inner), name="sa-padding-child")
           EdgeReading(label="Teal strip", value=clearOfBars(taker), name="sa-padding-band")
 
+style AddTopInset:
+  -exact-additional-safe-area="20px 0 0"
+
+style TakeTopInset:
+  -exact-additional-safe-area="-20px 0 0"
+
 style AddBottom:
   -exact-additional-safe-area="0 0 20px 0"
 
@@ -1355,24 +1361,36 @@ component AdditionalScreen:
   props:
     routeKey: string
   state change = 0
+  state routeChange = 0
+  action raise:
+    routeChange = 20
+  action lower:
+    routeChange = -20
   action add:
     change = 20
   action subtract:
     change = -20
   action clear:
+    routeChange = 0
     change = 0
   resource chain = exactNativeChain("sa-additional-box") as shape Hierarchy
   resource box = exactGeometry("sa-additional-box") as shape FirstRow
   resource child = exactGeometry("sa-additional-child") as shape FirstRow
   view:
-    column navigationKey=routeKey position="absolute" inset=0 testId="screen-sa-additional":
+    column navigationKey=routeKey position="absolute" inset=0 class=(routeChange == 20 ? AddTopInset : routeChange == -20 ? TakeTopInset : none) testId="screen-sa-additional":
       header:
         text "Additional Insets" role="heading" aria-level=1
+      column height=4 background-color="-exact-system-teal" testId="sa-additional-probe"
       scroll flex=1 min-height=0:
-        column padding=16 gap=12:
-          text "Change the bottom inset passed to the child. The box stays at the bottom of the screen."
-          button "Add 20 points" press=add buttonStyle="bordered" testId="sa-additional-add"
-          button "Subtract 20 points" press=subtract buttonStyle="bordered" testId="sa-additional-subtract"
+        column padding=16 gap=10:
+          text "Controller top" font-weight=600
+          row gap=6:
+            button "Add 20 at top" press=raise buttonStyle="bordered" testId="sa-additional-raise"
+            button "Subtract 20 at top" press=lower buttonStyle="bordered" testId="sa-additional-lower"
+          text "Child bottom" font-weight=600
+          row gap=6:
+            button "Add 20 points" press=add buttonStyle="bordered" testId="sa-additional-add"
+            button "Subtract 20 points" press=subtract buttonStyle="bordered" testId="sa-additional-subtract"
           button "Remove adjustment" press=clear buttonStyle="bordered" testId="sa-additional-reset"
           text "Insets (top, right, bottom, left)" font-weight=600
           EdgeReading(label="Controller", value=reading(insets(entries(chain).at(0))), name="sa-additional-raw")

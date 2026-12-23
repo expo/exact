@@ -112,6 +112,17 @@ extension ExactMacAppDelegate {
     press("larger")
     verify(1.25, at: 2400)
     move(0)
+    func adjust(_ expected: CGFloat) {
+      press("adjust")
+      until(
+        { pane.additionalSafeAreaInsets.top == expected },
+        "route inset expected \(expected), received \(pane.additionalSafeAreaInsets)")
+      verify(1.25)
+    }
+    adjust(32)
+    pane.additionalSafeAreaInsets.top += 4
+    adjust(-184)
+    adjust(16)
     pane.additionalSafeAreaInsets.top -= pane.safeAreaInsets.top + 17
     verify(1.25)
     precondition(pane.safeAreaInsets.top < 0)
