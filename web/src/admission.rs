@@ -330,7 +330,12 @@ pub(crate) fn admit(
     style_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
-    if let Some(input) = plan.visit_inputs.first() {
+    if let Some(input) = plan
+        .visit_inputs
+        .iter()
+        .find(|input| !input.initial_only)
+        .or_else(|| plan.visit_inputs.first())
+    {
         let name = plan.str(plan.resource(input.resource).name);
         let shown = |n: &str| n.split('#').next().unwrap().to_owned();
         let mut d = unsupported(

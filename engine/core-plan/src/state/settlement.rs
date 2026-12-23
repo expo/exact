@@ -389,7 +389,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     context.stage(&mut locals, id.0, value, exact_core_eval::equivalent)?;
                 }
             }
-            if DATA && state.visit_inputs.is_some() && !locals.is_empty() {
+            let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
+            if edited_visit {
                 let data = state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
                 for input in &self.plan.visit_inputs {
                     if !input.initial_only
@@ -403,6 +404,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
+            // A request can stage its own flags without changing which visit was edited.
+            let local_only = edited_visit && staging.candidate.changes.is_empty() && !clock_changed;
             let mut names = self.mounted.names.clone();
             let mut runs = 0;
             let mut scratch = exact_core_eval::Scratch::default();
@@ -444,11 +447,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     scope.questions = Some(&staging.questions);
                     if let (true, Destination::Resource(resource)) = (DATA, &binding.target) {
                         let resource = *resource;
-                        let local_only = state.visit_inputs.is_some()
-                            && !locals.is_empty()
-                            && staging.candidate.changes.is_empty()
-                            && !clock_changed
-                            && !demands.contains_key(&resource);
+                        let local_only = local_only && !demands.contains_key(&resource);
                         let question = data::ask(
                             &self.plan,
                             state,

@@ -1015,7 +1015,7 @@ pub(super) fn visit_inputs(
     visits: &std::collections::BTreeMap<String, (super::Owner, String)>,
     errors: &mut Vec<super::SyntaxError>,
 ) -> Vec<(usize, usize, bool)> {
-    use super::{subst::SubstitutionValue, Owner};
+    use super::Owner;
     use std::collections::BTreeMap;
     if visits.is_empty() {
         return Vec::new();
@@ -1038,10 +1038,7 @@ pub(super) fn visit_inputs(
         let Some((owner, entry)) = visits.get(&r.name) else {
             continue;
         };
-        let mut reads = BTreeSet::new();
-        for e in r.args.iter().chain(&r.gate) {
-            e.free_names(&mut reads);
-        }
+        let reads = r.request_reads();
         let mut pending: Vec<_> = reads.iter().map(|id| (id.clone(), None)).collect();
         let mut required = BTreeSet::new();
         while let Some((name, before)) = pending.pop() {
@@ -1083,7 +1080,7 @@ pub(super) fn visit_inputs(
             }
             if required.insert(slot) {
                 let mut init = BTreeSet::new();
-                root.states[slot].expr.free_names(&mut init);
+                collect_expr_idents(&root.states[slot].expr, &mut BTreeSet::new(), &mut init);
                 pending.extend(init.into_iter().map(|id| (id, Some(slot))));
             }
         }

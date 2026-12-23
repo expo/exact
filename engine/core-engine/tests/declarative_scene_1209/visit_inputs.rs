@@ -208,15 +208,104 @@ fn notes_search_edits_only_one_visit_and_back_keeps_its_answer() {
     present(&mut engine);
     assert_eq!(engine.deliver(&last, reply("Retired")), Verdict::Cancelled);
     assert!(engine.take_work().is_empty());
-    for (id, value) in [("draft-0", "first"), ("hits-0", "Notes")] {
-        let Answered::Node(Some(node)) =
-            engine.sync(Question::Find { test_id: id.into() }).unwrap()
-        else {
-            panic!("missing {id}")
-        };
-        let Answered::Texts(words) = engine.sync(Question::Text { node }).unwrap() else {
-            panic!("missing text")
-        };
-        assert_eq!(words.join(""), value);
+    assert_text(&mut engine, "draft-0", "first");
+    assert_text(&mut engine, "hits-0", "Notes");
+}
+
+fn assert_text(engine: &mut CoreEngine, id: &str, value: &str) {
+    let Answered::Node(Some(node)) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
+    else {
+        panic!("missing {id}")
+    };
+    let Answered::Texts(words) = engine.sync(Question::Text { node }).unwrap() else {
+        panic!("missing text")
+    };
+    assert_eq!(words.join(""), value);
+}
+
+#[test]
+fn a_query_default_does_not_read_a_derive_named_like_its_helper() {
+    let source = SEARCH
+        .replace(r#"?q: string = """#, r#"?q: string = "all""#)
+        .replace("component App:", "component App:\n  derive isEmpty = true");
+    let mut engine = visit_engine(&source);
+    engine.open("/").unwrap();
+    lookup(&mut engine, "all");
+}
+
+#[test]
+fn a_delayed_outlet_uses_the_draft_at_mount() {
+    let source = SEARCH
+        .replace(
+            "component App:",
+            r#"component App:
+  state ready = false
+  state defaultQuery = "v1"
+  provide:
+    defaultQuery = defaultQuery
+  action show:
+    defaultQuery = ready ? "v3" : "v2"
+    ready = true"#,
+        )
+        .replace(
+            "      outlet",
+            r#"      button "Show" press=show testId="show"
+      if ready:
+        outlet"#,
+        )
+        .replace(
+            "state query = q",
+            "inject:\n    defaultQuery: string\n  state query = defaultQuery",
+        );
+    let mut engine = visit_engine(&source);
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let first = lookup(&mut engine, "v1");
+    post(&mut engine, "show", None);
+    assert_text(&mut engine, "draft-0", "v2");
+    let current = lookup(&mut engine, "v2");
+    assert_eq!(engine.deliver(&first, reply("Old")), Verdict::Cancelled);
+    assert_eq!(
+        engine.deliver(&current, reply("Current")),
+        Verdict::Accepted
+    );
+    present(&mut engine);
+    post(&mut engine, "show", None);
+    assert!(engine.take_work().is_empty());
+    assert_text(&mut engine, "draft-0", "v2");
+    assert_text(&mut engine, "hits-0", "Current");
+}
+
+#[test]
+fn unrelated_initializer_errors_do_not_suggest_moving_a_source() {
+    for resource in [
+        "lookup(q) as shape string",
+        "exactViewport() as shape Extent",
+    ] {
+        let source = format!(
+            r#"type Extent = {{
+  width: number,
+}}
+routes nav:
+  search "/" ?q: string = "" Search
+component App:
+  view:
+    main:
+      outlet
+component Search:
+  props:
+    q: string
+  state broken = broken
+  resource fact = {resource}
+  view:
+    text q
+"#
+        );
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "type-initializer-scope", "{error}");
+        assert!(
+            !error.message.contains("visit request"),
+            "{resource}: {error}"
+        );
     }
 }

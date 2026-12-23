@@ -96,7 +96,8 @@ impl Scope for Frame<'_> {
             }
             return Ok(true);
         }
-        let reads = self.root.reads().map(core::mem::take);
+        // Until the outlet mounts, changes to an initializer's root inputs
+        // can still change the draft the visit will display.
         for input in self.inputs {
             let slot = self.plan.slot(input.slot);
             let steps = self
@@ -111,9 +112,6 @@ impl Scope for Frame<'_> {
                 });
             }
             self.values.insert(input.slot.0, value);
-        }
-        if let (Some(outer), Some(saved)) = (self.root.reads(), reads) {
-            *outer = saved;
         }
         Ok(true)
     }
