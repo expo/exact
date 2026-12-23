@@ -4033,6 +4033,7 @@ grow = [
   [57, "Keep optional playback clock updates from expiring queued Windows accessibility commands (LLP 1197 D5)."],
   [236, "Load declared GET sources and follow one native input through tabs and branches in the plain runner (LLP 1197 D1 and D2)."],
   [135, "Fetch, decode and keep pictures named by URL in the plain runner (LLP 1197 D1)."],
+  [21, "The window and the fixed form copy a CPU frame through one function that checks its size first."],
 ]
 
 [[piece]]
