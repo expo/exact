@@ -13,7 +13,8 @@ extension ScrollPositionWrites {
       let animated = row.smooth && !UIAccessibility.isReduceMotionEnabled
       if target != scroll.contentOffset { scroll.setContentOffset(target, animated: animated) }
       #if SCROLL && VIEWPORT
-        if !animated { host.acceptScrollPosition(scroll, id: row.node, axes: row.requestedAxes) }
+        host.acceptScrollPosition(
+          scroll, id: row.node, axes: row.requestedAxes, destination: animated ? target : nil)
       #endif
     }
   }
