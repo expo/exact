@@ -838,9 +838,12 @@ fn check_sheet(
         Some(PropId::NavigationGrabber) => |s| grabber(s).is_some(),
         _ => return,
     };
+    use crate::AdmissionHost::{Portable, UIKit};
     use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    // A portable document keeps its popover and validates the optional sheet metadata.
+    let panel = sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable);
     let dialog = supports_sheets(sheet_host) && sheet_dialog(plan, node)
-        || sheet_host == crate::AdmissionHost::UIKit && adaptive_panel(plan, node);
+        || panel && adaptive_panel(plan, node);
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)
         && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))

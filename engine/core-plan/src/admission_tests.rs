@@ -503,7 +503,8 @@ fn adaptive_panel_reserves_detents_for_the_uikit_sheet() {
     for mode in ["manual", "auto"] {
         let p = plan(mode, r#"navigationDetent="medium large""#, "");
         assert!(supports(&p, UIKit));
-        for host in [AppKit, Portable, Gtk, AndroidCanvas] {
+        assert_eq!(supports(&p, Portable), !cfg!(exact_native));
+        for host in [AppKit, Gtk, AndroidCanvas] {
             assert!(!supports(&p, host));
         }
         for invalid in [
@@ -511,7 +512,9 @@ fn adaptive_panel_reserves_detents_for_the_uikit_sheet() {
             r#"navigationDetent="""#,
             r#"navigationDetent="fit-content""#,
         ] {
-            assert!(!supports(&plan(mode, invalid, ""), UIKit));
+            for host in [UIKit, Portable] {
+                assert!(!supports(&plan(mode, invalid, ""), host));
+            }
         }
         assert!(!supports(
             &plan(mode, r#"navigationDetent="large""#, r#"role="menu""#),

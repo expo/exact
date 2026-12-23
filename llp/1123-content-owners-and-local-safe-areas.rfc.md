@@ -123,7 +123,9 @@ preserving the controller, anchor and content.
 
 A panel without heights stays a popover and uses the authored size.
 The HTML popover mode controls light dismissal independently of this
-choice. Keep menu and alert presentation separate. Reserve intrinsic
+choice. The portable document validates the sheet settings and keeps
+its popover. Only UIKit adapts the panel. Keep menu and alert
+presentation separate. Reserve intrinsic
 `fit-content` measurement for a sheet with a content-driven height.
 
 Use the immediate presenter for nested sheets. Follow the presented
