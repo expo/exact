@@ -6,7 +6,7 @@ import android.widget.FrameLayout
 
 internal const val NATIVE_CONTROLS = false
 internal typealias ExactControls = FrameLayout
-typealias ControlNode = ChildOrder
+typealias ControlNode = BackdropNode
 typealias ControlOwner = PlacementOwner
 
 // Callers test NATIVE_CONTROLS, so the compiler drops these calls. An inline function would leave

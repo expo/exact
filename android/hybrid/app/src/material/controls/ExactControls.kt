@@ -17,7 +17,7 @@ internal const val NATIVE_CONTROLS = true
 internal const val FLAG_TAB_BAR = 1 shl 9
 internal const val FLAG_TAB_SLOT = 1 shl 8
 
-open class ControlNode : ChildOrder() {
+open class ControlNode : BackdropNode() {
     /** Whether a platform view stands in for this node on the canvas. */
     internal var nativeControl = false
 }

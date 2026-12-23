@@ -262,6 +262,7 @@ class SceneNode(var id: Int) : ControlNode() {
         id = newId
         generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0
         x = 0f; y = 0f; width = 0f; height = 0f
+        if (MATERIAL_BACKDROPS) resetBackdrop(0L)
         bgColor = 0; borderTop = 0f; borderRight = 0f; borderBottom = 0f; borderLeft = 0f
         borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
         radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
@@ -731,7 +732,8 @@ class SceneState : ControlOwner() {
             val oldW = node.width
             val oldHints = node.fieldHints
             val oldH = node.height
-            val oldBg = node.bgColor
+            val replacesGlass = MATERIAL_BACKDROPS && mask and MASK_PAINT != 0 && node.backdrop != null
+            val oldBg = if (MATERIAL_BACKDROPS && replacesGlass) node.paintedBackground else node.bgColor
             val oldBT = node.borderTop
             val oldBR = node.borderRight
             val oldBB = node.borderBottom
@@ -842,6 +844,7 @@ class SceneState : ControlOwner() {
             }
 
             if ((mask and MASK_PAINT) != 0) {
+                if (MATERIAL_BACKDROPS) node.resetBackdrop(stamp)
                 node.bgColor = buf.int
                 node.borderTop = buf.float
                 node.borderRight = buf.float
@@ -1068,6 +1071,7 @@ class SceneState : ControlOwner() {
                 ((oldFlags xor node.flags) and VISUAL_FLAGS_MASK) != 0 ||
                 oldW != node.width ||
                 oldH != node.height ||
+                replacesGlass ||
                 oldBg != node.bgColor ||
                 oldBT != node.borderTop ||
                 oldBR != node.borderRight ||
@@ -1132,6 +1136,7 @@ class SceneState : ControlOwner() {
         val oldEntries = oldEntriesScratch[0]
         oldEntriesScratch[0] = null
         readAxValTail(buf, expectedValuedIds, valuedPrev, stateChanged)
+        if (MATERIAL_BACKDROPS) readBackdrops(buf)
         tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
         videoTailHook?.invoke(buf)
         vectorTailHook?.invoke(buf) { nid -> markEnclosingRowDirty(nid) }

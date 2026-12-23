@@ -403,6 +403,10 @@ class NativeTabsTest {
             "The bar covered a panel that grows over it"
         }
         check(native {})
+        row.backdrop = MaterialBackdrop(20f, -1)
+        check(!native {}) { "The bar replaced a blurred background" }
+        row.backdrop = null
+        check(native {})
         row.opacity = 0.5f
         root.sync()
         check(!row.nativeControl) { "The bar ignored the row's opacity" }
