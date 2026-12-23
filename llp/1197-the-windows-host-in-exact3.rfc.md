@@ -52,7 +52,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   the colour of the page beside it. Windows handles the buttons first, and the
   resize edge if the window can be resized. Blank space in the remaining band
   moves the window when none of the buttons this window last displayed is
-  under the pointer. Check the [native window](../host/windows/tests/titlebar.rs)
+  under the pointer. A window without a caption, as in full screen, gives the
+  page its whole client area. Check the [native window](../host/windows/tests/titlebar.rs)
   against what Windows reports before the frame is extended, then maximize
   and restore a page.
 - **Window title.** Admit one permanent `head` with only a title

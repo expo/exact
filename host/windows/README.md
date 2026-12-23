@@ -100,7 +100,8 @@ shutdown can still lose work.
 Enable the `titlebar` feature and set `COMMAND_BUTTONS` and `TITLE_BAR` to
 `true` in your [`Sources` implementation](chat/service.rs). The page then
 starts at the top of the window, as in
-[Local Chat](../../apps/local-chat/app.contract). Windows still draws and
+[Local Chat](../../apps/local-chat/app.contract). A build with `quads` or `warp`
+keeps the usual title bar. Windows still draws and
 handles its own Minimize, Maximize and Close buttons. On Windows 11 they sit
 on the colour of the page beside them. Earlier versions show a dark or a light
 frame there.

@@ -363,17 +363,20 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         caption: app.program.caption.then(Default::default),
         #[cfg(feature = "post-attention")]
         attention: C::POST_ATTENTION.is_some().then(Default::default),
+        #[cfg(feature = "titlebar")]
+        cutout: (C::TITLE_BAR && !cfg!(feature = "warp")).then(Default::default),
         ..Default::default()
     };
     #[cfg(feature = "titlebar")]
     if const {
         assert!(crate::buttons::exposed::<C>() || !C::TITLE_BAR);
-        C::TITLE_BAR && !cfg!(feature = "warp")
+        C::TITLE_BAR
     } {
-        let shown = targets.watch_buttons();
-        crate::titlebar::TitleBar::install(hwnd, targets.cutout.clone(), move |x, y| {
-            !shown.covers(x, y)
-        })?;
+        if let Some(cutout) = targets.cutout.clone() {
+            let shown = targets.watch_buttons();
+            let draggable = move |x, y| !shown.covers(x, y);
+            crate::titlebar::TitleBar::install(hwnd, cutout, draggable)?;
+        }
     }
     let size = client_size(hwnd)?;
     #[cfg(feature = "player")]
@@ -931,7 +934,7 @@ fn engine<C: crate::Sources>(
                     frame,
                     pixels,
                     #[cfg(feature = "titlebar")]
-                    &cutout,
+                    cutout.as_ref(),
                 )
             };
             for (frame, batch, pixels, text) in incoming {
@@ -1137,7 +1140,7 @@ fn blit(
     hwnd: HWND,
     frame: &Frame,
     pixels: (u32, u32),
-    #[cfg(feature = "titlebar")] cutout: &crate::titlebar::Cutout,
+    #[cfg(feature = "titlebar")] cutout: Option<&crate::titlebar::Cutout>,
 ) -> Result<(), String> {
     unsafe {
         let dc = GetDC(hwnd);
@@ -1145,14 +1148,18 @@ fn blit(
             return Err(error("GetDC"));
         }
         #[cfg(feature = "titlebar")]
-        cutout.clear(dc);
+        if let Some(cutout) = cutout {
+            cutout.clear(dc);
+        }
         let painted = draw_frame(dc, frame, pixels);
         ReleaseDC(hwnd, dc);
         if !painted? && IsIconic(hwnd) == 0 {
             return Err("could not display the window frame".into());
         }
         #[cfg(feature = "titlebar")]
-        cutout.tint(hwnd, frame, pixels.0);
+        if let Some(cutout) = cutout {
+            cutout.tint(hwnd, frame, pixels.0);
+        }
     }
     Ok(())
 }

@@ -2,6 +2,7 @@
 use std::{
     cell::Cell,
     mem::size_of,
+    panic::{catch_unwind, AssertUnwindSafe},
     rc::Rc,
     sync::{
         atomic::{AtomicU32, AtomicU64, Ordering},
@@ -154,6 +155,11 @@ impl TitleBar {
         {
             return;
         }
+        if !captioned(hwnd) {
+            self.band.set(Band::default());
+            self.cutout.0 .0.store(0, Ordering::Release);
+            return;
+        }
         let dpi = GetDpiForWindow(hwnd);
         let resizes = GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME != 0;
         let edge = if resizes && IsZoomed(hwnd) == 0 {
@@ -214,7 +220,8 @@ impl TitleBar {
         if native == HTCLIENT as LRESULT
             && (0..b.left).contains(&p.x)
             && (0..b.height).contains(&p.y)
-            && (self.draggable)(p.x, p.y)
+            // Unwinding into Windows would end the process. Leave the point to the page.
+            && catch_unwind(AssertUnwindSafe(|| (self.draggable)(p.x, p.y))).unwrap_or(false)
         {
             return HTCAPTION as LRESULT;
         }
@@ -243,6 +250,11 @@ unsafe fn caption_buttons(hwnd: HWND, origin: POINT) -> [Option<(RECT, u32)>; 3]
         OffsetRect(&mut rect, -origin.x, -origin.y);
         Some((rect, code))
     })
+}
+
+/// A full screen window has no caption, so the page keeps its whole client area.
+unsafe fn captioned(hwnd: HWND) -> bool {
+    GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION
 }
 
 unsafe fn border(dpi: u32) -> i32 {
@@ -275,7 +287,7 @@ unsafe extern "system" fn message(
     // A nested close may release the window's reference during dispatch.
     Rc::increment_strong_count(ptr);
     let bar = Rc::from_raw(ptr);
-    if msg == WM_NCCALCSIZE && w != 0 {
+    if msg == WM_NCCALCSIZE && w != 0 && captioned(hwnd) {
         let params = l as *mut NCCALCSIZE_PARAMS;
         let outer = (*params).rgrc[0];
         DefSubclassProc(hwnd, msg, w, l);
@@ -292,6 +304,7 @@ unsafe extern "system" fn message(
     match msg {
         WM_SIZE
         | WM_SHOWWINDOW
+        | WM_STYLECHANGED
         | WM_ACTIVATE
         | WM_THEMECHANGED
         | WM_DPICHANGED

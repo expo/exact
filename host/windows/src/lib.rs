@@ -724,7 +724,7 @@ pub struct Targets {
     #[cfg(windows)]
     caption: Option<Arc<std::sync::Mutex<Option<Vec<u16>>>>>,
     #[cfg(all(windows, feature = "titlebar"))]
-    cutout: titlebar::Cutout,
+    cutout: Option<titlebar::Cutout>,
     #[cfg(all(windows, feature = "fields"))]
     field: Arc<std::sync::Mutex<win32::entry::Pending>>,
     version: Arc<AtomicU64>,

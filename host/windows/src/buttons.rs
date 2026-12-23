@@ -208,11 +208,18 @@ impl Watch {
         self.shown.lock().unwrap().items.clone()
     }
 
-    /// Whether a displayed control covers this window pixel.
-    #[cfg(all(windows, feature = "titlebar"))]
-    pub(super) fn covers(&self, x: i32, y: i32) -> bool {
+    /// Whether a click at this window pixel can press a displayed control. At a fractional scale
+    /// a click reaches one pixel past the rounded edges that UI Automation reports.
+    #[cfg(feature = "titlebar")]
+    pub fn covers(&self, x: i32, y: i32) -> bool {
         let shown = self.shown.lock().unwrap();
-        shown.items.controls.iter().any(|b| b.bounds.contains(x, y))
+        let mut bounds = shown.items.controls.iter().map(|b| b.bounds);
+        let grown = |b: Rect| Rect {
+            w: b.w + 1,
+            h: b.h + 1,
+            ..b
+        };
+        bounds.any(|b| grown(b).contains(x, y))
     }
 
     pub fn current(&self) -> Arc<[Button]> {

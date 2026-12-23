@@ -3,7 +3,7 @@
 
 use exact_windows::{
     titlebar::{Cutout, TitleBar},
-    Answer, Calls, Sources,
+    Answer, Calls, Display, Input, Sources,
 };
 use std::{
     ptr::{null, null_mut},
@@ -13,7 +13,7 @@ use windows_sys::{
     core::w,
     Win32::{
         Foundation::*,
-        Graphics::Gdi::*,
+        Graphics::{Dwm::*, Gdi::*},
         UI::{Controls::STATE_SYSTEM_INVISIBLE, HiDpi::*, WindowsAndMessaging::*},
     },
 };
@@ -175,8 +175,11 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                     assert_eq!(edge == HTTOP, resizes, "{what}");
 
                     let cutout = Cutout::default();
-                    let bar =
-                        TitleBar::install(hwnd, cutout.clone(), move |x, _| x < limit).unwrap();
+                    let draggable = move |x, _| {
+                        assert_ne!(x, 7, "a panic leaves this point to the page");
+                        x < limit
+                    };
+                    let bar = TitleBar::install(hwnd, cutout.clone(), draggable).unwrap();
                     let top = origin(hwnd);
                     assert!(top.y < before.y, "{what}");
                     let (width, height) = bar.inset();
@@ -192,9 +195,52 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                     let at = |x, y| hit(hwnd, top.x + x, top.y + y);
                     assert_eq!(hit(hwnd, top.x + 100, row), edge, "{what}");
                     assert_eq!(at(limit - 1, height - 1), HTCAPTION, "{what}");
-                    assert_eq!(at(limit, height - 1), HTCLIENT, "{what}");
+                    for x in [7, limit] {
+                        assert_eq!(at(x, height - 1), HTCLIENT, "{what}");
+                    }
                     assert_eq!(at(100, height), HTCLIENT, "{what}");
                     check_cutout(&cutout, page, (left, height));
+
+                    // F11 takes the frame away, and the page gets the room under it.
+                    let mut placement = WINDOWPLACEMENT {
+                        length: size_of::<WINDOWPLACEMENT>() as u32,
+                        ..Default::default()
+                    };
+                    assert_ne!(GetWindowPlacement(hwnd, &mut placement), 0);
+                    let mut monitor = MONITORINFO {
+                        cbSize: size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    let screen = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    assert_ne!(GetMonitorInfoW(screen, &mut monitor), 0);
+                    let screen = monitor.rcMonitor;
+                    let (w, h) = (screen.right - screen.left, screen.bottom - screen.top);
+                    let bounds = || {
+                        let mut r = RECT::default();
+                        assert_ne!(GetWindowRect(hwnd, &mut r), 0);
+                        [r.left, r.top, r.right, r.bottom]
+                    };
+                    let framed = (bounds(), GetWindowLongW(hwnd, GWL_STYLE));
+                    let keep = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+                    let bare = framed.1 & !(WS_OVERLAPPEDWINDOW as i32);
+                    SetWindowLongW(hwnd, GWL_STYLE, bare);
+                    SetWindowPos(hwnd, null_mut(), screen.left, screen.top, w, h, keep);
+                    assert_eq!(bar.inset(), (0, 0), "{what}");
+                    let whole = client(hwnd);
+                    assert_eq!((whole.right, whole.bottom), (w, h), "{what}");
+                    let top = origin(hwnd);
+                    for x in [100, w - 10] {
+                        assert_eq!(hit(hwnd, top.x + x, top.y), HTCLIENT, "{what}");
+                    }
+                    // The host has every overlapped style when it leaves full screen.
+                    if style == ALL {
+                        SetWindowLongW(hwnd, GWL_STYLE, framed.1);
+                        SetWindowPlacement(hwnd, &placement);
+                        let flags = keep | SWP_NOMOVE | SWP_NOSIZE;
+                        SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, flags);
+                        assert_eq!(bounds(), framed.0, "{what}");
+                        assert_eq!(bar.inset(), (width, height), "{what}");
+                    }
                     assert_ne!(DestroyWindow(hwnd), 0);
                 }
             }
@@ -217,6 +263,39 @@ impl Sources for Page {
 }
 
 #[test]
+fn a_click_that_presses_a_button_never_moves_the_window() {
+    let source = r##"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column width="100%" height="100%" padding="9px 0px 0px 9px" box-sizing="border-box":
+      button "Add" press=add width=80 height=21
+      text `${count}` id="count"
+"##;
+    // At 125% the edges of this button fall between pixels.
+    let plan = contract::compile(source).unwrap();
+    let mut app = Display::with_calls(plan, Page, (400, 200), 120, || {}).unwrap();
+    let watch = app.targets().watch_buttons();
+    app.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+    let mut extra = 0;
+    for (x, y) in (0..150).map(|x| (x, 25)).chain((0..60).map(|y| (50, y))) {
+        let before = app.host.text("count");
+        for input in [Input::Down(x, y), Input::Up(x, y)] {
+            app.dispatch(input, |frame, _| Ok(frame)).unwrap();
+        }
+        let pressed = app.host.text("count") != before;
+        assert!(watch.covers(x, y) || !pressed, "a click at {x},{y}");
+        extra += usize::from(watch.covers(x, y) && !pressed);
+    }
+    assert!(
+        extra <= 4,
+        "{extra} pixels beside the button hold the window"
+    );
+    assert_ne!(app.host.text("count").as_deref(), Some("0"));
+}
+
+#[test]
 #[ignore = "requires a signed-in Windows session"]
 fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
     let source = r##"component App:
@@ -224,7 +303,7 @@ fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
   action add:
     count = count + 1
   view:
-    column width="100%" height="100%" background-color="#408020":
+    column width="100%" height="100%" background-color=(count % 2 == 0 ? "#408020" : "#80ff40"):
       head title=`Pressed ${count}`
       row height=40 padding="10px 0px 0px 8px" box-sizing="border-box":
         button "Add" press=add width=80 height=20
@@ -262,7 +341,15 @@ fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
             String::from_utf16_lossy(&text[..len as usize])
         };
         until("the title", || title() == "Pressed 0");
-        for command in [None, Some(SC_MAXIMIZE), Some(SC_RESTORE)] {
+        // Windows 11 colours a frame. Earlier versions only have a dark and a light one.
+        let default = DWMWA_COLOR_DEFAULT;
+        let value = (&default as *const u32).cast();
+        let colours = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR as u32, value, 4) >= 0;
+        for (command, page, dark) in [
+            (None, 0x0020_8040, 1),
+            (Some(SC_MAXIMIZE), 0x0040_ff80, 0),
+            (Some(SC_RESTORE), 0x0020_8040, 1),
+        ] {
             if let Some(command) = command {
                 SendMessageW(hwnd, WM_SYSCOMMAND, command as WPARAM, 0);
                 assert_eq!(IsZoomed(hwnd) != 0, command == SC_MAXIMIZE);
@@ -280,15 +367,21 @@ fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
                 };
                 insist("a frame beside clear system buttons", repaint, || {
                     GetPixel(dc, x - top.x, y - top.y) == 0
-                        && GetPixel(dc, px(200), y - top.y) == 0x0020_8040
+                        && GetPixel(dc, px(200), y - top.y) == page
                 });
                 ReleaseDC(hwnd, dc);
             }
+            until("a frame as dark as the page", || {
+                let (mut shown, dark_mode) = (2_i32, DWMWA_USE_IMMERSIVE_DARK_MODE as u32);
+                let out = (&mut shown as *mut i32).cast();
+                DwmGetWindowAttribute(hwnd, dark_mode, out, 4);
+                shown == dark
+            });
             // Windows composes its frame with the page, so read the screen between two buttons.
             let screen = GetDC(null_mut());
             let (close, _) = system_buttons(hwnd)[2];
             until("the page's colour behind the system buttons", || {
-                GetPixel(screen, close.left, close.bottom - 2) == 0x0020_8040
+                !colours || GetPixel(screen, close.left, close.bottom - 2) == page
             });
             ReleaseDC(null_mut(), screen);
             let before = title();
