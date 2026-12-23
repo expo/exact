@@ -195,7 +195,7 @@ impl SwiftHooks {
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
         self.shortcuts = reloadable || selection::shortcuts(plan);
-        self.button_hints = reloadable || selection::button_hints(plan);
+        self.button_hints = reloadable || selection::control_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.keyboard_geometry = self.resident || selection::keyboard_geometry(plan);
         self.in_app_abi = in_app_abi;
@@ -743,10 +743,20 @@ impl SwiftHooks {
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
-            self.button_hints, "applyButtonHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
-    guard node.kind == SceneKind.button.rawValue || node.kind == SceneKind.pressable.rawValue else { return }
-    let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(node.node), $0) }
-    view.accessibilityHint = hint.isEmpty ? nil : hint
+            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" => r"
+    let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
+    return hint.isEmpty ? nil : hint
+  ", "nil";
+            self.button_hints, "applyControlHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
+    switch node.kind {
+    case SceneKind.button.rawValue, SceneKind.pressable.rawValue, SceneKind.switch.rawValue:
+      break
+    case SceneKind.nativeview.rawValue, SceneKind.field.rawValue: return
+    default:
+      let role = scene.role(node.node)
+      guard role == .link || role == .image else { return }
+    }
+    view.accessibilityHint = controlHint(node.node, scene)
   ";
             self.accessibility, "announceModal()";
         }
@@ -789,8 +799,12 @@ impl SwiftHooks {
                         else "  func recordTextInputSink(_ target: ExactSceneTarget) { textSink?(target) }\n";
                 }
             }
-            if self.native_hints {
-                out.push_str(&text_input_hints(self.field_selection));
+            if self.native_hints || self.button_hints {
+                out.push_str(&control_hooks::editor_hints(
+                    self.native_hints,
+                    self.field_selection,
+                    self.button_hints,
+                ));
             }
             out.when(self.text_styles, TEXT_INPUT_ALIGNMENT);
             out.when(self.typography, TEXT_INPUT_DIRECTION);

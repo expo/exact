@@ -1,13 +1,17 @@
 component App:
   state count = 0
+  state enabled = true
+  state name = "Draft"
+  state hint = "Uses the default time"
   action increment:
+    hint = count == 0 ? "Uses your chosen time" : ""
     count = count + 1
   view:
     column padding=32 gap=16:
       scroll testId="reader" width=280 height=36 overflow-y="scroll":
         text testId="line" width=280 font-size=17:
           text (count == 0 ? "Read the   " : "See ")
-          text "guide" href="https://example.com/" testId="guide"
+          text "guide" href="https://example.com/" testId="guide" aria-description=hint
           text " or "
           text "add one" role="button" press=increment testId="inline"
       column user-select="text":
@@ -38,4 +42,7 @@ component App:
       text `Count: ${count}` testId="counter"
       column role="img" aria-label="Chart":
         text "Example"
+      input type="checkbox" switch bind=enabled aria-label="Daily reminder" aria-description=hint testId="reminder"
+      input bind=name aria-label="Name" title="Editor" aria-description=hint testId="name"
+      image "symbol:star" alt="Star" aria-description=hint width=32 height=32 testId="star"
       text "Decoration" aria-hidden=true

@@ -1,24 +1,32 @@
 use super::*;
 
 #[test]
-fn a_button_description_links_just_the_hint_reader() {
-    let reader = |property: &str, reloadable| {
-        let plan = contract::compile(&format!(
-            "component App:\n  view:\n    button \"Favorites\" {property}\n"
-        ))
-        .unwrap();
+fn a_control_description_links_just_the_hint_reader() {
+    let reader = |element: &str, reloadable| {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         assert!(!crate::selection::native_hints(&plan));
-        assert!(!crate::selection::accessibility(&plan));
+        if element.starts_with("button") {
+            assert!(!crate::selection::accessibility(&plan));
+        }
         let mut hooks = super::super::SwiftHooks::default();
         hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
         source.contains(".accessibilityHint =")
     };
-    assert!(reader(r#"aria-description="Shows only favorites""#, false));
-    assert!(reader("", true));
-    assert!(!reader("", false));
-    assert!(!reader(r#"title="Favorites""#, false));
+    let toggle = r#"input type="checkbox" switch aria-label="Daily reminder""#;
+    assert!(reader(
+        &format!(r#"{toggle} aria-description="Uses the default time""#),
+        false
+    ));
+    assert!(!reader(toggle, false));
+    assert!(reader(
+        r#"button "Favorites" aria-description="Shows only favorites""#,
+        false
+    ));
+    assert!(reader(r#"button "Favorites""#, true));
+    assert!(!reader(r#"button "Favorites""#, false));
+    assert!(!reader(r#"button "Favorites" title="Favorites""#, false));
 }
 
 #[test]

@@ -169,6 +169,28 @@ final class AccessibilityChecks {
     if advance.accessibilityHint != (step == 0 ? "Adds one" : nil) {
       failures.append("Wrong Advance hint at step \(step)")
     }
+    guard let toggle = element("reminder") as? UISwitch,
+      let field = element("name") as? UITextField,
+      let star = element("star") as? UIImageView
+    else {
+      failures.append("missing switch, field or image")
+      return finish()
+    }
+    let description: String? = ["Uses the default time", "Uses your chosen time", nil][step]
+    for (control, label) in [
+      (guide, "guide"), (toggle, "Daily reminder"), (field, "Name"), (star, "Star"),
+    ] {
+      if control.accessibilityLabel != label || control.accessibilityHint != description {
+        failures.append(
+          "\(label) at step \(step): label \(control.accessibilityLabel ?? "-"), hint \(control.accessibilityHint ?? "-")"
+        )
+      }
+    }
+    if !toggle.isOn || field.text != "Draft" { failures.append("switch or editor value changed") }
+    let held = [guide, toggle, field, star].map(ObjectIdentifier.init)
+    if let first = records.first?["identities"] as? [ObjectIdentifier], first != held {
+      failures.append("changing a hint replaced its control")
+    }
     func checkHit(_ point: CGPoint, _ expected: UIView, _ name: String) {
       let selector = NSSelectorFromString("_accessibilityHitTest:withEvent:")
       guard window.responds(to: selector) else {
@@ -270,8 +292,8 @@ final class AccessibilityChecks {
     for view in [line, guide, button, wrapped, link, actions, more, route] {
       frames[view.accessibilityIdentifier!] = NSCoder.string(for: view.accessibilityFrame)
     }
-    records.append(["step": step, "frames": frames])
-    guard failures.isEmpty, step == 0 else { return finish() }
+    records.append(["step": step, "frames": frames, "identities": held])
+    guard failures.isEmpty, step < 2 else { return finish() }
     waitingFor = snapshot.header.revision
     step += 1
     guard button.accessibilityActivate() else {
