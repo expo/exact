@@ -99,7 +99,7 @@ final class AppRouteRoots {
     backAllowed = !entries.contains(where: entryBackWithheld)
     let tabbed = entries.contains { entryPresentedStack($0) != 0 }
     var columns: [SlotKey: UInt32] = [:]
-    var stacks: [UInt32: (top: UInt32, pushed: Bool)] = [:]
+    var stacks: [UInt32: (top: UInt32, column: UInt32, pushed: Bool)] = [:]
     var modals: [UInt32: [ExactSceneEntry]] = [:]
     for e in entries where !tabbed || entryPresentedStack(e) != 0 {
       if e.modal_group == 0 {
@@ -109,7 +109,12 @@ final class AppRouteRoots {
           covering(page)
         }
         if e.column != 3 {
-          stacks[e.outlet] = (e.node, stacks[e.outlet] != nil)
+          // A tab numbers the pages of each column from zero. The last column is in front.
+          if let front = stacks[e.outlet], front.column > e.column {
+            stacks[e.outlet]?.pushed = true
+          } else {
+            stacks[e.outlet] = (e.node, e.column, stacks[e.outlet] != nil)
+          }
         }
       } else {
         modals[e.modal_group, default: []].append(e)
@@ -133,7 +138,7 @@ final class AppRouteRoots {
         }
       }
       if inDocument {
-        stacks = [root.modal_group: (top.node, pages.count > 1)]
+        stacks = [root.modal_group: (top.node, 0, pages.count > 1)]
       }
       visible.insert(top.node)
       previous = top.node
