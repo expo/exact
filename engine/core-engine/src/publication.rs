@@ -425,9 +425,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .push(self.row_with_site(core, host, site_pair, &mut tables.sides)?);
             core.table_work().count(|c| c.sites_projected += 1);
         }
-        let visits = &mut tables.sides.entries;
-        if let Some((pane, _)) = entries.pane.and_then(|id| visits.get_mut(&id)) {
-            structure::unstack_if_absent(pane);
+        if !self.plan.route_splits.is_empty() {
+            // At most one entry is a pane, and its visit bit sorts it last.
+            if let Some((visit, (mut entry, url))) = tables.sides.entries.pop_last() {
+                if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
+                    structure::unstack_if_absent(&mut entry);
+                }
+                tables.sides.entries.insert(visit, (entry, url));
+            }
         }
         if self.back_guards && !tables.sides.entries.is_empty() {
             structure::apply_back_guards(
