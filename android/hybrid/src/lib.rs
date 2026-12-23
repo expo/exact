@@ -57,8 +57,9 @@ pub mod video;
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub mod wall_clock;
 pub mod window;
+mod wire;
 
-pub use delta::wire_role;
+pub use delta::{wire_role, POSN_MAGIC};
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
 
@@ -70,7 +71,7 @@ pub use flight::FlightState;
 pub(crate) use http::QueueTransport;
 pub use http::{
     decode_http_headers, encode_http_headers, encode_http_requests, failure_kind_from_wire,
-    launch_requests, launch_urls, preload_stands_in, PendingHttp,
+    launch_urls, preload_stands_in, PendingHttp,
 };
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub use wall_clock::WallClockSample;
@@ -161,6 +162,8 @@ pub struct Session {
     pub(crate) cover_roots: BTreeSet<u32>,
     pub(crate) prev_quiet: BTreeMap<u32, (f32, f32, bool)>,
     pub(crate) sent_nodes: HashMap<u32, u32>,
+    pub(crate) sent_geom: HashMap<u32, crate::delta::SentGeom>,
+    pub(crate) sent_geom_walks: u64,
     pub(crate) sent_children: HashMap<u32, Vec<u32>>,
     pub(crate) sent_inert: BTreeSet<u32>,
     pub(crate) sent_entry_nodes: BTreeSet<u32>,
@@ -429,6 +432,8 @@ impl Session {
             cover_roots: BTreeSet::new(),
             prev_quiet: BTreeMap::new(),
             sent_nodes: HashMap::with_capacity(512),
+            sent_geom: HashMap::new(),
+            sent_geom_walks: 0,
             sent_children: HashMap::with_capacity(256),
             sent_inert: BTreeSet::new(),
             sent_entry_nodes: BTreeSet::new(),
@@ -555,11 +560,7 @@ impl Session {
         let end = self.engine.next_turn_index();
         #[cfg(exact_android_diagnostics)]
         for index in std::mem::replace(&mut self.next_report, end)..end {
-            let plan = self.engine.plan();
-            if let Some(reason) = self.engine.action_refusal(index) {
-                let name = reason.action.map(|id| plan.str(plan.action(id).name));
-                warn_style(name.unwrap_or("action"), &reason.message(plan));
-            }
+            log_warning(turn_warning(&self.engine, index));
         }
         self.engine.forget_turns(end);
     }
@@ -928,6 +929,15 @@ impl Session {
             .pop_surface_message()
             .map(|msg| (msg.target, msg.text))
     }
+
+    /// Drain committed clipboard writes from the engine in action order (hostless test helper).
+    #[doc(hidden)]
+    pub fn take_clipboard_writes_for_test(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.engine
+            .take_clipboard_writes(|text| out.push(text.to_owned()));
+        out
+    }
 }
 
 #[cfg(test)]
@@ -936,13 +946,13 @@ mod dynamic_colours_tests;
 mod tests;
 
 #[cfg(exact_android_diagnostics)]
-fn warn_style(action: &str, reason: &str) {
+fn log_warning(warning: Option<String>) {
     use std::ffi::{c_char, CString};
     #[link(name = "log")]
     unsafe extern "C" {
         fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
     }
-    if let Some(line) = style_warning(action, reason) {
+    if let Some(line) = warning {
         let text = CString::new(line).unwrap();
         // The tag and message stay live through Android's synchronous write.
         unsafe { __android_log_write(5, c"Exact".as_ptr(), text.as_ptr()) };
@@ -950,8 +960,22 @@ fn warn_style(action: &str, reason: &str) {
 }
 
 #[cfg(any(test, exact_android_diagnostics))]
+fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
+    let key = engine.refusal(index)?;
+    let plan = engine.plan();
+    let reason = engine.action_refusal(index);
+    let action = reason
+        .and_then(|r| r.action)
+        .map_or("action", |id| plan.str(plan.action(id).name));
+    style_warning(action, key).or_else(|| style_warning(action, &reason?.message(plan)))
+}
+
+#[cfg(any(test, exact_android_diagnostics))]
 fn style_warning(action: &str, reason: &str) -> Option<String> {
-    let repair = if reason.starts_with("Invalid `animation` binding ")
+    use exact_core::layout_seam::LayoutRefusalKey::UnstableInsets;
+    let repair = if reason == UnstableInsets.key() {
+        UnstableInsets.fix()
+    } else if reason.starts_with("Invalid `animation` binding ")
         || reason.contains("\"animation.unreadable\":")
     {
         "Android cannot read this animation. Spell the complete string as a literal or an arm of a closed choice."

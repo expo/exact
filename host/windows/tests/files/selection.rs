@@ -2,7 +2,7 @@ use super::*;
 use exact_windows::{Display, Held, Input};
 use std::{sync::mpsc, time::Duration};
 
-fn listing(
+pub(super) fn listing(
     names: &[String],
 ) -> (
     tempfile::TempDir,
@@ -29,7 +29,7 @@ fn listing(
     (temp, app, receive, wait)
 }
 
-fn settle(app: &mut Display<DirectoryCalls>, wait: &mpsc::Receiver<()>) {
+pub(super) fn settle(app: &mut Display<DirectoryCalls>, wait: &mpsc::Receiver<()>) {
     let show = |frame, _| Ok(frame);
     while app.host.unanswered() > 0 {
         wait.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -42,7 +42,7 @@ fn settle(app: &mut Display<DirectoryCalls>, wait: &mpsc::Receiver<()>) {
     assert!(app.host.deadline().is_none());
 }
 
-fn key(app: &mut Display<DirectoryCalls>, name: &'static str, held: Held) {
+pub(super) fn key(app: &mut Display<DirectoryCalls>, name: &'static str, held: Held) {
     app.dispatch(Input::Stroke(name, held, false), |frame, _| Ok(frame))
         .unwrap();
 }
@@ -297,8 +297,132 @@ fn seeded_expanded_photo_keeps_the_snapshot_and_returns_to_the_right_view() {
 }
 
 #[test]
+fn seeded_preview_copy_uses_only_the_visible_file_snapshot() {
+    let (root, mut app, copies, wait) = listing(&["Trip.md".into()]);
+    let path = root.path().join("Trip.md");
+    let text = "朝\t🚆\r\nnotes\n";
+    fs::write(&path, format!("\u{feff}{text}")).unwrap();
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    let chord = Held {
+        shift: true,
+        ..ctrl
+    };
+    let buttons = app.targets().watch_buttons();
+    key(&mut app, "Home", plain);
+    assert!(app.host.find("copy-text").is_none());
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    let shown = buttons.current();
+    let button = shown
+        .iter()
+        .find(|b| b.name == "Copy text of Trip.md")
+        .unwrap();
+    assert_eq!(button.shortcuts, "Control+Shift+C");
+    fs::write(&path, "changed").unwrap();
+    let (x, y) = point(&app, "drag-text");
+    let show = |f, _| Ok(f);
+    app.dispatch(Input::Down(x, y), show).unwrap();
+    let drag = app.host.take_drag_source((x as f32, y as f32)).unwrap();
+    assert_eq!(drag.text(), text);
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    assert!(copies.try_recv().is_err());
+    assert!(app.host.find("copy").is_some());
+    key(&mut app, "c", ctrl);
+    assert_eq!(copies.try_recv().unwrap(), "Trip.md");
+    key(&mut app, "c", chord);
+    assert_eq!(copies.try_recv().unwrap(), text);
+    press(&mut app, "drag-text");
+    assert_eq!(app.host.focus(), app.host.find("reader"));
+    press(&mut app, "copy-text");
+    assert_eq!(copies.try_recv().unwrap(), text);
+    key(&mut app, "Escape", plain);
+    let queued = buttons.invoke(button.id).unwrap();
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    app.deliver(queued, |f, _| Ok(f)).unwrap();
+    assert!(copies.try_recv().is_err());
+    press(&mut app, "copy-text");
+    assert_eq!(copies.try_recv().unwrap(), "changed");
+    for bytes in [b"".as_slice(), b"\0"] {
+        key(&mut app, "Escape", plain);
+        fs::write(&path, bytes).unwrap();
+        key(&mut app, "Enter", plain);
+        settle(&mut app, &wait);
+        assert!(app.host.find("copy-text").is_none());
+        key(&mut app, "c", chord);
+        assert!(copies.try_recv().is_err());
+    }
+}
+
+#[test]
+fn seeded_markdown_reader_shows_a_label_but_offers_the_original_source() {
+    let (root, mut app, copies, wait) = listing(&["Trip.MD".into(), "Walk.txt".into()]);
+    let source = "# 朝 🚆\n\n- **Pack** [Lunch](station)\n";
+    for file in ["Trip.MD", "Walk.txt"] {
+        fs::write(root.path().join(file), source).unwrap();
+    }
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    let buttons = app.targets().watch_buttons();
+    key(&mut app, "Home", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    assert!(app.host.find("format").is_none());
+    key(&mut app, "Enter", ctrl);
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+    let before = buttons.current();
+    let format = before
+        .iter()
+        .find(|b| b.name == "Reading view")
+        .expect("Markdown view switch");
+    assert_eq!(format.shortcuts, "Control+R");
+    fs::write(root.path().join("Trip.MD"), "next version").unwrap();
+    key(&mut app, "r", ctrl);
+    assert!(buttons.invoke(format.id).is_none());
+    let shown = app.host.text("content").unwrap();
+    assert!(shown.contains("朝 🚆") && shown.contains("•") && shown.contains("Pack Lunch"));
+    assert!(!shown.contains("station") && !shown.contains("**"));
+    assert_eq!(app.host.focus(), Some(app.host.find("reader").unwrap()));
+    assert!(buttons
+        .current()
+        .iter()
+        .any(|b| b.name == "Copy source of Trip.MD"));
+    press(&mut app, "copy-text");
+    assert_eq!(copies.try_recv().unwrap(), source);
+    let (x, y) = point(&app, "drag-text");
+    let show = |f, _| Ok(f);
+    app.dispatch(Input::Down(x, y), show).unwrap();
+    let drag = app.host.take_drag_source((x as f32, y as f32)).unwrap();
+    assert_eq!(drag.text(), source);
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    press(&mut app, "format");
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+    press(&mut app, "format");
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Enter", ctrl);
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Escape", plain);
+    key(&mut app, "End", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Enter", ctrl);
+    key(&mut app, "r", ctrl);
+    assert!(app.host.find("format").is_none());
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+}
+
+#[test]
 fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
-    let (root, mut app, _, wait) = listing(&["Trip.md".into()]);
+    let (root, mut app, copies, wait) = listing(&["Trip.md".into()]);
     let path = root.path().join("Trip.md");
     fs::write(&path, "Ferry at noon").unwrap();
     let (face, shown) = app.input_face().unwrap();
@@ -323,23 +447,39 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     key(&mut app, "Home", plain);
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
-    assert_eq!(app.host.text("content").as_deref(), Some(trip.as_str()));
-    fs::write(&path, "Bridge only").unwrap();
-    key(&mut app, "Enter", ctrl);
-    let check = |app: &Display<DirectoryCalls>, place: &str, line: &str, text: &str| {
-        assert_eq!(app.host.text("match-position").as_deref(), Some(place));
-        assert_eq!(app.host.focus(), app.host.find("reader"));
-        assert_eq!(app.host.text(line).as_deref(), Some(text));
-        let port = app.host.presented().unwrap().scrollers[0];
+    let first = ("1 of 2 · Line 71", 71, "朝 FERRY or Ferry");
+    let last = ("2 of 2 · Line 134", 134, "Last ferry");
+    let hit = |app: &Display<DirectoryCalls>, compact, (place, line, text): (&str, usize, &str)| {
+        let (label, focus) = if compact {
+            ("preview-match", "preview")
+        } else {
+            ("match-position", "reader")
+        };
+        assert_eq!(app.host.text(label).as_deref(), Some(place));
+        assert_eq!(app.host.focus(), app.host.find(focus));
+        assert_eq!(
+            app.host.text(&format!("reader-line-{line}")).as_deref(),
+            Some(text)
+        );
+        let reader = app.host.find("reader").unwrap();
+        let ports = &app.host.presented().unwrap().scrollers;
+        let port = ports.iter().find(|p| p.node == reader).unwrap();
         assert!(port.offset > 0.);
+        if compact {
+            assert_eq!(port.port.h, 3 * 26);
+        }
         port.offset
     };
-    let first = check(&app, "1 of 2 · Line 71", "line-71", "朝 FERRY or Ferry");
+    let preview = hit(&app, true, first);
+    fs::write(&path, "Bridge only").unwrap();
+    key(&mut app, "Enter", ctrl);
+    assert!(app.host.find("format").is_none());
+    let start = hit(&app, false, first);
+    assert_eq!(start, preview);
     key(&mut app, "F3", plain);
-    let last = check(&app, "2 of 2 · Line 134", "line-134", "Last ferry");
-    assert!(last > first);
+    assert!(hit(&app, false, last) > start);
     key(&mut app, "F3", plain);
-    check(&app, "1 of 2 · Line 71", "line-71", "朝 FERRY or Ferry");
+    hit(&app, false, first);
     key(
         &mut app,
         "F3",
@@ -348,13 +488,20 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
             ..plain
         },
     );
-    check(&app, "2 of 2 · Line 134", "line-134", "Last ferry");
+    hit(&app, false, last);
     key(&mut app, "Escape", plain);
-    assert_eq!(app.host.focus(), app.host.find("preview"));
-    assert_eq!(app.host.text("content").as_deref(), Some(trip.as_str()));
+    settle(&mut app, &wait);
+    hit(&app, true, last);
+    key(&mut app, "Enter", ctrl);
+    hit(&app, false, last);
+    key(&mut app, "Escape", plain);
     key(&mut app, "Escape", plain);
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
+    assert_eq!(
+        app.host.text("preview-match").as_deref(),
+        Some("No match in this copy")
+    );
     press(&mut app, "expand");
     assert_eq!(
         app.host.text("match-position").as_deref(),
@@ -367,9 +514,16 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     fs::write(&path, format!("{}Ferry", "\n".repeat(TEXT_BYTES - 5))).unwrap();
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
+    let end = ("1 of 1 · Line 12284", 12284, "Ferry");
+    hit(&app, true, end);
     key(&mut app, "Enter", ctrl);
-    check(&app, "1 of 1 · Line 12284", "line-12284", "Ferry");
-    assert!(app.host.find("line-1").is_none());
+    hit(&app, false, end);
+    assert!(app.host.find("reader-line-1").is_none());
+    press(&mut app, "copy-text");
+    assert_eq!(
+        copies.try_recv().unwrap(),
+        fs::read_to_string(path).unwrap()
+    );
 }
 
 #[test]
@@ -838,6 +992,53 @@ fn seeded_control_arrow_reaches_the_selected_neighbour_after_scrolling_away() {
 }
 
 #[test]
+fn seeded_extension_selection_uses_the_filtered_page_and_skips_folders() {
+    let mut names: Vec<_> = (0..40).map(|i| format!("Trip {i:02}.txt")).collect();
+    names.extend(["Trip 00.MD", "Trip 01.md.txt", "Trip 39.v2.md", "Work.md"].map(str::to_owned));
+    let (root, mut app, receive, wait) = listing(&names);
+    fs::create_dir(root.path().join("Trip 10.md")).unwrap();
+    press(&mut app, "refresh");
+    settle(&mut app, &wait);
+    let show = |frame, _| Ok(frame);
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "Trip").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    key(&mut app, "Home", Held::default());
+    app.dispatch(Input::Context(None), show).unwrap();
+    let menu = app.host.shortcut().unwrap();
+    let action = menu
+        .actions
+        .iter()
+        .position(|(name, enabled)| name == "Select same extension on page" && *enabled)
+        .expect("missing command for Markdown files");
+    app.host.invoke_shortcut(&menu, action).unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(
+        app.host.text("range-count").as_deref(),
+        Some("2 selected on this page")
+    );
+    assert!(receive.try_recv().is_err());
+    press(&mut app, "copy-range");
+    assert_eq!(receive.try_recv().unwrap(), "Trip 00.MD\nTrip 39.v2.md");
+}
+
+#[test]
+fn seeded_extension_command_requires_a_second_file_with_a_suffix() {
+    let names = [".env", "env", "work.env"].map(str::to_owned);
+    let (_root, mut app, _receive, _wait) = listing(&names);
+    for i in 0..names.len() {
+        press(&mut app, &format!("open-{i}"));
+        app.dispatch(Input::Context(None), |frame, _| Ok(frame))
+            .unwrap();
+        let menu = app.host.shortcut().unwrap();
+        assert!(menu
+            .actions
+            .contains(&("Select same extension on page".into(), false)));
+    }
+}
+
+#[test]
 fn seeded_ctrl_click_toggles_a_middle_file_without_opening_the_folder() {
     let (root, mut app, receive, wait) = listing(&["b".into(), "c".into(), "d".into()]);
     fs::create_dir(root.path().join("a")).unwrap();
@@ -1200,4 +1401,95 @@ fn seeded_filter_edit_cancels_the_crossing_selection_but_keeps_the_new_page_usab
     read(0, true, "")();
     app.dispatch(Input::Tick, show).unwrap();
     assert!(app.host.title().unwrap().contains("Tea 000"));
+}
+
+#[test]
+fn seeded_wide_previews_keep_controls_near_the_reader_and_leave_room_for_pictures() {
+    let (root, mut app, _, wait) = listing(&["Trip.md".into(), "Walk.png".into()]);
+    fs::write(root.path().join("Trip.md"), "# Travel").unwrap();
+    fs::write(root.path().join("Walk.png"), sample(160, 120)).unwrap();
+    let show = |frame, _| Ok(frame);
+    let small = app.input_face().unwrap().0.area;
+    app.dispatch(Input::Resize((1920, 900), 96), show).unwrap();
+    let filter = app.input_face().unwrap().0.area;
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    key(&mut app, "Home", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Enter", ctrl);
+    key(&mut app, "r", ctrl);
+    let reader = app.host.find("reader").unwrap();
+    let frame = app.host.presented().unwrap();
+    let port = frame
+        .scrollers
+        .iter()
+        .find(|s| s.node == reader)
+        .unwrap()
+        .port;
+    assert!(port.w <= 800 && port.w > 700, "reading width {}", port.w);
+    assert_eq!(port.x * 2 + port.w, 1920);
+    assert_eq!(app.host.focus(), Some(reader));
+    assert!(filter.x > 400 && filter.x < 560);
+    assert_eq!(app.input_face().unwrap().0.area, filter);
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Escape", plain);
+    key(&mut app, "End", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Enter", ctrl);
+    let picture = app.host.find("photo").unwrap();
+    assert!(app.host.snapshot().item(picture).unwrap().node.width > 1800.);
+    assert!(point(&app, "collapse").0 > 400);
+    assert!(point(&app, "next-photo").0 < 1520);
+    assert_eq!(app.input_face().unwrap().0.area, filter);
+    app.dispatch(Input::Resize((640, 480), 96), show).unwrap();
+    assert_eq!(app.input_face().unwrap().0.area, small);
+    assert_eq!(app.host.text("dimensions").as_deref(), Some("160 × 120"));
+}
+
+#[test]
+fn seeded_text_arrows_skip_pictures_and_return_to_the_open_file() {
+    let names = ["A.md", "B.png", "C.TXT", "D.md"].map(String::from);
+    let (root, mut app, copied, wait) = listing(&names);
+    for name in names {
+        fs::write(root.path().join(&name), format!("**{name}**")).unwrap();
+    }
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    key(&mut app, "Home", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Enter", ctrl);
+    key(&mut app, "r", ctrl);
+    let reader = app.host.find("reader").unwrap();
+    assert!(app.host.snapshot().item(reader).unwrap().node.height >= 300.);
+    let (x, y) = point(&app, "next-text");
+    let held = app.targets().capture(Input::Down(x, y));
+    key(&mut app, "ArrowRight", plain);
+    settle(&mut app, &wait);
+    app.deliver(held, |f, _| Ok(f)).unwrap();
+    app.dispatch(Input::Up(x, y), |f, _| Ok(f)).unwrap();
+    assert_eq!(app.host.unanswered(), 0);
+    assert_eq!(app.host.text("content").as_deref(), Some("**C.TXT**"));
+    key(&mut app, "c", ctrl);
+    assert_eq!(copied.try_recv().unwrap(), "C.TXT");
+    fs::remove_file(root.path().join("D.md")).unwrap();
+    press(&mut app, "next-text");
+    settle(&mut app, &wait);
+    assert!(app.host.find("copy-text").is_none());
+    assert_eq!(app.host.focus(), Some(app.host.find("expand").unwrap()));
+    key(&mut app, "ArrowRight", plain);
+    assert_eq!(app.host.unanswered(), 0);
+    key(&mut app, "ArrowLeft", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Escape", plain);
+    assert_eq!(app.host.focus(), app.host.find("preview"));
+    assert_eq!(app.host.text("content").as_deref(), Some("**C.TXT**"));
 }
