@@ -740,17 +740,15 @@ fn link_product<const EMIT: bool>(
         }
         format!("Some(const {{ &{tables} }})")
     };
+    let decorated;
     let columns = match (columns, panels) {
+        _ if host == AdmissionHost::UIKit && plan::field_decorations(p) => {
+            decorated = decorations::columns(p, panels)?;
+            decorated.as_str()
+        }
         (_, true) => "Some(&exact_core_plan::TAB_COLUMNS)",
         (true, false) => "Some(&exact_core_plan::COLUMNS)",
         _ => "None",
-    };
-    let decorated;
-    let columns = if host == AdmissionHost::UIKit && exact_core_plan::field_decorations(p) {
-        decorated = decorations::columns(p, panels)?;
-        &decorated
-    } else {
-        columns
     };
     let style_column = selected(
         terminal_surface,
