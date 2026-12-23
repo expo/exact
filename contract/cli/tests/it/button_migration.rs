@@ -139,12 +139,30 @@ fn every_app_and_corpus_compiles_and_the_button_migration_is_complete() {
                 continue;
             }
         }
-        match contract::compile_path_mapped(path) {
+        let local_chat = path.ends_with("apps/local-chat/app.contract");
+        let result = if local_chat {
+            // Windows binds the streaming manifest after compiling the UI (LLP 1016.000).
+            let error = contract::compile_path(path).unwrap_err();
+            assert_eq!(error.id, "ndjson-post-target", "{error}");
+            let src = std::fs::read_to_string(path).unwrap();
+            contract::compile_path_source_mapped(Path::new("app.contract"), &src)
+        } else {
+            contract::compile_path_mapped(path)
+        };
+        match result {
             Ok((plan, map)) => {
                 compiled += 1;
                 // `contract build`'s report reads a site for every region.
                 map.component_code_costs(&plan);
+                if local_chat {
+                    let manifest =
+                        std::fs::read_to_string(path.with_file_name("app.json")).unwrap();
+                    exact_core_link::PostStream::from_manifest(&plan.into(), &manifest)
+                        .unwrap()
+                        .expect("Local Chat declares a streaming POST");
+                }
                 for (file, span) in map.button_migrations() {
+                    let file = if local_chat { path.as_path() } else { file };
                     failures.push(format!(
                         "{}:{}:{}: styled default button needs appearance=\"none\"",
                         file.display(),
