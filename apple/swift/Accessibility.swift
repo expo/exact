@@ -112,7 +112,6 @@ import UIKit
       liveRegionCadence.removeValue(forKey: id)
     }
     func resetRecycledPresentation(_ id: UInt32, _ view: UIView) {
-      retireAccess(id)
       syncSeparatorHook(self, view, id, true)
       view.accessibilityValue = nil
       containerAccess.remove(ObjectIdentifier(view))
@@ -278,7 +277,6 @@ import UIKit
             let state = accessState(id)
             synthesized.isAccessibilityElement = true
             synthesized.accessibilityLabel = snapshot.name(id)
-            applyViewlessHint(self, id, snapshot)
             #if STATUS_ANNOUNCEMENTS
               if (role == .status || role == .alert) && synthesized.accessibilityLabel == "" {
                 synthesized.accessibilityLabel = snapshot.text(id)
@@ -312,6 +310,7 @@ import UIKit
         return false
       #endif
     }
+    private func applyViewlessHint<T>(_ node: T, _ scene: Snapshot) {}
     /// Keep the object that speaks for a viewless node across changes to its state.
     func accessObject(_ id: UInt32) -> UIAccessibilityElement? {
       guard let snapshot = snapshot, let n = snapshot.node(id), let (parent, frame) = placement(id)
@@ -326,6 +325,7 @@ import UIKit
       }
       let element = held ?? UIAccessibilityElement(accessibilityContainer: parent)
       accessObjects[id] = (n.generation, element)
+      if held == nil { applyViewlessHint(n, snapshot) }
       element.accessibilityContainer = parent
       element.accessibilityFrameInContainerSpace = safeFrame
       element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
@@ -616,7 +616,6 @@ private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { false }
-private func applyViewlessHint(_: some UIView, _: UInt32, _: Snapshot) {}
 
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 

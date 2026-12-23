@@ -46,6 +46,9 @@ component App:
       input bind=name aria-label="Name" title="Editor" aria-description=hint testId="name"
       image "symbol:star" alt="Star" aria-description=hint width=32 height=32 testId="star"
       column role="link" aria-label="Details" aria-description=hint height=16
+      text "Forecast" role=(count == 0 ? "img" : "heading") aria-description="Details" testId="forecast"
+      column role=(count == 0 ? "link" : "group") aria-label="Report" aria-description="Read" height=12
+      column role="img" aria-label="Plot" aria-description=hint height=12 box-shadow="0 1px 2px #112233" background-color=(count == 1 ? "#112233" : "transparent")
       list virtualized=true width=180 height=32 estimated-item-height=32:
         for row in [count] key=row:
           row height=32:

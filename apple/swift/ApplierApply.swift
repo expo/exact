@@ -923,7 +923,7 @@ extension SessionView {
     if !(view is UIImageView) && !isVideoViewHook(self, view) && !isNativeViewHook(self, view) {
       view.isAccessibilityElement = role != .none && role != .list && role != .listitem
     }
-    applyControlHint(view, n, s)
+    if n.kind != SceneKind.field.rawValue { applyControlHint(view, n, s) }
     presentAccess(view, id, inert: inert)
     if isSystemPicker(self, view) {
       view.isAccessibilityElement = true
@@ -951,14 +951,13 @@ extension SessionView {
       return
     }
     worked("updated", id)
+    applyViewlessHint(n, snapshot)
     switch presentationTier(n, snapshot) {
     case .nothing:
       removePresentation(id)
-      applyViewlessHint(self, id, snapshot)
     case .layer:
       #if APPEARANCE
-        if views[id] != nil { remove(id) }
-        applyViewlessHint(self, id, snapshot)
+        if views[id] != nil { removePresentation(id) }
         let item = layers[id] ?? takePooledLayer() ?? CALayer()
         suppressLayerActions(item)
         layers[id] = item
@@ -997,7 +996,7 @@ extension SessionView {
         remove(id)
       }
       #if APPEARANCE
-        if layers[id] != nil && views[id] == nil { remove(id) }
+        if layers[id] != nil && views[id] == nil { removePresentation(id) }
       #endif
       let view: UIView
       if let held = views[id] {
@@ -1476,4 +1475,3 @@ private func applyFoldLayout<T: UIView>(
 private func resizingWindowOwner(_: some UIView) -> Bool { false }
 private func animatingKeyboardResize(_: some UIView) -> Bool { false }
 private func fixedTextRoot(_: some UIView) -> Bool { false }
-private func applyViewlessHint(_: some UIView, _: UInt32, _: Snapshot) {}

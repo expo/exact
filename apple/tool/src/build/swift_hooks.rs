@@ -748,16 +748,13 @@ impl SwiftHooks {
     let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
     return hint.isEmpty ? nil : hint
   ", "nil";
-            self.button_hints, "applyControlHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
-    switch node.kind {
-    case SceneKind.button.rawValue, SceneKind.pressable.rawValue, SceneKind.switch.rawValue:
-      break
-    case SceneKind.nativeview.rawValue, SceneKind.field.rawValue: return
-    default:
-      let role = scene.role(node.node)
-      guard role == .link || role == .image else { return }
+            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
+    if node.kind != SceneKind.nativeview.rawValue {
+      view.accessibilityHint = controlHint(node.node, scene)
     }
-    view.accessibilityHint = controlHint(node.node, scene)
+  ";
+            self.accessibility && self.button_hints, "applyViewlessHint(_ node: ExactSceneNode, _ scene: Snapshot)" => r"
+    if let element = accessObjects[node.node]?.1 { applyControlHint(element, node, scene) }
   ";
             self.accessibility, "announceModal()";
         }
@@ -800,12 +797,8 @@ impl SwiftHooks {
                         else "  func recordTextInputSink(_ target: ExactSceneTarget) { textSink?(target) }\n";
                 }
             }
-            if self.native_hints || self.button_hints {
-                out.push_str(&control_hooks::editor_hints(
-                    self.native_hints,
-                    self.field_selection,
-                    self.button_hints,
-                ));
+            if self.native_hints {
+                out.push_str(&text_input_hints(self.field_selection));
             }
             out.when(self.text_styles, TEXT_INPUT_ALIGNMENT);
             out.when(self.typography, TEXT_INPUT_DIRECTION);
@@ -998,13 +991,6 @@ impl SwiftHooks {
             );
         }
         super::motion::emit_effect_hooks(out, self);
-        out.when(
-            self.accessibility && self.button_hints,
-            r"@MainActor func applyViewlessHint(_ host: SessionView, _ id: UInt32, _ scene: Snapshot) {
-  host.accessObjects[id]?.1.accessibilityHint = host.controlHint(id, scene)
-}
-",
-        );
         out.when(
             self.native_tab_bar && self.button_hints,
             r"@MainActor @inline(__always)

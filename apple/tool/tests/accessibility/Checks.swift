@@ -181,15 +181,18 @@ final class AccessibilityChecks {
     button.sendActions(for: .touchUpInside)
     poll()
   }
+  private var plot: UIAccessibilityElement?
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {
     guard let window = host.window else { return poll() }
     window.layoutIfNeeded()
     let description: String? = ["Uses the default time", "Uses your chosen time", nil][step]
     let first = records.first?["identities"] as? [NSObject] ?? []
     for case let element as UIAccessibilityElement in first
-    where element.accessibilityHint != description {
+    where element.accessibilityHint != (element.accessibilityLabel == "Report" ? nil : description)
+    {
       failures.append("stale hint on \(element.accessibilityLabel ?? "-") at step \(step)")
     }
+    if step == 2 && plot?.accessibilityHint != nil { failures.append("held plot has stale hint") }
     let objects = (host.accessibilityElements ?? []).compactMap { $0 as? NSObject }
     let charts = objects.filter { $0.accessibilityLabel == "Chart" }
     if charts.count != 1 || !charts[0].isAccessibilityElement
@@ -232,7 +235,10 @@ final class AccessibilityChecks {
       let chart = charts.first as? UIAccessibilityElement,
       let details = objects.first(where: { $0.accessibilityLabel == "Details" })
         as? UIAccessibilityElement,
-      let metric = element("metric")
+      let metric = element("metric"), let forecast = element("forecast"),
+      let group = objects.first(where: { $0.accessibilityLabel == "Report" })
+        as? UIAccessibilityElement,
+      let graph = objects.first(where: { $0.accessibilityLabel == "Plot" })
     else {
       failures.append("missing switch, field, image, viewless element or list label")
       return finish()
@@ -251,7 +257,20 @@ final class AccessibilityChecks {
       failures.append("wrong hint on recycled label at step \(step)")
     }
     if !toggle.isOn || field.text != "Draft" { failures.append("switch or editor value changed") }
-    let held: [NSObject] = [guide, toggle, field, star, chart, details, metric]
+    if step == 0 { plot = graph as? UIAccessibilityElement }
+    if forecast.accessibilityHint != (step == 0 ? "Details" : nil) {
+      failures.append("wrong hint on retained forecast at step \(step)")
+    }
+    if group.isAccessibilityElement != (step == 0)
+      || group.accessibilityHint != (step == 0 ? "Read" : nil)
+    {
+      failures.append("wrong retained container at step \(step)")
+    }
+    if graph.accessibilityHint != description || (step == 1 ? !(graph is UIView) : graph !== plot) {
+      failures.append(
+        "wrong plot at step \(step), \(type(of: graph)), hint \(graph.accessibilityHint ?? "-")")
+    }
+    let held: [NSObject] = [guide, toggle, field, star, chart, details, metric, forecast, group]
     for (original, current) in zip(first, held) where original !== current {
       failures.append("replaced \(current.accessibilityLabel ?? "-") at step \(step)")
     }

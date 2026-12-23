@@ -7,6 +7,8 @@ fn a_control_description_links_just_the_hint_reader() {
         assert!(!crate::selection::native_hints(&plan));
         if element.starts_with("button") {
             assert!(!crate::selection::accessibility(&plan));
+        } else {
+            assert!(crate::selection::switch_control(&plan, false, false));
         }
         let mut hooks = super::super::SwiftHooks::default();
         hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
@@ -43,7 +45,7 @@ fn hint_hooks_require_both_descriptions_and_the_corresponding_host() {
         hooks.emit(&mut source);
         for (name, selected) in [
             ("func withTabHints(", hooks.native_tab_bar),
-            ("func applyViewlessHint(", hooks.accessibility),
+            ("accessObjects[node.node]?.1", hooks.accessibility),
             ("view.accessibilityHint = nil", hooks.row_recycle),
         ] {
             assert_eq!(

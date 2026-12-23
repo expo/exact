@@ -2,24 +2,9 @@ use super::{swift, SwiftHooks, SwiftSource};
 use std::fmt::Write;
 
 pub fn text_input_hints(selection: bool) -> String {
-    editor_hints(true, selection, false)
-}
-
-// The editor can belong to a search bar or prompt instead of the original scene view.
-pub(super) fn editor_hints(native: bool, selection: bool, advisory: bool) -> String {
-    let mut out = r"  func applyTextInputHints(_ id: UInt32, _ input: TextInputView) -> Bool {
-    guard let snapshot else { return false }
-"
-    .to_owned();
-    out.when(
-        advisory,
-        "    input.accessibilityHint = controlHint(id, snapshot)\n",
-    );
-    if !native {
-        out += "    return false\n  }\n";
-        return out;
-    }
-    out += "    guard let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }\n";
+    let mut out = r#"  func applyTextInputHints(_ id: UInt32, _ input: TextInputView) -> Bool {
+    guard let snapshot, let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }
+"#.to_owned();
     out.when(selection, r"    if let field = input as? UITextField {
       let observer = r.selection_change == 0 ? nil : textAreaSelections
       objc_setAssociatedObject(field, TextAreaSelections.key, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
