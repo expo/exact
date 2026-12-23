@@ -1550,8 +1550,10 @@ dependencies = [
  "exact-plan",
  "exact-toolchain-api",
  "exact-vector",
+ "flate2",
  "libc",
  "ring",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1723,6 +1725,7 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-engine-carrier",
+ "exact-grants",
  "exact-image-api",
  "exact-js-api",
  "exact-js-ibex",
@@ -1744,6 +1747,7 @@ dependencies = [
  "libc",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "toml",
 ]
 
@@ -1843,6 +1847,7 @@ dependencies = [
  "exact-vector",
  "getrandom 0.3.4",
  "libc",
+ "memchr",
  "png",
  "ring",
  "rustix",
@@ -3086,6 +3091,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "webkit6",
+ "xcursor",
 ]
 
 [[package]]
@@ -3109,6 +3115,7 @@ dependencies = [
  "exact-vector",
  "http",
  "image",
+ "jpeg-decoder",
  "png",
  "serde",
  "serde_json",
@@ -3180,6 +3187,7 @@ dependencies = [
  "exact-core-engine",
  "exact-core-link",
  "exact-core-plan",
+ "exact-diag",
  "exact-engine-api",
  "exact-js-api",
  "exact-js-ibex",
@@ -4275,6 +4283,8 @@ dependencies = [
 name = "exact-toolchain-api"
 version = "0.1.0"
 dependencies = [
+ "core-foundation",
+ "icu_normalizer",
  "serde",
 ]
 
@@ -5429,7 +5439,7 @@ dependencies = [
 [[package]]
 name = "ibex-aot"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5440,7 +5450,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 dependencies = [
  "cc",
  "ibex-value",
@@ -5449,7 +5459,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5467,7 +5477,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 dependencies = [
  "ibex-value",
  "libc",
@@ -5477,7 +5487,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 dependencies = [
  "cc",
  "ibex-heap",
@@ -5488,7 +5498,7 @@ dependencies = [
 [[package]]
 name = "ibex-standalone"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -5498,6 +5508,7 @@ dependencies = [
  "cbc",
  "ctr",
  "data-url",
+ "dunce",
  "ed25519-dalek",
  "encoding_rs",
  "flate2",
@@ -5564,7 +5575,7 @@ dependencies = [
 [[package]]
 name = "ibex-ts"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 dependencies = [
  "ibex-compile",
  "oxc_allocator",
@@ -5577,12 +5588,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 dependencies = [
  "cc",
  "getrandom 0.3.4",
@@ -5596,7 +5607,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-core"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 dependencies = [
  "aes",
  "encoding_rs",
@@ -5617,7 +5628,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-data"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#de55751c4742a1ca3240cf646e0b4eaf2c6f1768"
+source = "git+https://github.com/expo/ibex3?branch=main#0f32e15544fc0278d3b78a0e2cc157847d145ff4"
 
 [[package]]
 name = "icu_calendar"
@@ -6306,6 +6317,12 @@ dependencies = [
  "getrandom 0.4.4",
  "libc",
 ]
+
+[[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
 name = "js-sys"
@@ -9514,6 +9531,12 @@ dependencies = [
  "libc",
  "rustix",
 ]
+
+[[package]]
+name = "xcursor"
+version = "0.3.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
 
 [[package]]
 name = "xxhash-rust"

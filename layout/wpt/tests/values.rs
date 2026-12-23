@@ -795,6 +795,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "direction" => one_of(value, "ltr rtl"),
         "float" => one_of(value, "none left right inline-start inline-end"),
         "clear" => one_of(value, "none left right both inline-start inline-end"),
+        "flex-basis" if value == "content" => true,
         "width" | "height" | "min-width" | "min-height" | "flex-basis" => {
             length(value, true, false) || one_of(value, SIZE_KEYWORDS)
         }
@@ -1217,6 +1218,7 @@ impl LineHeight {
 pub fn parse_grid_alignment(value: &str) -> Result<exact_layout::GridAlignment, String> {
     use exact_layout::{AlignSelf, GridAlignment};
     let safe = value.starts_with("safe ");
+    let is_unsafe = value.starts_with("unsafe ");
     let value = value
         .strip_prefix("safe ")
         .or_else(|| value.strip_prefix("unsafe "))
@@ -1240,6 +1242,8 @@ pub fn parse_grid_alignment(value: &str) -> Result<exact_layout::GridAlignment, 
     };
     Ok(if safe {
         GridAlignment::Safe(align)
+    } else if is_unsafe {
+        GridAlignment::Unsafe(align)
     } else {
         GridAlignment::Standard(align)
     })

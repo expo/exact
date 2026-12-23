@@ -1,5 +1,6 @@
 //! Select a catalogue session or compile the links for a dedicated product (LLP 1190 C8).
 use super::*;
+use std::process::Command;
 
 /// A product with a session archive of its own: Hello on the incremental core, the same
 /// build with the current engine in the core's place, or the stampable `dev-device` host
@@ -51,6 +52,13 @@ pub(super) struct Selected {
 }
 
 impl Options {
+    pub(super) fn development(simulator: bool) -> Self {
+        Self {
+            development: true,
+            ..Self::release(simulator)
+        }
+    }
+
     pub(super) fn release(simulator: bool) -> Self {
         Self {
             simulator,
@@ -87,7 +95,7 @@ fn product_for(
 }
 
 fn hello(options: Options, own: Own, observed: bool) -> Result<Product> {
-    let source = root().join("apps/hello/app.contract");
+    let source = products::app_source("hello");
     product_for(options, "hello", &source, own, observed)
 }
 
@@ -107,14 +115,13 @@ pub fn build_core_seed(options: Options) -> Result<Product> {
 /// Build the Tier-2 inline text vertical slice (`apps/tier2-text/app.contract`, `LLP 1186.003` D4):
 /// `exact-text` + session-local `CoreTextShaper` + `CTFontDrawGlyphs` rendering.
 pub fn build_tier2(options: Options) -> Result<Product> {
-    let source = root().join("apps/tier2-text/app.contract");
+    let source = products::app_source("tier2-text");
     product_for(options, "tier2-text", &source, Own::Tier2, false)
 }
 
 /// Build any app whose plan the incremental core admits whole, on the core.
 pub fn build_app_core(options: Options, app: &str) -> Result<Product> {
-    let source = root().join(format!("apps/{app}/app.contract"));
-    build_app_core_from(options, app, &source)
+    build_app_core_from(options, app, &products::app_source(app))
 }
 
 /// Build any app source whose plan the incremental core admits whole, on the core.
@@ -135,7 +142,7 @@ pub fn build_simulator_app(app: &str, source: &Path) -> Result<Product> {
 /// The paired build of any app on the current engine using the core product's own recipe.
 #[doc(hidden)]
 pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
-    let source = root().join(format!("apps/{app}/app.contract"));
+    let source = products::app_source(app);
     product_for(options, app, &source, Own::Seed, false)
 }
 
@@ -143,15 +150,7 @@ pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
 /// `PLATFORM_IOS = 2`) on `engine/core` with `StyleColumn::Web`, live clock, and
 /// unconditional `URLSession` transport, compiled without `-D RESIDENT` (LLP 1242 D2.2).
 pub fn build_dev_device() -> Result<Product> {
-    hello(
-        Options {
-            simulator: false,
-            development: true,
-            reference: false,
-        },
-        Own::DynamicCore,
-        false,
-    )
+    hello(Options::development(false), Own::DynamicCore, false)
 }
 
 /// The pair linked again for a device with the host's launch mark compiled in, the core
@@ -209,14 +208,9 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.config.timer_delays = plan.has_timer_delays();
-        if standalone && self.config.timer_delays && self.own.is_none() {
-            self.own = Some(Own::Core);
-        }
+        self.config.button_hints = selection::button_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
-        if self.config.button_metrics && self.own.is_none() {
-            self.own = Some(Own::Core);
-        }
         self.config.audio = crate::admit::audio(plan, manifest, per_app)?;
         let local = (!self.account_files && super::native_views::local::has_calls(plan))
             || super::native_views::local::has_views(plan);
@@ -247,6 +241,7 @@ impl Selected {
             && !hatches
             && !(standalone && self.config.clipboard_writer)
             && !screen
+            && !(per_app && self.config.timer_delays)
             && !self.config.button_metrics
         {
             return Ok(());
@@ -274,6 +269,7 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
         self.select_app_providers(plan, manifest, standalone)
             .map_err(Into::into)
@@ -385,9 +381,9 @@ impl Selected {
         }
     }
 
-    pub(super) fn select_plan_updates(&mut self, updates: bool) {
-        if let (true, Some(links)) = (updates, &mut self.links) {
-            exact_core_link::enable_plan_updates(links);
+    pub(super) fn select_plan_updates(&mut self, updates: bool, ibc: Option<&[u8]>) {
+        if let Some(links) = &mut self.links {
+            select_code(links, updates, ibc);
         }
     }
 
@@ -431,8 +427,8 @@ impl Selected {
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
+        self.config.images = images;
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
-            self.config.images = images;
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
             self.config.key_routes = crate::selection::window_keys(plan);
@@ -503,23 +499,14 @@ impl Selected {
     /// archive's real `image_sizes` entry instead of a no-op stub (`LLP 1224.000` D2).
     pub(super) fn emit_image_sizes(
         &self,
-        images: bool,
         selected_inputs: Option<captured_inputs::CapturedInputs>,
         worker_engine: bool,
         header: &mut String,
         registry: &mut String,
     ) {
-        if !images || !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
-            return;
-        }
-        let symbol = if worker_engine {
-            "exact_worker_image_sizes".to_owned()
-        } else {
-            match selected_inputs {
-                Some(selected) => format!("{}image_sizes", selected.prefix()),
-                None => "exact_session_image_sizes".to_owned(),
-            }
-        };
+        return_if!(!self.config.images);
+        let prefix = CapturedInputs::session_prefix(selected_inputs, worker_engine);
+        let symbol = format!("{prefix}image_sizes");
         *header += &format!(
             "bool {symbol}(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n"
         );
@@ -559,20 +546,23 @@ impl Selected {
         host_requires_std: bool,
     ) -> Result<PathBuf> {
         match self.own {
-            Some(Own::DynamicCore) => {
-                dynamic_archive(out, options, (catalogue, piece), self.module_host)
-            }
+            Some(Own::DynamicCore) => dynamic_archive(
+                out,
+                options,
+                (catalogue, piece),
+                self.config.images,
+                self.module_host,
+            ),
             Some(_) => {
                 let plan = self.ios_plan(
                     options.development,
                     (catalogue, target, piece),
                     host_requires_std,
                 );
-                let archive = archive(out, &plan, self.links.as_deref())?;
+                let archive = build_target_core_archive(out, &plan, self.links.as_deref())?;
                 #[cfg(unix)]
                 if self.bodies.is_some() {
-                    let deps = fs::read_to_string(archive.with_extension("d"))
-                        .map_err(|e| e.to_string())?;
+                    let deps = fs::read_to_string(archive.with_extension("d"))?;
                     let source = out.join("core-links.rs");
                     reject_if!(!catalogue::dependencies(&deps)?.any(|p| p == source)
                         || fs::read_to_string(source).ok() != self.links =>
@@ -628,6 +618,15 @@ fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static s
     })
 }
 
+/// A host that accepts replacement bytecode needs the full native prelude.
+pub fn select_code(links: &mut String, updates: bool, ibc: Option<&[u8]>) {
+    if updates {
+        exact_core_link::enable_plan_updates(links);
+    } else if let Some(ibc) = ibc {
+        links.push_str(exact_js_ibex::links::for_module(ibc));
+    }
+}
+
 /// Bind the wall clock refresh entry to the object that owns this session's engine.
 pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, origin: bool) {
     let owner = match (origin, worker) {
@@ -677,19 +676,15 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     } else {
         "tier2-text"
     };
+    let actor = plan.data_actor.is_some();
+    let modules = plan.app_modules;
     let mut features = selected([
         (plan.tier2, text),
         (plan.gestures, "gestures"),
-        (plan.app_modules, "app-modules"),
-        (
-            !plan.app_modules && plan.app_module_views,
-            "app-module-views",
-        ),
-        (plan.data_actor.is_some(), "data-actor"),
-        (
-            plan.ibex_carrier && plan.data_actor.is_none(),
-            "ibex-carrier",
-        ),
+        (modules, "app-modules"),
+        (!modules && plan.app_module_views, "app-module-views"),
+        (actor, "data-actor"),
+        (plan.ibex_carrier && !actor, "ibex-carrier"),
         (plan.clipboard_writer, "clipboard-writer"),
     ])
     .map(|name| {
@@ -725,12 +720,14 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     catalogue_flags(&mut flags, catalogue, plan.images);
     // AppKit module packs need these callbacks even without a per-plan links file.
     flags.extend(cfgs([
+        (plan.app_http, "exact_app_http"),
         (plan.worlds, "exact_apple_world"),
-        (plan.data_actor.is_some(), "exact_data_actor"),
+        (actor, "exact_data_actor"),
         (plan.tier2, TIER2_TEXT),
         (plan.switch_control, "exact_switch_control"),
         (plan.select_control, "exact_select_control"),
         (plan.grouped_rows, "exact_grouped_rows"),
+        (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
@@ -738,15 +735,26 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
         flags.extend(cfgs([
+            (
+                plan.positions
+                    && !plan.appkit_host
+                    && !plan.development
+                    && flags.contains(&"exact_native"),
+                "exact_positions",
+            ),
             (plan.delivery_check, "exact_delivery_check"),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.sheet_return, "exact_sheet_return"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
+            (plan.shortcut_rows, "exact_shortcuts"),
+            (plan.invokers, "exact_invokers"),
             (plan.arrangement, "exact_arrangement"),
             (plan.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
+            (plan.file_cancel, "exact_file_cancel"),
+            (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
             (plan.orientationlock, "exact_orientationlock"),
@@ -772,6 +780,7 @@ fn dynamic_recipe(
     target: &str,
     catalogue: &str,
     piece: &str,
+    images: bool,
     extra_cfgs: &[&str],
 ) -> Vec<String> {
     let mut args = core_archive_args(directory, target, piece);
@@ -789,12 +798,14 @@ fn dynamic_recipe(
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
         (ios, "exact_key_routes"),
+        (ios, "exact_advisory"),
         (ios, "exact_file_input"),
+        (ios, "exact_file_cancel"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
         (true, "exact_select_control"),
     ]));
-    catalogue_flags(&mut flags, catalogue, catalogue.ends_with("-images"));
+    catalogue_flags(&mut flags, catalogue, images);
     if flags.contains(&"exact_native") {
         flags.extend(["--cfg", "exact_apple_markdown"]);
     }
@@ -807,12 +818,13 @@ fn dynamic_archive(
     out: &Path,
     options: Options,
     (catalogue, piece): (&str, &str),
+    images: bool,
     module_host: bool,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, catalogue, piece)?;
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
-    let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece, &[]);
+    let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece, images, &[]);
     if module_host {
         args.extend(strings(&[
             "--features",
@@ -840,7 +852,7 @@ fn core_links(out: &Path, source: &str) -> Result<String> {
     let path = out.join("core-links.rs");
     // Cargo tracks this include! by timestamp. Keep an unchanged archive fresh.
     if fs::read(&path).as_deref().ok() != Some(source.as_bytes()) {
-        fs::write(&path, source).map_err(|e| e.to_string())?;
+        fs::write(&path, source)?;
     }
     Ok(archive_path(&path)?.to_owned())
 }
@@ -868,15 +880,20 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
+    pub mac_table: bool,
     pub selection_events: bool,
     pub mac_replacements: bool,
+    pub mac_text_export: bool,
+    pub mac_export_check: bool,
     pub markdown_runs: bool,
     pub geometry_observers: bool,
     /// Swift entry points that need the full session even in the minimal scene catalogue.
     pub host_requires_std: bool,
     pub paint_order: bool,
+    pub positions: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
+    pub app_http: bool,
     pub data_actor: Option<String>,
     pub app_modules: bool,
     pub app_module_views: bool,
@@ -889,10 +906,15 @@ pub struct CoreArchivePlan {
     pub orientationlock: bool,
     pub audio: bool,
     pub bar_menus: bool,
+    pub shortcut_rows: bool,
+    pub button_hints: bool,
+    pub invokers: bool,
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
     pub file_picker: bool,
+    pub file_cancel: bool,
+    pub slider_text: bool,
     pub bound_path: bool,
     pub date_picker: bool,
     pub select_control: bool,
@@ -911,6 +933,33 @@ pub struct CoreArchivePlan {
     pub mac_store_package: Option<mac_store::Package>,
     /// Names of app calls routed to the native store.
     pub mac_store_sources: Vec<String>,
+}
+
+fn keyed_translation(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::BindingKey;
+    use exact_plan::RegionKind;
+    plan.theme.is_empty()
+        && plan.nodes.iter().enumerate().any(|(i, node)| {
+            let Some(arm) = node.arm else { return false };
+            if node.parent.is_some()
+                || node.node_type != exact_schema::NodeType::View as u8
+                || !node.handlers.is_empty()
+                || !node.bindings.iter().any(|id| {
+                    let b = plan.binding(id);
+                    b.is_style(exact_schema::StyleId::Translate)
+                        && exact_core_plan::literal_value(plan, &b).is_none()
+                })
+            {
+                return false;
+            }
+            let parent = Some(exact_plan::NodesId(i as u32));
+            let arms = std::iter::successors(Some(arm), |&a| plan.region(plan.arm(a).region).arm);
+            arms.map(|a| plan.region(plan.arm(a).region).kind)
+                .find(|kind| *kind != RegionKind::When)
+                == Some(RegionKind::Each)
+                && !plan.nodes.iter().any(|n| n.parent == parent)
+                && !plan.regions.iter().any(|r| r.parent == parent)
+        })
 }
 
 impl CoreArchivePlan {
@@ -933,6 +982,7 @@ impl CoreArchivePlan {
             development,
             gaps,
         )?;
+        self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
     }
@@ -967,8 +1017,9 @@ pub fn core_archive_recipe(
     links_path: Option<&str>,
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
-    reject_if!(links_path.is_none() && (plan.audio || plan.hatches || plan.wakelock || plan.orientationlock) =>
-        "Generate per-app links for audio, hatches, wakelock or orientationlock.".into());
+    let screen = plan.wakelock || plan.orientationlock;
+    reject_if!(links_path.is_none() && (plan.audio || plan.hatches || screen || plan.shortcut_rows) =>
+        "Generate per-app links for audio, hatches, shortcuts, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[
@@ -1001,7 +1052,10 @@ fn host_cfgs(
         (plan.selection_events, "exact_selection_events"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
+        (mac && plan.mac_text_export, "exact_mac_text_export"),
+        (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
+        (mac && plan.mac_table, "exact_mac_table"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])
@@ -1017,7 +1071,7 @@ pub fn build_target_dynamic_core_archive(
     let piece = "inputs";
     let catalogue = "rust-vectors-admission-images";
     let (_, library) = admit(true, catalogue, piece)?;
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    fs::create_dir_all(out)?;
     let directory = out.join(DYNAMIC_DIRECTORY);
     let mut cfgs = vec!["exact_no_scene_colours"];
     if target.ends_with("-darwin") {
@@ -1027,7 +1081,14 @@ pub fn build_target_dynamic_core_archive(
             "exact_geometry_observers",
         ]);
     }
-    let mut args = dynamic_recipe(archive_path(&directory)?, target, catalogue, piece, &cfgs);
+    let mut args = dynamic_recipe(
+        archive_path(&directory)?,
+        target,
+        catalogue,
+        piece,
+        true,
+        &cfgs,
+    );
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(deploy) = deployment_target {
         cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
@@ -1042,14 +1103,17 @@ pub fn build_target_core_archive(
     plan: &CoreArchivePlan,
     links_source: Option<&str>,
 ) -> Result<PathBuf> {
-    archive(out, plan, links_source)
+    let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
+    fs::create_dir_all(out)?;
+    let (cargo, args) = archive_command(out, plan, links_source)?;
+    run_archive(cargo, &args, library)
 }
 
 fn archive_command(
     out: &Path,
     plan: &CoreArchivePlan,
     links_source: Option<&str>,
-) -> Result<(std::process::Command, Vec<String>)> {
+) -> Result<(Command, Vec<String>)> {
     let generated = links_source
         .map(|source| core_links(out, source))
         .transpose()?;
@@ -1070,14 +1134,7 @@ fn archive_command(
     Ok((cargo, args))
 }
 
-fn archive(out: &Path, plan: &CoreArchivePlan, links_source: Option<&str>) -> Result<PathBuf> {
-    let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let (cargo, args) = archive_command(out, plan, links_source)?;
-    run_archive(cargo, &args, library)
-}
-
-fn run_archive(cargo: std::process::Command, args: &[String], library: &str) -> Result<PathBuf> {
+pub(super) fn run_archive(cargo: Command, args: &[String], library: &str) -> Result<PathBuf> {
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", args)?;
     artifact_archive(&messages, library)
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))

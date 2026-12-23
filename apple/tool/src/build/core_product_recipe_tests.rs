@@ -57,6 +57,32 @@ pub(super) fn recipe_with_options(
 }
 
 #[test]
+fn only_described_buttons_select_the_hint_publisher() {
+    for (element, enabled) in [
+        (r#"button "Share" title="Send""#, false),
+        (r#"button "Share" aria-description="Send""#, true),
+        (
+            r#"input aria-label="Name" aria-description="Full name""#,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::json!({}), true)
+            .unwrap();
+        for catalogue in ["rust", "rust-native", "rust-admission"] {
+            let archive = own.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), true);
+            let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_advisory")),
+                enabled,
+                "{element} in {catalogue}"
+            );
+        }
+    }
+}
+
+#[test]
 fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
     for (sibling, stacking) in [("", false), ("      box height=80\n", true)] {
         let plan = contract::compile(&format!(
@@ -76,6 +102,90 @@ fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
                 args.iter().any(|arg| arg.contains(NO_STD)),
                 !stacking,
                 "{target}"
+            );
+        }
+    }
+}
+
+#[test]
+fn slider_text_links_only_for_described_sliders_or_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    for description in ["", r#"aria-valuetext="Half""#] {
+        let app = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      input type="range" value=50 aria-label="Volume" {description}
+      box aria-valuetext="Other"
+"#
+        ))
+        .unwrap();
+        for reload in [false, true] {
+            let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+            let hooks = swift_link::select_opt_in_hosts(
+                &app,
+                dir.path(),
+                false,
+                reload,
+                false,
+                &mut Vec::new(),
+                &own,
+            )
+            .unwrap();
+            let expected = reload || !description.is_empty();
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            assert!(swift.contains(&format!("linksSliderText() -> Bool {{ {expected} }}")));
+            own.config.slider_text = hooks.slider_text;
+            let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+            let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_slider_text")),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn file_picker_links_cancellation_only_for_file_listeners_or_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    for listener in ["", "cancel=reset"] {
+        let app = contract::compile(&format!(
+            r#"component App:
+  state count = 0
+  action reset:
+    count = 0
+  view:
+    column:
+      input type="file" aria-label="Upload" {listener}
+      dialog id="draft" aria-label="Draft" cancel=reset:
+        text "Draft"
+"#
+        ))
+        .unwrap();
+        for reload in [false, true] {
+            let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+            let hooks = swift_link::select_opt_in_hosts(
+                &app,
+                dir.path(),
+                false,
+                reload,
+                false,
+                &mut Vec::new(),
+                &own,
+            )
+            .unwrap();
+            let expected = reload || !listener.is_empty();
+            assert!(hooks.file_picker);
+            assert_eq!(hooks.file_cancel, expected);
+            own.config.file_picker = hooks.file_picker;
+            own.config.file_cancel = hooks.file_cancel;
+            let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+            let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_file_cancel")),
+                expected
             );
         }
     }
@@ -189,7 +299,7 @@ fn the_slot_parent_decides_whether_a_link_needs_inline_controls() {
     let titles = button_metrics::content(&plan).titles;
     assert_eq!(titles, [((1, 2), ["Save".to_owned()].into())].into());
     let inline = |plan: &exact_plan::Plan| {
-        swift_link::text_sources(&mut Vec::new(), false, false, plan, false)
+        swift_link::text_sources(&mut Vec::new(), false, false, plan, false).0
     };
     assert!(!inline(&plan));
     // Contract only permits explicit runs in a paragraph. A decoded plan can use a slot.
@@ -227,5 +337,115 @@ fn only_macos_release_archives_merge_functions_and_tails() {
                 .sum::<usize>();
             assert_eq!(count, usize::from(expected), "{flag} in {args:?}");
         }
+    }
+}
+
+#[test]
+fn position_blocks_require_a_keyed_translation_and_a_release_uikit_reader() {
+    let compile = |body: &str| {
+        contract::compile(&format!(
+            "component App:\n  state t = 0\n  view:\n    column:\n{body}\n"
+        ))
+        .unwrap()
+    };
+    let moving = compile("      for i in range(3) key=i:\n        box translate=`${t + i}px`");
+    let outside = compile(
+        "      box translate=`${t}px`\n      for i in range(3) key=i:\n        box width=i",
+    );
+    let fixed = compile("      for i in range(3) key=i:\n        box translate=\"2px\"");
+    let mut enabled = Vec::new();
+    for (name, plan) in [
+        ("keyed", &moving),
+        ("images", &moving),
+        ("gestures", &moving),
+        ("canvas", &moving),
+        ("development", &moving),
+        ("shared", &moving),
+        ("mac", &moving),
+        ("outside", &outside),
+        ("fixed", &fixed),
+    ] {
+        let dev = matches!(name, "development" | "shared");
+        let mut own = Selected::for_build(&BuildAction::LinkOwn(Own::Core), dev);
+        own.configure_plan_providers(
+            plan,
+            &serde_json::json!({}),
+            (name == "canvas", false, false),
+        )
+        .unwrap();
+        own.config.gestures = name == "gestures";
+        own.config.appkit_host = name == "mac";
+        register(
+            &mut own,
+            plan,
+            name == "images",
+            true,
+            name == "canvas",
+            ("", ""),
+        );
+        let target = if name == "mac" {
+            "aarch64-apple-darwin"
+        } else {
+            "aarch64-apple-ios"
+        };
+        let archive = own.ios_plan(dev, ("rust-native", target, "session"), true);
+        let args =
+            core_archive_recipe("out", &archive, (name != "shared").then_some("links.rs")).unwrap();
+        if args.iter().any(|arg| arg.contains("exact_positions")) {
+            enabled.push(name);
+        }
+    }
+    assert_eq!(enabled, ["keyed", "images", "gestures"]);
+}
+
+#[test]
+fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
+    let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
+    for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
+        let mut selected = Selected::of(&BuildAction::LinkOwn(own));
+        let (header, registry) = register(&mut selected, &plan, true, false, false, ("", ""));
+        assert!(registry.contains("exact_images_snapshot_source"));
+        assert!(
+            selected.config.images,
+            "missing image entries for {}",
+            own.suffix(false)
+        );
+        assert!(
+            !registry.contains("func exact_images_sizes("),
+            "CORE_IMAGE_SHIMS must not stub exact_images_sizes as a no-op closure"
+        );
+
+        let captured = Some(captured_inputs::CapturedInputs {
+            clock: true,
+            shown: true,
+        });
+        for (inputs, worker, prefix) in [
+            (None, false, "exact_session"),
+            (captured, false, "exact_clock_shown"),
+            (captured, true, "exact_worker"),
+        ] {
+            let (mut h, mut r) = (header.clone(), registry.clone());
+            selected.emit_image_sizes(inputs, worker, &mut h, &mut r);
+            assert!(h.contains(&format!("bool {prefix}_image_sizes(")));
+            assert!(r.contains(&format!("let exact_images_sizes = {prefix}_image_sizes\n")));
+        }
+
+        if own == Own::DynamicCore {
+            let catalogue = swift_hooks::scene_catalogue(false, false, true, true, true);
+            let args = dynamic_recipe(
+                "out",
+                "aarch64-apple-ios",
+                &catalogue,
+                "inputs",
+                selected.config.images,
+                &[],
+            );
+            assert!(args.iter().any(|arg| arg.contains("exact_canvas_images")));
+            assert!(!args.iter().any(|arg| arg.contains("exact_vectors")));
+        }
+        let (mut no_img_h, mut no_img_r) = (String::new(), String::new());
+        register(&mut selected, &plan, false, false, false, ("", ""));
+        selected.emit_image_sizes(captured, false, &mut no_img_h, &mut no_img_r);
+        assert!(no_img_h.is_empty() && no_img_r.is_empty());
     }
 }

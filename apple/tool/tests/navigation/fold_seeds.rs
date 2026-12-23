@@ -13,8 +13,26 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 86] {
+) -> [(PathBuf, &'static str, bool); 96] {
     [
+        (
+            "stale_indicator_band",
+            "if visible != indicators { next.visibleTracks = visible }",
+            "",
+            "stale side moved the indicator",
+        ),
+        (
+            "sheet_window_overlap",
+            "if scroll.window == nil, awaitingSheetBounds(route) { overlap = .init() }",
+            "",
+            "detached sheet borrowed the window overlap",
+        ),
+        (
+            "fixed_sheet_presenter",
+            "if previous != size { sampleSheetPresenter(self) }",
+            "sampleSheetPresenter(self)",
+            "viewport sampled an inactive or unchanged sheet",
+        ),
         ("split_bar_origin", "frameY = y.frameY", "frameY = x.frameY", "moving below the bar lost the reader"),
         ("wrong_bar_move", "abs(released - moved) < scroll.halfPixel", "true", "a partial bar move changed the reader"),
         ("lost_bar_offset", "shift.y = released", "shift.y = 0", "moving below the bar lost the reader"),
@@ -92,6 +110,36 @@ pub fn viewport_seeds(
             "pending scene replayed an old placement",
         ),
         (
+            "indicator_content",
+            "let trimExcess = policy?.mode != nil",
+            "let trimExcess = policy != nil",
+            "indicator changed content",
+        ),
+        (
+            "indicator_credit",
+            "trimExcess ? CGFloat(overlap)",
+            "policy != nil ? CGFloat(overlap)",
+            "indicator changed padding credit",
+        ),
+        (
+            "margin_adjustment",
+            "let trimExcess = policy?.mode != nil",
+            "let trimExcess = policy?.mode != nil || (policy?.content ?? .zero) != .zero",
+            "margin replaced native space",
+        ),
+        (
+            "inline_editor_footer",
+            "if position.bottom, reveal != nil,",
+            "if false, reveal != nil,",
+            "the list carried its footer above the keyboard",
+        ),
+        (
+            "inline_editor_old_column",
+            "position.offset.y = scroll.contentOffset.y",
+            "_ = scroll.contentOffset.y",
+            "the old column pushed the field above the keyboard",
+        ),
+        (
             "indicator_keyboard",
             "old.keyboard ? CGFloat(old.keyboardDepth) : nil, CGFloat(bottom)",
             "old.keyboard ? old.indicators.bottom : nil, indicators.bottom",
@@ -105,7 +153,7 @@ pub fn viewport_seeds(
         ),
         (
             "title_on_resize",
-            "previousTop != newValue.minY",
+            "previous.minY != newValue.minY",
             "true",
             "bottom clearance invalidated the large title",
         ),
@@ -434,6 +482,18 @@ pub fn viewport_seeds(
             "local clearance 34.0 expected 7.0",
         ),
         (
+            "bar_follows_columns",
+            ", keepingX: live.offset.x",
+            "",
+            "the returning bar followed new columns",
+        ),
+        (
+            "bar_snaps_columns",
+            "prior, rebase: true, keepingX: live.offset.x",
+            ".init(horizontal: live, vertical: prior), rebase: true",
+            "the returning bar followed new columns",
+        ),
+        (
             "pixel_bar",
             "lost > scroll.halfPixel",
             "lost > 0.5",
@@ -541,7 +601,6 @@ pub fn animated_scroll_seeds(
     .map(|(name, old, new, expected)| (compile(name, old, new), expected, false))
 }
 
-/// Compile each W1 seeded mutation of `FoldHost.swift` and `ContentOwners.swift`.
 pub fn compile_seeds(
     tmp: &Path,
     fold_src: &str,
@@ -551,6 +610,18 @@ pub fn compile_seeds(
     compile: &dyn Fn(&Path, &Path),
 ) -> Vec<(PathBuf, &'static str, bool)> {
     let mut seeds = Vec::new();
+    let app_path = tmp.join("App.swift");
+    let app = fs::read_to_string(&app_path).unwrap();
+    let fallback = app.replace(
+        "guard let idx = sessions.firstIndex(where: { $0 === session }) else { return }",
+        "let idx = sessions.firstIndex(where: { $0 === session }) ?? 0",
+    );
+    assert_ne!(fallback, app);
+    let stolen = tmp.join("embedded_slot");
+    fs::write(&app_path, fallback).unwrap();
+    compile(fold_path, &stolen);
+    fs::write(&app_path, app).unwrap();
+    seeds.push((stolen, "screen took the embedded session's frame", false));
     for (name, old, new, expected, ios_27_1_only) in [
         (
             "s1_fold_host_all_readable",
@@ -589,8 +660,8 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_paint_spring",
-            "layer.add(animation, forKey: key)",
-            "_ = animation",
+            "layer.add(spring(keyPath, from: from, duration: duration), forKey: key)",
+            "_ = spring(keyPath, from: from, duration: duration)",
             "FoldHost.applyLayout missed paint layer springs",
             true,
         ),
@@ -603,7 +674,7 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_clear_unchanged_pos",
-            "    removeVerified(live, from: layer)\n    return ([:], from)",
+            "    removeVerified(owned, from: layer)\n    return ([:], from)",
             "    return ([:], from)",
             "FoldHost.applyLayout did not clear unchanged position spring",
             true,
@@ -729,28 +800,166 @@ pub fn compile_seeds(
             "page ran ahead of a pending display resize",
         ),
         (
+            "late_back",
+            "!postedPops.isEmpty,",
+            "false,",
+            "Back committed the previous page width",
+        ),
+        (
+            "early_sidebar",
+            "guard idle else { return }",
+            "if layout, resizingWindow { return report.deliver(content) }\n    guard idle else { return }",
+            "returning sidebar published before column placement",
+        ),
+        (
+            "old_columns",
+            "host.layoutEntries(containersOnly: true)",
+            "",
+            "detail used its old column at transition completion",
+        ),
+        (
             "late_owner",
-            "OwnerReport.forContent(content).deliver(content)",
-            "host.scheduleOwnerReport(content)",
+            "  OwnerReport.forContent(content).deliver(content)\n}",
+            "  host.scheduleOwnerReport(content)\n}",
             "rotation waited for the next turn",
         ),
         (
+            "late_sheet_width",
+            "nav.topViewController === page, settledSheet(nav)",
+            "nav.topViewController === page, settledSheet(nav), (nav.presentationController as? UISheetPresentationController)?.detents.count != 1",
+            "single-stop sheet width waited for the next turn",
+        ),
+        (
+            "late_sheet_height",
+            "nav.topViewController === page, settledSheet(nav)",
+            "nav.topViewController === page, settledSheet(nav), old.0.width != content.bounds.width || (nav.presentationController as? UISheetPresentationController)?.detents.count != 1",
+            "single-stop sheet height waited for the next turn",
+        ),
+        (
             "late_sheet_resize",
-            "sheet.detents.count > 1",
-            "sheet.detents.count > 2",
+            "nav.topViewController === page, settledSheet(nav)",
+            "false",
             "sheet resize waited for the next turn",
         ),
         (
             "early_sheet_insets",
-            "old != content.bounds.size",
-            "old == content.bounds.size",
-            "sheet reported insets against the old bounds",
+            "if layout, entry.modal_group",
+            "if entry.modal_group",
+            "sheet published the inset before layout",
+        ),
+        (
+            "late_sheet_insets",
+            "old != (content.bounds.size, content.safeAreaInsets)",
+            "old.0 != content.bounds.size",
+            "sheet missed an inset at fixed bounds",
+        ),
+        (
+            "repeated_sheet_layout",
+            "old != (content.bounds.size, content.safeAreaInsets)",
+            "old.0 == old.0",
+            "unchanged sheet layout reentered the session",
+        ),
+        (
+            "unacknowledged_sheet",
+            "acknowledgement == nil, !installing",
+            "!installing",
+            "sheet resize crossed a pending acknowledgement",
         ),
         (
             "late_sheet_ack",
             " || host.modals.resizingSheet",
             "",
             "sheet acknowledgement waited for the run loop",
+        ),
+        (
+            "deferred_sheet_viewport",
+            " || (host.modals.boundsUpdatePending && frontSheet(host) != nil)",
+            "",
+            "viewport blocked the next sheet layout",
+        ),
+        (
+            "idle_sheet_viewport",
+            "host.modals.boundsUpdatePending &&",
+            "true &&",
+            "unrelated viewport forced a sheet acknowledgement",
+        ),
+        (
+            "retired_sheet_viewport",
+            "entry.modal_group == group,",
+            "",
+            "viewport sampled an inactive or unchanged sheet",
+        ),
+        (
+            "detached_sheet_viewport",
+            "return settledSheet(nav) ? content : nil",
+            "return content",
+            "viewport sampled an inactive or unchanged sheet",
+        ),
+        (
+            "premature_sheet_presenter",
+            "last == (content.bounds.size, content.safeAreaInsets)",
+            "last.0 == content.bounds.size",
+            "viewport advanced a pending sheet inset",
+        ),
+        (
+            "late_sheet_presenter",
+            "host.scheduleOwnerReport(content, withParent: true)",
+            "host.scheduleOwnerReport(content)",
+            "viewport missed the front sheet sample",
+        ),
+        (
+            "repeat_sheet_publication",
+            "if withParent { return }",
+            "",
+            "viewport and sheet did not publish together",
+        ),
+        (
+            "late_presenting_page",
+            "sampleSheetPresenter(self)",
+            "()",
+            "presenter published before its child",
+        ),
+        (
+            "unrelated_presenting_page",
+            "presenter === controller || presenter === controller.navigationController",
+            "presenter === controller || controller.navigationController == nil",
+            "unrelated owner resampled the sheet",
+        ),
+        (
+            "unchanged_held_sheet",
+            "else if resizedSheet, frontSheet(self) === content",
+            "else if frontSheet(self) === content",
+            "unchanged sheet requested another update",
+        ),
+        (
+            "missed_held_sheet",
+            "modals.heldSheetLayout = content",
+            "modals.heldSheetLayout = nil",
+            "acknowledgement postponed the measured sheet",
+        ),
+        (
+            "duplicate_held_sheet",
+            "host.modals.heldSheetLayout = nil",
+            "()",
+            "sheet reused the same measurement twice",
+        ),
+        (
+            "detached_held_sheet",
+            "return frontSheet(host) === content",
+            "return true",
+            "acknowledgement accepted a detached sheet",
+        ),
+        (
+            "ignore_compact_height",
+            "nav.navigationBar.traitCollection.verticalSizeClass != .compact",
+            "true",
+            "compact height lost the inline gap",
+        ),
+        (
+            "ignore_prior_title",
+            "if mode == .automatic,",
+            "if false,",
+            "automatic title lost the inline gap",
         ),
         (
             "window_depth",
@@ -1138,12 +1347,7 @@ void exact_session_free(void *raw) { (void)raw; }
     )
     .unwrap();
 
-    let compile = |applier: &Path,
-                   button: &Path,
-                   native_app: &Path,
-                   glass: &Path,
-                   button_symbol: &Path,
-                   out: &Path| {
+    let compile = |applier: &Path, button: &Path, button_symbol: &Path, out: &Path| {
         let mut args = vec![
             "--sdk".to_owned(),
             "iphonesimulator".to_owned(),
@@ -1182,10 +1386,10 @@ void exact_session_free(void *raw) { (void)raw; }
             links_path.as_path(),
             no_test_ids.as_path(),
             button,
-            native_app,
+            native_app_path.as_path(),
             text_style_path.as_path(),
             button_symbol,
-            glass,
+            glass_path.as_path(),
             button_config_path.as_path(),
             app_modules_path.as_path(),
             native_providers_path.as_path(),
@@ -1211,14 +1415,7 @@ void exact_session_free(void *raw) { (void)raw; }
     };
 
     let base_bin = tmp.join("fold_button_hatch_probe");
-    compile(
-        &applier_path,
-        &button_path,
-        &native_app_path,
-        &glass_path,
-        &button_symbol_path,
-        &base_bin,
-    );
+    compile(&applier_path, &button_path, &button_symbol_path, &base_bin);
 
     let mut seeds = Vec::new();
     for (name, old, new, expected) in [
@@ -1230,8 +1427,8 @@ void exact_session_free(void *raw) { (void)raw; }
         ),
         (
             "fold_button_hatch_invalidate",
-            "    button.applySceneConfiguration(config)\n    invalidateHatchFace(self, id)",
-            "    button.applySceneConfiguration(config)",
+            "    invalidateHatchFace(self, id)",
+            "",
             "title change must re-layer hatch once",
         ),
     ] {
@@ -1243,14 +1440,7 @@ void exact_session_free(void *raw) { (void)raw; }
         let seed_path = tmp.join(format!("{name}.swift"));
         fs::write(&seed_path, button_src.replacen(old, new, 1)).unwrap();
         let out = tmp.join(name);
-        compile(
-            &applier_path,
-            &seed_path,
-            &native_app_path,
-            &glass_path,
-            &button_symbol_path,
-            &out,
-        );
+        compile(&applier_path, &seed_path, &button_symbol_path, &out);
         seeds.push((out, expected, false));
     }
 
@@ -1282,14 +1472,7 @@ void exact_session_free(void *raw) { (void)raw; }
         let seed_path = tmp.join(format!("{name}.swift"));
         fs::write(&seed_path, button_symbol_src.replacen(old, new, 1)).unwrap();
         let out = tmp.join(name);
-        compile(
-            &applier_path,
-            &button_path,
-            &native_app_path,
-            &glass_path,
-            &seed_path,
-            &out,
-        );
+        compile(&applier_path, &button_path, &seed_path, &out);
         seeds.push((out, expected, false));
     }
 
@@ -1303,14 +1486,7 @@ void exact_session_free(void *raw) { (void)raw; }
     let anim_seed = tmp.join("fold_button_bypass_fold_layout.swift");
     fs::write(&anim_seed, applier_src.replacen(anim_old, "do {", 1)).unwrap();
     let anim_out = tmp.join("fold_button_bypass_fold_layout");
-    compile(
-        &anim_seed,
-        &button_path,
-        &native_app_path,
-        &glass_path,
-        &button_symbol_path,
-        &anim_out,
-    );
+    compile(&anim_seed, &button_path, &button_symbol_path, &anim_out);
     seeds.push((
         anim_out,
         "stacked button never displayed intermediate presentation width during fold",

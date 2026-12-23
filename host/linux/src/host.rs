@@ -38,6 +38,25 @@ mod typing;
 
 pub use pointer::TOUCH_SLOP;
 
+/// Committed form state and the increments used by the keyboard.
+#[cfg(feature = "slider")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliderValue {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub small_change: f64,
+    pub large_change: f64,
+}
+
+#[cfg(feature = "slider")]
+impl SliderValue {
+    /// Core snaps accepted values to the step.
+    pub fn accepts(self, value: f64) -> bool {
+        value.is_finite() && (self.min..=self.max).contains(&value)
+    }
+}
+
 /// The app's own functions, which answer the sources its plan asks as calls.
 pub trait Calls {
     /// A durable worker needs the final queued inputs and their replies before close.
@@ -285,6 +304,9 @@ pub struct Host<
     search: Search,
     /// The app's pictures, and the one it last gave for each image source.
     pictures: Option<Pictures>,
+    #[cfg(feature = "web-reads")]
+    stills: bool,
+    pub(crate) sampling: crate::frame::Sampling,
     given: HashMap<String, Picture>,
     /// The system's keyboard, where the system has one.
     keyboard: Option<Keyboard>,
@@ -301,6 +323,8 @@ pub struct Host<
     slop: f32,
     /// The control the pointer's button went down on.
     pressed: Option<u32>,
+    /// A change of target cancels the click but leaves pointer capture intact.
+    click_canceled: bool,
     #[cfg(feature = "slider")]
     slider: Option<pointer::Slider>,
     /// The finger on the display.
@@ -308,7 +332,7 @@ pub struct Host<
 }
 
 #[cfg(feature = "loopback")]
-impl<C: Calls> Host<C> {
+impl<C: Calls, H: Http> Host<C, H> {
     pub fn loopback_with(&mut self, plan: &Arc<Plan>) -> Result<(), String> {
         self.loopback = Some(Box::new(crate::Loopback::open(plan)?));
         Ok(())
@@ -652,6 +676,12 @@ where
         };
         if let Some((revision, companion)) = taken {
             self.restore_panes();
+            let held = self
+                .pressed
+                .filter(|&node| !self.click_canceled && self.button(node));
+            let generation = held
+                .and_then(|node| self.snapshot.item(node))
+                .map(|item| item.node.generation);
             self.snapshot.apply(&revision)?;
             #[cfg(feature = "follow-end")]
             self.place_followers();
@@ -660,6 +690,12 @@ where
                 #[cfg(all(target_os = "linux", feature = "desktop"))]
                 if let Some(media) = self.media.as_deref_mut() {
                     *media = self.engine.image_and_vector_rows()?;
+                }
+                if let Some(node) = held {
+                    self.click_canceled = self.snapshot.item(node).map(|item| item.node.generation)
+                        != generation
+                        || self.companion.nodes.get(&node).and_then(|m| m.id.as_ref())
+                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref());
                 }
                 self.companion = companion;
                 self.refresh_navigation();
@@ -946,59 +982,6 @@ where
         Ok(())
     }
 
-    /// Press `node` as the frame shows it.
-    pub fn press(&mut self, node: u32) -> Result<(), String> {
-        let meta = self.companion.nodes.get(&node);
-        if !self.enabled(node) || self.inert(node) {
-            return Ok(());
-        }
-        if meta.is_some_and(|m| m.popover.is_some()) {
-            let Some(binding) = self.menu_binding(node) else {
-                return Ok(());
-            };
-            if meta.is_some_and(|m| m.has_press) {
-                self.prevented = false;
-                self.engine.post(Event::Press { node });
-                self.settle_from(true)?;
-                if self.prevented || self.menu_binding(node).as_ref() != Some(&binding) {
-                    return Ok(());
-                }
-            }
-            self.menus.activate(binding);
-            self.project_panes();
-            self.stale = true;
-            return Ok(());
-        }
-        if let Some(path) = meta
-            .filter(|m| !m.has_press)
-            .and_then(|m| m.href.as_deref())
-            .filter(|path| path.starts_with('/') && !path.starts_with("//"))
-        {
-            let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
-            if self.engine.open(path).is_ok() {
-                self.finish_link(fragment)?;
-            }
-            return Ok(());
-        }
-        let command = meta.and_then(|m| m.dialog_command.clone());
-        self.prevented = false;
-        if command.is_none() || meta.is_some_and(|m| m.has_press) {
-            self.engine.post(Event::Press { node });
-            self.settle_from(true)?;
-        }
-        if let Some((action, id)) = command.filter(|_| !self.prevented && self.enabled(node)) {
-            match action.as_str() {
-                "show-modal" if self.find(&id).is_some() => {
-                    self.engine.show_terminal_modal(&id);
-                    self.settle()?;
-                }
-                "close" | "request-close" => self.close_dialog(&id, action == "request-close")?,
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
     pub(crate) fn finish_link(&mut self, fragment: Option<String>) -> Result<(), String> {
         if let Some(target) = fragment {
             self.aimed.push(Aim::Element(Aimed::Reveal, target));
@@ -1063,7 +1046,7 @@ where
         let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
         if !self.enabled(field)
             || self.inert(field)
-            || self.companion.nodes.get(&field).is_some_and(read_only)
+            || self.companion.node(field).is_some_and(read_only)
         {
             return;
         }
@@ -1100,6 +1083,7 @@ where
     /// given for its source. An app that draws (a graph, a camera's frame) wakes the loop
     /// when it has a new picture, and the session asks for it as it settles.
     pub fn pictures_with(&mut self, pictures: Pictures) {
+        self.sampling = crate::frame::Sampling::Nearest;
         self.pictures = Some(pictures);
         self.refresh();
     }
@@ -1118,6 +1102,8 @@ where
         self.given
             .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
         self.stale |= self.given.len() != before;
+        #[cfg(feature = "web-reads")]
+        held.retain(|&source| !self.stills || !self.given.contains_key(source));
         for source in held {
             if let Some(picture) = pictures(source) {
                 self.given.insert(source.to_string(), picture);
@@ -1382,16 +1368,29 @@ where
         self.scroll.get(&scroller).copied().unwrap_or(0.0)
     }
 
-    fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) {
+    /// Returns whether a scroll report will run on the next turn.
+    fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) -> bool {
         #[cfg(feature = "list-seek")]
         self.aimed
-            .retain(|aim| !matches!(aim, Aim::Row(_, Some((node, _))) if *node == scroller));
+            .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == scroller));
         let next = wanted.clamp(0.0, most);
-        if next == self.offset(scroller) {
-            return;
+        let before = self.offset(scroller);
+        if next == before {
+            return false;
         }
         self.scroll.insert(scroller, next);
-        self.stale = true;
+        // Static rows and their input targets share one rounded translation.
+        let same = !self.stale && !self.awaiting_display && before.round() == next.round();
+        match &mut self.presented {
+            Some(p) if same && p.has_only_readonly_rows() => p.scrollers[0].offset = next,
+            _ => self.stale = true,
+        }
+        if !self.posted
+            && self.unshown.is_none()
+            && self.engine.move_quiet_window(scroller, f64::from(next))
+        {
+            return false;
+        }
         self.posted = true;
         self.engine.post(Event::Scroll {
             node: scroller,
@@ -1400,7 +1399,7 @@ where
                 offset: f64::from(next),
                 maximum: f64::from(most),
             }),
-        });
+        }) == Verdict::Queued
     }
 
     fn scroll_step(&self, node: u32, by: impl FnOnce(f32) -> f32) -> Option<(f32, f32)> {

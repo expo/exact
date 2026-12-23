@@ -525,8 +525,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut updates = Vec::new();
         let mut dynamic = Vec::new();
         let mut labels = Vec::new();
+        #[cfg(exact_positions)]
+        let moving = self.state.as_ref().and_then(|s| s.moving_region());
         // Limit the reader to the walk so the turn can reclaim the old projection.
         for (_, slot) in preorder(&self.core.reader(), roots) {
+            // Replay moving leaves together so their expressions have an item scope.
+            #[cfg(exact_positions)]
+            if moving.is_some_and(|(_, _, _, base)| {
+                (slot.slot.wrapping_sub(base.first) as usize) < base.values.len()
+            }) {
+                continue;
+            }
             let resolved = self
                 .mounted_context(slot)
                 .filter(|(id, _)| id.0 != crate::lists::VIEW);
@@ -619,6 +628,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let columns = links.selected_columns::<SELECT>();
         let mounted = &mut self.mounted;
         let mut journal = Vec::new();
+        #[cfg(exact_positions)]
+        let mut replacement = None;
         self.core
             .turn(|turn| {
                 turn.with_baked_styles(baked, |turn| {
@@ -637,14 +648,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     for (slot, field, val, forms) in dynamic {
                         match forms {
                             Some(forms) => forms.publish(
-                                p,
-                                next_paint,
-                                turn,
-                                slot,
-                                field,
                                 val.as_ref().ok_or(CoreFault::TypeMismatch)?,
-                                &mut journal,
-                                slot.slot + 1,
+                                crate::StyleWrite {
+                                    plan: p,
+                                    paint: next_paint,
+                                    turn,
+                                    site: slot,
+                                    field,
+                                    journal: &mut journal,
+                                    view: slot.slot + 1,
+                                },
                             )?,
                             None => crate::field::publish::<SELECT>(
                                 p,
@@ -657,6 +670,40 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 None,
                             )?,
                         }
+                    }
+                    #[cfg(exact_positions)]
+                    if let Some((state, region, kept, _)) = moving {
+                        let refused = crate::field::RefusedStyle::default();
+                        let publish = crate::field::repeated::<SELECT>(
+                            p,
+                            columns,
+                            styles,
+                            region.descriptions,
+                            &refused,
+                        );
+                        let program = rows::Program::new::<SELECT>(
+                            state,
+                            kept,
+                            region.program::<SELECT>(),
+                            region.positions,
+                            &publish,
+                        );
+                        let mut image = Image::<DATA>::new(state, &changes);
+                        let (change, _) = region
+                            .render_whole::<DATA, SELECT>(
+                                p,
+                                Some(&program),
+                                &mut image,
+                                &LocalWrites::new(),
+                                turn,
+                                None,
+                                &publish,
+                            )
+                            .map_err(|e| match e {
+                                rows::Failure::Fault(f) => f,
+                                rows::Failure::Trap(_) => CoreFault::InvalidPlan,
+                            })?;
+                        replacement = Some(change);
                     }
                     Ok(())
                 })
@@ -675,6 +722,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if let Some(state) = self.state.as_mut() {
             state.theme = links.theme;
             if let Some(region) = &mut state.region {
+                #[cfg(exact_positions)]
+                if let Some(change) = replacement {
+                    region.install_region(change);
+                }
                 region.reads.invalidate();
             }
         }
@@ -1007,15 +1058,9 @@ impl<S: Scope> Scope for FailureObserver<'_, S> {
         }
         self.inner.component_prop(plan, derive, pc, _depth)
     }
-    fn routes(&self) -> Option<&exact_core_eval::routes::Routes> {
-        self.inner.routes()
-    }
-    fn clock(&mut self) -> Option<f64> {
-        self.inner.clock()
-    }
-    fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
-        self.inner.slot(slot, pc)
-    }
+    exact_core_eval::forward_scope!(inner;
+        routes, clock, slot, executable, cut, param, index, bound, item,
+    );
     fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
         if self.depth == 64 {
             return Err(Trap::CallDepth { pc });
@@ -1064,24 +1109,6 @@ impl<S: Scope> Scope for FailureObserver<'_, S> {
     fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
         self.hit |= self.target == FailureTarget::Mutation(index);
         self.inner.mutation_failure(index, pc)
-    }
-    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
-        self.inner.executable(id)
-    }
-    fn cut(&self, region: Option<u32>) -> Option<u16> {
-        self.inner.cut(region)
-    }
-    fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
-        self.inner.param(index, pc)
-    }
-    fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.inner.index(depth, pc)
-    }
-    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.inner.bound(depth, pc)
-    }
-    fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.inner.item(depth, pc)
     }
 }
 

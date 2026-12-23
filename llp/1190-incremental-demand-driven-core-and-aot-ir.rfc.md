@@ -121,6 +121,10 @@ For wide-gamut backgrounds, pressed backgrounds and borders, the product generat
 
 On each border side, an `includes()` condition can choose between two literal colours. Whether the condition appears inline or in a `derive`, UIKit and AppKit links carry both colours without the runtime parser. Android needs no dynamic palette for that choice. If either branch uses `currentcolor`, a visible solid border needs a literal text colour or a host that supports colour roles (`includes_keeps_border_colour_choices_closed_on_every_side`).
 
+Android products resolve `currentcolor` and `unset` on open border colours before trying sRGB. Both can follow the text colour, even when identical conditional branches leave only one value or a shorthand omits the colour. With no text colour, the scene supplies the `CanvasText` role. With a fixed text colour, the border needs no palette (`android_list_borders`).
+
+In plans without themes or state looks, Android also accepts a direct test on a root list (`includes()` with a string or loop item, or `length >` a number) if every border is uniform on all four sides, both style arms are `solid` or `none`, and the width (0–65535 px) and colour (`#RRGGBB`) are both fixed or both follow that test (LLP 1258.003 D4, `android_list_borders`).
+
 AppKit links the dynamic paint reader for open fill, stroke, caret colour, colour scheme and placeholder colour, even on a field with no other paint. An open shadow has at most eight layers. Each needs a colour and two to four consecutive lengths for offsets, blur and spread. The colour and optional `inset` may precede or follow the lengths. Commas inside a colour function stay in that layer (`appkit_open_paints_match_the_linked_values`).
 
 Signed letter spacing accepts pixels, em and rem. A binding that can return rem subscribes to changes in the body size. For line height, match linked declarations and theme tokens before reading the live value. A number or an explicit em factor follows the font size. Convert pixel lengths with the same checked rounding as measured text (`pixel_line_height_mounts_without_other_style_tables`). Unitless text cannot supply a factor (LLP 1172.004).
@@ -211,8 +215,11 @@ A frame or membership query checks the slot generation and borrows
 the reader row without retaining its text or properties
 (`resolving_a_reused_slot_leaves_the_text_pool_alone`).
 
-Rows keep the full measurement epoch. The size tree stores four-byte
-differences from a common base. Zero marks a stale measurement and
+Membership stores each key and its generation. Only the size tree
+stores heights and measurement epochs. A leaf holds the height and
+a four-byte epoch difference from a common base. Reordering keys
+copies the surviving leaves with the same base. Undo restores a
+rebased tree before it reinstalls an older leaf. Zero marks a stale measurement and
 the largest difference marks an unused leaf. Before an invalidation
 would reach that sentinel, advance the base and mark all rows stale.
 A refused turn restores the previous base and minima with the tree
@@ -258,6 +265,8 @@ bytes per additional row (`the_first_revision_holds_what_its_rows_use`
 in `cargo test --release -p exact-core-cost --test phases`).
 
 Lookup checks bounds, membership and generation. Removal clears membership in place. No column addressed by the journal or a reader snapshot uses swap-remove. Turn-local dense scratch may use swap-remove when no persistent reference addresses its indices. There are no per-mounted-node boxes or hot-path string-keyed lookups for mounted identity. A turn's candidate reader and pending delta write a directory page they alone hold, under pages they alone hold, where it is; the first write below a page the held reader shares copies it, so a held reader's pages never change. A removal is decided before a page is asked for: under no page it removes nothing, and the only row under a page takes the page with it, so removing the last node of a scene whose every page slot is in use needs no free page and commits. The pending delta's pools of records and pages give back, in the take that releases a revision's records, what a bulk revision grew them to, and keep what an ordinary turn uses; only a product whose plan mounts rows after boot links the request, and acknowledging stays constant work. Layout rows styled alike hold one computed style between them, the last few styled being kept and searched from the one last found, since the boxes of a list are styled alike in runs. A style is an entry of the seam's pool in an allocation of its own, and the list of those kept has its room before its first, so a turn that has to allocate a style can be refused it: the turn's verdict is `AllocationRefused` and the previous frame stands (C5). The journal keeps what a new style replaced among those kept, and a refused turn puts it back, so the next turn shares the styles the committed turns left. The journal keeps a layout preimage only for a row that stood before the turn.
+
+A text write stages a node write, which already schedules settlement. Until another box field changes, the layout journal needs only the earlier text for that row and savepoint. A subsequent change to the box records the full row at that point. Replay restores that row before restoring the earlier text. If the box changed first, its saved row already covers the text. The driver still receives every changed string and publishes every geometry change.
 
 Removing a slot present in the acknowledged snapshot or the frozen in-flight prefix places its numeric slot in an **acknowledgement quarantine** with its removal epoch. Allocation skips that slot until host acknowledgement covers the removal. A slot absent from both the acknowledged snapshot and the frozen in-flight prefix (such as a create/delete pair cancelled entirely inside the unsent suffix) returns directly to the free list with incremented generation as soon as its cancelling commit succeeds, preventing unbounded quarantine growth on net-empty loops. Reuse increments the generation. A slot at `u32::MAX` retires permanently. For a projected slot, a delete of `(slot, g1)` and an allocation before the removal acknowledgement have distinct numeric slots. The released public generations form a stack indexed by depth in the existing slot pages. Its depth and cells roll back with the allocator heads and rows. Which generation a mount takes is unspecified; C10 states what a host may rely on.
 
@@ -323,13 +332,19 @@ and the changed collection. Other collections keep their storage.
 Thirty-three consecutive parents starting at slot zero use three entries
 (`nearby_collections_share_a_page_but_keep_their_generations`).
 
-A newly declared parent with a single child and no other site uses
-its source order as the rendered order. The trailing site marker has
+A newly declared parent with one site mounts its children in source
+order. The receipt borrows their text and appends each slot to one
+order shared by the source and the reader. The trailing site marker has
 zero width. Before a structural receipt or a new sibling changes that
 order, copy it and add the marker at the end. A refusal leaves the
 committed order intact. Retiring the parent clears its rendered
 children even if no copy was needed
-(`declared_child_uses_its_source_order_until_a_sibling_arrives`).
+(`declared_children_share_source_order_until_a_static_sibling_arrives`).
+
+Changing a key retires the row and its descendants even when the
+replacement has the same shape. A press and an edit from the old
+revision must both fail before the host acknowledges the new one
+(`replacing_a_keyed_row_refuses_its_press_and_edit`).
 
 Consecutive insertions in one receipt advance both source and mixed
 ranks by one. Remember the next mixed rank and the following rendered
@@ -545,7 +560,12 @@ text, field and control leaves in one layout turn. Publish a whole scene
 so unchanged box edges also snap to the new grid (LLP 1252). Repeating
 the same scale does no work.
 
-For a new list wrapper or a fresh parent's only child, mount with the
+A product selects the same scalar reader for checking a region's
+computed declarations and mounting its rows. With neither style bit
+set, the region links no literal parser
+(`regions_link_the_literal_parser_only_with_styles`).
+
+For a new list wrapper or each child of a fresh parent, mount with the
 leading inline declarations when every operand resolves as a scalar.
 Use the session's named styles. Leave a run containing borders or an
 unresolved operand to the publisher. Several inserted wrappers can
@@ -555,7 +575,7 @@ Keep the full field history and publish each remaining field, including
 the wrapper's item key, position, set size and role. Keep these mounts
 out of the memo for boxes without inline declarations.
 
-For a fresh parent's only child, a role can sit between two groups of
+For each child of a fresh parent, a role can sit between two groups of
 scalar declarations. Prepare both groups at mount. The role writes
 scene metadata independently of layout, so publish it once after mounting
 and retain its place in the field history. Changing a later declaration
@@ -620,15 +640,14 @@ takes its last-child position. A matching box supplies its computed
 style under the same conditions as a changed block. The new box keeps
 its own selector state and inheritance subscriptions.
 
-When several rows enter together, the walk also keeps up to eight
-prepared blocks for their children. Reuse a block only for the same
+The walk keeps up to eight prepared blocks for the children of
+eager and windowed rows. Reuse a block only for the same
 published slot with matching fields, values and declaration boundary.
 Keep these operands separate from the computed style so a different
-parent can still supply different inherited values. A single entering
-row needs no shared block for its children. For 24 equal wrappers with
-one child each and one exceptional child height, appending or
-prepending the wrappers must resolve four operands
-and compute four styles. A failed edit must leave both children unchanged
+parent can still supply different inherited values. For 24 equal wrappers
+with two children each and one exceptional child height, appending or
+prepending the wrappers must resolve five operands and compute five
+styles. A failed edit must leave both children unchanged
 and a later edit must affect only its target
 (`prepared_mounts_compute_only_changed_declarations`).
 
@@ -833,6 +852,8 @@ Four rules hold for every turn the core's public turn interface admits, each wit
 - **An edit list has no step that replays** (`1190/splice-replay`). `coalesce_splices` refuses with `StaleBase` a list whose output head is not past its input head (C4), on its first call; an accepted list resubmitted on the base it returns is refused the same way. The core's own lists carry the turn's epoch, one past the base they read.
 - **A mount takes only a container** (`1190/mount-container`). `mount_collection` refuses with `TypeMismatch` a live slot laid out as a text and one not laid out at all, by the rule a window's root is held to.
 
+After layout settles, a turn with no full layout row in its journal can keep the accepted box and paint for the same slot and generation. Saving only the old text leaves both intact. A change to geometry, style, scroll bounds or the body size used in paint records a full row and forces settlement to read layout again. The reader still compares every touched node and composes changes against the pending base, including while a revision is in flight.
+
 On the Android canvas, an editor's vertical scroll margins can change while its frame and text stay fixed. Keep both resolved lengths beside its content insets for change detection. An editor has no scrollport of its own in layout, so the margins fit in the two vertical edge slots of the existing layout extension. Clearing the margins alone must reach the focused editor (LLP 1246.000 D4).
 
 A scroll view or list keeps its own indicator setting alongside scroll snap for change detection. A new width can advance the scene head at unchanged geometry. Emit `scrollbarHidden` for `none`, `scrollbarThin` for `thin` and neither flag for `auto` or an absent setting. The indicator choice does not enter the layout comparison or propagate to children. Bits 4 and 5 of the layout extension byte carry the width directly (0 for auto, 1 for thin, 2 for hidden). The wire reader rejects 3 and any reserved high bit. Keep the length of the lower four sections independent of the width.
@@ -961,6 +982,8 @@ A direct `display` binding can read a root string slot that an action toggles be
 A `display` guard can read the first item with `first(items)` or a position with `items.at(index)`. Both return `some(value)` if the item exists and `none` otherwise. Indexes start at zero. Negative indexes count from the end, so `items.at(-1)` reads the last item. A retained tab can compare its last entry’s name with the selected tab using `t.stack.at(-1)?.name == some(nav.tab)`. Admission checks both display keywords before mount. A call in the guard needs the guard table and its evaluator. If the condition compares a separately derived item, the lookup needs only its evaluator. Changing the index or the list can switch the visible panel (`display_at_reflows_when_the_index_or_the_list_changes`).
 
 A native button that inherits a direction can have one direct text leaf with an authored, literal `text-align="center"`. This declaration fixes the caption’s alignment in either direction. A product selects the check only when its plan relies on it. The scene reports centre alignment and the inherited direction before and after a press changes the caption. The button’s frame matches one with the same alignment written on the button as well (`centered_caption_matches_a_centered_button_in_both_directions`).
+
+A painted button centres its label by default, including when it has an `href`. A `link` without an `href` renders as a button and shares that default. A link with a destination inherits alignment from its parent, even with a painted background. An alignment on the pressable overrides the default and one on the label takes precedence over both. When a sheet resolves the alignment to `unset`, the label inherits without a button default. A grouped title button on Mac therefore has no alignment override. The default leaves the authored bit clear so native buttons keep the platform’s alignment (`painted_button_labels_inherit_the_button_alignment`).
 
 A noninteractive text leaf with literal `visibility="hidden"` keeps its measured frame at the root or under a view or scroll view. The scene publishes an inert box with the label’s identity. It carries no paint, text, accessibility label or glyphs. Text queries skip it. After a resize or a change of text, the box and its siblings have the same frames as they would with visible text.
 
@@ -1312,6 +1335,36 @@ Hello is built on each engine by one recipe as an arm64 macOS release example (d
 
 A keyed region that is the root's only content is kept one occurrence at a time. Each occurrence keeps its identity and key, the item it rendered, the cells it read, the bytes it charged to the render's budget and the slots of its rows, in order, with each identity's position. A turn renders only the occurrences a change reaches: a changed cell through the occurrences that read it, a local write through the frame address it names, and a changed subject through each item that differs or identity that is new. While the reply's keys repeat the kept order, each key is compared with the kept key and no identity is typed or counted. An unchanged occurrence keeps its rows, evaluated bindings and receipt and is not rendered; only a reply's matching reads it after the body is decoded: not at all where the reply keeps the order and its decoder named the changed places, and otherwise as its fixture's count says below. `keyed::tree::place` takes the rows that change at the parent: the removals, the rows off one longest increasing run of old positions taken to the end, then each inserted or moved row at its index, then the updated rows by slot. A plan whose code reads an index renders whole when the order changes; an occurrence whose node count changes, a rendered row whose key is not the key of the row at its slot (an `if` flipped to an `else` of the same width), or a change in key order beside other content at the root, renders whole. Every whole render keeps the occurrences again. Items and keys are compared by the evaluator's sign-preserving equivalence, so `+0` and `-0` differ. Which occurrences render again, move or go is decided before any nested region turns, and a nested region turns only in an occurrence that stays. The region's charge is its kept total less every superseded charge (an occurrence removed or rendered again, a nested region turned) plus the new charges, checked against the string limit once, so a turn whose final state fits is accepted. The current engine bounds each key alone and sums no charge across a region, so a reply whose keys and paths together pass 64 MiB is refused here and accepted there (`regions.difference.key-budget`): which aggregate limit both engines are to enforce is open. Kept rows are reached through the keyed region link, `KEYED_REGIONS`, which a product's generated links select only for a plan with a keyed region; a plan whose regions are all conditional links `REGIONS`, which carries none of the kept-row code, and its boot runs no scan for an index read.
 
+A keyed loop can narrow a turn only when every changed cell is a root
+slot and the loop compares each of them with its key. A clock tick, resource question,
+resource or mutation change, settled derive change, local write or
+pending direct host write keeps ordinary invalidation. This holds even
+when only a header reads the extra cell. A loop with a changed subject
+or an active position projection also keeps its usual update path.
+Sibling loops check the subject and key reads before looking up the
+selection.
+
+Mount leaves unentered arms and late arguments cold. The first check
+of a slot in a loop starts with mounted expressions and follows derives
+and component arguments. It visits unentered arms and handler arguments
+last. A failed check stops at the first disqualifying expression. The
+first check in a forest allocates a cache of answers by loop and slot.
+Each read of a changed slot must compare it for equality or inequality
+with the loop's key, an item, field path or index. Both operands must
+load in one basic block at the right lexical depth. A caller slot outlet,
+canvas surface or unknown read rules out narrowing.
+
+Only the old and new keys can change the answer. Kept rows look them
+up by typed identity, which compares both signs of zero alike. Windows
+and siblings check identities during their existing passes. A repeated
+key disables narrowing for the whole kept loop or window. Among
+siblings, numbered duplicate occurrences keep ordinary invalidation.
+The first occurrence and unique keys still use their typed identities.
+Waiting panels require a complete sibling pass. Window size invalidation
+and placement keep their usual rules. With 64 rows of four nodes, moving
+the selection renders eight nodes, plus two wrappers in a window
+(`selection_visits_the_old_and_new_key_only`).
+
 A keyed loop under a static parent can share the mounted region with a
 conditional header. Validate every key before rendering any row. When the
 ordered identities stand, each occurrence retains its item, cell reads,
@@ -1337,10 +1390,15 @@ switching arms (`a_display_change_after_hover_reuses_clean_children`).
 
 A window beside the loop keeps its own charge and subscriptions. In a
 30-item loop, changing two flags skips the other 28 three-node rows.
-A conditional with one container and an empty alternative can keep that
-container’s children separately when its arm owns no local slots. Closing
-the arm discards those subscriptions. A component with one container can
-do the same if its arguments are lazy or it has no arguments or local
+A chain of conditions occupies one span. Follow each selected arm
+while it has no local slots and contains just the next condition or
+one container. The container can keep its children while the full arm
+address matches. Switching arms discards the old subscriptions and
+handler addresses. A page label change skips a header and three
+two-node rows, including after replacing an item or reopening the arm
+(`a_guard_that_stays_on_the_same_arm_keeps_its_rows`).
+A component with one container can keep its children separately
+if its arguments are lazy or it has no arguments or local
 slots. A window that can affect tab selection still supplies its rows’
 panel facts. Check reachable component definitions and slot fills at mount.
 
@@ -1376,6 +1434,23 @@ collecting identities and looking up their positions. Local writes,
 nested changes and window hooks keep their usual selection and release
 order. Without prior frames or input sites, the renderer also skips
 building their removal prefixes. Fields still retire by slot.
+
+When all these occurrences are stateless text leaves with the same
+declaration, keep sibling fields that depend only on constants, the
+item and its position. The plan must have no theme. Check mounted field
+order and validate every slot, key and declaration before consuming a
+key. Evaluate each text and update its readers even at equal text.
+Replace only the text bytes in the original charge. If the occurrence
+exceeds its limit, render in declaration order to identify the failing
+binding. A missing text value takes ordinary placement with the evaluated
+values and the retained name. Check successive edits and refusal with
+`live_labels_keep_item_fields_and_charge_only_the_text_difference` and
+`a_refused_label_keeps_the_row_name_and_recovers`.
+Three such leaves run three bindings. Check a change of reads at equal
+text and a refused byte charge with
+`fixed_label_styles_keep_their_fields_across_changed_reads_and_refusal`.
+Check late failure and rollback with
+`label_receipts_validate_the_whole_batch_before_using_keys`.
 
 With the item and key fixed, a render that keeps the same reads and
 byte charge and has no nested regions before or after can keep the
@@ -1507,7 +1582,9 @@ supplies every read, borrow its set for both uses
 If one changed cell belongs to that binding alone, evaluate it again
 in the row's frame.
 Both the value before theme resolution and the set of cells must match.
-An equal result from a different branch can need a new subscription.
+A branch that keeps the same color can add or drop a subscription.
+Check both transitions and the next selection change
+(`a_color_branch_with_equal_output_replaces_its_readers`).
 
 A keyed region that is a node's only content inside an occurrence is kept the same way, with the frames that enclose it from the outermost, its context and the slot of the node it fills. Its cells are its own, not its occurrence's: a change it alone reads, or a local write under its site, turns it inside its rebuilt frames, and only an occurrence whose own reads change renders whole, keeping its nested regions afresh. One level is kept.
 
@@ -1546,6 +1623,39 @@ then uses the current parent display (`display_toggle_stacking`).
 A product without that pass keeps
 the rank computed from the node itself
 (`a_label_update_keeps_the_verified_rank`).
+
+Reordering siblings can change isolation even when their own inputs
+stay fixed. A positioned descendant can affect the sibling after its
+wrapper. Check each changed parent’s previous subtree for paint rows
+by probing the smaller of the preorder interval and the paint table.
+When the two overlap, recompute the ranks. With four keyed rows,
+opacity on an unrelated box must add zero core row reads to a rotation
+(`unrelated_opacity_does_not_reread_the_rows_of_a_keyed_move`).
+
+A wrapper can move every snap target inside it. A list edit can
+change a handle’s row or index. Rebuild snap and reorder rows from
+the current reader. When those rows match and the structure and
+paint order hold, compare only the edited nodes against the retained
+projection. Otherwise compare the resulting tables with the
+acknowledged scene. Cache repeated declarations in these scenes.
+Read each mounted control’s role and value on every projection.
+
+Reuse the window cache where the host already has one. Elsewhere
+only a snap or reorder plan allocates a cache. The authored rows
+are fixed at construction, so their slice and the cache pointer fit
+in the space of one vector (`plain_sites_fit_the_authored_vector`).
+
+Before opening a snap delta, count one read and one projection per
+edit, plus a paint input check when stacking is active. When that
+count reaches the number of retained nodes, walk the tree once and
+emit snap rows during the walk. This avoids copying the retained
+projection when most nodes change.
+
+In `scene_wide_tests`, each of the 20 mixed edits must match the
+revision from a full projection and project fewer nodes. A label edit
+must also copy fewer bytes. Swapping opacity on two pages and replacing
+every key and label on two or 91 pages must match a full projection
+without copying more bytes or comparing more entries.
 
 During a list refill, index a published row by slot and check its
 generation before using the stored position. Keep colliding generations
@@ -1730,6 +1840,15 @@ modifier bits and a positive integer click count, in that order. Check
 the payload before action delivery. Bind the fields in declaration order
 and retain the original input for replay.
 
+On a desktop display, queue a completed primary click as `MousePress`
+(LLP 1231 D11). Require finite layout coordinates and a mask in
+0 through 15. Build the record only if the resolved action needs it.
+Use the same shown target checks, live eligibility, defaults and
+transaction as `Press`.
+[Replay the release from the recorded turn](../engine/core-engine/tests/contract/input_frames.rs).
+Each release counts as one press on these displays. They do not
+expose a platform click count.
+
 AppKit admits `pointerdown`, `pointermove` and `pointerup` on the native input path. Validate the shown slot, generation and listener for each event. Decode seven finite numbers in at most 256 bytes and reject invalid button transitions, pressure outside 0 through 1 and modifier masks outside four bits. The primary mouse has pointer id 1. Its button is 0 on down and up and −1 on motion. Supply the typed `PointerEvent` only when the resolved handler has a parameter after its bound arguments.
 
 Measure the old AppKit list window and restore the anchor before choosing its next bounds. Use the same bounds for mounting and feedback. For a step up to one viewport, use at most one viewport of any buffer clipped by the document edge to keep rows already mounted at the opposite edge.
@@ -1750,6 +1869,22 @@ Share mounted rows and slot generations with the staged list until placement cha
 Commit the offset, measurements and edge feedback in the same Core turn so a refusal rolls back the index. Check measurement coverage over the window's overscan. Compute the reach margin only to deliver an event or rearm a consumed edge. Preparation can rearm an edge but cannot consume it. `a_small_step_can_cross_a_reach_margin_without_changing_rows` checks both cases.
 
 In a 288-point port with 24-point rows, `scrolling_one_row_does_not_copy_the_retained_window_keys` bounds a single-row refill with short keys at 100 KiB. In a 96-point port with 200 five-point rows, `matching_measurements_leave_mounted_keys_alone` bounds a confirming report and a quarter-point step at 8 KiB each. The step visits at most 512 index entries. The test checks refusal and retry and allows at most 512 extra bytes on confirmation when key prefixes grow from 8 to 1,024 bytes. `changed_row_heights_still_refill_a_nested_window_at_rest` halves the row height without moving the clip and checks the new rows and extent.
+
+Standard-library builds expose the desktop move. Without `WINDOWS`,
+`CoreEngine` returns false before looking up the node.
+On a desktop with no input or presentation pending, record travel inside
+the measured quiet interval in both the row anchor and the observed offset.
+Keep the mounted rows and the same revision. Measure travel for jump detection,
+directional lead and retention from the last measured window. Use that same
+origin to exclude retained rows from the quiet interval. Preparing the current
+position on resize counts as zero travel and resets the origin. Check visible rows
+and offsets in both directions against reporting every step
+(`quiet_steps_keep_the_reader_and_refill_from_the_last_report`).
+A listener, pending measurement, end following or travel outside the physical
+range takes the ordinary report.
+Check that a buffered step keeps its revision and a scroll handler sees every step
+(`seeded_nested_scroll_matches_a_full_frame_and_preserves_input`,
+`buffered_steps_still_dispatch_scroll_handlers`).
 
 At the first AppKit viewport report, a list at either document edge can spend one eighth of the clipped viewport on the other side. Count a clip in the leading or trailing padding at the corresponding row edge for both mounting and the quiet interval. Keep its reported offset in document coordinates. The first movement can then exceed one viewport before the worker replies. Require the extra space to fit at least one estimated row. Keep the declared initial item count until the port is known. Lists that follow the end or handle either reach event keep the usual buffer. When the reported position is at either edge, exclude up to one eighth of a viewport of excess lead from the quiet interval. Count only lead beyond the usual viewport. This keeps the reserve from delaying a refill on gradual acceleration. `first_clip_step_has_a_bounded_reserve_at_either_mac_list_edge` checks both directions, the initial count, the exclusions and the refill threshold. With four points of leading padding and eight of trailing padding, `mac_opening_reserve_counts_the_padding_at_both_edges` checks an 819-point first movement of a 728-point viewport with 36-point rows. It mounts 43 rows without a scroll handler and 54 with one.
 

@@ -78,18 +78,17 @@ pub(super) fn emit_face(out: &mut String, transform: bool) {
 }
 
 pub(super) fn emit_shadow(out: &mut String, hooks: &super::SwiftHooks) {
-    if !hooks.gestures {
-        return;
-    }
+    return_if!(!hooks.gestures);
     out.push_str("@MainActor @inline(__always) func syncGestureShadow(_ host: GestureSessionHost, _ node: UInt64, _ transform: CATransform3D) {\n");
     out.when(hooks.box_shadow, "  guard let id = UInt32(exactly: node) else { return }\n  host.sessionView?.syncBoxShadowTransform(id, transform)\n");
     out.push_str("}\n");
 }
 
-pub(super) fn emit_pan(out: &mut String, layout_pan: LayoutPan) {
-    out.when(layout_pan == LayoutPan::Standard, "extension LayoutPan { @inline(__always) func scrollDirection(_ fallback: CGPoint) -> CGPoint { fallback } }\n");
+pub(super) fn emit_pan(out: &mut String, layout_pan: Option<LayoutPan>) {
+    out.when(layout_pan.is_some_and(|p| !p.axis), "extension LayoutPan { @inline(__always) func scrollDirection(_ fallback: CGPoint) -> CGPoint { fallback } }\n");
+    out.when(layout_pan.is_some_and(|p| !p.selection), "typealias PanSelection = ScrollPolicyPan\nextension LayoutPan {\n  @inline(__always) func captureSelection(at _: UIView?) {}\n  @inline(__always) var selecting: Bool { false }\n}\n");
     out.push_str("@MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {\n");
-    if layout_pan != LayoutPan::None {
+    if layout_pan.is_some() {
         out.push_str(
             r#"  if policy & 4 != 0, let generation = host.snapshot?.node(node)?.generation {
     return LayoutPan { [weak host] sample in

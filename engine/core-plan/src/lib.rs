@@ -27,15 +27,17 @@ pub mod baked;
 pub use code::{
     admit_clipboard, clipboard_command, clipboard_module, clipboard_writer_required,
     deferred_evaluation_order, derive_evaluation_order, native_action_entries,
-    resource_evaluation_order, wheel_consumption, ClipboardSite,
+    resource_evaluation_order, text_export_required, wheel_consumption, ClipboardSite,
 };
 mod code;
 #[cfg(any(exact_host_appkit, exact_key_routes))]
 pub use code::bubbling_keys;
+#[cfg(not(exact_core_no_std))]
+pub use code::declares_text_export;
 pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
     closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
-    has_press_action, literal_numbers, optional_displays,
+    has_press_action, literal_numbers, optional_displays, plain_list_border,
 };
 mod computed;
 pub mod paint;
@@ -45,7 +47,8 @@ pub use computed::{
     bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
     guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls, open_line_height,
     open_style_supported, parse_scalar_open, parse_scalar_open_with, solvers, themed_line_height,
-    BoundStyle, Declaration, GridLink, LineHeights, StyleLink, StyleUnit, SCALAR_STYLES,
+    BoundStyle, Declaration, GridLink, LineHeights, StyleLink, StyleUnit, StyleWrite,
+    SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -87,6 +90,8 @@ pub fn appkit_command(name: &str) -> bool {
 #[cfg(not(exact_core_no_std))]
 mod queries;
 
+const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
+
 /// The hybrid builder selects the same bridge for the emitter and the Android library.
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
 #[cfg(not(exact_core_no_std))]
@@ -105,8 +110,8 @@ pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::{
     bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row, file_inputs,
-    handles, mount_parents, needs_clips, needs_date_picker, needs_switch, node_bindings,
-    range_input, range_inputs, BindingKey, Site,
+    handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
+    node_bindings, range_input, range_inputs, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -122,11 +127,12 @@ pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSe
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 pub use state::{
-    boot_linked, boot_product, boot_selected, direct, geometry_bar, geometry_chrome,
-    geometry_hierarchy, geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking,
-    geometry_view, is_carryable_root_slot, mouse_record, needs_session, plain_text_root,
-    types_compatible, ActionError, Admitted, CarryReport, NativeBand, OwnerBlock, Session,
-    TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
+    boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
+    geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
+    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view, is_carryable_root_slot,
+    mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
+    Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
+    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
 pub use vocab::Column as StyleColumn;
@@ -206,8 +212,8 @@ pub use links::{
 pub(crate) use links::{forest, held};
 pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
-    family as theme_family, fixed_literal as theme_fixed_literal,
-    fixed_scalar as theme_fixed_scalar, FULL_THEME,
+    fixed_literal as theme_fixed_literal, fixed_scalar as theme_fixed_scalar, generic_font_stack,
+    FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -534,37 +540,10 @@ impl Links {
             }
             let selected = SELECT & self.property_mask;
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
-            #[cfg(feature = "desktop-audio")]
             if host == AdmissionHost::Portable
-                && self.native.is_some_and(|tables| match key {
-                    "handlers.event.ended" | "handlers.event.error" => tables.desktop_audio,
-                    "command.fastSeek" => tables.media_seek,
-                    "handlers.event.timeupdate" | "handlers.event.durationchange" => {
-                        tables.media_time
-                    }
-                    _ => false,
-                })
-            {
-                return Some(Lower::Metadata);
-            }
-            #[cfg(feature = "before-unload")]
-            if host == AdmissionHost::Portable
-                && key == "handlers.event.beforeunload"
-                && self.native.is_some_and(|tables| tables.before_unload)
-            {
-                return Some(Lower::Metadata);
-            }
-            #[cfg(feature = "range-text")]
-            if host == AdmissionHost::Portable
-                && key == "command.setRangeText"
-                && self.native.is_some_and(|tables| tables.range_text)
-            {
-                return Some(Lower::Metadata);
-            }
-            #[cfg(feature = "text-export")]
-            if host == AdmissionHost::Portable
-                && self.native.is_some_and(|tables| tables.text_export)
-                && key == "command.saveFile.text"
+                && self
+                    .native
+                    .is_some_and(|tables| tables.portable_metadata(key))
             {
                 return Some(Lower::Metadata);
             }
@@ -594,6 +573,7 @@ impl Links {
                         .then_some(Lower::Metadata)
                 })
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
+                    "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
@@ -722,7 +702,7 @@ mod terminal;
 mod translate;
 use rows::Sources;
 pub use tags::needs_conditional_descriptions;
-pub use translate::mount_order;
+pub use translate::{href, mount_order, valid_href_scheme};
 
 use exact_core::layout_seam::Constraints;
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};

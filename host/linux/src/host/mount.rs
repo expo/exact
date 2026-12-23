@@ -132,6 +132,9 @@ where
             deliveries: 0,
             search: |direction, from, stops| nearest(direction, from, stops.iter().copied()),
             pictures: None,
+            #[cfg(feature = "web-reads")]
+            stills: false,
+            sampling: Default::default(),
             given: HashMap::new(),
             keyboard: None,
             typing: None,
@@ -141,6 +144,7 @@ where
             ring: true,
             slop: TOUCH_SLOP,
             pressed: None,
+            click_canceled: false,
             #[cfg(feature = "slider")]
             slider: None,
             contact: None,

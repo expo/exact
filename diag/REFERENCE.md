@@ -2181,7 +2181,7 @@ Failing input:
 
 Its record:
   error[build.stamp-refused] finding: The app cannot be stamped onto the prebuilt iOS development host
-    app is not stampable onto prebuilt iOS development host: manifest_native_binary: `worlds` requires a native iOS binary
+    app is not stampable onto prebuilt iOS development host: world_unlinked: build a standalone app on macOS to link the Rust game crates in `worlds`
     lost      No iOS development bundle was stamped.
     fix       Inspect structured blockers with --plan --json: exact build ios --plan --json [a step to complete]
     doc       diag/REFERENCE.md#build.stamp-refused
@@ -2271,7 +2271,7 @@ It has no machine-applicable fix: its fixes are steps to complete.
 No package producer is installed. finding, error; emitted by cli.
 
 ```text
-A successful plan can have blockers. A build requires the requested platform packager. Run `exact build android --plan` to inspect the prerequisites.
+A successful plan can have blockers. A build requires the requested platform packager. Run `exact build <host> --plan` with the same target and profile to inspect the prerequisites.
 
 Failing input:
   --- app.contract

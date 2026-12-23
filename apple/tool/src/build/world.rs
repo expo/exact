@@ -62,9 +62,7 @@ fn contact_surfaces(
     manifest: &serde_json::Value,
     worlds: &BTreeMap<String, String>,
 ) -> std::result::Result<Vec<String>, (usize, String)> {
-    let Some(value) = manifest.pointer("/apple/twoFingerWorlds") else {
-        return Ok(vec![]);
-    };
+    let_or_return!(Some(value) = manifest.pointer("/apple/twoFingerWorlds") => Ok(vec![]));
     let names = value.as_array().ok_or_else(|| {
         (
             0,
@@ -122,9 +120,7 @@ pub(super) fn link_if_selected(
     out: &Path,
     args: &mut Vec<String>,
 ) -> Result<()> {
-    if worlds.is_empty() {
-        return Ok(());
-    }
+    return_if!(worlds.is_empty() => Ok(()));
     let rust_target = catalogue::target(simulator);
     let world_archive = build_archive(root, app_dir, worlds, rust_target, out)?;
     args.push(world_archive.display().to_string());
@@ -461,9 +457,7 @@ fn table_crate_with_dirs(
             let candidate = game_dir.join(rel);
             let text = fs::read_to_string(candidate.join("Cargo.toml")).ok()?;
             let doc: toml::Value = toml::from_str(&text).ok()?;
-            if package_name(&doc) == Some(package) {
-                return Some(candidate);
-            }
+            return_if!(package_name(&doc) == Some(package) => Some(candidate));
         }
         None
     };
@@ -533,8 +527,8 @@ fn table_crate_with_dirs(
     let dir = out.join("world-table");
     fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let written = toml::to_string(&manifest).map_err(|e| e.to_string())?;
-    fs::write(dir.join("Cargo.toml"), written).map_err(|e| e.to_string())?;
-    fs::write(dir.join("lib.rs"), table_source(worlds)?).map_err(|e| e.to_string())?;
+    fs::write(dir.join("Cargo.toml"), written)?;
+    fs::write(dir.join("lib.rs"), table_source(worlds)?)?;
     // Start resolution from the app's own lockfile when present so its world
     // packages resolve offline; fall back to the game workspace's lockfile (LLP 1221.000 D1.2, D3.3).
     let lock = [app_dir.join("Cargo.lock"), root.join("game/Cargo.lock")]
@@ -542,7 +536,7 @@ fn table_crate_with_dirs(
         .find(|p| p.is_file());
     if let Some(lock) = lock {
         if !dir.join("Cargo.lock").exists() {
-            fs::copy(&lock, dir.join("Cargo.lock")).map_err(|e| e.to_string())?;
+            fs::copy(&lock, dir.join("Cargo.lock"))?;
         }
     }
     Ok((dir.join("Cargo.toml"), world_dirs))
@@ -611,9 +605,8 @@ fn xcrun(args: &[impl AsRef<std::ffi::OsStr>], paths: &[&Path]) -> Result<String
 
 #[cfg(target_os = "macos")]
 fn prelink(archive: &Path, target: &str, out_dir: &Path) -> Result<(PathBuf, BTreeSet<String>)> {
-    let Some((arch, platform, min_version, sdk_name)) = darwin_platform(target) else {
-        return Err(format!("unsupported Darwin platform target: {target}").into());
-    };
+    let_or_return!(Some((arch, platform, min_version, sdk_name)) = darwin_platform(target) =>
+        Err(format!("unsupported Darwin platform target: {target}").into()));
     let sdk_version = xcrun(&["--sdk", sdk_name, "--show-sdk-version"], &[])
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -723,8 +716,7 @@ pub(super) fn build_archive_with_options(
         fs::write(
             crate_dir.join("lib.rs"),
             table_source_with_shaders(worlds, &baked, &baked_assets)?,
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
     }
     let manifest_path = app_dir.join("app.json");
     let two_contacts = if target.contains("apple-ios") && manifest_path.is_file() {
@@ -806,9 +798,7 @@ pub fn link_swift_product(
     executable: &Path,
     worlds: bool,
 ) -> Result<()> {
-    if cfg!(target_os = "macos") || !worlds {
-        return run_swift(args, out).map(drop);
-    }
+    return_if!(cfg!(target_os = "macos") || !worlds => run_swift(args, out).map(drop));
     args.extend(world_link_flags());
     run_swift(args, out)?;
     let globals = xcrun(&["llvm-nm", "-gU", "-j"], &[executable])?;

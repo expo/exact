@@ -59,6 +59,33 @@ component App
 }
 
 #[test]
+fn geometry_insets_combine_independent_targets_in_either_order() {
+    let source = r#"
+type Insets = { top: number }
+type Region = { active: bool }
+type Corners = { safeAreaCorners: Insets? }
+type Edges = { safeArea: Insets? }
+type Card = { observations: Corners? }
+type Page = { observations: Edges?, regions: Region[]? }
+component App
+  resource card = exactGeometry("card") as shape FIRST
+  resource page = exactGeometry("page") as shape SECOND
+  view
+    column id="page"
+      text "Contents" id="card"
+"#;
+    for (first, second) in [("Card", "Page"), ("Page", "Card")] {
+        let plan =
+            contract::compile(&source.replace("FIRST", first).replace("SECOND", second)).unwrap();
+        let fixed = owner_policy(&plan);
+        let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+        assert!(fixed.enabled && fixed.regions && fixed.reserved);
+        assert!(loaded.controller && loaded.regions && loaded.reserved);
+        assert!(!fixed.view_geometry && !fixed.inset_padding && !loaded.padding);
+    }
+}
+
+#[test]
 fn geometry_resource_selects_native_chain_only_for_an_explicit_reader() {
     let plan = contract::compile(
         r#"
@@ -325,7 +352,7 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
                 "route != 0 && usesLoadedOwners(view)",
                 "func usesOwnerViewport(_ view: SessionView) -> Bool { usesLoadedOwners(view, routed: true) }",
                 "func usesScrollTerms(_ view: SessionView) -> Bool { usesLoadedOwners(view) }",
-                "view.scheduleOwnerReport(c)",
+                "view.scheduleOwnerReport(c, layout: layout)",
                 "exact_session_next_view_geometry(",
                 "exact_session_update_view_geometry(",
                 "FoldHost.sampleRegions(of: view",
@@ -350,6 +377,7 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
 fn view_observations_select_only_requested_native_measurements() {
     for (field, selected) in [
         ("safeArea", false),
+        ("safeAreaCorners", false),
         ("systemMinimumLayoutMargins", false),
         ("layoutMargins", true),
         ("layoutMarginsCorners", true),
@@ -371,6 +399,11 @@ component App
             .replace("FIELD", field),
         )
         .unwrap();
+        let regions = field == "safeAreaCorners" || selected && field != "readableContentGuide";
+        let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+        assert!(loaded.controller, "{field}");
+        assert_eq!(loaded.regions, regions, "{field}");
+        assert_eq!(owner_policy(&plan).regions, regions, "{field}");
         let hooks = crate::build::swift_hooks::SwiftHooks {
             owner: owner_policy(&plan),
             viewport: true,
@@ -472,6 +505,11 @@ fn controller_minimum_selects_only_the_controller_writer() {
     for (input, enabled) in [
         ("", false),
         (r#"-exact-layout-margins="2""#, false),
+        (r#"-exact-additional-safe-area="20px""#, false),
+        (
+            r#"navigationKey="route" -exact-additional-safe-area="20px""#,
+            true,
+        ),
         (
             r#"-exact-respects-system-minimum-layout-margins="false""#,
             true,
@@ -486,7 +524,7 @@ fn controller_minimum_selects_only_the_controller_writer() {
         ),
     ] {
         let plan = contract::compile(&format!(
-            "component App\n  view\n    column {input}\n      text \"Body\"\n"
+            "component App\n  view\n    main navigationKey=\"root\"\n      column {input}\n        text \"Body\"\n"
         ))
         .unwrap();
         let hooks = crate::build::swift_hooks::SwiftHooks {
@@ -687,4 +725,71 @@ component App
         assert_eq!(out.contains("func syncRouteBarSettings("), enabled);
         assert!(!out.contains("UIArrangementViewController"));
     }
+}
+
+#[test]
+fn reserved_regions_select_the_allocation_without_the_hierarchy() {
+    let source = r#"
+type Region = { active: bool }
+type Box = { available: bool, regions: Region[]? }
+component App
+  resource box = exactGeometry("probe") as shape Box
+  view
+    text `${box.available}` id="probe"
+"#;
+    for enabled in [true, false] {
+        let source = source.replace(
+            ", regions: Region[]?",
+            if enabled { ", regions: Region[]?" } else { "" },
+        );
+        let policy = owner_policy(&contract::compile(&source).unwrap());
+        assert_eq!(policy.reserved, enabled);
+        assert_eq!(policy.samples_bands(), enabled);
+        assert_eq!(policy.enabled, enabled);
+        assert!(!policy.chain && !policy.keyboard_guide && !policy.regions);
+    }
+}
+
+#[test]
+fn routed_grouped_lists_read_controller_margins_without_custom_insets() {
+    for (style, section, expected) in [
+        ("plain", "", false),
+        ("grouped", "", true),
+        ("grouped", "loop", true),
+        ("inset-grouped", "", true),
+        ("inset-grouped", "margin-top=12", true),
+    ] {
+        let source = r#"
+routes nav:
+  home "/"
+component App:
+  action back:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationScroll="places" position="absolute" inset=0:
+          header:
+            text "Places" role="heading" aria-level=1
+          list id="places" listStyle="STYLE" height=300:
+            BODY
+"#;
+        let body = if section == "loop" {
+            "for n in range(2) key=n:\n              section:\n                row height=52".into()
+        } else {
+            format!("section {section}:\n              row height=52")
+        };
+        let plan =
+            contract::compile(&source.replace("STYLE", style).replace("BODY", &body)).unwrap();
+        let fixed = owner_policy(&plan);
+        let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+        assert_eq!(fixed.reports_owners(), expected, "{style}");
+        assert_eq!(loaded.controller, expected, "{style}");
+        assert!(!loaded.scroll_credit && !loaded.padding && !loaded.regions);
+    }
+    let standalone = contract::compile(
+        "component App:\n  view:\n    list listStyle=\"inset-grouped\":\n      section:\n        row height=52\n",
+    ).unwrap();
+    assert!(!owner_policy(&standalone).reports_owners());
+    assert!(!exact_apple_session::inset_readers::inset_readers(&standalone).controller);
 }

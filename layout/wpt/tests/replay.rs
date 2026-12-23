@@ -191,8 +191,37 @@ mod seeds {
         let limits = quirks(crate::findings::flex_percentages::LIMITS);
         let wrappers = quirks(crate::findings::flex_percentages::WRAPPERS);
         let scripted = |body: &str| format!("<!doctype html>{HARNESS}{body}");
+        let absolute = scripted(crate::findings::flex_relayout::ABSOLUTE);
         let field = scripted(crate::findings::flex_text_fields::CHANGE);
         let auto_height = scripted(crate::findings::flex_relayout::AUTO);
+        let columns = page(
+            "",
+            "",
+            r#"<div id="log"></div>"#,
+            &crate::findings::flex_lines::COLUMNS.replace(r#", "column-reverse""#, ""),
+        );
+        let minimums = scripted(crate::findings::flex_basis::MINIMUMS);
+        let groups = scripted(&format!(
+            "{}{}",
+            crate::findings::block_in_inline::TEMPLATE,
+            crate::findings::block_in_inline::COPY,
+        ));
+        let lost_edge = |name, class: &str| Seed {
+            believed: groups.replace(
+                "</style>",
+                &format!(".{class} span {{ border-left-width:3px !important }}</style>"),
+            ),
+            ..same(name, groups.clone(), "reading-differs")
+        };
+        let clones = page(
+            "",
+            "",
+            &crate::findings::flex_basis::CASES.replace(".unit {", ".unit { width:17px;"),
+            &crate::findings::flex_basis::CLONES
+                .replace(r#", "tall""#, "")
+                .replace("false, ", "")
+                .replace(r#""auto", "#, ""),
+        );
         let empty_grid = scripted(crate::findings::grid_position::EMPTY);
         let lists = scripted(crate::findings::containment::LISTS);
         let graphic = simple(
@@ -262,6 +291,56 @@ mod seeds {
         let pair = r#"<div class="t" style="height:10px" data-expected-height="10"></div><div class="t" id="u" data-expected-height="0"></div>"#;
         vec![
             same("control", control.clone(), "pass"),
+            same("flex-minimums", minimums.clone(), "pass"),
+            Seed {
+                edit: Some(("width:32px;", "width:40px;")),
+                ..same("changed-flex-offer", minimums, "reading-differs")
+            },
+            same("split-inline-copy", groups.clone(), "pass"),
+            lost_edge("original-inline-edge", "frame"),
+            lost_edge("copied-inline-edge", "line"),
+            Seed {
+                edit: Some((
+                    "body>:nth-child(3)>:nth-child(2)>:nth-child(1)>:nth-child(1){all:revert!important;",
+                    "body>:nth-child(3)>:nth-child(2)>:nth-child(1)>:nth-child(1){all:revert!important;max-height:35px!important;",
+                )),
+                ..same("clamped-copy", groups, "reading-differs")
+            },
+            same("content-basis-clones", clones.clone(), "pass"),
+            Seed {
+                edit: Some(("flex-basis:content!important;", "flex-basis:auto!important;")),
+                ..same("lost-content-basis", clones, "reading-differs")
+            },
+            same("constructed-columns", columns.clone(), "pass"),
+            Seed {
+                edit: Some((
+                    "</head>",
+                    r#"<script>window.addEventListener("load", () => {
+                        const output = document.createElement("style");
+                        output.textContent = "html{}\n";
+                        document.head.appendChild(output);
+                    });</script></head>"#,
+                )),
+                ..same("harness-output-styles", columns.clone(), "pass")
+            },
+            Seed {
+                edit: Some((
+                    "min-height:min-content!important;",
+                    "min-height:min-content!important;width:bogus!important;",
+                )),
+                ..same("dropped-column-width", columns.clone(), "reading-differs")
+            },
+            Seed {
+                edit: Some(("<style>body>", "<style>body>:nth-child(X){}body>")),
+                ..same("dropped-column-rule", columns.clone(), "reading-differs")
+            },
+            Seed {
+                name: "constructed-column-minimum",
+                original: columns.clone(),
+                believed: columns,
+                edit: Some(("min-height:min-content!important;", "min-height:0px!important;")),
+                status: "reading-differs",
+            },
             same("flex-padding-before-load", scripted(crate::findings::flex_relayout::PADDING), "pass"),
             same("input-value", field.clone(), "pass"),
             Seed {
@@ -269,6 +348,11 @@ mod seeds {
                 ..same("lost-input-value", field, "reading-differs")
             },
             same("remove-flex-items", scripted(crate::findings::flex_relayout::REMOVE), "pass"),
+            same("absolute-border", absolute.clone(), "pass"),
+            Seed {
+                edit: Some((r#"borderWidth = "7px""#, r#"borderWidth = "6px""#)),
+                ..same("stale-absolute-border", absolute, "reading-differs")
+            },
             same("flex-auto-height", auto_height.clone(), "pass"),
             Seed {
                 edit: Some(("body.fit>.frame{height:auto!important}", "")),
@@ -422,6 +506,15 @@ mod seeds {
                         r#"<style>.box::before {content:'';display:block;width:10px;height:20px}</style>"#,
                         r#"<div style="width:40px;height:40px;position:relative"><div id="t" class="box" style="display:table;position:absolute;inset:5px;justify-self:stretch" data-expected-width="30" data-expected-height="20"></div></div>"#,
                     ),
+                    "reading-differs",
+                )
+            },
+            same("centered-caption-block", simple("", crate::findings::STRETCHED_CAPTION), "pass"),
+            Seed {
+                edit: Some(("justify-items:center;", "justify-items:start;")),
+                ..same(
+                    "shifted-caption-block",
+                    simple("", crate::findings::STRETCHED_CAPTION),
                     "reading-differs",
                 )
             },

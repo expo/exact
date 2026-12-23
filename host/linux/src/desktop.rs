@@ -678,7 +678,7 @@ impl WindowState {
         let receipt = receipt.filter(|_| ground.can_present());
         ground.pending.set(receipt);
         self.ground.queue_draw();
-        if frame.activation {
+        if frame.expedite {
             native::draw_input(self.window.upcast_ref());
         }
         Ok(())
@@ -867,11 +867,7 @@ fn show<const MOTION: bool, H: Http + 'static>(
     let mut options = Options::single(&app, &plan, entry, dev);
     options.motion::<MOTION>(&plan);
     #[cfg(feature = "wayland-desktop")]
-    if !MOTION
-        && !dev
-        && options.entry.url() == "/"
-        && std::env::var_os("EXACT_WAYLAND").is_some_and(|s| s == "direct")
-    {
+    if direct::try_root::<MOTION>(&options.entry, dev) {
         options.prepare_direct(&plan, &app.id);
         if options.direct_id.is_some() {
             options.first = direct::First::lower(&plan);
@@ -986,11 +982,7 @@ fn window(
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     #[cfg(feature = "wayland-desktop")]
-    if options.direct_id.is_some()
-        && !options.dev
-        && options.gesture.is_none()
-        && std::env::var_os("EXACT_WAYLAND").is_some_and(|s| s == "direct")
-    {
+    if options.direct_id.is_some() && options.gesture.is_none() && direct::requested(options.dev) {
         if let Some(display) = wayland_client::Connection::connect_to_env()
             .ok()
             .and_then(direct::prepare)
@@ -1153,14 +1145,11 @@ async fn session(
         let _ = close.unbounded_send(Ok(()));
         glib::Propagation::Stop
     });
+    let context = window.pango_context();
     let font = text::Font {
         row: text::theme_row(options.skip_theme_row),
-        round: window.pango_context().is_round_glyph_positions(),
-        description: window
-            .pango_context()
-            .font_description()
-            .unwrap_or_default()
-            .to_string(),
+        round: context.is_round_glyph_positions(),
+        theme: Some(context.font_description().unwrap_or_default()),
     };
     #[cfg(feature = "activities")]
     let companion = options
@@ -1172,6 +1161,10 @@ async fn session(
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
     let channels = worker::Channels {
+        opening: None,
+        open_web: Box::new(|url| {
+            glib::idle_add_once(move || entry::launch(&url, None));
+        }),
         scale: window.scale_factor(),
         drain_on_close: options.drain_on_close,
         system,

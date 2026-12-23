@@ -53,6 +53,42 @@ fn seeded_archive_limit_covers_tar_and_gzip_bytes() {
 }
 
 #[test]
+fn seeded_windows_android_builder_requires_a_native_host_and_recipe() {
+    let tmp = tempfile::tempdir().unwrap();
+    let request = Pack {
+        directory: tmp.path().join("stage"),
+        origin: tmp.path().join("origin"),
+        commit: "b".repeat(40),
+        target: "x86_64-pc-windows-msvc".into(),
+    };
+    let stage = &request.directory;
+    fs::create_dir_all(stage.join("dex")).unwrap();
+    fs::write(stage.join("dex/classes.dex"), b"dex").unwrap();
+    let pack = || pack_component_verified(&request, Component::AndroidBuilder, BTreeMap::new());
+    assert!(pack().is_err());
+    fs::write(stage.join("unsigned.apk"), b"recipe").unwrap();
+    assert!(pack().is_err());
+    fs::create_dir(stage.join("unstripped")).unwrap();
+    let library = stage.join("unstripped/libexact_android.so");
+    fs::write(
+        &library,
+        build_elf64(3, 183, 16384, true, &["libc.so"], None, None),
+    )
+    .unwrap();
+    pack().unwrap();
+    let variant = stage.join("counter");
+    fs::create_dir_all(variant.join("unstripped")).unwrap();
+    fs::copy(&library, variant.join("unstripped/libexact_android.so")).unwrap();
+    fs::copy(stage.join("unsigned.apk"), variant.join("unsigned.apk")).unwrap();
+    assert!(pack().is_err());
+    fs::create_dir(variant.join("dex")).unwrap();
+    fs::write(variant.join("dex/classes.dex"), b"dex").unwrap();
+    pack().unwrap();
+    fs::write(library, b"invalid").unwrap();
+    assert!(pack().is_err());
+}
+
+#[test]
 fn seeded_windows_pack_requires_verified_exe_entries() {
     let tmp = tempfile::tempdir().unwrap();
     let stage = tmp.path().join("stage");
@@ -537,8 +573,8 @@ fn seeded_ios_templates_admit_only_their_own_executables() {
     }
     let manifest = |other: &str| {
         let record = serde_json::json!({"hosts": [
-            {"bundle_dir":first, "executable_name":"Engine"},
-            {"bundle_dir":other, "executable_name":"Engine"}
+            {"bundle_dir":first, "executable_name":"Engine", "executable_sha256":crate::digest(&binary)},
+            {"bundle_dir":other, "executable_name":"Engine", "executable_sha256":crate::digest(&binary)}
         ]});
         fs::write(root.join("apple/manifest.json"), record.to_string()).unwrap();
     };
@@ -620,7 +656,11 @@ fn seeded_ios_dev_and_sim_hosts_enforce_platform_unsigned_and_cross_host_install
     fs::create_dir_all(dev_stage.join("apple/dev-device/App.app")).unwrap();
     fs::write(
         dev_stage.join("apple/manifest.json"),
-        r#"{"schema_version":1,"hosts":[{"bundle_dir":"apple/dev-device/App.app","executable_name":"App"}]}"#,
+        serde_json::json!({"schema_version":1,"hosts":[{
+            "bundle_dir":"apple/dev-device/App.app", "executable_name":"App",
+            "executable_sha256":crate::digest(&ios_unsigned),
+        }]})
+        .to_string(),
     )
     .unwrap();
     fs::write(dev_stage.join("apple/dev-device/ledger.json"), "{}\n").unwrap();
@@ -667,7 +707,11 @@ fn seeded_ios_dev_and_sim_hosts_enforce_platform_unsigned_and_cross_host_install
     fs::create_dir_all(sim_stage.join("apple/dev-sim/App.app")).unwrap();
     fs::write(
         sim_stage.join("apple/manifest.json"),
-        r#"{"schema_version":1,"hosts":[{"bundle_dir":"apple/dev-sim/App.app","executable_name":"App"}]}"#,
+        serde_json::json!({"schema_version":1,"hosts":[{
+            "bundle_dir":"apple/dev-sim/App.app", "executable_name":"App",
+            "executable_sha256":crate::digest(&sim_unsigned),
+        }]})
+        .to_string(),
     )
     .unwrap();
     fs::write(sim_stage.join("apple/dev-sim/App.app/App"), &sim_unsigned).unwrap();
@@ -891,7 +935,7 @@ fn seeded_ios_module_kit_checks_inventory_and_target_without_replacing_the_host(
         refuse("a complete module kit with no listed template");
         let listed = serde_json::json!({
             "commit": commit, "target": target,
-            "hosts": [{"bundle_dir": "apple/Hello.app", "executable_name": "Hello"}]
+            "hosts": [{"bundle_dir": "apple/Hello.app", "executable_name": "Hello", "executable_sha256": crate::digest(&executable)}]
         });
         fs::write(&manifest, listed.to_string()).unwrap();
         verify().expect("complete SDK kit and host");
