@@ -127,6 +127,7 @@ pub(super) fn native_paragraph<const SELECT: u32>(
 /// UIKit paints these fills directly on one box. A border or unequal
 /// radii would put part of the paint in a separate layer.
 pub(super) fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
+    use PropId::{AccessibilityElementsHidden, TestId};
     use StyleId::*;
     if n.node_type != NodeType::View as u8 || !n.handlers.is_empty() {
         return false;
@@ -135,6 +136,7 @@ pub(super) fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
     let mut count = 0;
     for b in node_bindings(p, n).filter(|b| b.written) {
         match b.style_id() {
+            None if b.is_prop(TestId) || b.is_prop(AccessibilityElementsHidden) => {}
             Some(Filter) if b.direct_text(p).is_some() => {}
             Some(Width | Height | BackgroundColor | AlignSelf | Opacity) => {}
             Some(
@@ -143,11 +145,18 @@ pub(super) fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
                 | BorderRadiusBottomRight
                 | BorderRadiusBottomLeft,
             ) => {
-                let code = p.code_at(b.expr);
-                if corner.as_ref().is_some_and(|prev| prev != &code) {
+                // Percentages resolve against each axis and can produce an ellipse.
+                let Some(radius) = crate::literal_value(p, &b) else {
+                    return false;
+                };
+                if radius
+                    .as_str()
+                    .is_some_and(|s| s.contains('%') || crate::theme::any_token(p, s).is_some())
+                    || corner.as_ref().is_some_and(|prev| prev != &radius)
+                {
                     return false;
                 }
-                corner = Some(code);
+                corner = Some(radius);
                 count += 1;
             }
             _ => return false,
