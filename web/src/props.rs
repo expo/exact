@@ -116,6 +116,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::ImageSource => Attribute("src", Printer::Image, Target::Image),
         P::Decoding => Attribute("decoding", Printer::String, Target::Image),
         P::DefaultSurface => Inert("the browser paints its default popover surface"),
+        P::ProgressiveBlurRadius => Elsewhere("a rule sets the radius of the material's layer"),
         P::GlassGroup => Inert("a glass group draws nothing and changes no layout off Apple hosts"),
         P::SafeAreaExtend => Inert("the browser paints the image within its authored box"),
         P::Loading => Attribute("loading", Printer::String, Target::Image),
@@ -553,13 +554,18 @@ pub(crate) fn offsets(plan: &Plan) -> bool {
     })
 }
 
+fn material(binding: &exact_plan::BindingsRow) -> bool {
+    [PropId::BackgroundMaterial, PropId::ProgressiveBlurRadius]
+        .into_iter()
+        .any(|id| crate::grouped::is_prop(binding, id))
+}
+
 /// The document's markup already holds everything this binding can show.
 pub(crate) fn fixed_markup(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
     inert_binding(binding)
         || dataset(binding)
         || crate::bindings::fixed_style(plan, binding)
-        || crate::grouped::is_prop(binding, PropId::BackgroundMaterial)
-            && !crate::active::reads_changing_state(plan, binding.expr)
+        || material(binding) && !crate::active::reads_changing_state(plan, binding.expr)
 }
 
 pub(crate) fn live(plan: &Plan) -> bool {
@@ -576,8 +582,7 @@ pub(crate) fn live(plan: &Plan) -> bool {
                     Some(PropId::Editable | PropId::RetainFocus)
                 )
                 && crate::active::reads_state(plan, b.expr))
-                || crate::grouped::is_prop(&b, PropId::BackgroundMaterial)
-                    && crate::active::reads_changing_state(plan, b.expr)
+                || material(&b) && crate::active::reads_changing_state(plan, b.expr)
                 || (dataset(&b) && crate::active::depends(plan, b.expr))
         })
 }
@@ -658,9 +663,14 @@ pub(crate) fn attribute(
     }
     if id == PropId::BackgroundMaterial {
         let name = value.as_str();
-        return Ok(optional(paint_parts::material(plan, name)?, || {
+        return Ok(optional(paint_parts::material(plan, name, tag)?, || {
             html_attribute("data-exact-material", name.unwrap_or_default())
         }));
+    }
+    if id == PropId::ProgressiveBlurRadius {
+        let radius = value.as_float().or(value.as_int().map(|n| n as f64));
+        let radius = paint_parts::blur_radius(plan, radius)?;
+        return Ok(html_attribute("data-exact-blur", &radius));
     }
     if id == PropId::Dataset {
         let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
@@ -967,8 +977,11 @@ pub(crate) fn expression_scoped(
             .map(|text| Ok(format!("'{name}':{}", crate::resource::quote(&text))))
             .unwrap_or_else(|| Err(format!("property {} has no site value", id.name())));
     }
-    if id == PropId::BackgroundMaterial {
-        return paint_parts::live_material(plan, code, scope);
+    if matches!(
+        id,
+        PropId::BackgroundMaterial | PropId::ProgressiveBlurRadius
+    ) {
+        return paint_parts::live_material(plan, id, code, scope, tag);
     }
     if tag == "a" && ns == super::nodes::HTML {
         let target_lit = direct(plan, site, PropId::Target);
