@@ -80,31 +80,26 @@ pub(crate) fn field<'a>(shapes: &'a Shapes, shape: &str, name: &str) -> Option<(
     fields.get(i).map(|(_, ty)| (i, ty))
 }
 
-/// The compiler shapes an app builds as it builds its own: the Media
-/// Session's `MediaMetadata`, by the API's constructor (LLP 1098 D1), and a
-/// textarea's `TextDecorations` with its spans (LLP 1114.007), a
-/// Markdown node's `AtomFace` (LLP 1045.000 D2), and a capture's `clip=`
-/// as Geometry's `DOMRect` (LLP 1020.002 D7).
+/// Compiler records that follow the same construction and update rules as
+/// app records (LLP 1249 D2). A `Picked` value carries metadata only.
 pub const COMPILER_RECORDS: &[&str] = &[
     "MediaMetadata",
     "TextDecorations",
     "TextDecorationSpan",
     "AtomFace",
     "DOMRect",
+    "Picked",
 ];
 
-/// Whether `name(…)` builds a record: a shape the app declares or one of
-/// [`COMPILER_RECORDS`], never another compiler shape (`Router`,
-/// `Geometry`) or a `fn`.
+/// Whether this shape has a constructor and supports record updates.
 pub fn is_record_call(name: &str, shapes: &Shapes) -> bool {
-    record_name(name, shapes) && !shapes.fns.contains_key(name)
+    (shapes.declared.contains(name) || COMPILER_RECORDS.contains(&name))
+        && !shapes.fns.contains_key(name)
 }
 
-fn record_name(name: &str, shapes: &Shapes) -> bool {
-    shapes.declared.contains(name) || COMPILER_RECORDS.contains(&name)
-}
-
-/// Whether this call resolves to the constructor in its lexical scope.
+/// Whether this call resolves to the constructor in its lexical scope. A
+/// binding of the name takes a call without arguments, and a positional call
+/// beside a compiler record.
 pub fn builds_record(
     name: &str,
     args: &[Expr],
@@ -112,10 +107,16 @@ pub fn builds_record(
     scope: &Scope,
     shapes: &Shapes,
 ) -> bool {
-    record_name(name, shapes)
-        && contract_syntax::scope::record_call(args, shapes.fns.contains_key(name), || {
-            scope.call_binding(name, span, shapes).is_some()
-        })
+    is_record_call(name, shapes)
+        && (!args.is_empty() && constructs(name, args, shapes)
+            || scope.call_binding(name, span, shapes).is_none())
+}
+
+/// Declared shapes own their names. Compiler records require named fields,
+/// so a positional call can still bind an action with the same name.
+pub fn constructs(name: &str, args: &[Expr], shapes: &Shapes) -> bool {
+    is_record_call(name, shapes)
+        && (shapes.declared.contains(name) || matches!(args.first(), Some(Expr::NamedArg(..))))
 }
 
 /// How each `base with { ... }` resolved its nominal shape, by its span
@@ -221,11 +222,6 @@ pub(crate) fn infer_fields(
     shapes: &Shapes,
     mode: Fields<'_>,
 ) -> Result<Ty, TypeError> {
-    let generated_key = match mode {
-        Fields::Add(key) => Some(key),
-        _ => None,
-    };
-    let fields = &shapes.map[shape];
     let base = base(args);
     if let Some(stray) = args
         .iter()
@@ -258,19 +254,20 @@ pub(crate) fn infer_fields(
     }
     let given = check_named_fields(shape, args, scope, shapes, mode)?;
     if base.is_none() && !matches!(mode, Fields::Set(_) | Fields::Update) {
-        let missing: Vec<&str> = fields
-            .iter()
-            .enumerate()
-            .filter(|(i, (f, _))| Some(f.as_str()) != generated_key && !given[*i])
-            .map(|(_, (f, _))| f.as_str())
-            .collect();
+        let mut missing = Vec::new();
+        let mut optional = matches!(mode, Fields::Record);
+        for ((name, ty), present) in shapes.map[shape].iter().zip(given) {
+            if !present && !matches!(mode, Fields::Add(key) if key == name) {
+                missing.push(name.as_str());
+                optional &= matches!(ty, Ty::Option(_));
+            }
+        }
         if !missing.is_empty() {
-            let fields = missing
-                .iter()
-                .map(|f| format!("`{f}`"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let message = if matches!(mode, Fields::Record) {
+            let fields = format!("`{}`", missing.join("`, `"));
+            let message = if optional {
+                let args = missing.join("=none, ");
+                format!("`{shape}(…)` is missing {fields}. For unknown values, add `{args}=none`.")
+            } else if matches!(mode, Fields::Record) {
                 format!(
                     "{} {} missing from `{shape}(…)`. Supply fields with no declared default or use `base with {{ field: value }}` to copy the rest from `base`",
                     fields,
