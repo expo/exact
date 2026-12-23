@@ -167,8 +167,10 @@ fn refused_delivery_is_a_server_error() {
         .unwrap()
         .engine(snapshot::host())
         .unwrap();
-    assert!(engine.plan().nodes.is_empty() && engine.plan().regions.is_empty());
     engine.open(DETAIL).unwrap();
+    engine
+        .test_identifiers(None, |_, _, name| panic!("mounted {name}"))
+        .unwrap();
     let work = engine.take_work();
     assert!(server.request.as_ref().unwrap().project(&engine).is_err());
     let error = deliver(&mut engine, &work[0], Reply::Called(Ok(vec![]))).unwrap_err();
@@ -246,7 +248,13 @@ fn guard_redirects_before_any_request() {
 
 #[test]
 fn static_redirects_and_client_routes_bypass_the_engine() {
-    let source = edit("type Reply", "  login \"/login\" render=client\n  redirect \"/old/:id\" -> detail status = 301\n  redirect \"/gone\" -> list status = 308\n\ntype Reply");
+    let source = edit("type Reply", "  login \"/login\" render=client\n  redirect \"/old/:id: uint\" -> detail status = 301\n  redirect \"/gone\" -> list status = 308\n\ntype Reply");
+    let source = source
+        .replace(
+            "detail \"/items/:id\" render",
+            "detail \"/items/:id: uint\" ?edit: bool = false render",
+        )
+        .replace("route.params.id :", "`${route.params.id}` :");
     let server = server(&source);
     for (url, status, target) in [
         ("/old/7?q=blue", 301, DETAIL),
@@ -264,7 +272,24 @@ fn static_redirects_and_client_routes_bypass_the_engine() {
             (status, Some(target))
         );
     }
+    for url in [
+        "/old/abc",
+        "/old/7?q=%zz",
+        "/old/7?x=a b",
+        "/old/7?x=é",
+        "/old/7?%zz=bad",
+        "/old/7?x=%zz",
+        "/old/7?edit=wrong",
+        "/old/7?q=one&q=two",
+        "//old/7",
+    ] {
+        let answer = render_compiled(&server, url, LIMITS, never).unwrap();
+        assert_eq!(answer.status, 400, "{url} {answer:?}");
+        assert!(answer.location.is_none());
+    }
     assert!(render_compiled(&server, "/login", LIMITS, never).is_none());
+    let (answer, _) = serve(&server, DETAIL, LIMITS, answers);
+    assert_eq!(document(answer).1, "7 first-answer second-answer List");
 }
 
 fn guarded() -> String {
@@ -458,6 +483,9 @@ fn a_persisted_guard_stays_in_the_browser() {
         "  state signedIn = false persist\n  state count",
     );
     assert!(render_compiled(&server(&source), DETAIL, LIMITS, never).is_none());
+    let unrelated = source.replace("when signedIn", "when count == 0");
+    let answer = render_compiled(&server(&unrelated), DETAIL, LIMITS, never).unwrap();
+    assert!(answer.refusal.unwrap().contains("client state"));
 }
 
 #[test]
@@ -497,6 +525,18 @@ fn browser_inputs_refuse_before_work() {
                 include_str!("../../apps/web-fixture/data/app.ts"),
             )
             .unwrap();
+            // Exercise the settlement check independently of the publication refusal.
+            let raw = contract::compile_path(&dir.path().join("app.contract")).unwrap();
+            let mut engine = snapshot::open_engine(&raw, DETAIL).unwrap();
+            let error = settle(
+                &mut engine,
+                DETAIL,
+                &BTreeSet::new(),
+                &mut Budget::new(LIMITS, &Instant::now),
+                &never,
+            )
+            .unwrap_err();
+            assert!(error.refusal.unwrap().contains("app calls"));
         }
         let refusal = match render(dir.path(), DETAIL, LIMITS, never) {
             Err(d) if name == "countLetters" => d[0].message.clone(),
@@ -509,6 +549,14 @@ fn browser_inputs_refuse_before_work() {
 #[test]
 fn published_assets_and_metadata_survive_removing_the_sources() {
     let source = edit("          text id", "          image \"assets/picture.svg\" alt=\"Picture\" width=16 height=16\n          text id font-family=\"Book\" color=\"#123456\"");
+    let source = source.replace(
+        r#"            text "List""#,
+        r##"            :hover:
+              color="#345678"
+            :focus-visible:
+              outline="2px solid #abcdef"
+            text "List""##,
+    );
     let dir = app(&format!(
         "font \"Book\":\n  100 900 = \"assets/Book.ttf\"\n{source}"
     ));
@@ -555,6 +603,11 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
         "color-scheme:dark",
         "@font-face",
         "#123456",
+        "data-exact-control=",
+        ":hover",
+        ":focus-visible",
+        "#345678",
+        "#abcdef",
         &assets[0],
         &assets[1],
     ] {
@@ -755,4 +808,85 @@ fn data_cannot_supply_markup_path_segments_or_headers() {
     );
     assert!(!answer.html.contains("<img"));
     assert!(answer.html.contains("&lt;img src="));
+}
+
+#[test]
+fn scoped_component_state_and_derives_stay_in_the_view() {
+    let source = edit(
+        "          text id testId=\"detail\"",
+        "          Badge(label=id)",
+    ) + r#"
+component Badge(label: string):
+  state prefix = "Item"
+  derive title = `${prefix} ${label}`
+  view:
+    text title
+"#;
+    let (answer, _) = serve(&server(&source), DETAIL, LIMITS, answers);
+    assert_eq!(document(answer).1, "Item 7 first-answer second-answer List");
+}
+
+#[test]
+fn failure_detail_reaches_the_selected_view() {
+    let source = edit(
+        "text first.value testId=\"first\"",
+        r#"text (match failure(first) { case some(f) => `${f.code}:${f.reason}`, case none => "none" })"#,
+    );
+    let source = source.replace(
+        "source item(id: string) -> Reply:",
+        "source item(id: string) -> Reply:\n  refusal \"error\"",
+    );
+    let server = server(&source);
+    for (status, expected) in [(0, "offline:"), (404, "missing:missing")] {
+        let (answer, _) = serve(&server, DETAIL, LIMITS, |url| match url {
+            ITEM if status == 0 => Err(io::Error::other("disconnected")),
+            ITEM => response(status, br#"{"error":"missing"}"#),
+            _ => answers(url),
+        });
+        assert_eq!(
+            document(answer).1,
+            format!("7 {expected} second-answer List")
+        );
+    }
+}
+
+#[test]
+fn only_a_selected_failure_read_handles_the_failure() {
+    let source = edit(
+        "  state count",
+        "  derive unavailable = failed(first)\n  state count",
+    )
+    .replace(
+        "          text first.value testId=\"first\"",
+        "          text (query == \"blue\" && unavailable) ? \"Unavailable\" : first.value",
+    );
+    let server = server(&source);
+    for (url, status) in [(DETAIL, 200), ("/items/7?q=red", 502)] {
+        let (answer, _) = serve(&server, url, LIMITS, |url| match url {
+            ITEM => Err(io::Error::other("disconnected")),
+            _ => ok("second-answer"),
+        });
+        assert_eq!(answer.status, status, "{answer:?}");
+    }
+}
+
+#[test]
+fn allowing_a_guard_drops_deferred_work_whose_gate_closed() {
+    let source = guarded().replace(
+        "extra(id, query) when detail",
+        "extra(id, query) when session.value != \"open\"",
+    );
+    let (answer, asked) = serve(&server(&source), DETAIL, LIMITS, |url| {
+        if url.ends_with("/secret") {
+            ok("open")
+        } else {
+            answers(url)
+        }
+    });
+    assert_eq!(
+        asked,
+        [ITEM, "https://requests.example/api/secret"],
+        "{answer:?}"
+    );
+    assert_eq!(document(answer).1, "7 first-answer List");
 }

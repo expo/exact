@@ -421,7 +421,8 @@ path and query, `Limits` and a fetch function to `request::render_compiled` for 
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
-- Request documents contain no activation script. Use ordinary links. Keep app calls, account data, persisted state, timers, viewport and clock reads in browser apps. A request view with button handlers needs the published shell. Handle an unavailable answer with `failed(first) ? "Unavailable" : first.value` to keep the page status.
+- Request documents contain no activation script. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
+- Handle an unavailable answer with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. An unhandled failure returns 502.
 
 ### URL snapshots
 

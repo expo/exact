@@ -540,15 +540,17 @@ impl Routes {
 
     /// Keep the HTTP status when resolving a declared redirect for a document load.
     pub fn web_request(&self, raw: &str) -> Result<(String, Option<u16>), loc::Refusal> {
-        if !self.redirects.is_empty() {
-            let redirect = self.rewrite_redirect(raw)?;
-            if redirect.1.is_some() {
-                return Ok(redirect);
-            }
-        }
         self.with_declared(None, true, |(r, p, q, t, rd, _)| {
-            let url = exact_location::web_entry_query(raw, |name| q.contains(&name))?;
-            let canonical = loc::canonical_resolved(r, p, q, t, rd, true, Some(&url))?;
+            let url = loc::web_entry_query(raw, |name| q.contains(&name))?;
+            let canonical = loc::canonical_resolved(r, p, q, t, rd, false, Some(&url))?;
+            if !rd.is_empty() {
+                let redirect = self.rewrite_redirect(raw)?;
+                if redirect.1.is_some() {
+                    // Location also forwards the external parameters filtered out above.
+                    loc::split_query(raw)?;
+                    return Ok(redirect);
+                }
+            }
             Ok((canonical, None))
         })
     }

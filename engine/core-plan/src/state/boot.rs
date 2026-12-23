@@ -48,6 +48,15 @@ pub(super) fn launchable(now_ms: f64, links: crate::Links) -> Result<(), String>
     Ok(())
 }
 
+impl crate::Links {
+    /// A request session keeps the view for validation and projection.
+    /// Products always mount their admitted scene.
+    #[inline]
+    pub fn mounts_scene(&self) -> bool {
+        cfg!(exact_core_product) || self.layout.is_some()
+    }
+}
+
 /// A plan these links admitted under this selection, with the constructs admission
 /// counted. It boots that plan alone, under those links: admission is a function of the
 /// plan, the links and the selection, so a product that admitted its plan when it was
@@ -89,10 +98,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         links: crate::Links,
     ) -> Result<Self, String> {
         let input = p.into_input();
-        let mut admission = links.inspect_input::<DATA, SELECT>(input.view())?;
-        if DOCUMENT && !crate::needs_layout(input.plan()) {
-            admission.missing.remove("nodes.empty-revision");
-        }
+        let admission = links.inspect_input::<DATA, SELECT, DOCUMENT>(input.view())?;
         crate::require_supported::<SELECT>(&admission)?;
         Ok(Self {
             plan: crate::IntoPlan::into_plan(input),

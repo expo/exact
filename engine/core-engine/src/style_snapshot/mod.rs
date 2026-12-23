@@ -158,7 +158,7 @@ pub(super) struct EvalState {
     tail: HashMap<usize, [Value; 5]>,
     pub(super) pending_resources: Vec<bool>,
     pub(super) current_resources: Vec<bool>,
-    pub(super) failed_resources: Vec<Option<String>>,
+    pub(super) failed_resources: Vec<Option<Value>>,
     unhandled: Option<RefCell<BTreeSet<usize>>>,
     pub(super) pending_mutations: Vec<bool>,
     pub(super) mutation_failures: Vec<Value>,
@@ -451,21 +451,13 @@ impl Scope for DevScope<'_> {
         if let Some(unhandled) = &self.state.unhandled {
             unhandled.borrow_mut().remove(&index);
         }
-        Ok(
-            match self
-                .state
-                .failed_resources
-                .get(index)
-                .and_then(|v| v.as_deref())
-            {
-                Some(msg) => Value::some(Value::Record(exact_plan::Items::from([
-                    Value::str("error"),
-                    Value::str(msg),
-                    Value::str(""),
-                ]))),
-                None => Value::NONE,
-            },
-        )
+        Ok(self
+            .state
+            .failed_resources
+            .get(index)
+            .cloned()
+            .flatten()
+            .unwrap_or(Value::NONE))
     }
 
     fn mutation(&mut self, index: usize, failed: bool, _pc: usize) -> Result<Value, Trap> {
@@ -1096,7 +1088,7 @@ where
             eval.resource_is_placeholder[i] = placeholder;
             eval.pending_resources[i] = pending;
             eval.current_resources[i] = current;
-            eval.failed_resources[i] = failure;
+            eval.failed_resources[i] = failure.map(|_| session.resource_failure(i));
         }
         for (i, m) in authored.mutations.iter().enumerate() {
             if let Some((pending, failure)) = session.mutation_snapshot(authored.str(m.name)) {
@@ -1275,7 +1267,7 @@ where
 }
 
 /// A request needs the root graph for settlement and the authored view for HTML.
-/// Keeping the view off the session avoids mounting and laying out a native scene.
+/// Both share the validated plan. Only the HTML projection instantiates the view.
 pub struct RequestPlan {
     graph: Admitted<true, { u32::MAX }>,
     view: Arc<IndexTables>,
@@ -1286,24 +1278,10 @@ impl RequestPlan {
         view: Arc<IndexTables>,
         column: exact_core_plan::StyleColumn,
     ) -> Result<Self, String> {
-        let mut graph = (*view.plan).clone();
-        graph.nodes = Default::default();
-        graph.bindings = Default::default();
-        graph.regions.clear();
-        graph.arms.clear();
-        graph.handlers.clear();
-        graph.looks.clear();
-        graph.views.clear();
-        graph.component_defs.clear();
-        graph.component_uses.clear();
-        graph.component_def_frames.clear();
-        graph.component_use_frames.clear();
-        graph.component_use_actions.clear();
-        graph.component_slots.clear();
-        let mut links = exact_core_link::development(&graph, column, false);
+        let mut links = exact_core_link::development(&view.plan, column, false);
         routing::link::<true>(&mut links);
         Ok(Self {
-            graph: Admitted::document_graph(graph, links)?,
+            graph: Admitted::document_graph(&view.plan, links)?,
             view,
         })
     }

@@ -81,6 +81,7 @@ pub struct Server {
     options: crate::routes::codec::Options,
     asset_urls: Arc<BTreeMap<String, String>>,
     asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
+    control_paint: BTreeMap<usize, String>,
     mode_css: BTreeMap<(String, usize), String>,
     pointer: crate::viewport_pointer::Sheet,
     paired: bool,
@@ -173,6 +174,7 @@ impl Server {
             options: plan.facts.route_options.clone(),
             asset_urls: plan.facts.asset_urls.clone(),
             asset_dims: plan.facts.asset_dims.clone(),
+            control_paint: census.control_paint.clone(),
             mode_css: shared.control_mode_css.clone(),
             pointer: census.pointer.clone(),
             paired: shared.control_paired_paint,
@@ -238,6 +240,7 @@ impl Server {
         let mut census = Census::default();
         census.native = true;
         census.edit_scheme = self.scheme;
+        census.control_paint.clone_from(&self.control_paint);
         census.mode_css.clone_from(&self.mode_css);
         census.pointer.clone_from(&self.pointer);
         let mut page = projection::project_plan(
@@ -309,7 +312,10 @@ fn policy(plan: &Plan, routes: &RouteTables, route: usize, sample: &str) -> Poli
     let mut visit = Some(route);
     while let Some(i) = visit {
         for guard in plan.route_guards.iter().filter(|g| g.route.0 as usize == i) {
-            if crate::web_persist::has_persisted_slots(plan) {
+            if crate::active::access(plan, guard.predicate, exact_plan::Opcode::LoadSlot)
+                .iter()
+                .any(|&id| plan.slots[id as usize].persist)
+            {
                 return Policy::Shell;
             }
             for id in plan.route_guard_resource_ids(guard) {
@@ -360,7 +366,7 @@ fn settle<R: Read>(
     budget: &mut Budget<'_>,
     fetch: &(impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync),
 ) -> Result<(), Answer> {
-    let mut deferred = Vec::new();
+    let mut deferred: Vec<Request> = Vec::new();
     loop {
         let destination = engine.url();
         if destination != canonical {
@@ -370,6 +376,7 @@ fn settle<R: Read>(
             return Err(Answer::refused("Serve the published shell for app calls"));
         }
         let mut work = engine.take_work();
+        deferred.retain(|w| engine.accepts_reply(&w.capability));
         work.append(&mut deferred);
         if engine.slot_by_name("@route_hold") == Some(&Value::Bool(true)) {
             (work, deferred) = work
