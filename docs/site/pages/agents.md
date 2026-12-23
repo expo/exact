@@ -75,9 +75,117 @@ It offers three read-only tools:
 - `check_source` type-checks unsaved source at a path, without writing it.
 - `list_contract_files` lists the `.contract` files in the directory, 64 by default and at most 128.
 
-It reads no file outside that directory and no source over 16,384 bytes, and a session answers at most 1,024 tool calls. `exact-agent-mcp manifest <app-dir>` prints the routes, query parameters (`query_params`), shapes and declared `tools` the app exposes, as JSON.
+It reads no file outside that directory and no source over 16,384 bytes, and a session answers at most 1,024 tool calls.
 
 This server runs on your machine. To search these guides, use the docs site's own server.
+
+## Declare tools in your app
+
+A `tool` describes one of the root component's actions to an agent. No host offers these tools to a caller yet. `exact check web` checks the declarations, and iOS, macOS, Android and Linux refuse them (`table.tools`), so leave them out of an app for those hosts.
+
+```contract
+routes nav:
+  home "/" render=build
+
+component App:
+  state items: string[] = []
+  state lastFailed = false
+  tool listItems reads "The shopping list, one item per line." = listItems
+    returns items.join("\n")
+  tool addItem writes additive closed "Add an item. Fails for an empty name." = addItem
+    returns `${items.length} on the list`
+    fails when lastFailed
+    available when items.length < 20
+  tool clearList destroys "Remove every item." = clearList
+    available when items.length > 0
+  action listItems
+  action addItem(name: string, aisle: enum<"produce", "dairy", "other">, quantity: number):
+    let refused = name.trim() == ""
+    lastFailed = refused
+    if !refused:
+      items = items.concat([`${quantity} × ${name.trim()} (${aisle})`])
+  action clearList:
+    items = []
+  view:
+    main:
+      text "Shopping" role="heading" aria-level=1
+      for i in items key=i:
+        text i
+```
+
+- After the name, write `reads`, `writes` or `destroys`. Then add any of `additive` (a write that never overwrites), `idempotent` (a repeat changes nothing) and `closed` (it touches only the app's data).
+- `returns` is the answer to the caller. `fails when` is true after the action if it failed. `available when` is false while the tool cannot be called. Write them in this order.
+
+Give each tool a title in `app.json`, under `intents.tools`:
+
+```json
+{
+  "intents": {
+    "tools": {
+      "listItems": { "title": "List Items" },
+      "addItem": {
+        "title": "Add Item",
+        "parameters": {
+          "name": { "title": "Name", "description": "The item to buy." },
+          "aisle": { "title": "Aisle" },
+          "quantity": { "title": "Quantity", "type": "integer" }
+        }
+      },
+      "clearList": { "title": "Clear List" }
+    }
+  }
+}
+```
+
+A tool is open to three kinds of caller by default: `apple`, `android` and `web`. Set `doors` on its entry to choose fewer. A `destroys` tool can use only `apple`. A tool with no entry has no doors.
+
+### Export the tool list
+
+`exact-agent-mcp manifest <app-dir>` prints the routes, query parameters (`query_params`), shapes and `tools` the app declares, as JSON. Add `--projection <name>` for the form one kind of caller takes:
+
+```sh
+exact-agent-mcp manifest /path/to/my-app --projection webmcp
+```
+
+| Projection | What it prints |
+| --- | --- |
+| `manifest` | Everything the app declares. This is the default. |
+| `public` | The manifest with only the tools that have the `web` door. It leaves out `destroys` tools. |
+| `webmcp` | The same tools as a list. The `tool` field of each entry has its [WebMCP](https://webmachinelearning.github.io/webmcp/) name, description and input schema. |
+| `apple` | The tools with the `apple` door. |
+| `android` | The tools with the `android` door. It leaves out `destroys` tools. |
+| `mcp` | The five tools and three resources of an [operations server](#serve-operations-from-a-rust-program), and counts of what the app declares. |
+
+To publish the `public` form with a site, add `--agent-manifest` to its build. It writes `.well-known/exact-agent.json` beside the pages:
+
+```sh
+exact --static-web build . --out dist --agent-manifest
+```
+
+### Serve operations from a Rust program
+
+`McpSession` in the `exact-agent-mcp` crate is an MCP server that you build into your own Rust program. An agent can use it to try a write, see what would change and then ask to commit it. No Exact app or command starts one for you, and the crate is not published, so your program needs a path to the checkout.
+
+Implement `OperationHost` for your data:
+
+| Method | What it does |
+| --- | --- |
+| `snapshot` | Returns a read-only view of the data. |
+| `approve` | Asks a person to accept a change, given the values before and after. Return `Err` to refuse. |
+| `commit` | Applies the accepted change in one step. |
+| `query` | Runs one of your declared reads. |
+
+Then create the session with `McpSession::new(manifest, policy, delegate_id, host)`, add each write with `register_operation` and each read with `register_query`, and call `serve_stdio`. The policy limits which collections an operation can use and how many rows it can change. It can also require a receipt from `dry_run` before a write. `redact_field` hides a field's value from the agent.
+
+The agent sees five tools:
+
+- `describe` lists the operations and queries.
+- `probe` tries up to 32 sets of arguments and says which would work.
+- `dry_run` shows what one operation would change and returns a receipt.
+- `invoke` runs the operation, after `approve` accepts it.
+- `query` reads up to 64 rows at a time.
+
+A session allows 1,024 calls, 64 commits, 256 changed rows and 1,024 changed fields. Change those limits with `set_session_budget`. `audit_log` and `commit_audit_log` return the latest calls and commits to your program, and the agent cannot read them.
 
 ## Search these docs
 
