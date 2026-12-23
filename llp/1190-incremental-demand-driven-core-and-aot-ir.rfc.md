@@ -1869,6 +1869,11 @@ Check the payload before action delivery. Bind the fields in declaration
 order and retain the original input for replay. Only link the mobile
 count reader when a press can take the record.
 
+The host applies a displayed dialog or popover invocation. If its button
+has no press handler, accept the activation with or without a count.
+Dispatching a second press could refuse the popover or change the modal
+stack before the host acts.
+
 On a desktop display, queue a completed primary click as `MousePress`
 (LLP 1231 D11). Require finite layout coordinates and a mask in
 0 through 15. Build the record only if the resolved action needs it.

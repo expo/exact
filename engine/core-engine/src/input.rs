@@ -931,9 +931,12 @@ where
                 let Some(record) = gesture_commit::mouse(value) else {
                     return Verdict::AppRefused;
                 };
-                // A mixed plan also sends counted releases for links and default controls.
+                // The host applies a published invocation. Links and other defaults still need Press.
                 if cfg!(exact_press_detail) && !has {
-                    return self.dispatch(&mut Event::Press { node: target.node }, writes);
+                    let scene = self.view.scene.snapshot();
+                    if scene.row::<exact_scene::Invocation>(target.node).is_none() {
+                        return self.dispatch(&mut Event::Press { node: target.node }, writes);
+                    }
                 }
                 (Some(record), None, 0)
             }
