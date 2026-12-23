@@ -478,8 +478,25 @@ extension FrameObserver {
           id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-") || id.hasPrefix("sa-padding-")
             || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
             || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-") || id.hasPrefix("dialog-")
+            || id.hasPrefix("extended-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
+        if id == "extended-line",
+          let page = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first,
+          let scroll = sequence(first: view, next: { $0.superview })
+            .compactMap({ $0 as? UIScrollView }).first
+        {
+          let root = page.view!
+          layout["pageID"] = String(describing: ObjectIdentifier(page))
+          layout["scrollID"] = String(describing: ObjectIdentifier(scroll))
+          layout["window"] = rect(window.bounds)
+          layout["owner"] = rect(root.convert(root.bounds, to: window))
+          layout["safe"] = rect(root.convert(root.safeAreaLayoutGuide.layoutFrame, to: window))
+          layout["underTop"] = page.edgesForExtendedLayout.contains(.top)
+          layout["underBottom"] = page.edgesForExtendedLayout.contains(.bottom)
+          layout["opaque"] = page.extendedLayoutIncludesOpaqueBars
+        }
         if id.hasPrefix("dialog-") {
           layout["document"] = rect(h.convert(h.bounds, to: window))
           layout["documentTop"] = h.safeAreaInsets.top

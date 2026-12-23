@@ -1483,3 +1483,6 @@ fn duo_adaptive_popover_follows_the_granted_sheet() -> Result<()> {
 
 #[path = "document_layers.rs"]
 mod document_layers;
+
+#[path = "extended_edges.rs"]
+mod extended_edges;

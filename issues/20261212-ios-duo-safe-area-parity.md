@@ -31,10 +31,25 @@ iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
 
-On 2026-12-22, Duo Lab declares 34 of the 40 screen URLs. Six still
+On 2026-12-23, Duo Lab declares 35 of the 40 screen URLs. Five still
 need routes in the shipping app. They are `bars`, `captures`,
-`extended-layout`, `feedback`, `native-views` and `reach`. A route counts
+`feedback`, `native-views` and `reach`. A route counts
 here even when some of its cases still need comparison.
+
+## Extended layout (C38)
+
+In Combos, open Extended layout. Switch between All, None and Top.
+Toggle Under opaque bars. The bars here are translucent, so the toggle
+changes the preference without moving the text. A visibly opaque bar
+still needs a separate comparison.
+
+On the folded Duo simulator, the page occupied 0–678, 82–595 and
+0–595 points in the window. The first line stayed at 98. On the open
+Duo the page occupied 0–669, 82–586 and 0–586. The line stayed at 98.
+On the SE the line stayed at 90 as the page changed between 0–667,
+74–584 and 0–584. The iPhone test checks page and scroll identity,
+the guide, the reported bounds and a second settled sample. Ignoring
+the settings leaves the page under both bars when None is selected.
 
 ## Image extension (C39)
 

@@ -1,3 +1,4 @@
+use ExtendedLayout from "./extended-layout.contract"
 use DocumentScreen, DocumentLayers from "./dialog.contract"
 use PopoverScreen, PopoverPanel, AdaptivePanel from "./popover.contract"
 use ExtendScreen from "./extend.contract"
@@ -29,6 +30,7 @@ routes nav:
     camera "/safe-areas/camera"
     segments "/safe-areas/segments"
     fitted-panes "/safe-areas/panes"
+    extended-layout "/safe-areas/extended-layout"
     vertical-bar "/safe-areas/vertical-bar"
     moving-edge "/safe-areas/moving-edge"
     sheet-page "/safe-areas/sheet-page":
@@ -303,6 +305,8 @@ component DuoLab:
     nav = push(nav, path("fitted-panes"))
   action openSegments:
     nav = push(nav, path("segments"))
+  action openExtended:
+    nav = push(nav, path("extended-layout"))
   action openVertical:
     nav = push(nav, path("vertical-bar"))
   action openToolbar:
@@ -607,6 +611,8 @@ component DuoLab:
                 FittedPanes(routeKey=`${entry.id}`, native=viewport.arrangementAvailable)
               if entry.name == "segments":
                 Segments(routeKey=`${entry.id}`)
+              if entry.name == "extended-layout":
+                ExtendedLayout(routeKey=`${entry.id}`)
               if entry.name == "vertical-bar":
                 VerticalBar(routeKey=`${entry.id}`)
               if entry.name == "nav-toolbar":
@@ -709,6 +715,7 @@ component DuoLab:
                         button "Camera" press=openCamera buttonStyle="bordered" testId="open-camera"
                         button "Fitted panes" press=openFittedPanes buttonStyle="bordered" testId="open-fitted-panes"
                         button "Segments" press=openSegments buttonStyle="bordered" testId="open-segments"
+                        button "Extended layout" press=openExtended buttonStyle="bordered" testId="open-extended-layout"
                         button "Vertical bar" press=openVertical buttonStyle="bordered" testId="open-vertical-bar"
                         button "Bottom toolbar" press=openToolbar buttonStyle="bordered" testId="open-nav-toolbar"
                         button "Header search" press=openSearch buttonStyle="bordered" testId="open-nav-search"
