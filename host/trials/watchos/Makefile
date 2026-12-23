@@ -43,8 +43,10 @@ simulator: prepare
 	mkdir -p $(app)
 	$(if $(project),$(call watch_plan,$(project),$(out)/watch.plan),target/debug/contract build "$(entry)" -o $(out)/watch.plan)
 	cp $(out)/watch.plan $(app)/watch.plan
-	WATCHOS_DEPLOYMENT_TARGET=26.0 cargo rustc --locked --release --lib --crate-type staticlib \
-		--target $(target) -p exact-apple-session
+	settings=; keeps=$$(cargo run --locked -p exact-core-link -- --has-root-settings $(out)/watch.plan) && \
+		if test "$$keeps" = 1; then settings="--cfg exact_root_settings"; fi && \
+		WATCHOS_DEPLOYMENT_TARGET=26.0 cargo rustc --locked --release --lib --crate-type staticlib \
+		--target $(target) -p exact-apple-session -- $$settings
 	xcrun --sdk watchsimulator swiftc -Osize -Xlinker -dead_strip -target arm64-apple-watchos26.0-simulator \
 		$(driver) $(src)/WatchApp.swift \
 		target/$(target)/release/libexact_apple_session.a -o $(app)/WatchTrial

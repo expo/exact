@@ -85,7 +85,7 @@ def check_layout(screen, controls):
         end = frame["y"] + frame["height"]
 
 
-def observe(watch):
+def observe(watch, phone):
     watch.launch()
     watch.expect(FIRST)
     watch.press("Done")
@@ -96,8 +96,13 @@ def observe(watch):
     watch.expect(FIRST)
     watch.press("Done")
     watch.expect(SECOND)
+    simctl("shutdown", phone)
     watch.launch()
-    watch.expect(FIRST)
+    watch.expect(SECOND)
+    watch.press("Done")
+    watch.expect(COMPLETE)
+    watch.launch()
+    watch.expect(COMPLETE)
 
 
 def main():
@@ -113,15 +118,14 @@ def main():
             simctl("install", phone, PHONE_APP)
             simctl("install", watch, WATCH_APP)
             simctl("launch", phone, PHONE_ID)
-            observe(Watch(watch))
+            observe(Watch(watch), phone)
             print(f"{model} passed")
         finally:
             for device in devices:
-                for step in ("shutdown", "delete"):
-                    try:
-                        simctl(step, device)
-                    except subprocess.SubprocessError as error:
-                        print(f"Could not {step} the simulator {device}: {error}", file=sys.stderr)
+                try:
+                    simctl("delete", device)
+                except subprocess.SubprocessError as error:
+                    print(f"Could not delete the simulator {device}: {error}", file=sys.stderr)
 
 
 if __name__ == "__main__":
