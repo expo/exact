@@ -453,6 +453,7 @@ fn expand_prepared(
         injects: source.injects.clone(),
         provides: source.provides.clone(),
         slot: source.slot,
+        unnamed_slot: source.unnamed_slot,
         states: source.states.clone(),
         persist: source.persist.clone(),
         derives: source.derives.clone(),

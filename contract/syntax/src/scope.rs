@@ -476,6 +476,7 @@ impl<'a> Rewriter<'a> {
             injects,
             provides,
             slot: _,
+            unnamed_slot: _,
             states,
             persist: _,
             derives,

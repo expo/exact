@@ -68,6 +68,7 @@ impl Parser<'_> {
             injects: Vec::new(),
             provides: Vec::new(),
             slot: has_inline_slots,
+            unnamed_slot: false,
             states: Vec::new(),
             persist: Vec::new(),
             derives: Vec::new(),
@@ -245,6 +246,8 @@ impl Parser<'_> {
                             if matches!(self.peek_kind(), TokenKind::Ident(_)) {
                                 let (sname, _) = self.ident()?;
                                 self.names.vnext_mut().declare_slot(&c.name, sname, false);
+                            } else {
+                                c.unnamed_slot = true;
                             }
                             self.newline()?;
                             c.slot = true;
