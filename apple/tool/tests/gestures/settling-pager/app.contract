@@ -2,7 +2,7 @@ component App:
   view:
     column:
       Pager(name="paged", stop="always", list="long", resizes=false)
-      Pager(name="snapped", stop="normal", list="long", resizes=false)
+      Pager(name="snapped", stop="normal", list="rows", resizes=false)
       Pager(name="dismissing", stop="always", list="short", resizes=false)
       Pager(name="refreshing", stop="always", list="refresh", resizes=false)
       Pager(name="resized", stop="normal", list="long", resizes=true)
@@ -50,6 +50,11 @@ component Pager(name: string, stop: string, list: string, resizes: bool):
               elif list == "short":
                 scroll height=70 keyboardDismissMode="on-drag" scrolldragstart=dragged:
                   Lines(page=page, count=1)
+              elif list == "rows":
+                list listStyle="none" height=70 scrolldragstart=dragged scroll=pulled:
+                  for line in range(20) key=line:
+                    row height=44:
+                      text `Page ${page}, line ${line}`
               else:
                 scroll height=70 scrolldragstart=dragged scroll=pulled:
                   Lines(page=page, count=20)
