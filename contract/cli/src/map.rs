@@ -204,6 +204,13 @@ impl SourceMap {
                 .map(|&span| refusal("share-file-target", span, message.clone()))
                 .collect());
         }
+        if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
+            return Err(vec![refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
+            )]);
+        }
         let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
             (Some(span), _) if target != "web" => (
                 "lower-attr-tag", span,

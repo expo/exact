@@ -445,3 +445,28 @@ fn labelled_controls_follow_their_row_titles() {
     scene.apply(&update).unwrap();
     check(&scene, "Daily reminders", "Name");
 }
+
+#[test]
+fn textarea_keyboard_dismissal_requires_ios() {
+    let path = std::path::Path::new("app.contract");
+    let source = r#"component App:
+  state definition = "Acorn"
+  view:
+    textarea bind=definition keyboardDismissMode="interactive" aria-label="Definition"
+"#;
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source);
+    for &host in contract::MODULE_TARGETS {
+        let result = session.check_target(path, Some(host), &mut Default::default());
+        if host == "ios" {
+            result.unwrap();
+        } else {
+            let errors = result.err().expect(host);
+            let error = &errors[0];
+            assert_eq!(error.span.line, 4);
+            for word in [host, "textarea", "keyboardDismissMode", "Omit", "blur()"] {
+                assert!(error.message.contains(word), "{error}");
+            }
+        }
+    }
+}
