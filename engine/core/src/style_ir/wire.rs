@@ -474,19 +474,13 @@ fn linked_lengths_round_trip_only_on_sizes_and_positions_with_a_finite_term() {
     write_value(&mut encoded, value);
     assert_eq!(read_value(encoded[0], &mut &encoded[1..]), Ok(value));
     assert!(read_value(encoded[0], &mut &encoded[1..10]).is_err());
-    for property in [
-        StylePropId::HEIGHT,
-        StylePropId::WIDTH,
-        StylePropId::MIN_WIDTH,
-        StylePropId::MIN_HEIGHT,
-        StylePropId::MAX_WIDTH,
-        StylePropId::MAX_HEIGHT,
-        StylePropId::TOP,
-        StylePropId::RIGHT,
-        StylePropId::BOTTOM,
-        StylePropId::LEFT,
-        StylePropId::FONT_SIZE,
-    ] {
+    use StylePropId as P;
+    let offsets = P::TOP.0..=P::LEFT.0;
+    let limits = P::MIN_WIDTH.0..=P::MAX_HEIGHT.0;
+    for property in [P::HEIGHT, P::WIDTH, P::FONT_SIZE]
+        .into_iter()
+        .chain(offsets.chain(limits).map(P))
+    {
         assert!(property.accepts(value));
     }
     assert!(!StylePropId::PAD_TOP.accepts(value));

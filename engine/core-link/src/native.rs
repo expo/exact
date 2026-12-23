@@ -333,7 +333,7 @@ pub(super) fn admit_product(
     sites: &mut Vec<AdmissionSite>,
 ) -> Result<(Admission, u32), String> {
     sites.clear();
-    if let Some(issue) = super::box_math_refusals(plan).next() {
+    if let Some(issue) = box_math_refusals(plan).next() {
         sites.extend(issue.sites);
         return Err(format!("{} {}", issue.message, issue.repair));
     }
@@ -571,6 +571,30 @@ pub struct PresenterRefusal {
     pub message: String,
     pub repair: String,
     pub sites: BTreeSet<AdmissionSite>,
+}
+
+pub fn box_math_refusals(plan: &Plan) -> impl Iterator<Item = PresenterRefusal> + '_ {
+    plan.bindings.iter().enumerate().filter_map(|(i, b)| {
+        let id = b.style_id()?;
+        if id == StyleId::FontSize || !super::style_operand(id)?.accepts_math_input()
+            || super::literal_value(plan, &b).is_some()
+        {
+            return None;
+        }
+        let name = super::style::open_lengths(plan, &b, super::style::parse).err()?;
+        if exact_core_plan::fixed_template(plan, &b).is_some_and(|v| {
+            matches!(super::style::parse(plan, &b, &v), Some(super::Declaration::Set(_)))
+        }) {
+            return None;
+        }
+        let property = id.name().replace('_', "-");
+        Some(PresenterRefusal {
+            key: format!("style.{property}"),
+            message: format!("Native `{property}` cannot link this computed `{name}()`."),
+            repair: "Use one numeric state or derive followed by px, as in `calc(50% - ${gap}px)`. Write a zero length as 0px.".into(),
+            sites: [AdmissionSite::Binding(BindingsId(i as u32))].into(),
+        })
+    })
 }
 
 /// Check the commands at compile time and again with the linked Android presenters.

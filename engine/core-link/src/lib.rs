@@ -29,8 +29,8 @@ pub use layout::layout_link;
 mod native;
 pub use native::{
     admit_appkit, admit_ios, admit_ios_account, admit_ios_with_sites, android_presenter_refusals,
-    app_clipboard_writer, check_android_commands, check_android_source_plan, clipboard_writer,
-    emit_android, emit_appkit, emit_appkit_development, emit_apple_with_sites,
+    app_clipboard_writer, box_math_refusals, check_android_commands, check_android_source_plan,
+    clipboard_writer, emit_android, emit_appkit, emit_appkit_development, emit_apple_with_sites,
     emit_module_development, emit_native, emit_native_with_colours, emit_uikit,
     emit_uikit_development, enable_plan_updates, uikit_filter_repair, uikit_paint_repair,
     PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal, UIKIT_FILTER_REPAIR,
@@ -42,7 +42,7 @@ pub use post_stream::PostStream;
 mod predicates;
 pub mod reader;
 mod style;
-pub use style::{app_accent, box_math_refusals};
+pub use style::app_accent;
 pub mod tier2;
 
 pub use development::development;

@@ -1161,30 +1161,6 @@ pub(super) fn open_lengths<'a>(
     Ok(out)
 }
 
-pub fn box_math_refusals(plan: &Plan) -> impl Iterator<Item = super::PresenterRefusal> + '_ {
-    plan.bindings.iter().enumerate().filter_map(|(i, b)| {
-        let id = b.style_id()?;
-        if id == StyleId::FontSize || !super::style_operand(id)?.accepts_math_input()
-            || super::literal_value(plan, &b).is_some()
-        {
-            return None;
-        }
-        let name = open_lengths(plan, &b, parse).err()?;
-        if exact_core_plan::fixed_template(plan, &b).is_some_and(|v| {
-            matches!(parse(plan, &b, &v), Some(Declaration::Set(_)))
-        }) {
-            return None;
-        }
-        let property = id.name().replace('_', "-");
-        Some(super::PresenterRefusal {
-            key: format!("style.{property}"),
-            message: format!("Native `{property}` cannot link this computed `{name}()`."),
-            repair: "Use one numeric state or derive followed by px, as in `calc(50% - ${gap}px)`. Write a zero length as 0px.".into(),
-            sites: [super::AdmissionSite::Binding(exact_plan::BindingsId(i as u32))].into(),
-        })
-    })
-}
-
 // A helper drops its locals and a branch may jump over its alternative.
 // Never select a host reader from a predicate or a partial concatenation.
 fn returns(code: &[u8], mut at: usize) -> bool {

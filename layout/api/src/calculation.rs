@@ -228,6 +228,17 @@ fn evaluate(
 }
 
 impl CalcTable {
+    // Comparison headers occupy a contiguous range that bypasses linear insertion.
+    fn reserve_comparison(&mut self, nodes: usize) -> CalcId {
+        self.expressions.reserve(nodes);
+        CalcId(
+            self.expressions
+                .len()
+                .try_into()
+                .expect("calc table exhausted"),
+        )
+    }
+
     /// Add a released edge outside the comparison. Its header encodes the
     /// operator, so only a linear entry can have its pixel field adjusted.
     pub(crate) fn offset_comparison(&mut self, id: CalcId, extra: LayoutUnit) -> Option<CalcId> {
@@ -242,13 +253,7 @@ impl CalcTable {
             &mut |_, _| (),
             &|_, _, _| (),
         );
-        let root = CalcId(
-            self.expressions
-                .len()
-                .try_into()
-                .expect("calc table exhausted"),
-        );
-        self.expressions.reserve(end - start + 2);
+        let root = self.reserve_comparison(end - start + 2);
         self.expressions
             .push(header(Operation::Binary(CalcOperator::Add), 2));
         self.expressions.extend_from_within(start..end);
@@ -292,14 +297,7 @@ impl CalcTable {
                 })
             }
             value => {
-                let id = CalcId(
-                    self.expressions
-                        .len()
-                        .try_into()
-                        .expect("calc table exhausted"),
-                );
-                // The entries go in directly: `insert` refuses a header.
-                self.expressions.reserve(value.nodes());
+                let id = self.reserve_comparison(value.nodes());
                 value.flatten(&mut |entry| self.expressions.push(entry));
                 self.compare = Some(resolve_comparison);
                 id
