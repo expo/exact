@@ -21,6 +21,23 @@ impl crate::active::Adoption {
         init
     }
 
+    /// Early handlers read their published local arguments. A write to the
+    /// same slot supersedes that value for the next event in the queue.
+    pub(crate) fn capture_locals(&self, plan: &Plan, runtime: &mut String) -> Checked<bool> {
+        let needed = self.initialize
+            && plan
+                .slots
+                .iter()
+                .any(|slot| slot.owner.is_some() && crate::resource::sources::delayed(plan, slot));
+        if needed {
+            runtime.patch(
+                "/*mode.body*/",
+                "captured=publishedLocals;try{/*mode.body*/}finally{captured=null;}",
+            )?;
+        }
+        Ok(needed)
+    }
+
     /// Build the descriptors for the published tree in a separate transaction.
     /// Only the first live turn may retain component state and cached rows.
     pub(crate) fn wire(
@@ -44,8 +61,16 @@ impl crate::active::Adoption {
             return Ok(());
         }
         if locals {
-            js.push_str("let publishedLocals;");
-            head.before("if(!routeLocals.has(identity))routeLocals.set(identity,", "if(publishedLocals?.has(identity)&&!routeLocals.has(identity)&&!init)return publishedLocals.get(identity);")?;
+            js.push_str("let publishedLocals,captured;");
+            head.patch("routeLocal(slot,key)", "routeLocal(slot,key,false)")?;
+            head.before(
+                "if(!routeLocals.has(identity))routeLocals.set(identity,",
+                concat!(
+                    "if(captured?.has(identity)){",
+                    "if(init===undefined)return captured.get(identity);",
+                    "if(init===false)captured.delete(identity);}"
+                ),
+            )?;
         }
         js.push_str("function publishedView(){const saved=snapshot();");
         js.push_str(init);

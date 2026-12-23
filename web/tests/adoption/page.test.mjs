@@ -144,6 +144,10 @@ component App:
       input aria-label="Tail" value=draft
 `,
 };
+pages.keptChoice = pages.choice.replace(`      if page.navigationType == "":
+        for name in ["blue"] key=name:
+          Choice`, `      for name in (page.navigationType == "" ? ["blue"] : ["green"]) key=1:
+        Choice`);
 pages.pending = pages.branch.replace('current(vp)', 'pending(page)');
 pages.platform = pages.branch.replace('onLine: bool', 'platform: string, onLine: bool')
   .replace('current(vp)', 'page.platform == "web" && current(vp)');
@@ -177,8 +181,9 @@ for (const mode of ['release', 'development']) {
           await page.getByLabel('Draft').fill(edit);
           await page.getByRole('button').click();
         }
-      } else if (kind === 'choice') {
+      } else if (kind === 'choice' || kind === 'keptChoice') {
         await page.getByRole('button').click();
+        if (kind === 'keptChoice') await page.getByRole('button').click();
       } else if (kind !== 'retry') {
         if (['branch', 'pending', 'platform'].includes(kind)) expect(await page.innerText('body')).toBe('0\nOffline');
         if (kind === 'persist' || kind === 'restored') {
@@ -203,6 +208,11 @@ for (const mode of ['release', 'development']) {
       if (kind === 'choice') {
         expect(await page.locator('button').count()).toBe(0);
         return expect(await text()).toBe('blue');
+      }
+      if (kind === 'keptChoice') {
+        expect(await text()).toBe('green\nblueblue');
+        await page.getByRole('button').click();
+        return expect(await text()).toBe('green\nbluebluegreen');
       }
       if (kind === 'retry') {
         expect(await text()).toBe('Accept\n10\nNo');

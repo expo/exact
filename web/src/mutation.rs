@@ -671,7 +671,11 @@ pub(crate) fn script(
         ),
         ("/*route.prepare*/", ""),
     ];
-    let runtime = host::replace_many(&runtime, &pairs, false).unwrap_or(runtime);
+    let mut runtime = host::replace_many(&runtime, &pairs, false).unwrap_or(runtime);
+    let locals = instances
+        && !cold_patch
+        && (page.cold.actions() || page.cold.reader)
+        && adoption_inputs.capture_locals(plan, &mut runtime)?;
     let window_pins = census.mode_children && crate::window_mode::managed_pins(plan);
     let runtime = crate::window_mode::turn(plan, runtime, window_pins)?;
     let runtime = crate::leaf_updates::turn(plan, runtime)?;
@@ -1287,6 +1291,7 @@ pub(crate) fn script(
     let projection = adoption_inputs.projection(plan, published);
     let isolated = !cold_patch && (!projection.is_empty() || adoption_inputs.initialize);
     let defer = isolated
+        && !locals
         && !adoption_inputs.page
         && projection.is_empty()
         && !startup
@@ -1294,13 +1299,6 @@ pub(crate) fn script(
         && !routed
         && !page.cold.actions()
         && !controls.activates_early();
-    let locals = isolated
-        && instances
-        && page.cold.actions()
-        && plan
-            .slots
-            .iter()
-            .any(|s| s.owner.is_some() && sources::delayed(plan, s));
     let mut adoption = crate::routes::requests::adopt(plan).to_owned();
     if isolated {
         adoption_inputs.wire(plan, &mut js, &mut head, &projection, defer, locals)?;
