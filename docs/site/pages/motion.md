@@ -225,7 +225,7 @@ component Photo:
         scale=zoom
 ```
 
-`e.offsetX` and `e.offsetY` give the final lift in logical pixels from the top left of the element with `dblclick`, even when the finger lands on a child. The coordinates account for scrolling and undo transforms on the element and its ancestors. A lift just outside the box can give a negative offset.
+`e.offsetX` and `e.offsetY` give the final lift in logical pixels from the top left of the element with `dblclick`, even when the finger lands on a child. On iOS, Android and the web, the offsets account for scrolling and undo translation, rotation and scale. On Linux, the photo uses its current GTK widget coordinates. A lift just outside the box can give a negative offset. Use a literal `gesture` that includes `tap(taps=2)` so the compiler can check the pairing.
 
 To keep the tapped point under the finger when zooming from 1× to 2.6×, multiply its distance to the centre by 1.6. On a 400-pixel-wide photo, `(200 - e.offsetX) * 1.6` moves the photo right by 160 at x = 100 and left by 160 at x = 300.
 

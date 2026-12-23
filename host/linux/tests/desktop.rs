@@ -1098,6 +1098,7 @@ fn seeded_photo_has_one_transform_release_and_a_separate_double_tap() {
         .unwrap();
     host.frame().unwrap();
     assert_eq!(host.text("status").unwrap(), "Releases: 1, resets: 1");
+    assert_eq!(host.text("point").unwrap(), "Tap: 12, 18");
     assert_eq!(host.companion().nodes[&node].translation, Some([0., 0.]));
 }
 

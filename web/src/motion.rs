@@ -82,9 +82,10 @@ impl Motion {
             enabled: wasm || handles(EventKind::Pan) || handles(EventKind::Panrelease),
             wasm,
             reorder: handles(EventKind::Reorderdrop),
-            tap_position: plan.handlers.iter().any(|h| {
-                h.event == EventKind::Dblclick && plan.action(h.action).params.len > h.args.len
-            }),
+            tap_position: plan
+                .handlers
+                .iter()
+                .any(|h| crate::events::tap_record(plan, &h)),
             photo_geometry: handles(EventKind::Transformgeometry),
             photo_release: handles(EventKind::Transformrelease),
         }

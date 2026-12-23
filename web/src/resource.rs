@@ -917,6 +917,9 @@ impl<'a> NodeContext<'a> {
                 census.emitted_handlers += 1;
                 continue;
             }
+            if crate::events::tap_record(plan, &h) {
+                attrs.push("'data-exact-tap':''".into());
+            }
             let site = format!("handler:{}", id.0);
             let gesture = matches!(h.event, EventKind::Press | EventKind::Submit)
                 && !crate::control::gesture_values::slots(plan).is_empty();

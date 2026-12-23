@@ -503,10 +503,13 @@ pub extern "C" fn m_gp_pointer(
             }
             &F64_IN[..hit_len as usize]
         };
+        // Only actions that take a position have a row. Other tap recognizers
+        // still arbitrate in contact space, including those without an action.
         let local = |id| {
             rows.chunks_exact(3)
                 .find(|p| p[0] == id as f64)
                 .map(|p| [p[1], p[2]])
+                .or(Some([sample.x, sample.y]))
         };
         motion
             .gestures

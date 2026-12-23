@@ -158,6 +158,15 @@ private fun checkClippedTextButton() {
     }
     // The scroller sees (20, 20). The child starts at the scroll offset of 40.
     check(positions.contentEquals(longArrayOf(2, 33.0.toBits(), 16.0.toBits(), 1, 20.0.toBits(), 20.0.toBits())))
+    val outer = longArrayOf(1, 20.0.toBits(), 20.0.toBits())
+    fun lift(inner: Long) = scene.tapPositions(longArrayOf(inner, 1), 1, 75f, 35f) {
+        if (it == 2) photo else sample(it)
+    }
+    photo.scale = 0f
+    check(lift(2).contentEquals(outer))
+    check(lift(9).contentEquals(outer))
+    scene.nodes[9] = SceneNode(9)
+    check(lift(9).contentEquals(outer))
     port.clipEnabled = false
     expect(82.5f, 27.5f, true)
 }

@@ -132,8 +132,49 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         // The first move can already be outside the container.
         await drag(400,510);
         await counter(9,'swipe');
+        const results = await page.evaluate(async () => {
+          const box = id => document.querySelector('[data-testid="'+id+'"]');
+          function twice(el, collapse = false) {
+            const r = el.getBoundingClientRect();
+            for (let i=0;i<4;i++) {
+              if (i===3 && collapse) el.style.scale = '0';
+              el.dispatchEvent(new PointerEvent(i%2 ? 'pointerup' : 'pointerdown', {
+                pointerId:1, bubbles:true, clientX:r.left+r.width/4, clientY:r.top+r.height/4,
+              }));
+            }
+            return box('last').textContent;
+          }
+          const el = box('always');
+          const labels = ['x 60deg','y 60deg','.25turn'].map(rotate => {
+            el.style.cssText = 'width:100px;height:40px;rotate:'+rotate;
+            return twice(el).split(' ')[1]?.split(',').map(n => Math.round(n*1000)/1000);
+          });
+          labels.push(twice(box('c'), true));
+
+          // An ancestor without an action still participates in recognition.
+          const {engine} = await import('/exact-motion.mjs');
+          const parent = document.createElement('div'), child = document.createElement('div');
+          document.body.append(parent);
+          parent.append(child);
+          child.style.cssText = 'width:100px;height:40px';
+          const views = new Map([[1,child],[2,parent]]);
+          const ids = new Map([[child,1],[parent,2]]);
+          const m = await engine({views,viewId:n => ids.get(n)});
+          const commits = [];
+          child.dataset.exactTap = '';
+          child.$dblclick = (x,y) => labels.push(x+','+y);
+          m.gestureProgram.registerDsl(2,'tap(taps=2)');
+          const detach = m.gesture(child,'tap(taps=2)',{onCommit:e => commits.push(e.node)});
+          twice(child);
+          detach();
+          parent.remove();
+          return {labels,commits:commits.sort()};
+        });
+        expect(results).toEqual({
+          labels:[[25,10],[25,10],[25,30],'c','25,10'], commits:[1,2],
+        });
         await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
-        await taps('always',2); await counter(9,'swipe');
+        await taps('always',2); await counter(13,'c');
         expect(errors).toEqual([]);
       } finally { await page.close(); }
     }

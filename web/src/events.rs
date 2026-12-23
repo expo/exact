@@ -310,6 +310,11 @@ pub(crate) fn arguments(
     }
     Ok(values[..count].to_vec())
 }
+pub(crate) fn tap_record(plan: &Plan, handler: &HandlersRow) -> bool {
+    handler.event == EventKind::Dblclick
+        && plan.action(handler.action).params.len > handler.args.len
+}
+
 pub(crate) fn event_field(kind: EventKind) -> String {
     let row = admit_for(kind, true).expect("admission checked the event row");
     format!(

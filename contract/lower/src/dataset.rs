@@ -431,14 +431,17 @@ impl Lowerer<'_> {
             } else {
                 gesture_ok = true;
             }
-        } else if let Some(a) = attrs.iter().find(|a| a.name == "dblclick") {
-            if self
-                .handler_target(a)
-                .is_ok_and(|(_, args, _, params)| params.len() > args.len())
-            {
+        }
+        if !gesture_attr.is_some_and(|g| matches!(g.value, Expr::Str(..))) {
+            if let Some(a) = attrs.iter().find(|a| {
+                a.name == "dblclick"
+                    && self
+                        .handler_target(a)
+                        .is_ok_and(|(_, args, _, params)| params.len() > args.len())
+            }) {
                 self.errors.push(LowerError {
                     id: "lower-gesture-handler",
-                    message: r#"`dblclick` needs a tap recognizer to supply a `TapEvent`. Add `gesture="tap(taps=2)"` to this element."#.into(),
+                    message: r#"`dblclick` with a `TapEvent` needs a literal tap declaration. Use `gesture="tap(taps=2)"` on this element."#.into(),
                     span: a.span,
                 });
             }
@@ -743,8 +746,13 @@ mod tests {
       column gesture="photo-transform(min-scale=0.6, max-scale=3.0)" transformrelease=onTransform
         text "Photo"
 "#;
-        let missing = ok.replace(r#"gesture="tap(taps=2)" "#, "");
-        assert_eq!(lower_src(&missing).unwrap_err().id, "lower-gesture-handler");
+        for gesture in [
+            "",
+            r#"gesture=(count == 0 ? "tap(taps=2)" : "swipe(left)")"#,
+        ] {
+            let bad = ok.replace(r#"gesture="tap(taps=2)""#, gesture);
+            assert_eq!(lower_src(&bad).unwrap_err().id, "lower-gesture-handler");
+        }
         let plan = lower_src(ok).expect("valid gesture commit pairings must lower");
         assert!(plan
             .handlers

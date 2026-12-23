@@ -1230,15 +1230,21 @@ internal fun SceneState.tapPositions(
     chain: LongArray, root: Int, xDp: Float, yDp: Float,
     transformFor: (Int) -> GestureController.TransformState?,
 ): LongArray {
-    val positions = LongArray(chain.size * 3)
-    var id = chain.first().toInt()
+    // Start at the deepest captured target still connected to this canvas.
     val path = ArrayList<SceneNode>()
-    while (id != 0 && path.size < MAX_SCENE_DEPTH) {
-        val node = nodes[id] ?: return positions
-        path.add(node)
-        if (id == root) break
-        id = node.parentId
+    for (target in chain) {
+        var id = target.toInt()
+        while (id != 0 && path.size < MAX_SCENE_DEPTH) {
+            val node = nodes[id] ?: break
+            path.add(node)
+            if (id == root) break
+            id = node.parentId
+        }
+        val connected = if (root == 0) id == 0 else path.lastOrNull()?.id == root
+        if (connected) break
+        path.clear()
     }
+    val positions = LongArray(chain.size * 3)
     var x = xDp
     var y = yDp
     var index = chain.lastIndex
@@ -1250,7 +1256,7 @@ internal fun SceneState.tapPositions(
         }
         val gt = transformFor(node.id)
         if (gt != null && gt.hasNonIdentity()) {
-            if (gt.scale <= 0f) return positions
+            if (gt.scale <= 0f) break
             gt.localPoint(x, y, node.shownWidth, gt.heightOr(node.shownHeight)) { nx, ny ->
                 x = nx
                 y = ny
@@ -1260,12 +1266,12 @@ internal fun SceneState.tapPositions(
             positions[index * 3] = chain[index]
             positions[index * 3 + 1] = x.toDouble().toBits()
             positions[index * 3 + 2] = y.toDouble().toBits()
-            if (--index < 0) break
+            if (--index < 0) return positions
         }
         if (node.isScrollable) {
             x += node.scrollX
             y += shownScrollY(node)
         }
     }
-    return positions
+    return positions.copyOfRange((index + 1) * 3, positions.size)
 }

@@ -16,10 +16,17 @@ function tapPosition(el, e) {
   for (let n = el; n; n = n.parentElement) {
     const {rotate, scale, transform} = getComputedStyle(n);
     const m = new DOMMatrix();
-    if (rotate !== 'none') m.rotateSelf(parseFloat(rotate));
+    if (rotate !== 'none') {
+      // Computed angles are degrees, optionally preceded by an axis or a vector.
+      const parts = rotate.split(' '), degrees = parseFloat(parts.pop());
+      const axis = parts.length === 3 ? parts.map(Number)
+        : parts[0] === 'x' ? [1,0,0] : parts[0] === 'y' ? [0,1,0] : [0,0,1];
+      m.rotateAxisAngleSelf(...axis, degrees);
+    }
     if (scale !== 'none') m.scaleSelf(...scale.split(' ').map(Number));
     if (transform !== 'none') m.multiplySelf(new DOMMatrix(transform));
-    linear.preMultiplySelf(m);
+    // Each flat box projects its local plane onto its parent's plane.
+    linear.preMultiplySelf(new DOMMatrix([m.a,m.b,m.c,m.d,0,0]));
   }
   const v = new DOMPoint(e.clientX-box.left-box.width/2, e.clientY-box.top-box.height/2, 0, 0)
     .matrixTransform(linear.inverse());
@@ -418,7 +425,9 @@ export async function engine({
         if (phase === 2 && !handleBinding) {
           for (const key of hitChainOf(el)) {
             const box = views.get(key);
-            if (box?.$dblclick && box.getBoundingClientRect) chain.push(key, ...tapPosition(box,e));
+            if (box?.dataset?.exactTap !== undefined) {
+              chain.push(key, ...tapPosition(box, e));
+            }
           }
         }
         /*}else{*//*}tap*/
