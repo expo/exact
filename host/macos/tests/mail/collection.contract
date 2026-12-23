@@ -12,6 +12,9 @@ keyframes rise:
   from opacity=0 translate="10px 8px"
 keyframes invert:
   to scale=-0.75
+keyframes settle:
+  from scale=0.5
+  to scale=1
 keyframes hold:
   to scale=0.75
 keyframes grow:
@@ -97,6 +100,11 @@ component Cards:
           translate=(wide ? "50% 0px" : "0% 0px") transition="translate 300ms linear"
           -exact-layout-transition=(wide ? "none" : "300ms linear")
         view testId="dim" position="absolute" width=30 height=20 background-color="red" scale=(swapped ? 0.5 : 1) animation="dim 500ms linear infinite"
+        view testId="removed" position="absolute" width=40 height=20 background-color="green"
+          scale=(swapped ? 0.5 : 1) transition="scale 350ms linear"
+          animation=(swapped ? "none" : "settle 100ms linear forwards")
+        view testId="signed" position="absolute" width=40 height=20 background-color="green"
+          scale=(swapped ? 0.5 : 1) transition="scale 350ms linear" animation="invert 1150ms linear forwards"
         view testId="held" position="absolute" left=(swapped ? 60 : 0) width=40 height=20 background-color="green"
           animation="invert 100ms linear forwards" -exact-layout-transition="350ms linear"
         view testId="scaling" position="absolute" width=40 height=20 background-color="green"

@@ -185,6 +185,12 @@ struct MacLayoutViewport {
 "#];
     }
     swift_sources!(swift; selected.transitions => [
+        optional(selected.scale_keyframes, "struct MacScaleSample { let value: CGFloat? }\n"),
+        optional(!selected.scale_keyframes, r#"struct MacScaleSample {
+  init(value: CGFloat?) {}
+  var value: CGFloat? { nil }
+}
+"#),
         include_str!("../../../apple/transform/TransitionTiming.swift"),
         include_str!("../swift/Transitions.swift")
     ] else r#"

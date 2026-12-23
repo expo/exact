@@ -45,6 +45,7 @@
     let position: CGPoint
     let parent: NSView?
     let correction: CGPoint
+    let keyframe: MacScaleSample
   }
   private let viewportChanged: Bool
   private var introduced = Set<UInt32>()
@@ -92,14 +93,15 @@
       let row: ExactSceneTransform = snapshot.row(id, .transform), row.transitions != 0
     else { return }
     if layoutOnly && row.transitions & 16 == 0 { return }
+    let placed = CGFloat(row.scale)
+    let sample =
+      macScaleKeyframes && row.transitions & 17 != 0 ? host.fades.scale(id, resting: placed) : nil
     var correction = CGPoint.zero
     // A layout spring and a centred scale both add to position. Recover
     // the scale part from its own clock before replacing either animation.
     if row.transitions & 16 != 0, macScaleKeyframes || row.transitions & 1 != 0,
       let layer = view.layer
     {
-      let placed = CGFloat(row.scale)
-      let sample = macScaleKeyframes ? host.fades.scale(id, resting: placed) : nil
       if sample != nil || layer.animation(forKey: "exact.transform.scale.x") != nil,
         let live = layer.presentation()
       {
@@ -111,7 +113,7 @@
     prior[id] = Before(
       view: view, generation: node.generation, row: row, opacity: view.alphaValue,
       size: view.bounds.size, position: view.layer?.position ?? .zero,
-      parent: view.superview, correction: correction)
+      parent: view.superview, correction: correction, keyframe: MacScaleSample(value: sample))
   }
 
   // Rotation hides the sign of a uniform scale. Take it from the active track.
@@ -253,22 +255,24 @@
           }
           // The keyframe already places its scale and centre. Animate just
           // the difference between that sample and the displayed pose.
-          if macScaleKeyframes, let target = host.fades.scale(id, at: now, resting: to),
-            let live = layer.presentation()
-          {
+          let incoming = macScaleKeyframes ? host.fades.scale(id, at: now, resting: to) : nil
+          if old.keyframe.value != nil || incoming != nil, let live = layer.presentation() {
+            let target = incoming ?? to
             // The pivot moves the placed centre even when a keyframe holds
             // the scale. Subtract the new keyframe's share of the position.
             if pivot {
               move.x += live.position.x - old.position.x - half.x * (to - target)
               move.y += live.position.y - old.position.y - half.y * (to - target)
             }
-            from = Self.displayedScale(live, sign: target) - target
+            from = Self.displayedScale(live, sign: old.keyframe.value ?? from) - target
             to = 0
             base = 0
             Self.settleScale(view)
           }
-          update("transform.scale.x", from, to, timing, relativeTo: base)
-          update("transform.scale.y", from, to, timing, relativeTo: base)
+          // Core Animation adds to the magnitude of a negative scale.
+          let start = macScaleKeyframes && (incoming ?? 0) < 0 ? -from : from
+          update("transform.scale.x", start, to, timing, relativeTo: base)
+          update("transform.scale.y", start, to, timing, relativeTo: base)
           if !pivot {
             move = CGPoint(x: half.x * (to - from), y: half.y * (to - from))
           }

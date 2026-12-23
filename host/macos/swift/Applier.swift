@@ -747,8 +747,9 @@ extension SessionView {
       ? 0
       : reorderSubviews(
         in: snapshot, revision: revision, onlyParents: whole ? nil : dirtyParentViews)
-    transitions.apply(self, snapshot)
+    // Install the incoming keyframe before adding the transition to its scale.
     fades.apply(self, snapshot, updates)
+    transitions.apply(self, snapshot)
     let reordered = !reorderedParents.isEmpty
     syncAppMenuCommands(
       self, snapshot, revision, whole: whole, changed: touched.union(resnapRoots), removed: removed,

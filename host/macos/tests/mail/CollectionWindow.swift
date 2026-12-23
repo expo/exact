@@ -386,6 +386,14 @@ extension ExactMacAppDelegate {
       let layoutKey = "exact.layout.position.x"
       precondition(start.minX < target.minX && card.animation(forKey: layoutKey) == nil)
       let dim = view("dim")!.layer!
+      let signed = view("signed")!.layer!
+      if let invert = signed.animation(forKey: "exact.keyframe.0.transform.scale.x") {
+        root.timeOffset = invert.beginTime + invert.duration / 2
+      }
+      present()
+      let beforeSign = signed.presentation()!
+      let signedEdge = beforeSign.position.x
+      let signedScale = beforeSign.affineTransform().a
       let fadeClock = dim.animation(forKey: opacityKey)
       let turning = spinner.animation(forKey: overrideTurn)?.beginTime
       precondition(host.performAccessiblePress(reorder.key))
@@ -405,6 +413,11 @@ extension ExactMacAppDelegate {
         guard let fadeClock, dim.animation(forKey: opacityKey) === fadeClock,
           abs(dim.affineTransform().a - 0.5) < 0.01
         else { fatalError("a static scale reinstalled an opacity animation") }
+        present()
+        guard abs(signedScale - 0.125) < 0.01, let live = signed.presentation(),
+          abs(live.affineTransform().a - signedScale) < 0.01,
+          abs(live.position.x - signedEdge) < 0.5
+        else { fatalError("changing the implicit scale flipped a running keyframe") }
         // The reorder halved the spinner. Its pivot follows and its turn stays in phase.
         let pin = spinner.animation(forKey: "\(overrideTurn).1.0") as? CAKeyframeAnimation
         guard let pin, let turning,
@@ -423,7 +436,12 @@ extension ExactMacAppDelegate {
         guard scale > 0.5 && scale < 1,
           abs(edge + 30 * scale - (start.midX + target.minX - live)) < 0.5
         else { fatalError("scale moved the spring centre") }
-        let names = ["held", "scaling", "combined", "finishedPivot", "heldPivot", "activePivot"]
+        guard let released = view("removed")?.layer?.presentation(),
+          abs(released.affineTransform().a - 0.9) < 0.01
+        else { fatalError("removing a held keyframe interrupted the scale transition") }
+        let names = [
+          "held", "scaling", "combined", "removed", "finishedPivot", "heldPivot", "activePivot",
+        ]
         let moving = names.map { view($0)!.layer! }
         let poses = moving.map {
           ($0.presentation()!.position, $0.presentation()!.affineTransform().a)

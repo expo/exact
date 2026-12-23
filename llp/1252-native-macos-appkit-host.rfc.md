@@ -923,11 +923,15 @@ running, paused or held on the entry. The in-process presentation layer
 composes the additive matrices in a different order from the window server.
 
 A change of the static scale resolves rotation and scale tracks again at
-their current time. An opacity animation keeps its clock and layer animation.
+their current time. When only the scale magnitude changes, an opacity
+track at the default origin keeps its clock and layer animation.
 A layout reversal subtracts the displayed scale’s centring offset before
 restarting the slide. A scale transition adds the difference between the
-displayed scale and the keyframe sampled against the new placement. The
-offset that holds the centre follows the same difference. With a literal
+displayed scale and the incoming keyframe sampled against the new placement.
+Use the outgoing track for the displayed sign. Install the incoming track
+first so its scale cannot multiply the transition's correction. When the
+track disappears, use the new static scale as the target. The offset that
+holds the centre follows the same difference. With a literal
 pivot, the placed centre also moves. On reversal take the displayed
 position and subtract the offset the new keyframe sample supplies. Once
 a keyframe ends without a fill, only the ordinary transition contributes.
