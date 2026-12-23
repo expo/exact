@@ -609,6 +609,10 @@ fn block_moves_normalize_only_the_changed_joins() {
     let moved = BlockMove::Up.edit(source, Range::new(11, 13)).unwrap();
     assert_eq!(moved.apply(source), "> hi\r\n> there\r\n\r\nintro\r\n");
     assert_eq!(moved.selection, Range::new(2, 4));
+    let source = "a\r\n# A\n# B\r\n\r\nC";
+    let moved = BlockMove::Up.edit(source, Range::caret(8)).unwrap();
+    assert_eq!(moved.apply(source), "a\r\n\r\n# B\n\n# A\r\n\r\nC");
+    assert_eq!(moved.selection, Range::caret(6));
 }
 
 #[test]

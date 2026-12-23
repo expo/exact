@@ -276,6 +276,8 @@ pub(super) fn check_source(
 
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut target_findings = Vec::new();
+    const FORMAT: &str = "command.format";
+    let mut linux_gap = None;
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
     let admission_plan = host.and_then(|host| {
@@ -326,12 +328,16 @@ pub(super) fn check_source(
                     "macos" => exact_macos::admit::admit_collection(&coll),
                     _ => Ok(()),
                 };
-                if let Err(message) = admission {
-                    let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
-                    finding.range =
-                        exact_apple_tool::build::collection_declaration_range(&coll.map);
-                    target_findings.push(finding);
-                    return None;
+                match admission {
+                    Ok(()) => {}
+                    Err(msg) if host == "linux" && msg.contains(FORMAT) => linux_gap = Some(msg),
+                    Err(message) => {
+                        let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                        finding.range =
+                            exact_apple_tool::build::collection_declaration_range(&coll.map);
+                        target_findings.push(finding);
+                        return None;
+                    }
                 }
                 Some((host, coll.plan.into_plan(), coll.map, true))
             }
@@ -476,10 +482,8 @@ pub(super) fn check_source(
                 contract::target_links(host, &plan)
             };
             let admission = links.admit_on(admission_host, &plan, |id, key| {
-                admission_sites
-                    .entry(key.to_owned())
-                    .or_default()
-                    .insert(id);
+                let sites = admission_sites.entry(key.to_owned()).or_default();
+                sites.insert(id);
             });
             match admission {
                 Ok(adm) if !adm.missing.is_empty() => gaps = Some((adm.missing, admission_sites)),
@@ -576,22 +580,27 @@ pub(super) fn check_source(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
-        let linux = host == "linux" && !is_origin;
-        if linux && exact_core_plan::any_command(&plan, |name, _| name == "format") {
-            let key = "command.format".to_owned();
-            let hint = admit::binding_repair(&key).unwrap_or_default();
-            let message = format!("Linux does not admit `{key}`. {hint}");
-            refuse(message, Some(key), Some(hint.into()), [].into());
-        } else if linux {
-            match super::linux::check(map, &plan) {
-                Ok(app) => {
-                    if app.provider(&plan).has_activities() {
-                        use exact_linux_api::activity;
-                        activities = Some((activity::summary(&app), activity::report(&app)));
+        if host == "linux" {
+            if !is_origin {
+                match super::linux::check(map, &plan) {
+                    Ok(app) => {
+                        if app.provider(&plan).has_activities() {
+                            use exact_linux_api::activity;
+                            activities = Some((activity::summary(&app), activity::report(&app)));
+                        }
+                        regions = app.regions;
                     }
-                    regions = app.regions;
+                    Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
+                    Err(message) => refuse(message, None, None, [].into()),
                 }
-                Err(message) => refuse(message, None, None, Default::default()),
+            }
+            // The presenter reports all missing engine bindings together.
+            let formats = || exact_core_plan::any_command(&plan, |name, _| name == "format");
+            if linux_gap.is_some() || formats() {
+                let hint = admit::binding_repair(FORMAT).unwrap();
+                let reason = linux_gap.as_deref().unwrap_or("Linux cannot run `format`");
+                let message = format!("{reason}. {hint}");
+                refuse(message, Some(FORMAT.into()), Some(hint.into()), [].into());
             }
         } else if host == "android" {
             if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {

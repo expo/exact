@@ -72,7 +72,7 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
 pub(super) fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
         "handlers.event.compositionend" => "Use submit on a single-line input.",
-        "command.format" => "Remove `format` here and edit the Markdown source directly. Use `moveBlockUp` and `moveBlockDown` in a web entry.",
+        "command.format" => "Remove `format` here and edit the Markdown source directly, or keep formatting commands in a web entry.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
@@ -281,13 +281,10 @@ pub(super) fn host_finding(
     // Compare the displayed paths so a Windows prefix cannot change the primary site.
     ranges.sort_unstable_by(|x, y| (&x.file, x.start, x.end).cmp(&(&y.file, y.start, y.end)));
     let mut ranges = ranges.into_iter();
-    if let Some(range) = ranges.next() {
-        diag = diag.range(range);
-        for range in ranges {
-            let key = diag.actual.as_deref().unwrap_or("this construct");
-            let note = format!("Another authored use of `{key}`.");
-            diag = diag.related(range, note);
-        }
+    diag.range = ranges.next();
+    for range in ranges {
+        let key = diag.actual.as_deref().unwrap_or("this construct");
+        diag = diag.related(range, format!("Another authored use of `{key}`."));
     }
     diag
 }
@@ -298,12 +295,10 @@ pub(super) fn refusal_ranges(
     sites: &BTreeSet<AdmissionSite>,
 ) -> Vec<Range> {
     let sources = ctx.map.compiled_sources().collect();
-    if sites.is_empty() {
-        return key
-            .map(|key| ranges_for_key(ctx, &sources, key))
-            .unwrap_or_default();
+    match key {
+        Some(key) if sites.is_empty() => ranges_for_key(ctx, &sources, key),
+        _ => mapped_ranges(ctx, &sources, sites),
     }
-    mapped_ranges(ctx, &sources, sites)
 }
 
 fn host_style_range(
@@ -569,11 +564,8 @@ fn style_id_by_key(name: &str) -> Option<StyleId> {
 
 pub(super) fn rel_display(cwd: &Path, file: &str) -> String {
     let relative = |path: &Path, dir: &Path| {
-        let rel = path.strip_prefix(dir).ok()?;
-        Some(
-            rel.to_string_lossy()
-                .replace(std::path::MAIN_SEPARATOR, "/"),
-        )
+        let rel = path.strip_prefix(dir).ok()?.to_string_lossy();
+        Some(rel.replace(std::path::MAIN_SEPARATOR, "/"))
     };
     let path = Path::new(file);
     relative(path, cwd)

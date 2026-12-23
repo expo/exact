@@ -634,6 +634,16 @@ component App:
     format("draft", "moveBlockUp")
   action down:
     format("draft", "moveBlockDown")
+  action lift:
+    format("notes", "moveBlockUp")
+  action reorder(key: string, e: KeyboardEvent):
+    if !e.isComposing && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey:
+      if key == "ArrowUp":
+        preventDefault()
+        format("notes", "moveBlockUp")
+      elif key == "ArrowDown":
+        preventDefault()
+        format("notes", "moveBlockDown")
   action stale:
     setSelectionRange("draft", 10, 10)
     format("draft", "moveBlockUp")
@@ -646,6 +656,8 @@ component App:
         button "Edit" press=openEditor
       else:
         textarea id="draft" aria-label="Draft" value=body markup="markdown" data-markdown-paragraphs="true" input=edit select=inspect selectionchange=move
+        textarea id="notes" aria-label="Notes" markup="markdown" keydown=reorder
+      button "Lift" press=lift
       button "Bold" press=bold
       button "Move block up" press=up aria-keyshortcuts="Control+Shift+ArrowUp"
       button "Move block down" press=down aria-keyshortcuts="Control+Shift+ArrowDown"
@@ -762,6 +774,45 @@ component LinkTool:
     await button.press('Enter');
     expect(await edits()).toBe(settled);
     expect(await selection()).toEqual([10,10,false]);
+    // An editor without a binding or input action still owns its composition.
+    const notes=page.getByRole('textbox',{name:'Notes'});
+    const lift=page.getByRole('button',{name:'Lift'});
+    const readNotes=()=>notes.evaluate(n=>n.value);
+    await notes.focus();
+    await notes.evaluate(n=>{n.value='top\n\nbottom';n.setSelectionRange(6,6)});
+    await move('Up');
+    expect(await readNotes()).toBe('bottom\n\ntop');
+    await move('Down');
+    expect(await readNotes()).toBe('top\n\nbottom');
+    for(const attr of ['readonly','disabled']){
+      // A styled editor can stay focused when disabled. Refuse before reading the draft.
+      const reads=await lift.evaluate((button,attr)=>{
+        const n=document.querySelector('[aria-label="Notes"]');
+        const encode=TextEncoder.prototype.encode;
+        let count=0;
+        n.setAttribute(attr,'');
+        TextEncoder.prototype.encode=function(text){
+          if(text===n.value)count++;
+          return encode.call(this,text);
+        };
+        try{button.click()}
+        finally{TextEncoder.prototype.encode=encode;n.removeAttribute(attr)}
+        return count;
+      },attr);
+      expect(reads).toBe(0);
+      expect(await readNotes()).toBe('top\n\nbottom');
+    }
+    await notes.focus();
+    await notes.evaluate(n=>n.setSelectionRange(6,6));
+    const composition=await page.context().newCDPSession(page);
+    await composition.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+    await lift.evaluate(n=>n.click());
+    expect(await readNotes()).toBe('top\n\nbにottom');
+    await composition.send('Input.insertText',{text:'日本'});
+    await composition.detach();
+    expect(await readNotes()).toBe('top\n\nb日本ottom');
+    await lift.evaluate(n=>n.click());
+    expect(await readNotes()).toBe('b日本ottom\n\ntop');
     const rows=Array(32).fill('🐱 &lt; <em>café</em>');
     const source='('+rows.join('\n')+')',bold='('+rows.map(s=>'**'+s+'**').join('\n')+')';
     await field.fill(source);

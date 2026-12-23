@@ -43,7 +43,8 @@ pub(crate) struct Selection {
     popover: bool,
     pub(crate) context: bool,
     element_command: bool,
-    field_command: bool,
+    pub(crate) fields: bool,
+    pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     outbound: bool,
     blur: bool,
@@ -207,8 +208,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.element_command |=
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
                     seen.outbound |= matches!(name, "openURL" | "share");
-                    seen.field_command |= matches!(name, "format" | "setRangeText");
-                    seen.focus |= seen.popover || seen.element_command || seen.field_command;
+                    seen.fields |= matches!(name, "format" | "setRangeText");
+                    seen.focus |= seen.popover || seen.element_command || seen.fields;
                     seen.dialog |=
                         !plan.facts.mounted_refs && matches!(name, "showModal" | "close");
                     seen.close_dialog |= name == "close";
@@ -496,9 +497,11 @@ pub(crate) fn lower(
                 let down = direction == exact_markdown::BlockMove::Down;
                 return Ok(format!("queueBlockMove({id},{key},{down});"));
             }
+            selected(plan).field_command.set(true);
             return Ok(target_command("fieldCommand"));
         }
         ("setRangeText", [_, _] | [_, _, _, _] | [_, _, _, _, _]) => {
+            selected(plan).field_command.set(true);
             return Ok(target_command("fieldCommand"));
         }
         ("showPicker", [_])
@@ -752,7 +755,7 @@ pub(crate) fn wire(
                 || selection.context
                 || selection.element_command
                 || selection.range
-                || selection.field_command,
+                || selection.fields,
             plan.facts.mounted_refs,
         )?);
         script.push_if(
@@ -773,7 +776,7 @@ pub(crate) fn wire(
             ));
         }
         script.push_if(selection.range, include_str!("range-frame.js"));
-        script.push_if(selection.field_command, include_str!("field-command.js"));
+        script.push_if(selection.fields, "/*field-command*/");
         script.push_if(selection.element_command, "function elementCommand([method,id,...args],key){focusById(id,key,node=>{if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
     }
     if popovers

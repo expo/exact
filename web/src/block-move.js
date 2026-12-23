@@ -1,7 +1,16 @@
+// Unbound editors have no input action to track composition for them.
+for(const type of ['compositionstart','compositionend','input','focusout']){
+  r.addEventListener(type,e=>{
+    const n=e.target;
+    if(!n.hasAttribute('data-exact-editor'))return;
+    if(type==='input'&&!e.isTrusted||type==='focusout'&&document.hidden)return;
+    n._blockComposing=type==='compositionstart'||e.isComposing===true;
+  },true);
+}
 // The turn can replace the field, its draft or its selection before commands run.
 function queueBlockMove(id,key,down){
   const field=document.activeElement;
-  const writable=n=>n?.hasAttribute('data-exact-editor')&&!n.readOnly&&!n.disabled&&!n.composing&&!n._eventComposing;
+  const writable=n=>n?.hasAttribute('data-exact-editor')&&!n.readOnly&&!n.disabled&&!n.composing&&!n._eventComposing&&!n._blockComposing;
   if(!liveReader||!writable(field))return;
   const {value,selectionStart:start,selectionEnd:end}=field;
   browserCommands.push([()=>focusById(id,key,node=>{

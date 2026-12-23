@@ -44,28 +44,33 @@ impl BlockMove {
         if unclosed && first + 2 == blocks.len() {
             return None;
         }
-        let gap = if source[left.end..].starts_with("\r\n") {
-            "\r\n\r\n"
-        } else {
-            "\n\n"
+        let gap = |at: usize| {
+            if source[at..].starts_with("\r\n") {
+                "\r\n\r\n"
+            } else {
+                "\n\n"
+            }
         };
         let mut span = left.start..right.end;
         let mut text = String::new();
-        if first > 0 && &source[blocks[first - 1].end..left.start] != gap {
-            span.start = blocks[first - 1].end;
-            text.push_str(gap);
+        if first > 0 {
+            let end = blocks[first - 1].end;
+            if &source[end..left.start] != gap(end) {
+                span.start = end;
+                text.push_str(gap(end));
+            }
         }
         let right_start = text.len();
         text.push_str(&source[right.clone()]);
-        text.push_str(gap);
+        text.push_str(gap(left.end));
         let left_start = text.len();
         text.push_str(&source[left.clone()]);
         if let Some(next) = blocks
             .get(first + 2)
-            .filter(|next| &source[right.end..next.start] != gap)
+            .filter(|next| &source[right.end..next.start] != gap(right.end))
         {
             span.end = next.start;
-            text.push_str(gap);
+            text.push_str(gap(right.end));
         }
         if text == source[span.clone()] {
             return None;
