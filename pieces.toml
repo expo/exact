@@ -1481,6 +1481,7 @@ grow = [
   [33, "An iOS app can handle or refuse a tap outside a native dialog sheet with closedby=\"any\"."],
   [455, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
   [34, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
+  [35, "An iOS editor can pull the keyboard down from inside a short or scrolling textarea and reverse the drag without losing the caret."],
 ]
 
 [[piece]]
