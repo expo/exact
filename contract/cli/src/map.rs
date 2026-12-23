@@ -296,10 +296,12 @@ impl SourceMap {
 
     /// Literal SVG image sources relative to the app, including missing files.
     pub fn bundled_svg_images(&self) -> impl Iterator<Item = &Path> {
-        self.graph_base.images.iter().map(|path| {
-            path.strip_prefix(self.compiled_app_root())
-                .expect("the source graph joins image paths to the app root")
-        })
+        self.graph_base.images.paths(self.compiled_app_root())
+    }
+
+    /// A direct image source requires a drawable file when present.
+    pub fn is_direct_svg_image(&self, path: &Path) -> bool {
+        self.graph_base.images.direct(path)
     }
 
     /// Resolve the source graph from this compilation's already-loaded sources and design
@@ -397,7 +399,7 @@ impl SourceMap {
         Some((self.sources.path(span), text, span))
     }
 
-    /// The `detents` fields of modal routes in the admission map.
+    /// The selected detent fields of modal routes in the admission map.
     pub fn modal_detents(&self) -> impl Iterator<Item = (&Path, &str, Span)> {
         self.sites
             .modal_detents

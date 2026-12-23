@@ -91,7 +91,7 @@ fn ty(t: &TypeRef) -> String {
         TypeRef::Unit => "void".into(),
         TypeRef::Bool => "boolean".into(),
         TypeRef::Int { .. } | TypeRef::Float { .. } | TypeRef::Handle { .. } => "number".into(),
-        TypeRef::String { .. } => "string".into(),
+        TypeRef::Id { .. } | TypeRef::String { .. } => "string".into(),
         TypeRef::Bytes { .. } => "Uint8Array".into(),
         TypeRef::Option { inner } => format!("{} | null", ty(inner)),
         TypeRef::List { item, .. } => format!("Array<{}>", ty(item)),
@@ -118,8 +118,14 @@ export function __exactLocalPump():boolean {
     const pair=pending.get(id)!;
     pending.delete(id);
     const payload=result.slice(split+2);
-    if(result.charAt(split+1)=="+") pair[0](JSON.parse(payload));
-    else pair[1](new Error(payload));
+    const kind=result.charAt(split+1);
+    if(kind=="+") pair[0](JSON.parse(payload));
+    else if(kind=="!") {
+        const space=payload.indexOf(" ");
+        const error:Error & {code?:string}=new Error(payload.slice(space+1));
+        error.code=payload.slice(0,space);
+        pair[1](error);
+    } else pair[1](new Error(payload));
     return true;
 }
 "#;
@@ -128,13 +134,13 @@ export function __exactLocalPump():boolean {
 /// The generated module factory closes over its host when the root loads the
 /// app. Multiple roots may import the same hashed asset concurrently.
 pub fn bundle_local_esm(
+    tools: &crate::Tools,
     req: &crate::BuildRequest<'_>,
     modules: &[&str],
     maps: Option<&mut Vec<crate::SourceMap>>,
 ) -> Result<String, BuildError> {
-    let tools = crate::Tools::resolve()?;
     let mut snapshot = crate::snapshot::copy(req)?;
-    let stage = crate::web::check_snapshot(&tools, req, &mut snapshot, None)?;
+    let stage = crate::web::check_snapshot(tools, req, &mut snapshot, None)?;
     // Only bundle the modules the browser compiler has admitted and linked.
     let linked = tempfile::tempdir_in(&stage)?;
     for (i, js) in modules.iter().enumerate() {

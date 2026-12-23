@@ -101,8 +101,10 @@ pub(super) fn compile_for_build_in(
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
     };
     if let Some((manifest, _)) = map.admitted_manifest() {
+        let standalone = !matches!(target, Target::Resident);
         manifest
-            .admit_data_actor(!matches!(target, Target::Resident), true)
+            .admit_data_actor(standalone, true)
+            .and_then(|_| manifest.admit_frame_health_host(standalone))
             .map_err(|why| Failure::finding(why, &["exact", "check", "ios"]))?;
     }
     contract::check_plan_target(plan, "ios", Some(map), source).map_err(compiler_error)?;
@@ -127,9 +129,8 @@ pub fn fixed_answers(app: &Path, plan: Plan) -> std::result::Result<Plan, String
             "On iOS, `{source}()` requires an origin collection with `partition account keep-sealed`. Display its rows in a virtualized list and build the standalone app, or remove the account calls."
         ));
     }
-    let Some(package) = rust_snapshot::fixed_package(app).map_err(|e| e.detail)? else {
-        return Ok(plan);
-    };
+    let_or_return!(Some(package) = rust_snapshot::fixed_package(app).map_err(|e| e.detail)? =>
+        Ok(plan));
     rust_snapshot::apply(app, &package, &plan).map_err(|error| {
         format!(
             "Rust snapshot failed. {}. Prepare rust/answers.json with exact-web-bake snapshot APP.",
@@ -174,6 +175,17 @@ pub(super) fn select_collection(
     compiled: CompiledCollection,
     qualify: bool,
 ) -> Result<((Plan, SourceMap), Origin)> {
+    if compiled
+        .map
+        .admitted_manifest()
+        .is_some_and(|(m, _)| m.frame_health_core())
+    {
+        return Err(refusal(
+            source,
+            collection_declaration_range(&compiled.map),
+            "The iOS collection host cannot collect frame_health. Set frame_health.mode to \"off\" in app.json.".into(),
+        ));
+    }
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
         .map_err(|why| refusal(source, collection_declaration_range(&compiled.map), why))?;
     let (plan, mut origin) =

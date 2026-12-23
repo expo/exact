@@ -24,6 +24,7 @@ pub mod providers;
 pub mod regions;
 #[cfg(feature = "script")]
 pub mod script;
+#[cfg(feature = "transfers")]
 mod transfers;
 pub mod workspace;
 mod world;
@@ -612,7 +613,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "transfers")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
-    if transfers::requested(p) {
+    if exact_core_plan::native_tables::plan_uses_transfers(p) {
         #[cfg(not(feature = "transfers"))]
         return Err("Linux transfers need a transfer presenter".into());
         #[cfg(feature = "transfers")]
@@ -700,12 +701,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         Some(Payload::Providers(_)) => providers::links(p),
         _ => desktop_links(),
     };
-    let admission = links.admit(p)?;
-    if !admission.missing.is_empty() {
-        return Err(format!(
-            "Linux engine does not admit {:?}",
-            admission.missing
-        ));
+    let missing = links.admit(p)?.missing;
+    if missing.contains_key("handlers.event.compositionend") {
+        return Err("Linux cannot report compositionend. Use submit instead.".into());
+    }
+    if !missing.is_empty() {
+        return Err(format!("Linux engine does not admit {missing:?}"));
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -993,6 +994,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | GridTemplateColumns
                         | AspectRatio
                         | Display
+                        | SafeArea
                         | BoxSizing
                         | BackgroundColor
                         | FontSize
@@ -1077,7 +1079,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     continue;
                 }
                 #[cfg(feature = "transfers")]
-                if presenter.transfers() && transfers::property(prop) {
+                if presenter.transfers() && exact_core_plan::native_tables::transfer_property(prop)
+                {
                     continue;
                 }
                 if prop == BackgroundMaterial {

@@ -288,7 +288,6 @@ pub fn assemble(
         let template = &mut verified.template;
         template.id = format!("modules-{}", req.sdk.as_str());
         template.engine = "core".into();
-        template.executable_name = plist_opts.executable_name.clone();
         template.executable_sha256 = crate::host_manifest::sha256_hex(&bytes);
         template.host_bytes = bytes.len() as u64;
         verified.ledger = BTreeMap::from([("linked-executable".into(), template.host_bytes)]);
@@ -302,6 +301,7 @@ pub fn assemble(
     } else {
         // Compilation can outlive the pack we opened. Stage the exact bytes we checked.
         verified.stage_resources(Some(&bundle_path))?;
+        plist_opts.executable_name = verified.stamped_executable;
         let executable = bundle_path.join(&plist_opts.executable_name);
         write_file_mode(&executable, &verified.executable, true)?;
     }
@@ -390,14 +390,14 @@ pub fn assemble(
     } else {
         None
     };
-    let executable_path = bundle_path.join(&verified.template.executable_name);
+    let executable_path = bundle_path.join(&plist_opts.executable_name);
     let executable_bytes = fs::metadata(&executable_path)
         .map_err(|e| StampError::new("stamp.io", format!("stat executable: {e}")))?
         .len();
     let (bundle_bytes, bundle_files) = dir_bytes(&bundle_path)?;
     let mut ledger = verified.ledger;
     for (rel, bytes) in bundle_files {
-        if rel != verified.template.executable_name {
+        if rel != plist_opts.executable_name {
             ledger.insert(format!("resource:{rel}"), bytes);
         }
     }
@@ -416,7 +416,7 @@ pub fn assemble(
         None
     };
     let bundle_path = req.out_dir.join(bundle_name);
-    let executable_path = bundle_path.join(&verified.template.executable_name);
+    let executable_path = bundle_path.join(&plist_opts.executable_name);
     let product = StampedProduct {
         bundle: bundle_path.clone(),
         executable: executable_path.clone(),
@@ -499,12 +499,10 @@ pub fn bake_svg_images(bundle: &Path, map: &contract::SourceMap) -> Result<(), S
             continue;
         }
         let fail = |reason: String| {
+            let file = path.display();
             StampError::new(
                 "stamp.svg-bake-failed",
-                format!(
-                    "Cannot draw {} ({reason}). Use static SVG shapes or a PNG.",
-                    path.display()
-                ),
+                format!("Cannot draw {file} ({reason}). Use static SVG shapes or a PNG."),
             )
         };
         let resolvers = usvg::Resolvers {
@@ -513,18 +511,19 @@ pub fn bake_svg_images(bundle: &Path, map: &contract::SourceMap) -> Result<(), S
                 resolve_string: Box::new(|_, _, _| None),
             },
         };
-        let tree = usvg::Tree::from_data(xml, &usvg::Options::default(), &resolvers)
-            .map_err(|e| fail(e.to_string()))?;
+        let direct = map.is_direct_svg_image(path);
+        let tree = match usvg::Tree::from_data(xml, &usvg::Options::default(), &resolvers) {
+            Ok(tree) => tree,
+            Err(_) if !direct => continue,
+            Err(e) => return Err(fail(e.to_string())),
+        };
         let size = tree.size().to_int_size();
-        let edge = size.width().max(size.height());
-        if edge > 4096 {
-            return Err(fail("reduce the longest edge to 4096 pixels".into()));
-        }
         // Larger drawings already cover the loader's largest thumbnail.
-        let (scale, suffix) = if edge < 768 {
-            (3, "3x.png")
-        } else {
-            (1, "png")
+        let (scale, suffix) = match size.width().max(size.height()) {
+            0..768 => (3, "3x.png"),
+            768..=4096 => (1, "png"),
+            _ if !direct => continue,
+            _ => return Err(fail("reduce the longest edge to 4096 pixels".into())),
         };
         let mut pixels = tiny_skia::Pixmap::new(size.width() * scale, size.height() * scale)
             .ok_or_else(|| fail("invalid image size".into()))?;

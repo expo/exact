@@ -63,11 +63,8 @@ fn directory(simulator: bool, key: &str) -> PathBuf {
 }
 
 fn verify(directory: &Path, simulator: bool, expected: &str) -> Result<()> {
-    if directory.symlink_metadata().is_ok_and(|meta| meta.is_dir())
-        && fs::read_to_string(directory.join("stamp")).as_deref().ok() == Some(expected)
-    {
-        return Ok(());
-    }
+    return_if!(directory.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        && fs::read_to_string(directory.join("stamp")).as_deref().ok() == Some(expected) => Ok(()));
     let platform = names(simulator).0;
     Err(Failure::environment(format!(
         "{platform} catalogue for inputs {expected} was not published or has a stale stamp; run exact-apple-tool prebuild {platform}"
@@ -220,9 +217,8 @@ pub(super) fn read(simulator: bool) -> Result<PathBuf> {
 pub(crate) fn prepare(simulator: bool) -> Result<PathBuf> {
     let (_, _, resource) = names(simulator);
     let publishes = std::env::var("EXACT_HOURLY_PUBLISHES").ok();
-    if declared(resource) || publishes.as_deref().is_some_and(|name| name != resource) {
-        return read(simulator);
-    }
+    return_if!(declared(resource) || publishes.as_deref().is_some_and(|name| name != resource) =>
+        read(simulator));
     let private = (publishes.as_deref() == Some(resource))
         .then(|| tier_prebuilt(simulator))
         .flatten();
@@ -268,9 +264,8 @@ fn publish_with_compiler(
     };
     let _lock =
         publish().map_err(|error| format!("lock {platform} catalogue publication: {error}"))?;
-    if catalogue.inputs.bypass.is_none() && catalogue.directory.exists() {
-        return catalogue.read(simulator);
-    }
+    return_if!(catalogue.inputs.bypass.is_none() && catalogue.directory.exists() =>
+        catalogue.read(simulator));
     let jobs = jobs.map_or_else(recipe_runner::job_limit, Ok)?;
     let mut private = catalogue.inputs.bypass.is_some();
     let store = if let Some(reason) = catalogue.inputs.bypass {
@@ -284,8 +279,8 @@ fn publish_with_compiler(
             .ok()
     };
     let pending = catalogue.directory.with_extension("building");
-    store::remove_if_present(&pending).map_err(|e| e.to_string())?;
-    fs::create_dir(&pending).map_err(|e| e.to_string())?;
+    store::remove_if_present(&pending)?;
+    fs::create_dir(&pending)?;
     let _cleanup = prebuilt::Building(pending.clone());
     let scratch = &catalogue.scratch;
     // Cargo uses source mtimes for freshness. A catalogue with any changed inputs
@@ -305,7 +300,7 @@ fn publish_with_compiler(
             .strip_prefix(root().join(SKELIOS))
             .map_err(|e| e.to_string())?;
         let copy = pending.join(relative);
-        fs::create_dir_all(copy.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::create_dir_all(copy.parent().unwrap())?;
         let mut unkeyable = false;
         let build = || {
             eprintln!("Apple {platform} catalogue builds {}", relative.display());
@@ -405,7 +400,7 @@ fn publish_with_compiler(
     } else {
         &catalogue.key
     };
-    fs::write(pending.join("stamp"), stamp).map_err(|error| error.to_string())?;
+    fs::write(pending.join("stamp"), stamp)?;
     store::activate_catalogue(&pending, &publication)?;
     if let Ok(directories) = root().join(scratch).read_dir() {
         for directory in directories.flatten() {
@@ -512,9 +507,8 @@ pub(super) fn cargo_configuration(log: &str) -> Result<Vec<PathBuf>> {
         let Some((_, record)) = line.split_once("load config from file path=\"") else {
             continue;
         };
-        let Some((path, rest)) = record.split_once('"') else {
-            return Err(format!("read Cargo's configuration record: {line}").into());
-        };
+        let_or_return!(Some((path, rest)) = record.split_once('"') =>
+            Err(format!("read Cargo's configuration record: {line}").into()));
         if rest.split_whitespace().any(|field| field == "why_load=Cli") {
             command_line = true;
         } else {
@@ -722,9 +716,7 @@ impl DirWatch {
     fn watch_symlink(&mut self, path: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::MetadataExt;
 
-        if self.symlinks.iter().any(|entry| entry.path == path) {
-            return Ok(());
-        }
+        return_if!(self.symlinks.iter().any(|entry| entry.path == path) => Ok(()));
         let link = fs::symlink_metadata(path)?;
         let target = fs::read_link(path)?;
         self.symlinks.push(WatchedSymlink {
@@ -741,9 +733,7 @@ impl DirWatch {
     fn watch(&mut self, path: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::MetadataExt;
 
-        if self.entries.iter().any(|entry| entry.path == path) {
-            return Ok(());
-        }
+        return_if!(self.entries.iter().any(|entry| entry.path == path) => Ok(()));
         let meta = fs::metadata(path)?;
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let directory = || {
@@ -907,9 +897,7 @@ impl DirWatch {
             }
         }
         for entry in &self.entries {
-            if entry.changed {
-                return Ok(Some(entry.path.clone()));
-            }
+            return_if!(entry.changed => Ok(Some(entry.path.clone())));
             match fs::metadata(&entry.path) {
                 Ok(meta) if meta.dev() == entry.dev && meta.ino() == entry.ino => {}
                 _ => return Ok(Some(entry.path.clone())),
@@ -1076,9 +1064,7 @@ impl ReadFiles {
     /// canonical ancestor `.cargo` path so Cargo runs directly against it (ignoring any
     /// symlink alias in `CARGO_HOME`) without copying or double-loading config files.
     pub(super) fn freeze_cargo_home(&self, work: &Path) -> Result<Option<PathBuf>> {
-        let Some(source) = &self.cargo_home else {
-            return Ok(None);
-        };
+        let_or_return!(Some(source) = &self.cargo_home => Ok(None));
         if let Some(ancestor) = &self.ancestor_cargo_home {
             return Ok(Some(ancestor.clone()));
         }
@@ -1210,8 +1196,7 @@ pub(super) fn host_commands(workspace: &Path, target: &str) -> Result<Vec<(Comma
 
 pub(super) fn host_recipes() -> Result<Vec<(Command, Vec<String>)>> {
     let metadata = strings(&["metadata", "--format-version=1", "--no-deps"]);
-    let metadata: serde_json::Value =
-        serde_json::from_str(&run("cargo", &metadata)?).map_err(|e| e.to_string())?;
+    let metadata: serde_json::Value = serde_json::from_str(&run("cargo", &metadata)?)?;
     let target = metadata["target_directory"].as_str();
     let target = target.ok_or("Cargo named no target directory")?;
     host_commands(&root(), target)
@@ -1228,9 +1213,8 @@ pub fn prepare_host() -> Result<HostInputs> {
 
 /// The examples recipe's `input-check` executable and each staticlib recipe's archive.
 pub(super) fn host_artifacts(outputs: &[String]) -> Result<HostInputs> {
-    let [examples, session, development] = outputs else {
-        return Err("expected Cargo records of the three host recipes".into());
-    };
+    let_or_return!([examples, session, development] = outputs =>
+        Err("expected Cargo records of the three host recipes".into()));
     let check = core_product::artifacts(examples, "input-check")
         .filter(|row| row["target"]["name"] == "input-check")
         .find_map(|row| row["executable"].as_str().map(PathBuf::from));

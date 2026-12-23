@@ -6,7 +6,13 @@ pub(super) enum Aim {
     #[cfg(feature = "range-text")]
     Replace(String, Box<crate::TextReplacement>),
     #[cfg(feature = "list-seek")]
-    Row(Vec<Value>, Option<(u32, u32)>),
+    Row(Vec<Value>, Option<Correction>),
+}
+
+#[cfg(feature = "list-seek")]
+pub(super) struct Correction {
+    pub(super) list: (u32, u32),
+    focus_from: Option<(Option<u32>, bool)>,
 }
 
 impl<
@@ -56,7 +62,7 @@ where
         generation: u32,
         positions: [Option<ScrollPosition>; 2],
         index: usize,
-        key: &str,
+        key: &exact_core_plan::lists::program::RowKey,
     ) -> Result<Option<(u32, u32)>, String> {
         if !self.has_scroller(owner) {
             return Ok(None);
@@ -260,7 +266,17 @@ where
                 Aimed::Edit(_) => editor_node(&self.companion, &target),
                 _ => self.find(&target),
             };
-            let Some(node) = node else { continue };
+            let Some(node) = node else {
+                #[cfg(feature = "list-seek")]
+                if let (Aimed::Focus, Some(Aim::Row(args, Some(check)))) =
+                    (name, self.aimed.last_mut())
+                {
+                    if args[1].as_str() == Some(&target) {
+                        check.focus_from = Some((self.focus, self.ring));
+                    }
+                }
+                continue;
+            };
             if let Some(requests) = &mut self.native_aim {
                 requests.push((node, name));
                 self.stale = true;
@@ -276,7 +292,7 @@ where
     }
 
     #[cfg(feature = "list-seek")]
-    fn seek_row(&mut self, args: Vec<Value>, measured: Option<(u32, u32)>) {
+    fn seek_row(&mut self, args: Vec<Value>, measured: Option<Correction>) {
         let [list, key, block, _, _, outer, offset] = args.as_slice() else {
             return;
         };
@@ -291,8 +307,8 @@ where
         let Some(item) = self.snapshot.item(node) else {
             return;
         };
-        let generation = item.node.generation;
-        if measured.is_some_and(|target| target != (node, generation)) {
+        let list = (node, item.node.generation);
+        if measured.as_ref().is_some_and(|check| check.list != list) {
             return;
         }
         let end = top + height - f64::from(clip.height);
@@ -303,37 +319,27 @@ where
             _ => top + offset.as_number().unwrap_or(0.),
         };
         if wanted.is_finite() {
-            let before = self.offset(node);
-            self.scroll_to(node, wanted as f32, most);
+            let posted = self.scroll_to(node, wanted as f32, most);
             // A distant row and the end of its list can both be estimates.
             // Apply the same alignment once after measuring that window.
-            if measured.is_none() && before != self.offset(node) {
-                self.aimed.push(Aim::Row(args, Some((node, generation))));
+            if measured.is_none() && posted {
+                let check = Correction {
+                    list,
+                    focus_from: None,
+                };
+                self.aimed.push(Aim::Row(args, Some(check)));
+            } else if measured.and_then(|check| check.focus_from) == Some((self.focus, self.ring)) {
+                let Some(row) = key.as_str().and_then(|id| self.find(id)) else {
+                    return;
+                };
+                if self.inside(row, node) && self.enabled(row) && !self.inert(row) {
+                    self.set_focus(Some(row));
+                }
             }
         }
     }
 
     /// Register this session with the app before opening its URL.
-    pub fn boot_window(
-        app: &Arc<ExactApp>,
-        id: u64,
-        url: &str,
-        backends: (C, H),
-        size: (u32, u32),
-        links: Links,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, String> {
-        Self::boot_window_measured(
-            app,
-            (id, url),
-            backends,
-            size,
-            links,
-            wake,
-            Box::new(font::Measurer),
-        )
-    }
-
     pub fn boot_window_measured(
         app: &Arc<ExactApp>,
         (id, url): (u64, &str),
@@ -477,6 +483,20 @@ where
         self.engine.node_generation(node)
     }
 
+    /// Smooth resized stills, averaging a grid of samples for large reductions.
+    #[cfg(feature = "smooth-pictures")]
+    pub fn smooth_pictures_with(&mut self, pictures: Pictures) {
+        self.pictures_with(pictures);
+        self.sampling = crate::frame::Sampling::Smooth;
+    }
+
+    /// Ask for each source only until it has a picture, and again if it leaves and returns.
+    #[cfg(all(feature = "smooth-pictures", feature = "web-reads"))]
+    pub fn still_pictures_with(&mut self, pictures: Pictures) {
+        self.stills = true;
+        self.smooth_pictures_with(pictures);
+    }
+
     /// A platform that returns true for a node draws its face over the frame.
     pub fn stage_with(&self, native: impl FnMut(u32, Kind, Rect) -> bool) -> Painted {
         self.stage_in(Vec::new(), native)
@@ -509,6 +529,7 @@ where
     ) -> Painted {
         paint_with::<HARDWARE>(
             &self.view(),
+            self.sampling,
             &self.navigation,
             self.palette(),
             None,
@@ -521,11 +542,6 @@ where
         )
     }
 
-    /// The presenter must draw the returned batch over the base frame, including on expose.
-    pub fn stage_quads(&self, pixels: Vec<u32>, quads: &mut Vec<crate::paint::Quad>) -> Painted {
-        self.stage_effects(pixels, quads, |_| Effect::default())
-    }
-
     /// Only for a presenter that samples the offsets on every committed turn.
     pub fn project_positions(&mut self) -> Option<()> {
         self.engine.project_positions()
@@ -535,30 +551,21 @@ where
         self.engine.presentation_offsets()
     }
 
-    /// Paint a sample of this snapshot, including its input targets, without a layout edit.
-    pub fn stage_effects(
-        &self,
-        pixels: Vec<u32>,
-        quads: &mut Vec<crate::paint::Quad>,
-        effect: impl Fn(u32) -> Effect,
-    ) -> Painted {
-        self.stage_layers::<false>(pixels, quads, effect)
-    }
-
     /// Draw without native controls or per-frame effects. Only a presented
     /// frame of this revision can supply offscreen input targets.
-    pub fn stage_static_layers<const HARDWARE: bool>(
+    pub fn stage_static_layers<'a, const HARDWARE: bool>(
         &self,
         pixels: Vec<u32>,
-        quads: &mut Vec<crate::paint::Quad>,
+        quads: impl Into<Option<&'a mut Vec<crate::paint::Quad>>>,
     ) -> Painted {
         let previous = self.presented.as_ref().filter(|_| self.unshown.is_none());
         crate::paint::paint_static::<HARDWARE>(
             &self.view(),
+            self.sampling,
             &self.navigation,
             self.palette(),
             pixels,
-            quads,
+            quads.into(),
             previous,
         )
     }
@@ -637,7 +644,8 @@ where
         if self.unshown.is_some() {
             self.observe_followers(&painted);
         }
-        let previous = self.presented.replace(painted);
+        let mut previous = self.presented.replace(painted);
+        self.presented.as_ref().unwrap().recycle(&mut previous);
         let held = std::mem::take(&mut self.awaiting_display);
         self.stale &= held;
         let revision = self.unshown.take();

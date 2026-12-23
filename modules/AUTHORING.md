@@ -52,6 +52,25 @@ The mutation's `then` action runs on a successful reply.
 Use lowercase words separated by hyphens for the slug.
 Keep the directory under the app root. Provider files must be regular files.
 
+Then read the part you need:
+
+- [Install a device module](#install-a-device-module): the ready-made camera, scanner, storage and other modules.
+- [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
+- [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
+- [Send a batch to Supabase on Android](#send-a-batch-to-supabase-on-android).
+- [Tell a refresh from a relaunch](#tell-a-refresh-from-a-relaunch): read a process identifier.
+- [Choose the public interface](#choose-the-public-interface): members, records and 64-bit integers.
+- [Cancel a thumbnail read when its key changes](#cancel-a-thumbnail-read-when-its-key-changes): stop work that a row no longer needs.
+- [Implement the same member on each host](#implement-the-same-member-on-each-host): the entry file, libraries and resources for each host.
+- [Pin Swift dependencies](#pin-swift-dependencies): one lock for every module's Swift packages.
+- [Reuse a Swift package result](#reuse-a-swift-package-result): convert a package's type to the module's.
+- [Build for a phone](#build-for-a-phone): preview builds and development signing.
+- [Build a widget](#build-a-widget): a native view with props and events.
+- [Ask for access](#ask-for-access): grants, permission prompts and location.
+- [Open a link in the app](#open-a-link-in-the-app): declare a route for a custom link.
+- [Rebuild after a native edit](#rebuild-after-a-native-edit): what a build can reuse.
+- [Check an update](#check-an-update): which packages an update can select.
+
 ## Install a device module
 
 Run `exact module install camera` from the app directory. Replace `camera`
@@ -68,6 +87,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
+| [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 
 Import the members you use, for example
 `use { requestCamera, camera-preview } from "local/camera"`.
@@ -192,6 +212,15 @@ queue item and reopening the app. Verify that both items and the saved
 photo survive before retiring the old files. A reinstall that removes
 the old sandbox needs an export or backup.
 
+## Send a batch to Supabase on Android
+
+The [Android example](../android/hybrid/tests/fixtures/supabase/README.md)
+uses an app-owned `local/supabase` module. A function in `app.ts` calls
+`pushNotes({ login, bodies })`. The module restores the anonymous session,
+refreshes it if needed and saves the new credentials before the insert.
+Only a login identifier crosses into app code. A `secret.keep` grant alone
+doesn't give a TypeScript function a store.
+
 ## Tell a refresh from a relaunch
 
 If your app saves a marker to detect an interrupted run, save the process
@@ -246,6 +275,7 @@ type Reading = {
 
 module:
   async describe(label: string) -> Reading
+  async import(label: string) -> string
   value ready: boolean
   stream samples: string lossless(8)
   view meter-view:
@@ -276,10 +306,25 @@ must be listed. An import used only for its type brings in no provider.
   Commands targeting a hidden or retired instance can fail.
 
 TypeScript can await an operation from an async function in `app.ts`.
-To use the example declaration, import
-`import { describe as describeMeter } from "local/meter"` and call
-`await describeMeter({ label: "A" })`. Use `Uint8Array` for bytes.
-Keep subscriptions, published values and view bindings in Contract.
+For example, add `import { describe as describeMeter } from "local/meter"`
+and call `await describeMeter({ label: "A" })`.
+
+The module exports each operation under its declared name. Since
+`import` is a keyword, give it a local alias with
+`import { import as importWord } from "local/meter"` and call
+`await importWord({ label: "A" })`.
+
+Use `Uint8Array` for bytes. Keep subscriptions, published values and
+view bindings in Contract.
+
+On iOS and macOS, a Swift operation can throw `ModuleCallError.busy` or
+`ModuleCallError.invalidArgument`. In an app session, check the rejected
+error's `code` in TypeScript or `Failure.code` in Contract for `busy` or
+`invalidArgument`. For example, offer a retry for `busy`. The resource,
+field and detail stay private. Other Swift errors have no TypeScript code
+and use `error` in Contract. An iOS background handler receives the same
+TypeScript codes. When a provider throws, both callers receive the
+message `native provider declined the request`.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
@@ -293,7 +338,67 @@ in each `No double for` message. An unanswered call fails the test, even
 when the `app.ts` function catches the rejection, wins a race without it
 or does not await it.
 
-To share state across calls on iOS, see [Keep a client for one iOS session](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
+On iOS, store the client in an instance property of the Swift module to
+share it across calls in one session. See the
+[counter example](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
+
+### Keep different kinds of IDs distinct
+
+Use `Id<T>` in `module.contract` when two strings identify different kinds of objects.
+
+```text
+type Moved = { card: Id<Card>, deck: Id<Deck> }
+module:
+  async move(card: Id<Card>, destination: Id<Deck>) -> Moved
+```
+
+In Contract, use `parseId<Card>("01")` to create a card ID. In Swift, use
+`ExactId_Card(rawValue: "01")` and read its `rawValue` to get the original string.
+Both compilers reject a card ID passed as the destination. JSON, Kotlin,
+Rust and TypeScript keep the string `"01"`. Local modules require string IDs.
+
+For a view prop, you can declare a default in `module.contract` with
+`prop card: Id<Card> = "01"`. Omit the prop to use that ID or pass a typed
+value such as `card=parseId<Card>("02")` to override it.
+
+### Keep 64-bit IDs and revisions exact
+
+An `int` in `module.contract` is an `Int64` in Swift and a `number` in
+Contract and TypeScript. The safe range is **−9007199254740991 through
+9007199254740991**, inclusive. On iOS and macOS, an operation rejects
+the whole result if any `int` falls outside that range, even inside a
+record or list. In `app.ts`, the promise rejects before the caller sees
+a rounded value.
+
+If a SQLite row ID or revision counter can use all 64 bits, declare it
+as a `string` in `modules/ledger/module.contract`.
+
+```text
+type Row = { id: string, revision: string }
+module:
+  async latest() -> Row
+```
+
+Convert each integer directly to decimal in the Swift provider.
+
+```swift
+func latest(context: CallContext, args: LocalLedger_LatestArgs) async throws -> Row {
+  let row = try await store.latest()
+  return Row(id: String(row.id), revision: String(row.revision))
+}
+```
+
+Keep both strings in `app.ts`. Converting them to numbers would make
+`"9007199254740992"` and `"9007199254740993"` compare equal.
+
+```ts
+import { latest } from "local/ledger"
+
+export async function rowKey(): Promise<string> {
+  const row = await latest()
+  return row.id + "/" + row.revision
+}
+```
 
 ## Cancel a thumbnail read when its key changes
 
@@ -413,9 +518,9 @@ import against its own `packages` list in `app.json` and its own
 | Host | Provider entry | Libraries and resources |
 |---|---|---|
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. The publisher bundles lazy imports into the same content-addressed module. A second output such as an extracted CSS file requires separate packaging. |
-| iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used as argument names, record fields or view properties, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. Keep the shared lock at `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. |
+| iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. |
-| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number` or `string` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` and needs a view). A view command must use `once` and take only required `bool`, `number` or `string` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
+| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
 
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
@@ -460,9 +565,16 @@ version of the library or raise the app minimum and rebuild.
 
 Choose libraries without manifest components, `uses-feature` declarations,
 native shared objects, embedded assets, consumer shrinker rules or Prefab
-files. The builder reports unsupported contributions and missing approvals
-together. Each entry names the package and the path inside the archive
-and explains how to resolve the problem.
+files. The same manifest rules apply to the module's own
+`android/AndroidManifest.xml`. The builder reports unsupported contributions
+and missing approvals together. Each entry names the package and the
+manifest or archive path and explains how to resolve the problem.
+
+To find manifest problems before packaging, run `exact check android` or
+`exact build android --plan`. Both read the manifests of selected app-owned
+modules and of the AARs beside their Kotlin providers, and report missing
+permission approvals. Neither runs Gradle. A full build also checks the
+other archive entries and the libraries Gradle produces.
 
 To use a Gradle library, keep the Kotlin adapter alongside a standalone
 `android/SDK/` project. Supply a Java library or an Android library with
@@ -482,7 +594,72 @@ the selected inputs. Warm the cache or include a local Maven repository
 in the SDK. Use the host Kotlin standard library. Resolve conflicting
 versions of a shared dependency before building.
 
-### Reuse a Swift package result
+## Pin Swift dependencies
+
+If two modules depend on remote Swift packages, resolve them together.
+Running `swift package resolve` inside one SDK sees only its dependencies.
+SwiftPM ignores that SDK's lock when building the app. Exact builds the
+selected products together for each target. Both iOS and macOS read
+`modules/Package.resolved` with automatic resolution disabled.
+
+To create the shared lock, give SwiftPM one temporary package that
+depends on every selected product. Start with an empty `.exact/SwiftPins/`
+in your app and save this as `.exact/SwiftPins/Package.swift`. Replace
+the paths and product names with yours.
+
+```swift
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+  name: "SwiftPins",
+  dependencies: [
+    .package(path: "../../modules/books/ios/SDK/BookKit"),
+    .package(path: "../../modules/labels/ios/SDK/LabelKit")
+  ],
+  targets: [
+    .target(name: "SwiftPins", dependencies: [
+      .product(name: "BookKit", package: "BookKit"),
+      .product(name: "LabelKit", package: "LabelKit")
+    ])
+  ]
+)
+```
+
+Here the `macos/SDK/` packages require the same dependencies as their
+`ios/SDK/` counterparts, so each product appears once. Include any
+macOS-only products with their `macos/SDK/` paths. A shared dependency
+needs a version that satisfies both platforms.
+
+Run this from the app directory to create the lock or refresh it after
+a manifest change. SwiftPM keeps existing pins that still satisfy the
+requirements. If resolution fails, the app's lock stays untouched.
+
+```sh
+(
+  set -e
+  pins=.exact/SwiftPins
+  mkdir -p "$pins/Sources/SwiftPins"
+  touch "$pins/Sources/SwiftPins/Anchor.swift"
+  if [ -f modules/Package.resolved ]; then
+    cp modules/Package.resolved "$pins/"
+  fi
+  xcrun swift package --package-path "$pins" resolve
+  cp "$pins/Package.resolved" modules/
+)
+```
+
+To [update dependencies](https://docs.swift.org/main/documentation/packagemanagerdocs/resolvingpackageversions/)
+within the declared ranges, replace `resolve` with `update`. To request an
+update for one package, use its `identity` from the lock, for example
+`update pagestore`.
+
+Review and commit `modules/Package.resolved` with the SDK manifests.
+Leave `.exact/SwiftPins/` out of version control. From a clean checkout,
+run `exact build ios --sdk simulator` and `exact build macos`. Both builds
+should use the committed pins without changing the lock.
+
+## Reuse a Swift package result
 
 On iOS and macOS, a provider must return the Swift type Exact generates
 from `module.contract`. A package type with the same fields is a different
@@ -561,7 +738,7 @@ ignores extra keys.
 - Omitting `id` or `spelling` throws `DecodingError.keyNotFound` before
   the provider can return a reply.
 
-#### Keep SQLiteData dependencies inside a static framework
+### Keep SQLiteData dependencies inside a static framework
 
 If the provider build reports `missing required module 'GRDBSQLite'`,
 build the query and conversion together outside the app. This also lets
@@ -635,7 +812,7 @@ it twice. In `Words.swift`, replace `import Lexicon` with
 `try await WordReader.lookup(id: args.id, as: WordReply.self)`. Rebuild
 the framework when the query or its dependencies change.
 
-### Build for a phone
+## Build for a phone
 
 Start with the toolchain pinned by the app. Use Xcode on a Mac for iOS
 modules or the Android SDK, NDK, Kotlin and JDK 17 for Android. The first
@@ -669,7 +846,7 @@ The Kotlin function takes a final suspending `emit` callback and returns
 its terminal value. Keep work scoped to the supplied context. Never route
 a result to whichever screen happens to be current.
 
-#### Sign a development build for your iPhone
+### Sign a development build for your iPhone
 
 On a Mac with Xcode, use an Apple Development identity already in your
 Keychain and a current [development provisioning profile](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles).
@@ -710,7 +887,7 @@ launches the app, upgrades it in place and confirms the saved data survives.
 Its tests sign with a self-signed identity and a synthetic profile, so no
 Apple-issued development certificate or iOS profile has been through it.
 
-##### Sign externally
+#### Sign externally
 
 For CI or a separate signer, run `exact build ios --sdk device --unsigned`.
 AppDrop also requires `--unsigned` and signs its own preview archives.
@@ -768,7 +945,7 @@ Compare the displayed entitlements with the expanded template. Install
 the printed app path through Xcode’s Devices and Simulators window.
 Only the device can confirm that the profile authorizes the installation.
 
-### Build a widget
+## Build a widget
 
 Use [the input declaration](../apps/shop/modules/item-entry/module.contract)
 and its five providers to see the same prop, `prompt`, and event, `entered`,
@@ -835,6 +1012,14 @@ compile its provider. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
 answer, `exact verify` reports `verify.incomplete`. Test that call on its target.
 
+On iOS and macOS, if a Swift widget fails its first update, the app shows
+“Native view unavailable” in its place. In a development build, look for
+`initial update failed` in the log. The message includes the widget tag and
+Swift error type and appears only once until an update succeeds. For example,
+`DecodingError.typeMismatch at lines[]` means an element of `lines` has the
+wrong type. The log replaces array indices and dynamic keys with `[]` and
+omits prop values and error descriptions.
+
 For widgets, follow [the web roster](../apps/shop/modules/item-entry/web/index.mjs),
 [the UIKit provider](../apps/shop/modules/item-entry/ios/ItemEntry.swift),
 [the Kotlin factory](../apps/shop/modules/item-entry/android/ItemEntry.kt),
@@ -846,7 +1031,7 @@ when its preferred size changes. The host ignores stale mount updates.
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 
-#### Show a hosted page on iOS
+### Show a hosted page on iOS
 
 For a hosted checkout, use an app-owned widget in place of `iframe`.
 Run `exact module new hosted-page` and replace the contents of
@@ -872,6 +1057,188 @@ redirects against that list. Use the
 to report when the main page loads or fails. Decide whether to allow new
 windows in the [UI delegate](https://developer.apple.com/documentation/webkit/wkuidelegate).
 In `destroy()`, stop loading and set both delegates to `nil`.
+
+If the widget can switch documents, add `prop requestID: number` and
+include `requestID` in both event payloads. In Contract, increment the ID
+for each load or retry, even when returning to the same URL. Keep the ID
+when only the tint changes.
+
+In Swift, start a load only when the ID changes. Pair the ID with the
+`WKNavigation` returned by `load` and ignore callbacks for other
+navigations. Return the paired ID with each event. The selection can
+change after Swift emits the event, so check that the ID still matches
+in Contract before changing state. The native views recipe in the Contract
+reference shows both checks under “Matching delayed events to a page load”.
+
+### Fit a short HTML note to the pane on iOS and macOS
+
+For a `WKWebView` between native rows, set the width in Contract and leave
+the height automatic. Call `events.intrinsicSize` with **the assigned width
+and the height measured at that width**. Exact uses the last pair as an
+aspect ratio until the next report. A 320 × 120 note can briefly occupy
+640 × 240 after a resize. If the text now needs 60 points, send 640 × 60.
+
+The built-in reader's measurement helper is internal. This widget measures
+a block of trusted HTML from the app. It assumes static content in normal
+flow, no viewport insets and no links or scripts. It passes input through
+so the outer Contract view handles scrolling.
+
+Add `"local/note"` to `packages` in `app.json`. In
+`modules/note/module.contract`, declare the HTML fragment.
+
+```text
+module:
+  view inline-note:
+    prop html: string
+```
+
+In `app.contract`, give WebKit a one-point minimum so it can lay out
+before the first measurement.
+
+```text
+use inline-note from "local/note"
+
+component App:
+  state narrow = false
+  state note = "Keep your <strong>receipt</strong> until the return period ends."
+  action shorten:
+    note = "All done."
+  action resize:
+    narrow = !narrow
+  view:
+    scroll overflow-y="scroll" width="100%" height="100%":
+      column width=(narrow ? 160 : 320):
+        button "Change width" press=resize
+        inline-note html=note width="100%" min-height=1
+        button "Shorten note" press=shorten
+```
+
+Put the shared provider in `modules/note/apple/Note.swift`. A change in
+the pane's width can happen without a prop update. Check `bounds.width`
+after native layout and when the current navigation finishes. Ignore
+height-only changes so applying a report cannot start a measurement loop.
+
+```swift
+import ExactAppModules
+import WebKit
+
+final class NoteModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Note.tag: Note.factory { _, events in Note(events: events) }]
+  }
+}
+
+private final class Note: LocalNote_InlineNote {
+  private let page = NotePage()
+  override var view: ExactNativeView { page }
+
+  override func update(_ props: Props) {
+    page.show(props.html, events: events)
+  }
+
+  override func destroy() {
+    page.events = nil
+    page.navigationDelegate = nil
+    page.stopLoading()
+  }
+}
+
+private final class NotePage: WKWebView, WKNavigationDelegate {
+  weak var events: ExactNativeEvents?
+  private var navigation: WKNavigation?
+  private var ready = false
+  private var lastWidth: CGFloat = 0
+  private var request = 0
+
+  func show(_ html: String, events: ExactNativeEvents) {
+    self.events = events
+    request += 1
+    ready = false
+    navigationDelegate = self
+    #if os(iOS)
+      isUserInteractionEnabled = false
+      scrollView.contentInsetAdjustmentBehavior = .never
+    #endif
+    navigation = loadHTMLString(
+      """
+      <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+      <style>body{margin:0;font:18px/24px system-ui}main{display:flow-root}</style>
+      <main>\(html)</main>
+      """, baseURL: nil)
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard let navigation, navigation === self.navigation else { return }
+    ready = true
+    lastWidth = 0
+    measure()
+  }
+
+  #if os(iOS)
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      measure()
+    }
+  #else
+    override func layout() {
+      super.layout()
+      measure()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  #endif
+
+  private func measure() {
+    let width = bounds.width
+    guard ready, events != nil, width != lastWidth else { return }
+    lastWidth = width
+    request += 1
+    guard width > 0 else { return }
+    readHeight(width, request, attempt: 0)
+  }
+
+  private func readHeight(_ width: CGFloat, _ stamp: Int, attempt: Int) {
+    guard stamp == request, events != nil, bounds.width == width else { return }
+    callAsyncJavaScript(
+      """
+      const box = document.querySelector("main").getBoundingClientRect();
+      if (Math.abs(innerWidth - width) >= 1 || Math.abs(box.width - width) >= 1) return null;
+      return Math.max(1, Math.ceil(box.height));
+      """, arguments: ["width": width], in: nil, in: .defaultClient
+    ) { [weak self] result in
+      guard let self, self.request == stamp, self.bounds.width == width,
+        case .success(let value) = result
+      else { return }
+      if value is NSNull, attempt < 8 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1 << attempt)) {
+          [weak self] in self?.readHeight(width, stamp, attempt: attempt + 1)
+        }
+        return
+      }
+      guard let h = value as? NSNumber, h.doubleValue.isFinite, h.doubleValue > 0 else { return }
+      self.events?.intrinsicSize(CGSize(width: width, height: h.doubleValue))
+    }
+  }
+}
+```
+
+At the initial scale, one CSS pixel is one point. WebKit can report a
+640-point viewport while the text still wraps at 320 points. Check both
+the viewport and the full-width `main` box, allowing for rounding. Read
+the box height in the same turn. The document's scroll height can include
+the old viewport and prevent shrinkage.
+
+A hidden document can miss animation frames. Swift retries a width
+mismatch up to eight times, doubling the delay from 1 to 128 milliseconds.
+If the widths still disagree, it sends nothing.
+
+The navigation check ignores a previous load. The request number rejects
+late measurements even if the pane returns to the same width. Clearing
+`events` on teardown stops delivery when the row retires.
+
+Press **Change width** twice. The lower button should move down and
+then back up. Press **Shorten note** at the original width. The button
+should move up again as the new document fits on one line.
 
 ## Ask for access
 
@@ -909,14 +1276,23 @@ For Sign in with Apple on iOS and macOS, declare `requires signin.apple`
 in the provider's `module.contract` and add `"signin.apple"` to `grants`
 in `app.json`. When the app links that provider, Exact requests the
 [Sign in with Apple entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.applesignin)
-with the value `["Default"]`. On iOS, enable the capability for the app ID
-and use a provisioning profile that includes it when signing for a device.
+with the value `["Default"]`. Enable the capability for the app ID. When
+signing for an iOS device, use a provisioning profile that includes it.
 
 On macOS, Exact cannot embed the provisioning profile this provider
 needs. It refuses ad hoc signing, any `--sign-identity` and `exact dev macos`.
 Run `exact build macos --unsigned`, adding `--release` for a release.
-The builder writes the entitlements plist beside the app and prints its
-path (`result.entitlements_path` with `--json`).
+For example, the builder writes `Probe.entitlements.plist` beside
+`Probe.app`. It prints the plist path (`result.entitlements_path` with
+`--json`).
+
+Exact reports `build.entitlements-conflict`
+(`exact explain build.entitlements-conflict` prints its full text)
+if it cannot verify an existing plist or if a directory, symlink or other
+non-regular entry blocks the digest path (`work/Probe.entitlements.sha`
+in this example). Rebuild with a fresh `--out` directory. To reuse the
+same directory, first move aside the plist, if present, and any entry
+blocking the digest path.
 
 Embed a Mac development or Mac App Store provisioning profile that sets
 `com.apple.developer.applesignin` to `["Default"]`, then sign the app
@@ -947,6 +1323,21 @@ warning.
 On Apple, use `self.context.present(call)` to receive the presenter and
 a single-use reply. Use `withSDKResult` for a dedicated callback channel.
 Return cleanup code that unregisters the callback or dismisses the view.
+
+On iOS, an Attach button inside a Contract sheet can use the same
+`try await self.context.present(context) { presenter, reply in … }` as a
+button on the main page. Present the picker from `presenter` and dismiss
+only the picker before sending the reply. The pending state can disable
+the button or replace its row with a progress indicator. The picker
+stays with the nearest container from the press that is still mounted.
+Give each draft its own mounted container so replacing the draft
+dismisses the picker and discards its reply.
+
+If the sheet closes before presentation, the page is covered or the
+sheet is in transition, `failure(result)` reports the code `busy` for
+a send named `result`. Start the call from a regular button. Native
+alert actions do not grant user activation.
+
 For browser authentication, declare `requires auth.redirect` and register
 a dedicated callback scheme in `host.ios.urlSchemes` or
 `host.macos.urlSchemes`. Use

@@ -291,6 +291,42 @@ impl Display for () {
 /// the script, drawing at each `draw` and at phase 1 after the last tick. The
 /// picture is drawn on the GPU when a screenshot or a report asks for it. A world
 /// that stays paused is refused with how to resume it.
+///
+/// Returns the [`World`] and [`Drawn`] in memory. To write the requested
+/// `screenshot`, `report`, `frames` and `save` files, pass both to [`write()`]
+/// as the command line does. `write` also keeps the world in the game's store,
+/// if it has one, and returns the text for `hash`.
+///
+/// ```
+/// use exact_game_native::{held, Command};
+/// # use exact_game_native::{Options, Start};
+/// # use exact_game_web_fixture::{Args, Drift, IDENTITY};
+///
+/// # fn main() -> Result<(), String> {
+/// # let options = Options::<Drift> {
+/// #     title: "Drift",
+/// #     start: Start::new(IDENTITY, Args::default()),
+/// #     bindings: None,
+/// #     size: [544.0, 544.0],
+/// # };
+/// let save = std::env::temp_dir().join(format!("held-run-{}.save", std::process::id()));
+/// # let _ = std::fs::remove_file(&save); // left by a failed run with this process id
+/// let command = Command { ticks: 30, save: Some(save.clone()), ..Command::default() };
+/// let (mut world, drawn) = held::run(&options, &command)?;
+/// assert!(!save.exists());
+/// held::write(&command, &mut world, &drawn)?;
+///
+/// let resume = Command { load: Some(save.clone()), ..Command::default() };
+/// let (_, resumed) = held::run(&options, &resume)?;
+/// assert_eq!(resumed.hash, drawn.hash);
+/// # std::fs::remove_file(save).map_err(|e| e.to_string())
+/// # }
+/// ```
+///
+/// In a development build, a grouped inspection (`--capture-at`) makes `run`
+/// write each earlier shot's screenshot and report itself, with the tick as an
+/// added extension (`shot.png.45`), and print its tick and hash on standard
+/// output. Call `write` for the final shot.
 #[cfg(feature = "wgpu")]
 pub fn run<G: Game>(options: &Options<G>, command: &Command) -> Result<(World, Drawn), String> {
     run_with::<crate::Wgpu, G>(options, command)
@@ -339,12 +375,7 @@ pub(crate) fn run_on_by<G: Game>(
     offscreen: &mut dyn FnMut([u32; 2]) -> Result<Box<dyn Display>, String>,
 ) -> Result<(World, Drawn), String> {
     let (display, events) = window.unzip();
-    let lines = command
-        .input
-        .as_deref()
-        .map(read_script)
-        .transpose()?
-        .unwrap_or_default();
+    let lines = command.input.as_deref().map_or(Ok(vec![]), read_script)?;
     #[cfg(debug_assertions)]
     if !command.capture_at.is_empty() && options.start.keeps_saves() {
         return Err("a persistent game can start each shot from a different save; fix: omit --grouped or use an inspect example without a store".into());
@@ -364,9 +395,10 @@ pub(crate) fn run_on_by<G: Game>(
         } else {
             &stored
         };
-        match options.start.supplies() && !seeded(Seed::LoadsBare) {
-            true => session.load(&session.with_content(bytes))?,
-            false => session.load(bytes)?,
+        if seeded(Seed::LoadsBare) {
+            session.load(bytes)?;
+        } else {
+            options.start.load_save(&mut session, bytes)?;
         }
     }
     let (size, scale) = (
@@ -417,11 +449,9 @@ pub(crate) fn run_on_by<G: Game>(
         held.push((line, control));
     }
     resume(&mut world, held)?;
-    let consumes = options.start.consumes();
-    if let Some(make) = consumes {
-        let reader = world.reader();
-        let consumer = world.session.read(|_| make(Run::Held, reader.clone()))?;
-        world.consume(reader, consumer);
+    let setup = options.start.consumer_setup();
+    if let Some(attach) = setup {
+        attach(&mut world, Run::Held, None)?;
         world.serve()?;
     }
     if let Some((at, _)) = lines.next_if(|(at, _)| *at < start) {
@@ -496,7 +526,7 @@ pub(crate) fn run_on_by<G: Game>(
                 break;
             }
             // A consumer is served each tick, as a live loop serves it each turn.
-            let step = if consumes.is_some() { 1 } else { next - at };
+            let step = if setup.is_some() { 1 } else { next - at };
             world.session.advance(step)?;
             world.serve()?;
             if now(&world) == at && !world.is(Seed::PausedEndsQuietly) {
@@ -510,8 +540,9 @@ pub(crate) fn run_on_by<G: Game>(
         }
         // An earlier shot leaves the remaining events for the shots after it.
         if let Some((at, _)) = lines.next_if(|_| stop == end) {
+            let ticks = lines.next_back().map_or(at, |(last, _)| last) - start;
             return Err(format!(
-                "script tick {at} is past the run's end at {end}; fix: raise --ticks"
+                "script tick {at} is past the run's end at {end}; fix: raise --ticks to {ticks}"
             ));
         }
         let (picture, render_workload) = draw(&mut world, 1.0, true, frames)?;
@@ -877,7 +908,8 @@ pub fn png(pixels: &[u8], [width, height]: [u32; 2], flipped: bool) -> Vec<u8> {
     out
 }
 
-/// Writes what a held command asks for; returns what goes to standard output.
+/// Writes the files requested by `command` and returns the text for standard
+/// output. Pass the world and result from the same held run.
 pub fn write(command: &Command, world: &mut World, drawn: &Drawn) -> Result<String, String> {
     write_with(
         command,

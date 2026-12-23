@@ -199,8 +199,8 @@ struct MacTextStyleExtra {
   var decoration: UInt32 = 0
   var numeric: UInt32 = 0
   var spacing: Float = 0
-  var lineHeightSet: UInt32 = 0
-  var lineHeight: Float = 0
+  var line_height_set: UInt32 = 0
+  var line_height: Float = 0
   var slant: UInt32 = 0
   var whitespace: UInt32 = 0
   var family: UInt32 = 0
@@ -511,6 +511,7 @@ func waitingForDialog(_ host: SessionView) -> Bool { false }
 @MainActor func macInputWindow(_ host: SessionView) -> NSWindow? { host.window }
 func appToolbarBack(_ host: SessionView) -> (id: UInt32, enabled: Bool)? { nil }
 func prepareAppBackEdit(_ host: SessionView) -> Bool { false }
+func saveMacFieldEdit(_ view: NSView) {}
 func finishAppFieldComposition(_ host: SessionView) -> Bool { false }
 func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }
 
@@ -551,6 +552,7 @@ final class AppSceneControl: SceneControlView {}
 
 final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   struct Label { var runs = MacInlineRuns() }
+  func applyTextBox(_ row: ExactSceneTextStyle?) {}
   var label: Label?
   var configurations = 0
   var axHidden = false
@@ -635,6 +637,7 @@ func macRetainsFocus(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func forwardBoxWheelToScrollOwner(_ v: NSView, _ e: NSEvent) -> Bool { false }
 func removeAppMaterialFromBox(_ box: SceneBoxView, savingFor host: SessionView? = nil) {}
 func macGlassContent(_ v: NSView) -> NSView? { nil }
+func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func macGlassOwner(_ v: NSView) -> UInt32? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }

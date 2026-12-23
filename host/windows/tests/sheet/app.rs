@@ -2,6 +2,10 @@ use super::*;
 use exact_windows::{Display, Held, Input};
 use std::{sync::mpsc, time::Duration};
 
+#[path = "conditions.rs"]
+mod conditions;
+#[path = "find.rs"]
+mod find;
 #[path = "history.rs"]
 mod history;
 #[path = "../document/retry.rs"]
@@ -523,13 +527,16 @@ fn seeded_running_totals_still_bound_unshared_reads_and_deep_references() {
         .unwrap();
     assert_eq!(app.host.text("value-B512").as_deref(), Some("#LIMIT!"));
 
-    let mut chain = String::from("1\t=SUM(A1:A1)\t=C2\n");
-    for row in 3..=33 {
-        chain.push_str(&format!("\t\t=C{row}\n"));
+    for aggregate in ["SUM(A1:A1)", "COUNTIF(A1:A1,1)"] {
+        let mut chain = format!("1\t={aggregate}\t=C2\n");
+        for row in 3..=33 {
+            chain.push_str(&format!("\t\t=C{row}\n"));
+        }
+        chain.push_str(&format!("\t\t={aggregate}"));
+        let app = open(&chain);
+        assert_eq!(app.host.text("value-C1").as_deref(), Some("#LIMIT!"));
+        assert_eq!(app.host.text("value-C2").as_deref(), Some("1"));
     }
-    chain.push_str("\t\t=SUM(A1:A1)");
-    let app = open(&chain);
-    assert_eq!(app.host.text("value-C1").as_deref(), Some("#LIMIT!"));
 }
 
 #[test]
@@ -557,7 +564,7 @@ fn seeded_sheet_retains_error_cells_and_rejects_invalid_tables() {
     for text in [
         "\t".repeat(26),
         format!("{}\n{}", "\t".repeat(25), "a\n".repeat(236)),
-        "a\n".repeat(513),
+        "a\n".repeat(4097),
         "x".repeat(257),
         "hello\0world".into(),
     ] {
@@ -769,7 +776,7 @@ fn seeded_csv_rejects_ambiguous_records_before_showing_a_grid() {
         ("\"closed\"oops,b".to_owned(), "A1"),
         (format!("\"{}\"", "🦊".repeat(129)), "A1"),
         (",".repeat(26), "26 columns"),
-        ("a\n".repeat(513), "512 rows"),
+        ("a\n".repeat(4097), "4,096 rows"),
         (
             format!("{}\n{}", ",".repeat(25), "a\n".repeat(236)),
             "6,144",
@@ -978,20 +985,25 @@ fn seeded_enter_after_moving_keeps_the_new_cell() {
         "selection",
         "edit-cell",
         "clear-cells",
+        "add-row",
+        "add-column",
+        "headings",
         "export",
         "copy",
         "toggle",
         "draft",
         "apply",
+        "find",
         "selection",
     ] {
         assert_eq!(display.host.focus(), Some(display.host.find(stop).unwrap()));
-        let input = if stop == "draft" {
-            Input::FieldTab(false)
-        } else {
-            Input::Stroke("Tab", Held::default(), false)
+        let targets = display.targets();
+        let message = match stop {
+            "draft" => targets.field_tab(display.input_face().unwrap().0.field, false),
+            "find" => targets.field_tab(display.input_face_at(1).unwrap().0.field, false),
+            _ => targets.capture(Input::Stroke("Tab", Held::default(), false)),
         };
-        display.dispatch(input, |f, _| Ok(f)).unwrap();
+        display.deliver(message, |f, _| Ok(f)).unwrap();
     }
 }
 
@@ -1421,7 +1433,7 @@ fn seeded_expand_paste_replays_fills_and_reverses_the_size_change() {
 fn seeded_expand_paste_respects_the_full_table_limits() {
     let eleven = "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\n".repeat(512);
     for (source, paste, fits) in [
-        ("1\n".repeat(512), "1\n2", false),
+        ("1\n".repeat(4096), "1\n2", false),
         ("1\t".repeat(25), "1\t2", false),
         (eleven.clone(), "11\t12\t13", false),
         (eleven, "11\t12", true),
@@ -1478,7 +1490,7 @@ fn seeded_sheet_launch_chooses_only_without_a_path() {
         file::one_path(std::iter::empty(), select).unwrap(),
         Some(name.clone())
     );
-    let explicit = || panic!("unexpected picker");
+    let explicit = || -> Result<Option<std::path::PathBuf>, String> { panic!("unexpected picker") };
     assert_eq!(
         file::one_path([name.clone()].into_iter(), explicit).unwrap(),
         Some(name.clone())

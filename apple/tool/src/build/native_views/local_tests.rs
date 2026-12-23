@@ -2,15 +2,17 @@
 mod cache;
 #[path = "device_provider_tests.rs"]
 mod device;
+#[path = "name_tests.rs"]
+mod names;
 use super::*;
-use std::fs;
+use names::meter_bindings;
 
-const READING_TYPES: &str = "type Reading = { self: number? }
+const READING_TYPES: &str = "type default = { self: number? }
 type Report = {
   id: string,
   label: string?,
   flag: bool?,
-  reading: Reading?,
+  reading: default?,
   samples: number[]?,
   values: option<number>[],
 }
@@ -75,31 +77,18 @@ component App:
     crate::admit_ios_plan(&plan, root, false).unwrap();
 }
 
-fn meter_bindings(contract: &str) -> String {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    let dir = root.join("modules/meter");
-    fs::create_dir_all(dir.join("ios")).unwrap();
-    fs::write(dir.join("ios/Provider.swift"), "").unwrap();
-    fs::write(root.join("app.json"), r#"{"packages":["local/meter"]}"#).unwrap();
-    fs::write(dir.join("module.contract"), contract).unwrap();
-    let schema = local::load(root, "local/meter", Target::Ios).unwrap();
-    let mut bindings = codegen::generate_swift6(&schema, "core", "ExactModules")
-        .unwrap()
-        .content;
-    super::super::calls::adapter(&schema, "LocalMeter", "Meter", &mut bindings);
-    bindings
+#[test]
+fn the_shared_module_header_omits_ios_presentation_retirement() {
+    assert!(!super::super::calls::HEADER.contains("exact_app_modules_retire"));
 }
 
 #[test]
 fn swift_dispatch_preserves_underscores_in_argument_types() {
-    let bindings = meter_bindings(
-        "module:\n  async load_items(label: string) -> string\n  async loadItems(label: string) -> string\n",
-    );
     for (op, args) in [
         ("load_items", "LocalMeter_Load_itemsArgs"),
         ("loadItems", "LocalMeter_LoadItemsArgs"),
     ] {
+        let bindings = meter_bindings(&format!("module:\n  async {op}(label: string) -> string\n"));
         for pattern in [
             format!("struct {args}:"),
             format!("func {op}(context: CallContext, args: {args})"),
@@ -432,18 +421,24 @@ let package = Package(name:"TwoReader", products:[.library(name:"TwoReader",targ
         fs::write(
             dir.join("module.contract"),
             format!(
-                "{READING_TYPES}module:
+                "{READING_TYPES}type Task = {{ title: string }}
+type Row = {{ id: int, exactCheckedIntegers: boolean }}
+type exactCheckedIntegers = {{ encoder: int, fields: int, checked: int }}
+module:
   requires media.camera
   requires auth.redirect
   async read(default: string) -> string
   async echo(value: bytes) -> bytes
-  async reading(self: number?) -> Reading
+  async reading(self: number?) -> default
   async report(input: Report) -> Report
-  stream progress: string latest-value
+  async latest() -> Row
+  async exactCheckedIntegers(exactCheckedIntegers: exactCheckedIntegers) -> int
+  value self: string
+  stream init: Task latest-value
   view tap-view:
     prop class: string
-    event changed(value: string)
-    command focus(inout: string) once
+    event import(value: string)
+    command default(inout: string) once
 "
             ),
         )
@@ -487,13 +482,13 @@ typealias SceneNativeEvent = ExactNativeAction
 func exact_app_modules_take(
     _ session: UnsafeMutableRawPointer, _ owner: UnsafeMutableRawPointer,
     _ activated: Bool,
-    _ issue: (UnsafeMutableRawPointer?, UInt64, UInt64, UInt64, UInt64, Bool,
+    _ issue: (UnsafeMutableRawPointer?, UInt64, UInt64, UInt64, UInt64, Bool, UInt32, UInt32,
               UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int) -> Void,
     _ cancel: (UnsafeMutableRawPointer?, UInt64) -> Void
 ) {
     let name: StaticString = "local/one.read"
     let args: StaticString = #"{"default":"retired"}"#
-    issue(owner, 42, 1, 1, 1, false, name.utf8Start, name.utf8CodeUnitCount,
+    issue(owner, 42, 1, 1, 1, false, 0, 0, name.utf8Start, name.utf8CodeUnitCount,
           args.utf8Start, args.utf8CodeUnitCount)
 }
 func exact_app_modules_live(_ session: UnsafeMutableRawPointer, _ id: UInt64) -> Bool { false }
@@ -514,9 +509,14 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
       let record = try JSONSerialization.jsonObject(with: expected) as! NSDictionary
       precondition(actual == record)
     }
+    let row = try await LocalOneInvoke(module, "latest", context, Data("{}".utf8))
+    try checkRecord(row, Data(#"{"id":1,"exactCheckedIntegers":true}"#.utf8))
+    let args = Data(#"{"exactCheckedIntegers":{"encoder":1,"fields":2,"checked":3}}"#.utf8)
+    let count = try await LocalOneInvoke(module, "exactCheckedIntegers", context, args)
+    precondition(count == Data("6".utf8))
     let reads = (module as! OneModule).pending
     var heldReads = reads.stream.makeAsyncIterator()
-    let stale = Task { @MainActor in
+    let stale = Swift.Task { @MainActor in
       defer { reads.continuation.finish() }
       return try await LocalOneInvoke(module, "reading", context, Data(#"{"self":-1}"#.utf8))
     }
@@ -566,7 +566,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     let started=AsyncStream<Void>.makeStream()
     var pending: ExactSDKReply<String>?
     var revoked = 0
-    let task = Task { @MainActor in
+    let task = Swift.Task { @MainActor in
       try await owner.withSDKResult(request, facility: "reader") { (reply: ExactSDKReply<String>) in
         pending = reply
         started.continuation.yield(())
@@ -623,11 +623,15 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     stopped.finish(flushing:false)
     stopped.flush()
     precondition(samples == ["second","third"])
-    let terminal=try await LocalOneInvoke(module, "progress", context,Data()) { sample in
-      samples.append(String(decoding:sample,as:UTF8.self))
+    let status = try await LocalOneInvoke(module, "self", context, Data())
+    precondition(status == Data(#""status""#.utf8))
+    var published: Data?
+    let terminal = try await LocalOneInvoke(module, "init", context, Data()) { sample in
+      published = sample
       return true
     }
-    precondition(samples.last == #""last""# && terminal == Data(#""last""#.utf8))
+    let expected = Data(#"{"title":"last"}"#.utf8)
+    precondition(published == expected && terminal == expected)
     let mount = NativeMount()
     var received = [String]()
     func show(_ name: String, _ generation: UInt32) {
@@ -643,7 +647,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     show("one", 1)
     manager.applied(true)
     let old = mount.instance!
-    let focus = manager.capture(tag: "local-s3-one-tap-view", id: "panel", command: "focus", args: ["inout": "focus"])
+    let focus = manager.capture(tag: "local-s3-one-tap-view", id: "panel", command: "default", args: ["inout": "focus"])
     precondition(focus())
     show("one", 1)
     precondition(old === mount.instance)
@@ -659,7 +663,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     next.events.message("late")
     AppModuleHost.detach(from: host)
     let event = try JSONSerialization.jsonObject(with: Data(received[0].utf8)) as! [String: Any]
-    precondition(event["exact:event"] as? String == "changed" && event["args"] as? [String] == ["focus"])
+    precondition(event["exact:event"] as? String == "import" && event["args"] as? [String] == ["focus"])
     precondition(received.dropFirst() == ["fresh"] && host.subviews.isEmpty)
     precondition(manager.module(LocalTwoProvider()) == nil)
     let retired = SessionView()
@@ -681,7 +685,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
       AppModuleHost.owned(by: owner).applied(true)
     }
     func target(_ owner: NSView, _ id: String) -> () -> Bool {
-      AppModuleHost.owned(by: owner).capture(tag: tag, id: id, command: "focus", args: ["inout": "focus"])
+      AppModuleHost.owned(by: owner).capture(tag: tag, id: id, command: "default", args: ["inout": "focus"])
     }
     bind(a, first, "box", 1)
     bind(b, second, "box", 2)

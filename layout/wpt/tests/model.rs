@@ -4,24 +4,25 @@ use crate::{
     document::{default_display, metadata, AhemLoad, Child, Document},
     input::Files,
     model_names::{
-        align_name, atomic, bidi_name, blockify, browser_css, clear_name, display_from, flex,
-        float_name, font_face, grid, heading, inline, intrinsic_keyword, overflow_name,
-        size_keyword, Family,
+        atomic, bidi_name, blockify, browser_css, clear_name, display_from, flex, float_name,
+        font_face, grid, heading, inline, intrinsic_keyword, overflow_name, size_keyword, Family,
     },
     parity,
     replaced::{self, ReplacedInfo},
-    values::{self, LineHeight, Units},
+    values::{self, LineHeight, TextAlign, Units},
     VIEWPORT,
 };
 pub(crate) use controls::{field_metrics, select_size};
 use exact_layout::*;
 pub(crate) use grid_tracks::grid_area_parent;
+use inline_spacing::css_whitespace;
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
 
 mod baseline;
+mod boxes;
 mod containment;
 mod controls;
 mod definite;
@@ -73,6 +74,7 @@ struct Resolved {
     unstyled: bool,
     only_margins: bool,
     normal_flow_path: bool,
+    nested_grid_box: Option<first_line::NestedGridBox>,
     font: FontStyle,
     display: Display,
     table: tables::TableStyle,
@@ -88,7 +90,7 @@ struct Resolved {
     margin_trim: Option<exact_layout_block::BlockMarginTrim>,
     size_containment: Option<SizeContainment>,
     flex_item_keywords: FlexItemKeywords,
-    stretch_basis: bool,
+    basis_keyword: Option<SizeKeyword>,
     size_keywords: [Option<SizeKeyword>; 2],
     min_size_keywords: [Option<SizeKeyword>; 2],
     max_size_keywords: [Option<SizeKeyword>; 2],
@@ -101,7 +103,8 @@ struct Resolved {
     abspos_justify_self: Option<String>,
     replaced: Option<ReplacedInfo>,
     authored_aspect_ratio: Option<String>,
-    svg_child: bool,
+    unboxed: bool,
+    intrinsic_box: Option<containment::Contents>,
 }
 
 mod trim;
@@ -110,10 +113,11 @@ pub struct Case {
     tree: SimpleTree,
     quirks_percentage_heights: bool,
     buttons: BTreeMap<NodeKey, bool>,
-    pub unverified_rows: Vec<usize>,
+    pub lines: flow::LineChecks,
     pub nodes: Vec<NodeKey>,
     pub hidden: Vec<bool>,
     pub verified_font: Vec<bool>,
+    pub flex_progress: Option<usize>,
     pub reading: crate::reading::Styles,
     /// The root or the body is right-to-left, so the viewport can scroll leftward.
     pub rtl: bool,
@@ -135,7 +139,7 @@ fn compute(
         let parent = element.parent.map(|id| &styles[id]);
         if element
             .parent
-            .is_some_and(|p| styles[p].svg_child || doc.elements[p].name == "svg")
+            .is_some_and(|p| styles[p].unboxed || doc.elements[p].name == "svg")
         {
             if name == "svg"
                 || !doc.actions.is_empty()
@@ -143,45 +147,19 @@ fn compute(
             {
                 return Err("SVG content".into());
             }
-            styles.push(Resolved {
-                css: String::new(),
-                reading: String::new(),
-                unstyled: false,
-                only_margins: false,
-                normal_flow_path: false,
-                font: parent.map_or(FontStyle::default(), |p| p.font),
-                display: Display::None,
-                table: tables::TableStyle::default(),
-                writing: parent.map_or(Writing::default(), |p| p.writing),
-                float: FloatSide::None,
-                clear: ClearSide::None,
-                text_align: TextAlign::Start,
-                vertical_align: VerticalAlign::Baseline,
-                bidi: UnicodeBidi::Normal,
-                hidden: true,
-                positioned: false,
-                hypothetical_inline: false,
-                margin_trim: None,
-                size_containment: None,
-                flex_item_keywords: FlexItemKeywords::default(),
-                stretch_basis: false,
-                size_keywords: [None; 2],
-                min_size_keywords: [None; 2],
-                max_size_keywords: [None; 2],
-                grid_areas: None,
-                grid_lines: Default::default(),
-                grid_placement_raw: [
-                    ["auto".to_owned(), "auto".to_owned()],
-                    ["auto".to_owned(), "auto".to_owned()],
-                ],
-                track_lists: [None, None, None, None],
-                subgrid: None,
-                abspos_align_self: None,
-                abspos_justify_self: None,
-                replaced: None,
-                authored_aspect_ratio: None,
-                svg_child: true,
-            });
+            styles.push(Resolved::unboxed(parent));
+            continue;
+        }
+        if name == "option" {
+            if !element.parent.is_some_and(|p| {
+                doc.elements[p].name == "select" && styles[p].intrinsic_box.is_some()
+            }) || !element.attrs.is_empty()
+                || !element.children.iter().all(|c| matches!(c, Child::Text(_)))
+                || !cascade?.physical(Writing::default()).is_empty()
+            {
+                return Err("select option".into());
+            }
+            styles.push(Resolved::unboxed(parent));
             continue;
         }
         let cascade = cascade?;
@@ -201,13 +179,15 @@ fn compute(
             });
         let writing = Writing { mode, direction };
         let mut rules = cascade.physical_with_overrides(writing, overrides.get(&index))?;
+        let nested_grid_box = first_line::NestedGridBox::from_rules(name, &rules);
         let button_item = element
             .parent
             .is_some_and(|i| doc.elements[i].name == "button");
         let native_font = crate::document::form_control(name) || button_item;
-        if native_font {
+        let intrinsic_box = containment::intrinsic_box(element, &rules)?;
+        if native_font && intrinsic_box.is_none() {
             // Inline-block controls require authored edges before defaults fill any gaps.
-            controls::declarations(name, button_item, parent, &rules)?;
+            controls::declarations(name, button_item, parent, &rules, nested_grid_box)?;
         }
         crate::model_names::element_defaults(name, writing, &mut rules)?;
         let br_clear_attr = if name == "br" {
@@ -340,15 +320,11 @@ fn compute(
             }
             _ => UnicodeBidi::Normal,
         };
-        let text_align = match get("text-align") {
-            Some("start") => TextAlign::Start,
-            Some("end") => TextAlign::End,
-            Some("left") => TextAlign::Left,
-            Some("right") => TextAlign::Right,
-            Some("center") => TextAlign::Center,
-            Some("justify") => TextAlign::Justify,
-            _ => parent.map_or(TextAlign::Start, |style| style.text_align),
-        };
+        let text_align = get("text-align")
+            .and_then(TextAlign::parse)
+            .or_else(|| parent.map(|style| style.text_align))
+            .filter(|align| name != "table" || !align.legacy())
+            .unwrap_or(TextAlign::Start);
         let hidden = display == Display::None || parent.is_some_and(|p| p.hidden);
         let mut css = String::new();
         let mut emit = |name: &str, value: &str| {
@@ -371,14 +347,7 @@ fn compute(
         if matches!(name, "table" | "button" | "select") && get("box-sizing").is_none() {
             emit("box-sizing", "border-box");
         }
-        if name == "td" {
-            for side in ["top", "right", "bottom", "left"] {
-                let key = format!("padding-{side}");
-                if !rules.contains_key(&key) {
-                    emit(&key, "1px");
-                }
-            }
-        }
+        tables::emit_defaults(name, &rules, &mut emit);
         if !native_font {
             emit("font-size", &size.to_string());
             emit("line-height", &font.line_height.css(font.size)?);
@@ -405,12 +374,7 @@ fn compute(
             emit("white-space", "pre");
         }
         let replaced = if replaced::is_replaced_tag(name) && display != Display::None {
-            Some(replaced::resolve_replaced(
-                name,
-                &element.attrs,
-                doc_path,
-                files,
-            )?)
+            Some(replaced::resolve_replaced(doc, index, doc_path, files)?)
         } else {
             None
         };
@@ -437,7 +401,7 @@ fn compute(
         }
         let mut margin_trim = None;
         let mut flex_item_keywords = FlexItemKeywords::default();
-        let mut stretch_basis = false;
+        let mut basis_keyword = None;
         let mut size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
         let mut min_size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
         let mut max_size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
@@ -467,7 +431,8 @@ fn compute(
             Display::Block | Display::FlowRoot | Display::InlineBlock
         );
         let in_flow_flex_item = flex_parent && !positioned && display != Display::None;
-        let size_containment = containment::resolve(&rules, display, in_flow_flex_item)?;
+        let size_containment =
+            containment::resolve(&rules, display, in_flow_flex_item, intrinsic_box)?;
         let flex_column = matches!(get("flex-direction"), Some("column" | "column-reverse"));
         for (name, value) in &rules {
             match name.as_str() {
@@ -476,6 +441,7 @@ fn compute(
                 | "text-align" | "background" | "background-color" | "color" | "outline"
                 | "outline-offset" | "unicode-bidi" | "z-index" => continue,
                 "visibility"
+                | "content-visibility"
                 | "contain"
                 | "contain-intrinsic-width"
                 | "contain-intrinsic-height" => {
@@ -561,7 +527,7 @@ fn compute(
                             if !in_flow_flex_item {
                                 return Err(format!("value {name}"));
                             }
-                            stretch_basis = keyword == SizeKeyword::Stretch;
+                            basis_keyword = (!keyword.is_intrinsic()).then_some(keyword);
                             flex_item_keywords.set_basis(intrinsic_keyword(keyword));
                         } else if name.starts_with("min-") {
                             min_size_keywords[axis] = Some(keyword);
@@ -790,7 +756,7 @@ fn compute(
                 font.weight,
                 float_name(float),
                 clear_name(clear),
-                align_name(text_align),
+                text_align.name(),
                 bidi_name(bidi),
             ));
         }
@@ -800,6 +766,7 @@ fn compute(
             unstyled: rules.is_empty(),
             only_margins: rules.keys().all(|key| flow::margin(key)),
             normal_flow_path: flow::normal_path(name, viewport, &rules),
+            nested_grid_box,
             font,
             display,
             table,
@@ -815,7 +782,7 @@ fn compute(
             margin_trim,
             size_containment,
             flex_item_keywords,
-            stretch_basis,
+            basis_keyword,
             size_keywords,
             min_size_keywords,
             max_size_keywords,
@@ -828,7 +795,8 @@ fn compute(
             abspos_justify_self,
             replaced,
             authored_aspect_ratio,
-            svg_child: false,
+            unboxed: false,
+            intrinsic_box,
         });
     }
     Ok(styles)
@@ -864,7 +832,7 @@ pub fn convert_with_overrides(
     let mut computed: Vec<parity::Computed> = Vec::new();
     let mut leaves: Vec<Option<Rc<dyn MeasureLeaf>>> = vec![None; styles.len()];
     for index in 0..styles.len() {
-        if styles[index].svg_child {
+        if styles[index].unboxed {
             computed.push(parity::compute("display:none;", None, &mut tree.calc).unwrap());
             continue;
         }
@@ -901,8 +869,8 @@ pub fn convert_with_overrides(
         style.style.float = styles[index].float;
         style.style.clear = styles[index].clear;
         style.style.flex_item_keywords = styles[index].flex_item_keywords;
-        if styles[index].stretch_basis {
-            style.style.flex_basis = LengthValue::Keyword(SizeKeyword::Stretch);
+        if let Some(kw) = styles[index].basis_keyword {
+            style.style.flex_basis = LengthValue::Keyword(kw);
         }
         for a in 0..2 {
             if let Some(kw) = styles[index].size_keywords[a] {
@@ -918,7 +886,9 @@ pub fn convert_with_overrides(
         if let Some(ref raw) = styles[index].abspos_align_self {
             let align = values::parse_grid_alignment(raw)?;
             style.style.grid_item.align_self = align;
-            if let GridAlignment::Standard(a) | GridAlignment::Safe(a) = align {
+            if let GridAlignment::Standard(a) | GridAlignment::Safe(a) | GridAlignment::Unsafe(a) =
+                align
+            {
                 style.style.align_self = a;
             }
         }
@@ -933,7 +903,9 @@ pub fn convert_with_overrides(
             _ if font.ready(doc) => faces.record(font.size)?,
             _ => FontId(index.try_into().unwrap()),
         };
-        style.text.text_align = styles[index].text_align;
+        let align = styles[index].text_align;
+        style.text.text_align = align.line();
+        style.style.grid_container.legacy_text_align = align.legacy();
         style.text.vertical_align = styles[index].vertical_align;
         style.text.unicode_bidi = styles[index].bidi;
 
@@ -982,10 +954,20 @@ pub fn convert_with_overrides(
     fieldset::prepare(doc, &styles, &mut computed)?;
     let generated = before_boxes.iter().any(Option::is_some);
     let formatted = first_line::prepare(doc, &styles, &computed, generated, &tree.calc)?;
-    let mut independent_text = if doc.elements.iter().any(|node| node.name == "select") {
+    let intrinsic_boxes = styles.iter().any(|s| s.intrinsic_box.is_some());
+    let mut independent_text = if intrinsic_boxes {
+        containment::intrinsic_boxes(doc, &styles, &mut computed, &before_boxes)?
+    } else if doc.elements.iter().any(|node| node.name == "select") {
         controls::selects(doc, &styles, &mut computed, &mut leaves, generated)?
     } else {
-        let mut labels = controls::prepare(doc, &styles, &mut computed, &mut leaves, generated)?;
+        let mut labels = controls::prepare(
+            doc,
+            &styles,
+            &mut computed,
+            &mut leaves,
+            generated,
+            &formatted.grid_fields,
+        )?;
         flex_percentages::prepare(doc, &styles, &computed, &mut labels)?;
         labels.extend(containment::labels(doc, &styles, &computed, &before_boxes)?);
         labels
@@ -1013,11 +995,14 @@ pub fn convert_with_overrides(
             !styles[i].hidden && computed[i].style.position == Position::Sticky
         }),
         independent_text,
-        unverified_rows: Vec::new(),
+        flex_progress: None,
+        lines: flow::line_checks(doc, &styles, generated),
         styles: &styles,
         computed: &computed,
         before_boxes: &before_boxes,
-        group_sizes_only: !generated && inline_spacing::group_sizes_only(doc, &styles, &computed),
+        split_sizes_only: !generated && boxes::split_sizes_only(doc, &styles, &computed),
+        group_sizes_only: intrinsic_boxes
+            || !generated && inline_spacing::group_sizes_only(doc, &styles, &computed),
         table_widths_only: !generated && tables::independent_widths(doc, &computed),
         leaves: &leaves,
         font,
@@ -1031,8 +1016,10 @@ pub fn convert_with_overrides(
     };
     add.fixed_lines = add.baseline_lines().unwrap_or_default();
     add.atomic_tables = add.atomic_table_offsets().unwrap_or_default();
+    add.validate_stretched_parts()?;
+    add.flex_progress = add.flex_progress_log();
     add.node(0, None, false)?;
-    let unverified_rows = add.unverified_rows;
+    let (lines, flex_progress) = (add.lines, add.flex_progress);
     controls::validate_box_sizing_edits(doc, &styles)?;
     trim::apply(doc, &styles, &nodes, &mut tree)?;
     subgrid::apply(doc, &styles, &nodes, &mut tree)?;
@@ -1063,10 +1050,11 @@ pub fn convert_with_overrides(
         tree,
         quirks_percentage_heights: doc.quirks,
         buttons,
-        unverified_rows,
+        lines,
         nodes,
         hidden,
         verified_font,
+        flex_progress,
         reading: crate::reading::Styles {
             elements,
             before: before_reading,
@@ -1084,10 +1072,12 @@ struct Build<'a, 'doc, 'font> {
     first_float: Option<usize>,
     checks_sticky_offset: bool,
     independent_text: BTreeSet<usize>,
-    unverified_rows: Vec<usize>,
+    flex_progress: Option<usize>,
+    lines: flow::LineChecks,
     styles: &'a [Resolved],
     computed: &'a [parity::Computed],
     before_boxes: &'a [Option<(parity::Computed, String)>],
+    split_sizes_only: bool,
     group_sizes_only: bool,
     table_widths_only: bool,
     leaves: &'a [Option<Rc<dyn MeasureLeaf>>],
@@ -1101,21 +1091,9 @@ struct Build<'a, 'doc, 'font> {
     atomic_tables: BTreeSet<usize>,
 }
 
-fn css_whitespace(text: &str) -> bool {
-    text.bytes()
-        .all(|c| matches!(c, b' ' | b'\n' | b'\t' | b'\r'))
-}
-
 mod breaks;
 
 impl Build<'_, '_, '_> {
-    fn insert_before_box(&mut self, index: usize, parent: NodeKey) {
-        if let Some((before, _)) = &self.before_boxes[index] {
-            let key = self.tree.insert(Some(parent), before.style.clone());
-            self.tree.set_text_style(key, before.text.clone());
-        }
-    }
-
     fn node(
         &mut self,
         index: usize,
@@ -1148,7 +1126,7 @@ impl Build<'_, '_, '_> {
             // measured leaf must have no layout children.
             for child in &node.children {
                 if let Child::Element(id) = child {
-                    if !self.styles[*id].svg_child {
+                    if !self.styles[*id].unboxed {
                         return Err("replaced content".into());
                     }
                     self.node(*id, None, false)?;
@@ -1156,12 +1134,12 @@ impl Build<'_, '_, '_> {
             }
             return Ok(());
         }
-        // An in-flow block splits its inline parent into separate
-        // boxes (CSS 2 §9.2.1.1). The reader builds a single run.
         if style.display == Display::Inline && self.has_in_flow_block(index) {
-            return Err("block in inline".into());
+            return self.split_inline(index, key, parent);
         }
-        self.insert_before_box(index, key);
+        if style.intrinsic_box != Some(containment::Contents::Skipped) {
+            self.insert_before_box(index, key);
+        }
         let maintained_space = matches!(
             computed.text.white_space,
             WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine | WhiteSpace::BreakSpaces
@@ -1182,7 +1160,8 @@ impl Build<'_, '_, '_> {
         {
             return Err("font".into());
         }
-        if !style.hidden && !verified_font && !atomic(style.display) {
+        let labels_fit = self.labels_fit(index);
+        if !style.hidden && !verified_font && !atomic(style.display) && !labels_fit {
             let line_height_zero = matches!(
                 style.font.line_height,
                 LineHeight::Factor(n) | LineHeight::Px(n) if n == 0.
@@ -1201,6 +1180,9 @@ impl Build<'_, '_, '_> {
                         && !is_br
                     {
                         if cs.display == Display::Inline && cs.replaced.is_none() {
+                            if self.split_sizes_only && self.has_in_flow_block(*id) {
+                                continue;
+                            }
                             needs_inline_font |=
                                 !independent_labels || !self.independent_text.contains(id);
                         } else {
@@ -1267,7 +1249,7 @@ impl Build<'_, '_, '_> {
             }
         }
         self.check_image_line(index, &children)?;
-        if node.name == "fieldset" {
+        if node.name == "fieldset" && style.intrinsic_box.is_none() {
             self.fieldset(index, &mut children, key)?;
         }
         self.break_text(index, &mut children, key)?;
@@ -1321,7 +1303,8 @@ impl Build<'_, '_, '_> {
                         self.fixed_grids[*id] =
                             grid_labels::independent(self.doc, self.computed, *id);
                     }
-                    self.node(*id, Some(key), local_scroll && self.plain_text_block(*id))?;
+                    let independent = labels_fit || local_scroll && self.plain_text_block(*id);
+                    self.node(*id, Some(key), independent)?;
                     if self.doc.elements[*id].name == "br"
                         && self.styles[*id].clear == ClearSide::None
                     {
@@ -1369,29 +1352,17 @@ impl Build<'_, '_, '_> {
                         // Only collapsible whitespace needs an inline owner to
                         // survive the contents walk. An extra box edge changes
                         // where a preserved space or a positioned child wraps.
-                        let anon = self.tree.insert(
-                            Some(key),
-                            BoxStyle {
-                                display: if atomic(style.display) {
-                                    Display::Block
-                                } else if collapsible
-                                    || computed.text.white_space == WhiteSpace::PreLine
-                                        && css_whitespace(text)
-                                {
-                                    Display::Inline
-                                } else {
-                                    Display::Contents
-                                },
-                                writing: computed.style.writing,
-                                text_orientation: computed.style.text_orientation,
-                                ..Default::default()
-                            },
-                        );
-                        let mut text = computed.text.clone();
-                        text.vertical_align = VerticalAlign::Baseline;
-                        text.unicode_bidi = UnicodeBidi::Normal;
-                        self.tree.set_text_style(anon, text);
-                        anon
+                        let display = if atomic(style.display) {
+                            Display::Block
+                        } else if collapsible
+                            || computed.text.white_space == WhiteSpace::PreLine
+                                && css_whitespace(text)
+                        {
+                            Display::Inline
+                        } else {
+                            Display::Contents
+                        };
+                        boxes::insert_anonymous(self.tree, key, display)
                     } else {
                         key
                     };
@@ -1409,7 +1380,7 @@ impl Build<'_, '_, '_> {
 pub struct LaidOut {
     pub job: LayoutSession,
     pub root: FragmentId,
-    pub unverified_rows: Vec<usize>,
+    pub lines: flow::LineChecks,
 }
 
 impl Case {
@@ -1449,7 +1420,7 @@ impl Case {
         Ok(LaidOut {
             job,
             root: root_frag,
-            unverified_rows: self.unverified_rows,
+            lines: self.lines,
         })
     }
 }

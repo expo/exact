@@ -123,13 +123,31 @@ where
     #[cfg(feature = "paired-arrows")]
     fn arrow_owner(&self, name: &str, grid: Option<&str>) -> Option<(u32, u32, u64)> {
         let node = self.live_focus()?;
+        if grid.is_none() {
+            let mut at = node;
+            while let Some(parent) = self.snapshot.parent(at) {
+                if self.companion.nodes.get(&at).is_some_and(|m| m.has_key) {
+                    return None;
+                }
+                at = parent;
+            }
+        }
+        self.arrow_target(name, grid, node)
+    }
+
+    #[cfg(feature = "paired-arrows")]
+    fn arrow_target(&self, name: &str, grid: Option<&str>, node: u32) -> Option<(u32, u32, u64)> {
         if let Some(id) = grid {
             let target = self.companion.nodes.get(&node)?;
             if target.id.as_deref() != Some(id) && target.test_id.as_deref() != Some(id) {
                 return None;
             }
+            if self.has_arrow_shortcut(name) {
+                return None;
+            }
         }
-        if self.editable(node)
+        if !self.enabled(node)
+            || self.editable(node)
             || self.inert(node)
             || !self.companion.open_modals.is_empty()
             || self.answers(name, Held::default(), false).is_some()
@@ -143,43 +161,100 @@ where
         ))
     }
 
-    /// On a permanent root listener, take the first arrow and poll once
-    /// before presenting. Return None to keep ordinary dispatch.
+    // A shortcut may mount before the next frame's controls exist.
     #[cfg(feature = "paired-arrows")]
-    pub fn sample_arrow(
-        &mut self,
-        name: &str,
-        next: impl FnOnce() -> bool,
-    ) -> Result<Option<After>, String> {
-        self.sample_navigation(name, None, || next().then_some(name))
-            .map(|result| result.map(|(after, _)| after))
+    fn has_arrow_shortcut(&self, name: &str) -> bool {
+        self.companion
+            .nodes
+            .values()
+            .filter_map(|m| m.aria_keyshortcuts.as_deref())
+            .flat_map(str::split_ascii_whitespace)
+            .any(|key| crate::keys::chord_matches(key, name, Held::default()))
     }
 
-    /// Sample one more key before presentation. Return the final dispatch
-    /// result and whether to remove the polled message from the queue.
-    /// A grid owns a stable focus target and updates its cursor synchronously.
     #[cfg(feature = "paired-arrows")]
-    pub fn sample_navigation<'a>(
+    fn horizontal_owner(&self, name: &str) -> Option<impl Eq> {
+        if !matches!(name, "ArrowLeft" | "ArrowRight") || self.has_arrow_shortcut(name) {
+            return None;
+        }
+        let &[root] = self.snapshot.roots() else {
+            return None;
+        };
+        let root = self.arrow_target(name, None, root)?;
+        let focus = match self.focus {
+            None => None,
+            Some(node) if self.kind(node) == Some(Kind::Range) => return None,
+            Some(_) => Some(self.arrow_owner(name, None)?),
+        };
+        let header = &self.snapshot.header;
+        Some((header.session, header.generation, root, focus))
+    }
+
+    /// Group plain horizontal steps while one permanent root retains ownership.
+    #[cfg(feature = "paired-arrows")]
+    pub fn sample_horizontal<'a>(
+        &mut self,
+        name: &str,
+        next: impl FnMut() -> Option<&'a str>,
+    ) -> Result<Option<(After, bool)>, String> {
+        if self.stale() || !self.ready_for_moves() {
+            return Ok(None);
+        }
+        let Some(owner) = self.horizontal_owner(name) else {
+            return Ok(None);
+        };
+        self.sample_steps(name, next, |host, key| {
+            host.horizontal_owner(key).as_ref() == Some(&owner)
+        })
+    }
+
+    #[cfg(feature = "paired-arrows")]
+    fn ready_for_moves(&mut self) -> bool {
+        self.deadline().is_none() && self.unanswered() == 0 && !self.pointer_pressed()
+    }
+
+    /// Poll after each accepted grid arrow. The caller holds only the last
+    /// message polled. Return whether that message was consumed.
+    #[cfg(feature = "paired-arrows")]
+    pub fn sample_moves<'a>(
         &mut self,
         name: &str,
         grid: Option<&str>,
-        next: impl FnOnce() -> Option<&'a str>,
+        next: impl FnMut() -> Option<&'a str>,
     ) -> Result<Option<(After, bool)>, String> {
-        let arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+        const ARROWS: [&str; 4] = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+        let is_arrow = ARROWS.contains(&name);
         let jump = grid.is_some() && matches!(name, "Home" | "End");
-        if !(jump || arrows.contains(&name))
-            || self.stale()
-            || self.deadline().is_some()
-            || self.unanswered() != 0
-            || self.pointer_pressed()
-        {
+        if !(jump || is_arrow) || self.stale() || !self.ready_for_moves() {
             return Ok(None);
+        }
+        if grid.is_some() && is_arrow {
+            let owner = if self.focus.is_none() {
+                let Some(frame) = self.presented() else {
+                    return Ok(None);
+                };
+                let mut matches = frame
+                    .controls
+                    .iter()
+                    .filter_map(|c| self.arrow_target(name, grid, c.node));
+                match (matches.next(), matches.next()) {
+                    (Some(owner), None) => owner,
+                    _ => return Ok(None),
+                }
+            } else if let Some(owner) = self.arrow_owner(name, grid) {
+                owner
+            } else {
+                return Ok(None);
+            };
+            return self.sample_steps(name, next, |host, key| {
+                ARROWS.contains(&key) && host.arrow_owner(key, grid) == Some(owner)
+            });
         }
         let Some(owner) = self.arrow_owner(name, grid) else {
             return Ok(None);
         };
         if jump
-            && arrows
+            && ARROWS
                 .iter()
                 .any(|k| self.answers(k, Held::default(), false).is_some())
         {
@@ -194,7 +269,7 @@ where
         let second = (after == After::Stay && self.prevented)
             .then(next)
             .flatten()
-            .filter(|key| *key == name && !jump || jump && arrows.contains(key));
+            .filter(|key| *key == name && !jump || jump && ARROWS.contains(key));
         if let Some(key) = second {
             if self.deadline().is_none()
                 && (grid.is_none() || self.unanswered() == 0)
@@ -207,6 +282,45 @@ where
         // Matching arrows in a collection retire together on focus loss.
         // A rejected grid key keeps its original frame for normal dispatch.
         Ok(Some((after, grid.is_none() && second.is_some())))
+    }
+
+    #[cfg(feature = "paired-arrows")]
+    fn sample_steps<'a>(
+        &mut self,
+        name: &str,
+        mut next: impl FnMut() -> Option<&'a str>,
+        accepts: impl Fn(&Self, &str) -> bool,
+    ) -> Result<Option<(After, bool)>, String> {
+        use exact_engine_api::{Engine, Verdict};
+        let mut key = name;
+        let mut remaining = 4;
+        let (after, consumed) = loop {
+            self.defer_replies = true;
+            let step = self.stroke(key, Held::default(), false);
+            self.defer_replies = false;
+            let after = step?;
+            remaining -= 1;
+            if remaining == 0 || after != After::Stay || !self.prevented || !self.ready_for_moves()
+            {
+                break (after, true);
+            }
+            let Some(candidate) = next() else {
+                break (after, false);
+            };
+            if !accepts(self, candidate) {
+                break (after, false);
+            }
+            // A held revision would defer the next focus command until
+            // presentation. Retire it without claiming it was displayed.
+            if let Some(revision) = self.unshown.take() {
+                if self.engine.refuse(self.acknowledgement(revision)) != Verdict::Accepted {
+                    return Err("Cannot retire an intermediate navigation revision".into());
+                }
+            }
+            key = candidate;
+        };
+        self.settle()?;
+        Ok(Some((after, consumed)))
     }
 
     #[cfg(feature = "reorder-steps")]
@@ -314,7 +428,10 @@ where
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));
         let typed = field(self).is_some() && name != "Escape" && !(held.control || held.meta);
         let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
+        // Reordering checks the displayed frame before we request a focus repaint.
+        let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
         if self.heard(name, held, repeat, typed)? || modifier {
+            self.stale |= reveal;
             return Ok(self.after());
         }
         #[cfg(feature = "reorder-steps")]
@@ -326,15 +443,11 @@ where
             && matches!(name, "ArrowUp" | "ArrowDown")
         {
             if let Some((list, generation, step)) = self.move_row(name == "ArrowDown") {
-                self.ring = true;
                 self.gesture(list, generation, step)?;
                 return Ok(self.after());
             }
         }
-        // A key shows where the focus is, wherever a pointer left it unshown.
-        if !std::mem::replace(&mut self.ring, true) {
-            self.stale = true;
-        }
+        self.stale |= reveal;
         if name == "Tab" && held.types() {
             self.tab(held.shift);
         } else if back || name == "Escape" {

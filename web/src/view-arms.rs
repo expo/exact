@@ -348,14 +348,7 @@ pub(super) fn regions(
                     let empty = (!census.literal_regions).then(|| "[]".to_owned());
                     return (empty, scope.clone());
                 }
-                let inner = match region.kind {
-                    RegionKind::Each => scope.with(Some(v.clone()), index.clone(), false),
-                    RegionKind::Match if n == 0 => {
-                        scope.with(Some(v.clone()), None, subject.ends_with(".failure"))
-                    }
-                    _ => scope.with(None, None, false),
-                };
-                (None, inner.in_region(id as u32))
+                (None, scope.clone().in_arm(plan, a))
             };
             let (body, inner) = arms.push_mut(arm());
             if !skipped {
@@ -420,26 +413,21 @@ pub(super) fn regions(
                         "...each({subject},v=>((items)=>{})([v,...items]),(v,key)=>((items)=>{{const k='r{id}:'+key;return {a}}})([v,...items]))",
                         key()?
                     ),
-                    (RegionKind::Each, [a]) if scope.qualified_keys => {
-                        format!(
-                            "...each({subject},{}=>{},({row},key)=>((parentKey)=>{{const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {a}}})(k))",
-                            if index.is_some() {
-                                format!("({row})")
-                            } else {
-                                row.clone()
-                            },
-                            key()?
-                        )
-                    }
-                    (RegionKind::Each, [a]) => format!(
-                        "...each({subject},{}=>{},({row},key)=>{{const k='r{id}:'+key;return {a}}})",
-                        if index.is_some() {
+                    (RegionKind::Each, [a]) => {
+                        let param = if index.is_some() {
                             format!("({row})")
                         } else {
                             row.clone()
-                        },
-                        key()?
-                    ),
+                        };
+                        let call = format!("...each({subject},{param}=>{},({row},key)=>", key()?);
+                        if scope.qualified_keys {
+                            format!("{call}((parentKey)=>{{const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {a}}})(k))")
+                        } else if super::adopts_by_key(plan, census.development) && crate::viewport_list::nested_each(plan, id) {
+                            format!("{call}(k=>{a})(k+':'+key))")
+                        } else {
+                            format!("{call}{{const k='r{id}:'+key;return {a}}})")
+                        }
+                    }
                     (RegionKind::Match, [a, b]) if indexed => format!(
                         "...(({v})=>((items,indices)=>{v}===null?{b}:{a})([{v},...items],[undefined,...indices]))({subject})"
                     ),
