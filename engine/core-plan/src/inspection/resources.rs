@@ -32,6 +32,9 @@ pub(super) fn inspect<const SELECT: u32>(
         if r.each.len != 0 && !links.data.is_some_and(|link| link.members) {
             missing_resource("resources.members-unlinked");
         }
+        if p.visit_inputs.iter().any(|v| v.resource == res_id) {
+            missing_resource("resources.visit-inputs-unlinked");
+        }
         let src = p.str(r.source);
         let page = SELECT & PAGINATED != 0 && p.pagination(res_id).is_some();
         if page && p.fetch_named(src).is_some() && links.fetches.is_some_and(|f| f.page.is_none()) {

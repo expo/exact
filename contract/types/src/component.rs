@@ -1364,6 +1364,11 @@ pub(crate) fn initializer_scope(
     } else {
         format!("The initializers for `{state}` and `{shown}` depend on each other, directly or through other states. Start one from a value and write it in an action")
     };
+    let message = if shapes.route_components.contains(&c.name) && !c.resources.is_empty() {
+        format!("{message}. For a visit request, initialize `{state}` from a route parameter or move the source to the root.")
+    } else {
+        message
+    };
     Some(TypeError::new("type-initializer-scope", message, span))
 }
 
