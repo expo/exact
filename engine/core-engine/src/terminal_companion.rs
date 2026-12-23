@@ -147,7 +147,7 @@ fn presentation<const SPARSE: bool>(
     core: &exact_core::CoreSession,
     row: &TextNode,
     style: &exact_core::style_ir::ComputedStyle,
-    joins: bool,
+    run: bool,
     meta: &mut TerminalNodeMeta,
 ) {
     use exact_core::style_ir::literal::{scroll_snap_align_along, scroll_snap_type_axes};
@@ -168,8 +168,8 @@ fn presentation<const SPARSE: bool>(
     meta.text_decoration_line = style.text_decoration_line();
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
-    // A paragraph of runs has no text of its own, but its direction and wrapping apply.
-    if let Some(layout) = row.layout.filter(|_| !SPARSE || joins || row.text != "") {
+    // An empty run can give its paragraph the font, and a paragraph of runs its wrapping.
+    if let Some(layout) = row.layout.filter(|_| !SPARSE || run || row.text != "") {
         let text = layout.text;
         let size = text.size(layout.font_size);
         let typo = style.measurement_typography().unwrap_or_default();
@@ -734,8 +734,8 @@ where
             if let Some(style) = reader.computed_style(row.id) {
                 opacity = style.opacity();
                 let mut next = TerminalNodeMeta::default();
-                let joins = row.text == "" && prev.paragraph.is_some();
-                presentation::<SPARSE>(session.core(), row, &style, joins, &mut next);
+                let run = prev.paragraph.is_some();
+                presentation::<SPARSE>(session.core(), row, &style, run, &mut next);
                 if next.paragraph != prev.paragraph
                     || next.snap != prev.snap
                     || next.sticky != prev.sticky
@@ -1255,9 +1255,8 @@ where
             if let Some(style) = reader.computed_style(slot_id) {
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
-                let joins =
-                    Kind::of(item.node.kind) == Some(Kind::Text) && !item.children.is_empty();
-                presentation::<SPARSE>(session.core(), row, &style, joins, &mut meta);
+                let run = Kind::of(item.node.kind) == Some(Kind::Text);
+                presentation::<SPARSE>(session.core(), row, &style, run, &mut meta);
             }
             let paint =
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));

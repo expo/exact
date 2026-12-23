@@ -14,6 +14,8 @@ pub(super) struct Paragraph {
     pub runs: Vec<Run>,
     /// The first source run, which measurement takes the font from. Its text can collapse away.
     pub face: Option<u32>,
+    /// The nodes read, for the count of a frame's work.
+    pub visited: usize,
     backgrounds: Vec<u32>,
 }
 
@@ -43,6 +45,7 @@ impl Paragraph {
     ) -> Option<()> {
         let interactive = flag::SCROLLS | flag::PRESSABLE | flag::FOCUSABLE | flag::EDITABLE;
         for &id in children {
+            self.visited += 1;
             let item = view.snapshot.item(id)?;
             let node = item.node;
             if Kind::of(node.kind) != Some(Kind::Text)
@@ -53,7 +56,8 @@ impl Paragraph {
             }
             let palette = from.palette.enter(view.companion, id);
             let ink = palette.text_ink(view.snapshot, id).or(from.ink);
-            let alpha = opacity(from.alpha, view.companion.node(id));
+            let meta = view.companion.node(id);
+            let alpha = opacity(from.alpha, meta);
             let depth = self.backgrounds.len();
             let (change, paint) = sample(id);
             if let Some(p) = paint {
@@ -65,8 +69,10 @@ impl Paragraph {
                     self.backgrounds.push(fill);
                 }
             }
-            // A formatted time has its own text and keeps its fallback children.
+            // As in layout, children replace a node's own text, but not a formatted time.
+            let time = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("time"));
             let text = view.snapshot.row::<Text>(id);
+            let text = text.filter(|_| time || item.children.is_empty());
             if text.is_none() && !item.children.is_empty() {
                 let below = Inherited {
                     palette,

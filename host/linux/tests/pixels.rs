@@ -114,34 +114,37 @@ fn seeded_joined_runs_break_and_scale_like_one_label() {
         joined(anywhere, &[("www", ""), ("ww \u{301}w", ""), ("w", "")])
             == label("wwwww \u{301}ww", anywhere)
     );
-    // Layout took the font from the run that collapses away.
-    assert!(
-        joined("", &[(" ", "font-size=16"), ("ab", "font-size=32")]) == label("ab", "font-size=16")
-    );
+    // Layout took the font from the first run, though it shows nothing.
+    for first in ["", " "] {
+        assert!(
+            joined("", &[(first, "font-size=16"), ("ab", "font-size=32")])
+                == label("ab", "font-size=16")
+        );
+    }
 }
 
 #[test]
 fn seeded_a_time_in_a_paragraph_hides_its_fallback() {
-    let page = |fallback: &str| {
+    let page = |rest: &str| {
         let source = format!(
             r#"component App:
   view:
     column:
       text:
         text "At "
-        time datetime=0 format="timer":
-          text "{fallback}"
+        {rest}
 "#
         );
         painted(&source, (160, 32))
     };
-    let shown = page("Soon");
-    assert!(shown == page("Later"));
-    let at = painted(
-        "component App:\n  view:\n    column:\n      text \"At \"\n",
-        (160, 32),
-    );
-    assert!(shown != at, "the time is missing");
+    let time = |fallback: &str| {
+        let time = r#"time datetime=0 format="timer":"#;
+        page(&format!("{time}\n          text \"{fallback}\""))
+    };
+    let zero = page(r#"text "00:00""#);
+    assert!(time("Soon") == zero && time("Later") == zero);
+    // Any other text shows its children, which layout measured.
+    assert!(page("text \"Soon\":\n          text \"00:00\"") == zero);
 }
 
 #[test]

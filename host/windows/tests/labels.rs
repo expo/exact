@@ -241,6 +241,28 @@ mod native {
             .all(|&p| matches!(p, 0xff00ff00 | 0xffffffff)));
     }
 
+    #[test]
+    fn seeded_directwrite_keeps_the_opacity_of_each_run() {
+        let page = |middle: &str| {
+            render(&format!(
+                r##"component App:
+  view:
+    column width=372 background-color="#ffffff":
+      text width=372 font-size=24:
+        text "Red " color="#ff0000"
+        text "dim" {middle}
+        text " black"
+"##
+            ))
+        };
+        let solid = page("");
+        for (opacity, color) in [("0", "#00000000"), ("0.2", "#00000033")] {
+            let faded = page(&format!("opacity={opacity}"));
+            assert!(faded != solid);
+            assert!(faded == page(&format!(r#"color="{color}""#)), "{opacity}");
+        }
+    }
+
     fn colored(frame: &Frame) -> bool {
         frame.pixels.iter().any(|pixel| {
             let [_, r, g, b] = pixel.to_be_bytes();

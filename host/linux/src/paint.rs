@@ -742,38 +742,41 @@ fn node<'scene, const HARDWARE: bool>(
             view, out, id, kind, rect, from.clip, alpha, flags, field, batch, native,
         );
     } else if kind == Kind::Text && !delegated {
-        let insets = view.companion.insets.get(&id).copied().unwrap_or_default();
-        let [t, r, b, l] = insets;
-        let (white_space, break_words) = font::ParagraphFacts::wrapping(meta);
         let flat = snapshot.row::<Text>(id).map(|r| r.1.as_str());
-        if flat.is_none() && !item.children.is_empty() {
-            let below = Inherited {
-                palette,
-                ink: ink(),
-                alpha,
-                ..from
-            };
-            joined = inline::paragraph(view, &item.children, below, white_space, sample);
-        }
-        if let Some(text) = flat.or_else(|| joined.as_ref().map(|p| p.text.as_str())) {
-            let runs = joined.as_ref().map_or(&[][..], |p| p.runs.as_slice());
-            let label = Label {
-                id,
-                face: joined.as_ref().and_then(|p| p.face).unwrap_or(id),
-                text,
-                rect: Rect::snap(x + l, y + t, w - l - r, h - t - b),
-                width: content_width(w, insets),
-                clip: content_clip(radii).unwrap_or(from.clip),
-                ink: runs
-                    .first()
-                    .map_or_else(|| faded(label_ink(), alpha), |r| r.ink),
-                button: false,
-                white_space,
-                break_words,
-                runs,
-            };
-            if !native.label(view, &mut out.frame, label, batch) {
-                lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch, native);
+        if flat.is_some() || !item.children.is_empty() {
+            let insets = view.companion.insets.get(&id).copied().unwrap_or_default();
+            let [t, r, b, l] = insets;
+            let (white_space, break_words) = font::ParagraphFacts::wrapping(meta);
+            if flat.is_none() {
+                let below = Inherited {
+                    palette,
+                    ink: ink(),
+                    alpha,
+                    ..from
+                };
+                joined = inline::paragraph(view, &item.children, below, white_space, sample);
+                out.visited += joined.as_ref().map_or(0, |p| p.visited);
+            }
+            if let Some(text) = flat.or_else(|| joined.as_ref().map(|p| p.text.as_str())) {
+                let runs = joined.as_ref().map_or(&[][..], |p| p.runs.as_slice());
+                let label = Label {
+                    id,
+                    face: joined.as_ref().and_then(|p| p.face).unwrap_or(id),
+                    text,
+                    rect: Rect::snap(x + l, y + t, w - l - r, h - t - b),
+                    width: content_width(w, insets),
+                    clip: content_clip(radii).unwrap_or(from.clip),
+                    ink: runs
+                        .first()
+                        .map_or_else(|| faded(label_ink(), alpha), |r| r.ink),
+                    button: false,
+                    white_space,
+                    break_words,
+                    runs,
+                };
+                if !native.label(view, &mut out.frame, label, batch) {
+                    lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch, native);
+                }
             }
         }
     }
