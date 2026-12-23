@@ -88,6 +88,7 @@ pub(crate) mod resource;
 mod resource_heading;
 pub(crate) mod route_documents;
 pub mod route_embed;
+pub(crate) mod route_loading;
 mod route_scroll;
 pub(crate) mod route_window;
 pub(crate) mod routes;
@@ -187,6 +188,7 @@ pub(crate) struct Prepared {
     closure: serde_json::Value,
     control_needs: BTreeMap<String, control::Needs>,
     static_route_reasons: BTreeMap<String, native_route::Reason>,
+    route_loading: Option<route_loading::Loading>,
     long_list_hints: BTreeMap<String, list_hint::Hint>,
     warnings: Vec<Diagnostic>,
     layout_warnings: Vec<String>,
@@ -935,8 +937,6 @@ fn prepare_inner(
         request_regions,
     ) && !uses_sdui
         && can_split;
-    census.tx_split = tx_split;
-    let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     let account = admission::auth::declared(&plan);
     census.data_regions = full_documents
         && !account
@@ -945,6 +945,18 @@ fn prepare_inner(
         && !(options.development || census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
+    let release = standalone && !client_shell && !options.development && !census.edit_only;
+    // A required route waives the weight only where nothing splits, so no app changes splitter.
+    census.weight_waived = release
+        && full_documents
+        && routed
+        && !plan.facts.route_options.separate.is_empty()
+        && !(census.split_regions || tx_split || census.data_regions)
+        && !(account || uses_sdui || height_drag::releases(&plan))
+        && region_tx::only_weight(&plan);
+    let tx_split = tx_split || census.weight_waived;
+    census.tx_split = tx_split;
+    let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     census.shared_region_url = census.split_regions
         && request_regions
         && !census.edit_only
@@ -1161,6 +1173,26 @@ fn prepare_inner(
     if let Some(refusal) = output::external_collision(paths, names) {
         return Err(refusal);
     }
+    // A refused projection has no finished files to read.
+    let route_loading = if release && census.refusals.is_empty() {
+        let split = census.split_regions || tx_split || census.data_regions;
+        let app_rules = [
+            (
+                account,
+                "Cookie sign-in needs every request on the page's first script",
+            ),
+            (uses_sdui, "The app has server-driven views"),
+            (snapshot.is_some(), "The build publishes web.snapshots"),
+        ];
+        let loading = route_loading::read(&plan, &routes, &files, map.wrote_notfound(), || {
+            route_loading::blocked(&plan, split, &app_rules)
+        })
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the route table"))?;
+        route_loading::require(&plan, map, app, loading.as_ref())?;
+        loading
+    } else {
+        None
+    };
     OpenStage::Publish.report(options, census)?;
     let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
     Ok(Prepared {
@@ -1179,6 +1211,7 @@ fn prepare_inner(
         closure: json!(census.emitted),
         control_needs,
         static_route_reasons,
+        route_loading,
         long_list_hints,
         warnings,
         layout_warnings: Vec::new(),

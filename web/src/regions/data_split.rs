@@ -158,11 +158,11 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool) -> String {
 
 /// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
 /// a not-found route, as the router opens it.
-fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
+pub(crate) fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
     let row = &plan.routes[route];
     let mut chain = vec![plan.str(row.name)];
     let mut parent = match row.notfound {
-        true => (route != 0).then_some(0),
+        true => crate::routes::first_root(plan),
         false => row.parent.map(|p| p.0 as usize),
     };
     while let Some(at) = parent {

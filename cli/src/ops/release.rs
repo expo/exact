@@ -1017,9 +1017,6 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
     if request.flag("plan") {
         return Outcome::new(result, format!("build web ({profile}, plan): ok"));
     }
-    let out_dir = request
-        .cwd
-        .join(request.string("out").unwrap_or(".exact/build/web"));
     let revision = match crate::build_why::revision() {
         Ok(r) => r,
         Err(message) => {
@@ -1030,7 +1027,9 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
     };
     let options = exact_static_web::Build {
         app: request.cwd.clone(),
-        out: out_dir,
+        out: request
+            .cwd
+            .join(request.string("out").unwrap_or(".exact/build/web")),
         development: !release,
         fragment: None,
     };
@@ -1039,6 +1038,7 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         return Outcome::refused(envelope.findings);
     }
     result["bundle"] = json!(options.out.display().to_string());
+    result["route_loading"] = envelope.result["route_loading"].clone();
     let mut outcome = Outcome::new(
         result,
         format!("build web ({profile}, {flavor}): {}", envelope.text),

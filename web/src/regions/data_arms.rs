@@ -69,12 +69,46 @@ fn direct<'p>(plan: &'p Plan, id: usize) -> Option<&'p str> {
         return None;
     }
     let arm = row.arm?;
-    let each = crate::expr::Scope::at_arm(plan, arm).frame_region(*depth)?;
+    stack_entry(plan, arm, *depth).then_some(name)
+}
+
+/// Whether the row `depth` frames out from `arm` is a visit on the router's stack.
+fn stack_entry(plan: &Plan, arm: exact_plan::ArmsId, depth: u64) -> bool {
+    let Some(each) = crate::expr::Scope::at_arm(plan, arm).frame_region(depth) else {
+        return false;
+    };
     let row = plan.region(each);
-    (row.kind == RegionKind::Each
-        && (router(row.subject, Stdlib::Stack)
-            || crate::route_scroll::entry_tabs(plan, each).is_some()))
-    .then_some(name)
+    let stack = Stdlib::Stack as u64;
+    row.kind == RegionKind::Each
+        && (crate::route_scroll::router_projection(plan, row.subject, O::Call, stack)
+            || crate::route_scroll::entry_tabs(plan, each).is_some())
+}
+
+/// Whether a conditional's test compares the current route's name, or a visit's, with `name`.
+pub(crate) fn mentions(plan: &Plan, id: usize, name: &str) -> bool {
+    let row = &plan.regions[id];
+    let Some(router) = plan.router.map(|id| u64::from(id.0)) else {
+        return false;
+    };
+    let ops = crate::active::walk(plan, vec![row.subject]);
+    let equality = |i: usize| (i..ops.len()).find(|&i| matches!(ops[i].op, O::Eq | O::Ne));
+    let names_route = |i: usize| match ops[i].op {
+        O::Field => ops[i].args[0] == 1,
+        O::LoadDerive => {
+            super::only_route_names(plan, plan.derives[ops[i].args[0] as usize].body, router)
+        }
+        _ => false,
+    };
+    ops.iter().any(|i| match i.op {
+        O::LoadSlot => i.args[0] == router,
+        O::LoadItem => row.arm.is_some_and(|arm| stack_entry(plan, arm, i.args[0])),
+        _ => false,
+    }) && ops.iter().enumerate().any(|(i, op)| {
+        op.op == O::Str
+            && plan.str(StrId(op.args[0] as u32)) == name
+            // Either side of the comparison can hold the literal.
+            && equality(i).is_some_and(|at| names_route(at - 1) || at == i + 1 && i > 0 && names_route(i - 1))
+    })
 }
 
 #[derive(Default)]
@@ -90,6 +124,15 @@ impl RouteTargets {
     }
 
     /// Only a false result independent of changing inputs rules out a route.
+    /// Whether any conditional tests a route's name, so that a route can have a view of its own.
+    pub(crate) fn any(plan: &Plan) -> bool {
+        plan.regions.iter().enumerate().any(|(id, row)| {
+            row.kind == RegionKind::When
+                && (direct(plan, id).is_some()
+                    || super::route_name_guard(plan, row.subject, true).is_some())
+        })
+    }
+
     /// Use the snapshot's tracked reads so a short-circuited state read in
     /// `isTool && open` leaves a proof on every non-tool route.
     pub(crate) fn observe(&mut self, plan: &Plan, runner: &exact_core_engine::DevStyleSnapshot) {
@@ -125,6 +168,21 @@ impl RouteTargets {
                 routes.remove(&name);
             }
         }
+    }
+
+    /// The arm of each conditional that a route's name rules in, once every route is observed.
+    pub(crate) fn excluded(&self, name: &str) -> impl Iterator<Item = (u32, usize)> + '_ {
+        let name = name.to_owned();
+        let direct = self.direct.iter().map({
+            let name = name.clone();
+            move |(&id, route)| (id as u32, usize::from(*route != name))
+        });
+        let possible = self
+            .possible
+            .iter()
+            .filter(move |(_, routes)| !routes.contains(&name))
+            .map(|(&id, _)| (id as u32, 1));
+        direct.chain(possible)
     }
 
     pub(super) fn target(&self, id: usize, total: usize) -> Option<String> {
@@ -264,6 +322,8 @@ pub(super) fn split(
             .sum();
         let minimum = if route.starts_with(GROUP) {
             32 * 1024
+        } else if plan.facts.route_options.separate.iter().any(|r| r == route) {
+            0
         } else {
             ARM_BYTES
         };
