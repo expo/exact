@@ -35,3 +35,7 @@ component App:
             dialog id="editor" testId="editor" aria-label="Edit" width=300 height=200:
               button "Dialog" interestfor="dialogTip" testId="DialogButton" tabindex=0
               text "Dialog help" id="dialogTip" popover="hint" testId="tipDialog" width=120 height=40
+            button "Panel" testId="panel" commandfor="glass" command="show-modal"
+            dialog id="glass" aria-label="Panel" width=300 height=200 backgroundMaterial="glass":
+              button "Glass" interestfor="panelTip" testId="GlassButton" tabindex=0
+              text "Panel help" id="panelTip" popover="hint" testId="tipGlass" width=120 height=40

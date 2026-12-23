@@ -13,9 +13,10 @@ class MacInterestControl: MacChoiceBox {
   }
 
   override func keyDown(with event: NSEvent) {
-    if event.keyCode == 53, let host = enclosingSessionView(), window !== host.window {
-      if host.interest.dismiss(host) { return }
-      if appOpenDialogsCount(host) > 0, host.dispatchMacKeyEvent(event) { return }
+    if event.keyCode == 53, let host = enclosingSessionView(), window !== host.window,
+      appOpenDialogsCount(host) > 0, host.dispatchMacKeyEvent(event)
+    {
+      return
     }
     super.keyDown(with: event)
   }

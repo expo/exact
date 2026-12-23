@@ -51,6 +51,10 @@ extension ExactMacAppDelegate {
     hover(link)
     host.leavePointer()
     delayed(0.2) { hover(button) }
+    window.sendEvent(key(window))
+    precondition(host.interest.timer == nil)
+    host.leavePointer()
+    hover(button)
     precondition(dialogs.openDialogIds.isEmpty)
     shown("b", at: button)
     precondition(appOpenDialogsCount(host) == 0)
@@ -67,11 +71,7 @@ extension ExactMacAppDelegate {
     shown("b", at: button)
     precondition(window.makeFirstResponder(host))
     until("focus loss") { dialogs.openDialogIds.isEmpty }
-    hover(button)
-    window.sendEvent(key(window))
-    precondition(host.interest.timer == nil)
-    host.leavePointer()
-    hover(button)
+    precondition(window.makeFirstResponder(button))
     shown("b", at: button)
     precondition(host.performAccessiblePress(find("b")))
     until("press") { host.snapshot?.text(find("saves")) == "1" }
@@ -94,11 +94,23 @@ extension ExactMacAppDelegate {
       precondition(host.interest.timer?.isValid == true)
       return sheet
     }
-    let dialog = focusSheet("show", "Dialog")
-    dialog.sendEvent(key(dialog))
-    until("Escape closes dialog during delay") { dialog.sheetParent == nil }
-    precondition(host.interest.timer == nil)
-    _ = focusSheet("route", "Route")
+    for (opener, name) in [("show", "Dialog"), ("panel", "Glass")] {
+      let dialog = focusSheet(opener, name)
+      precondition((dialog is NSPanel) == (name == "Glass"))
+      dialog.sendEvent(key(dialog))
+      until("Escape closes " + name + " during delay") { dialog.sheetParent == nil }
+      precondition(host.interest.timer == nil)
+    }
+    let route = focusSheet("route", "Route")
+    let target = host.views[find("RouteButton")]!
+    precondition(route.makeFirstResponder(nil))
+    hover(target)
+    shown("Route", at: target)
+    route.sendEvent(key(route))
+    until("Escape over route") { host.interest.shown == nil || route.sheetParent == nil }
+    guard route.sheetParent === window else { fatalError("Escape dismissed the route") }
+    host.leavePointer()
+    precondition(route.makeFirstResponder(target))
     let pending = host.interest.timer!
     host.retireWindow()
     precondition(!pending.isValid)
