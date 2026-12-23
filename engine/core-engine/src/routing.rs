@@ -361,6 +361,10 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                     u32::from(ph_col),
                 );
                 row.presented_stack = projected[active.active_start].presented_stack;
+                #[cfg(exact_native)]
+                if selected.is_some() {
+                    row.order = 0;
+                }
                 entries.rows.insert(placeholder_visit, (row, String::new()));
             }
         }

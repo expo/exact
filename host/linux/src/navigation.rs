@@ -87,7 +87,7 @@ impl Navigation {
         // siblings for picking and accessibility as well as drawing.
         for (order, _) in scene.rows::<PaintOrder>().values() {
             let node = order.node;
-            if order.rank <= 1 || result.covered(scene, node) {
+            if order.rank <= 1 {
                 continue;
             }
             let Some(parent) = scene.parent(node).and_then(|id| scene.item(id)) else {
@@ -104,6 +104,7 @@ impl Navigation {
                 || n.y > 0.
                 || n.x + n.width < parent.node.width
                 || n.y + n.height < parent.node.height
+                || result.covered(scene, node)
             {
                 continue;
             }
