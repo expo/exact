@@ -788,14 +788,14 @@ where
                     return Verdict::Dropped;
                 };
                 // A picker can send an edit before the host learns that its input is read-only.
-                if publication::PICKERS && kind != NativeEvent::Contextmenu {
+                if publication::helpers::PICKERS && kind != NativeEvent::Contextmenu {
                     if let Some((control @ (Kind::Date | Kind::Time), _)) =
                         self.view.sites.site(session.core(), id)
                     {
                         let row = session.reader().get(id);
-                        if row
-                            .is_some_and(|r| publication::read_only_picker(control, &r.properties))
-                        {
+                        if row.is_some_and(|r| {
+                            publication::helpers::read_only_picker(control, &r.properties)
+                        }) {
                             return Verdict::Dropped;
                         }
                     }
