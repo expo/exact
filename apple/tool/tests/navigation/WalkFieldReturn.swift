@@ -477,9 +477,21 @@ extension FrameObserver {
         guard let id = h.testIdentifier(key),
           id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-") || id.hasPrefix("sa-padding-")
             || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
-            || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-")
+            || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-") || id.hasPrefix("dialog-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
+        if id.hasPrefix("dialog-") {
+          layout["document"] = rect(h.convert(h.bounds, to: window))
+          layout["documentTop"] = h.safeAreaInsets.top
+          if id == "dialog-centred" {
+            layout["modal"] = view.superview?.accessibilityViewIsModal == true
+          }
+          if id == "dialog-open-banner" {
+            let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+            let hit = window.hitTest(center, with: nil)
+            layout["openerHittable"] = hit?.isDescendant(of: view) == true
+          }
+        }
         if id == "popover-content" || id == "popover-adaptive",
           let controller = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first,
