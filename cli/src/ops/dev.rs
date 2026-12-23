@@ -277,7 +277,15 @@ fn run_id() -> String {
 }
 
 fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
-    // `exact dev macos --once` skips the web build (LLP 1258.002 D1).
+    if host == Some("ios") {
+        let sim = match build_ios_once(app, sim_arg) {
+            Ok(sim) => sim,
+            Err(err) => return Outcome::refused(vec![launch_refusal(app, err)]),
+        };
+        let target = simulator_label(&sim);
+        let text = format!("exact dev --once: iOS build passed for {target}\n");
+        return dev_result(host, None, 1, Some(&sim), false, text);
+    }
     if host == Some("macos") {
         let cache = dev_cache(app, "dev-macos");
         if let Err(err) = exact_macos::build::build_or_stamp_dev_host(app, &cache) {
@@ -305,25 +313,17 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
         return Outcome::refused(vec![refused(message, None)]);
     }
 
-    let simulator = if host == Some("ios") {
-        match resolve_simulator(app, sim_arg, false, &mut None) {
-            Ok(sim) => sim,
-            Err(err) => return Outcome::refused(vec![refused(err, Some("--sim <udid|name>"))]),
-        }
-    } else {
-        None
-    };
+    let text = "exact dev --once: web build passed\n";
+    dev_result(host, None, 1, None, false, text.into())
+}
 
-    let text = match &simulator {
-        Some(sim) => format!(
-            "exact dev --once: web build passed; target simulator {} ({}, {})\n",
-            sim.name,
-            sim.os_label(),
-            sim.udid
-        ),
-        None => "exact dev --once: web build passed\n".to_string(),
-    };
-    dev_result(host, None, 1, simulator.as_ref(), false, text)
+fn build_ios_once(app: &Path, sim_arg: Option<&str>) -> exact_apple_tool::Result<HumanSimulator> {
+    Resident::preflight_interactive(DEV_SESSION, app)?;
+    let sim =
+        resolve_simulator(app, sim_arg, false, &mut None)?.ok_or("no iOS Simulator selected")?;
+    let out = tempfile::tempdir()?;
+    Resident::launch(DEV_SESSION, out.path(), app)?;
+    Ok(sim)
 }
 
 // Only a cancelled picker returns no simulator.
@@ -426,7 +426,7 @@ impl IosRunner {
             sim.name,
             sim.os_label()
         );
-        let publication = Resident::launch_with(DEV_SESSION, &gen_dir, &self.app, |_| Ok(()))?;
+        let publication = Resident::launch(DEV_SESSION, &gen_dir, &self.app)?;
         interactive::boot_and_raise(&sim)?;
         let pid = interactive::launch_interactive(&sim, &publication, DEFAULT_IOS_URL)?;
 
@@ -697,7 +697,7 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
 }
 
 fn installed_for_app(app: &Path, candidates: &[HumanSimulator]) -> BTreeSet<String> {
-    let booted: Vec<HumanSimulator> = candidates
+    let booted: Vec<_> = candidates
         .iter()
         .filter(|d| d.is_booted())
         .cloned()
@@ -705,20 +705,17 @@ fn installed_for_app(app: &Path, candidates: &[HumanSimulator]) -> BTreeSet<Stri
     if booted.len() < 2 {
         return BTreeSet::new();
     }
-    let Some(bundle_id) = stamped_bundle_id(app) else {
-        return BTreeSet::new();
-    };
-    interactive::installed_on(&booted, &bundle_id)
+    stamped_bundle_id(app)
+        .map(|id| interactive::installed_on(&booted, &id))
+        .unwrap_or_default()
 }
 
 fn stamped_bundle_id(app: &Path) -> Option<String> {
-    let text = fs::read_to_string(app.join("app.json")).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
+    let value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
     let id = value
-        .get("app")
-        .and_then(|a| a.get("id"))
-        .or_else(|| value.get("id"))
-        .and_then(Value::as_str)?;
+        .pointer("/app/id")
+        .or_else(|| value.get("id"))?
+        .as_str()?;
     Some(format!("org.exact.skeleton.{id}.development.{DEV_SESSION}"))
 }
 
@@ -793,14 +790,15 @@ fn pick_simulator_interactive(
     }
 }
 
+fn simulator_label(sim: &HumanSimulator) -> String {
+    format!("{} ({}, {})", sim.name, sim.os_label(), sim.udid)
+}
+
 fn format_ambiguous(list: &[HumanSimulator]) -> String {
-    let lines: Vec<String> = list
-        .iter()
-        .map(|s| format!("  - {} ({}, {})", s.name, s.os_label(), s.udid))
-        .collect();
+    let choices: Vec<_> = list.iter().map(simulator_label).collect();
     format!(
-        "multiple iOS Simulators match; pass `--sim <udid|name>` or use `--pick` on a TTY:\n{}",
-        lines.join("\n")
+        "Multiple iOS Simulators match. Pass `--sim <udid|name>` or use `--pick` on a TTY.\n  - {}",
+        choices.join("\n  - ")
     )
 }
 

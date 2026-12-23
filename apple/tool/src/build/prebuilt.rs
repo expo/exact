@@ -316,20 +316,12 @@ pub(super) fn input_key(
     read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
 ) -> Result<Identity> {
     let manifest = workspace.join("Cargo.toml");
-    let metadata: serde_json::Value = serde_json::from_str(&run(
-        "cargo",
-        &strings(&[
-            "metadata",
-            "--locked",
-            "--offline",
-            "--format-version",
-            "1",
-            "--manifest-path",
-            manifest
-                .to_str()
-                .ok_or("Cargo manifest path is not UTF-8")?,
-        ]),
-    )?)?;
+    let manifest = manifest
+        .to_str()
+        .ok_or("Cargo manifest path is not UTF-8")?;
+    let args = catalogue::metadata_args(Some(manifest));
+    let output = run("cargo", &args).map_err(catalogue::metadata_failure)?;
+    let metadata: serde_json::Value = serde_json::from_str(&output)?;
     let packages = metadata["packages"]
         .as_array()
         .ok_or("cargo metadata lacks packages")?;
@@ -340,11 +332,9 @@ pub(super) fn input_key(
         .as_array()
         .ok_or("cargo metadata lacks workspace members")?
         .iter()
-        .map(|id| {
-            id.as_str()
-                .ok_or("cargo metadata has an invalid workspace member")
-        })
-        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+        .map(serde_json::Value::as_str)
+        .collect::<Option<BTreeSet<_>>>()
+        .ok_or("cargo metadata has an invalid workspace member")?;
     let mut pending = names
         .iter()
         .map(|name| {
@@ -404,9 +394,6 @@ pub(super) fn input_key(
             }
         }
     }
-    workspace
-        .to_str()
-        .ok_or("Cargo workspace path is not UTF-8")?;
     let mut args = catalogue::source_args(workspace, roots);
     args.extend(strings(&[
         "Cargo.toml",

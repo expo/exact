@@ -35,6 +35,10 @@ component App:
     );
     assert!(!error.contains("example.org"), "{error}");
 
+    let once = crate::run(&["dev", "ios", "--once"].map(String::from), dir);
+    assert_eq!(once.exit_code, 3);
+    assert_eq!(once.findings[0].message, error);
+
     fs::write(app, "component App:\n  view:\n    text \"Ready\"").unwrap();
     Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
 }

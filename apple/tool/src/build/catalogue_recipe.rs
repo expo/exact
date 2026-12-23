@@ -68,6 +68,24 @@ pub(super) fn frame(hash: &mut sha2::Sha256, value: &[u8]) {
     hash.update(value);
 }
 
+pub(super) fn metadata_args(manifest: Option<&str>) -> Vec<String> {
+    // The workspace graph can include packages that building the CLI did not cache.
+    let mut args = strings(&["metadata", "--locked", "--format-version", "1"]);
+    if let Some(manifest) = manifest {
+        args.extend(strings(&["--manifest-path", manifest]));
+    }
+    args
+}
+
+pub(super) fn metadata_failure(error: Failure) -> Failure {
+    let Failure::Internal(message) = error else {
+        return error;
+    };
+    Failure::environment(format!(
+        "{message}\nIf packages are missing, run `cargo fetch --locked` online from the Exact checkout."
+    ))
+}
+
 pub(super) fn source_args<'a>(
     workspace: &Path,
     roots: impl IntoIterator<Item = &'a Path>,

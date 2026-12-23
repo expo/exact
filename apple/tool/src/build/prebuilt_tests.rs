@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn simulator_metadata_allows_cargo_to_fetch_locked_packages() {
+    for manifest in [None, Some("workspace/Cargo.toml")] {
+        let args = catalogue::metadata_args(manifest);
+        assert!(args.iter().any(|arg| arg == "--locked"));
+        assert!(
+            !args
+                .iter()
+                .any(|arg| matches!(arg.as_str(), "--offline" | "--frozen")),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn list_seek_registry_resident_selects_both_rows_in_order() {
     let (header, swift) = links(true);
     assert!(swift.contains("exact_links_border_grid(links,"));

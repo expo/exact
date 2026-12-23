@@ -16,6 +16,62 @@ fn exact_bin() -> &'static str {
     env!("CARGO_BIN_EXE_exact")
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn dev_ios_once_reaches_the_resident_build_for_a_native_drop_target() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().unwrap();
+    let app = dir.path();
+    make_app_with_domains(app, &[]);
+    fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state got = ""
+  action took(e: DragEvent):
+    got = "dropped"
+  view:
+    view drop=took dropAccept="x-exact/item" aria-label="Slot":
+      text got
+"#,
+    )
+    .unwrap();
+    let xcrun = app.join("xcrun");
+    fs::write(
+        &xcrun,
+        r#"#!/bin/sh
+test "$*" = "simctl list devices available -j" || exit 1
+echo '{"devices":{"SimRuntime.iOS-18-0":[{"udid":"probe","name":"iPhone"}]}}'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(xcrun, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Stop at the resident host build without requiring Xcode or the network.
+    let cache = TempDir::new().unwrap();
+    let output = Command::new(exact_bin())
+        .current_dir(app)
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
+        .env("EXACT_APPLE_TOOLS", app)
+        .env("CARGO_HOME", cache.path())
+        .env("CARGO_NET_OFFLINE", "true")
+        .args(["dev", "ios", "--once", "--sim", "probe", "--json"])
+        .output()
+        .unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{result}");
+    assert_eq!(result["findings"][0]["id"], "dev.refused");
+    let message = result["findings"][0]["message"].as_str().unwrap();
+    assert!(message.contains("cargo fetch --locked"), "{message}");
+    assert_eq!(
+        fs::read_to_string(app.join(".exact/simulator"))
+            .unwrap()
+            .trim(),
+        "probe"
+    );
+    assert!(!app.join(".exact/dev-web").exists());
+}
+
 fn make_app(dir: &Path) {
     make_app_with_domains(dir, &["applinks:example.org"]);
 }
