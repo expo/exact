@@ -1471,6 +1471,7 @@ grow = [
   [69, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [9, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
   [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
+  [18, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
@@ -2308,6 +2309,7 @@ grow = [
   [93, "Native apps can use Forma number tokens for opacity, flex growth and press feedback even when a conditional action or component argument supplies the token."],
   [4, "The engine decides from the node a style is mounted at whether the host needs a size that moves no layout box, so that launching an app does not search its whole plan for each computed width and height."],
   [17, "Hold a reload's visits and the send counter of development engines in one named allocation, so that an engine without them stays within the terminal host's size (LLP 1172.006)."],
+  [73, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
@@ -4829,6 +4831,7 @@ grow = [
   [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
   [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
   [209, "167 lines hand files and pictures pasted into a text field to the app's paste handler, copy them off the main thread, keep one field's pastes in order, and offer the Paste command for them."],
+  [102, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
 ]
 
 [[piece]]
