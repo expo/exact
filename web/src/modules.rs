@@ -3,6 +3,7 @@
 pub(crate) mod local;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::input_error;
+use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
 use exact_pkg_clipboard::PACKAGE_ID as CLIPBOARD;
@@ -193,7 +194,7 @@ impl Modules {
                 let path = |name: &str| format!("exact-pkg/{slug}/{name}.mjs");
                 for &(name, bytes) in files {
                     let bytes = if pkg == exact_module_schema::local::media::PACKAGE_ID {
-                        crate::routes::select_template(
+                        select_template(
                             std::str::from_utf8(bytes).unwrap(),
                             "levels",
                             streams.contains_key(ext),
@@ -313,23 +314,19 @@ impl Modules {
 
         let local = loaders.keys().any(|id| id.starts_with("local/"));
         let files = assets.contains_key("exact-pkg/media/audio.mjs");
-        let runtime = crate::routes::select_template(
-            include_str!("modules.js"),
-            "streams",
-            !streams.is_empty(),
-        );
-        let runtime = crate::routes::select_template(&runtime, "local", local);
-        let mut runtime =
-            crate::routes::select_template(&runtime, "typed", local || !streams.is_empty());
-        if !streams.is_empty() {
+        let has_streams = !streams.is_empty();
+        let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
+        runtime = select_template(&runtime, "local", local);
+        runtime = select_template(&runtime, "typed", local || has_streams);
+        if has_streams {
             runtime = runtime.replace(
                 "const standardStreams = {};",
                 &format!("const standardStreams = {};", Value::Object(streams)),
             );
         }
-        runtime = crate::routes::select_template(&runtime, "files", files);
-        runtime = crate::routes::select_template(&runtime, "named", account_named);
-        runtime = crate::routes::select_template(&runtime, "login", account_sources);
+        runtime = select_template(&runtime, "files", files);
+        runtime = select_template(&runtime, "named", account_named);
+        runtime = select_template(&runtime, "login", account_sources);
         if local {
             runtime.insert_str(0, &format!("{}\n", crate::sanitize::href_runtime_js(&[])));
         }
@@ -626,7 +623,6 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let grants = quote(&m.grants);
     let host_url = import("exact-modules.mjs");
     let picker = optional(m.file_input || m.file_drop, || {
-        use crate::routes::select_template;
         let picker = select_template(include_str!("file-picker.js"), "input", m.file_input);
         let picker = select_template(&picker, "drop", m.file_drop);
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))
