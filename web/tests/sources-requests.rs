@@ -1281,16 +1281,7 @@ fn graphql_journey(source: &str, status: u16, body: &str) -> Value {
             steps.push(json!({"reply":"body","status":status}));
         } else if !pressed {
             pressed = true;
-            let Answered::Node(Some(node)) = e
-                .sync(Question::Find {
-                    test_id: "save".into(),
-                })
-                .unwrap()
-            else {
-                panic!("button")
-            };
-            assert_eq!(e.post(Event::Press { node }), Verdict::Queued);
-            assert_eq!(e.run(), Verdict::Accepted);
+            pages::press(&mut e, "save");
             steps.push(json!({"press":"save"}));
         } else {
             break;
@@ -1309,6 +1300,9 @@ fn requests_graphql_operations_and_errors_match_engine() {
     let (result, out, _dir) = publication(source);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+    // A script on the page can supply inherited properties absent from the reply.
+    let inherited = "{code:'inherited',errorCode:'inherited',extensions:{errorCode:'inherited'}}";
+    let html = format!("<script>Object.assign(Object.prototype,{inherited})</script>{html}");
     for (status, body, failure) in [
         (
             200,
@@ -1350,6 +1344,12 @@ fn requests_graphql_operations_and_errors_match_engine() {
             r#"{"errors":[{"extensions":{"code":7}}],"data":{"answer":{"title":"partial"},"rename":{"title":"partial"}}}"#,
             "the GraphQL operation failed||error",
         ),
+        (
+            200,
+            r#"{"errors":[{"message":"Empty","extensions":{"code":"","errorCode":""}}]}"#,
+            "Empty||error",
+        ),
+        (200, r#"{"errors":[{"message":"Bare"}]}"#, "Bare||error"),
         (
             200,
             r#"{"errors":[],"data":{"answer":{"title":"none failed"},"rename":{"title":"renamed"}}}"#,
