@@ -236,21 +236,33 @@ def source_bytes(root, name, files):
 VENDOR_CRATE = r"(?:gpu/)?vendor/[A-Za-z0-9_][A-Za-z0-9_.-]*"
 
 
-def gpu_dependencies(root, crate, files):
-    check(sys.version_info >= (3, 11), "use Python 3.11 or newer to read GPU Cargo manifests")
-    import tomllib
-
-    name = f"{crate}/Cargo.toml"
+def gpu_manifest(root, name, files):
     check(name in files, f"restore {name} or correct the GPU dependency path")
     data = source_bytes(root, name, files)
     try:
-        manifest = tomllib.loads(data.decode())
-        kinds = ["dependencies", "build-dependencies"]
-        # Cargo locks test dependencies only for workspace members. A nested
-        # crate joins the GPU workspace unless it has a nearer workspace.
-        if crate == "gpu" or (crate.startswith("gpu/vendor/") and "workspace" not in manifest
-                              and "gpu/vendor/Cargo.toml" not in files):
-            kinds.append("dev-dependencies")
+        text = data.decode()
+        if sys.version_info >= (3, 11):
+            import tomllib
+            return tomllib.loads(text)
+        # Read only the manifest bytes. The app's bunfig.toml can preload code.
+        with tempfile.TemporaryDirectory() as cwd:
+            result = subprocess.run(
+                ["bun", "--no-install", "-p", "JSON.stringify(Bun.TOML.parse(await Bun.stdin.text()))"],
+                input=text, encoding="utf-8", capture_output=True, cwd=cwd)
+        check(result.returncode == 0, "invalid TOML")
+        return json.loads(result.stdout)
+    except FileNotFoundError as error:
+        raise ValueError("put bun on PATH or use Python 3.11 or newer to read GPU manifests") from error
+    except ValueError as error:
+        raise ValueError(f"fix the Cargo manifest in {name} ({error})") from error
+
+
+def gpu_dependencies(crate, manifest, member):
+    name = f"{crate}/Cargo.toml"
+    kinds = ["dependencies", "build-dependencies"]
+    if member:
+        kinds.append("dev-dependencies")
+    try:
         for table in [manifest, *manifest.get("target", {}).values()]:
             for kind in kinds:
                 for key, dep in table.get(kind, {}).items():
@@ -263,23 +275,34 @@ def gpu_dependencies(root, crate, files):
                     path = posixpath.normpath(posixpath.join(crate, value))
                     check(re.fullmatch(VENDOR_CRATE, path), remedy)
                     yield path
-    except (AttributeError, TypeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except (AttributeError, TypeError) as error:
         raise ValueError(f"fix the Cargo manifest in {name} ({error})") from error
 
 
 def gpu_sources(root, files):
     # Read only inventoried manifests. Running Cargo here would consult local configuration.
+    boundary = "gpu/vendor/Cargo.toml"
+    separate = None
     crates = set()
     pending = ["gpu"]
     while pending:
         crate = pending.pop()
-        if crate not in crates:
-            crates.add(crate)
-            pending.extend(gpu_dependencies(root, crate, files))
+        if crate in crates:
+            continue
+        crates.add(crate)
+        manifest = gpu_manifest(root, f"{crate}/Cargo.toml", files)
+        member = crate == "gpu"
+        if crate.startswith("gpu/vendor/"):
+            # Cargo locks test dependencies unless a nearer workspace owns the crate.
+            if separate is None:
+                separate = boundary in files and isinstance(
+                    gpu_manifest(root, boundary, files).get("workspace"), dict)
+            member = not separate and not isinstance(manifest.get("workspace"), dict)
+        pending.extend(gpu_dependencies(crate, manifest, member))
 
     selected = {"Cargo.gpu.lock"}
-    if any(crate.startswith("gpu/vendor/") for crate in crates):
-        selected.add("gpu/vendor/Cargo.toml")
+    if separate:
+        selected.add(boundary)
     crate_file = re.compile(rf"({VENDOR_CRATE}|gpu)/(.+)")
     for name in files:
         match = crate_file.fullmatch(name)

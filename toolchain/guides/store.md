@@ -8,10 +8,11 @@ Nothing here uploads a package, changes store records or provisions a key.
 
 ## Prepare on a trusted checkout
 
-Run with Python 3.9 or newer. For [GPU dependencies in Exact Build](#gpu-dependencies-for-exact-build),
-use Python 3.11 or newer. In each shell, set `out` to the absolute path
-of a directory outside the app. Use a fresh path under it for each
-export so you keep earlier inputs and receipts. Build from a known revision.
+Run with Python 3.9 or newer. On Python 3.9 and 3.10, put `bun` on `PATH`
+to read [GPU manifests](#gpu-dependencies-for-exact-build) for Exact Build.
+In each shell, set `out` to the absolute path of a directory outside the
+app. Use a fresh path under it for each export to keep earlier inputs and
+receipts. Build from a known revision.
 
 In `app.json`, set `host.ios.bundleId` to match the provisioning profile
 and `host.android.applicationId` to match the Play listing. Both are optional.
@@ -420,20 +421,26 @@ Exact 2 looks up the GPU library by name. Use
 crate supplies the prefix. Otherwise it comes from the lowercase,
 hyphenated `package.json` name or the app directory name. For example,
 the prefix `exact-build-seed` gives `exact-build-seed-gpu`.
+Prefix a leading digit with `app-` and append `-app` on an SDK crate collision.
+Omit `[lib] name` or use the package name with hyphens changed to underscores.
 
-The local `exact-build` archive follows relative Cargo paths to crates
-in `gpu/vendor/<crate>/` or `vendor/<crate>/`. It follows build dependencies
-and includes test dependencies only for GPU workspace members. It keeps
-`Cargo.gpu.lock` and `gpu/vendor/Cargo.toml` when used. For each crate,
-review `Cargo.toml`, `build.rs`, `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE`
+The local `exact-build` archive follows relative `path` entries in
+`dependencies`, `build-dependencies` and GPU workspace members' `dev-dependencies`.
+Use forward slashes and put each crate directly under `gpu/vendor/` or
+`vendor/`. Start the directory name with an ASCII letter, digit or
+underscore. The remaining characters can also include dots and hyphens.
+
+The archive keeps `Cargo.gpu.lock` and, for nested crates, `gpu/vendor/Cargo.toml`
+when it declares a `[workspace]` table. For each crate, review
+`Cargo.toml`, `build.rs`, `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE`
 and visible `.rs` and `.wgsl` files under `src/`. Keep credentials out of
 these files.
 
-Use the full worker for crates that need `vendor/Cargo.toml`, library
-sources outside `src/` or extra assets such as a binary table read by
-`include_bytes!`. The archive excludes those inputs. The helper reads
-manifests without fetching crates or running Cargo. Verify the extracted
-sources locally before relying on an offline build.
+Use the full worker for paths supplied by `[patch]` or `[workspace.dependencies]`,
+custom workspace exclusions, `vendor/Cargo.toml`, library sources outside
+`src/` or extra assets such as a binary table read by `include_bytes!`.
+The helper reads manifests without fetching crates or running Cargo.
+Verify the extracted sources locally before relying on an offline build.
 
 ## Prepare static update files
 

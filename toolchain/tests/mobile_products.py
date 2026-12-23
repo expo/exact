@@ -733,9 +733,6 @@ class Products(unittest.TestCase):
             path.write_text(data)
         build = expo.prepare(SimpleNamespace(service="build", input=self.app, out=None))
         self.assertEqual(build["source"], plain["source"])
-        with patch.object(expo, "sys", SimpleNamespace(version_info=(3, 10))):
-            with self.assertRaisesRegex(ValueError, "Python 3.11"):
-                expo.prepare(args)
         selected = expo.prepare(args)
         self.assertEqual(set(selected["files"]), set(plain["files"]) | set(sources))
         self.assertEqual(selected["excluded"], len(excluded))
@@ -811,8 +808,19 @@ class Products(unittest.TestCase):
         self.assertIn(tests, selected())
         decode.write_text(paths + "[workspace]")
         self.assertNotIn(tests, selected())
+        decode.write_text(paths)
+        boundary = vendor / "Cargo.toml"
+        for contents in ("", '[package]\nname = "other"'):
+            with self.subTest(contents=contents):
+                boundary.write_text(contents)
+                files = selected()
+                self.assertIn(tests, files)
+                self.assertNotIn("gpu/vendor/Cargo.toml", files)
+        boundary.write_text("[workspace")
+        with self.assertRaisesRegex(ValueError, "gpu/vendor/Cargo.toml"):
+            selected()
         decode.write_text(paths + 'helper = { path = "../../../local/helper" }')
-        (vendor / "Cargo.toml").write_text("[workspace]")
+        boundary.write_text("[workspace]")
         files = selected()
         self.assertNotIn(tests, files)
         self.assertIn("gpu/vendor/build/Cargo.toml", files)
