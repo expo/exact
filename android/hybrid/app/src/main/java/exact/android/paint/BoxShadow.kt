@@ -55,8 +55,12 @@ open class ShadowHost : StatusHost() {
         }
     }
 
-    internal fun drawShadow(canvas: Canvas, p: CanvasPrimitives, n: SceneNode, w: Float, h: Float, opacity: Float) {
+    // TextureView and native overlays apply both alpha samples outside the canvas, so they pass [overlay].
+    internal fun drawShadow(
+        canvas: Canvas, p: CanvasPrimitives, n: SceneNode, w: Float, h: Float, overlay: GestureController?,
+    ) {
         val s = shadows[n] ?: return
+        val opacity = if (overlay == null) 1f else n.opacity * (overlay.transformFor(n.id)?.opacity ?: 1f)
         val spread = s.spread * p.density
         if (w <= 0 || h <= 0 || w + 2 * spread <= 0 || h + 2 * spread <= 0) return
         val alpha = ((s.color ushr 24) * opacity).roundToInt()

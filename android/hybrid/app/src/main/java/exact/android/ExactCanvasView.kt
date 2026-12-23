@@ -2,7 +2,6 @@ package exact.android
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.RenderNode
 import exact.android.images.ImageStore
 import android.os.Build
@@ -635,10 +634,6 @@ class ExactCanvasView(
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
     var videoAncestorCheck: ((Int) -> Boolean)? = null
     var videoPreLayerPunch: ((Canvas, SceneNode, Float, Float, Float, Float, Int, (Int) -> GestureController.TransformState?, (Canvas, SceneNode, Float, Float) -> Unit) -> Unit)? = null
-    private var clearVideoPaint: Paint? = null
-    private fun videoClearPaint(): Paint = clearVideoPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
-    }.also { clearVideoPaint = it }
 
     private var fullPageId = 0
     private var fullPageMount = 0L
@@ -872,9 +867,7 @@ class ExactCanvasView(
                     if (hasVideoDescendant) invokePreLayerPunch(videoPreLayerPunch, canvas, node, wPx, hPx)
                     if (hasNativeViewDescendant) invokePreLayerPunch(nativeViewPreLayerPunch, canvas, node, wPx, hPx)
                 }
-                val alpha = (gt.opacity * 255f).roundToInt().coerceIn(0, 255)
-                if (BOX_SHADOWS && scene.shadowBranch(node)) canvas.saveLayerAlpha(null, alpha)
-                else canvas.saveLayerAlpha(0f, 0f, wPx, hPx, alpha)
+                primitives.saveLayer(canvas, scene, node, wPx, hPx, gt.opacity)
             }
         } else {
             canvas.translate(xPx, yPx)
@@ -896,12 +889,12 @@ class ExactCanvasView(
         if (EXACT_NATIVE_VIEWS_ENABLED && node.kind == KIND_NATIVE_VIEW) {
             val s = nativeViewPunchClipOut?.invoke(canvas, node.id, density, wPx, hPx) ?: PUNCH_SKIP_HIDDEN
             if (s == PUNCH_SKIP_HIDDEN) return
-            primitives.punchClearShape(canvas, videoClearPaint(), node, wPx, hPx)
+            primitives.punchClearShape(canvas, node, wPx, hPx)
             if (s >= 0) canvas.restoreToCount(s)
             return
         }
         if (EXACT_NATIVE_VIEWS_ENABLED && node.kind == KIND_VIDEO && videoVisibleCheck?.invoke(node.id) == false) return
-        primitives.punchClearShape(canvas, videoClearPaint(), node, wPx, hPx)
+        primitives.punchClearShape(canvas, node, wPx, hPx)
     }
 
     private fun drawNodeBody(
@@ -929,19 +922,13 @@ class ExactCanvasView(
                 if (hasVideoDescendant) invokePreLayerPunch(videoPreLayerPunch, canvas, node, wPx, hPx)
                 if (hasNativeViewDescendant) invokePreLayerPunch(nativeViewPreLayerPunch, canvas, node, wPx, hPx)
             }
-            val alpha = (node.opacity * 255f).roundToInt().coerceIn(0, 255)
-            if (BOX_SHADOWS && scene.shadowBranch(node)) canvas.saveLayerAlpha(null, alpha)
-            else canvas.saveLayerAlpha(0f, 0f, wPx, hPx, alpha)
+            primitives.saveLayer(canvas, scene, node, wPx, hPx, node.opacity)
         } else {
             -1
         }
 
         val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
-        if (BOX_SHADOWS && scene.castsShadow(node)) {
-            // TextureView and native overlays apply both alpha samples outside the canvas.
-            val opacity = if (isOverlayLeaf) node.opacity * (gestures.transformFor(node.id)?.opacity ?: 1f) else 1f
-            scene.drawShadow(canvas, primitives, node, wPx, hPx, opacity)
-        }
+        if (BOX_SHADOWS) scene.drawShadow(canvas, primitives, node, wPx, hPx, if (isOverlayLeaf) gestures else null)
         val shouldPunch = !suppressVideoPunch && wPx > 0f && hPx > 0f &&
             ((node.kind == KIND_VIDEO && renderRootOverride == 0) ||
                 (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW))

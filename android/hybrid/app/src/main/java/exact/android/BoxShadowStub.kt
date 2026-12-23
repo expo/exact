@@ -13,4 +13,6 @@ internal fun SceneState.readShadow(node: SceneNode, buf: ByteBuffer) {}
 internal fun SceneState.indexShadows(moved: Boolean) {}
 internal fun SceneState.castsShadow(node: SceneNode) = false
 internal fun SceneState.shadowBranch(node: SceneNode) = false
-internal fun SceneState.drawShadow(c: Canvas, p: CanvasPrimitives, node: SceneNode, w: Float, h: Float, alpha: Float) {}
+internal fun SceneState.drawShadow(
+    c: Canvas, p: CanvasPrimitives, node: SceneNode, w: Float, h: Float, overlay: GestureController?,
+) {}

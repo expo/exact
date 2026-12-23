@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -61,6 +62,7 @@ internal class CanvasPrimitives(
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var clearPaint: Paint? = null
     private var lastTintColor: Int = 0
     private var lastTintFilter: PorterDuffColorFilter? = null
     private val shaderMatrix = Matrix()
@@ -274,8 +276,19 @@ internal class CanvasPrimitives(
         return false
     }
 
-    fun punchClearShape(canvas: Canvas, clear: Paint, node: SceneNode, wPx: Float, hPx: Float) {
+    /** Open a translucent layer for [node]. A shadow in it can reach past the node's box. */
+    fun saveLayer(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, opacity: Float): Int {
+        val alpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
+        if (BOX_SHADOWS && scene.shadowBranch(node)) return canvas.saveLayerAlpha(null, alpha)
+        return canvas.saveLayerAlpha(0f, 0f, wPx, hPx, alpha)
+    }
+
+    fun punchClearShape(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
         if (wPx <= 0f || hPx <= 0f) return
+        val clear = clearPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).also {
+            it.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+            clearPaint = it
+        }
         val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
         drawFill(canvas, clear, node, wPx, hPx, hasRadius)
     }
