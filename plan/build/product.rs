@@ -1,5 +1,6 @@
 //! The wire reader and admission catalog must agree about which tables exist.
 #[path = "../src/code_links.rs"]
+#[allow(dead_code)] // The engine reads the rest.
 mod code_links;
 
 pub fn selected(plan: &str) -> (bool, bool, bool) {
