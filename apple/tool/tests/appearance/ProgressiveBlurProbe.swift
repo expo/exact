@@ -44,19 +44,23 @@ struct ProgressiveBlurProbe {
       scroll.addSubview(column)
     }
 
-    let header = SceneBox(frame: CGRect(x: 0, y: 0, width: width, height: box))
-    header.tag = 2
-    host.addSubview(header)
-    host.views[2] = header
-    var node = ExactSceneNode()
-    node.node = 2
-    host.snapshot!.nodes[2] = node
-    var material = ExactSceneMaterial()
-    material.node = 2
-    material.material = 37
-    material.blur_radius = 8
-    host.snapshot!.materials[2] = material
-    host.syncMaterialFace(2)
+    func blur(_ id: UInt32, _ frame: CGRect) -> SceneBox {
+      let view = SceneBox(frame: frame)
+      view.tag = Int(id)
+      host.addSubview(view)
+      host.views[id] = view
+      var node = ExactSceneNode()
+      node.node = id
+      host.snapshot!.nodes[id] = node
+      var material = ExactSceneMaterial()
+      material.node = id
+      material.material = 37
+      material.blur_radius = 8
+      host.snapshot!.materials[id] = material
+      host.syncMaterialFace(id)
+      return view
+    }
+    let header = blur(2, CGRect(x: 0, y: 0, width: width, height: box))
     let label = UIView(frame: CGRect(x: 48, y: 4, width: 24, height: 24))
     label.backgroundColor = .red
     host.materialMountTarget(for: header).addSubview(label)
@@ -118,7 +122,7 @@ struct ProgressiveBlurProbe {
     }
     let start = CACurrentMediaTime()
     pass(300)
-    let most = Int((CACurrentMediaTime() - start) * 30) + 2
+    let most = Int((CACurrentMediaTime() - start) * 90) + 6
     check(CountingLayer.drawn > 0, "the run loop never looked behind the box")
     check(CountingLayer.drawn <= most, "\(CountingLayer.drawn) looks in the time of \(most)")
     counter.backgroundColor = UIColor.green.cgColor
@@ -126,6 +130,13 @@ struct ProgressiveBlurProbe {
     pass(60)
     let changed = draw()(24, 2)
     check(changed.y > 200 && changed.x < 60, "a change behind the box was missed: \(changed)")
+    // Two boxes must not keep each other awake.
+    let second = blur(3, CGRect(x: 24, y: 0, width: 20, height: 12))
+    pass(60)
+    CountingLayer.drawn = 0
+    CFRunLoopRunInMode(.defaultMode, 0.5, false)
+    check(CountingLayer.drawn <= 4, "\(CountingLayer.drawn) looks at rest")
+    second.removeFromSuperview()
     counter.removeFromSuperlayer()
 
     // With Reduce Transparency the box is opaque, as the system's own materials are.

@@ -379,10 +379,11 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
             "the blur kept the frame before the scroll",
         ),
         (
-            "interval: CFTimeInterval = 1 / 30",
-            "interval: CFTimeInterval = 0",
+            "if looks <= 3 {",
+            "if looks <= .max {",
             "looks in the time of",
         ),
+        ("if looks <= 3 {", "if looks <= 1 {", "looks at rest"),
         (
             "context.setFillColor(effect.standIn",
             "context.setFillColor(UIColor.clear",

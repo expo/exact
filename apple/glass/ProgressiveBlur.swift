@@ -35,14 +35,11 @@ final class ProgressiveBlur {
     (objc_getAssociatedObject(view, key) as? ProgressiveBlur)?.refresh()
   }
 
-  /// The least time between two looks behind the box that no scroll asked for. Any work on the main
-  /// thread wakes the run loop, and an assistive app alone can do so hundreds of times a second.
-  private static let interval: CFTimeInterval = 1 / 30
-
   private weak var view: UIVisualEffectView?
   private var radius: Float = 0
   private var kernel = RowBlur()
-  private var refreshed: CFTimeInterval = 0
+  private var slot = 0.0
+  private var looks = 0
   private var rechecking = false
   private let scrolls = NSMapTable<UIScrollView, NSKeyValueObservation>.weakToStrongObjects()
   private var opaque = false
@@ -64,13 +61,21 @@ final class ProgressiveBlur {
 
   private func settle() {
     guard view?.window != nil else { return }
-    if CACurrentMediaTime() - refreshed >= Self.interval { return refresh() }
-    // Look again after the last of the passes that come too soon.
+    // Any work on the main thread wakes the run loop, and an assistive app alone can do so hundreds
+    // of times a second. Look at most three times in each thirtieth of a second.
+    let now = (CFAbsoluteTimeGetCurrent() * 30).rounded(.down)
+    if now != slot { (slot, looks) = (now, 0) }
+    looks += 1
+    if looks <= 3 { return refresh() }
+    // Look again after the rest. All boxes wait for the same instant: the few passes that their
+    // timers cause stay within the next three looks, so the run loop comes to rest.
     guard !rechecking else { return }
     rechecking = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.interval) { [weak self] in
-      self?.rechecking = false
+    let next = (slot + 1) / 30 + 0.001
+    let timer = CFRunLoopTimerCreateWithHandler(nil, next, 0, 0, 0) { [weak self] _ in
+      MainActor.assumeIsolated { self?.rechecking = false }
     }
+    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, .commonModes)
   }
 
   private func observe(_ found: Set<UIScrollView>) {
@@ -91,7 +96,6 @@ final class ProgressiveBlur {
     let size = view.bounds.size
     let (width, height) = (size.width.rounded(.up), size.height.rounded(.up))
     kernel.resize(Int(width), Int(height), sigma: radius)
-    defer { refreshed = CACurrentMediaTime() }
     // `render(in:)` outside a transaction opens one, which wakes the run loop again forever.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
