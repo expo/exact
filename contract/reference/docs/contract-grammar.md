@@ -326,8 +326,8 @@ pending, requests the app cancelled and requests a fixture answered or failed.
   the request. It cannot compare or print the value.
 
 The following steps run without a host in both `exact test` and
-`exact verify`. `exact test web` does not support them and reports the test as
-unknown.
+`exact verify`. `exact test web` reports a test that uses any of them as
+`unknown` before opening a browser.
 
 - `expect sent <source> times == N` counts the mutation sends to a source since
   the last launch. A send counts when its action commits, even while it is
@@ -339,19 +339,21 @@ unknown.
 - `expect state rows.0 == state rows.2` compares two state paths in one read.
   Both must hold scalar values, and two `none` values are equal. A path that
   does not resolve, a list or a record fails the assertion.
-- `scroll "<id>"` brings a node into view through its enclosing scroll
+- `scroll "<testId>"` brings a node into view through its enclosing scroll
   containers without pressing it. A missing, hidden or covered node fails the
   step.
-- `tap "<id>" drag DX DY [from X Y] [press MS] [over MS] [hold MS]` sends one
-  touch to a node with a `pointerdown`, `pointermove` or `pointerup` handler.
-  It starts at the node's center, or at `from` in the node's box. App time
-  advances by `press` and `over` before the move, and by `hold` before the
-  release. A missing, hidden, covered, disabled or inert node fails the step.
-  A node with none of these handlers leaves the test unknown, as does a drag
-  that uses `to`, `into`, `mouse`, `then` or `during`.
-- `tap "@browser" dismissed` answers one pending mutation send to
-  `openBrowser` (one `string` parameter, returning `BrowserResult` with
-  `{ action: string }`) with `{ action: "dismissed" }`. When a test includes
-  this step, matching sends stay pending across `clock data` unless an
+- `tap "<testId>" drag DX DY [from X Y] [press MS] [over MS] [hold MS]` moves
+  one touch by `DX` and `DY` points. It starts at the node's center unless
+  `from` gives offsets from its top left. The app clock advances by `press`
+  and `over` before the move and by `hold` before release, all in milliseconds.
+  A missing, hidden, covered, disabled or inert node fails the step. An
+  available node needs a `pointerdown`, `pointermove` or `pointerup` handler.
+  Without one, the result is `unknown`. A drag that uses `to`, `into keyboard`,
+  `mouse`, `then` or `during` also gives `unknown`.
+- `tap "@browser" dismissed` returns `{ action: "dismissed" }` to a mutation
+  that called `openBrowser`. The source must take one `string` and return
+  `BrowserResult = { action: string }`. When a test includes this step,
+  matching calls stay pending across `clock data` unless an
   `answer call`, `answer source` or `fail call` fixture handles them first.
-  The step fails if zero or more than one matching send is pending.
+  The step fails unless exactly one matching call is pending. A queued
+  send becomes eligible for dismissal when its call starts.
