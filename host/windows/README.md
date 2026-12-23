@@ -1459,7 +1459,9 @@ one item, the list starts at that name when it is still present.
 Otherwise it starts at the top. Filter the list with Ctrl+F.
 In the list, use Home, End or the up and down arrows.
 Click a name or choose **Show on page** to reveal it without opening
-it. Escape returns to the page. If you typed a filter it still applies.
+it. The button’s accessible label includes the selected name. Moving the
+highlight cancels a held press. Escape returns to the page and keeps
+your filter.
 
 The [worker](files/main.rs) reads names without fetching file details
 or replacing the page's keys. [Contract](../../apps/files/app.contract)

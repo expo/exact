@@ -145,6 +145,7 @@ component Files:
   derive namesFit = copiedNames.length <= 21845
   derive selected = entryAt(entries, cursor)
   derive nameCursor = nameIndex < 0 ? max(0, names.indexOf(selected.name)) : nameIndex
+  derive currentName = sourceAt(names, nameCursor)
   derive ending = selected.file && !multiple ? extension(selected.name) : ""
   derive sameType = ending == "" ? [] : entries.filter(item => item.file && extension(item.name) == ending).map(item => item.id)
   derive ahead = firstVisit(future)
@@ -276,7 +277,7 @@ component Files:
       openFolder(listing.up)
   action searchFolder:
     if overview:
-      locate(sourceAt(names, nameCursor))
+      locate(currentName)
     elif !pending(listing) && !failed(listing) && canSearch:
       filtering = true
       inText = false
@@ -546,8 +547,8 @@ component Files:
                     text name flex=1 min-width=0 color="light-dark(#19313e, #e5f4fc)" font-size=15 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId=`name-${i}`
           row height=36 align-items="center" gap=12 flex-shrink=0 style=[FolderColumn]:
             text `${nameCursor + 1} of ${names.length}` font-size=14 font-weight=600 color="light-dark(#147563, #79d7c0)"
-            text sourceAt(names, nameCursor) testId="current-name" flex=1 min-width=0 font-size=15 color="light-dark(#19313e, #e5f4fc)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-            button "Show on page" press=locate(sourceAt(names, nameCursor)) testId="show-name" height=32 width=128 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-size=14 font-weight=600 background-color="light-dark(#146657, #8cdac6)" color="light-dark(#ffffff, #112b24)"
+            text currentName testId="current-name" flex=1 min-width=0 font-size=15 color="light-dark(#19313e, #e5f4fc)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+            button "Show on page" id=`reveal-${currentName}` press=locate(currentName) aria-label=`Show on page · ${currentName}` testId="show-name" height=32 width=128 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-size=14 font-weight=600 background-color="light-dark(#146657, #8cdac6)" color="light-dark(#ffffff, #112b24)"
       elif pending(listing):
         text (inText ? "Searching text on this page…" : "Opening folder…") color="light-dark(#34515d, #c1d2dd)" font-size=16 style=[FolderColumn]
       elif viewing:

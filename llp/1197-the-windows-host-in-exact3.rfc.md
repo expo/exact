@@ -214,8 +214,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   selection, reveal the exact name at its new position. Start at
   the first name if the entry is missing or the filter changes.
   Escape keeps the page selection after moving through the names.
-  On selection, find the exact name in a fresh listing
-  before paging. Reveal it by its new key without opening it. Show
+  Include the highlighted name in the accessible label and
+  identity of **Show on page**. Moving the highlight cancels
+  a held press. On selection, find the exact name in a fresh
+  listing before paging. Reveal it by its new key without opening it. Show
   an empty selection if the name disappeared. A name identifies
   the current entry only. [Check cancellation, insertion, removal,
   filtering and both bounds](../host/windows/tests/files/folder.rs).
