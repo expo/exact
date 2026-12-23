@@ -229,6 +229,7 @@ pub(super) fn select_opt_in_hosts(
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
+        tier2_text: own.is_tier2(),
         video,
         button,
         app_accent,

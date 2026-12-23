@@ -894,7 +894,6 @@ fn build_at(
             ibex_carrier,
             app_http,
             account_view: account,
-            tier2_text: own.is_tier2(),
             ..hooks
         };
         hooks.configure_window_hosts(

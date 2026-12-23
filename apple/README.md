@@ -58,7 +58,8 @@ places content in their safe area and resizes the engine to that content rectang
 
 In a standalone iOS app, `overflow-wrap="anywhere"` selects Tier 2 for text
 measurement and drawing. On a standalone selectable label, UIKit draws
-the text in the measured frame and owns selection and Copy. For example:
+the text using the measured font, line height and word breaks. Selection
+and Copy use the original string.
 
 ```contract
 text "Copy this" user-select="text" font-family="monospace" overflow-wrap="anywhere"
@@ -68,9 +69,15 @@ With `anywhere`, a long token can shrink to a single character at minimum
 width. With `break-word`, the token can still wrap but contributes its
 unbroken width to the minimum.
 
+Use `visibility="hidden"` on a passive measurement box to keep its
+frame and the frames of its direct text children. Leave paint and
+transform styles off those nodes. They can add code to the app even
+though the hidden box draws nothing.
+
 For a recording halo, blur a solid, childless box. Give it a literal
 filter and one fixed radius for all four corners. A percentage can draw
-an ellipse on a rectangular box and is refused. A parent with
+an ellipse on a rectangular box and is refused. Set margins and
+positioning on the parent. A parent with
 `overflow="hidden"` clips the blur.
 
 ```contract

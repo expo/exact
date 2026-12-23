@@ -81,6 +81,57 @@ final class AppearanceChecks {
     guard c.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
     return [r, g, b, a]
   }
+  private var observation: NSKeyValueObservation?
+  private func readSelection(_ host: SessionView) {
+    let readers = host.views.values.compactMap { $0 as? UITextView }
+    check(readers.count == 3, "missing selectable labels")
+    var samples: [String] = []
+    for reader in readers {
+      reader.layoutIfNeeded()
+      let size = reader.sizeThatFits(
+        CGSize(width: reader.bounds.width, height: .greatestFiniteMagnitude))
+      let end = reader.endOfDocument
+      guard let start = reader.position(from: end, offset: -1),
+        let last = reader.textRange(from: start, to: end)
+      else {
+        check(false, "missing final character")
+        continue
+      }
+      let rect = reader.firstRect(for: last)
+      samples.append("\(reader.text!) \(reader.bounds) \(size) \(rect)")
+      check(abs(size.height - reader.bounds.height) < 1, "rendered line count differs from layout")
+      check(
+        !rect.isEmpty && rect.maxY <= reader.bounds.height + 1
+          && rect.maxX <= reader.bounds.width + 1, "clipped final glyph")
+    }
+    guard let advance = button("Advance"),
+      let strip = host.views.values.compactMap({ $0 as? UIScrollView }).first(where: {
+        $0.contentSize.width >= 600
+      })
+    else {
+      check(false, "date strip missing")
+      finish()
+      return
+    }
+    check(strip.contentOffset.x == 0, "initial date")
+    var offsets: [CGFloat] = []
+    observation = strip.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
+      guard let self else { return }
+      let x = scroll.contentOffset.x
+      offsets.append(x)
+      if x == 300 {
+        self.observation = nil
+        let moved = offsets.contains { $0 > 0 && $0 < 300 }
+        self.check(moved != UIAccessibility.isReduceMotionEnabled, "date strip motion")
+        self.writePaint([
+          "refusal": self.host?.failure?.text ?? "", "failures": self.failures, "samples": samples,
+          "offsets": offsets, "reduced": UIAccessibility.isReduceMotionEnabled,
+        ])
+      }
+    }
+    advance.sendActions(for: .touchUpInside)
+  }
+
   func next() {
     guard let host = host else { return }
     if host.snapshot == nil || host.acknowledgement != nil {
@@ -94,6 +145,10 @@ final class AppearanceChecks {
       return
     }
     ticks = 0
+    if CommandLine.arguments.contains("--reader") {
+      readSelection(host)
+      return
+    }
     if CommandLine.arguments.contains("--paint-shadow-owners")
       || CommandLine.arguments.contains("--paint-shadow-route")
     {
