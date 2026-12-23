@@ -4,6 +4,8 @@ import android.graphics.Canvas
 import android.view.MotionEvent
 import android.view.View
 
+internal const val GESTURE_TRANSFORMS = false
+
 @Suppress("UNUSED_PARAMETER")
 class GestureController(
     private val hostView: View,

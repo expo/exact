@@ -18,6 +18,8 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+internal const val GESTURE_TRANSFORMS = true
+
 /**
  * UI-thread session-scoped gesture controller for the Android hybrid canvas (LLP 1215.002).
  *

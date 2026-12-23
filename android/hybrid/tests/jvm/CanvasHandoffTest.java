@@ -851,6 +851,84 @@ final class CanvasHandoffTest {
         }
     }
 
+    // Plain hosts load CanvasHandoffTest without the optional GrowingEditText class.
+    private static final class ScaledField {
+        static void run() {
+            var test = new CanvasHandoffTest(false);
+            var scene = test.scene;
+            var canvas = test.canvas;
+            var list = test.list;
+            var context = test.context;
+            var box = scene.getNodes().get(1);
+            box.setWidth(200);
+            box.setHeight(80);
+            list.setX(50);
+            list.setY(20);
+            list.setWidth(100);
+            list.setHeight(40);
+            list.setChildren(new int[]{4, 5});
+            var field = new SceneNode(4);
+            field.setKind(KIND_FIELD);
+            field.setParentId(3);
+            field.setX(-10);
+            field.setY(-5);
+            field.setWidth(120);
+            field.setHeight(50);
+            var cover = new SceneNode(5);
+            cover.setKind(KIND_BOX);
+            cover.setParentId(3);
+            cover.setFlags(FLAG_PRESSABLE);
+            cover.setX(50);
+            cover.setY(25);
+            cover.setWidth(25);
+            cover.setHeight(15);
+            scene.getNodes().put(4, field);
+            scene.getNodes().put(5, cover);
+            scene.getEditableIds().add(4);
+
+            var root = new FieldScrollLayout(context);
+            var host = new ExactFieldHost(context, "test", root, scene, canvas, () -> true, null,
+                    (i, r, g, v, s, done) -> {}, (i, r, g, v, s, done) -> {},
+                    (i, r, g, focus) -> Unit.INSTANCE, () -> false);
+            var edit = new GrowingEditText(context);
+            root.addView(edit);
+            var binding = host.new FieldBinding(4, edit, null);
+            host.bindings.put(4, binding);
+
+            var timing = new CanvasTiming(0, 1, 0, 0, 0, 0, 0);
+            box.setMotion$main(new CanvasMotion(0, 0, 0, 120, 60, 3, timing, null, timing, 0, 0, 0));
+            scene.getMotionIds$main().add(1);
+            scene.setGesturesVersion(1);
+            Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0};
+            canvas.syncGesturesFromScene$main();
+            Native.style = new double[]{60, 30, 2, 0, 1, Double.NaN, 0, 0};
+            android.view.Choreographer.tick();
+            Native.style = null;
+
+            // The viewport clips 10 px on each side and 5 px above and below before scaling.
+            var lp = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
+            test.expect(lp != null && lp.leftMargin == 40 && lp.topMargin == 20 && edit.getParent() == root
+                    && edit.getScaleX() == 2 && edit.getScaleY() == 2, "editor missed the frame");
+            var draw = new android.graphics.Canvas();
+            root.drawFields(draw, 3);
+            test.expect(draw.ops.stream().anyMatch(op -> op.op.equals("scale") && op.l == .5f && op.t == .5f),
+                    "viewport applied scale twice");
+            edit.setPositionForTest(lp.leftMargin, lp.topMargin);
+            edit.setScreenLocForTest(lp.leftMargin, lp.topMargin);
+            var info = android.view.accessibility.AccessibilityNodeInfo.obtain();
+            var bounds = new android.graphics.Rect(40, 20, 280, 120);
+            info.setBoundsInScreen(bounds);
+            edit.clipAccessibilityBounds(info);
+            info.getBoundsInScreen(bounds);
+            test.expect(bounds.equals(new android.graphics.Rect(60, 30, 260, 110)), "unscaled accessibility clip");
+            test.expect(!binding.acceptDown(MotionEvent.obtain(0, 1, ACTION_DOWN, 70, 35, 0)), "tap through cover");
+            test.expect(binding.acceptDown(MotionEvent.obtain(0, 2, ACTION_DOWN, 30, 15, 0)), "visible tap rejected");
+            android.view.Choreographer.tick();
+            test.expect(host.bindings.get(4) == binding && edit.getScaleX() == 1 && edit.getScaleY() == 1,
+                    "editor did not return to its original scale");
+        }
+    }
+
     private void stylePlayback() {
         var box = scene.getNodes().get(1);
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
@@ -928,6 +1006,7 @@ final class CanvasHandoffTest {
 
     static void run() {
         rippleHostReportsItsFrames();
+        ScaledField.run();
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, true);
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, false);
         for (var change : DragChange.values()) new CanvasHandoffTest().changedDuringDrag(change);

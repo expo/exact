@@ -1067,6 +1067,7 @@ class Tier2Host {
     fun render(canvas: android.graphics.Canvas, node: SceneNode, l: Float, t: Float, r: Float, b: Float) {}
     fun invalidate(id: Int) {}
 }
+internal const val GESTURE_TRANSFORMS = true
 class GestureController : CanvasGestureState() {
     var scene = SceneState()
     var canvasRoot = 0

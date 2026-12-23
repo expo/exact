@@ -23,6 +23,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal const val EXACT_VIDEO_ENABLED = true
 internal const val EXACT_VIDEO_CONTROLS_ENABLED = ExactVideoControls.ENABLED
 
 /**
@@ -38,7 +39,6 @@ internal class ExactVideoHost(
     private val canvasView: ExactCanvasView,
     private val address: (String) -> String,
 ) {
-    val enabled: Boolean = true
 
     internal data class VideoSpec(
         val flags: Int,

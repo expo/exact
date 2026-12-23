@@ -86,6 +86,10 @@ internal class ExactFieldHost(
     private val placement = FieldPlacement()
     private val axManager = context.getSystemService(AccessibilityManager::class.java)
 
+    init {
+        if (GESTURE_TRANSFORMS) canvasView?.fieldHost = this
+    }
+
     internal open class ExactEditText(context: Context) : InputEditText(context) {
         var onCompositionChanged: (() -> Unit)? = null
         // A later focus request replaces any earlier one for this editor.
@@ -117,8 +121,10 @@ internal class ExactFieldHost(
             val bounds = Rect()
             info.getBoundsInScreen(bounds)
             if (!bounds.intersect(
-                    origin[0] + clip.left, origin[1] + clip.top,
-                    origin[0] + clip.right, origin[1] + clip.bottom,
+                    origin[0] + (clip.left * scaleX).roundToInt(),
+                    origin[1] + (clip.top * scaleY).roundToInt(),
+                    origin[0] + (clip.right * scaleX).roundToInt(),
+                    origin[1] + (clip.bottom * scaleY).roundToInt(),
                 )
             ) {
                 bounds.setEmpty()
@@ -282,8 +288,8 @@ internal class ExactFieldHost(
         fun acceptDown(event: MotionEvent): Boolean {
             if (canvasView == null || rootLayout !is FieldScrollLayout) return true
             val density = canvasView.primitives.density
-            val x = (event.x + view.x - canvasView.left) / density
-            val y = (event.y + view.y - canvasView.top) / density
+            val x = (event.x * view.scaleX + view.x - canvasView.left) / density
+            val y = (event.y * view.scaleY + view.y - canvasView.top) / density
             val hit = canvasView.hitTest(x, y, id)
             if (hit.fieldId != id) return false
             rootLayout.captureDown(view, scene, canvasView, event, hit)
@@ -889,7 +895,7 @@ internal class ExactFieldHost(
                 edit.portScale = placement.portScale
             }
         }
-        if (edit.fieldScale != placement.scale) {
+        if (GESTURE_TRANSFORMS && edit.fieldScale != placement.scale) {
             edit.fieldScale = placement.scale
             if (!edit.backPreview) edit.applyFieldScale()
         }

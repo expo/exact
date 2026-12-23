@@ -81,17 +81,19 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val scale = buf.float
         val timed = buf.int
         check(tx.isFinite() && ty.isFinite() && scale.isFinite() && timed in 0..63)
-        // Each property can have either a timing or an immediate value.
-        val immediate = timed and (16 or 32)
-        check(timed and (immediate shr 2) == 0)
-        val timing = if (timed and 1 != 0) buf.readTiming() else {
+        // Only layout timing is valid without the gesture controller.
+        if (!GESTURE_TRANSFORMS) check(timed == 0 || timed == 2) { "Rebuild with the gesture controller for transitions" }
+        val style = if (GESTURE_TRANSFORMS) timed else 0
+        val immediate = style and (16 or 32)
+        check(style and (immediate shr 2) == 0)
+        val timing = if (style and 1 != 0) buf.readTiming() else {
             buf.skipTiming()
             null
         }
         layoutMotion.read(node, buf, timed and 2 != 0)
-        val opacity = if (timed and 4 != 0) buf.readTiming() else null
-        val translate = if (timed and 8 != 0) buf.readTiming() else null
-        val percentages = timed and (8 or 32) != 0
+        val opacity = if (style and 4 != 0) buf.readTiming() else null
+        val translate = if (style and 8 != 0) buf.readTiming() else null
+        val percentages = style and (8 or 32) != 0
         check(!percentages || buf.remaining() >= 8) { "Missing translation percentages" }
         val txPct = if (percentages) buf.float else 0f
         val tyPct = if (percentages) buf.float else 0f

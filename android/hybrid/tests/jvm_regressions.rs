@@ -488,10 +488,9 @@ object PlainStubParityTest {
             nodes[11] = opaqueChild
             roots = intArrayOf(10)
         }
-        val movedGt = GestureController.TransformState().apply { tx = 40f }
-        check(!isNodeOccludedByOpaqueChild(sOcc, parentBox, false, 0, false) { if (it == 11) movedGt else null }) {
-            "a moving child leaves its parent's background visible"
-        }
+        check(isNodeOccludedByOpaqueChild(sOcc, parentBox, false, 0, false) {
+            error("plain canvas requested a child transform")
+        })
         println("PlainStubParityTest passed")
     }
 }
@@ -722,6 +721,8 @@ object PlainStubParityTest {
             "javap on the listener-free host",
         );
         for helper in [
+            "GestureController.setOnTransformUpdated",
+            "ExactFieldHost.syncTransforms",
             "LayoutPanStubKt",
             "beginLayoutPan",
             "startPanVelocity",

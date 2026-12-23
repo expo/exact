@@ -43,7 +43,7 @@ internal class FieldPlacement {
         for (depth in 0 until scene.nodes.size) {
             if (node.id == root) return true
             if (node.isDialogRoot) return false
-            val sample = transformFor(node.id)
+            val sample = if (GESTURE_TRANSFORMS) transformFor(node.id) else null
             if (sample != null) {
                 val factor = sample.scale
                 if (factor <= 0f) return false
@@ -204,7 +204,7 @@ internal open class FieldScrollLayout(context: Context) : ControlLayout(context)
             if (!edit.drawInPort || edit.visibility != VISIBLE || edit.viewportClip?.isEmpty == true) continue
             val save = canvas.save()
             // The canvas already includes the viewport's scale and that of its ancestors.
-            if (edit.portScale != edit.scaleX) {
+            if (GESTURE_TRANSFORMS && edit.portScale != edit.scaleX) {
                 val correction = edit.portScale / edit.scaleX
                 canvas.scale(correction, correction, edit.portX, edit.portY)
             }

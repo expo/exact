@@ -143,10 +143,12 @@ class ExactCanvasView(
     private var rippleNodeGen = 0
 
     init {
-        gestures.onTransformUpdated = {
-            nativeTransformListener?.invoke()
-            videoTransformListener?.invoke()
-            if (scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+        if (GESTURE_TRANSFORMS || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED) {
+            gestures.onTransformUpdated = {
+                nativeTransformListener?.invoke()
+                videoTransformListener?.invoke()
+                if (GESTURE_TRANSFORMS && scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+            }
         }
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
         if (NATIVE_CONTROLS) mountButtons(scene)
@@ -905,7 +907,7 @@ class ExactCanvasView(
         // layer so opaque pixels behind the layer cannot hide a mounted overlay.
         val isOverlayLeaf = node.kind == KIND_VIDEO || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
-        val opacity = gestures.transformFor(node.id).opacityOr(node.opacity)
+        val opacity = if (GESTURE_TRANSFORMS) gestures.transformFor(node.id).opacityOr(node.opacity) else node.opacity
         val alphaSave = if (opacity < 0.999f && !isOverlayLeaf && !scene.backdrops.holds(scene, node.id)) {
             if (!suppressVideoPunch) {
                 if (hasVideoDescendant) invokePreLayerPunch(videoPreLayerPunch, canvas, node, wPx, hPx)

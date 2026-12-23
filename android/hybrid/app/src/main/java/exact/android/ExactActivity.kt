@@ -454,7 +454,7 @@ class ExactActivity : MotionActivity() {
         )
         scene.dialogTailHook = { buf -> dialogHost.applyTail(buf) }
         scene.dialogClearHook = { dialogHost.clear() }
-        if (videoHost.enabled) {
+        if (EXACT_VIDEO_ENABLED) {
             canvasView.videoAncestorCheck = { id -> videoHost.isVideoAncestor(id) }
             canvasView.videoPreLayerPunch = videoHost::punchVideoDescendants
             canvasView.videoVisibleCheck = videoHost::isVideoVisible
@@ -560,7 +560,7 @@ class ExactActivity : MotionActivity() {
             suppressFocusRestore = {
                 targetCanvas == canvasView && ::dialogHost.isInitialized && dialogHost.hasDesiredOpenDialog()
             },
-        ).also { targetCanvas?.fieldHost = it }
+        )
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
         checkInputFrame()
@@ -1361,7 +1361,7 @@ class ExactActivity : MotionActivity() {
         if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
         if (::videoHost.isInitialized) {
-            if (videoHost.enabled) canvasView.setVideoTransformListener(null)
+            if (EXACT_VIDEO_ENABLED) canvasView.setVideoTransformListener(null)
             videoHost.onDestroy()
         }
         worldHost.onDestroy()
