@@ -1,7 +1,7 @@
 use super::*;
 use exact_macos::{
     admit_plan,
-    build::{emit_links, select_for_plan},
+    build::{emit_links, preview_recipe_args},
     MacosAppConfig,
 };
 
@@ -73,7 +73,9 @@ fn mac_editor_reports_a_paste_only_where_it_can() {
         (r#"textarea aria-label="Note" paste=pasted"#, true),
         (r#"textarea aria-label="Note""#, false),
     ] {
-        let (_, swift) = emit_links(&select_for_plan(&app(field), &config, true));
+        let (selected, args) = preview_recipe_args(&app(field), &config, true).unwrap();
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(args.join(" ").contains("exact_mac_paste"), linked, "{field}");
         assert_eq!(swift.contains("class MacPastes"), linked, "{field}");
     }
 }
