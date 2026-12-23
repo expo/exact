@@ -955,7 +955,8 @@ fn classify_plan(
 
 fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<NativeReason>) {
     let mut entries = BTreeSet::new();
-    let mut add = |pkg: &str, kind: &str, sym: &str, digest: &str| {
+    let mut add = |package, kind: &str, symbol, digest: &str| {
+        let pkg = plan.str(package);
         if !pkg.is_empty() {
             entries.insert(SurfaceEntry {
                 package_id: pkg.into(),
@@ -963,29 +964,19 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
                 slice: "default".into(),
                 symbol_kind: kind.into(),
                 view_commands: vec![],
-                symbol_name: sym.into(),
+                symbol_name: plan.str(symbol).into(),
                 target_schema_digest: digest.into(),
             });
         }
     };
     for m in &plan.modules {
-        add(
-            plan.str(m.package),
-            "operation",
-            plan.str(m.extension),
-            plan.str(m.declared),
-        );
+        add(m.package, "operation", m.extension, plan.str(m.declared));
     }
     for e in &plan.module_events {
-        add(
-            plan.str(e.package),
-            "event",
-            plan.str(e.extension),
-            plan.str(e.declared),
-        );
+        add(e.package, "event", e.extension, plan.str(e.declared));
     }
     for v in &plan.views {
-        add(plan.str(v.package), "view", plan.str(v.tag), "");
+        add(v.package, "view", v.tag, "");
     }
     if entries.is_empty() {
         return;
