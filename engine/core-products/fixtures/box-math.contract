@@ -17,12 +17,15 @@ fn nested(x: number) -> string:
   size
 fn selected(size: string, a: bool, b: bool) -> string = a && b ? size : "10px"
 component App:
-  state rows = [Row(gap=2)]
+  state rows: Row[2] = [Row(gap=2)]
   state opt: number? = some(2)
   state n = 9.2
   state b = 5.7
   state gap = 2
   state saved = "calc(30% - 1px)"
+  state received = "10px"
+  action save(size: string):
+    received = size
   derive size = `calc(25% - ${n}px)`
   action update(next: number):
     rows = [Row(gap=next)]
@@ -59,6 +62,10 @@ component App:
       view testId="selected" width=selected(`calc(59% - ${gap}px)`, gap < 10, gap > 0) height=10
       for item in rows key=item.gap:
         view testId="field" width=`calc(50% - ${item.gap}px)` height=10
+        button "Save" press=save(`calc(50% - ${item.gap}px)`) testId="save"
+      view testId="received" width=300 max-width=received height=10
+      for item in rows.filter(r => r.gap > 0) key=item.gap:
+        view testId="filtered" width=1 min-width=`calc(50% - ${item.gap}px)` height=10
       match opt:
         some(v):
           view testId="bound" width=`calc(50% - ${v}px)` height=10

@@ -364,10 +364,8 @@ pub(super) fn admit_product(
     sites: &mut ProductGaps,
 ) -> Result<(Admission, u32), String> {
     *sites = ProductGaps::default();
-    if let Some(issue) = box_math_refusals(plan, links).next() {
-        for site in issue.sites {
-            sites.other.push((issue.key.clone(), Some(site)));
-        }
+    sites.calculations.extend(box_math_refusals(plan, links));
+    if let Some(issue) = sites.calculations.first() {
         return Err(format!("{} {}", issue.message, issue.repair));
     }
     let host = target.presenter();
@@ -430,6 +428,7 @@ pub type PaintGap = (&'static str, AdmissionSite);
 
 #[derive(Default)]
 pub struct ProductGaps {
+    pub calculations: Vec<PresenterRefusal>,
     pub paint: Vec<PaintGap>,
     pub other: Vec<(String, Option<AdmissionSite>)>,
 }

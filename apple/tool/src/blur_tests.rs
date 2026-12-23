@@ -61,6 +61,29 @@ fn refused_release(path: &Path) -> Vec<exact_diag::Diagnostic> {
 }
 
 #[test]
+fn a_standalone_build_keeps_each_calculation_and_its_repair() {
+    let source = r#"component App:
+  state n = 2
+  view:
+    column:
+      view width=`min(${n}px, 0)`
+      view position="absolute" left=`calc(${n}% - ${n}px)`
+"#;
+    let (app, _) = compile_ios_plan(source);
+    let findings = refused_release(&app.path().join("app.contract"));
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    for (finding, (name, function, hint)) in findings
+        .iter()
+        .zip([("width", "min()", "0px"), ("left", "calc()", "one numeric")])
+    {
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], name);
+        assert!(finding.message.contains(function), "{finding:?}");
+        assert!(finding.expected.as_deref().unwrap().contains(hint));
+    }
+}
+
+#[test]
 fn a_shared_refusal_survives_an_open_filter_and_a_missing_owner() {
     use exact_core_plan::AdmissionSite::{Binding, NodeBinding};
     use exact_plan::{NodesId, Plan};

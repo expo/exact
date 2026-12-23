@@ -2,7 +2,6 @@
 use super::{calc, math, LengthTemplate};
 use exact_plan::{
     bytecode::{
-        self,
         stack::{Detail, Input, StackTypes},
         Instruction,
     },
@@ -42,7 +41,24 @@ impl Scope {
                 };
                 let region =
                     exact_core_plan::guard_source::<true>(plan, arm, step.args[0], step.op)?;
-                Input::direct_payload(plan, region, step.op, load)
+                if let Some(input) = Input::direct_payload(plan, region, step.op, load) {
+                    return Some(input);
+                }
+                let mut types = StackTypes::<0>::default();
+                let (_, items) = types.trace(
+                    plan,
+                    &plan.code_at(region.subject),
+                    |s| load(s.op, s.args[0] as u32),
+                    |_, _| {},
+                )?;
+                // The subject's local origins belong to its own walk.
+                match types.element(plan, items)? {
+                    (TypeKind::Record, Detail::Typed(ty)) => Some(Input::Declared(ty)),
+                    (kind @ (TypeKind::Number | TypeKind::String | TypeKind::Bool), _) => {
+                        Some(Input::Known((kind, Detail::Plain)))
+                    }
+                    _ => None,
+                }
             }
             Op::LoadIndex => Some(Input::Known((TypeKind::Number, Detail::Plain))),
             Op::LoadParam => {
@@ -118,20 +134,6 @@ pub(super) fn open_results(plan: &Plan, expr: Code, index: usize, font: bool) ->
         if slot.is_none() {
             results.extend(value);
         }
-        if value.is_none() {
-            // Refuse any calculation whose operands the reader could not check.
-            for s in bytecode::instructions(&code)
-                .flatten()
-                .filter(|s| s.op == Op::Str)
-            {
-                let id = StrId(s.args[0] as u32);
-                output.push(if calc::math_function(plan.str(id)).is_some() {
-                    Template(id, None)
-                } else {
-                    Literal(id)
-                });
-            }
-        }
         let mut visited = BTreeSet::new();
         while let Some((kind, detail)) = results.pop() {
             if kind == TypeKind::Option {
@@ -160,13 +162,15 @@ pub(super) fn open_results(plan: &Plan, expr: Code, index: usize, font: bool) ->
                     }
                 }
                 Load(Op::LoadParam, id) => {
-                    for handler in plan
-                        .handlers
-                        .iter()
-                        .filter(|h| Scope::Action(h.action.0 as usize) == scope)
-                    {
-                        if let Some(arg) = handler.args.iter().nth(id as usize) {
-                            bodies.push((plan.arg(arg).expr, None, Scope::Binding));
+                    for node in plan.nodes.iter() {
+                        for h in node.handlers.iter() {
+                            let handler = plan.handler(h);
+                            if Scope::Action(handler.action.0 as usize) != scope {
+                                continue;
+                            }
+                            if let Some(arg) = handler.args.iter().nth(id as usize) {
+                                bodies.push((plan.arg(arg).expr, None, Scope::Arm(node.arm)));
+                            }
                         }
                     }
                 }

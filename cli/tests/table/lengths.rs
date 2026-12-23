@@ -105,3 +105,18 @@ component App:
         assert_eq!(sites, [19, 20, 21, 22, 23, 24], "{host}");
     }
 }
+
+#[test]
+fn an_unresolved_predicate_does_not_supply_a_length() {
+    let source = r#"type Row = { gap: number, msg: string }
+component App:
+  state rows: Row[2] = [Row(gap=2, msg="Hi")]
+  view:
+    column:
+      for outer in rows key=outer.gap:
+        for item in rows.filter(r => r.gap == outer.gap) key=item.gap:
+          view width=(item.msg == "calc(2% - 2px)" ? "15px" : "20px")
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}

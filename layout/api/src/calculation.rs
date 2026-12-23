@@ -387,7 +387,7 @@ impl CalcTable {
             &combine,
         )
         .0[1];
-        result.max(floor) + offset
+        scalar(2, result, floor) + offset
     }
 }
 
@@ -467,6 +467,10 @@ mod tests {
         assert_eq!(table.at(root, one), -0.5);
         assert_eq!(table.at(grown, one), 1.);
         assert_eq!(table.upper_bound(grown, 100.), 1.);
+
+        let invalid = table.insert_value(px(f64::NAN));
+        let released = table.add_to_comparison(invalid, one, LayoutUnit::ZERO);
+        assert!(table.upper_bound(released, 100.).is_nan());
     }
 
     #[test]

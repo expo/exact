@@ -54,13 +54,18 @@ fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
     let mut scenes = [Snapshot::default(), Snapshot::default()];
     for step in 0..2 {
         fn advance(engine: &mut impl Engine, scene: &mut Snapshot, step: usize) {
-            if step == 0 {
-                engine.open("/").unwrap();
-            } else {
-                let node = find(engine, "update");
+            fn press(engine: &mut impl Engine, id: &str) {
+                let node = find(engine, id);
                 assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
                 assert_eq!(engine.run(), Verdict::Accepted);
             }
+            if step == 0 {
+                engine.open("/").unwrap();
+            } else {
+                press(engine, "update");
+            }
+            drain_scene(engine, scene);
+            press(engine, "save");
             drain_scene(engine, scene);
         }
         advance(&mut dynamic, &mut scenes[0], step);
@@ -90,6 +95,8 @@ fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
             ("nested", [180.390625, 167.390625]),
             ("selected", [186.796875, 10.]),
             ("field", [158., 145.]),
+            ("filtered", [158., 145.]),
+            ("received", [158., 145.]),
             ("indefinite", [40., 40.]),
             ("bound", [158., 145.]),
             ("release", [298., 285.]),
