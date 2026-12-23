@@ -1361,7 +1361,7 @@ fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
             .0
     };
     let metadata = section("> \"$stage/providers.meta\"\n", "api_level=");
-    let fonts = section("has_scene_admission=0\n", "if [ \"$has_clock\"");
+    let fonts = section("has_scene_admission=0\n", "select_cfg \"$has_clock\"");
     let selection = section("links=\"\"\nstub_gestures=0\n", "sysroot=\"\"");
     let probe = format!(
         r#"set -eu
@@ -1385,7 +1385,7 @@ has_tier2=0
 force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
-printf '%s\n' single_line_inputs=0 child_order=0 "$1" "$2" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 child_order=0 field_length=0 "$1" "$2" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -1406,9 +1406,9 @@ echo "$stub_gestures $rustflags"
             .unwrap()
     };
     for (profile, assets, expected) in [
-        ("release", "", [true, true, true, false]),
-        ("host-dev", "", [false; 4]),
-        ("release", "font", [false, true, true, true]),
+        ("release", "", [true, true, true, false, false]),
+        ("host-dev", "", [false, false, false, false, true]),
+        ("release", "font", [false, true, true, true, false]),
     ] {
         let out = select(profile, "text_root=1", "gestures=0", assets);
         assert!(
@@ -1423,6 +1423,7 @@ echo "$stub_gestures $rustflags"
             "exact_no_markdown",
             "exact_no_gestures",
             "exact_typography",
+            "exact_field_length",
         ];
         assert_eq!(
             names.map(|name| flags.split_whitespace().any(|arg| arg == name)),
