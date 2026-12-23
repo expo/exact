@@ -192,6 +192,36 @@ fn guards_reuse_fixed_and_unknown_row_subjects() {
 }
 
 #[test]
+fn finite_reports_exhaustion_in_an_enclosing_list() {
+    // Printing the successive choices for the outer item exceeds the budget.
+    let items = (0..1600)
+        .map(|i| format!(r#""row-{i}""#))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let raw = contract::compile(&format!(
+        r#"component App:
+  view:
+    column:
+      for outer in [{items}] key=outer:
+        for inner in [outer] key=inner:
+          text inner
+"#
+    ))
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let mut scope = Scope::at_arm(&plan, plan.regions[1].arms.iter().next().unwrap());
+    scope.finite_items = true;
+    let code = plan
+        .bindings
+        .iter()
+        .find(|b| b.id == exact_kernel_style::PropId::Text as u16)
+        .unwrap()
+        .expr;
+    let result = crate::expr::finite(&plan, code, &scope, &mut |_| Ok(String::new()));
+    assert_eq!(result.unwrap_err(), EXHAUSTED);
+}
+
+#[test]
 fn finite_rows_charge_intermediate_choices_to_the_probe() {
     let items = (0..32)
         .map(|i| format!(r#""item-{i}""#))

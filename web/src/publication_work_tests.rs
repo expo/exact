@@ -21,7 +21,13 @@ component App:
         let plan = Plan::new(&raw);
         let input = crate::url_inputs::first_read(&plan, snapshot);
         assert_eq!(input.map(|(name, _)| name), expected);
-        assert_eq!(plan.facts.publication_work.url_subject_visits.get(), 3);
+        let visits = &plan.facts.publication_work.url_subject_visits;
+        assert_eq!(visits.get(), 3);
+        if !snapshot {
+            visits.set(0);
+            assert!(crate::url_inputs::in_view(&plan));
+            assert_eq!(visits.get(), 3);
+        }
     }
 }
 
