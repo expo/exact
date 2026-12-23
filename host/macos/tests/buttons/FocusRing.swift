@@ -89,6 +89,20 @@ extension ExactMacAppDelegate {
     require(control("thick").paint?.top == 8, "missing border")
     check("thick", ring(control("corners")))
     checkClipped("panel")
+    func checkBackdrop(_ uniform: Bool) {
+      let view = control("backdrop")
+      let backdrop = view.subviews.first!
+      let effect = backdrop.subviews.first!
+      require(view.layer?.mask == nil, "the material clipped the button")
+      if uniform {
+        require(backdrop.layer?.mask == nil && effect.layer?.cornerRadius == 24, "stale mask")
+      } else {
+        guard let mask = backdrop.layer?.mask else { fatalError("missing backdrop mask") }
+        require(effect.layer?.cornerRadius == 0, "the effect clips a square corner")
+        check("backdrop", alpha(view.bounds.size) { mask.render(in: $0) })
+      }
+    }
+    checkBackdrop(false)
     checkRadius("clear", 16, .continuous)
     checkRadius("open", 5, .circular)
     checkRadius("capsule", 16, .continuous)
@@ -99,8 +113,10 @@ extension ExactMacAppDelegate {
     }
     checkRadius("glass", 12, .continuous)
     press("quiet")
+    checkBackdrop(true)
     checkRadius("pill", 0, .continuous)
     press("quiet")
+    checkBackdrop(false)
     press("pill")
     checkPainted("pill")
     checkRadius("pill", 0, .continuous)
