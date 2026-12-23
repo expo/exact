@@ -2,7 +2,8 @@ use exact_core_link::DYNAMIC;
 use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, Gtk, UIKit};
 use exact_plan::Plan;
 
-const FIXED_ONLY: bool = cfg!(all(exact_core_product, not(exact_live_options)));
+const FIXED_ONLY: bool =
+    cfg!(any(exact_core_product, target_os = "ios")) && !cfg!(exact_live_options);
 
 fn compile(source: &str) -> Plan {
     Plan::decode(&contract::compile(source).unwrap().encode()).unwrap()

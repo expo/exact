@@ -79,7 +79,7 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
     theme::in_batch(&links, p, || {
         let mut admission =
             inspection::inspect_rows::<DATA, SELECT>(p, lookup, host, scan, links, &mut site)?;
-        if cfg!(any(not(exact_core_product), exact_live_options)) {
+        if regions::LIVE_OPTIONS {
             regions::check_options(p, host, &mut admission, &mut site);
         }
         Ok(admission)

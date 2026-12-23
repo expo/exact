@@ -169,6 +169,10 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
     }
 }
 
+// Standalone iOS sessions use the dynamic engine even when their menus are fixed.
+pub(super) const LIVE_OPTIONS: bool =
+    cfg!(exact_live_options) || !cfg!(any(exact_core_product, target_os = "ios"));
+
 /// Selects whose options can change without replacing the control.
 pub fn select_mounts(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     crate::mount_parents(p).filter(|&id| {
@@ -250,8 +254,7 @@ pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str> {
     // An update can introduce a select mount below the outer region's root.
-    #[cfg(all(exact_core_product, not(exact_live_options)))]
-    if select_mounts(p).next().is_some() {
+    if !LIVE_OPTIONS && select_mounts(p).next().is_some() {
         return Err("select.options");
     }
     let uikit = matches!(styles, Some((AdmissionHost::UIKit, ..)));

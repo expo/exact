@@ -78,9 +78,9 @@ component App:
       text `Plan: ${plan}`
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. A `select` holds only `option` elements, and each `option` belongs in a `select` (`lower-option-parent`).
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` elements, and each `option` belongs in a `select` (`lower-option-parent`).
 
-On the web and iOS, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. If the bound value has no matching option, the picker stays blank until the option arrives.
+On the web and iOS, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. On these two hosts, the picker stays blank until an option matches the bound value.
 
 ```contract
 component App:
@@ -96,7 +96,7 @@ component App:
       button "Show business plan" press=add
 ```
 
-On macOS and Linux, keep the options fixed. Android accepts fixed options but does not draw a picker yet. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
+On macOS, Linux and Windows, use fixed options and bind a value that matches one of them. Android accepts fixed options but does not draw a picker yet. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
 
 ### State-bound attributes on the web
 
