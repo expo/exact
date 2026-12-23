@@ -137,6 +137,15 @@ async function visit(html, run, answer, host = browser) {
   }
 }
 
+function visitHome(html, run) {
+  return visit(html, async (page, url) => {
+    await page.goto(url.href);
+    expect(await page.pageErrors()).toEqual([]);
+    await run(page);
+    expect(await page.pageErrors()).toEqual([]);
+  });
+}
+
 for (const dev of [false, true]) {
   test(`one publication uses its serving origin for typed reads and writes (dev=${dev})`, async () => {
     const html = publish(`serving-origin-${dev}`, `type Reply = { at: number }
@@ -541,8 +550,7 @@ test('keyboard records work on capture without commands and preserve scalar keyu
       text down testId="down"
       text up testId="up"
 `, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     await page.getByRole('textbox').press('a');
     expect(await read(page, 'down')).toBe('KeyA');
     expect(await read(page, 'up')).toBe('a');
@@ -574,8 +582,7 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
       text last testId="last"
       text count.toString() testId="count"
 `, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     const canvas = page.getByTestId('canvas');
     const key = options => canvas.evaluate((node, options) => {
       let heard = false;
@@ -671,8 +678,7 @@ test('numeric styles keep keyed controls mounted across fractional positions', a
           button "Node" position="absolute" left=x flex-grow=zoom testId="node"
       view display="grid" grid-template-columns=\`\${size}px 1fr\` testId="grid"
 `, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     const node = await page.getByTestId('node').last().elementHandle();
     expect(await node.evaluate(n => n.style.left)).toBe('-8.5px');
     await page.getByText('Step').evaluate(n => {
@@ -724,8 +730,7 @@ const rowsOnly = readFileSync(new URL('./fixtures/list-maximum-reply.contract', 
 
 test('element geometry resolves the pressed row even when its indicator is aria-hidden', async () => {
   const html = publish('geometry-rows', readFileSync(new URL('./fixtures/geometry-rows.contract', import.meta.url), 'utf8'), false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     await page.getByText('Read').last().click();
     expect(await read(page, 'width')).toBe('160');
     await page.getByText('Read').first().click();
@@ -735,8 +740,7 @@ test('element geometry resolves the pressed row even when its indicator is aria-
 
 test('element geometry tracks border boxes, transformed frames and natural height', async () => {
   const html = publish('geometry', readFileSync(new URL('./fixtures/geometry.contract', import.meta.url), 'utf8'), false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     await settled(page, 'size', '120x40');
     await page.getByText('Read').click();
     expect(await read(page, 'bounds')).toBe('60/80');
@@ -773,8 +777,7 @@ test('a newly mounted list exposes a kept row to focus during the same turn', as
               row height=32:
                 button "Choice" id=\`choice-\${item}\`
 `, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     await page.getByRole('button', {name:'Jump'}).click();
     expect(await page.evaluate(() => document.activeElement.id)).toBe('choice-99');
     expect(await page.locator('#choices').evaluate(node => node.scrollTop)).toBeGreaterThan(0);
@@ -794,8 +797,7 @@ test('a capped list reveals a keyed row taller than its estimate', async () => {
           row height=(item >= 80 ? 51 : 32) id=\`choice-\${item}\`:
             text item.toString()
 `, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     await page.locator('#choice-0').waitFor();
     const last = page.locator('#choice-99');
     expect(await last.count()).toBe(0);
@@ -822,8 +824,7 @@ test('scroll commands see newly mounted cards and leave visible cards in place',
           view id=\`card-\${i}\` height=40 min-height=40:
             text "Card"
 `, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     const button = page.getByRole('button');
     const list = page.getByTestId('list');
     await button.click();
@@ -860,8 +861,7 @@ test('scroll offsets apply after resizing and preserve user movement on unchange
       scroll width=100 height=80 scrollLeft=x scrollTop=y scroll=moved testId="track":
         view width=(wide ? 360 : 160) height=240 min-height=240
 `, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     const track = page.getByTestId('track');
     const offsets = () => track.evaluate(n => [n.scrollLeft, n.scrollTop]);
     expect(await offsets()).toEqual([12, 21]);
@@ -889,8 +889,7 @@ test('a context menu can run an action without taking the browser menu', async (
 `, false);
   expect(html).not.toContain('function pointerPayload');
   expect(html).not.toContain('setPointerCapture');
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     const menu = page.getByTestId('menu');
     await menu.click();
     expect(await read(page, 'count')).toBe('0');
@@ -903,8 +902,7 @@ test('a context menu can run an action without taking the browser menu', async (
 
 test('captured pointers stay on the pressed row and finish once', async () => {
   const html = publish('pointer-rows', readFileSync(new URL('./fixtures/pointer-rows.contract', import.meta.url), 'utf8'), false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     const row = page.getByRole('button').last();
     await page.evaluate(() => {
       document.addEventListener('contextmenu', e => { globalThis.menuEvent = e; }, {capture: true, once: true});
@@ -986,8 +984,7 @@ test('control paint follows press, placeholder and keyboard focus', async () => 
         :active:
           background-color="#333333"
 `, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
+  await visitHome(html, async page => {
     const save = page.getByRole('button', { name: 'Save' });
     const item = page.getByTestId('item');
     const field = page.getByRole('textbox');
