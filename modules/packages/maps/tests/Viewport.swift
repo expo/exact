@@ -27,6 +27,28 @@ import MapKit
       try map.update(.init(center: phone.center, zoom: zoom))
     }
 
+    // Two moves in a row: the app's answer to the first arrives after the second.
+    map.view.frame = CGRect(x: 0, y: 0, width: 320, height: 300)
+    map.view.layoutSubtreeIfNeeded()
+    let camera = map.view.subviews.compactMap { $0 as? MKMapView }.first!
+    func move(_ longitude: Double) -> MapRegion {
+      let point = MKMapPoint(CLLocationCoordinate2D(latitude: 10, longitude: longitude))
+      let side = width / 16
+      camera.setVisibleMapRect(
+        MKMapRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
+        animated: false)
+      return MapRegion.visible(
+        center: camera.centerCoordinate, rect: camera.visibleMapRect, size: camera.bounds.size)!
+    }
+    let first = move(20)
+    let second = move(40)
+    try map.update(.init(center: first.center, zoom: first.zoom))
+    precondition(camera.centerCoordinate.longitude == second.center.longitude)
+    try map.update(.init(center: second.center, zoom: second.zoom))
+    precondition(camera.centerCoordinate.longitude == second.center.longitude)
+    try map.update(.init(center: MapCenter(latitude: 10, longitude: 60), zoom: second.zoom))
+    precondition(abs(camera.centerCoordinate.longitude - 60) < 0.001)
+
     let half = MKMapRect(x: width / 2, y: 0, width: width / 2, height: width)
     let edge = visible(half)!
     precondition(edge.bounds.west == 0 && edge.bounds.east == 180)

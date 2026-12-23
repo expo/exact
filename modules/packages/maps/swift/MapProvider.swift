@@ -42,11 +42,17 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
   let map = MKMapView(frame: .zero)
   private var requested: (MapCenter, Double)?
   private var last: MapRegion?
+  private var left: [(region: MapRegion, at: TimeInterval)] = []
   private var pending = false
 
   func request(_ center: MapCenter, zoom: Double) {
     if requested?.0 == center && requested?.1 == zoom { return }
     requested = (center, zoom)
+    // An app that keeps the region in state sends each one back a moment later. After a second
+    // move, the first one coming back must not pull the camera there.
+    let now = ProcessInfo.processInfo.systemUptime
+    left.removeAll { now - $0.at > 1 }
+    if left.contains(where: { $0.region.center == center && $0.region.zoom == zoom }) { return }
     pending = true
     placeMap()
   }
@@ -95,6 +101,7 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
     else { return }
     do {
       try owner.emitOnregionchange(region)
+      if let last { left.append((last, ProcessInfo.processInfo.systemUptime)) }
       last = region
     } catch {
       NSLog("Cannot encode map region: %@", String(describing: error))
