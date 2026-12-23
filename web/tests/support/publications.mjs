@@ -802,6 +802,89 @@ component App:
         headers: { 'content-type': 'text/html', 'content-security-policy': "script-src 'none'" },
       }) : undefined);
     });
+    test(`mounted tiles preview row crossings and drop by key (dev=${dev})`, async () => {
+      const layout = dev ? 'display="grid" grid-template-columns="100px 100px 100px"' :
+        'display="flex" flex-direction="row" flex-wrap="wrap"';
+      const source = `component App:
+  state tiles = ["a", "b", "c", "d", "e"${dev ? '' : ', "f"'}]
+  state drops = ""
+  action move(item: string, before: string?):
+    let rest = tiles.filter(k => k != item)
+    let i = match before { case some(b) => rest.indexOf(b), case none => rest.length }
+    tiles = rest.slice(0, i).concat([item]).concat(rest.slice(i, rest.length))
+    drops = drops + item + "/" + (match before { case some(b) => b, case none => "end" }) + ","
+  view:
+    column:
+      list id="tiles" width=316 ${layout} gap=8 reorderdrop=move:
+        for tile in tiles key=tile:
+          column width=100 height=100 testId=tile:
+            button "Move" reorderFor="tiles" touch-action="none" aria-label=tile
+      text drops testId="drops"
+`;
+      const {result,out} = build(`tile-order-${dev}`,source,dev);
+      expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+      await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+        await page.goto(url.href);
+        const tile = name => page.getByTestId(name);
+        const grip = tile('b').getByRole('button');
+        await tile('b').locator('[data-reorderfor][tabindex="0"]').waitFor();
+        const origin = await tile('b').boundingBox();
+        const at = (name, dx, dy) => page.waitForFunction(({name,x,y}) => {
+          const box = document.querySelector('[data-testid="'+name+'"]').getBoundingClientRect();
+          return Math.abs(box.x-x)<0.5 && Math.abs(box.y-y)<0.5;
+        }, {name,x:origin.x+dx,y:origin.y+dy}, {timeout:3000});
+        const start = await grip.boundingBox();
+        const move = (dx,dy) => page.mouse.move(start.x+5+dx,start.y+5+dy);
+        await move(0,0);
+        await page.mouse.down();
+        await move(108,0);
+        await at('c',0,0);
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await at('c',108,0);
+        expect(await tile('drops').textContent()).toBe('');
+        await move(0,0);
+        await page.mouse.down();
+        await move(108,0);
+        await at('c',0,0);
+        await move(48,0);
+        await at('c',108,0);
+        await page.mouse.up();
+        expect(await tile('drops').textContent()).toBe('');
+        await move(0,0);
+        await page.mouse.down();
+        await move(-108,108);
+        await at('d',108,0);
+        await at('c',0,0);
+        await at('e',0,108);
+        expect(await tile('drops').textContent()).toBe('');
+        await page.mouse.up();
+        await at('b',-108,108);
+        expect(await tile('drops').textContent()).toBe('b/e,');
+        await grip.press('Space');
+        await page.keyboard.press('ArrowUp');
+        await at('b',-108,0);
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('ArrowRight');
+        if (!dev) await page.keyboard.press('ArrowRight');
+        await at('b',dev ? 0 : 108,108);
+        await page.keyboard.press('Enter');
+        expect(await tile('drops').textContent()).toBe('b/e,b/end,');
+        // The release can be the first contact reported over the final slot.
+        await page.emulateMedia({reducedMotion:'reduce'});
+        const input = await page.context().newCDPSession(page);
+        const mouse = (type,dx,dy) => input.send('Input.dispatchMouseEvent',{
+          type, button:'left', buttons:type==='mouseReleased'?0:1, clickCount:1,
+          x:start.x+5+dx, y:start.y+5+dy,
+        });
+        await mouse('mousePressed',dev ? 0 : 108,108);
+        await mouse('mouseMoved',-108,108);
+        await at('b',-108,108);
+        await mouse('mouseReleased',-108,0);
+        await at('b',-108,0);
+        expect(await tile('drops').textContent()).toBe('b/e,b/end,b/a,');
+      }, path => ['/motion.wasm','/exact-motion.mjs'].includes(path) ? new Response(Bun.file(join(out,path))) : undefined);
+    });
     test(`a keyed list can reorder without a virtual rail (dev=${dev})`, async () => {
       const source = `component App:
   state result = ""

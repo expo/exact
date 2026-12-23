@@ -1,6 +1,6 @@
 //! Arrange payloads preserve exact string keys; physical admission is Runner-owned.
-use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel_style::PropId;
 use exact_plan::{EventKind, Value};
 
@@ -117,4 +117,57 @@ fn numeric_keys_remain_valid_for_collections_without_reorderdrop() {
     let plain = numeric.replace(" reorderdrop=receive", "");
     contract::compile(&plain).unwrap();
     contract::compile(&base.replace("shape string[]", r#"shape enum<"0", "1">[]"#)).unwrap();
+}
+
+#[test]
+fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
+    let source = source(
+        "item: string, before: option<string>",
+        "\"arrange\"",
+        "receive",
+    )
+    .replace("virtualized=true", r#"display="flex" flex-wrap="wrap""#)
+    .replace(
+        "column reorderFor",
+        "column width=100 height=100 reorderFor",
+    );
+    let app = crate::diagnostics::App::new("tile-order");
+    let path = app.write("app.contract", &source);
+    contract::compile_path_ported_for_target(&path, "web").unwrap();
+    for target in ["ios", "android", "macos", "linux", "windows"] {
+        let errors = contract::compile_path_ported_for_target(&path, target)
+            .err()
+            .expect("native grid drag needs horizontal sibling offsets");
+        let e = &errors[0];
+        assert_eq!(
+            (e.id.as_str(), e.span.line),
+            ("lower-reorder-collection", 7)
+        );
+        for hint in [target, "reorderdrop", "virtualized=true"] {
+            assert!(e.message.contains(hint), "{e}");
+        }
+    }
+    for (from, to, error) in [
+        ("key=x", "key=0", "lower-reorder-key"),
+        (
+            "reorderdrop",
+            "reorderGroup=\"board\" reorderdrop",
+            "lower-reorder-group",
+        ),
+        (
+            "text x",
+            "text x\n        text x",
+            "lower-reorder-collection",
+        ),
+        (
+            "flex-wrap=\"wrap\"",
+            "flex-wrap=\"nowrap\"",
+            "lower-reorder-collection",
+        ),
+    ] {
+        assert_eq!(
+            contract::compile(&source.replace(from, to)).unwrap_err().id,
+            error
+        );
+    }
 }

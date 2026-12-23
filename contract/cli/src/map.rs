@@ -204,6 +204,12 @@ impl SourceMap {
                 .map(|&span| refusal("share-file-target", span, message.clone()))
                 .collect());
         }
+        if let Some(span) = sites.grid_reorder.filter(|_| target != "web") {
+            return Err(vec![refusal(
+                "lower-reorder-collection", span,
+                format!("`{target}` cannot drag tiles with `reorderdrop`. Use a vertical `list virtualized=true` with a height and no grid or flex layout, or target web."),
+            )]);
+        }
         let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
             (Some(span), _) if target != "web" => (
                 "lower-attr-tag", span,

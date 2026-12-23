@@ -204,6 +204,36 @@ fn string(a: &Attr) -> Option<&str> {
     }
 }
 
+fn tile_grid(attrs: &[Attr], children: &[Node]) -> bool {
+    let layout = match literal(attrs, "display").and_then(string) {
+        Some("grid") => literal(attrs, "grid-template-columns").is_some(),
+        Some("flex") => {
+            literal(attrs, "flex-wrap").and_then(string) == Some("wrap")
+                && literal(attrs, "flex-direction").is_none_or(|a| string(a) == Some("row"))
+        }
+        _ => false,
+    };
+    let [Node::Each { body, .. }] = children else {
+        return false;
+    };
+    let [Node::Element {
+        tag, attrs: tile, ..
+    }] = body.as_slice()
+    else {
+        return false;
+    };
+    layout
+        && literal(attrs, "id").is_some_and(|id| string(id) != Some(""))
+        && tag != "dialog"
+        && literal(tile, "position")
+            .is_none_or(|a| matches!(string(a), Some("static" | "relative")))
+        && ["width", "height"].iter().all(|name| {
+            literal(tile, name)
+                .and_then(|a| numeric_literal(&a.value))
+                .is_some_and(|n| n.is_finite() && n > 0.)
+        })
+}
+
 /// Whether a virtualized list's attributes make it a row list: `display:
 /// flex`, whose `flex-direction` is CSS's default `row`. Only literals
 /// count; the collection's axis is fixed when it is created.
@@ -374,7 +404,7 @@ impl Lowerer<'_> {
     }
 
     pub(super) fn check_collection(
-        &self,
+        &mut self,
         tag: &str,
         attrs: &[Attr],
         children: &[Node],
@@ -382,9 +412,6 @@ impl Lowerer<'_> {
         scope: &Scope,
         grouped: bool,
     ) -> Result<(), LowerError> {
-        // Reorder is a collection's (LLP 1010 §6, LLP 1043.000): every host drags only a
-        // virtualized list's measured rows, so anywhere else `reorderdrop` would never fire,
-        // on any host.
         let virtualized = is_virtual_list(tag, attrs);
         if !virtualized {
             if let Some(edge) = attrs
@@ -409,25 +436,27 @@ impl Lowerer<'_> {
         }
         let reorder = literal(attrs, "reorderdrop");
         if let Some(reorder) = reorder.filter(|_| !virtualized) {
-            let message = if grouped {
-                "Grouped lists cannot be virtualized. To keep sections, remove `reorderdrop` and `reorderFor` \
-                 (and `reorderGroup` if set). \
-                 To reorder rows, use a flat `list virtualized=true` without `listStyle` or `section`. \
-                 Give it a height and one direct `for` keyed by a string. \
-                 Set each row handle's `reorderFor` to the list's `id`."
-                    .into()
-            } else {
-                let target = if tag == "list" {
-                    "a list that is not virtualized".to_string()
-                } else {
-                    format!("`{tag}`")
-                };
-                format!("`reorderdrop` reorders a virtualized list's rows, and every host drags only those: write `list virtualized=true` with one `for`, and give each row a handle with `reorderFor` naming the list's `id`; on {target} it would never fire")
-            };
-            return err("lower-reorder-collection", message, reorder.span);
+            if grouped {
+                return err("lower-reorder-collection",
+                    "Grouped lists cannot be virtualized. To keep sections, remove `reorderdrop` and `reorderFor` \
+                     (and `reorderGroup` if set). \
+                     To reorder rows, use a flat `list virtualized=true` without `listStyle` or `section`. \
+                     Give it a height and one direct `for` keyed by a string. \
+                     Set each row handle's `reorderFor` to the list's `id`.", reorder.span);
+            }
+            if tag != "list" || !tile_grid(attrs, children) {
+                return err("lower-reorder-collection",
+                    "Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. \
+                     Give the list an `id` and one direct `for` keyed by a string. \
+                     Wrap each tile in one in-flow element with a fixed numeric width and height. \
+                     Set each handle's `reorderFor` to the list's `id`.", reorder.span);
+            }
+            if let Some(sites) = &mut self.sites {
+                sites.grid_reorder.get_or_insert(reorder.span);
+            }
         }
         self.check_group(virtualized, attrs, children, scope)?;
-        if virtualized && reorder.is_some() {
+        if reorder.is_some() {
             if let [Node::Each {
                 var,
                 index,
@@ -674,7 +703,7 @@ impl Lowerer<'_> {
             }
         }
         if let Some(reorder) = literal(attrs, "reorderdrop").filter(|_| row) {
-            return err("lower-collection-reorder", "reordering is vertical; a virtualized row list refuses `reorderdrop` until a consumer needs it (LLP 1070 §4.7)", reorder.span);
+            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on the web", reorder.span);
         }
         for gap in attrs
             .iter()

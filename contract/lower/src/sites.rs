@@ -106,6 +106,8 @@ pub struct Sites {
     pub tool_names: Box<[Span]>,
     /// Selected sheet height fields on modal routes, for host admission.
     pub modal_detents: Box<[Span]>,
+    /// First drop handler on a fully mounted tile grid.
+    pub grid_reorder: Option<Span>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
@@ -411,6 +413,7 @@ impl Sites {
             } else {
                 Box::default()
             },
+            grid_reorder: None,
             mouse_detail: None,
             share_paths: Default::default(),
             backdrop: None,
