@@ -1,4 +1,8 @@
-use crate::{plan::Plan, projection::Page, props, routes::select_template};
+use crate::{
+    plan::Plan,
+    projection::{props, Page},
+    routes::select_template,
+};
 use exact_kernel_style::PropId;
 use serde::Deserialize;
 
