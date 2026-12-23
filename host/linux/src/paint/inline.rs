@@ -3,7 +3,6 @@
 use super::*;
 
 pub struct Run {
-    pub id: u32,
     pub bytes: std::ops::Range<usize>,
     pub ink: u32,
     pub backgrounds: Vec<u32>,
@@ -13,6 +12,8 @@ pub struct Run {
 pub(super) struct Paragraph {
     pub text: String,
     pub runs: Vec<Run>,
+    /// The first source run, which measurement takes the font from. Its text can collapse away.
+    pub face: Option<u32>,
     backgrounds: Vec<u32>,
 }
 
@@ -64,7 +65,9 @@ impl Paragraph {
                     self.backgrounds.push(fill);
                 }
             }
-            if !item.children.is_empty() {
+            // A formatted time has its own text and keeps its fallback children.
+            let text = view.snapshot.row::<Text>(id);
+            if text.is_none() && !item.children.is_empty() {
                 let below = Inherited {
                     palette,
                     ink,
@@ -72,16 +75,19 @@ impl Paragraph {
                     ..from
                 };
                 self.collect(view, &item.children, below, space, sample)?;
-            } else if let Some((_, raw)) = view.snapshot.row::<Text>(id) {
+            } else {
+                self.face.get_or_insert(id);
+            }
+            if let Some((_, raw)) = text {
                 let ink = faded(ink.unwrap_or_else(|| palette.canvas_text()), alpha);
-                self.append(id, raw, space, ink);
+                self.append(raw, space, ink);
             }
             self.backgrounds.truncate(depth);
         }
         Some(())
     }
 
-    fn append(&mut self, id: u32, raw: &str, space: WhiteSpace, ink: u32) {
+    fn append(&mut self, raw: &str, space: WhiteSpace, ink: u32) {
         for (i, part) in raw
             .split(|c| space == WhiteSpace::PreLine && c == '\n')
             .enumerate()
@@ -100,7 +106,6 @@ impl Paragraph {
             );
             if self.text.len() > start {
                 self.runs.push(Run {
-                    id,
                     bytes: start..self.text.len(),
                     ink,
                     backgrounds: self.backgrounds.clone(),

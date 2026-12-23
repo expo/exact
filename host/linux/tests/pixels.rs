@@ -91,6 +91,53 @@ fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
 }
 
 #[test]
+fn seeded_joined_runs_break_and_scale_like_one_label() {
+    let width = exact_linux::font::width("wwwww");
+    let page = |styles: &str, runs: &[(&str, &str)]| {
+        let mut source =
+            format!("component App:\n  view:\n    column:\n      text width={width} {styles}:\n");
+        for (text, styles) in runs {
+            source += &format!("        text \"{text}\" {styles}\n");
+        }
+        painted(&(source + "      text \"Next\"\n"), (160, 96))
+    };
+    let anywhere = "overflow-wrap=\"anywhere\"";
+    let word = page(anywhere, &[("wwwwwwwwwwww", "")]);
+    assert!(word != page("", &[("wwwwwwwwwwww", "")]));
+    assert!(page(anywhere, &[("wwwwwww", ""), ("wwwww", "")]) == word);
+    // The accent holds on to the space, so the line breaks before both.
+    let accent = page(anywhere, &[("wwwww \u{301}ww", "")]);
+    assert!(page(anywhere, &[("www", ""), ("ww \u{301}w", ""), ("w", "")]) == accent);
+    // Layout took the font from the run that collapses away.
+    let small = page("", &[("ab", "font-size=16")]);
+    assert!(page("", &[(" ", "font-size=16"), ("ab", "font-size=32")]) == small);
+}
+
+#[test]
+fn seeded_a_time_in_a_paragraph_hides_its_fallback() {
+    let page = |fallback: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      text:
+        text "At "
+        time datetime=0 format="timer":
+          text "{fallback}"
+"#
+        );
+        painted(&source, (160, 32))
+    };
+    let shown = page("Soon");
+    assert!(shown == page("Later"));
+    let at = painted(
+        "component App:\n  view:\n    column:\n      text \"At \"\n",
+        (160, 32),
+    );
+    assert!(shown != at, "the time is missing");
+}
+
+#[test]
 fn seeded_fractional_boxes_break_where_layout_measured() {
     let five = exact_linux::font::width("wwwww") as f32;
     // Between snapped edges, the first box is a pixel narrower than the width layout

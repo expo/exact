@@ -244,18 +244,19 @@ impl Labels {
             _ => label.id,
         };
         let meta = view.companion.node(id);
-        // The display companion carries typography on the leaves. The
-        // paragraph owns alignment, overflow and the measured rectangle.
-        let face = label
-            .runs
-            .first()
-            .map_or(meta, |r| view.companion.node(r.id));
+        // Measurement takes the font from the first run of a joined paragraph
+        // and the direction from the paragraph.
+        let face = if label.runs.is_empty() {
+            meta
+        } else {
+            view.companion.node(label.face)
+        };
         let paragraph = face.and_then(|m| m.paragraph);
         let style = Style {
             size: paragraph.filter(|p| p.size > 0.).map_or(16., |p| p.size),
             weight: paragraph.filter(|p| p.weight > 0).map_or(400, |p| p.weight),
             italic: face.is_some_and(|m| m.font_slant != 0),
-            rtl: paragraph.and_then(|p| p.rtl).unwrap_or(false),
+            rtl: meta.and_then(|m| m.paragraph?.rtl).unwrap_or(false),
             space: label.white_space,
             break_words: label.break_words,
         };
@@ -644,3 +645,7 @@ impl Native for Labels {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/labels/cache.rs"]
+mod cache;

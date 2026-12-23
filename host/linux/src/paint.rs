@@ -270,6 +270,8 @@ fn content_width(width: f32, [_, right, _, left]: [f32; 4]) -> u32 {
 #[derive(Clone, Copy)]
 pub struct Label<'a> {
     pub id: u32,
+    /// The node with the font: `id`, or the first run of a joined paragraph.
+    pub face: u32,
     pub text: &'a str,
     pub runs: &'a [Run],
     pub rect: Rect,
@@ -757,6 +759,7 @@ fn node<'scene, const HARDWARE: bool>(
             let runs = joined.as_ref().map_or(&[][..], |p| p.runs.as_slice());
             let label = Label {
                 id,
+                face: joined.as_ref().and_then(|p| p.face).unwrap_or(id),
                 text,
                 rect: Rect::snap(x + l, y + t, w - l - r, h - t - b),
                 width: content_width(w, insets),
@@ -1180,6 +1183,7 @@ fn face<const HARDWARE: bool>(
     };
     let title = |text, rect, ink, white_space| Label {
         id,
+        face: id,
         text,
         rect,
         width: rect.w as u32,
@@ -1364,23 +1368,25 @@ fn lines<const HARDWARE: bool>(
     if rect.y >= clip.rect.y + clip.rect.h {
         return;
     }
-    let scale = text_scale(snapshot, label.runs.first().map_or(label.id, |r| r.id));
+    let scale = text_scale(snapshot, label.face);
     let alignment = snapshot
         .row::<TextStyle>(label.id)
         .map_or(0, |(style, _)| style.alignment);
-    let mut offset = 0;
-    let mut runs = label.runs;
     wrapped_for_paint(label, scale, |line, width, top| {
         let spare = rect.w - (width * scale) as i32;
         let left = rect.x + (spare.max(0) as f32 * font::xalign(alignment, false)) as i32;
-        if runs.is_empty() {
+        if label.runs.is_empty() {
             caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, label.ink);
             return;
         }
-        let end = offset + line.len();
+        // Each line is a slice of the displayed text.
+        let start = line.as_ptr() as usize - label.text.as_ptr() as usize;
+        let end = start + line.len();
+        let first = label.runs.partition_point(|r| r.bytes.end <= start);
+        let runs = label.runs[first..].iter();
         let mut x = left;
-        for run in runs.iter().take_while(|r| r.bytes.start < end) {
-            let part = &label.text[run.bytes.start.max(offset)..run.bytes.end.min(end)];
+        for run in runs.take_while(|r| r.bytes.start < end) {
+            let part = &label.text[run.bytes.start.max(start)..run.bytes.end.min(end)];
             let width = (part.chars().map(|c| font::glyph(c).0).sum::<u32>() * scale) as i32;
             let area = Rect::new(x, top, width, (font::LINE * scale) as i32);
             for &rgba in &run.backgrounds {
@@ -1391,13 +1397,6 @@ fn lines<const HARDWARE: bool>(
             }
             x += width;
         }
-        offset = end;
-        if label.text[end..].starts_with('\n')
-            || !label.white_space.preserves() && label.text[end..].starts_with(' ')
-        {
-            offset += 1;
-        }
-        runs = &runs[runs.partition_point(|r| r.bytes.end <= offset)..];
     });
 }
 

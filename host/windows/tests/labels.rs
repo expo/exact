@@ -175,6 +175,47 @@ mod native {
     }
 
     #[test]
+    fn seeded_directwrite_takes_the_direction_from_the_paragraph() {
+        let page = |first: &str| {
+            render(&format!(
+                r##"component App:
+  view:
+    column width=372 background-color="#ffffff":
+      text width=372 font-size=24:
+        text "אבג" {first}
+        text " and more"
+"##
+            ))
+        };
+        assert!(page("") == page(r#"direction="rtl""#));
+    }
+
+    #[cfg(feature = "quads")]
+    #[test]
+    fn seeded_joined_runs_reach_the_device_or_fall_back_in_order() {
+        for (source, on_device) in [(super::MATCHES, true), (super::STYLED, false)] {
+            let program = compile(source).with_directwrite();
+            let open = || Display::open(&program, (380, 162), 96, || {}).unwrap();
+            let (mut cpu, mut device) = (open(), open());
+            let expected = &show(&mut cpu, Expose).frame;
+            let message = device.targets().capture(Expose);
+            let check = |base: Frame,
+                         quads: Vec<display::paint::Quad>,
+                         _,
+                         text: exact_windows::TextLayer| {
+                assert_eq!(text.len() > 0, on_device);
+                if on_device {
+                    assert!(quads.iter().any(|q| q.rgba == 0x00ff00ff), "missing mark");
+                } else {
+                    assert!(&base == expected);
+                }
+                Ok((base, quads))
+            };
+            device.composed_text(message, None, check).unwrap();
+        }
+    }
+
+    #[test]
     fn seeded_directwrite_keeps_inline_ink_separate_from_backgrounds() {
         let frame = render_at(super::STYLED, (240, 162), 96);
         let (first, rest) = frame.pixels.split_at(240 * 36);

@@ -147,6 +147,7 @@ fn presentation<const SPARSE: bool>(
     core: &exact_core::CoreSession,
     row: &TextNode,
     style: &exact_core::style_ir::ComputedStyle,
+    joins: bool,
     meta: &mut TerminalNodeMeta,
 ) {
     use exact_core::style_ir::literal::{scroll_snap_align_along, scroll_snap_type_axes};
@@ -167,7 +168,8 @@ fn presentation<const SPARSE: bool>(
     meta.text_decoration_line = style.text_decoration_line();
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
-    if let Some(layout) = row.layout.filter(|_| !SPARSE || row.text != "") {
+    // A paragraph of runs has no text of its own, but its direction and wrapping apply.
+    if let Some(layout) = row.layout.filter(|_| !SPARSE || joins || row.text != "") {
         let text = layout.text;
         let size = text.size(layout.font_size);
         let typo = style.measurement_typography().unwrap_or_default();
@@ -732,7 +734,8 @@ where
             if let Some(style) = reader.computed_style(row.id) {
                 opacity = style.opacity();
                 let mut next = TerminalNodeMeta::default();
-                presentation::<SPARSE>(session.core(), row, &style, &mut next);
+                let joins = row.text == "" && prev.paragraph.is_some();
+                presentation::<SPARSE>(session.core(), row, &style, joins, &mut next);
                 if next.paragraph != prev.paragraph
                     || next.snap != prev.snap
                     || next.sticky != prev.sticky
@@ -1176,6 +1179,7 @@ where
         let mut sheets = Vec::new();
         let mut last = BTreeMap::<u32, Arc<TerminalNodeMeta>>::new();
         let plain = TerminalNodeMeta::plain();
+        use exact_scene::Kind;
         let mut append = |item: &exact_scene::Item, row: &TextNode| {
             let node_num = item.node.node;
             let box_size = [item.node.width, item.node.height];
@@ -1251,7 +1255,9 @@ where
             if let Some(style) = reader.computed_style(slot_id) {
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
-                presentation::<SPARSE>(session.core(), row, &style, &mut meta);
+                let joins =
+                    Kind::of(item.node.kind) == Some(Kind::Text) && !item.children.is_empty();
+                presentation::<SPARSE>(session.core(), row, &style, joins, &mut meta);
             }
             let paint =
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));
@@ -1287,7 +1293,7 @@ where
                     companion.insets.insert(node_num, edges);
                 }
             }
-            use exact_scene::{flag, Kind};
+            use exact_scene::flag;
             let active = flag::EDITABLE | flag::FOCUSABLE | flag::PRESSABLE | flag::SCROLLS;
             if SPARSE
                 && Kind::of(item.node.kind) == Some(Kind::Box)
