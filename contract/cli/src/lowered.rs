@@ -253,6 +253,23 @@ pub(crate) fn compile_publication_in(
             );
         }
         sources.allow_web_options = target == Some("web");
+        if let Some(host) = target.filter(|h| *h != "web" && capture == CaptureSites::Admission) {
+            for test in &file.tests {
+                if !test.hosts.is_empty() && !test.hosts.iter().any(|h| h == host) {
+                    continue;
+                }
+                if let Some(step) = test.steps.iter().find(|step| {
+                    matches!(step, contract_syntax::Step::ScreenshotRegion { .. })
+                }) {
+                    let error = contract_lower::LowerError {
+                        id: "screenshot-target",
+                        message: format!("`{host}` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`."),
+                        span: step.span(),
+                    };
+                    return Err(vec![sources.resolve(error.into())]);
+                }
+            }
+        }
         if matches!(target, Some("ios" | "macos")) && file.collections().is_empty() {
             exact_module_schema::local::bind_apple_calls(&mut file, target == Some("ios"));
         }

@@ -265,6 +265,7 @@ pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
             | Step::TapRefusal {
                 form, modifiers, ..
             } => tap_requirement(form, modifiers)?,
+            Step::ScreenshotRegion { .. } => "a screenshot comparison. Run `exact test web`",
             Step::Key { .. } if !is_enter(step) => "keyboard input beyond a single Enter",
             Step::Drag {
                 to: None,
@@ -1197,7 +1198,7 @@ fn configure(client: &Client, step: &Step) -> Result<(), String> {
 }
 
 /// Only a complete Enter can stand for a field submission without a keyboard host.
-fn is_enter(step: &Step) -> bool {
+pub(crate) fn is_enter(step: &Step) -> bool {
     matches!(step, Step::Key { key, phase: None, duration: None, .. } if key == "Enter")
 }
 

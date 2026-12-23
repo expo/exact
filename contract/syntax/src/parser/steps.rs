@@ -5,7 +5,7 @@ use crate::{CallFailure, FetchFailure};
 
 /// The hosts a test's `on` names, as the driver names them.
 const TEST_HOSTS: [&str; 7] = ["web", "macos", "ios", "tvos", "linux", "windows", "android"];
-const EXPECT_READS: &str = "`expect` reads `tree`, `text`, `name`, `drag`, `layout`, `state`, `sent`, `disabled`, `enabled`, `focused`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `perf`, `fetch`, `request`, `no requests`, or `no failures`";
+const EXPECT_READS: &str = "`expect` reads `screenshot`, `tree`, `text`, `name`, `drag`, `layout`, `state`, `sent`, `disabled`, `enabled`, `focused`, `refusal`, `sound`, `midi`, `wakelock`, `mediasession`, `perf`, `fetch`, `request`, `no requests`, or `no failures`";
 
 impl Parser<'_> {
     /// `font "Name" = "path.ttf"`, or a block of `weight [weight] [italic] =
@@ -154,6 +154,7 @@ impl Parser<'_> {
                 span: *span,
             });
         }
+        super::screenshot::check(&steps)?;
         Ok(TestDecl {
             name,
             hosts,
@@ -169,6 +170,7 @@ impl Parser<'_> {
         let steps = self.required_block(span, "`perf`", |p| p.step())?;
         for step in &steps {
             let refused = match step {
+                Step::ScreenshotRegion { .. } => Some("measure the work in `perf` and compare screenshots outside the block".into()),
                 Step::Perf { .. } | Step::ExpectPerf { .. } => Some("a `perf` block measures steps; its `expect perf` lines follow it, and blocks do not nest".to_string()),
                 Step::Rotate { .. } => Some("`rotate` waits for the scene on the wall clock, so it cannot run in a `perf` block".to_string()),
                 Step::Fold { .. } => Some("`fold` waits for the simulator hinge on the wall clock, so it cannot run in a `perf` block".to_string()),
@@ -596,7 +598,7 @@ impl Parser<'_> {
                 return self.err(
                     "syntax-expected-step",
                     format!(
-                    "expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
+                    "expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
                     describe(&other)
                 ),
                 )
@@ -1049,6 +1051,10 @@ impl Parser<'_> {
                 Step::Back { span }
             }
             "perf" => return self.perf_block(span),
+            "remember" => {
+                self.expect_word("screenshot")?;
+                self.screenshot_region(span, false)?
+            }
             "screenshot" => Step::Screenshot {
                 path: self.str_lit("a file name")?,
                 span,
@@ -1071,6 +1077,7 @@ impl Parser<'_> {
                     }
                 };
                 match what.as_str() {
+                    "screenshot" => self.screenshot_region(span, true)?,
                     "drag" => {
                         let target = self.str_lit("a drag source testId")?;
                         let present = self.at_ident("has");
@@ -1301,7 +1308,7 @@ impl Parser<'_> {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                    "expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
+                    "expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
                 ),
                     span,
                 })

@@ -3753,6 +3753,7 @@ dependencies = [
 name = "exact-session"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "caltrain-data",
  "chrono",
  "chrono-tz",
@@ -3798,6 +3799,7 @@ dependencies = [
  "exact-style-api",
  "getrandom 0.4.4",
  "libc",
+ "png",
  "rustix",
  "serde_json",
  "tempfile",

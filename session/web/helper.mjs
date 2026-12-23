@@ -66,6 +66,7 @@ function browserInput(host,verb,id,motion,testing){
     n.onclick||Object.keys(n._events||{}).some(key=>key.startsWith('click:'));
   const eligible=verb==='scroll'?scrolls(horizontal?style.overflowX:style.overflowY):
     verb==='type'?node.matches('input:read-write,textarea:read-write')||node.isContentEditable:
+    verb==='enter'?node.matches('input:read-write[data-submit]')&&node.form:
     actionable(node)||node._eventRun;
   if(node.closest('[inert]'))return {reason:'the control is inert'};
   if(node.matches(':disabled')||node.closest('[aria-disabled="true"]'))return {reason:'the control is disabled'};
@@ -101,6 +102,14 @@ function browserInput(host,verb,id,motion,testing){
     node.addEventListener('click',event=>{
       if(event.isTrusted)receipt.click=true;
     },{signal:events.signal});
+    if(verb==='enter'){
+      node.addEventListener('keydown',event=>{
+        if(event.isTrusted&&event.key==='Enter')receipt.enter=true;
+      },{capture:true,signal:events.signal});
+      node.form.addEventListener('submit',event=>{
+        if(event.isTrusted&&receipt.enter)receipt.submitted=true;
+      },{capture:true,signal:events.signal});
+    }
     for(const kind of ['pointerdown','mousedown','pointerup','mouseup','click','beforeinput','input']){
       addEventListener(kind,event=>{
         if(!event.isTrusted)return;
@@ -154,6 +163,29 @@ async function presented(documentId,op,value){
       if(url!==value||location.pathname+location.search+location.hash!==value)
         throw Error('Expected '+op+' to present '+value+', got '+url+' at '+location.href);
     }
+    if(op==='has')return {at,has:!!host.node(value)};
+    if(op==='screenshot'){
+      const node=host.node(value.test_id);
+      if(!node)return {at,missing:true};
+      const [left,top,width,height]=value.rect;
+      const {boundingClientRect:box,intersectionRect:visible}=await new Promise(resolve=>{
+        const observer=new IntersectionObserver(([entry])=>{observer.disconnect();resolve(entry)});
+        observer.observe(node);
+      });
+      if(host.frame().at.applied!==at.presented||host.node(value.test_id)!==node)continue;
+      const x=box.left+left,y=box.top+top;
+      if(!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})||
+         x<visible.left||y<visible.top||x+width>visible.right||y+height>visible.bottom)
+        return {at,reason:'keep the whole screenshot region inside the visible target'};
+      for(const field of document.querySelectorAll('input[type=password]')){
+        const r=field.getBoundingClientRect();
+        if(x<r.right&&y<r.bottom&&x+width>r.left&&y+height>r.top)
+          return {at,unavailable:'Keep password fields outside the screenshot region'};
+      }
+      // DevTools clips the document. Round the origin once to keep the requested size.
+      const clip={x:Math.round(x+scrollX),y:Math.round(y+scrollY),width,height,scale:1/devicePixelRatio};
+      return {at,clip};
+    }
     if(op==='texts'){
       const node=value&&host.node(value);
       if(!node)return {at,missing:true};
@@ -164,14 +196,15 @@ async function presented(documentId,op,value){
       if(field)return {at,field};
       return {at,texts:host.texts(value)};
     }
-    if(op==='press'||op==='type'){
-      const d=host.delivery,id=op==='press'?value:value.test_id;
+    if(op==='press'||op==='type'||op==='enter'){
+      const d=host.delivery,id=op==='type'?value.test_id:value;
       d?.finish();
       delete host.delivery;
       if(!d?.pointerdown||!d.click||d.missed||d.id!==id){
         const cause=d?.missed||(!d?.click&&d?.origin&&'click from '+d.origin+' did not reach the control');
         return {at,reason:'the target did not receive the trusted press'+(cause?': '+cause:'')};
       }
+      if(op==='enter'&&!d.submitted)return {at,reason:'Enter did not submit the field'};
       if(op==='type'){
         const field=host.node(id);
         if(!field||field!==d.node)return {at,reason:'the edit target changed'};
@@ -190,9 +223,10 @@ async function presented(documentId,op,value){
 async function observe(op,value){
   const found=await evaluate(`(${presented})(${JSON.stringify(documentId)},${JSON.stringify(op)},${JSON.stringify(value)})`);
   at=found.at;
+  if(found.unavailable)throw Error(found.unavailable);
   if(found.secure)throw Error('Cannot compare secure text for '+value+' ('+found.secure+')');
   if(found.field)throw Error('Cannot compare text for `'+value+'` because it contains field `'+found.field+'`. Assert on the field or on the text node directly.');
-  if(found.missing)throw new InputRefusal('expect text',value,'missing mounted target',true);
+  if(found.missing)throw new InputRefusal(op==='texts'?'expect text':op,value.test_id??value,'missing mounted target',true);
   if(found.reason)throw new InputRefusal(op,value.test_id??value,found.reason);
   return found;
 }
@@ -479,6 +513,25 @@ async function act(record,receipt){
   if(op==='set_token'&&value.publication.reopen)return reopenEdit(value.publication.reopen,value.publication.revision,value.offer);
   if(op==='set_token'||op==='set_style')return keepEdit(op,value);
   if(authored&&op==='texts')return {texts:(await observe(op,value)).texts};
+  if(authored&&op==='has')return {has:(await observe(op,value)).has};
+  if(authored&&op==='screenshot'){
+    const before=await observe(op,value);
+    const {data}=await call('Page.captureScreenshot',{clip:before.clip,captureBeyondViewport:false});
+    const after=await observe(op,value);
+    if(before.at.presented!==after.at.presented||JSON.stringify(before.clip)!==JSON.stringify(after.clip))
+      throw Error('The screenshot region changed during capture. Wait for a stable frame.');
+    return {screenshot:data};
+  }
+  if(authored&&op==='enter'){
+    await inputBox('enter',value);
+    await requireFocus(value);
+    const key={key:'Enter',code:'Enter',windowsVirtualKeyCode:13};
+    await call('Input.dispatchKeyEvent',{type:'keyDown',...key,text:'\r'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',...key});
+    await observe(op,value);
+    const {verdict}=await evaluate(surface+'.frame()');
+    return {input:{verdict,through:'platform'}};
+  }
   const kind=op==='type'?'input':'click',before=(await evaluate(surface+'.frame()')).input?.[kind]?.serial||0;
   let secureType;
   switch(op){

@@ -82,6 +82,27 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         .replace("'../../tools/browser/launch.mjs'", &json!(transport).to_string())
         .replace("emit({port:resources()", "resources();writeFileSync('started',readFileSync(join(dir,'resources.json')));emit({port:resources()");
     let (anchor, mutation) = match seed {
+        // The browser publication has no Rust surface. Paint on a real canvas
+        // after the input's submit handler has removed it.
+        "paint" => (
+            "const result=await act(record,receipt);",
+            r#"const result=await act(record,receipt);
+            if(record.enter)await evaluate(`(()=>{
+              const host=document.body.sessionHost, canvas=document.createElement('canvas');
+              canvas.width=400;
+              canvas.height=200;
+              host.node('stage').append(canvas);
+              // Match the opaque input background for the same text antialiasing.
+              const ctx=canvas.getContext('2d',{alpha:false});
+              ctx.fillStyle='white';
+              ctx.fillRect(0,0,canvas.width,canvas.height);
+              ctx.fillStyle='black';
+              ctx.font='600 24px system-ui';
+              const m=ctx.measureText('Hi');
+              const baseline=100+(24+m.fontBoundingBoxAscent-m.fontBoundingBoxDescent)/2;
+              ctx.fillText('Hi',100+Number(host.node('dx').textContent),baseline+Number(host.node('dy').textContent));
+            })()`);"#,
+        ),
         "inert" => (
             "const result=await act(record,receipt);",
             "if(record.press)await evaluate(`document.body.sessionHost.node('top').inert=true`);const result=await act(record,receipt);",
@@ -537,4 +558,83 @@ fn seeded_web_encoded_launch() {
         "",
     );
     assert_eq!(out["exit_code"], 0, "{out}");
+}
+
+#[test]
+#[ignore = "real Chromium input and canvas pixels"]
+fn seeded_web_screenshot_catches_a_one_pixel_shift_after_submit() {
+    let source = r#"component App:
+  state writing = true
+  action put:
+    writing = false
+  view:
+    column:
+      box testId="stage" position="relative" width=400 height=200 margin=12:
+        if writing
+          input aria-label="Words" testId="words" value="Hi" submit=put
+            position="absolute" left=100 top=(100 - 24 * 0.1) height=(24 * 1.2) padding=0 border="none"
+            font-family="system-ui" font-size=24 font-weight=600 line-height=1.2
+      text "DX" testId="dx"
+      text "DY" testId="dy"
+test "handoff" on web:
+  expect text "words" == "Hi"
+  remember screenshot "stage" at 96 88 size 120 40 as typed
+  type "words" key "Enter"
+  expect tree missing "words"
+  expect screenshot "stage" at 96 88 size 120 40 matches typed within 2
+"#;
+    for (dx, dy) in [("0", "0"), ("1", "0"), ("0", "1")] {
+        let case = source.replace("DX", dx).replace("DY", dy);
+        let out = run_files("paint", "App.contract", &[("App.contract", &case)]);
+        let row = &out["result"]["tests"][0];
+        assert_eq!(row["inputs"], json!(["open /", "enter words"]), "{out}");
+        if dx == "0" && dy == "0" {
+            assert_eq!(out["exit_code"], 0, "{out}");
+        } else {
+            assert_eq!(out["findings"][0]["id"], "verify.false", "{out}");
+            assert!(
+                row["failures"][0].as_str().unwrap().contains("typed"),
+                "{out}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "real Chromium screenshot colors and clipping"]
+fn seeded_web_screenshot_checks_each_channel_only_inside_the_crop() {
+    let source = r##"component App:
+  state up = false
+  action change:
+    up = true
+  view:
+    column:
+      box testId="stage" position="relative" width=30 height=30 margin=10 background-color=(up ? "#000000" : "#ffffff"):
+        box position="absolute" left=20 top=10 width=10 height=10 background-color=(up ? "#050302" : "#050300")
+      button "Press" testId="go" press=change
+      input testId="pin" aria-label="PIN" type="password"
+test "channel boundary":
+  remember screenshot "stage" at 20 10 size 10 10 as swatch
+  expect screenshot "stage" at 20 10 size 10 10 matches swatch
+  tap "go"
+  expect screenshot "stage" at 20 10 size 10 10 matches swatch within 2
+  expect screenshot "stage" at 20 10 size 10 10 matches swatch within 1
+test "outside":
+  remember screenshot "stage" at 21 10 size 10 10 as swatch
+test "secure":
+  remember screenshot "pin" at 0 0 size 1 1 as swatch
+"##;
+    let out = run_files("", "Swatch.contract", &[("Swatch.contract", source)]);
+    let findings = &out["findings"];
+    for (i, (line, why)) in [(16, "(0, 0)"), (18, "visible target"), (20, "password")]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(findings[i]["range"]["line"], line, "{out}");
+        assert!(
+            findings[i]["message"].as_str().unwrap().contains(why),
+            "{out}"
+        );
+    }
+    assert_eq!(findings[2]["id"], "verify.incomplete", "{out}");
 }
