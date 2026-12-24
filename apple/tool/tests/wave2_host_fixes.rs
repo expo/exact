@@ -934,6 +934,8 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let bin = tmp.path().join("detail_search");
     let header = root.join("apple/swift/HeaderSearch.swift");
     let controls = root.join("apple/swift/SearchControls.swift");
+    let options = root.join("apple/scene/SearchOptions.swift");
+    let segments = root.join("apple/swift/SearchSegments.swift");
     let field = include_str!("../../swift/Field.swift");
     let offsets = &field[field.find("extension TextInputView {").unwrap()
         ..field.find("extension Snapshot {").unwrap()];
@@ -999,7 +1001,16 @@ extension SessionView {{
     let seed = tmp.path().join("SearchResults.swift");
     fs::write(&seed, &text).unwrap();
     let margins = root.join("apple/swift/ControllerMargins.swift");
-    compile_swift(&[&seed, &header, &controls, &margins, &probe], &[], &bin);
+    let build = |field: &Path| {
+        compile_swift(
+            &[
+                &seed, field, &controls, &options, &segments, &margins, &probe,
+            ],
+            &[],
+            &bin,
+        );
+    };
+    build(&header);
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
@@ -1011,7 +1022,7 @@ extension SessionView {{
         "{out:?}"
     );
     let check_seed = |field: &Path, from: &str, failure: &str| {
-        compile_swift(&[&seed, field, &controls, &margins, &probe], &[], &bin);
+        build(field);
         let result = run_on_sim(&sim, &bin);
         let error = String::from_utf8_lossy(&result.stderr);
         assert!(

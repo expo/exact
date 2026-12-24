@@ -298,6 +298,25 @@ func checkSearchClear() {
   refresh()
   events.searchBar?(bar, selectedScopeButtonIndexDidChange: 0)
   precondition(bar.scopeButtonTitles == nil && host.choices == ["all"])
+  let inline = SearchSegments()
+  host.views[13] = inline
+  inline.apply(host, 13)
+  precondition(Bundle(for: type(of: inline)) == .main)
+  precondition(
+    inline.selectedSegmentIndex == 1 && inline.titleForSegment(at: 0) == "Current Collection")
+  field.text = ""
+  field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+  inline.selectedSegmentIndex = 0
+  inline.sendActions(for: .valueChanged)
+  precondition(host.choices == ["all", "current"], "missing inline choice")
+  precondition(inline.accessibilityLabel == "Search in", "missing inline scope label")
+  precondition(field.markedTextRange.flatMap { field.text(in: $0) } == "かな")
+  field.insertText("仮名")
+  precondition(field.text == "仮名" && field.markedTextRange == nil)
+  host.views[13] = nil
+  inline.selectedSegmentIndex = 1
+  inline.sendActions(for: .valueChanged)
+  precondition(host.choices == ["all", "current"])
   host.edits.removeAll()
   field.text = ""
   let reference = UISearchController(searchResultsController: nil)

@@ -26,6 +26,7 @@ component App:
     term = ""
   action add:
     added = true
+    scope = "current"
   state inline = false
   state events = ""
   action changeQuery(value: string):

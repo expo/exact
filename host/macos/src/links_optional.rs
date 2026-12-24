@@ -966,7 +966,10 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
 }
 "#] else "@inline(__always) func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool { false }\n");
     let scopes = selected.search_controls && selected.form_controls && selected.native_hints;
-    swift_sources!(swift; scopes => [include_str!("../swift/SearchScopes.swift")]);
+    swift_sources!(swift; scopes => [
+        include_str!("../../../apple/scene/SearchOptions.swift"),
+        include_str!("../swift/SearchScopes.swift")
+    ]);
     swift_sources!(swift; selected.nav_chrome && scopes => [r#"@MainActor func macToolbarScopes(_ host: SessionView?, _ id: UInt32, _ enabled: Bool) -> NSControl? {
   guard let host, let scene = host.snapshot else { return nil }
   let control = MacSearchScopes()

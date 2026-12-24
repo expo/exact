@@ -227,6 +227,7 @@ extension ExactMacAppDelegate {
     check(page.stringValue == "" && scopes()?.selectedSegment == 1)
     press("add")
     until("first item") { find("added") != nil && find("add") == nil }
+    check(text("chosen") == "current" && scopes()?.selectedSegment == 0)
     press("swap")
     until("sidebar search") {
       search()?.searchField.window === window

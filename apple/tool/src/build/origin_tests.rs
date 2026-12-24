@@ -929,13 +929,22 @@ fn arrangement_controllers_only_link_for_the_routed_panes_hatch() {
 
 #[test]
 fn search_controls_link_only_with_their_header() {
-    let search = include_str!("../../../../host/macos/tests/mail/search.contract");
+    let search = r#"routes nav:
+  home "/"
+component App:
+  state scope = "all"
+  action choose(value: string):
+    scope = value
+  view:
+    main:
+      header:
+        input id="q" type="search" aria-label="Find"
+        select value=scope change=choose aria-controls="q" aria-label="Scope" toolbarPlacement="search":
+          option "All" value="all"
+"#;
+    let plain = search.replace(" toolbarPlacement=\"search\"", "");
     for placed in [false, true] {
-        let plain = search.replace(" toolbarPlacement=\"search\"", "");
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("app.contract");
-        std::fs::write(&source, if placed { search } else { &plain }).unwrap();
-        let plan = contract::compile_path(&source).unwrap();
+        let plan = contract::compile(if placed { search } else { &plain }).unwrap();
         let mut hooks = super::swift_hooks::SwiftHooks {
             owner: super::swift_hooks::owner_policy(&plan),
             select_control: true,

@@ -101,7 +101,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
         next.text = editor.text
       }
       bind(next, host, scene)
-      syncSearchControls(host, bar, scene, id)
+      syncSearchControls(host, bar, scene)
       applySearchGate(next, scene, node)
       host.fieldFace(id)
       hatchFace(host, id, replacing: editor)
@@ -378,7 +378,7 @@ func prepareHeaderSearch(
       {
         // The header stays covered by native chrome while its route moves
         // behind a detail or becomes interactive again in a separate column.
-        syncSearchControls(host, old.searchBar, scene, id)
+        old.events.syncSearchControls(host, old.searchBar, scene)
         if changed { gates.insert(id) }
         continue
       }
@@ -419,7 +419,7 @@ func prepareHeaderSearch(
     let editor = search.searchBar.searchTextField
     if host.views[id] != nil { host.remove(id) }
     search.events.bind(editor, host, scene)
-    syncSearchControls(host, search.searchBar, scene, id)
+    search.events.syncSearchControls(host, search.searchBar, scene)
     if #available(iOS 16.0, *), search.events.scopes != nil {
       search.scopeBarActivation = .onSearchActivation
     }

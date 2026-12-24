@@ -17,13 +17,12 @@ final class MacSearchScopes: NSSegmentedControl, MacFormControl {
     self.host = host
     nodeId = id
     generation = scene.node(id)?.generation ?? 0
-    let options = scene.children(id)
-    let selected = scene.text(id)
-    if segmentCount != options.count { segmentCount = options.count }
-    for (index, child) in options.enumerated() {
-      setLabel(scene.text(child), forSegment: index)
+    let (titles, selected) = scene.searchOptions(id)
+    if segmentCount != titles.count { segmentCount = titles.count }
+    for (index, title) in titles.enumerated() {
+      setLabel(title, forSegment: index)
     }
-    selectedSegment = options.firstIndex { scene.name($0).utf8.elementsEqual(selected.utf8) } ?? 0
+    selectedSegment = selected
     setAccessibilityLabel(label)
     setAccessibilityIdentifier(testId ?? "")
     isEnabled = !disabled
@@ -33,14 +32,9 @@ final class MacSearchScopes: NSSegmentedControl, MacFormControl {
 
   @objc private func choose() {
     guard isEnabled, let host, let window, window === macInputWindow(host),
-      let scene = host.snapshot, scene.acceptsTarget(nodeId, generation: generation)
+      let scene = host.snapshot, let session = host.session,
+      let value = scene.searchChoice(nodeId, generation, selectedSegment)
     else { return }
-    let options = scene.children(nodeId)
-    guard options.indices.contains(selectedSegment) else { return }
-    let value = scene.name(options[selectedSegment])
-    guard !scene.text(nodeId).utf8.elementsEqual(value.utf8), let session = host.session else {
-      return
-    }
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: nodeId, generation: generation)
     if postAppText(session, target, value, scene) { host.take() }
