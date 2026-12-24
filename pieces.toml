@@ -434,6 +434,7 @@ grow = [
   [27, "Move three stages of the web mutation script to a file of their own. web/src/mutation.rs is near the 1,500-line limit, and several waiting changes add to it."],
   [95, "The web did not honour the AccentColor of a design; its controls, links and fills now take it, in each colour scheme and in a live fragment."],
   [1, "A standalone web app can remember a reader’s language and update labels, the clock and the document language together across navigation and retries, while Windows explains how to let the host choose the language."],
+  [1, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -1577,6 +1578,7 @@ grow = [
   [8, "A UIKit link menu rejects commands from a replaced page even when the new page reuses the same link and destination."],
   [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [7, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [71, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -2473,6 +2475,7 @@ grow = [
   [197, "Existing labels and newly shown rows resolve helper-selected line heights in the active platform scale and keep their layout and saved setting when a write fails."],
   [72, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [97, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [13, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -4604,6 +4607,7 @@ grow = [
   [93, "Read the date, zone, locale and platform for an app (LLP 1271.004 D2)."],
   [206, "A server can compile a Contract once and export stills or video frames with matching pixels and accessibility trees without opening a display."],
   [37, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
+  [76, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -5099,6 +5103,7 @@ grow = [
   [1, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [52, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
