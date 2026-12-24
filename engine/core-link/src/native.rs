@@ -715,6 +715,17 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 }
             }
         } else {
+            // A helper can choose a line height that no single template spells.
+            let known = (id == StyleId::LineHeight)
+                .then(|| exact_core_plan::LineHeights::known(p, &b))
+                .flatten();
+            for (v, _) in known.map(|(values, _)| values).unwrap_or_default() {
+                let decl =
+                    super::style::metric(p, &b, &v, StyleColumn::Web).or_else(|| parse(p, &b, &v));
+                if let (Some(text), true) = (v.as_str(), decl.as_ref().is_some_and(lowers)) {
+                    words.push((key, text.into(), ""));
+                }
+            }
             let lengths = open_lengths(p, &b, index, parse);
             for (v, _) in lengths.fixed {
                 if let Some(text) = v.as_str() {
