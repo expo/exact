@@ -911,6 +911,100 @@ test('only the sending editor observes a save after closing and reopening', () =
 
 const editor = readFileSync(new URL('./routes/conditional-editor.contract', import.meta.url), 'utf8');
 
+test('a conditional editor preserves the last root writer’s refresh on cancellation', async () => {
+  const source = `source read() -> string:
+  url "https://save.example/list"
+source write(title: string) -> string:
+  url "https://save.example/{title}"
+  method "POST"
+component App:
+  resource latest = read() as shape string
+  mutation first as shape string refreshes latest
+  mutation last as shape string refreshes latest
+  state open = true
+  action sendBoth:
+    send first = write("first")
+    send last = write("last")
+  action cancel:
+    last = none
+  view:
+    column:
+      button "Send" press=sendBoth
+      button "Cancel" press=cancel
+      text latest
+      if open:
+        Editor()
+component Editor:
+  mutation saved as shape string
+  action save:
+    send saved = write("editor")
+  view:
+    button "Save" press=save
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://save.example/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const [send, cancel] = document.querySelectorAll('button');
+      exact.deliver(exact.capabilities[0], {status:200, body:'"initial"'});
+      send.click();
+      exact.deliver(exact.capabilities[1], {status:500, body:''});
+      const before = exact.work.length;
+      cancel.click();
+      return [before, exact.cancelled, exact.work.map(w => new URL(w.url).pathname)];
+    })).toEqual([3, [3], ['/list', '/first', '/last', '/list']]);
+  });
+}, 30000);
+
+test('parallel replies from the previous editor leave pending and failed saves alone', async () => {
+  const source = editor.replace('Reply then done', 'Reply parallel').replace('disabled=pending(saved) ', '');
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://example.invalid/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const [edit, save] = document.querySelectorAll('button');
+      save.click();
+      save.click();
+      edit.click();
+      edit.click();
+      document.querySelectorAll('button')[1].click();
+      const reply = (index, status) => {
+        exact.deliver(exact.capabilities[index], {status, body:'{"ok":true}'});
+        return [document.querySelector('[data-testid=status]').textContent, document.querySelector('input').value];
+      };
+      return [reply(0, 500), reply(2, 500), reply(1, 200)];
+    })).toEqual([['true|false|empty', ''], ['false|true|empty', 'retry'], ['false|true|empty', 'retry']]);
+  });
+}, 30000);
+
+test('a detached queued header failure lets the next editor send without running the old handler', async () => {
+  const source = editor.replace('Reply then done', 'Reply queue then done')
+    .replace('    body json', '    header "X-Title" "{title}"\n    body json')
+    .replace('    send saved = store.save(title)', `    send saved = store.save(title)
+    if title == "A":
+      send saved = store.save("bad\\nheader")`);
+  await exerciseSource(source, [['--dev']], async (page, {click, edit}) => {
+    await page.route('https://example.invalid/**', () => {});
+    await page.goto('https://app.test/');
+    await edit('Title').fill('A');
+    await click('Save');
+    await click('Edit');
+    await click('Edit');
+    await edit('Title').fill('B');
+    await click('Save');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const before = exact.work.length;
+      exact.deliver(exact.capabilities[0], {status:200, body:'{"ok":true}'});
+      const titles = exact.work.map(w => new Headers(w.headers).get('X-Title'));
+      return [before, titles, document.querySelector('[data-testid=status]').textContent];
+    })).toEqual([1, ['A', 'B'], 'true|false|empty']);
+    expect(await edit('Title').inputValue()).toBe('B');
+  });
+}, 30000);
+
 test('a login change cannot report an earlier editor’s cancellation in the new editor', async () => {
   const manifest = JSON.parse(readFileSync(new URL('./auth-cookie/app.json', import.meta.url)));
   const source = 'type Account = { state: string, subject: string, error: string }\n' +

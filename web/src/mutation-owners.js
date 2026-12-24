@@ -13,7 +13,7 @@ function detachMutation(key) {
 }
 
 function observed(m, entry) {
-  return entry && entry.number > m.retired;
+  return entry && entry.number > (m.retired ?? 0);
 }
 
 // Detached sends come first, so checking the last send is sufficient.
@@ -22,5 +22,5 @@ function mutationPending(m) {
 }
 
 function withdraw(m) {
-  if (observed(m, m.active.at(-1))) m.active.pop();
+  if (observed(m, m.active.at(-1))) return m.active.pop();
 }
