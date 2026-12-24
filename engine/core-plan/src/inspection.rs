@@ -54,7 +54,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     } else {
         Default::default()
     };
-    for (key, n) in catalog::section_counts(p) {
+    for (key, n) in p.section_counts() {
         if !theme::skips_table(links, key) {
             record(key, n);
         }

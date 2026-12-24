@@ -524,6 +524,10 @@ fn code_selection() -> (bool, bool, bool) {
 }
 
 fn main() {
+    println!(
+        "cargo:rustc-env=EXACT_PLAN_OS={}",
+        std::env::var("CARGO_CFG_TARGET_OS").unwrap()
+    );
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
@@ -967,6 +971,20 @@ fn main() {
     let _ = writeln!(w, "pub const MAGIC: &[u8; 4] = b\"EXPL\";");
     let _ = writeln!(w);
     let _ = writeln!(w, "impl Plan {{");
+    let sections = schema.tables.len() + 3;
+    w.push_str("    /// Admission counts for the linked tables and pools.\n");
+    let _ = writeln!(
+        w,
+        "    pub fn section_counts(&self) -> [(&'static str, usize); {sections}] {{ ["
+    );
+    for t in &schema.tables {
+        let name = &t.name;
+        writeln!(w, r#"("table.{name}", self.{name}.len()),"#).unwrap();
+    }
+    for key in ["strings", "code", "data"] {
+        writeln!(w, r#"("pool.{key}", self.{key}.len()),"#).unwrap();
+    }
+    writeln!(w, "    ] }}").unwrap();
     for t in &schema.tables {
         let p = pascal(&t.name);
         let _ = writeln!(w, "    /// One `{}` row by validated id.", t.name);

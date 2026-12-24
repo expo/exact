@@ -18,6 +18,13 @@ use crate::{Plan, PlanError, ResourcesRow, Value};
 /// The platform names in hatch mask order.
 pub const PLATFORMS: [&str; 7] = ["ios", "tvos", "macos", "web", "linux", "windows", "android"];
 
+/// The product host, including on targets built without the standard library.
+pub const HOST_PLATFORM: &str = if cfg!(target_arch = "wasm32") {
+    "web"
+} else {
+    env!("EXACT_PLAN_OS")
+};
+
 impl Plan {
     /// The publication target shared by all page projections.
     pub fn page_platform(&self) -> Option<&str> {
@@ -35,11 +42,26 @@ impl Plan {
         Ok(())
     }
 
+    fn page_platform_types(&self) -> impl Iterator<Item = crate::TypesId> + '_ {
+        self.resources
+            .iter()
+            .filter(|row| self.str(row.source) == SOURCE)
+            .flat_map(|row| self.type_(row.ty).fields.iter())
+            .map(|id| self.field(id))
+            .filter(|field| self.str(field.name) == "platform")
+            .map(|field| field.ty)
+    }
+
     pub(crate) fn needs_page_target(&self) -> bool {
-        self.page_platform().is_none()
-            && self.resources.iter().any(|r| {
-                self.str(r.source) == SOURCE && self.field_index(r.ty, "platform").is_some()
-            })
+        self.page_platform().is_none() && self.page_platform_types().next().is_some()
+    }
+
+    #[cfg(not(exact_no_page))]
+    fn accepts_page_target(&self, target: &str) -> bool {
+        let mut fields = self.page_platform_types().peekable();
+        PLATFORMS.contains(&target)
+            && fields.peek().is_some()
+            && fields.all(|ty| Value::str(target).conforms(self, ty))
     }
 
     /// Bind a portable page or refuse a publication for another host.
@@ -53,6 +75,9 @@ impl Plan {
                 if !PLATFORMS.contains(&target) {
                     return Err("Choose a supported target to read exactPage().platform");
                 }
+                if !self.accepts_page_target(target) {
+                    return Err("Include this target in the exactPage().platform enum or declare the field as string");
+                }
                 let platform = self.intern(target);
                 self.page_targets.push(crate::PageTargetsRow { platform });
             }
@@ -63,23 +88,7 @@ impl Plan {
     pub(super) fn validate_page_target(&self) -> Result<(), PlanError> {
         #[cfg(not(exact_no_page))]
         if let Some(target) = self.page_platform() {
-            if self.page_targets.len() != 1
-                || !PLATFORMS.contains(&target)
-                || self
-                    .resources
-                    .iter()
-                    .filter(|r| self.str(r.source) == SOURCE)
-                    .any(|r| {
-                        self.type_(r.ty)
-                            .fields
-                            .iter()
-                            .map(|id| self.field(id))
-                            .any(|field| {
-                                self.str(field.name) == "platform"
-                                    && !Value::str(target).conforms(self, field.ty)
-                            })
-                    })
-            {
+            if self.page_targets.len() != 1 || !self.accepts_page_target(target) {
                 return Err(PlanError::BadReference {
                     table: "page_targets",
                     row: 0,
