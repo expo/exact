@@ -1342,8 +1342,7 @@ extension SessionView {
           previous: &lastLayer[key], moved: &moved)
         frameLayer(layer, frame)
       }
-      // Updates may precede their parent. At mount all view boundaries
-      // are known, including a wrapper that just changed tier or rank.
+      // Resolve order at mount because a parent can change tier or rank after its children update.
       if ordering || tail || moved, let snapshot { applyPaintOrder(id, snapshot) }
       mountBoxShadowHook(self, id)
       if framing { syncTransformHook(self, id) }
