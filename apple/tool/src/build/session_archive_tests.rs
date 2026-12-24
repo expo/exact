@@ -158,7 +158,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         );
         assert_eq!(
             flags.contains("exact_no_system_spacing"),
-            !selected.system_spacing
+            !(selected.system_spacing || selected.development)
         );
         assert_eq!(flags.contains("exact_no_live_reads"), !selected.live_reads);
         assert_eq!(flags.contains("exact_no_rereads"), !selected.rereads);

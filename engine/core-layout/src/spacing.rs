@@ -67,6 +67,9 @@ fn edges(meta: &NodeMeta) -> [Edge; 2] {
         }
         let size = style.text.size(style.font_size);
         let [line, laid] = style.system_lines();
+        // `text-box-trim` takes the leading off the first line's top and the last one's bottom.
+        let trimmed = style.typography().text_box_trim() & (side as u8).max(1) != 0;
+        let laid = laid.filter(|_| !trimmed);
         Edge::Text { size, line, laid }
     })
 }

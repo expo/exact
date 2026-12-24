@@ -106,11 +106,22 @@ fn only_apple_hosts_have_the_systems_distances() {
         }
     }
     // A saved plan without its sources is refused too.
-    let saved = compile(&app(r#"column gap="-exact-system""#)).unwrap();
     let path = std::path::Path::new("saved.plan");
-    for (target, fits) in [("ios", true), ("web", false), ("android", false)] {
-        let checked = contract::check_plan_target(&saved, target, None, path);
-        assert_eq!(checked.is_ok(), fits, "{target}: {checked:?}");
+    for gap in [
+        r#""-exact-system""#,
+        r#"(match first(picks) { case some(p) => "-exact-system", case none => "8px" })"#,
+    ] {
+        let source = app(&format!("column gap={gap}")).replacen(
+            "component App:\n",
+            "component App:\n  state picks = [\"a\"]\n",
+            1,
+        );
+        let saved = compile(&source).unwrap_or_else(|e| panic!("{e}"));
+        assert!(exact_core_plan::needs_system_spacing(&saved), "{gap}");
+        for (target, fits) in [("ios", true), ("web", false), ("android", false)] {
+            let checked = contract::check_plan_target(&saved, target, None, path);
+            assert_eq!(checked.is_ok(), fits, "{gap} {target}: {checked:?}");
+        }
     }
     // The word somewhere else in the plan refuses no gap that is computed.
     let counted = r#"component App:

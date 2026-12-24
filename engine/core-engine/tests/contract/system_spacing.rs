@@ -100,6 +100,21 @@ fn a_column_stands_its_boxes_apart_as_swiftui_does() {
     near(shown.apart("caption", "button"), 7.532, CAPTION);
 }
 
+/// A trimmed edge has no leading, which SwiftUI's distance does not count either.
+#[test]
+fn a_trimmed_line_has_no_leading_to_take_off() {
+    for (trim, [above, below]) in [
+        ("trim-start", [0., HEADLINE]),
+        ("trim-end", [HEADLINE, 0.]),
+        ("trim-both", [0., 0.]),
+    ] {
+        let title = format!("text-box-trim=\"{trim}\"");
+        let mut shown = header(r#"gap="-exact-system""#, &title);
+        near(shown.apart("image", "title"), 6.434, above);
+        near(shown.apart("title", "caption"), 2., below + CAPTION);
+    }
+}
+
 /// A session with server data leaves each line to its font, which SwiftUI's height is.
 #[test]
 fn text_with_its_fonts_own_line_has_the_same_distances() {

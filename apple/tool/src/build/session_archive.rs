@@ -116,7 +116,7 @@ impl SessionArchive {
             self.field_defaults,
             self.functions,
             self.live_reads,
-            self.system_spacing,
+            self.system_spacing || self.development,
             self.rereads,
         );
         if self.functions {
