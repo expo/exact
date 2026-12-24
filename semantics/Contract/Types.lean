@@ -1,7 +1,7 @@
 /-
 The type system of Contract, as judgments over the embedding.
 
-These mirror the Rust checker (contract/types/src: `infer` in lib.rs,
+These mirror the Rust checker (contract/types/src: `infer` in inference.rs,
 records.rs, lists.rs, actions.rs, component.rs, checks.rs) for the
 language the semantics gives a meaning to. A judgment is read in two
 scopes: `G`, the component-level names an expression may read (states,

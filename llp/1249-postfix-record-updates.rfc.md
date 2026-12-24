@@ -4,7 +4,7 @@
 **Status:** Implemented and verified (r3, revised after 2-pass panel review), 2026-12-10
 **Scope:** Complete Contract Slate v1's record-update ergonomics deferred from `LLP 1248` by introducing postfix `base with { field: expr, ... }` as the single canonical record-update syntax, retiring `Shape(base, field=expr, ...)` with a 1-turn actionable diagnostic (`P17`), keeping `Shape(field=expr, ...)` as the single nominal constructor, adding zero new Plan opcodes, zero Format-7 digest changes, zero runtime performance regression, and full Lean `Contract.Expr.record` + recorded differential-gate parity. Bare contextually typed `{ field: expr }` literals and unrelated hourly ledger repairs are explicitly excluded from this RFC.
 **Systems:** `contract/syntax/`, `contract/types/`, `contract/analyze/`, `contract/lower/`, `contract/cli/`, `contract/validate/`, `contract/certify/`, `semantics/`, `session/`, `apps/`
-**Governs:** `contract/syntax/src/ast.rs`, `contract/syntax/src/parser/expr.rs`, `contract/syntax/src/fmt_slate.rs`, `contract/types/src/records.rs`, `contract/lower/src/expr.rs`, `contract/lower/src/stmts.rs`, `contract/cli/src/lean.rs`
+**Governs:** `contract/syntax/src/ast.rs`, `contract/syntax/src/ast/expr.rs`, `contract/syntax/src/parser/expr.rs`, `contract/syntax/src/fmt_slate.rs`, `contract/types/src/records.rs`, `contract/lower/src/expr.rs`, `contract/lower/src/expr/records.rs`, `contract/lower/src/stmts.rs`, `contract/cli/src/lean.rs`
 **Related:** LLP 0000, LLP 1035.005.000, LLP 1172 (P9, P11, P13, P15, P17, P19), LLP 1172.013, LLP 1177.010 (W1–W9), LLP 1248
 
 ## Properties

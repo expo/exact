@@ -2,7 +2,7 @@
 The type checker as a program, and the proof that it is sound for the
 judgments of `Contract.Types`: `check p = true → WellTyped p`.
 
-`infer` computes the type `infer` in contract/types/src/lib.rs would, rule
+`infer` computes the type `infer` in contract/types/src/inference.rs would, rule
 for rule (the judgments are syntax-directed, so the checker is their
 reading from left to right). `check` runs it over every body of a program
 in the scope that body is evaluated in. The differential tester
