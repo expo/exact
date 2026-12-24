@@ -355,11 +355,26 @@ where
 
     pub(super) fn displayed(
         &self,
+        target: Target,
+        accepts: impl Fn(&Snapshot, &Target) -> bool,
+    ) -> Option<SlotId> {
+        self.displayed_by(
+            target,
+            |engine, t| accepts(&engine.view.scene.snapshot(), &t),
+            &accepts,
+        )
+    }
+
+    // Each publisher checks its own revision. The mount and any unpublished
+    // route changes belong to the engine.
+    pub(super) fn displayed_by(
+        &self,
         mut target: Target,
+        published: impl FnOnce(&Self, Target) -> bool,
         accepts: impl Fn(&Snapshot, &Target) -> bool,
     ) -> Option<SlotId> {
         let (s, id) = self.shown_node(target.node, target.generation)?;
-        if self.view.status.recovering() || !accepts(&self.view.scene.snapshot(), &target) {
+        if self.view.status.recovering() || !published(self, target) {
             return None;
         }
         if self.view.last.is_some() && self.view.status.offset_only(s.core()) {
