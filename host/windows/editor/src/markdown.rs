@@ -7,7 +7,7 @@ use std::ops::Range;
 
 const CODE: u32 = 0x126553ff;
 const GROUP: usize = 32;
-/// The most text to parse when Return is pressed.
+/// The longest line that Return parses, and the most text that it parses before the line.
 const PARSED: usize = 4096;
 
 #[derive(Clone, Copy)]
@@ -339,7 +339,8 @@ impl Document {
     }
 
     /// The first line to parse for the block that holds `row`. A list can span the file, so a
-    /// long block starts at the first marker that is near enough.
+    /// long block starts at the first line near enough that surely starts something. A table
+    /// row never does, whatever its text looks like.
     fn opening(&self, index: &Index, row: usize) -> usize {
         let text = &self.text;
         let far = text.line_to_byte(row).saturating_sub(PARSED);
@@ -347,7 +348,12 @@ impl Document {
         let near = |line: &usize| text.line_to_byte(*line) >= far;
         let mut lines = (block.max(text.byte_to_line(far))..row).filter(near);
         let marked = |line: &usize| {
-            *line == block || md::starts_marked_block(&crate::content(text.line(*line)).to_string())
+            let source = crate::content(text.line(*line)).to_string();
+            *line == block
+                || !index.in_code_or_table(*line)
+                    && (index.in_code_or_table(*line - 1)
+                        || source.trim_start().starts_with('>')
+                        || md::starts_marked_block(&source))
         };
         lines.find(marked).unwrap_or(row)
     }

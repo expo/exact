@@ -74,7 +74,8 @@ pub(super) fn build(request: &Request, profile: DistributionProfile) -> Outcome 
     if plan.is_some() && cargo.is_none() {
         blockers.push("Cargo is missing. Install Rust and add Cargo to PATH.".into());
     }
-    if plan.is_some() && !providers::linker() {
+    // The build itself lets Cargo try, whose configuration can name a linker elsewhere.
+    if request.flag("plan") && plan.is_some() && !providers::linker() {
         blockers.push(format!(
             "The linker is missing. Install {}.",
             providers::CPP

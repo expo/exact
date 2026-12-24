@@ -137,15 +137,9 @@ pub(super) fn check_shortcut<C: Sources>(
         let flags = NodeType::from_wire(node.node_type)
             .and_then(|ty| exact_scene::kind_of_schema(ty, None))
             .map_or(0, |kind| kind.flags());
-        let is = |b: Option<exact_plan::BindingsRow>, value: exact_plan::Value| {
-            b.and_then(|b| exact_core_plan::literal_value(plan, &b)) == Some(value)
-        };
-        let on = |id| is(prop(plan, &node, id), exact_plan::Value::Bool(true));
-        let display = node_bindings(plan, &node).filter(|b| b.is_style(StyleId::Display));
-        let hidden = on(PropId::AccessibilityElementsHidden)
-            || on(PropId::Inert)
-            || is(display.last(), "none".into());
-        eligible::<C>(flags, hidden)
+        let hidden = prop(plan, &node, PropId::AccessibilityElementsHidden)
+            .and_then(|b| exact_core_plan::literal_value(plan, &b));
+        eligible::<C>(flags, hidden == Some(exact_plan::Value::Bool(true)))
     };
     if !plan.nodes.iter().enumerate().any(|(i, node)| {
         can_answer(plan, &node, key) && mounts.can_mount_through(NodesId(i as u32), allowed)
@@ -167,6 +161,15 @@ fn prop(plan: &Plan, node: &NodesRow, id: PropId) -> Option<exact_plan::Bindings
 fn can_answer(plan: &Plan, node: &NodesRow, key: &str) -> bool {
     use exact_core_plan::{closed_words, handles, literal_value};
     let get = |id| prop(plan, node, id);
+    // Only what the button says of itself is final. A modal route ends the inertness of
+    // its container, and a wide split view shows the placeholder that it hides.
+    let is = |b: Option<exact_plan::BindingsRow>, value: exact_plan::Value| {
+        b.and_then(|b| literal_value(plan, &b)) == Some(value)
+    };
+    let display = node_bindings(plan, node).filter(|b| b.is_style(StyleId::Display));
+    if is(get(PropId::Inert), exact_plan::Value::Bool(true)) || is(display.last(), "none".into()) {
+        return false;
+    }
     let Some(shortcuts) = get(PropId::AccessibilityKeyShortcuts) else {
         return false;
     };

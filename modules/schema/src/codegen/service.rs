@@ -51,7 +51,7 @@ pub(super) fn result(host: &str, op: &OperationDecl) -> Result<String, String> {
     }
     if !op.grants.is_empty() {
         return Err(format!(
-            "unsupported {host} operation {}. Only a present operation can have grants of its own",
+            "unsupported {host} operation {}. Require its grants for the whole module",
             op.name
         ));
     }

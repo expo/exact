@@ -71,6 +71,7 @@ fn seeded_the_plan_of_hello_names_a_missing_linker() {
         .args(["build", "windows", "--plan", "--json"])
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/hello"))
         .env_remove("VCINSTALLDIR")
+        .env_remove("LIB")
         .env("ProgramFiles(x86)", empty.path())
         .output()
         .unwrap();

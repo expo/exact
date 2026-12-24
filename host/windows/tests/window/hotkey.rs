@@ -129,16 +129,15 @@ component Panel:
 #[test]
 fn seeded_a_button_that_nobody_can_reach_reserves_no_shortcut() {
     let button = r#"      button "Add" press=add aria-keyshortcuts="PrintScreen""#;
-    for hides in ["aria-hidden", "inert"] {
-        command(&format!("{button} {hides}=true"), false);
-        command(&format!("      column {hides}=true:\n  {button}"), false);
-        command(&format!("{button} {hides}=false"), true);
+    for hides in ["aria-hidden=true", "inert=true", r#"display="none""#] {
+        command(&format!("{button} {hides}"), false);
     }
-    command(&format!("{button} display=\"none\""), false);
-    command(
-        &format!("      column display=\"none\":\n  {button}"),
-        false,
-    );
+    command(&format!("{button} inert=false"), true);
+    // A modal route is not inert with its container, and a wide split view shows its
+    // placeholder.
+    for hides in ["inert=true", r#"display="none""#] {
+        open::<GRANTED>(&format!("      column {hides}:\n  {button}")).unwrap();
+    }
     // An action can still show these.
     for hides in [
         "aria-hidden=(count == 0)",

@@ -104,6 +104,7 @@ fn burst_needs_the_hostless_reply_schedule() {
             .find(|f| f.message.contains("`burst`"))
             .unwrap_or_else(|| panic!("{command}: {out:?}"));
         assert!(refusal.message.contains("exact test"), "{refusal:?}");
+        assert!(refusal.message.contains("macOS or Linux"), "{refusal:?}");
         assert_eq!(refusal.range.as_ref().unwrap().line, 2);
     }
 }

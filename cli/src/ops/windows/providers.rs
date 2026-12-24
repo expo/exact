@@ -108,7 +108,9 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
 
 /// Whether Visual Studio or its build tools have the C++ compiler and linker.
 pub(in crate::ops) fn linker() -> bool {
-    if !cfg!(windows) || std::env::var_os("VCINSTALLDIR").is_some() {
+    // A developer prompt or a toolchain without an installer sets these.
+    let set = |name| std::env::var_os(name).is_some();
+    if !cfg!(windows) || set("VCINSTALLDIR") || set("LIB") {
         return true;
     }
     // Visual Studio's installer keeps this program at one address.

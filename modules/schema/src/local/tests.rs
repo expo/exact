@@ -548,6 +548,26 @@ fn seeded_linux_provider_needs_its_own_clipboard_grant() {
 }
 
 #[test]
+fn seeded_a_refused_operation_says_what_would_work() {
+    let app = App::new();
+    app.file("app.json", r#"{"packages":["local/board"]}"#);
+    app.file("modules/board/windows/lib.rs", "");
+    app.file(
+        "modules/board/module.contract",
+        "module:\n  requires clipboard.write\n  async copy(text: string) -> bool\n  async names() -> string[]\n",
+    );
+    let mut board = load(&app.0, "local/board", Target::Windows).unwrap();
+    let error = crate::codegen::generate_windows(&board).unwrap_err();
+    assert!(error.contains("names. Return a scalar"), "{error}");
+    assert!(!error.contains("grants"), "{error}");
+    board.operations.retain(|op| op.name == "copy");
+    crate::codegen::generate_windows(&board).unwrap();
+    board.operations[0].grants = board.slices[0].grants.clone();
+    let error = crate::codegen::generate_windows(&board).unwrap_err();
+    assert!(error.contains("whole module"), "{error}");
+}
+
+#[test]
 fn seeded_linux_view_command_requires_a_single_delivery_and_typed_fields() {
     let app = App::new();
     app.file("app.json", r#"{"packages":["local/lens"]}"#);

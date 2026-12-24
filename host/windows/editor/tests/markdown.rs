@@ -182,11 +182,20 @@ fn seeded_enter_splits_or_continues_only_the_current_item() {
         let expected = insert.map(|insert| (at..at, insert.into()));
         assert_eq!(doc.list_break(), expected, "{text}");
     }
-    let long = "5. tea\n".repeat(2000);
-    assert_eq!(
-        at_end(&format!("{long}7. last")).list_break().unwrap().1,
-        "\n8. "
-    );
+    // Only part of a long block is parsed. It starts at no table row and at a quote.
+    let list = "5. tea\n".repeat(2000);
+    let table = "a | b\n--- | ---\n".to_owned() + &"tea | 1\n".repeat(1000);
+    let prose = "tea and more tea ".repeat(300);
+    for (text, insert) in [
+        (format!("{list}7. last"), Some("\n8. ")),
+        (format!("{table}# tag | 2\ntea | 3\n2. next"), Some("\n3. ")),
+        (format!("{table}- tag | 2\n~~~ | 3\n- next"), Some("\n- ")),
+        (format!("{prose}\n> Released in\n> 2024."), Some("\n> ")),
+    ] {
+        let doc = at_end(&text);
+        let inserted = doc.list_break().map(|(_, text)| text);
+        assert_eq!(inserted.as_deref(), insert, "{}", &text[text.len() - 40..]);
+    }
     let mut task = at_end("- [ ] tea");
     task.set_limit(task.units() + 6);
     assert_eq!(task.list_break(), None);
