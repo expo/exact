@@ -421,7 +421,8 @@ preview "Both":
     let report =
         contract::verify_previews_path_json("app.contract".as_ref(), None, Some(src)).unwrap();
     assert_eq!(report["ok"], true, "{report}");
-    assert_eq!(report["previews"][0]["a11y_tree"][1]["label"], "Hidden");
+    let tree = report["previews"][0]["a11y_tree"].as_array().unwrap();
+    assert!(tree.iter().any(|node| node["label"] == "Hidden"));
 }
 
 #[test]

@@ -141,6 +141,21 @@ preview "Standalone":
 }
 
 #[test]
+fn a_root_inject_default_cannot_replace_the_row_of_a_list_request() {
+    let gate = |inject: &str| {
+        let source = format!(
+            "component App:\n  inject:\n    {inject}: number = 1\n  state ids = [0, 2]\n  resource r = src(i) for i in ids when i > 0 key=i as shape string\n  view:\n    text \"x\"\n"
+        );
+        let root = super::expand(&crate::parse(&source).unwrap()).unwrap().root;
+        let gate = root.resources[0].gate.clone().unwrap();
+        gate.walk()
+            .any(|e| matches!(e, Expr::Ident(n, _) if n == "i"))
+    };
+    assert!(gate("other"));
+    assert!(gate("i"));
+}
+
+#[test]
 fn an_inject_read_twice_in_one_binding_is_evaluated_once() {
     // Only the fill sees the range. The next sibling reads the wrapper's list.
     let calls = range_calls(
