@@ -181,7 +181,7 @@ Which packages and native modules the app links, and how each is configured.
 
 ## Module capabilities
 
-List the capabilities your operations require in `grants`. For `app.contract`, `exact check` reports missing grants (`manifest-grant-missing`) for each of `web`, `ios`, `macos`, `android` and `linux` configured under `host` in `app.json`. Even an empty object such as `"ios": {}` selects that host.
+List the capabilities your operations require in `grants`. For `app.contract`, `exact check` reports missing grants (`manifest-grant-missing`) for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` configured under `host` in `app.json`. Even an empty object such as `"ios": {}` selects that host.
 
 If the entry file has another name or none of those hosts is configured, a check without a target can pass with a missing grant. Name a target to check it alone, as in `exact check ios`. With no target, `exact check --strict` also checks the preview used by `exact open` and `exact test`. The [security philosophy](../../security-philosophy.md) describes what grants enforce today.
 
@@ -422,7 +422,7 @@ Per-platform host settings, how people install the app and where its updates com
 
 | Key | Value | What it does |
 |---|---|---|
-| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. The schema accepts `head`, `csp` and `cspReportOnly` in `host.web`. Static builds accept local stylesheet links and deferred scripts in `head`. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.ios` also takes `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage`, `appClip`, `associatedDomains`, `backgroundModes` and `urlSchemes`; raw `host.ios.infoPlist` and `host.ios.entitlements` dictionaries are refused (use typed fields and grants). `host.macos` takes `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `workspace`, `prewarmReader` and `workerEngine`. `host.windows` takes `window`, and `windows`, `linux` and `android` accept `painter`. |
+| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. The schema accepts `head`, `csp` and `cspReportOnly` in `host.web`. Static builds accept local stylesheet links and deferred scripts in `head`. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.ios` also takes `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage`, `appClip`, `associatedDomains`, `backgroundModes`, `urlSchemes`, `localNetworking` (the local network usage text; setting it also defaults `appTransportSecurity.allowsLocalNetworking` to `true`) and `appTransportSecurity` (`allowsLocalNetworking` lifts the iOS block on plain HTTP to local hosts and `allowsArbitraryLoads` to any host; `exact:http` still requires HTTPS outside loopback); raw `host.ios.infoPlist` and `host.ios.entitlements` dictionaries are refused (use typed fields and grants). `host.macos` takes `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `workspace`, `prewarmReader` and `workerEngine`. `host.windows` takes `window`, and `windows`, `linux` and `android` accept `painter`. |
 | `install` | object | How people install the app, under `web`, `ios` and `macos`: `methods` (each a `kind`, such as `browser`, `testflight`, `app-store`, `download` or `terminal`, and a `url`), an optional `recommended` method and further `urls`. |
 | `deploy` | object | Where the app's updates come from and how they apply: `channel`, `channels`, `signing` (`keys`, `key`), `activate` (`next-launch`, `app-decides` or `immediate`) and per-platform `store`. It is policy, never identity. |
 | `toolchain` | content hash | Written by the toolchain: the web toolchain archive the app is pinned to. |
@@ -460,7 +460,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Run visible buttons' `aria-keyshortcuts` in the current document or modal: `in_editors` chords also act in text fields, `repeat` chords on a held key, and `when_hidden` names buttons whose shortcuts work while hidden. |
 | `web_source_worker` | worker name | A worker in `modules/web` that a live Markdown reader with app sources runs in. |
 | `web_styled_markdown` | boolean | Draw inserted Markdown fields as styled text with source offsets and local undo. |
-| `web_tooltips` | object | How manual tooltips show: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. |
+| `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS uses only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |
 | `web_worlds` | object | Built game directories inside the app, by Contract canvas surface name. |
 
 ### Paths another site serves

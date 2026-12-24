@@ -83,7 +83,7 @@ others are called as functions.
 | `searchParam(entry, name)` | String | `searchParam(top(push(nav, "/item/7?tab=notes")), "tab")` is `"notes"` |
 | `fragment(entry)` | String: what the entry's location had after `#`, fragment-encoded as the browser's `hash` is, `""` when none. It is no part of the screen: `/item/7#moves` is the visit to `/item/7`, and a `push`, `replace` or `go` that changes only the fragment changes it on that visit. Written as `path("item", id) + "#moves"`, or `href="#moves"` on a `link` to the screen shown. On the web, a session that reads `fragment(entry)` looks for the matching `id` as content arrives. A missing target leaves the reader in place on the same visit. Native hosts fall back to the top of the route. | `fragment(top(push(nav, "/item/7#moves")))` is `"moves"` |
 | `sharedFiles(entry, name)` | `SharedFiles`: `{files: Picked[], dropped, pending}`, the files a received share carried, by the token in the entry's `name` parameter; `pending` counts those still being copied, and a token the host did not set this launch answers no files | `sharedFiles(top(nav), "files").files.length` is the count of shared files that have landed |
-| `t("key", name=value, …)` | Looks up text using the launch locale on iOS, Android, macOS and Linux, and the browser's language on the web. | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
+| `t("key", name=value, …)` | Looks up text using the launch locale on iOS, Android, macOS and Linux, and the browser's language on the web. On macOS, an action can call [`setLocale`](#formatting-by-locale) to change the language `t` uses for the current session. | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
@@ -119,7 +119,14 @@ an open one is included when it matches. A wide split list is included only
 where the host presents it (on the web); native hosts hide the unselected route.
 
 The router functions (`open` through `sharedFiles`) and `encodeRouteSegment`
-exist only in an app with a `routes` declaration.
+exist only in an app with a `routes` declaration. In an app with a `split`
+route, `splitCollapsed(router, "split")` returns whether that split shows one
+column (for example, `splitCollapsed(nav, "home")` is `true` when the panes
+share one column). The second argument is the literal name of a declared
+`split` route. It works on macOS, Linux, standalone iOS builds and apps with
+their own Windows host; `exact check windows` and `exact build windows` refuse
+it, as do Android, tvOS and the web. Root state initializers and route guards
+cannot read it, even through a function or a `derive`.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
