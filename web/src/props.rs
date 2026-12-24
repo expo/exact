@@ -704,6 +704,11 @@ pub(crate) fn attribute(
         _ => value.as_str().ok_or_else(bad)?.to_string(),
     };
     let text = printer.static_text(plan, text, namespace)?;
+    if id == PropId::AccessibilityKeyShortcuts && text.contains("Mod") {
+        if let Some(plan) = plan {
+            return Ok(crate::shortcuts::markup(plan, &text));
+        }
+    }
     Ok(html_attribute(name, &text))
 }
 
@@ -1066,6 +1071,11 @@ pub(crate) fn expression_scoped(
         value = idref::field::live(plan, site, value);
     }
     let value = value.as_str();
+    if id == PropId::AccessibilityKeyShortcuts {
+        if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
+            return Ok(script_attribute("aria-keyshortcuts", &keys));
+        }
+    }
     if id == PropId::AccessibilityRole {
         if let Some(role) = crate::press_keys::role_props(plan, site, code, value) {
             return Ok(role);
@@ -1280,32 +1290,6 @@ pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usiz
         }
     }
     Ok(content)
-}
-
-impl MountedIds {
-    // A reference can precede its target, including in another root.
-    pub(super) fn check(
-        &self,
-        runner: &exact_core_engine::DevStyleSnapshot,
-        census: &mut crate::census::Census,
-    ) {
-        for (name, &(count, site, id)) in &self.names {
-            if count > 1 {
-                census.refuse(
-                    super::property_owner(runner, site, id),
-                    format!("id {name:?} matches {count} elements; give each target a distinct id"),
-                );
-            }
-        }
-        for (name, site, id) in &self.references {
-            if !self.names.contains_key(name) {
-                census.refuse(
-                    super::property_owner(runner, *site, *id),
-                    idref::nonconstant(),
-                );
-            }
-        }
-    }
 }
 
 pub(crate) fn attribute_at(
