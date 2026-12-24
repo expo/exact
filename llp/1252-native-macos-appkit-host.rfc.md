@@ -3493,7 +3493,9 @@ room AppKit needs to tighten the title and place the ellipsis.
 
 Measure height and baseline from the visible lines. A fallback font in
 the first line can change both, while one beyond the clamp must change
-neither. For one-line titles, try a frame first if the first 64 UTF-8
+neither. Publish the baseline on the whole point where AppKit and Core
+Text draw the line: round the ascent and descent, then center them in
+the line height with a half point upwards. For one-line titles, try a frame first if the first 64 UTF-8
 bytes contain non-ASCII text. This bounds the cost of choosing which
 measurement to try. On the line path reuse an overflowing line only
 when it has one glyph run. For mixed runs use the visible frame.
