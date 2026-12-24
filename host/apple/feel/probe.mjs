@@ -110,7 +110,7 @@ export async function play({ touches, tracePath, steps = '', at = null, script =
     const target = view?.window ?? scan;
     if (!target?.screen || !target.fixed) throw new Error('Cannot aim the gesture until the key window has a screen.');
     const [a, b, c, d, tx, ty] = target.fixed;
-    return { display: target.screen, statusBar: target.statusBar, fixed: (x, y) => [a * x + c * y + tx, b * x + d * y + ty] };
+    return { display: target.screen, statusBar: target.statusBar, frame: view?.frame, fixed: (x, y) => [a * x + c * y + tx, b * x + d * y + ty] };
   };
   const gestures = [];
   const fail = (what, r) => { if (r.error) throw new Error(`${what}: ${r.error}`); return r; };
@@ -180,9 +180,12 @@ export async function play({ touches, tracePath, steps = '', at = null, script =
     const statusBar = async (name = 'status-bar') => {
       const target = aim();
       if (!target.statusBar) return say('no visible status bar: skipping the tap');
-      // The left may hold the back-to-app breadcrumb, which leaves the app.
-      const [x, y, w, h] = target.statusBar;
-      await tap(name, [Math.round(x + w * 0.8), Math.round(y + h / 2)], target);
+      // On a split screen the tap goes to the pane under it. Stay near the
+      // right of the list to avoid the back-to-app breadcrumb on the left.
+      const [x, y, w, h] = target.statusBar, [start, , width] = target.frame;
+      const left = Math.max(x, start), right = Math.min(x + w, start + width);
+      if (right <= left) return say('no status bar above the list: skipping the tap');
+      await tap(name, [Math.round(left + (right - left) * 0.8), Math.round(y + h / 2)], target);
       await rest(4000);
     };
     const pull = async () => {

@@ -107,8 +107,8 @@ The gestures, all real HID touches through XCTest's synthesizer:
 3. flings up at 8,000 pt/s, 1.2 s apart, until the list is back at the top (blanks sampled); the last meets the
    top with momentum;
 4. a pull 240 pt past the top, held, released;
-5. a fling down at 3,000 pt/s, then a tap on the right of the status bar if visible. The left may hold the
-   back-to-app breadcrumb, which leaves the app.
+5. a fling down at 3,000 pt/s, then a tap on the visible status bar above the list. The tap stays near the right
+   edge of the pane to avoid the back-to-app breadcrumb on the left.
 6. a fling down at 4,000 pt/s and, 200 ms after the lift, a tap in the middle of the list;
 7. on a horizontal list in the list (a carousel: a shown scroll view whose content is at least 1.5 × its width + 100
    pt and no taller than it, whole in the list's viewport; the widest, met within eight slow drags down the list),

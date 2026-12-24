@@ -75,9 +75,10 @@ test('a floating key window does not shift the underlying list or its status bar
   expect(touches.find((t) => t.op === 'tap')).toMatchObject({ screen: [373, 27] });
 });
 
-test('the open Duo taps inside the two-point status bar and skips a hidden bar', async () => {
-  const tap = async (statusBar) => (await probe({ ...open, statusBar, views: [list] })).find((t) => t.op === 'tap');
-  expect(await tap([0, 0, 951, 2])).toMatchObject({ point: [761, 1], screen: [1, 190] });
+test('the open Duo taps the two-point bar over the list and skips a hidden bar', async () => {
+  const pane = { ...list, frame: [0, 0, 475.67, 669] };
+  const tap = async (statusBar) => (await probe({ ...open, statusBar, views: [pane] })).find((t) => t.op === 'tap');
+  expect(await tap([0, 0, 951, 2])).toMatchObject({ point: [381, 1], screen: [1, 570] });
   expect(await tap(null)).toBeUndefined();
 });
 
