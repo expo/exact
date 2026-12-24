@@ -13,7 +13,9 @@ func syncMacRouteDividers(_ host: SessionView, _ snapshot: Snapshot) {
     else { continue }
     let pane = page.convert(page.bounds, to: host)
     let edge = host.userInterfaceLayoutDirection == .rightToLeft ? pane.minX : pane.maxX
-    guard !pane.isEmpty, edge > 0, edge < host.bounds.width else { continue }
+    guard pane.width > 0, pane.minY < host.bounds.maxY, edge > 0, edge < host.bounds.width else {
+      continue
+    }
     let divider =
       old.firstIndex { $0.route == entry.route }.map { old.remove(at: $0) } ?? MacRouteDivider()
     divider.route = entry.route
@@ -40,7 +42,10 @@ private final class MacRouteDivider: MacDividers {
     let maxWidth = MacPaneResize.width(
       proposal: spec.2, total: host.bounds.width, other: 0, min: spec.1, max: spec.2, reserve: 240)
     limits = spec.1...maxWidth
-    frame = CGRect(x: edge - Self.reach, y: pane.minY, width: 2 * Self.reach, height: pane.height)
+    // A route can be just one line of text. Its divider spans the column.
+    frame = CGRect(
+      x: edge - Self.reach, y: pane.minY, width: 2 * Self.reach,
+      height: host.bounds.maxY - pane.minY)
     if host.subviews.last !== self { host.addSubview(self, positioned: .above, relativeTo: nil) }
     setAccessibilityElement(true)
     setAccessibilityRole(.splitter)

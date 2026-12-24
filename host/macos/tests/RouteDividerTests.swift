@@ -11,7 +11,7 @@ struct Snapshot {
 
 @MainActor func macSetSplitWidth(_ host: SessionView, _ route: UInt32, _ width: UInt32) -> Int32 {
   precondition(route == 1)
-  host.views[1]?.setFrameSize(NSSize(width: Int(width), height: 600))
+  host.views[1]?.setFrameSize(NSSize(width: Int(width), height: 16))
   return 1
 }
 
@@ -44,7 +44,9 @@ struct RouteDividerTests {
     host.addSubview(host.article)
     _ = macSetSplitWidth(host, 1, 440)
     host.take()
-    let divider = host.hitTest(NSPoint(x: 440, y: 200)) as! MacDividers
+    guard let divider = host.hitTest(NSPoint(x: 440, y: 200)) as? MacDividers else {
+      preconditionFailure("The divider must reach below the library link")
+    }
     func mouse(_ type: NSEvent.EventType, _ x: CGFloat, clicks: Int = 1) {
       let event = NSEvent.mouseEvent(
         with: type, location: NSPoint(x: x, y: 200),
