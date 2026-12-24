@@ -207,7 +207,15 @@ pub(super) fn browser_refusal(
     if !manifest?.lists_package(exact_module_schema::local::browser::PACKAGE_ID) {
         return None;
     }
-    let checked = check_source(request, "app.contract", false, None);
+    let target = "app.contract";
+    let path = request.cwd.join(target);
+    let report = contract::check_path(&path);
+    // Only target admission should precede host-pack and signing requirements.
+    // Apple plans have no signing prerequisite and still report source errors.
+    if !report.ok && (request.host == Some("android") || !request.flag("plan")) {
+        return None;
+    }
+    let checked = check_report(request, target, path, None, report);
     (exact_op::Verdict::of(&checked.findings, request.flag("strict")) != exact_op::Verdict::Pass)
         .then(|| Outcome::refused(checked.findings))
 }
@@ -266,7 +274,7 @@ pub(super) fn check_source(
     let mut session = overlays;
     let path = request.cwd.join(target);
 
-    let mut report = if let Some(session) = session.as_mut() {
+    let report = if let Some(session) = session.as_mut() {
         let source = session
             .contract_overlay(&path)
             .map(str::to_owned)
@@ -285,6 +293,16 @@ pub(super) fn check_source(
         contract::check_path(&path)
     };
 
+    check_report(request, target, path, session, report)
+}
+
+fn check_report(
+    request: &Request,
+    target: &str,
+    path: std::path::PathBuf,
+    mut session: Option<contract::CompileSession>,
+    mut report: contract::CheckReport,
+) -> Outcome {
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut target_findings = Vec::new();
     let preview = request.host.is_none() && request.flag("strict");

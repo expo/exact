@@ -1262,6 +1262,21 @@ component App:",
         .unwrap()
         .message
         .contains("send"));
+
+    let unused = [
+        files[0],
+        (
+            "app.contract",
+            b"component App:\n  view:\n    text missingName\n",
+        ),
+    ];
+    let (out, _) = run("exact build ios --sdk device", &unused);
+    assert_eq!(out.findings[0].id, "build.signing-unavailable");
+    if !cfg!(windows) {
+        let (out, _) = run("exact build android --host-pack stage", &unused);
+        assert_eq!(out.exit_code, 2, "{:?}", out.findings);
+        assert!(out.findings[0].message.contains("Windows"));
+    }
 }
 
 #[test]

@@ -48,15 +48,20 @@ private class Press(val url: String = "https://example.org/") : Continuation<Bro
 
 fun main() {
     for (url in listOf("https://example.org:abc/", "http://:80/", "https://example.org:-1",
+            "https://example.org:80:443/", "https://example.org:99999999999/", "https://[::1]:99999999999/",
             "https://example.org:65536", "https://[::gg]/", "file:///private", "http://a b",
             "https://example.org:+1", "https://[::1]:65536/", "https://@/", "http://bad|host/")) {
         with(Press(url)) {
             press()
             drain()
-            check(reply?.isFailure == true && activity.started.isEmpty()) { url }
+            val error = reply?.exceptionOrNull()
+            check(error is IllegalArgumentException && error !is NumberFormatException) { "$url: $reply" }
+            check(activity.started.isEmpty()) { url }
         }
     }
     for (url in listOf("https://[::1]/", "https://例え.test:0/article", "https://a_b.example.org/",
+            "https://example.org:/path", "https://example.org:00000000000000/", "https://[::1]:65535/",
+            "https://[::1]:/", "https://example.org:00000000000065535/",
             "https://example.org/a[1]?q={x}^\"#a|b", "http://example.org?q=x|y",
             "https://user@example.org:65535#x|y")) {
         with(Press(url)) {

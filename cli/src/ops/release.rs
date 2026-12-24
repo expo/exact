@@ -1127,8 +1127,10 @@ fn build_macos(
             "notarization requires --profile direct, --sign-identity and a named Keychain profile",
         );
     }
-    if let Some(refusal) = super::check::browser_refusal(request, manifest) {
-        return refusal;
+    if plan_only || !cfg!(target_os = "macos") {
+        if let Some(refusal) = super::check::browser_refusal(request, manifest) {
+            return refusal;
+        }
     }
     let mode = match plan_host(ReleasePlatform::Macos, None, None) {
         Ok(m) => Some(m),

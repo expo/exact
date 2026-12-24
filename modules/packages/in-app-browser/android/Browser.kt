@@ -15,14 +15,17 @@ internal suspend fun openBrowser(context: ExactModuleContext, url: String): Brow
     require(scheme == "http" || scheme == "https")
     // Check the authority without applying URI's escaping rules to the path, query or fragment.
     val server = requireNotNull(uri.encodedAuthority).substringAfterLast('@')
-    if (server.startsWith('[')) {
-        val address = URI.create("$scheme://$server")
-        require(address.host != null && address.port <= 65535)
+    val separator = server.indexOf(':', server.lastIndexOf(']') + 1)
+    val host = if (separator < 0) server else server.substring(0, separator)
+    if (host.startsWith('[')) {
+        require(URI.create("$scheme://$host").host != null)
     } else {
-        val host = IDN.toASCII(server.substringBefore(':'))
-        require(host.isNotEmpty() && host.all { it.isLetterOrDigit() || it in ".-_" })
-        val port = server.substringAfter(':', "")
-        require(port.isEmpty() || port.all { it in '0'..'9' } && port.toInt() <= 65535)
+        val ascii = IDN.toASCII(host)
+        require(ascii.isNotEmpty() && ascii.all { it.isLetterOrDigit() || it in ".-_" })
+    }
+    if (separator >= 0) {
+        val port = server.substring(separator + 1)
+        require(port.isEmpty() || port.all { it in '0'..'9' } && port.toIntOrNull() in 0..65535)
     }
 
     val manager = checkNotNull(context.androidContext).packageManager
