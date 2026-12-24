@@ -12,7 +12,7 @@ pub(super) fn check_support(missing: &exact_core_plan::Counts) -> Result<(), Str
         return Err("Linux cannot report compositionend. Use submit instead.".into());
     }
     if !missing.is_empty() {
-        return Err(format!("Linux engine does not admit {missing:?}"));
+        return Err(format!("Remove {missing:?} from the Linux entry"));
     }
     Ok(())
 }
