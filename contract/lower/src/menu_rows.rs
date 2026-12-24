@@ -45,7 +45,8 @@ impl Parent {
         button: bool,
         attrs: &[Attr],
     ) -> (Option<Self>, Option<&'static str>) {
-        let next = if (tag == "dialog" && literal(attrs, "role") == Some("alertdialog"))
+        let next = if ((tag == "dialog" || has(attrs, "popover"))
+            && literal(attrs, "role") == Some("alertdialog"))
             || (parent == Some(Self::Alert) && literal(attrs, "alertPart") == Some("actions"))
         {
             Some(Self::Alert)

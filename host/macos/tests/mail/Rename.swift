@@ -106,6 +106,17 @@ extension ExactMacAppDelegate {
     until("change before Save") { host.snapshot?.text(find("saved")!) == "Review" }
 
     let deferred = open("Review", button: "commit", fieldID: "pending")
+    let save = action("Save")
+    precondition(host.performAccessiblePress(find("toggle")!))
+    key("\r", 36)
+    until("disabling turn before Return") {
+      !save.isEnabled || window.attachedSheet == nil
+    }
+    guard dialogs.openDialogCount == 1, !save.isEnabled else {
+      fatalError("Return dismissed the prompt during a pending disable")
+    }
+    precondition(host.performAccessiblePress(find("toggle")!))
+    until("re-enabled Save") { save.isEnabled }
     deferred.selectAll(nil)
     deferred.deleteBackward(nil)
     precondition(action("Save").isEnabled)

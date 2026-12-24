@@ -38,6 +38,23 @@ fn return_uses_the_enabled_default_alert_action() -> Result<()> {
         button "Delete" press=remove destructive=true commandfor="discard" command="close"
         button "Weiter bearbeiten" commandfor="discard" command="close" -exact-return-presses="default" disabled=actionDisabled
       button "Enable action" press=enableAction
+      button "Rename" commandfor="rename" command="show-modal" testId="rename"
+      dialog id="rename" role="alertdialog" aria-label="Rename":
+        input value=draft change=edit aria-label="Name"
+        button "Cancel" commandfor="rename" command="close"
+        button "Save" press=save commandfor="rename" command="close" -exact-return-presses="default" disabled=(draft == "A1")
+      button "Live" commandfor="live" command="show-modal" testId="live"
+      dialog id="live" role="alertdialog" aria-label="Rename while typing":
+        input bind=draft aria-label="Name"
+        button "Cancel" commandfor="live" command="close"
+        button "Save" press=save commandfor="live" command="close" -exact-return-presses="default" disabled=(draft == "A1")
+      text saved testId="saved"
+  state draft = "A"
+  state saved = "old"
+  action edit(value: string):
+    draft = value
+  action save:
+    saved = draft
   action enableAction:
     actionDisabled = false
 "#);

@@ -826,14 +826,14 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
     prompt.actions.contains(where: \.preferred)
   else { return false }
   guard host.commitActiveFieldDraft(for: id) else { return true }
-  // The edit can disable Save or retire this prompt. A worker can publish it later.
+  // Any pending turn can disable Save, even if the field itself has settled.
   let draft = editor.string
   func pressWhenReady() {
     guard dialogs.ownsAlert(prompt), sheet.firstResponder === editor,
       host.snapshot?.node(id)?.generation == node.generation,
       !editor.hasMarkedText(), macSameUTF8(editor.string, draft)
     else { return }
-    if !macFieldSettled(host, node) && !macEditsSettled(host, includingModules: false) {
+    if !macEditsSettled(host, includingModules: false) {
       guard !host.retired, host.sessionError().isEmpty else { return }
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2)) { pressWhenReady() }
     } else if let button = sheet.defaultButtonCell?.controlView as? NSButton, button.isEnabled {

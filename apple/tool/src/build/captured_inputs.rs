@@ -274,6 +274,7 @@ pub(super) struct FieldEntries {
     pub selected: Option<CapturedInputs>,
     pub companion: bool,
     pub submit: bool,
+    pub prompt_return: bool,
     pub completion: bool,
     pub commands: bool,
     pub autofocus: bool,
@@ -390,10 +391,15 @@ pub(super) fn emit_field_entries(
     };
     let capture = (fields.secure && fields.shown).then(|| format!("{post}text_with_capture"));
     emit_field_capture(header, swift, fields.shown, capture, fields.submit);
-    if fields.completion && !fields.canvas && !fields.companion {
+    let completion = fields.completion && !fields.canvas && !fields.companion;
+    sources.swift(fields.prompt_return, "swift/PromptReturn");
+    sources.swift(
+        !fields.submit && (completion || fields.prompt_return),
+        "swift/FieldCompletionReturn",
+    );
+    if completion {
         assert!(fields.shown);
         sources.push(root.join("apple/swift/FieldCompletion.swift"));
-        sources.swift(!fields.submit, "swift/FieldCompletionReturn");
         let clock = fields.selected.is_some_and(|inputs| inputs.clock);
         emit_field_completion_entries(header, swift, clock);
     }

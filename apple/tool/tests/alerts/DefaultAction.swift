@@ -29,4 +29,29 @@ final class Observe: XCTestCase {
     XCTAssertTrue(delete.waitForNonExistence(timeout: 4))
     XCTAssertEqual(app.staticTexts["state"].label, "remove|2")
   }
+
+  func testReturnChecksTheEditedName() {
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.apple-alerts-core.release")
+    for prompt in ["rename", "live"] {
+      app.launch()
+      app.typeKey("j", modifierFlags: [])
+      app.buttons[prompt].tap()
+      let field = app.alerts.textFields.firstMatch
+      let save = app.alerts.buttons["Save"].firstMatch
+      XCTAssertTrue(save.isEnabled)
+      field.tap()
+      field.typeText("1")
+      XCTAssertEqual(field.value as? String, "A1")
+      XCTAssertEqual(save.isEnabled, prompt == "rename")
+      app.typeKey("\n", modifierFlags: [])
+      guard save.exists, !save.isEnabled else {
+        return XCTFail("Return must leave \(prompt) open with Save disabled")
+      }
+      field.typeText("2")
+      XCTAssertEqual(save.isEnabled, prompt == "live")
+      app.typeKey("\n", modifierFlags: [])
+      XCTAssertTrue(save.waitForNonExistence(timeout: 4))
+      XCTAssertEqual(app.staticTexts["saved"].label, "A12")
+    }
+  }
 }

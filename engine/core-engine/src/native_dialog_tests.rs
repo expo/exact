@@ -342,12 +342,15 @@ fn an_alert_popover_accepts_a_modal_command() {
       button "Open" commandfor="m" command="show-modal" testId="open"
       column id="m" role="alertdialog" popover="auto" aria-label="Notice" testId="alert":
         text "Update complete"
-        button "OK" popovertarget="m" popovertargetaction="hide"
+        button "OK" popovertarget="m" popovertargetaction="hide" testId="ok" -exact-return-presses="default"
 "#,
     );
     let open = host.node("open");
     let alert = host.node("alert");
     assert_eq!(host.scene.row::<Invocation>(open).unwrap().0.target, alert);
+    let ok = host.node("ok");
+    let part = host.scene.row::<exact_scene::DialogPart>(ok).unwrap().0;
+    assert_eq!((part.style, part.preferred), (1, 1));
 }
 
 #[test]
