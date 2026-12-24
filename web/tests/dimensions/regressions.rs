@@ -85,12 +85,14 @@ fn seeded_lengths_that_nothing_changes_are_written_out() {
     let grown = seed(&plain, "authored env(", "authored  env(");
     assert_eq!(grown, ["420 of 419 B, development=false"]);
     // A handler that writes the state binds the length and activates the page.
-    let written = "  action change:\n    size = 20\n  view:\n    button press=change:\n      text \"Change\"\n";
-    seed(
-        &number,
-        "  state size = 12\n  view:\n",
-        &format!("  state size = 12\n{written}"),
-    );
+    let written = r#"  action change:
+    size = 20
+  view:
+    column:
+      button press=change:
+        text "Change"
+      box width=size"#;
+    seed(&number, "  view:\n    box width=size", written);
     seed(
         &row,
         "    tall = !tall\n",
