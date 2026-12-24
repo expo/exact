@@ -3799,6 +3799,7 @@ grow = [
   [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [14, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
   [17, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
+  [5, "Compile Android apps that show no image. An Android app without images did not compile."],
 ]
 
 [[piece]]
