@@ -1101,7 +1101,8 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
         confirmation => [include_str!("../swift/HeaderDefault.swift")]
             else "@MainActor @inline(__always) func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Snapshot) {}\n";
         (confirmation && selected.field) || (selected.prompt_fields && selected.alert_default)
-            => [include_str!("../swift/FieldDefault.swift")];
+            => [include_str!("../swift/FieldDefault.swift")]
+            else "struct MacFieldReturn { @inline(__always) func applied() {} }\n";
     }
     hooks! { swift, confirmation && selected.field;
         @MainActor "confirmFromField(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{

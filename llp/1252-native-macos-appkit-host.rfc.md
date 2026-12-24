@@ -586,7 +586,8 @@ window’s default when its page or actions change.
 
 Return in a multiline editor inserts a newline. A single-line field
 with a submit handler keeps Return. Otherwise commit its draft and
-resolve the enabled default after pending edits settle. Escape follows
+resolve the enabled default after pending edits settle. If a scene disables
+that action, a later scene cannot revive the pending Return. Escape follows
 `navigationBack` even when Cancel changes to a discard prompt.
 Check both engine owners in the mail navigation window.
 

@@ -60,6 +60,7 @@ final class SessionView: SessionViewBase {
   let routeSheets = AppRouteSheets()
   var windowUpdates = AppWindowUpdates()
   var pendingCompletions = MacPendingCompletions()
+  var fieldReturn = MacFieldReturn()
   let protocolOpens = AppProtocolOpens()
   var openingKeys = AppOpeningKeys()
   var shortcutInput = AppShortcutInput()
@@ -462,6 +463,7 @@ final class SessionView: SessionViewBase {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         try apply(revision)
+        fieldReturn.applied()
         let accepted = acknowledgeAppRevision(self, session, &ack)
         geometryObservers.applied(self, revision, accepted)
         MacImageResults.finish(self, accepted)
