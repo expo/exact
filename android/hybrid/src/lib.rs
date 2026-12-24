@@ -862,11 +862,16 @@ impl Session {
             };
             // A source can change in place without renewing the node generation.
             // Other captured inputs may legitimately refer to an older revision.
-            #[cfg(not(exact_canvas_images))]
+            #[cfg(not(all(
+                exact_canvas_images,
+                any(exact_android_image_events, not(exact_core_product))
+            )))]
             let image = false;
-            #[cfg(exact_canvas_images)]
-            let image = cfg!(any(exact_android_image_events, not(exact_core_product)))
-                && matches!(kind, NativeEvent::ImageError | NativeEvent::Load)
+            #[cfg(all(
+                exact_canvas_images,
+                any(exact_android_image_events, not(exact_core_product))
+            ))]
+            let image = matches!(kind, NativeEvent::ImageError | NativeEvent::Load)
                 && self
                     .snapshot
                     .item(node)
