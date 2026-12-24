@@ -1,11 +1,15 @@
-//! Child state lives with its row, arm or root instance. A child with a
-//! task keeps its state at the root so its timer can update it (LLP 1191 S4b).
+//! Child state lives with its row, arm or root instance. An inlined task
+//! needs root state. A keyed child runs its tasks in its own frame.
+
+mod keyed;
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{
     Answer, DataError, DataSource, Event, Outcome, Request, Response, Runner, Store, Value,
 };
 use exact_kernel_style::PropId;
+
+mod repeated_fills;
 
 /// `items()` answers on the first delivery. `wait()` defers its reply.
 struct Items;
@@ -44,6 +48,10 @@ impl DataSource for Items {
 
 fn boot(src: &str) -> Runner<Items> {
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("{e:?}"));
+    boot_plan(plan)
+}
+
+fn boot_plan(plan: exact_plan::Plan) -> Runner<Items> {
     Runner::boot(
         plan,
         Items,
