@@ -399,6 +399,7 @@ grow = [
   [21, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [3, "Web pages pass the marker of a sandboxed preview through the style escaper before it enters the page."],
   [23, "The publisher asks whether the small script holds each action of a page and selects the script with turns otherwise."],
+  [29, "A split web route keeps the keyed list renderer and separate cache entries whenever one of its reachable loops is not a plain range, so a fetched list beside a fixed range still draws and keeps its drafts and focus."],
 ]
 
 [[piece]]
