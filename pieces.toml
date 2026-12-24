@@ -407,6 +407,7 @@ grow = [
   [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
   [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [342, "Web token fields preserve the draft, caret and undo history as labels load and replies change the text."],
+  [128, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
 ]
 
 [[piece]]
@@ -2387,6 +2388,7 @@ grow = [
   [49, "Hostless tests catch a lost key when focus moves before a reply arrives."],
   [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
   [46, "Android apps include the localized link label only when a control can be a link, even when its role and destination depend on the same state."],
+  [18, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
 ]
 
 [[piece]]
