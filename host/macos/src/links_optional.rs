@@ -945,8 +945,8 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         if selected.archive_plan.popover_side {
             include_str!("../swift/PopoverSide.swift")
         } else {
-            r#"@inline(__always) func macPopoverEdge(_: Snapshot, _: UInt32, _: NSView) -> NSRectEdge? { nil }
-@inline(__always) func macPopoverOrigin(_: Snapshot, _: UInt32, _: NSView, rect: NSRect, _: CGFloat, _: CGFloat) -> NSPoint {
+            r#"@inline(__always) func macPopoverEdge(_: Snapshot, _: UInt32, _: UInt32?, _: NSView) -> NSRectEdge? { nil }
+@inline(__always) func macPopoverOrigin(_: Snapshot, _: UInt32, _: UInt32?, _: NSView, rect: NSRect, _: CGFloat, _: CGFloat) -> NSPoint {
   NSPoint(x: rect.minX, y: rect.maxY + 6)
 }
 "#

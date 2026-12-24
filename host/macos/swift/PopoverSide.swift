@@ -1,4 +1,8 @@
-func macPopoverEdge(_ snapshot: Snapshot, _ id: UInt32, _ view: NSView) -> NSRectEdge? {
+func macPopoverEdge(
+  _ snapshot: Snapshot, _ id: UInt32, _ invoker: UInt32?, _ view: NSView
+) -> NSRectEdge? {
+  // A side needs a button. An unanchored panel keeps the default.
+  guard invoker != nil else { return nil }
   let dialog: ExactSceneDialog? = snapshot.row(id, .dialog)
   switch dialog?.side {
   case 1: return view.isFlipped ? .minY : .maxY
@@ -10,10 +14,11 @@ func macPopoverEdge(_ snapshot: Snapshot, _ id: UInt32, _ view: NSView) -> NSRec
 }
 
 func macPopoverOrigin(
-  _ snapshot: Snapshot, _ id: UInt32, _ surface: NSView, rect: NSRect, _ w: CGFloat, _ h: CGFloat
+  _ snapshot: Snapshot, _ id: UInt32, _ invoker: UInt32?, _ surface: NSView, rect: NSRect,
+  _ w: CGFloat, _ h: CGFloat
 ) -> NSPoint {
   let fallback = NSPoint(x: rect.minX, y: rect.maxY + 6)
-  guard let edge = macPopoverEdge(snapshot, id, surface) else { return fallback }
+  guard let edge = macPopoverEdge(snapshot, id, invoker, surface) else { return fallback }
   let bounds = surface.bounds.insetBy(dx: 8, dy: 8)
   let x = rect.midX - w / 2
   let y = rect.midY - h / 2

@@ -450,7 +450,8 @@ final class MacDialogHost {
           invoker == nil
           ? NSRect(origin: sheetCardFrame(surface.bounds, w, h).origin, size: .zero)
           : anchor.view.convert(anchor.rect, to: surface)
-        let point = macPopoverOrigin(snapshot, dialogId, surface, rect: anchorRect, w, h)
+        let point = macPopoverOrigin(
+          snapshot, dialogId, invoker, surface, rect: anchorRect, w, h)
         let x = floor(max(8, min(surface.bounds.width - w - 8, point.x)))
         let y = floor(max(8, min(surface.bounds.height - h - 8, point.y)))
         let frame = NSRect(x: x, y: y, width: w, height: h)
@@ -463,7 +464,7 @@ final class MacDialogHost {
         if !explicit { activateClipboardPopover(host, anchor.view) }
         let shown = nativePopovers.show(
           dialogId, content: page, anchor: anchor,
-          edge: macPopoverEdge(snapshot, dialogId, anchor.view) ?? .maxY,
+          edge: macPopoverEdge(snapshot, dialogId, invoker, anchor.view) ?? .maxY,
           transient: spec.closedBy == 2
         ) {
           [weak self] id in

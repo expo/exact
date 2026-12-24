@@ -23,12 +23,12 @@ extension ExactMacAppDelegate {
     func frame(_ view: NSView) -> NSRect {
       view.window!.convertToScreen(view.convert(view.bounds, to: nil))
     }
-    func open(_ side: String, _ name: String = "panel") {
+    func open(_ side: String, _ name: String = "panel", from button: String = "word") {
       let panel = id(name)
-      let anchor = host.views[word]!
+      let anchor = host.views[id(button)]!
       let content = host.views[panel]!
-      if name == "panel" {
-        precondition(host.performAccessiblePress(word))
+      if name == "panel" || name == "pressed" {
+        precondition(host.performAccessiblePress(id(button)))
       } else {
         dialogs.showDialog(panel, invoker: word, explicit: true)
       }
@@ -58,7 +58,18 @@ extension ExactMacAppDelegate {
       precondition(host.performAccessiblePress(id("flip")))
       until { host.snapshot?.text(id("side")) == next }
     }
+    func unanchored(_ name: String) -> NSRect {
+      let content = host.views[id(name)]!
+      dialogs.showDialog(id(name), invoker: nil)
+      if !background { until { content.window !== window && content.window?.isVisible == true } }
+      defer { dialogs.dismissDialog(id(name), notifyClose: true) }
+      return frame(content)
+    }
+    let plain = unanchored("default")
+    let sided = unanchored("panel")
+    frames += "unanchored \(plain) and \(sided)\n"
     open("bottom", "default")
+    open("right", "pressed", from: "turn")
     open("right")
     vertical("top")
     flip("left")
@@ -72,6 +83,7 @@ extension ExactMacAppDelegate {
         NSPoint(x: window.frame.minX + screen.maxX - 20 - frame(button).maxX, y: window.frame.minY))
     }
     open("left")
+    guard plain == sided else { fatalError(frames) }
     try! frames.write(toFile: "frames.txt", atomically: true, encoding: .utf8)
   }
 }
