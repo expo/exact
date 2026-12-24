@@ -258,6 +258,10 @@ Contract's grouped sheet supplies the section and action layout. Publication
 reads its neutral metrics for `inset-grouped`, `grouped` and `plain`. Authored
 styles take precedence.
 
+A `link` row with an `href` gets a trailing forward chevron when it shows only
+a `text` title, or a leading symbol and a title. A leading checkmark or forward
+chevron does not count as that symbol. No other row gets an automatic chevron.
+
 On an `inset-grouped` list, set `cardInset` to a nonnegative number literal
 to fix both side margins of each card. Header and footer padding defaults
 to the row inset plus the card margin on each side. With `cardInset=8`,

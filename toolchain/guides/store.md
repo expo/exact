@@ -160,9 +160,13 @@ Use `ios-payload` to prepare an [AppDrop preview](#choose-a-service), even
 if the app embeds frameworks. It produces an unsigned arm64 device IPA
 for service signing. This command does not take `--icon` or `--privacy`.
 It compiles the first `app.json` `icons` entry whose `sizes` is
-`1024x1024` and whose `src` is a PNG. You cannot install the unsigned IPA
-or use it for store export. Account Notes needs host support before it
-can use this route.
+`1024x1024` and whose `src` is a PNG. If `app.json` lists
+`alternate_icons`, it also compiles each alternate. The primary icon and
+each alternate then use their first opaque 1024 by 1024 PNG without the
+`monochrome` purpose, and the build fails if any of them has none. In
+those entries, set `sizes` to `1024x1024` or omit it. You cannot install
+the unsigned IPA or use it for store export. Account Notes needs host
+support before it can use this route.
 
 Use `ios` for a single app with basic entitlements and no nested code.
 In the trusted checkout, set `app` to the app directory. Supply an opaque
@@ -173,9 +177,13 @@ python3 -B toolchain/mobile_worker.py ios "$app" --icon "$icon" \
   --privacy "$privacy" --version 1.0.1 --build-number 1 --out "${out:?}/device-input"
 ```
 
-This uses Xcode to package the prelinked arm64 app and compile the icon.
-Inspect `App.xcarchive` and the matching dSYM before approving the input.
-Use `--rehearsal` for example IDs. Such an archive can be inspected only.
+This uses Xcode to package the prelinked arm64 app and compile the icon,
+along with any `alternate_icons` in `app.json` under the same PNG rules.
+Because `--icon` supplies the primary icon, `ios` needs none in `app.json`.
+With `alternate_icons`, `exact check ios` and `exact build ios` without
+`--store-input` still require one there. Inspect `App.xcarchive` and the
+matching dSYM before approving the input. Use `--rehearsal` for example
+IDs. Such an archive can be inspected only.
 
 A simple archive can include an [iOS call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios).
 The publisher checks the linked provider's grants, microphone purpose and
@@ -264,6 +272,11 @@ If you prepare the input with `ios` and the app's `grants` include
 `production`. If an `ios` input links an app-owned provider that
 requires `signin.apple`, `app.json` must grant `signin.apple` and the
 profile must set `com.apple.developer.applesignin` to `["Default"]`.
+If an `ios` input links an app-owned provider that requires
+`device.health-read` or `device.health-write`, `app.json` must list each
+required name as a bare grant, with its purpose text in
+`apple.permissions`, and the profile must set
+`com.apple.developer.healthkit` to `true`.
 With `ios-archive`, the imported app already carries its signed
 entitlements.
 
