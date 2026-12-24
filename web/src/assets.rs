@@ -1,4 +1,4 @@
-//! Referenced local asset bytes are published under their authored names.
+//! Publish referenced local assets under content-hashed names.
 use crate::plan::Plan;
 use exact_kernel_style::PropId;
 use exact_plan::{
@@ -60,6 +60,7 @@ impl Stamp {
 pub(crate) struct Fingerprint {
     stamp: Stamp,
     pub digest: String,
+    woff2_digest: Option<String>,
     pub published_path: String,
     pub dims: Option<Option<(u32, u32)>>,
     emitted: Option<Emitted>,
@@ -73,6 +74,10 @@ struct Emitted {
 }
 
 impl Fingerprint {
+    pub fn published_digest(&self) -> &str {
+        self.woff2_digest.as_deref().unwrap_or(&self.digest)
+    }
+
     pub fn reuse(&self, to: &Path) -> std::io::Result<(u64, Option<usize>)> {
         let emitted = self
             .emitted
@@ -143,9 +148,7 @@ pub(crate) fn hashed_path(name: &str, digest: &str) -> String {
 
 fn local_asset(source: &str) -> Option<(&str, &str)> {
     let path = source.strip_prefix('/').unwrap_or(source);
-    if !path.starts_with("assets/") {
-        return None;
-    }
+    path.starts_with("assets/").then_some(())?;
     Some(path.split_at(path.find(['?', '#']).unwrap_or(path.len())))
 }
 
@@ -286,20 +289,34 @@ impl AssetFlow {
     }
 }
 
-fn stdlib_preserves_asset_strings(f: Stdlib) -> Option<bool> {
+fn call_assets(f: Stdlib, stack: &mut Vec<AssetFlow>) -> AssetFlow {
+    let arity = f.arity();
+    let mut args = stack.drain(stack.len().saturating_sub(arity)..);
+    // Missing operands precede the values on the stack.
+    let mut result = if args.len() == arity {
+        args.next().unwrap_or_default()
+    } else {
+        AssetFlow::default()
+    };
     match f {
+        Stdlib::ToLowerCase => result.apply_case(CaseTransform::Lower),
+        Stdlib::ToUpperCase => result.apply_case(CaseTransform::Upper),
+        Stdlib::ToString => {}
+        Stdlib::Concat => {
+            for arg in args {
+                result.extend_from(&arg);
+            }
+            result.clear_url_flags();
+        }
         Stdlib::Slice
         | Stdlib::First
         | Stdlib::At
         | Stdlib::SortBy
         | Stdlib::Trim
-        | Stdlib::ToString
-        | Stdlib::ToLowerCase
-        | Stdlib::ToUpperCase
-        | Stdlib::Flat => Some(false),
-        Stdlib::Concat => Some(true),
-        _ => None,
+        | Stdlib::Flat => result.clear_url_flags(),
+        _ => return AssetFlow::default(),
     }
+    result
 }
 
 fn collect_value_assets(
@@ -309,29 +326,21 @@ fn collect_value_assets(
     out: &mut Vec<String>,
 ) {
     match value {
-        Value::HeapStr(_) | Value::InlineStr(_) if field_path.is_empty() => {
-            if let Some(s) = value.as_str() {
-                let candidate = case.apply(s);
-                if local_asset_literal(&candidate) {
-                    out.push(candidate);
-                }
+        exact_plan::str_value!() if field_path.is_empty() => {
+            let candidate = case.apply(value.text());
+            if local_asset_literal(&candidate) {
+                out.push(candidate);
             }
         }
         Value::Option(Some(inner)) => collect_value_assets(inner, field_path, case, out),
-        Value::List(items) => {
-            for item in items.iter() {
-                collect_value_assets(item, field_path, case, out);
+        Value::Record(fields) if !field_path.is_empty() => {
+            if let Some(field) = fields.get(field_path[0] as usize) {
+                collect_value_assets(field, &field_path[1..], case, out);
             }
         }
-        Value::Record(fields) => {
-            if let Some((&idx, rest)) = field_path.split_first() {
-                if let Some(field) = fields.get(idx as usize) {
-                    collect_value_assets(field, rest, case, out);
-                }
-            } else {
-                for field in fields.iter() {
-                    collect_value_assets(field, &[], case, out);
-                }
+        Value::List(items) | Value::Record(items) => {
+            for item in items.iter() {
+                collect_value_assets(item, field_path, case, out);
             }
         }
         _ => {}
@@ -350,9 +359,7 @@ struct BodyFlow {
 }
 
 fn analyze_flow(plan: &Plan, code: Code) -> Option<BodyFlow> {
-    let insns = instructions(plan.code(code))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
+    let insns = crate::plan::decode(plan, code).ok()?;
     let pc_map: BTreeMap<usize, usize> = insns
         .iter()
         .enumerate()
@@ -561,33 +568,7 @@ fn analyze_flow_range(
                         idx += 1;
                         continue;
                     };
-                    let arity = f.arity();
-                    let mut args = Vec::with_capacity(arity);
-                    for _ in 0..arity {
-                        args.push(stack.pop().unwrap_or_default());
-                    }
-                    args.reverse();
-                    let mut out = AssetFlow::default();
-                    if let Some(all_args) = stdlib_preserves_asset_strings(f) {
-                        if all_args {
-                            for arg in &args {
-                                out.extend_from(arg);
-                            }
-                        } else if let Some(first) = args.first() {
-                            out.extend_from(first);
-                        }
-                    }
-                    match f {
-                        Stdlib::ToLowerCase => out.apply_case(CaseTransform::Lower),
-                        Stdlib::ToUpperCase => out.apply_case(CaseTransform::Upper),
-                        _ => {}
-                    }
-                    if !matches!(
-                        f,
-                        Stdlib::ToString | Stdlib::ToLowerCase | Stdlib::ToUpperCase
-                    ) {
-                        out.clear_url_flags();
-                    }
+                    let out = call_assets(f, &mut stack);
                     stack.push(out);
                 }
                 _ => {
@@ -623,7 +604,6 @@ fn analyze_flow_range(
 
 struct AssetWalker<'a, 'b> {
     plan: &'a Plan<'b>,
-    slot_owners: BTreeMap<exact_plan::RegionsId, ComponentUsesId>,
     writers: BTreeMap<Output, Vec<u32>>,
     action_handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
     action_slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
@@ -682,12 +662,8 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                 entry.or_default().push((NodesId(site as u32), hid));
             }
         }
-        let mut slot_owners = BTreeMap::new();
         let mut action_slots: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for uf in &plan.component_use_frames {
-            if let Some(arm) = uf.slot_arm {
-                slot_owners.insert(plan.arm(arm).region, uf.use_id);
-            }
             for (slot_idx, act_id) in uf.action_args.iter().enumerate() {
                 let entry = action_slots.entry(plan.component_use_action(act_id).target);
                 entry.or_default().push((uf.use_id, slot_idx, act_id));
@@ -702,7 +678,6 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         }
         Self {
             plan,
-            slot_owners,
             writers,
             action_handlers,
             action_slots,
@@ -724,35 +699,12 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         }
     }
 
-    fn enclosing_use_arm(&self, parent: Option<NodesId>, arm: Option<ArmsId>) -> Option<ArmsId> {
-        arm.or_else(|| parent.and_then(|n| crate::projection::enclosing_arm(self.plan, n)))
-    }
-
     /// Slot fills inherit the caller's scope. Only lexical regions consume depth.
-    fn scope_region(
-        &self,
-        mut arm: Option<ArmsId>,
-        mut depth: u16,
-    ) -> Option<exact_plan::RegionsId> {
-        let mut hops = 0;
-        while let Some(id) = arm {
-            let rid = self.plan.arm(id).region;
-            if let Some(&uid) = self.slot_owners.get(&rid) {
-                hops += 1;
-                if hops > self.plan.component_use_frames.len() {
-                    return None;
-                }
-                let u = self.plan.component_use(uid);
-                arm = self.enclosing_use_arm(u.parent, u.arm);
-            } else if depth == 0 {
-                return Some(rid);
-            } else {
-                depth -= 1;
-                hops = 0;
-                arm = crate::projection::enclosing_region_arm(self.plan, self.plan.region(rid));
-            }
-        }
-        None
+    fn scope_region(&self, arm: Option<ArmsId>, depth: u16) -> Option<exact_plan::RegionsId> {
+        self.plan
+            .lexical_arms(arm)
+            .get(depth as usize)
+            .map(|&(_, rid)| rid)
     }
 
     fn enqueue_action_param(
@@ -786,7 +738,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                 if let Some(arg) = self.plan.handler(hid).args.iter().nth(pidx as usize) {
                     self.queue.push((
                         self.plan.arg(arg).expr,
-                        crate::projection::enclosing_arm(self.plan, site),
+                        self.plan.node(site).arm,
                         active_use,
                         projection.clone(),
                     ));
@@ -802,7 +754,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                 if let Some(arg) = ua.curried.iter().nth(pidx as usize) {
                     self.queue.push((
                         self.plan.arg(arg).expr,
-                        self.enclosing_use_arm(u.parent, u.arm),
+                        self.plan.caller_arm(u),
                         None,
                         projection.clone(),
                     ));
@@ -843,7 +795,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                 }
                 let u = plan.component_use(uid);
                 if let Some(arg) = u.args.iter().nth(index as usize) {
-                    let arm = self.enclosing_use_arm(u.parent, u.arm);
+                    let arm = self.plan.caller_arm(u);
                     self.queue
                         .push((plan.arg(arg).expr, arm, None, projection.clone()));
                 }
@@ -929,7 +881,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                         let region = self.plan.region(rid);
                         let key = (rid.0, context, projection.clone());
                         if region.kind == expected && self.seen_regions.insert(key) {
-                            let outer = crate::projection::enclosing_region_arm(self.plan, region);
+                            let outer = region.arm;
                             self.queue
                                 .push((region.subject, outer, context, projection));
                         }
@@ -975,9 +927,8 @@ pub(crate) fn collect(
     let mut result = Collected::default();
     let mut sources = Vec::new();
     let mut dynamic_seeds: Vec<(Code, Option<ArmsId>)> = Vec::new();
-    for (site, node) in plan.view_nodes() {
-        for bid in node.bindings.iter() {
-            let binding = plan.binding(bid);
+    for (_, node) in plan.view_nodes() {
+        for binding in crate::plan::bindings(plan, &node) {
             let is_media_src = binding.id == PropId::Src as u16
                 && node.node_type == exact_kernel_style::NodeType::Video as u8;
             if binding.kind != BindingKind::Prop
@@ -987,21 +938,20 @@ pub(crate) fn collect(
             {
                 continue;
             }
-            match crate::lowering::lower(plan, binding.expr) {
-                Ok(crate::lowering::Body {
-                    value: crate::lowering::Expr::Text(source),
-                    ..
-                }) => sources.push(source),
-                _ => dynamic_seeds.push((
-                    binding.expr,
-                    crate::projection::enclosing_arm(plan, NodesId(site as u32)),
-                )),
+            match crate::lowering::text(plan, binding.expr) {
+                Ok(Some(source)) => sources.push(source),
+                _ => dynamic_seeds.push((binding.expr, node.arm)),
             }
         }
     }
     if !dynamic_seeds.is_empty() {
         sources.extend(dynamic_asset_sources(plan, &dynamic_seeds));
     }
+    let fonts: BTreeSet<_> = plan
+        .faces
+        .iter()
+        .filter_map(|face| local_asset(plan.str(face.source)).map(|(name, _)| name))
+        .collect();
     let mut add = |result: &mut Collected, name: &str| -> Result<(), String> {
         if result.fingerprints.contains_key(name) {
             return Ok(());
@@ -1026,7 +976,10 @@ pub(crate) fn collect(
             format!("Cannot read local asset {name}: {error}; restore its readable bytes")
         };
         let stamp = Stamp::read(&path, true).map_err(refused)?;
-        let prior = installed.and_then(|assets| assets.get(name));
+        let font = fonts.contains(name);
+        let prior = installed
+            .and_then(|assets| assets.get(name))
+            .filter(|asset| asset.woff2_digest.is_some() == font);
         if let Some(previous) = prior.filter(|asset| {
             asset.stamp == stamp && asset.dims.is_some() && (!emit || asset.emitted.is_some())
         }) {
@@ -1042,8 +995,23 @@ pub(crate) fn collect(
         result.reads += 1;
         result.hashed += bytes.len();
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        let published_path = hashed_path(name, &digest);
         let dims = Some(crate::img_dims::decode(&bytes));
+        // The build record tracks the source. The URL and artifact identify the served bytes.
+        let (published_path, woff2_digest, bytes) = if font {
+            let encoded = crate::woff2::encode(&bytes).map_err(|why| {
+                format!("Cannot encode the font {name} as WOFF2 because {why}. Use a valid TTF or OTF file")
+            })?;
+            result.hashed += encoded.len();
+            let hash = format!("{:x}", Sha256::digest(&encoded));
+            let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+            (
+                hashed_path(&format!("{stem}.woff2"), &hash),
+                Some(hash),
+                encoded,
+            )
+        } else {
+            (hashed_path(name, &digest), None, bytes)
+        };
         let emitted = prior
             .filter(|asset| asset.digest == digest)
             .and_then(|asset| asset.emitted.clone());
@@ -1052,6 +1020,7 @@ pub(crate) fn collect(
             Fingerprint {
                 stamp,
                 digest,
+                woff2_digest,
                 published_path: published_path.clone(),
                 dims,
                 emitted,
@@ -1070,9 +1039,10 @@ pub(crate) fn collect(
             add(&mut result, &file)?;
         }
     }
-    let fonts = plan.faces.iter().map(|face| plan.str(face.source));
-    let urls = sources.iter().map(String::as_str).chain(fonts);
-    for (name, _) in urls.filter_map(local_asset) {
+    for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
+        add(&mut result, name)?;
+    }
+    for name in &fonts {
         add(&mut result, name)?;
     }
     Ok(result)

@@ -1,8 +1,9 @@
 //! Synchronous host-owned fact resources (`exactTime`, `exactDelivery`, `exactActivities`,
 //! and `exactSurface(name)`). Linked via `SourceLinks::with_host_facts()` so products that
 //! declare none pay zero bytes.
-use super::*;
+use super::{viewport::project_record, *};
 use alloc::borrow::Cow;
+use exact_core_eval::native_props::json_string;
 use exact_plan::{page::Page, Opcode, ResourcesRow, StrId};
 
 const MAX_JSON_DEPTH: usize = 32;
@@ -133,12 +134,6 @@ impl Default for HostFacts {
 
 pub type Project = fn(&Plan, &ResourcesRow, &HostFacts) -> Option<Value>;
 
-pub(super) struct Samples {
-    pub rows: Vec<usize>,
-    pub facts: HostFacts,
-    pub project: Project,
-}
-
 /// Whether `source` is a host-owned resource projected by [`project`].
 pub fn is_host_resource(source: &str) -> bool {
     matches!(
@@ -179,26 +174,13 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
     }
 }
 
-fn project_record(
-    plan: &Plan,
-    ty: TypesId,
-    mut read: impl FnMut(&str) -> Option<Value>,
-) -> Option<Value> {
-    let record = plan.type_(ty);
-    let members = (record.kind == TypeKind::Record).then_some(record.fields)?;
-    crate::viewport::collect_record::<16>(members, |index| {
-        let field = plan.field(index);
-        read(plan.str(field.name)).filter(|v| v.conforms(plan, field.ty))
-    })
-}
-
 fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     let format_locale = if facts.format_locale.is_empty() {
         &facts.locale
     } else {
         &facts.format_locale
     };
-    project_record(plan, ty, |name| {
+    project_record::<16>(plan, ty, |name, _| {
         Some(match name {
             "epochAtZero" => Value::Number(facts.epoch_at_zero),
             "utcOffset" => Value::Number(facts.utc_offset),
@@ -263,7 +245,7 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
     let window_name = if cfg!(exact_host_appkit) { "main" } else { "" };
     #[cfg(any(exact_host_appkit, not(exact_core_product)))]
     let window_name = facts.window_name.as_deref().unwrap_or(window_name);
-    project_record(plan, row.ty, |name| {
+    project_record::<16>(plan, row.ty, |name, _| {
         Some(match name {
             "name" => Value::str(window_name),
             "canShare" if NATIVE_SHARE => Value::Bool(true),
@@ -281,7 +263,7 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
 pub const PRODUCTION: &str = "production";
 
 fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value> {
-    project_record(plan, ty, |name| {
+    project_record::<16>(plan, ty, |name, _| {
         Some(match name {
             "stream" => Value::str(&d.stream),
             "seq" => Value::Number(d.seq as f64),
@@ -404,11 +386,9 @@ impl<'a> JsonReader<'a> {
                 .map(|v| self.keep(|| Value::some(v))),
             (None | Some(TypeKind::Record), b'{') => self.object(ty, json_depth, type_depth),
             (None | Some(TypeKind::List), b'[') => self.array(ty, json_depth, type_depth),
-            (None | Some(TypeKind::String), b'"') => {
-                let s = self.str_span()?.unwrap_or(&self.scratch);
-                let Some(row) = row else {
-                    return Some(Value::Unit);
-                };
+            (Some(TypeKind::String), b'"') if self.build || !row?.fields.is_empty() => {
+                let row = row?;
+                let s = self.str_span::<true>()?.unwrap_or(&self.scratch);
                 let ok = row.fields.is_empty()
                     || row
                         .fields
@@ -416,6 +396,7 @@ impl<'a> JsonReader<'a> {
                         .any(|f| self.plan.str(self.plan.field(f).name) == s);
                 ok.then(|| self.keep(|| Value::str(s)))
             }
+            (None | Some(TypeKind::String), b'"') => self.str_span::<false>().map(|_| Value::Unit),
             (None | Some(TypeKind::Number), b'-' | b'0'..=b'9') => self.number().map(Value::Number),
             (None | Some(TypeKind::Bool), b't') => self.lit(b"true").map(|()| Value::Bool(true)),
             (None | Some(TypeKind::Bool), b'f') => self.lit(b"false").map(|()| Value::Bool(false)),
@@ -510,10 +491,7 @@ impl<'a> JsonReader<'a> {
         } else {
             loop {
                 self.ws();
-                if self.peek()? != b'"' {
-                    return None;
-                }
-                let span = self.str_span()?;
+                let span = self.str_span::<true>()?;
                 self.ws();
                 self.lit(b":")?;
                 let matched = find_field(span.unwrap_or(&self.scratch), &mut hint);
@@ -575,72 +553,8 @@ impl<'a> JsonReader<'a> {
             self.items.drain(base..),
         )))
     }
-    /// Borrow plain text directly. Escaped text stays in scratch until the next string.
-    fn str_span(&mut self) -> Option<Option<&'a str>> {
-        self.at += 1;
-        let (bytes, start) = (self.bytes, self.at);
-        let at = exact_plan::value::scan_plain_json_bytes(bytes, start);
-        if at < bytes.len() && bytes[at] == b'"' {
-            self.at = at + 1;
-            return Some(Some(&self.text[start..at]));
-        }
-        self.scratch.clear();
-        self.scratch.push_str(&self.text[start..at]);
-        self.at = at;
-        while self.at < bytes.len() {
-            match bytes[self.at] {
-                b'"' => {
-                    self.at += 1;
-                    return Some(None);
-                }
-                b'\\' => {
-                    self.at += 1;
-                    let esc = *bytes.get(self.at)?;
-                    self.at += 1;
-                    let ch = match esc {
-                        b'"' | b'\\' | b'/' => esc as char,
-                        b'b' => '\u{0008}',
-                        b'f' => '\u{000c}',
-                        b'n' => '\n',
-                        b'r' => '\r',
-                        b't' => '\t',
-                        b'u' => {
-                            let cp = self.hex4()?;
-                            if (0xD800..=0xDBFF).contains(&cp) {
-                                self.lit(b"\\u")?;
-                                let lo = self.hex4()?;
-                                if !(0xDC00..=0xDFFF).contains(&lo) {
-                                    return None;
-                                }
-                                char::from_u32(
-                                    0x10000
-                                        + (((cp - 0xD800) as u32) << 10)
-                                        + ((lo - 0xDC00) as u32),
-                                )?
-                            } else {
-                                char::from_u32(cp as u32)?
-                            }
-                        }
-                        _ => return None,
-                    };
-                    self.scratch.push(ch);
-                }
-                0..=0x1f => return None,
-                _ => {
-                    let start = self.at;
-                    self.at = exact_plan::value::scan_plain_json_bytes(bytes, start);
-                    self.scratch.push_str(&self.text[start..self.at]);
-                }
-            }
-        }
-        None
-    }
-    fn hex4(&mut self) -> Option<u16> {
-        let four = self.bytes.get(self.at..self.at + 4)?;
-        self.at += 4;
-        four.iter().try_fold(0u16, |v, &b| {
-            Some((v << 4) | (b as char).to_digit(16)? as u16)
-        })
+    fn str_span<const COLLECT: bool>(&mut self) -> Option<Option<&'a str>> {
+        json_string::<COLLECT>(self.text, &mut self.at, &mut self.scratch)
     }
     fn digits(&mut self) -> Option<()> {
         let s = self.at;

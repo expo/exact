@@ -114,8 +114,7 @@ pub(super) fn script(
     }
     for &view in &visible {
         let site = runner.view_site(view).unwrap();
-        for id in plan.node(site).bindings.iter() {
-            let b = plan.binding(id);
+        for b in crate::plan::bindings(plan, &plan.node(site)) {
             let reads = active::access(plan, b.expr, Opcode::LoadSlot);
             if reads.is_disjoint(&written) {
                 continue;
@@ -145,8 +144,7 @@ pub(super) fn script(
     let mut urls = Vec::new();
     for view in visible {
         let site = runner.view_site(view).unwrap();
-        for id in plan.node(site).bindings.iter() {
-            let binding = plan.binding(id);
+        for binding in crate::plan::bindings(plan, &plan.node(site)) {
             if crate::url_inputs::reads(plan, binding.expr, false).is_none() {
                 continue;
             }
@@ -170,7 +168,8 @@ pub(super) fn script(
             if crate::routes::fragment_link(plan, binding.expr) {
                 plan.facts.fragment_href.set(true);
             }
-            urls.push((site, value));
+            let (attributes, away) = crate::routes::link(plan, binding.expr, &value);
+            urls.push((site, value, away.then_some(attributes)));
         }
     }
     let encodes = (literal_build || !urls.is_empty()) && crate::routes::prelude_encodes(plan);
@@ -185,7 +184,11 @@ pub(super) fn script(
             js.push_str("let d;try{d=routeURL(location.pathname+location.search,true);}catch(refusal){r.textContent=JSON.stringify(refusal);return;}const routeTop=()=>[0,d.row.name,d.url,'',paramNames.map(n=>d.params[n]||''),''];");
         }
         js.push_str(&crate::routes::href_helper(plan)?);
-        for (site, value) in urls {
+        for (site, value, away) in urls {
+            if let Some(link) = away {
+                js.push_str(&format!(r#"for(const [k,v]of Object.entries({{{link}}}))r.querySelector('[data-k="n{}"]').setAttribute(k,v);"#,site.0));
+                continue;
+            }
             if !plan.facts.route_options.external_paths.is_empty() {
                 js.push_str(&format!(r#"{{const a=r.querySelector('[data-k="n{}"]'),s={value};a.setAttribute('href',routeHref(s));a.dataset.exactLocal=+(s!==a.getAttribute('href'));}}"#,site.0));
                 continue;
@@ -225,11 +228,7 @@ pub(super) fn script(
             ));
         }
     } else {
-        let values = locals
-            .iter()
-            .map(|(i, _)| format!("s{i}"))
-            .collect::<Vec<_>>()
-            .join(",");
+        let values = crate::resource::comma(locals.iter().map(|(i, _)| format!("s{i}")));
         js.push_str(&format!(
             "const read=()=>[{values}],restore=v=>{{[{values}]=v}};"
         ));
@@ -272,8 +271,7 @@ fn native_navigation(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, Str
         .iter()
         .filter(|h| h.event == EventKind::Navigate)
     {
-        let ops = exact_plan::bytecode::instructions(plan.code(plan.action(handler.action).body))
-            .collect::<Result<Vec<_>, _>>()
+        let ops = crate::plan::decode(plan, plan.action(handler.action).body)
             .map_err(|e| format!("{e:?}"))?;
         if ops.iter().any(|op| super::writes_router(plan, op))
             && !super::forwards_link(plan, handler)

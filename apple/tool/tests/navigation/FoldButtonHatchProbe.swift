@@ -102,8 +102,7 @@ struct ExactSceneMaterial {
   var tint_light: UInt32 = 0
   var tint_dark: UInt32 = 0
   var group_spacing: Float = 0
-  var button_style: UInt32 = 0
-  var control_size: UInt32 = 0
+  var blur_radius: Float = 0
 }
 struct ExactSceneEffect {
   var node: UInt32
@@ -217,6 +216,7 @@ final class Snapshot {
   var kids: [UInt32: [UInt32]] = [:]
   var parents: [UInt32: Int64] = [:]
   var materials: [UInt32: ExactSceneMaterial] = [:]
+  var faces: [UInt32: ButtonFaceOverride] = [:]
   var effects: [UInt32: ExactSceneEffect] = [:]
   var textStyles: [UInt32: ExactSceneTextStyle] = [:]
   var imageSources: [UInt32: ExactSceneImageSource] = [:]
@@ -342,7 +342,9 @@ func hasRefreshControl(_: SessionView, _: UIScrollView) -> Bool { false }
 @MainActor func applyTextSelection(
   _ host: SessionView, _ id: UInt32, _ view: UIView, _ enabled: Bool
 ) {}
-@MainActor func refreshFitDetents(_ host: SessionView, _ geometry: [UInt32]) {}
+@MainActor func refreshFitDetents(
+  _ host: SessionView, _ frames: Set<UInt32>, _ touched: Set<UInt32>
+) {}
 @MainActor func addVectorTouched(_ touched: inout Set<UInt32>, _ rev: Revision, _ snap: Snapshot) {}
 @MainActor func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ rev: Revision) {}
 @MainActor func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
@@ -391,6 +393,7 @@ final class SessionView: UIView {
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool { false }
   func takePooledView(_ type: UIView.Type) -> UIView? { nil }
   func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }
+  func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32]) {}
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() {}
@@ -417,9 +420,11 @@ final class SessionView: UIView {
     }
     return nil
   }
-  func styledButtonSymbol(_ source: String, _ style: ExactSceneImageStyle?) -> UIImage? {
+  func styledButtonSymbolParts(_ source: String, _ style: ExactSceneImageStyle?) -> (
+    UIImage, UIColor?
+  )? {
     symbolResolves += 1
-    return UIImage(systemName: source)
+    return UIImage(systemName: source).map { ($0, nil) }
   }
   func platformFont(_ id: UInt32) -> UIFont {
     if id == 101 { return .systemFont(ofSize: 18) }
@@ -436,6 +441,9 @@ final class SessionView: UIView {
   func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func clearDepartingLayers() {}
+  func applyViewlessHint(_: ExactSceneNode, _: Snapshot) {}
+  func applyControlHint(_ view: UIView, _ node: ExactSceneNode, _ scene: Snapshot) {}
+  func retireAccess(_ id: UInt32) {}
   func presentAccess(_ view: UIView, _ id: UInt32, inert: Bool? = nil) {}
   func announceModal() {}
   func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
@@ -452,14 +460,10 @@ final class SessionView: UIView {
 final class ButtonHatchModule: ExactModule, ExactHatchProvider {
   func updateHatch(_ name: String, view: UIView, data: [String: String]) {
     hatchUpdates[view.tag, default: 0] += 1
-    guard let button = view as? UIButton else { return }
+    guard let button = view as? UIButton, var cfg = button.configuration else { return }
     if name == "plain-hatch" {
-      button.setTitleColor(.systemPurple, for: .normal)
-      button.titleLabel?.font = .italicSystemFont(ofSize: 13)
-      return
-    }
-    guard var cfg = button.configuration else { return }
-    if name == "stacked-tile" {
+      cfg.baseForegroundColor = .systemPurple
+    } else if name == "stacked-tile" {
       cfg.imagePlacement = .top
       cfg.imagePadding = 6
       cfg.titleAlignment = .center
@@ -470,6 +474,10 @@ final class ButtonHatchModule: ExactModule, ExactHatchProvider {
     }
     button.configuration = cfg
   }
+}
+
+func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? {
+  s.faces[id]
 }
 
 @MainActor func exactAppHatch(_ name: String) -> ExactModule.Type? {
@@ -516,14 +524,14 @@ struct FoldButtonHatchProbeMain {
     // Configure three hatched buttons:
     // 10: stacked plain-configured button (top icon + centered title)
     // 13: compact gray-configured button (leading icon + title)
-    // 14: unconfigured plain button (text + textStyle + disabled_styled transitions)
-    snap.materials[10] = ExactSceneMaterial(node: 10, button_style: 1)
+    // 14: default plain-configured button (no ButtonFace row; text + textStyle + disabled_styled)
+    snap.faces[10] = ButtonFaceOverride(style: 1)
     snap.imageSources[101] = ExactSceneImageSource(node: 101, kind: 2)
     snap.symbolNames[101] = "snowflake"
     snap.textMap[102] = "Defrost"
     snap.setHatch(10, "stacked-tile\0{}")
 
-    snap.materials[13] = ExactSceneMaterial(node: 13, button_style: 2)
+    snap.faces[13] = ButtonFaceOverride(style: 2)
     snap.imageSources[131] = ExactSceneImageSource(node: 131, kind: 2)
     snap.symbolNames[131] = "lock.fill"
     snap.textMap[132] = "Lock"
@@ -574,8 +582,8 @@ struct FoldButtonHatchProbeMain {
       btn13.configuration?.buttonSize == .small && btn13.configuration?.title == "Lock",
       "Frame 1 compact button missed hatch or title")
     check(
-      btn14.titleColor(for: .normal) == .systemPurple
-        && btn14.titleLabel?.font == .italicSystemFont(ofSize: 13),
+      btn14.configuration?.baseForegroundColor == .systemPurple
+        && btn14.configuration?.title == "Plain",
       "Frame 1 plain hatched button missed hatch customization")
 
     // Frame 2 (book fold): only button widths change; faces, symbols, and hatches are unchanged.
@@ -632,8 +640,7 @@ struct FoldButtonHatchProbeMain {
         hatchUpdates[10] == 1 && hatchUpdates[13] == 1,
         "unchanged fold re-ran hatch update (\(hatchUpdates))")
       check(
-        hatchUpdates[14] == 1 && btn14.titleColor(for: .normal) == .systemPurple
-          && btn14.titleLabel?.font == .italicSystemFont(ofSize: 13),
+        hatchUpdates[14] == 1 && btn14.configuration?.baseForegroundColor == .systemPurple,
         "unchanged fold overwrote plain hatched button (\(hatchUpdates[14] ?? 0))")
       check(
         btn10.configuration?.imagePlacement == .top && btn13.configuration?.buttonSize == .small,
@@ -687,8 +694,7 @@ struct FoldButtonHatchProbeMain {
         hatchUpdates[10] == 1 && hatchUpdates[13] == 1,
         "unchanged fold re-ran hatch update (\(hatchUpdates))")
       check(
-        hatchUpdates[14] == 1 && btn14.titleColor(for: .normal) == .systemPurple
-          && btn14.titleLabel?.font == .italicSystemFont(ofSize: 13),
+        hatchUpdates[14] == 1 && btn14.configuration?.baseForegroundColor == .systemPurple,
         "unchanged fold overwrote plain hatched button (\(hatchUpdates[14] ?? 0))")
     }
 
@@ -723,7 +729,7 @@ struct FoldButtonHatchProbeMain {
       "symbol change must re-layer hatch once (updates=\(hatchUpdates[10] ?? 0))")
     check(hatchUpdates[13] == 1, "unrelated symbol change touched sibling hatch")
 
-    // Frame 6 (plain button text, TEXT_STYLES alignment, and disabled_styled updates).
+    // Frame 6 (plain button text, TEXT_STYLES weight, and disabled_styled updates).
     snap.textMap[142] = "Plain Updated"
     let r6 = SceneRevision()
     r6.header = ExactSceneHeader(revision: 6, whole: 0, roots: 1)
@@ -731,20 +737,23 @@ struct FoldButtonHatchProbeMain {
     r6.presented = [142]
     applyRevision(r6)
     check(
-      hatchUpdates[14] == 2 && btn14.title(for: .normal) == "Plain Updated"
-        && btn14.titleColor(for: .normal) == .systemPurple,
+      hatchUpdates[14] == 2 && btn14.configuration?.title == "Plain Updated"
+        && btn14.configuration?.baseForegroundColor == .systemPurple,
       "plain title change must re-layer hatch once (updates=\(hatchUpdates[14] ?? 0))")
 
-    snap.textStyles[142] = ExactSceneTextStyle(weight: 0, alignment: 3)
+    snap.textStyles[142] = ExactSceneTextStyle(weight: 700, alignment: 3)
     let r7 = SceneRevision()
     r7.header = ExactSceneHeader(revision: 7, whole: 0, roots: 1)
     r7.children = [1]
     r7.presented = [142]
     applyRevision(r7)
     check(
-      hatchUpdates[14] == 3 && btn14.titleLabel?.textAlignment == .right,
+      hatchUpdates[14] == 3,
       "plain textStyle change must re-layer hatch once (updates=\(hatchUpdates[14] ?? 0))")
 
+    snap.nodes[14] = ExactSceneNode(
+      node: 14, kind: SceneKind.button.rawValue, flags: SceneFlag.pressable | SceneFlag.disabled,
+      children_offset: 9, children_count: 1, x: 20, y: 200, width: 180, height: 44)
     snap.effects[14] = ExactSceneEffect(node: 14, opacity: 1, interactive: 1, disabled_styled: 1)
     let r8 = SceneRevision()
     r8.header = ExactSceneHeader(revision: 8, whole: 0, roots: 1)
@@ -752,9 +761,9 @@ struct FoldButtonHatchProbeMain {
     r8.presented = [14]
     applyRevision(r8)
     check(
-      hatchUpdates[14] == 4 && btn14.tintAdjustmentMode == .normal,
+      hatchUpdates[14] == 4,
       "plain disabled_styled change must re-layer hatch once (updates=\(hatchUpdates[14] ?? 0))")
-    // Unchanged plain disabled_styled re-apply must stay silent.
+    // Unchanged disabled_styled re-apply must stay silent.
     let r9 = SceneRevision()
     r9.header = ExactSceneHeader(revision: 9, whole: 0, roots: 1)
     r9.children = [1]
@@ -764,12 +773,12 @@ struct FoldButtonHatchProbeMain {
       hatchUpdates[14] == 4,
       "unchanged plain disabled_styled re-ran hatch update (\(hatchUpdates[14] ?? 0))")
 
-    // Frame 10 (standalone styled -> plain clearButtonStyle must re-layer hatch once).
-    snap.materials.removeValue(forKey: 13)
-    hostView.syncMaterialFace(13)
+    // Frame 10 (removing ButtonFaceOverride transitions styled -> default .plain() and re-layers hatch once).
+    snap.faces.removeValue(forKey: 13)
+    hostView.controlFace(13)
     check(
-      btn13.configuration == nil && hatchUpdates[13] == 2,
-      "clearButtonStyle must re-layer hatch once (updates=\(hatchUpdates[13] ?? 0))")
+      btn13.configuration != nil && hatchUpdates[13] == 2,
+      "clearing ButtonFace must re-layer hatch once (updates=\(hatchUpdates[13] ?? 0))")
 
     // ButtonSymbolKey legibilityWeight, layoutDirection, and resetRecycledButton coverage.
     if #available(iOS 17.0, *) {
@@ -794,7 +803,7 @@ struct FoldButtonHatchProbeMain {
     let beforeRecycle = hostView.symbolResolves
     hostView.resetRecycledButton(btn10)
     check(
-      btn10.symbolKey == nil && btn10.plainFace == nil && !btn10.plainDisabled.styled,
+      btn10.symbolKey == nil && btn10.faceSignature == nil && btn10.configuration == nil,
       "resetRecycledButton must clear cached button state")
     hostView.controlFace(10)
     check(

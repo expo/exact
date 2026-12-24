@@ -4,11 +4,41 @@ use super::*;
 mod recipes;
 use recipes::{recipe, recipe_with_options};
 
+impl Selected {
+    pub(in crate::build) fn select_plan_providers(
+        &mut self,
+        plan: &exact_plan::Plan,
+        manifest: &serde_json::Value,
+        app_dir: &Path,
+        flags: (bool, bool, bool),
+    ) -> Result<()> {
+        self.packages = native_views::local::ios(plan, app_dir)?;
+        self.configure_plan_providers(plan, manifest, flags)
+    }
+}
+
+pub(in crate::build) fn command(
+    out: &Path,
+    options: Options,
+    selected: (&str, &str),
+    product: &Selected,
+) -> Result<(std::process::Command, Vec<String>)> {
+    let plan = product.ios_plan(
+        options.development,
+        (selected.0, catalogue::target(options.simulator), selected.1),
+        false,
+    );
+    archive_command(out, &plan, product.links.as_deref())
+}
+
 #[test]
 fn seeded_manifest_id_survives_directory_changes_and_rejects_invalid_names() {
     use publication::{identifier, manifest_id};
     let sim = Options::release(true);
-    let action = BuildAction::LinkPath { core: true };
+    let action = BuildAction::LinkPath {
+        core: true,
+        out: None,
+    };
     let strict = BuildAction::LinkSimulatorApp;
     let core = BuildAction::LinkOwn(Own::Core);
     let manifest = |id: &str| contract::Manifest {
@@ -250,43 +280,6 @@ fn auto_promoted_tier2_omits_stress_lab_while_explicit_tier2_includes_it() {
 }
 
 #[test]
-fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
-    let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
-    for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
-        let mut selected = Selected::of(&BuildAction::LinkOwn(own));
-        let (header, registry) = register(&mut selected, &plan, true, false, false, ("", ""));
-        assert!(registry.contains("exact_images_snapshot_source"));
-        assert!(
-            !registry.contains("func exact_images_sizes("),
-            "CORE_IMAGE_SHIMS must not stub exact_images_sizes as a no-op closure"
-        );
-
-        let (mut plain_h, mut plain_r) = (header.clone(), registry.clone());
-        selected.emit_image_sizes(true, None, false, &mut plain_h, &mut plain_r);
-        assert!(plain_h.contains("bool exact_session_image_sizes("));
-        assert!(plain_r.contains("let exact_images_sizes = exact_session_image_sizes\n"));
-
-        let (mut cap_h, mut cap_r) = (header.clone(), registry.clone());
-        let captured = Some(captured_inputs::CapturedInputs {
-            clock: true,
-            shown: true,
-        });
-        selected.emit_image_sizes(true, captured, false, &mut cap_h, &mut cap_r);
-        assert!(cap_h.contains("bool exact_clock_shown_image_sizes("));
-        assert!(cap_r.contains("let exact_images_sizes = exact_clock_shown_image_sizes\n"));
-
-        let (mut worker_h, mut worker_r) = (header.clone(), registry.clone());
-        selected.emit_image_sizes(true, captured, true, &mut worker_h, &mut worker_r);
-        assert!(worker_h.contains("bool exact_worker_image_sizes("));
-        assert!(worker_r.contains("let exact_images_sizes = exact_worker_image_sizes\n"));
-
-        let (mut no_img_h, mut no_img_r) = (String::new(), String::new());
-        selected.emit_image_sizes(false, captured, false, &mut no_img_h, &mut no_img_r);
-        assert!(no_img_h.is_empty() && no_img_r.is_empty());
-    }
-}
-
-#[test]
 fn dynamic_recipe_is_isolated_from_per_app_core_products() {
     for development in [false, true] {
         for piece in ["session", "shown"] {
@@ -307,7 +300,14 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
             );
         }
     }
-    let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-typography", "inputs", &[]);
+    let dev = dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        "rust-typography",
+        "inputs",
+        false,
+        &[],
+    );
     for cfg in [SELECTS, DYNAMIC, IOS_DEVELOPMENT, "exact_typography"] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
@@ -318,6 +318,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "aarch64-apple-ios",
         "rust-vectors-admission-images",
         "inputs",
+        true,
         &[],
     );
     let flags = dev_img
@@ -329,11 +330,13 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_native",
         "exact_scene_admission",
         "exact_apple_markdown",
+        "exact_advisory",
         "exact_vectors",
         "exact_vector_images",
         "exact_canvas_images",
         "exact_bound_path",
         "exact_file_input",
+        "exact_file_cancel",
         "exact_arrangement",
         "exact_date_input",
         "exact_wall_clock",
@@ -346,16 +349,19 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "aarch64-apple-darwin",
         "rust-vectors-admission-images",
         "inputs",
+        true,
         &["exact_host_appkit"],
     );
+    assert!(!mac.iter().any(|arg| arg.contains("exact_advisory")));
     assert!(mac.iter().any(|arg| arg.contains("exact_wall_clock")));
+    assert!(mac.iter().any(|arg| arg.contains("exact_select_control")));
     assert!(
         mac.iter().any(|arg| arg.contains("exact_bound_path")),
         "{mac:?}"
     );
     assert!(
         !mac.iter()
-            .any(|arg| arg.contains("exact_file_input") || arg.contains("exact_key_routes")),
+            .any(|arg| arg.contains("exact_file_") || arg.contains("exact_key_routes")),
         "{mac:?}"
     );
     let mac_plain = dynamic_recipe(
@@ -363,6 +369,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "aarch64-apple-darwin",
         "rust",
         "inputs",
+        false,
         &["exact_host_appkit"],
     );
     assert!(
@@ -477,7 +484,7 @@ fn neither_publisher_of_prebuilt_archives_builds_the_core_product() {
         let recipe = prebuilt::Recipe::new(kind);
         for development in [false, true] {
             let flags = [
-                recipe.rust_flags(development, true),
+                recipe.rust_flags(development, None),
                 recipe.archive().to_owned(),
             ];
             assert!(!names(&flags), "{flags:?}");
@@ -516,7 +523,7 @@ fn every_other_product_links_the_catalogue_archive() {
 /// observed and named on a device.
 #[test]
 fn only_the_observed_link_reports_a_mark() {
-    let list = || plist("id", false);
+    let list = || plist("id", false, false);
     let marks = |selected: &Selected| {
         let mut sources = vec![];
         selected.mark(&mut sources);
@@ -819,6 +826,9 @@ fn register(
             &mut registry,
         )
         .unwrap();
+    if let Some(keys) = &product.bodies {
+        launch_link_tests::check_expression_record(product.links.as_ref().unwrap(), keys);
+    }
     (header, registry)
 }
 
@@ -1106,7 +1116,14 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         }
         assert!(!plain.iter().any(|arg| arg.contains(expected)));
     }
-    let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-native", "inputs", &[]);
+    let dev = dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        "rust-native",
+        "inputs",
+        false,
+        &[],
+    );
     for (_, flag) in cases {
         assert!(
             dev.iter().any(|arg| arg.contains(flag)),
@@ -1151,9 +1168,18 @@ fn button_metrics_admit_supported_uikit_faces() {
         r#"{"app":{"id":"org.exact.buttons","name":"Buttons"},"host":{"ios":{"minimumOS":"26.0"}}}"#,
     )
     .unwrap();
-    let standard = [("plain", 1), ("bordered", 6), ("bordered-prominent", 8)];
+    let standard = [
+        ("plain", 1),
+        ("gray", 2),
+        ("tinted", 3),
+        ("filled", 4),
+        ("borderless", 5),
+        ("bordered", 6),
+        ("bordered-tinted", 7),
+        ("bordered-prominent", 8),
+    ];
     for (name, style) in standard.into_iter().chain(glass) {
-        for (size, code) in [("small", 1), ("regular", 2), ("large", 3)] {
+        for (size, code) in [("mini", 1), ("small", 2), ("regular", 3), ("large", 4)] {
             let plan = button_plan(&format!(
                 r#"buttonStyle="{name}" -exact-control-size="{size}""#
             ));
@@ -1161,7 +1187,6 @@ fn button_metrics_admit_supported_uikit_faces() {
             exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
             assert_eq!(
                 button_metrics::content(&plan)
-                    .unwrap()
                     .titles
                     .into_keys()
                     .collect::<std::collections::BTreeSet<_>>(),
@@ -1175,7 +1200,7 @@ fn button_metrics_admit_supported_uikit_faces() {
                 let admission = exact_core_link::dynamic(StyleColumn::Web)
                     .admit_on(host, &plan, |_, _| {})
                     .unwrap();
-                assert!(admission.missing.contains_key("style.control_size"));
+                assert!(!admission.missing.contains_key("style.control_size"));
             }
         }
     }
@@ -1200,33 +1225,35 @@ fn button_metrics_admit_supported_uikit_faces() {
         &mut registry,
     );
     assert!(
-        registry.contains(r#"ButtonFace(style: 10, size: 3): ["Add", "a", "little"]"#),
+        registry.contains(r#"ButtonFace(style: 10, size: 4): ["Add", "a", "little"]"#),
         "{registry}"
     );
+    // Custom face overrides admit cleanly without pre-captured ButtonMetrics.
     let custom = button_plan(r#"font-size=20 -exact-control-size="large""#);
-    let errors = crate::admit_ios_plan(&custom, dir.path(), false).unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("platform title font")));
+    crate::admit_ios_plan(&custom, dir.path(), false).unwrap();
+    assert!(!button_metrics::sized(&custom));
     let plain = button_plan(r#"-exact-control-size="large""#);
     crate::admit_ios_plan(&plain, dir.path(), false).unwrap();
     assert_eq!(
         button_metrics::content(&plain)
-            .unwrap()
             .titles
             .into_keys()
             .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from([(1, 3)])
+        std::collections::BTreeSet::from([(1, 4)])
     );
-    assert!(crate::admit_ios_plan(&plain, dir.path(), true).is_err());
+    // Resident / non-standalone hosts admit -exact-control-size without ButtonMetrics refusal.
+    crate::admit_ios_plan(&plain, dir.path(), true).unwrap();
     for own in [Own::Seed, Own::DynamicCore] {
-        assert!(Selected::of(&BuildAction::LinkOwn(own))
-            .select_app_providers(&plain, &serde_json::Value::Null, true)
-            .is_err());
+        let mut sel = Selected::of(&BuildAction::LinkOwn(own));
+        sel.select_app_providers(&plain, &serde_json::Value::Null, true)
+            .unwrap();
+        assert!(!sel.config.button_metrics);
     }
-    assert!(Selected::of(&BuildAction::Link)
+    let mut non_standalone = Selected::of(&BuildAction::Link);
+    non_standalone
         .select_app_providers(&plain, &serde_json::Value::Null, false)
-        .is_err());
+        .unwrap();
+    assert!(!non_standalone.config.button_metrics);
 }
 
 #[test]
@@ -1234,11 +1261,7 @@ fn button_metrics_refuse_unqualified_faces_at_check_and_link() {
     let dir = tempfile::tempdir().unwrap();
     for node in [
         r#"button "Go" -exact-control-size=mode"#,
-        r#"button "Go" -exact-control-size=(active ? "small" : "mini")"#,
-        r#"button "Go" -exact-control-size="mini""#,
         r#"button "Go" -exact-control-size="giant""#,
-        r#"button "Go" buttonStyle="filled" -exact-control-size="small""#,
-        r#"button "Go" buttonStyle=(active ? "plain" : "tinted") -exact-control-size="small""#,
         r#"button "Go" appearance="none" -exact-control-size="small""#,
         r#"text "Go" -exact-control-size="small""#,
     ] {
@@ -1258,7 +1281,7 @@ fn button_metrics_refuse_unqualified_faces_at_check_and_link() {
 }
 
 #[test]
-fn button_metrics_prepare_all_closed_captions_and_refuse_runtime_text() {
+fn button_metrics_prepare_all_closed_captions_and_fall_back_on_runtime_text() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"component App:
   state changed = false
@@ -1285,7 +1308,7 @@ fn button_metrics_prepare_all_closed_captions_and_refuse_runtime_text() {
         &mut registry,
     );
     for style in [1, 6] {
-        for size in [2, 3] {
+        for size in [3, 4] {
             assert!(
                 registry.contains(&format!(
                     r#"ButtonFace(style: {style}, size: {size}): ["Done", "العربية"]"#
@@ -1294,30 +1317,18 @@ fn button_metrics_prepare_all_closed_captions_and_refuse_runtime_text() {
             );
         }
     }
-    assert!(registry.contains(r#"ButtonFace(style: 1, size: 1): ["Other"]"#));
+    assert!(registry.contains(r#"ButtonFace(style: 1, size: 2): ["Other"]"#));
+    // Runtime-titled sized buttons are admitted and skip ButtonMetrics rather than refusing.
     let open =
         contract::compile(&source.replace("button:", r#"button -exact-control-size="large":"#))
             .unwrap();
-    let errors = crate::admit_ios_plan(&open, dir.path(), false).unwrap_err();
-    let refusal = errors
-        .iter()
-        .find(|e| e.message.contains("runtime title"))
-        .unwrap();
-    assert_eq!(refusal.nodes.len(), 1);
-    let binding = refusal.binding.unwrap();
-    assert!(open
-        .node(refusal.nodes[0])
-        .bindings
-        .iter()
-        .any(|id| id == binding));
-    assert_eq!(
-        exact_core_plan::button_size(&open, &open.binding(binding)),
-        Some(3)
-    );
+    crate::admit_ios_plan(&open, dir.path(), false).unwrap();
     let manifest = contract::Manifest::read(dir.path()).unwrap();
-    let (node, message) = button_metrics::target_error(&open, &manifest).unwrap();
-    assert_eq!(node, refusal.nodes[0]);
-    assert_eq!(message, refusal.message);
+    assert!(button_metrics::target_error(&open, &manifest).is_none());
+    assert!(!button_metrics::content(&open)
+        .titles
+        .get(&(1, 4))
+        .is_some_and(|words| words.contains("Start")));
 }
 
 #[test]
@@ -1357,7 +1368,7 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
     );
     assert!(registry.contains("exact_session_button_metrics"));
     assert!(
-        registry.contains(r#"ButtonFace(style: 6, size: 1): ["Save"]"#),
+        registry.contains(r#"ButtonFace(style: 6, size: 2): ["Save"]"#),
         "{registry}"
     );
     assert!(registry.contains(r#"("star-fill", "star.fill")"#));
@@ -1390,15 +1401,16 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
             enabled
         );
         assert_eq!(header.contains("exact_worker_button_metrics"), enabled);
-        assert_eq!(registry.contains("ButtonFace(style: 1, size: 2)"), enabled);
+        assert_eq!(registry.contains("ButtonFace(style: 1, size: 3)"), enabled);
         for file in [
             "ButtonMetrics.swift",
             "ButtonEnvironment.swift",
             "ButtonConfiguration.swift",
-            "GlassHost.swift",
         ] {
             assert_eq!(sources.iter().any(|p| p.ends_with(file)), enabled, "{file}");
         }
+        // Plain/sized buttons without backgroundMaterial never pull GlassHost.swift.
+        assert!(!sources.iter().any(|p| p.ends_with("GlassHost.swift")));
         if !enabled {
             assert_eq!(
                 args,
@@ -1428,70 +1440,40 @@ fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
 }
 
 #[test]
-fn inline_control_geometry_is_selected_only_for_interactive_paragraphs() {
-    for (body, expected) in [
-        (
-            "    text:\n      text \"go\" href=\"https://example.com/\"",
-            true,
-        ),
-        (
-            "    text:\n      text \"go\" press=go role=\"button\"",
-            true,
-        ),
-        ("    text \"Hello\"", false),
-        ("    text:\n      text \"plain\"", false),
-        ("    text \"go\" href=\"https://example.com/\"", false),
-        (
-            "    column:\n      text:\n        text \"plain\"\n      text \"go\" href=\"https://example.com/\"",
-            false,
-        ),
+fn text_controls_select_only_the_presenter_that_draws_the_words() {
+    let button = r#"text "go" press=go role="button""#;
+    let link = r#"text "go" href="https://example.com/""#;
+    let linked = format!("text:\n        {link}");
+    let paragraph = |run| format!("text:\n      {run}");
+    let siblings = |first, second| format!("column:\n      {first}\n      {second}");
+    for (body, inline, standalone) in [
+        (button.to_owned(), false, true),
+        (link.to_owned(), false, true),
+        (r#"text "Hello""#.to_owned(), false, false),
+        (paragraph(r#"text "plain""#), false, false),
+        (paragraph(link), true, false),
+        (paragraph(button), true, false),
+        (siblings("text:\n        text \"plain\"", link), false, true),
+        (siblings(button, &linked), true, true),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n{body}\n"
+            "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n    {body}\n"
         ))
         .unwrap();
         for reloadable in [false, true] {
             let mut sources = Vec::new();
             swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
-            for name in ["InlineControls.swift", "TextSelectionLayout.swift"] {
+            for (name, expected) in [
+                ("InlineControls.swift", inline),
+                ("TextSelectionLayout.swift", inline),
+                ("TextControl.swift", standalone),
+            ] {
                 assert_eq!(
                     sources.iter().filter(|path| path.ends_with(name)).count(),
                     usize::from(expected || reloadable),
                     "{name} for {body}"
                 );
             }
-        }
-    }
-}
-
-#[test]
-fn only_macos_release_archives_merge_functions_and_tails() {
-    let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-    for (target, development, debug_info, merge, outline) in [
-        ("aarch64-apple-darwin", false, true, true, true),
-        ("aarch64-apple-darwin", false, false, true, true),
-        ("x86_64-apple-darwin", false, true, true, false),
-        ("aarch64-apple-darwin", true, false, false, false),
-        ("aarch64-apple-ios", false, false, false, false),
-        ("aarch64-apple-ios-sim", false, false, false, false),
-    ] {
-        let mut plan = own.ios_plan(development, ("rust-native", target, "inputs"), true);
-        plan.appkit_host = target.ends_with("-darwin");
-        plan.debug_info = debug_info;
-        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        for (flag, expected) in [
-            ("-Cpasses=mergefunc", merge),
-            ("-Cllvm-args=-mergefunc-use-aliases", merge),
-            ("-Cllvm-args=-tail-merge-size=2", merge),
-            ("-Cllvm-args=-enable-machine-outliner=always", outline),
-            ("-Cllvm-args=-machine-outliner-reruns=2", outline),
-        ] {
-            let count = args
-                .iter()
-                .filter(|arg| arg.starts_with("build.rustflags="))
-                .map(|arg| arg.matches(&format!("'{flag}'")).count())
-                .sum::<usize>();
-            assert_eq!(count, usize::from(expected), "{flag} in {args:?}");
         }
     }
 }

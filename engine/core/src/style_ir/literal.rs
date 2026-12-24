@@ -242,9 +242,7 @@ pub fn value_in(
         (P::LINE_CLAMP, Literal::Number(n)) if n == f64::from(n as u32) => {
             Some(V::Integer(n as u32))
         }
-        (P::SHRINK | P::FLEX_GROW, Literal::Number(n))
-            if n == 0. || (1. / 1048576. ..=1048576.).contains(&n) =>
-        {
+        (P::SHRINK | P::FLEX_GROW, Literal::Number(n)) if n >= 0. && (n as f32).is_finite() => {
             Some(V::Factor((n as f32).to_bits()))
         }
         (P::LINE_HEIGHT, Literal::Str(s)) => (names?.rem_line_height)(s.strip_suffix("rem")?),
@@ -369,14 +367,20 @@ pub fn value_in(
             let n = s.parse::<f32>().ok()?;
             (n.is_finite() && (0.0..=1.0).contains(&n)).then_some(V::Factor(n.to_bits()))
         }
-        #[cfg(any(not(exact_core_product), exact_button_metrics))]
         (P::CONTROL_SIZE, Literal::Str(s)) => Some(V::Keyword(match s {
-            "small" => 1,
+            "mini" => 1,
+            "small" => 2,
             // Named state and derives keep their authored strings.
-            "medium" | "regular" => 2,
-            "large" => 3,
+            "medium" | "regular" => 3,
+            "large" => 4,
             _ => return None,
         })),
+        (P::CONTROL_CORNER_STYLE, Literal::Str(s)) => {
+            ["dynamic", "small", "medium", "large", "capsule"]
+                .iter()
+                .position(|&word| word == s)
+                .map(|i| V::Keyword(i as u16 + 1))
+        }
         (P::FIELD_SIZING, Literal::Str(s)) => keyword(s, &["fixed", "content"]),
         (P::SCROLLBAR_WIDTH, Literal::Str(s)) => scrollbar_width(s).map(V::Keyword),
         (P::SCROLL_SNAP_TYPE, Literal::Str(s)) => scroll_snap_type(s).map(V::Keyword),

@@ -1,84 +1,192 @@
-import {test, expect} from 'bun:test';
-import {cpSync, existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady, webPublisher} from './support/browser.mjs';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { suiteBrowser } from '../../tools/browser/launch.mjs';
+import { staticPublication } from '../serve/static-publication.mjs';
+import { webContentType } from '../serve/serve.mjs';
+import { webPublisher } from './support/browser.mjs';
 
-const exact = webPublisher(process.env.EXACT_WEB_PUBLISHER);
-const fixture = resolve(import.meta.dir, '../../apps/web-fixture/texts');
-const stored = "localStorage.getItem('exact:locale:dev.exact.web.texts')";
+const fixture = join(import.meta.dir, '../../apps/web-fixture/texts');
+const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+let browser, work;
 
-async function publication(source, check) {
-  const dir = mkdtempSync(resolve(tmpdir(), 'exact-texts-'));
-  let browser, server;
+beforeAll(async () => {
+  browser = await suiteBrowser();
+  work = mkdtempSync(join(tmpdir(), 'exact-texts-'));
+});
+afterAll(async () => {
+  await browser?.close();
+  if (work) rmSync(work, { recursive: true, force: true });
+});
+
+function publish(app, name, flags = []) {
+  const out = join(work, name);
+  const build = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags]);
+  expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+  writeFileSync(out + '.json', build.stdout);
+  const serve = staticPublication(out);
+  return Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    const { found, status } = await serve(new URL(request.url).pathname);
+    if (!found) return new Response(null, { status });
+    const headers = { 'content-type': webContentType(found.route) };
+    if (found.policy) headers['content-security-policy'] = found.policy;
+    return new Response(found.body, { status, headers });
+  } });
+}
+
+const texts = page => page.locator('[data-testid]').allTextContents();
+
+test('only the selected table loads and both labels survive a press', async () => {
+  const server = publish(fixture, 'site');
   try {
-    const app = resolve(dir, 'app'), site = resolve(dir, 'site');
-    cpSync(fixture, app, {recursive:true});
-    if (source) writeFileSync(resolve(app, 'app.contract'), source);
-    const build = Bun.spawnSync([exact, '--static-web', 'build', app, '--out', site, '--json']);
-    expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
-    expect(existsSync(resolve(site, 'exact-texts/en.json'))).toBe(false);
-    const requests = [];
-    server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(req) {
-      const path = new URL(req.url).pathname;
-      if (path === '/' || path === '/settings') return new Response(Bun.file(site + path + '/index.html'));
-      requests.push(path);
-      return new Response(Bun.file(site + path));
-    }});
-    browser = await cdpBrowser();
-    async function open(locale, path = '/') {
-      requests.length = 0;
-      const {sessionId} = await browser.page('about:blank');
-      const send = (method, params = {}) => browser.cdp.send(method, params, sessionId);
-      async function evaluate(expression) {
-        const r = await send('Runtime.evaluate', {expression, returnByValue:true, awaitPromise:true});
-        if (r.exceptionDetails) throw Error(JSON.stringify(r.exceptionDetails));
-        return r.result.value;
+    for (const [locale, noun, button, table] of [
+      ['en-US', 'items', 'Add'],
+      ['de-DE', 'Dinge', 'Mehr', 'de'],
+      ['de-AT', 'Sachen', 'Add', 'de-AT'],
+    ]) {
+      const page = await browser.newPage({ locale });
+      const requests = [];
+      page.on('request', request => {
+        if (request.resourceType() === 'fetch') requests.push(new URL(request.url()).pathname);
+      });
+      try {
+        await page.goto(server.url.href);
+        await page.getByText('1 ' + noun, { exact: true }).waitFor();
+        expect(await texts(page), locale).toEqual(['1 ' + noun, button]);
+        await page.getByTestId('run').click();
+        expect(await texts(page), locale).toEqual(['2 ' + noun, button]);
+        expect(requests, locale).toEqual(table ? ['/exact-texts/' + table + '.json'] : []);
+      } finally {
+        await page.context().close();
       }
-      const press = id => evaluate(`document.querySelector('[data-testid="${id}"]').click()`);
-      await send('Emulation.setLocaleOverride', {locale});
-      await send('Network.setUserAgentOverride', {userAgent:'Exact test', acceptLanguage:locale});
-      await send('Page.enable');
-      async function load(route = path) {
-        await evaluate('window.departing = true');
-        await send('Page.navigate', {url:new URL(route, server.url).href});
-        await fixtureReady({evaluate}, locale,
-          `!window.departing && document.readyState==='complete' && navigator.language===${JSON.stringify(locale)}`);
-      }
-      await load();
-      return {evaluate, press, load};
     }
-    await check(open, requests);
   } finally {
-    server?.stop(true);
-    await browser?.close();
-    rmSync(dir, {recursive:true, force:true});
+    server.stop(true);
+  }
+}, 60000);
+
+test('a pending translation leaves the clock and text in the same locale', async () => {
+  const app = join(work, 'clock');
+  cpSync(fixture, app, { recursive: true });
+  writeFileSync(join(app, 'app.contract'), `component App:
+  resource clock = exactTime()
+  view:
+    column:
+      text clock.resolvedLocale testId="locale"
+      text t("count", n="2") testId="count"
+      text t("__proto__") testId="base"
+      text t("constructor") testId="fallback"
+`);
+  const en = join(app, 'strings/en.json');
+  writeFileSync(en, JSON.stringify({
+    ...JSON.parse(readFileSync(en)),
+    ['__proto__']: 'Label </script>',
+    constructor: 'Build',
+    count: '{ $n } items \\{n\\}',
+  }));
+  const server = publish(app, 'clock-site', ['--dev']);
+  const page = await browser.newPage({ locale: 'de-DE' });
+  const pending = Promise.withResolvers();
+  const requests = [];
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/exact-texts/*', async route => {
+    const path = new URL(route.request().url()).pathname;
+    requests.push(path);
+    if (path.endsWith('/de.json')) await pending.promise;
+    await route.continue();
+  });
+  const change = tag => page.evaluate(language => {
+    Object.defineProperty(navigator, 'language', { value: language, configurable: true });
+    dispatchEvent(new Event('languagechange'));
+  }, tag);
+  const shown = async (locale, count) => {
+    await page.getByText(locale, { exact: true }).waitFor();
+    expect(await texts(page)).toEqual([locale, count, 'Label </script>', 'Build']);
+  };
+  try {
+    const started = page.waitForRequest('**/exact-texts/de.json');
+    await page.goto(server.url.href);
+    await started;
+    await shown('en', '2 items {n}');
+    await change('de-CH');
+    await change('de-AT');
+    await shown('de-AT', '2 Sachen');
+    pending.resolve();
+    await change('DE-de');
+    await shown('de', '2 Dinge');
+    await change('fr');
+    await shown('en', '2 items {n}');
+    await change('de-AT');
+    await shown('de-AT', '2 Sachen');
+    expect(requests).toEqual(['/exact-texts/de.json', '/exact-texts/de-AT.json']);
+    expect(errors).toEqual([]);
+  } finally {
+    pending.resolve();
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
+test('a literal route activates only when it reads the locale', async () => {
+  const app = join(work, 'routes');
+  cpSync(fixture, app, { recursive: true });
+  writeFileSync(join(app, 'app.contract'), `routes nav:
+  home "/" render=build
+  about "/about" render=build
+
+component App:
+  view:
+    column:
+      if top(nav).name == "about":
+        text t("add")
+      else:
+        link href=path("about"):
+          text "About"
+`);
+  const server = publish(app, 'routed');
+  const page = await browser.newPage({ locale: 'de-DE' });
+  try {
+    await page.goto(server.url.href);
+    expect(await page.locator('script').count()).toBe(0);
+    const { result } = JSON.parse(readFileSync(join(work, 'routed.json')));
+    expect(result.static_route_reasons['about/index.html'].slot).toBe('#locale');
+    await page.getByText('About').click();
+    await page.getByText('Mehr').waitFor();
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
+const preference = () => localStorage.getItem('exact:locale:dev.exact.web.texts');
+
+async function picker(name, source, check) {
+  const app = join(work, name);
+  cpSync(fixture, app, { recursive: true });
+  writeFileSync(join(app, 'app.contract'), source);
+  const manifest = join(app, 'app.json');
+  writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest)), lang: 'fr' }));
+  const server = publish(app, name + '-site');
+  const page = await browser.newPage({ locale: 'en-US' });
+  const errors = [], requests = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (request.resourceType() === 'fetch') requests.push(new URL(request.url()).pathname);
+  });
+  try {
+    await check(page, server.url, requests);
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    server.stop(true);
   }
 }
 
-test('a page fetches only the matching table and falls back per key across a press', async () => {
-  await publication(null, async (open, requests) => {
-    const read = "[...document.querySelectorAll('[data-testid]')].map(n=>n.textContent)";
-    for (const [locale, before, after, asset] of [
-      ['en-US', ['1 items','Add'], ['2 items','Add'], null],
-      ['de-DE', ['1 Dinge','Mehr'], ['2 Dinge','Mehr'], '/exact-texts/de.json'],
-      ['de-AT', ['1 Sachen','Add'], ['2 Sachen','Add'], '/exact-texts/de-AT.json'],
-    ]) {
-      const {evaluate, press} = await open(locale);
-      await fixtureReady({evaluate}, locale, `${read}[0]===${JSON.stringify(before[0])}`);
-      expect(await evaluate(read), locale).toEqual(before);
-      await press('run');
-      expect(await evaluate(read), locale).toEqual(after);
-      expect(requests, locale).toEqual(asset ? [asset] : []);
-    }
-  });
-}, 120000);
-
-test('setLocale changes the texts and resolved locale together and reset follows the browser', async () => {
-  await publication(`component App:
+test('setLocale commits a choice once, ignores late tables after reset and survives reload', async () => {
+  await picker('picker', `component App:
   resource clock = exactTime()
-  state count = 1
   state invalid = "bad_tag"
   action german:
     setLocale("de-DE")
@@ -89,62 +197,118 @@ test('setLocale changes the texts and resolved locale together and reset follows
     setLocale(invalid)
   view:
     column:
-      text t("count", n=count.toString()) testId="label"
+      text t("count", n="1") testId="label"
       button press=german testId="german":
         text t("add")
       text clock.resolvedLocale testId="resolved"
-      button "System" press=system testId="system"
-      button "Refused" press=refused testId="refused"
-`, async (open, requests) => {
-    const {evaluate, press, load} = await open('en-US');
-    const read = "['label','german','resolved'].map(id=>document.querySelector('[data-testid='+id+']').textContent)";
-    const english = ['1 items','Add','en'], german = ['1 Dinge','Mehr','de'];
-    async function shows(label, expected) {
-      await fixtureReady({evaluate}, label, `${read}[0]===${JSON.stringify(expected[0])}`);
-      expect(await evaluate(read), label).toEqual(expected);
-      expect(await evaluate('document.documentElement.lang'), label).toBe(expected[2]);
+      button "System" press=system
+      button "Refused" press=refused
+`, async (page, url, requests) => {
+    const press = name => page.getByRole('button', { name, exact: true }).click();
+    const german = () => page.getByTestId('german').click();
+    const shown = async (label, button, locale) => {
+      await page.getByText(label, { exact: true }).waitFor();
+      expect(await texts(page)).toEqual([label, button, locale]);
+      expect(await page.evaluate(() => document.documentElement.lang)).toBe(locale);
+    };
+    const pending = Promise.withResolvers();
+    await page.route('**/exact-texts/de.json', async route => {
+      await pending.promise;
+      await route.continue();
+    });
+    try {
+      await page.goto(url.href);
+      await shown('1 items', 'Add', 'en');
+      await page.evaluate(() => {
+        window.writes = [];
+        const set = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+          window.writes.push(value);
+          return set.call(this, key, value);
+        };
+        // Observe the next frame after the suspended table has been parsed.
+        const parse = Response.prototype.json;
+        window.settled = new Promise(resolve => {
+          Response.prototype.json = async function() {
+            const table = await parse.call(this);
+            requestAnimationFrame(() => resolve());
+            return table;
+          };
+        });
+      });
+      await press('Refused');
+      expect(await page.evaluate(preference)).toBeNull();
+      const started = page.waitForRequest('**/exact-texts/de.json');
+      await german();
+      await started;
+      await german();
+      expect(await page.evaluate(() => window.writes)).toEqual(['de-DE']);
+      await press('System');
+      expect(await page.evaluate(preference)).toBeNull();
+      pending.resolve();
+      await page.evaluate(() => window.settled);
+      await shown('1 items', 'Add', 'en');
+      await german();
+      await shown('1 Dinge', 'Mehr', 'de');
+      expect(requests).toEqual(['/exact-texts/de.json']);
+      expect(await page.evaluate(preference)).toBe('de-DE');
+      await page.reload();
+      await shown('1 Dinge', 'Mehr', 'de');
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'language', { value: 'de-AT' });
+        dispatchEvent(new Event('languagechange'));
+      });
+      await shown('1 Dinge', 'Mehr', 'de');
+      await press('System');
+      await shown('1 Sachen', 'Add', 'de-AT');
+      expect(await page.evaluate(preference)).toBeNull();
+      await page.reload();
+      await shown('1 items', 'Add', 'en');
+    } finally {
+      pending.resolve();
     }
-    await shows('first load', english);
-    await press('refused');
-    expect(await evaluate('localStorage.length')).toBe(0);
-    await evaluate("const picker = document.querySelector('[data-testid=german]'); picker.click(); picker.click()");
-    await shows('German', german);
-    expect(requests).toEqual(['/exact-texts/de.json']);
-    expect(await evaluate(stored)).toBe('de-DE');
-    await load();
-    await shows('reloaded', german);
-    await press('system');
-    await shows('system', english);
-    expect(await evaluate(stored)).toBeNull();
-    await load();
-    await shows('reloaded on the system locale', english);
-    const austrian = await open('de-AT');
-    await fixtureReady(austrian, 'Austrian table', `${read}[0]==='1 Sachen'`);
-    await austrian.press('german');
-    await fixtureReady(austrian, 'German override', `${read}[0]==='1 Dinge'`);
-    await austrian.evaluate("dispatchEvent(new Event('languagechange'))");
-    expect(await austrian.evaluate(read)).toEqual(german);
-    await austrian.press('system');
-    expect(await austrian.evaluate(read)).toEqual(['1 Sachen','Add','de-AT']);
   });
-}, 120000);
+}, 60000);
 
-test('a language picker without translated labels saves the app preference without fetching texts', async () => {
-  await publication(`component App:
+test('a picker without translated labels saves the choice without fetching texts', async () => {
+  await picker('switch-only', `component App:
   action change:
     setLocale("de")
   view:
-    button "Switch" press=change testId="switch"
-`, async (open, requests) => {
-    const {evaluate, press} = await open('en-US');
-    await press('switch');
-    expect(await evaluate(stored)).toBe('de');
+    button "Switch" press=change
+`, async (page, url, requests) => {
+    await page.goto(url.href);
+    await page.getByText('Switch').click();
+    expect(await page.evaluate(preference)).toBe('de');
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe('de');
     expect(requests).toEqual([]);
   });
-}, 120000);
+}, 60000);
+
+test('a clock without translated labels follows a valid choice without loading a table', async () => {
+  await picker('picker-clock', `component App:
+  resource clock = exactTime()
+  action change:
+    setLocale("DE-ch")
+  view:
+    column:
+      text clock.resolvedLocale
+      button "Switch" press=change
+`, async (page, url, requests) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('exact:locale:dev.exact.web.texts', 'de--AT');
+    });
+    await page.goto(url.href);
+    await page.getByText('en', { exact: true }).waitFor();
+    await page.getByText('Switch').click();
+    await page.getByText('de', { exact: true }).waitFor();
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe('de');
+    expect(requests).toEqual([]);
+  });
+}, 60000);
 
 test('a picker on the settings route changes the language on the home route', async () => {
-  await publication(`routes nav:
+  await picker('settings', `routes nav:
   home "/" render=build
   settings "/settings" render=build
 component App:
@@ -152,17 +316,25 @@ component App:
     setLocale("de")
   view:
     column:
-      text t("add") testId="label"
+      text t("add")
       if top(nav).name == "settings":
-        button "Switch" press=change testId="switch"
-`, async open => {
-    const page = await open('en-US', '/settings');
-    await page.press('switch');
-    expect(await page.evaluate(stored)).toBe('de');
-    const german = "document.querySelector('[data-testid=label]')?.textContent==='Mehr'";
-    await fixtureReady(page, 'settings', german);
-    await page.load('/');
-    await fixtureReady(page, 'home', german);
-    expect(await page.evaluate("document.querySelector('[data-testid=switch]')===null")).toBe(true);
+        button "Switch" press=change
+`, async (page, url) => {
+    const settings = new URL('/settings', url).href;
+    await page.goto(settings);
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
+    await page.getByText('Switch').click();
+    await page.getByText('Mehr').waitFor();
+    await page.goto(url.href);
+    await page.getByText('Mehr').waitFor();
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe('de');
+    expect(await page.getByText('Switch').count()).toBe(0);
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Disabled', 'SecurityError'); } });
+    });
+    await page.goto(settings);
+    await page.getByText('Add').waitFor();
+    await page.getByText('Switch').click();
+    await page.getByText('Mehr').waitFor();
   });
-}, 120000);
+}, 60000);

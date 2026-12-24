@@ -152,7 +152,7 @@ fn seeded_crypto_binding_across_origins() {
     assert!(err.message.contains("`crypto` in app"), "{err}");
     let trapped = bundle("function id() { return crypto.randomUUID(); }", "{}");
     let (rewritten, _, _) = admit(&trapped).unwrap();
-    assert!(rewritten.contains("ExactForbiddenGlobalError(\"crypto.randomUUID\")"));
+    assert!(rewritten.contains("may not read `crypto.randomUUID`"));
     let err = admit(&bundle("var id = crypto.randomUUID();", "{}")).unwrap_err();
     assert!(
         err.message.contains("`crypto.randomUUID` in package `pkg`"),
@@ -223,7 +223,7 @@ fn seeded_cross_origin_exports_preserve_only_resolved_browser_names() {
         assert!(err.message.contains("bundle line 4"), "{err}");
         let dep = bundle.replace("return 1;", &format!("return {name};"));
         let (rewritten, _, _) = admit(&dep).unwrap();
-        assert!(rewritten.contains(&format!("ExactForbiddenGlobalError(\"{name}\")")));
+        assert!(rewritten.contains(&format!("may not read `{name}`")));
     }
 }
 
@@ -250,7 +250,7 @@ fn seeded_origin_attribution_separates_app_and_node_modules() {
     )
     .expect("node_modules in-function window rewrites to lazy trap");
     assert!(!uses_intl);
-    assert!(admitted.contains("ExactForbiddenGlobalError(\"window\")"));
+    assert!(admitted.contains("may not read `window`"));
     assert!(check_forbidden_globals(&admitted).is_ok());
 
     // Seeded mutation 1: top-level window in node_modules is still build-refused (LLP 1192 D3).
@@ -619,6 +619,94 @@ fn seeded_native_bundle_limit_precedes_dependency_admission() {
     let err = build(&source("return navigator;")).unwrap_err();
     assert_eq!(err.code(), "contract-ts-bytecode", "{err}");
     assert!(err.message.contains(dep), "{err}");
+}
+
+/// The stand-in bundler reports each output that a build must refuse. The first case builds, so
+/// a refusal comes from the output it names.
+#[test]
+fn seeded_bundler_output_must_match_the_contract() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.ts"), "export function run() {}").unwrap();
+    let tools = fixture_tools(app.path());
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &["run".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Development {
+            skip_typecheck: true,
+        },
+    };
+    let build = |failed: bool, exports: &[&str], imports: &[&str], extra: &str| {
+        build_with_output(&tools, &req, &|cmd| {
+            let bundling = cmd.get_args().any(|arg| arg == "--bundle");
+            if bundling {
+                let stage = cmd.get_current_dir().unwrap();
+                let code = "function run() { return 1; }\nexport { run };\n";
+                fs::write(stage.join("app.bundle.mjs"), code)?;
+                let map = simple_sourcemap(&["app.ts"], &[Some(0), Some(0)]);
+                fs::write(stage.join("app.bundle.mjs.map"), map)?;
+                let imports: Vec<_> = imports
+                    .iter()
+                    .map(|path| serde_json::json!({"path": path, "external": true}))
+                    .collect();
+                let mut meta = serde_json::json!({
+                    "inputs": {"app.ts": {}},
+                    "outputs": {
+                        "app.bundle.mjs": {"imports": imports, "exports": exports,
+                            "inputs": {"app.ts": {"bytesInOutput": 28}}},
+                        "app.bundle.mjs.map": {}
+                    }
+                });
+                if !extra.is_empty() {
+                    meta["outputs"][extra] = serde_json::json!({});
+                }
+                fs::write(stage.join("meta.json"), meta.to_string())?;
+            }
+            Ok(Output {
+                status: std::process::ExitStatus::from_raw(if bundling && failed { 1 } else { 0 }),
+                stdout: b"1.0.0\n".to_vec(),
+                stderr: b"Could not resolve \"exact:fs\"".to_vec(),
+            })
+        })
+    };
+    assert_eq!(
+        build(false, &["run"], &[], "").unwrap().manifest.exports,
+        ["run"]
+    );
+    for (refusal, code, text) in [
+        (
+            build(false, &[], &[], ""),
+            "contract-ts-exports",
+            "missing required export(s): run",
+        ),
+        (
+            build(false, &["run", "helper"], &[], ""),
+            "contract-ts-exports",
+            "exports undeclared export(s): helper",
+        ),
+        (
+            build(false, &["run"], &[], "app.bundle.css"),
+            "contract-ts-bundle",
+            "app.bundle.css",
+        ),
+        (
+            build(false, &["run"], &["exact:fs"], ""),
+            "contract-ts-bundle",
+            "forbidden external/dynamic imports: [\"exact:fs\"]",
+        ),
+        (
+            build(true, &["run"], &[], ""),
+            "contract-ts-bundle",
+            "Could not resolve \"exact:fs\"",
+        ),
+    ] {
+        let err = refusal.expect_err(text);
+        assert_eq!(err.code(), code, "{err}");
+        assert!(err.message.contains(text), "{err}");
+    }
 }
 
 #[test]

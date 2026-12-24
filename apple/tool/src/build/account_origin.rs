@@ -30,7 +30,7 @@ func closeOriginDelivery(_ startup: AccountOriginStartup) { DeliveryHost.detach(
 
 /// The sign-in record an account product carries: the manifest's validated `auth` block, one
 /// field per line in the order the unit reads (`exact_apple_account_origin::RECORD`), the
-/// scopes separated by spaces, an optional UserInfo URL, then each secret the app keeps, once: the `auth` block's, then
+/// scopes separated by spaces, an optional UserInfo URL and second client, then each secret the app keeps, once: the `auth` block's, then
 /// every `secret.keep` grant's.
 pub(super) fn record(
     auth: &contract::AuthManifest,
@@ -54,34 +54,46 @@ pub(super) fn record(
         .as_ref()
         .map(|url| format!("userinfo {url}"));
     fields.extend(profile.as_deref());
+    let client = auth
+        .apple_client
+        .as_ref()
+        .map(|(id, resource)| format!("client {resource} {id}"));
+    fields.extend(client.as_deref());
     fields.extend(grants.into_iter().map(String::as_str));
-    if fields.iter().any(|s| s.chars().any(char::is_control)) {
-        return Err(
-            "the sign-in record cannot contain control characters or newlines; fix app.json auth fields"
-                .into(),
-        );
-    }
+    reject_if!(fields.iter().any(|s| s.chars().any(char::is_control)) =>
+        "the sign-in record cannot contain control characters or newlines; fix app.json auth fields");
     Ok(fields.join("\n"))
 }
 
 /// What of `plan` the account archive does not carry yet: each entry the session view would
 /// call from another archive, by what the author wrote.
-pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
+fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
     use crate::selection;
     use exact_plan::EventKind;
     let gestures =
         swift_hooks::needs_gesture_bridge(plan) || swift_hooks::plan_uses_gesture_commits(plan);
-    let dialogs = selection::alerts(plan)
-        || exact_core_plan::dialog_commands_required(plan)
+    let dialogs = (!ios
+        && (selection::alerts(plan) || exact_core_plan::dialog_commands_required(plan)))
         || exact_core_plan::back_guards_required(plan);
     let hover = plan.handlers.iter().any(|h| h.event == EventKind::Hover);
     [
-        (gestures, "gestures, drag handles or reorder lists"),
-        (selection::native(plan, "Svg"), "vector drawings (`svg`)"),
+        (!ios && gestures, "gestures, drag handles or reorder lists"),
+        (
+            !ios && selection::native(plan, "Svg"),
+            "vector drawings (`svg`)",
+        ),
         (dialogs, "alerts, dialogs or back guards"),
         (
             selection::geometry_scroll(plan),
             "scroll geometry from `exactGeometry`",
+        ),
+        (
+            ios && selection::marked_input(plan),
+            "an input handler with an `InputEvent` parameter",
+        ),
+        (
+            ios && selection::composition_end(plan),
+            "a field's `compositionend` handler",
         ),
         (selection::field_submit(plan), "a field's `submit` handler"),
         (
@@ -142,23 +154,26 @@ let setAppScrollInteractive = exact_account_view_scroll_interactive
 
 /// Both hosts refuse unsupported features at the account declaration before selecting an archive.
 pub fn select(dir: &Path, plan: &CollectionPlan) -> std::result::Result<Option<Account>, String> {
+    select_for(dir, plan, false)
+}
+
+pub(super) fn select_for(
+    dir: &Path,
+    plan: &CollectionPlan,
+    ios: bool,
+) -> std::result::Result<Option<Account>, String> {
     let name = &plan.declaration().name;
-    if plan.account_partition().is_none() {
-        return Ok(None);
-    }
+    return_if!(plan.account_partition().is_none() => Ok(None));
     let partition = format!("The collection `{name}` declares `partition account keep-sealed`");
     let manifest = contract::Manifest::read(dir)
         .map_err(|why| format!("{partition}, but app.json does not read: {why}. Fix app.json."))?;
     let auth = manifest.auth()?.ok_or_else(|| format!(
         "{partition}, but app.json has no `auth` block. Add an `oauth2-pkce` `auth` block or remove the account partition."
     ))?;
-    let unsupported = unsupported(plan.plan());
-    if !unsupported.is_empty() {
-        return Err(format!(
-            "{partition}, but the app uses {}, which the Apple account product does not carry yet. Remove it from the app, or remove the account partition.",
-            unsupported.join(", ")
-        ));
-    }
+    let unsupported = unsupported(plan.plan(), ios);
+    reject_if!(!unsupported.is_empty() =>
+        "{partition}, but the app uses {}, which the Apple account product does not carry yet. Remove it from the app, or remove the account partition.",
+        unsupported.join(", "));
     Ok(Some(Account {
         record: record(&auth, &contract::kept_secret_names(dir))?,
         callback: auth.callback,
@@ -170,12 +185,8 @@ pub fn select(dir: &Path, plan: &CollectionPlan) -> std::result::Result<Option<A
 pub fn selected(dir: &Path) -> std::result::Result<Option<String>, String> {
     let compiled = contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios")
         .map_err(|errors| format!("{errors:?}"))?;
-    let contract::PortCompiled::Collection(compiled) = compiled else {
-        return Ok(None);
-    };
-    if compiled.plan.account_partition().is_none() {
-        return Ok(None);
-    }
+    let_or_return!(contract::PortCompiled::Collection(compiled) = compiled => Ok(None));
+    return_if!(compiled.plan.account_partition().is_none() => Ok(None));
     origin::select_collection(
         &dir.join("app.contract"),
         origin::Target::Standalone(dir, false),
@@ -202,6 +213,10 @@ pub(super) fn startup(
 ) {
     *header += "#include \"Origin.h\"\n";
     *header += C_HEADER;
+    *header += "bool exact_account_view_back(void *);\n\
+        bool exact_account_view_dismiss_modal(void *, uint64_t, uint32_t);\n\
+        int32_t exact_account_view_set_modal_bounds(void *, uint32_t, float, float);\n\
+        const uint8_t *exact_account_view_url(void *, size_t *);\n";
     let mut registry = false;
     *swift = swift
         .lines()
@@ -221,6 +236,10 @@ pub(super) fn startup(
     *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass {
   AccountOriginStartup.self
 }
+let exact_session_back = exact_account_view_back
+let exact_session_dismiss_modal = exact_account_view_dismiss_modal
+let exact_session_set_modal_bounds = exact_account_view_set_modal_bounds
+let exact_session_url = exact_account_view_url
 @inline(__always) func defersAppSession(_: SessionView.Type) -> Bool { true }
 "#;
     *swift += &hooks(record);
@@ -237,36 +256,26 @@ pub(super) fn link(
     origin: Option<&origin::Origin>,
     simulator: bool,
 ) -> Result<()> {
-    if origin.is_none_or(|origin| origin.account.is_none()) {
-        return super::auth::link(args, auth, simulator);
-    }
+    return_if!(origin.is_none_or(|origin| origin.account.is_none()) =>
+        super::auth::link(args, auth, simulator));
     args.extend(strings(&["-framework", "Security"]));
     args.extend(strings(&["-Xlinker", "-u", "-Xlinker", super::auth::START]));
     Ok(())
 }
 
-/// Gives an account product's Simulator executable the entitlements its Keychain store needs:
-/// the Simulator's Keychain refuses a client with neither `application-identifier` nor
-/// `keychain-access-groups` (`errSecMissingEntitlement`), so without them every account reads
-/// `unavailable`. An ad-hoc signature cannot carry them, since the host refuses to run such an
-/// executable, so the link puts them in the sections the Simulator reads, as XML and as DER;
-/// the access group is the app's own identifier, which must be letters, digits, `.` and `-`.
+/// Simulator reads the app's entitlements from XML and DER linker sections.
+/// Putting restricted entitlements in the ad hoc signature can prevent launch.
+/// Keychain clients need their own identifier and access group here to avoid
+/// `errSecMissingEntitlement`.
 pub(super) fn entitle(
     args: &mut Vec<String>,
     bundle: &Path,
     entitlements: &exact_apple_stamp::plist::Entitlements,
 ) -> Result<()> {
     let identifier = &entitlements.application_identifier;
-    if identifier.is_empty()
-        || !identifier
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
-    {
-        return Err(format!(
-            "the bundle identifier {identifier:?} is not letters, digits, `.` and `-`"
-        )
-        .into());
-    }
+    let allowed = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
+    reject_if!(identifier.is_empty() || !identifier.chars().all(allowed) =>
+        "the bundle identifier {identifier:?} is not letters, digits, `.` and `-`");
     let out = bundle
         .parent()
         .ok_or("the bundle has no product directory")?;

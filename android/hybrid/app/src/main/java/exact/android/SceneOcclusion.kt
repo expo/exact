@@ -2,8 +2,10 @@ package exact.android
 
 import android.graphics.Matrix
 
-internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Boolean =
-    (node.bgColor ushr 24) >= threshold || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(node.id))
+internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Boolean {
+    val color = if (MATERIAL_BACKDROPS) node.paintedBackground else node.bgColor
+    return color ushr 24 >= threshold || (EXACT_GRADIENTS_ENABLED && gradients.isOpaque(node.id))
+}
 
 /**
  * Whether a later opaque sibling of [id] or of one of its ancestors (or an opaque node
@@ -203,8 +205,9 @@ internal fun SceneState.coveredByLaterSiblingWithScanner(
                 parentMatrix.preScale(gt.scale, gt.scale, cur.shownWidth * 0.5f, curH * 0.5f)
             }
         }
-        if (cur.isScrollable && (cur.scrollX != 0f || cur.scrollY != 0f)) {
-            parentMatrix.preTranslate(-cur.scrollX, -cur.scrollY)
+        if (cur.isScrollable) {
+            val scrollY = shownScrollY(cur)
+            if (cur.scrollX != 0f || scrollY != 0f) parentMatrix.preTranslate(-cur.scrollX, -scrollY)
         }
     }
     return false
@@ -292,7 +295,7 @@ private fun SceneState.subtreeCovers(
     if (EXACT_NATIVE_VIEWS_ENABLED && gt != null && gt.scale <= 0f) return false
     val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
     val effH = gt.heightOr(n.shownHeight)
-    if (n.isCovered || n.isDialogRoot || effAlpha <= 0f) {
+    if ((NATIVE_CONTROLS && n.nativeControl) || n.isCovered || n.isDialogRoot || effAlpha <= 0f) {
         return false
     }
     val hasArea = n.shownWidth > 0f && effH > 0f
@@ -359,8 +362,9 @@ private fun SceneState.subtreeCovers(
     ) {
         return false
     }
-    if (n.isScrollable && (n.scrollX != 0f || n.scrollY != 0f)) {
-        nodeMatrix.preTranslate(-n.scrollX, -n.scrollY)
+    if (n.isScrollable) {
+        val scrollY = shownScrollY(n)
+        if (n.scrollX != 0f || scrollY != 0f) nodeMatrix.preTranslate(-n.scrollX, -scrollY)
     }
     val nextNonInertDepth = if (skipInert) nonInertDepth else nonInertDepth + 1
     for (c in n.children) {

@@ -78,6 +78,9 @@ use alloc::{
 
 include!(concat!(env!("OUT_DIR"), "/collection.rs"));
 
+// Collection bodies inline components. A declared HTTP source may select a refusal field.
+const BODY_TABLES: u128 = table_id::BASE_MASK | table_id::REFUSAL_MASK;
+
 struct OriginOrder {
     field: FieldsId,
     descending: bool,
@@ -603,8 +606,7 @@ impl CollectionPlan {
         let at = wire.check::<EXTENDED, PROJECTED>(&declaration, COLLECTION_EACH)?;
         let mut ordinary = body.to_vec();
         ordinary[at] = RegionKind::Each as u8;
-        // A collection body is lowered with components inline: admit BASE_MASK only (`LLP 1248` D4).
-        let plan = Plan::decode_product::<{ table_id::BASE_MASK }, PAGED>(&ordinary)?;
+        let plan = Plan::decode_product::<BODY_TABLES, PAGED>(&ordinary)?;
         declaration.check_decoded::<EXTENDED>(&plan, wire.code, sets)?;
         let projected = if PROJECTED {
             declaration.projected_order()
@@ -1267,22 +1269,7 @@ fn is_outcome_slot(plan: &Plan, id: SlotsId) -> bool {
         return false;
     }
     let option = plan.type_(slot.ty);
-    let Some(failure) = option.elem.map(|id| plan.type_(id)) else {
-        return false;
-    };
-    option.kind == TypeKind::Option
-        && failure.kind == TypeKind::Record
-        && plan.str(failure.name) == "Failure"
-        && failure.fields.len == 3
-        && failure
-            .fields
-            .iter()
-            .zip(["code", "message", "reason"])
-            .all(|(id, name)| {
-                let field = plan.field(id);
-                let ty = plan.type_(field.ty);
-                plan.str(field.name) == name && ty.kind == TypeKind::String && ty.fields.len == 0
-            })
+    option.kind == TypeKind::Option && option.elem.is_some_and(|id| plan.is_failure_record(id))
 }
 
 fn read_sites(reader: &mut Reader<'_>) -> Result<WriteSites, PlanError> {

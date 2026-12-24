@@ -4,9 +4,7 @@ use crate::{
     plan::Plan,
 };
 use exact_core_eval::{lower as lower_eval, run};
-use exact_plan::{
-    ArmsId, BindingKind, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId, Stdlib, Value,
-};
+use exact_plan::{ArmsId, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId, Stdlib, Value};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -20,9 +18,7 @@ pub(super) struct Membership {
 }
 
 pub(super) fn visit(plan: &Plan, node: &NodesRow, scope: &Scope) -> Option<(RegionsId, u64)> {
-    let key = node.bindings.iter().map(|id| plan.binding(id)).find(|b| {
-        b.kind == BindingKind::Prop && b.id == exact_kernel_style::PropId::NavigationKey as u16
-    })?;
+    let key = crate::plan::first_prop(plan, node, exact_kernel_style::PropId::NavigationKey)?;
     let depth = crate::route_scroll::entry_depth(plan, key.expr)?;
     let region = scope.frame_region(depth)?;
     crate::route_scroll::entries(plan, region, false).map(|_| (region, depth))
@@ -75,13 +71,8 @@ pub(super) fn visit_codes<'a>(
             })();
             answer.is_none_or(|yes| yes == (region.arms.iter().next() == Some(arm)))
         };
-        let (mut codes, _) = super::codes_where(
-            plan,
-            Some(node),
-            plan.node(node).arm,
-            &selected,
-            &mut std::collections::BTreeSet::new(),
-        );
+        let (mut codes, _) =
+            super::Reads::View(&selected).collect(plan, Some(node), plan.node(node).arm);
         codes.extend(super::node_inputs(plan, node));
         (name, codes)
     })
@@ -96,27 +87,6 @@ fn visit_answer(plan: &Plan, code: Code, depth: usize, name: &str) -> Option<boo
     };
     match run(&steps, plan, &mut scope).ok()? {
         Value::Bool(yes) => Some(yes),
-        _ => None,
-    }
-}
-
-fn visit_name(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Option<(u64, String)> {
-    use Opcode::{Eq, Field, LoadItem, Return, Str};
-    let ops = exact_plan::bytecode::instructions(plan.code(code))
-        .map(Result::unwrap)
-        .map(|i| (i.op, i.args[0]))
-        .collect::<Vec<_>>();
-    // The navigation key and the discriminator must read the same visit.
-    match ops.as_slice() {
-        [(LoadItem, depth), (Field, 1), (Str, name), (Eq, _), (Return, _)]
-        | [(Str, name), (LoadItem, depth), (Field, 1), (Eq, _), (Return, _)]
-            if scope.frame_region(*depth) == Some(visit) =>
-        {
-            plan.routes
-                .iter()
-                .find(|row| u64::from(row.name.0) == *name)
-                .map(|row| (*depth, crate::resource::quote(plan.str(row.name))))
-        }
         _ => None,
     }
 }
@@ -207,9 +177,17 @@ pub(super) fn tree(
             .visit
             .filter(|_| region.kind == RegionKind::When)
             .and_then(|(visit, shell_depth)| {
-                let (depth, name) = visit_name(plan, region.subject, scope, visit)?;
+                let (depth, name, true) = crate::plan::visit_comparison(plan, region.subject)?
+                else {
+                    return None;
+                };
+                (scope.frame_region(depth) == Some(visit)).then_some(())?;
+                let row = plan
+                    .routes
+                    .iter()
+                    .find(|row| u64::from(row.name.0) == name)?;
                 membership.deeper |= depth != shell_depth;
-                (depth == shell_depth).then_some(name)
+                (depth == shell_depth).then(|| crate::resource::quote(plan.str(row.name)))
             });
         for (n, arm) in region.arms.iter().enumerate() {
             if !plan.baked_arm(arm)
@@ -220,14 +198,7 @@ pub(super) fn tree(
                 arms.push((!membership.omit_empty).then(|| "[]".into()));
                 continue;
             }
-            let inner = match region.kind {
-                RegionKind::Each => scope.with(Some(v.clone()), x.clone(), false),
-                RegionKind::Match if n == 0 => {
-                    scope.with(Some(v.clone()), None, subject.ends_with(".failure"))
-                }
-                _ => scope.with(None, None, false),
-            }
-            .in_region(id as u32);
+            let inner = scope.clone().in_arm(plan, arm);
             let start = membership.codes.len();
             let (body, child) = tree(plan, None, Some(arm), &inner, membership)?;
             if let Some(guard) = guard

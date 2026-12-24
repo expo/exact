@@ -48,6 +48,17 @@ pub(super) fn launchable(now_ms: f64, links: crate::Links) -> Result<(), String>
     Ok(())
 }
 
+/// Launch inputs that only development and test engines supply. One pointer holds them,
+/// so an engine without them grows by no more than that.
+#[cfg(not(exact_core_product))]
+#[derive(Clone, Default)]
+pub struct DevelopmentLaunch {
+    /// A reload supplies its visits before guards and initial tasks run.
+    pub router: Option<exact_core_eval::routes::Router>,
+    /// Keep the latest arguments and send count for authored test assertions.
+    pub watch_sends: bool,
+}
+
 /// A plan these links admitted under this selection, with the constructs admission
 /// counted. It boots that plan alone, under those links: admission is a function of the
 /// plan, the links and the selection, so a product that admitted its plan when it was
@@ -58,9 +69,8 @@ pub struct Admitted<const DATA: bool, const SELECT: u32> {
     pub(super) plan: crate::PlanRef,
     pub(super) links: crate::Links,
     pub(super) used: crate::Counts,
-    /// A development reload supplies its visits before guards and initial tasks run.
     #[cfg(not(exact_core_product))]
-    pub reload_router: Option<Box<exact_core_eval::routes::Router>>,
+    pub development: Option<Box<DevelopmentLaunch>>,
     #[cfg(not(exact_core_no_std))]
     pub(super) settings: Option<alloc::sync::Arc<dyn hooks::RootSettings>>,
 }
@@ -76,7 +86,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
             links,
             used: admission.used,
             #[cfg(not(exact_core_product))]
-            reload_router: None,
+            development: None,
             #[cfg(not(exact_core_no_std))]
             settings: None,
         })
@@ -116,7 +126,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         host_facts: Option<exact_core_data::host_facts::HostFacts>,
     ) -> Result<Session<DATA, SELECT>, String> {
         let width_px = u32::try_from((space.width / 64).max(0)).unwrap_or(0);
-        self.boot_with_options(
+        self.boot_with_kept(
             id,
             space,
             location,
@@ -124,34 +134,12 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
             None,
             exact_core_eval::routes::ViewportGeometry::new(width_px, false),
             host_facts,
-        )
-    }
-
-    /// Boot the admitted plan with optional rooted secondary-window launcher, initial
-    /// adaptive split/foldable geometry (`LLP 1212.003` D1), and host-owned facts.
-    pub fn boot_with_options(
-        &self,
-        id: impl Into<exact_core::layout_seam::SessionInputs>,
-        space: Constraints,
-        location: &str,
-        now_ms: f64,
-        launch_rooted: Option<crate::LaunchRoute>,
-        split_geom: exact_core_eval::routes::ViewportGeometry,
-        host_facts: Option<exact_core_data::host_facts::HostFacts>,
-    ) -> Result<Session<DATA, SELECT>, String> {
-        self.boot_with_kept(
-            id,
-            space,
-            location,
-            now_ms,
-            launch_rooted,
-            split_geom,
-            host_facts,
             None,
         )
     }
 
-    /// Boot the admitted plan with optional commit-0 kept answers (`LLP 1240.002` D4).
+    /// Boot with an optional rooted secondary window, initial split geometry (LLP 1212.003 D1),
+    /// host-owned facts and optional commit-0 kept answers (LLP 1240.002 D4).
     #[allow(clippy::too_many_arguments)]
     pub fn boot_with_kept(
         &self,

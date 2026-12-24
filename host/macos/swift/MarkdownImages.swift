@@ -1,5 +1,10 @@
 import ImageIO
 
+extension NSAttributedString.Key {
+  // Keep the source and its line height while drawing a divider over the markers.
+  static let markdownRule = NSAttributedString.Key("ExactMarkdownRule")
+}
+
 // TextKit edits one object character. Only the committed document contains the data URL.
 private final class MacInlineImage: NSTextAttachment {
   let markdown: String
@@ -73,7 +78,7 @@ private func remapImageSelection(_ selection: inout NSRange, _ old: NSRange, _ l
   selection = NSRange(location: start, length: move(NSMaxRange(selection)) - start)
 }
 
-final class MacMarkdownArea: SceneTextAreaView {
+class MacMarkdownArea: SceneTextAreaView {
   // AppKit may finish composing before it sends insertNewline for the same key.
   private(set) var editingKey: (marked: Bool, shifted: Bool)?
   override func keyDown(with event: NSEvent) {
@@ -81,6 +86,31 @@ final class MacMarkdownArea: SceneTextAreaView {
     editingKey = (hasMarkedText(), event.modifierFlags.contains(.shift))
     defer { editingKey = saved }
     super.keyDown(with: event)
+  }
+
+  override func drawBackground(in rect: NSRect) {
+    super.drawBackground(in: rect)
+    guard formatting != nil, let storage = textStorage, let layout = textLayoutManager,
+      let content = layout.textContentManager, let container = textContainer,
+      let viewport = layout.textViewportLayoutController.viewportRange
+    else { return }
+    let first = content.offset(from: content.documentRange.location, to: viewport.location)
+    let last = content.offset(from: content.documentRange.location, to: viewport.endLocation)
+    guard first >= 0, first < last, last <= storage.length else { return }
+    let inset = container.lineFragmentPadding
+    storage.enumerateAttribute(.markdownRule, in: NSRange(first..<last)) { value, range, _ in
+      guard value != nil,
+        let start = content.location(content.documentRange.location, offsetBy: range.location),
+        let fragment = layout.textLayoutFragment(for: start)
+      else { return }
+      let frame = fragment.layoutFragmentFrame
+      let line = NSRect(
+        x: textContainerOrigin.x + inset, y: (textContainerOrigin.y + frame.midY).rounded(.down),
+        width: container.size.width - 2 * inset, height: 1)
+      guard line.intersects(rect) else { return }
+      NSColor.separatorColor.setFill()
+      line.fill()
+    }
   }
 
   private func expanded(_ text: NSAttributedString, selection: inout NSRange) -> String {
@@ -226,9 +256,14 @@ final class MacMarkdownArea: SceneTextAreaView {
       as? MacInlineImage
   }
 
+  // The name AppKit uses for plain text when it asks for a service's selection.
+  private static let serviceText = NSPasteboard.PasteboardType("NSStringPboardType")
+
   override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
     guard formatting != nil, selectedRanges.count == 1 else { return super.writablePasteboardTypes }
-    let types: [NSPasteboard.PasteboardType] = [MacMarkdownPaste.markdown, .string, .html]
+    let types: [NSPasteboard.PasteboardType] = [
+      MacMarkdownPaste.markdown, .string, .html, Self.serviceText,
+    ]
     return imageSelection?.png == nil ? types : [.png] + types
   }
 
@@ -239,7 +274,7 @@ final class MacMarkdownArea: SceneTextAreaView {
     {
       return board.setString(macMarkdownHTML(selection), forType: .html)
     }
-    if type == .string || type == MacMarkdownPaste.markdown, formatting != nil,
+    if [.string, Self.serviceText, MacMarkdownPaste.markdown].contains(type), formatting != nil,
       let storage = textStorage, selectedRanges.count == 1
     {
       var unused = NSRange()
@@ -291,6 +326,15 @@ final class MacMarkdownArea: SceneTextAreaView {
   }
 }
 
+/// The text a Markdown editor pastes from a board without a plain string, which AppKit also
+/// derives from RTF. HTML beside a picture only names the picture.
+@MainActor func macMarkdownText(_ editor: NSTextView, _ board: NSPasteboard) -> String? {
+  guard (editor as? MacMarkdownArea)?.formatting != nil else { return nil }
+  let picture = board.availableType(from: [.png, .tiff]) != nil
+  let types = [MacMarkdownPaste.markdown] + (picture ? [] : [.html])
+  return board.availableType(from: types).flatMap { MacMarkdownPaste.read(board, type: $0) }
+}
+
 // Never ask a document importer to load resources from the text being copied.
 @MainActor private func macMarkdownHTML(_ text: NSAttributedString) -> String {
   var html = "<meta charset=\"utf-8\"><div style=\"white-space:pre-wrap\">"
@@ -325,7 +369,16 @@ final class MacMarkdownArea: SceneTextAreaView {
     return (open, close)
   }
 
+  var ruleEnd = 0
   text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
+    guard NSMaxRange(range) > ruleEnd else { return }
+    let range = NSRange(max(ruleEnd, range.location)..<NSMaxRange(range))
+    if attributes[.markdownRule] != nil {
+      // One block consumes all marker runs and the paragraph's own line ending.
+      html += "<hr>"
+      ruleEnd = NSMaxRange(source.paragraphRange(for: range))
+      return
+    }
     if attributes[.foregroundColor] as? NSColor == .clear { return }
     let link = attributes[.link] as? URL
     if let link {

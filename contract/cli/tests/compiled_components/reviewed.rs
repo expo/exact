@@ -922,7 +922,7 @@ fn prop_fed_literal_style_lowering_matches_inline() {
 
 #[test]
 fn unread_arguments_select_no_formatting_or_binding_work() {
-    use crate::exact_runner::{uses, Capability, Event};
+    use super::exact_runner::{uses, Capability, Event};
     for count in [50, 400] {
         let mut source = String::from(
             r#"component App
@@ -967,6 +967,8 @@ fn unread_arguments_select_no_formatting_or_binding_work() {
 mod generated_styles;
 #[path = "literal_inputs.rs"]
 mod literal_inputs;
+#[path = "timers.rs"]
+mod timers;
 
 #[test]
 fn shared_body_readers_follow_the_arguments_of_each_use() {
@@ -1055,7 +1057,7 @@ component Badge
     );
     assert_eq!(plan.component_uses.len(), 2);
     assert!(plan.component_uses.iter().all(|call| call.args.len == 1));
-    assert!(!crate::exact_runner::uses(&plan).has(crate::exact_runner::Capability::Format));
+    assert!(!super::exact_runner::uses(&plan).has(super::exact_runner::Capability::Format));
     super::compare(
         "class syntax",
         (
@@ -1142,13 +1144,10 @@ component Badge:
   view:
     text "Badge" color=(dark ? "#ffffff" : "#000000")
 "##;
-    assert!(matches!(
+    super::assert_both_refused(
         super::compile_both_source(scheme).unwrap(),
-        (
-            super::Outcome::Refused("lower-scheme-color"),
-            super::Outcome::Refused("lower-scheme-color")
-        )
-    ));
+        "lower-scheme-color",
+    );
 }
 
 #[test]
@@ -1168,13 +1167,10 @@ component Badge:
   view:
     text "Badge" border=(dark ? "1px solid #000" : "1px solid #fff")
 "##;
-    assert!(matches!(
+    super::assert_both_refused(
         super::compile_both_source(scheme).unwrap(),
-        (
-            super::Outcome::Refused("lower-scheme-color"),
-            super::Outcome::Refused("lower-scheme-color")
-        )
-    ));
+        "lower-scheme-color",
+    );
     // The same shorthand chosen by an ordinary condition stays compiled once.
     let (plan, inline) =
         super::accepted(&scheme.replace("m.prefersColorScheme == \"dark\"", "true"));
@@ -1213,7 +1209,7 @@ component Badge
     assert_eq!(plan.component_uses.len(), 2);
     assert!(plan.component_uses.iter().all(|call| call.args.len == 1));
     assert!(!plan.derives.iter().any(|row| plan.str(row.name) == "dead"));
-    assert!(!crate::exact_runner::uses(&plan).has(crate::exact_runner::Capability::Format));
+    assert!(!super::exact_runner::uses(&plan).has(super::exact_runner::Capability::Format));
     super::compare(
         "unread derive",
         (
@@ -1260,13 +1256,7 @@ component Badge
 "#,
     )
     .unwrap();
-    assert!(matches!(
-        super::compile_both_path(&entry).unwrap(),
-        (
-            super::Outcome::Refused("lower-font-face"),
-            super::Outcome::Refused("lower-font-face")
-        )
-    ));
+    super::assert_both_refused(super::compile_both_path(&entry).unwrap(), "lower-font-face");
 
     let source = std::fs::read_to_string(&entry).unwrap();
     for attr in ["font-weight=700", "font-style=\"italic\""] {
@@ -1334,13 +1324,7 @@ component Badge
         "forma app\n\ntheme\n  appFace: family = \"Bundled\"\n",
     )
     .unwrap();
-    assert!(matches!(
-        super::compile_both_path(&entry).unwrap(),
-        (
-            super::Outcome::Refused("lower-font-face"),
-            super::Outcome::Refused("lower-font-face")
-        )
-    ));
+    super::assert_both_refused(super::compile_both_path(&entry).unwrap(), "lower-font-face");
 }
 
 #[test]

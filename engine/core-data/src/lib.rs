@@ -89,7 +89,7 @@ pub mod terminal_reload;
 pub mod terminal_surface;
 pub mod viewport;
 pub use book::{Book, MutationEffects, ResourceRows};
-pub use exact_core_eval::Demand;
+pub use exact_core_eval::{same, Demand};
 use mutations::MutationChanges;
 pub use mutations::{Due, Send};
 pub use pages::projection;
@@ -102,9 +102,15 @@ pub struct Failure(Cause);
 enum Cause {
     Report(Value),
     PageLimit,
+    Retired,
 }
 
 impl Failure {
+    /// A withdrawn mutation releases its pending slot without running either handler.
+    pub fn retired() -> Self {
+        Self(Cause::Retired)
+    }
+
     pub fn page_limit() -> Self {
         Self(Cause::PageLimit)
     }
@@ -123,10 +129,10 @@ impl Failure {
         ]))))
     }
 
-    fn report(&self) -> &Value {
+    fn report(&self) -> Option<&Value> {
         match &self.0 {
-            Cause::Report(value) => value,
-            Cause::PageLimit => unreachable!("a page limit traps before staging its failure"),
+            Cause::Report(value) => Some(value),
+            Cause::Retired | Cause::PageLimit => None,
         }
     }
 
@@ -135,7 +141,10 @@ impl Failure {
     }
 
     pub fn option(cause: Option<&Self>) -> Value {
-        cause.map_or(Value::NONE, |why| Value::some(why.report().clone()))
+        cause
+            .and_then(Self::report)
+            .cloned()
+            .map_or(Value::NONE, Value::some)
     }
 
     pub fn message(&self) -> Option<&str> {
@@ -167,35 +176,45 @@ pub type DataLink = fn(
     Option<terminal_surface::Project>,
     Option<host_facts::Project>,
 ) -> Result<Box<dyn Book>, String>;
-pub const SOURCES: DataLink = lower::<true, true, false, false, 0>;
-pub const READS: DataLink = lower::<false, false, false, false, 0>;
-pub const MEMBER_READS: DataLink = lower::<false, false, true, false, 0>;
-pub const HTTP_SENDS: DataLink = lower::<true, false, false, false, 0>;
+pub const SOURCES: DataLink = lower::<true, true, false, false, 0, 0>;
+pub const READS: DataLink = lower::<false, false, false, false, 0, 0>;
+pub const HTTP_SENDS: DataLink = lower::<true, false, false, false, 0, 0>;
 
 /// Dynamic hosts choose once at mount. Generated products link a single book.
 pub const DYNAMIC: DataLink = |plan, code, fetch, readers, joins, viewport, terminal, host| {
     let link: DataLink = if plan.mutation_failures.is_empty() {
-        lower::<true, true, true, true, 0>
+        lower::<true, true, true, true, 0, 1>
     } else {
-        lower::<true, true, true, true, 1>
+        lower::<true, true, true, true, 1, 1>
     };
     link(plan, code, fetch, readers, joins, viewport, terminal, host)
 };
 
-pub const fn paginated(sends: bool, calls: bool, members: bool) -> DataLink {
-    match (sends, members) {
-        (false, false) => lower::<false, false, false, true, 0>,
-        (false, true) => lower::<false, false, true, true, 0>,
-        (true, _) => sends_link::<true, 0>(calls, members),
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Members {
+    None,
+    Http,
+    Calls,
 }
 
-pub const fn sends_link<const P: bool, const F: usize>(calls: bool, members: bool) -> DataLink {
-    match (calls, members) {
-        (false, false) => lower::<true, false, false, P, F>,
-        (false, true) => lower::<true, false, true, P, F>,
-        (true, false) => lower::<true, true, false, P, F>,
-        (true, true) => lower::<true, true, true, P, F>,
+pub const fn data_link<const P: bool, const F: usize>(
+    sends: bool,
+    calls: bool,
+    members: Members,
+) -> DataLink {
+    const fn select<const S: bool, const C: bool, const P: bool, const F: usize>(
+        members: Members,
+    ) -> DataLink {
+        match members {
+            Members::None => lower::<S, C, false, P, F, 0>,
+            Members::Http => lower::<S, C, true, P, F, 0>,
+            Members::Calls => lower::<S, C, true, P, F, 1>,
+        }
+    }
+    match (sends, calls) {
+        (false, _) => select::<false, false, P, F>(members),
+        (true, false) => select::<true, false, P, F>(members),
+        (true, true) => select::<true, true, P, F>(members),
     }
 }
 
@@ -211,7 +230,7 @@ pub type FetchReply = fn(&Plan, &FetchesRow, TypesId, &[u8], Option<&Value>) -> 
 /// Linked only when the plan reads failure records.
 pub struct FetchFailures {
     pub decode: fn(&Plan, &FetchesRow, TypesId, &[u8]) -> Failure,
-    pub http_reason: fn(&[u8]) -> String,
+    pub http_reason: fn(&Plan, &FetchesRow, &[u8]) -> String,
 }
 
 #[derive(Clone, Copy)]
@@ -647,6 +666,26 @@ pub struct Events {
     pub cancelled: Vec<u64>,
 }
 
+struct Samples<T, P> {
+    rows: Vec<usize>,
+    sample: T,
+    project: P,
+}
+
+impl<T, P> Samples<T, P> {
+    fn register(slot: &mut Option<Box<Self>>, index: usize, sample: T, project: P) {
+        slot.get_or_insert_with(|| {
+            Box::new(Self {
+                rows: Vec::new(),
+                sample,
+                project,
+            })
+        })
+        .rows
+        .push(index);
+    }
+}
+
 #[derive(Default)]
 struct Data<
     const SENDS: bool = true,
@@ -654,15 +693,17 @@ struct Data<
     const MEMBERS: bool = true,
     const PAGINATED: bool = false,
     const F: usize = 0,
+    const W: usize = 0,
 > {
+    writes: members::Writes<W>,
     pub resources: Vec<Resource>,
-    viewport: Option<Box<viewport::Samples>>,
-    terminal_surface: Option<Box<terminal_surface::Samples>>,
-    host_facts: Option<Box<host_facts::Samples>>,
+    viewport: Option<Box<Samples<viewport::Sample, viewport::Project>>>,
+    terminal_surface: Option<Box<Samples<terminal_surface::Sample, terminal_surface::Project>>>,
+    host_facts: Option<Box<Samples<host_facts::HostFacts, host_facts::Project>>>,
     polls: Option<Box<polls::Samples>>,
     local_slots: usize,
     failure_readers: Vec<usize>,
-    mutation_by_slot: BTreeMap<exact_plan::SlotsId, usize>,
+    mutation_by_slot: FastMap<exact_plan::SlotsId, usize>,
     next: u64,
     member_rows: usize,
     derive_cells: core::cell::OnceCell<BTreeMap<usize, (usize, usize)>>,
@@ -682,7 +723,7 @@ struct Data<
     refresh_writers: Vec<usize>,
     #[cfg(all(test, debug_assertions))]
     refresh_reads: core::cell::Cell<usize>,
-    fetch_by_source: BTreeMap<u32, usize>,
+    fetch_by_source: FastMap<u32, usize>,
     fetch_link: Option<FetchLink>,
     #[cfg(not(exact_core_no_std))]
     account: Option<Box<AccountState>>,
@@ -768,7 +809,8 @@ impl<
         const MEMBERS: bool,
         const PAGINATED: bool,
         const F: usize,
-    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F>
+        const W: usize,
+    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W>
 {
     /// The target of a live capability, from its issuing record.
     pub fn target(&self, cap: Capability) -> Option<Target> {
@@ -980,7 +1022,7 @@ impl<
                 pages::install(resource, change);
             } else if MEMBERS {
                 let family = resource.family_mut().expect("prepared family");
-                members::install(&mut family.live, change);
+                self.writes.install(index, &mut family.live, change);
             }
         }
         for ticket in prepared.cancelled {
@@ -1020,6 +1062,7 @@ fn lower<
     const MEMBERS: bool,
     const PAGINATED: bool,
     const F: usize,
+    const W: usize,
 >(
     plan: &Plan,
     lower: Lower,
@@ -1034,7 +1077,7 @@ fn lower<
         return Err("link paginated resources".into());
     }
     let mut page_count = 0;
-    let fetch_by_source: BTreeMap<u32, usize> = plan
+    let fetch_by_source: FastMap<u32, usize> = plan
         .fetches
         .iter()
         .enumerate()
@@ -1102,16 +1145,7 @@ fn lower<
             if row.args.len != 0 || each.is_some() || project(plan, ty, &sample).is_none() {
                 return Err(format!("declare the viewport fields observed by {name}"));
             }
-            samples
-                .get_or_insert_with(|| {
-                    Box::new(viewport::Samples {
-                        rows: Vec::new(),
-                        sample,
-                        project,
-                    })
-                })
-                .rows
-                .push(index);
+            Samples::register(&mut samples, index, sample, project);
             SampleKind::Viewport
         } else if sampled_surface {
             let project = terminal_surface.ok_or("link terminal surface sampling")?;
@@ -1121,16 +1155,7 @@ fn lower<
                     "declare the terminal surface fields observed by {name}"
                 ));
             }
-            term_samples
-                .get_or_insert_with(|| {
-                    Box::new(terminal_surface::Samples {
-                        rows: Vec::new(),
-                        sample,
-                        project,
-                    })
-                })
-                .rows
-                .push(index);
+            Samples::register(&mut term_samples, index, sample, project);
             SampleKind::TerminalSurface
         } else if sampled_host {
             let project = host_facts.ok_or("link host facts sampling")?;
@@ -1138,16 +1163,7 @@ fn lower<
             if each.is_some() || project(plan, row, &facts).is_none() {
                 return Err(format!("declare the host fact fields observed by {name}"));
             }
-            host_samples
-                .get_or_insert_with(|| {
-                    Box::new(host_facts::Samples {
-                        rows: Vec::new(),
-                        facts,
-                        project,
-                    })
-                })
-                .rows
-                .push(index);
+            Samples::register(&mut host_samples, index, facts, project);
             SampleKind::HostFact
         } else if let Some(module) = sampled_poll {
             if each.is_some() {
@@ -1244,7 +1260,8 @@ fn lower<
                 .transpose()?,
         });
     }
-    Ok(Box::new(Data::<SENDS, CALLS, MEMBERS, PAGINATED, F> {
+    let sends = if SENDS { &plan.mutations[..] } else { &[] };
+    Ok(Box::new(Data::<SENDS, CALLS, MEMBERS, PAGINATED, F, W> {
         viewport: samples,
         terminal_surface: term_samples,
         host_facts: host_samples,
@@ -1252,28 +1269,16 @@ fn lower<
         resources,
         local_slots: plan.slots.len(),
         failure_readers,
-        mutation_by_slot: SENDS
-            .then(|| {
-                plan.mutations
-                    .iter()
-                    .enumerate()
-                    .map(|(i, m)| (m.slot, i))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        mutation_by_slot: sends.iter().enumerate().map(|(i, m)| (m.slot, i)).collect(),
         next: 1,
-        mutations: vec![
-            mutations::Mutation::default();
-            if SENDS { plan.mutations.len() } else { 0 }
-        ],
+        mutations: vec![mutations::Mutation::default(); sends.len()],
         due: if SENDS
             && (F != 0 && !plan.mutation_failures.is_empty()
-                || plan
-                    .mutations
+                || sends
                     .iter()
                     .any(|r| r.mode == exact_plan::MutationMode::Queue || r.then.is_some()))
         {
-            mutations::Deadlines::new(plan.mutations.len())
+            mutations::Deadlines::new(sends.len())
         } else {
             Default::default()
         },

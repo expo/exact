@@ -1,4 +1,6 @@
 //! The browser supplies the same launch and place record as the native clock.
+use crate::control_emission::{choose, pick};
+use crate::events::Template;
 use crate::{plan::Plan, resource::sources::value};
 use exact_plan::{Opcode, ResourcesRow, TypeKind};
 use std::collections::BTreeSet;
@@ -13,14 +15,10 @@ fn field_names<'a>(plan: &'a Plan, row: &ResourcesRow) -> impl Iterator<Item = &
 }
 
 pub(crate) fn elements(plan: &Plan) -> &'static str {
-    if plan.view_bindings().any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel_style::PropId::Datetime as u16
-    }) {
-        include_str!("time-element.js")
-    } else {
-        ""
-    }
+    pick(
+        crate::plan::has_prop(plan.view_bindings(), exact_kernel_style::PropId::Datetime),
+        include_str!("time-element.js"),
+    )
 }
 
 fn default_field(name: &str) -> Option<(&'static str, TypeKind)> {
@@ -55,11 +53,7 @@ pub(crate) fn admit(plan: &Plan, row: &ResourcesRow) -> Result<(), String> {
         if plan.type_(field.ty).kind != kind {
             return Err(format!(
                 "Declare exactTime().{name} as {}.",
-                if kind == TypeKind::String {
-                    "string"
-                } else {
-                    "number"
-                }
+                choose(kind == TypeKind::String, "string", "number")
             ));
         }
     }
@@ -133,11 +127,7 @@ pub(crate) fn row(plan: &Plan, row: &ResourcesRow, offset: usize) -> Result<Stri
         valid.push_str("&&");
         valid.push_str(&check);
     }
-    let input = if fields.is_empty() {
-        "()"
-    } else {
-        "(facts=platformFacts)"
-    };
+    let input = choose(fields.is_empty(), "()", "(facts=platformFacts)");
     Ok(format!("{{platform:{{read:{input}=>[{}],key:JSON.stringify,valid:v=>{valid}}},value:{initial},enabled:{enabled},pending:false,failed:false,failure:null,active:null,gate:{gate}}}",projection.join(",")))
 }
 
@@ -148,46 +138,40 @@ pub(crate) fn sample(plan: &Plan) -> String {
         // Wall and monotonic clocks can round independently on opposite sides of a millisecond.
         js.push_str("let wallEpoch;function wallBase(){const epoch=Math.round(Date.now()-sessionElapsed());if(wallEpoch===undefined||Math.abs(epoch-wallEpoch)>1)wallEpoch=epoch;return wallEpoch;}\n");
     }
-    if fields.contains("seed") {
-        js.push_str("let wallSeed;\n");
-    }
+    js.push_if(fields.contains("seed"), "let wallSeed;\n");
     js.push_str("function wallFacts(){");
     if plan.facts.development {
-        let values = fields
-            .iter()
-            .map(|name| {
-                let (row, field) = plan
-                    .resources
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, row)| plan.str(row.source) == SOURCE)
-                    .find_map(|(index, row)| {
-                        field_names(plan, row)
-                            .position(|field| field == name)
-                            .map(|field| (index, field))
-                    })
-                    .expect("clock field has a declaration");
-                format!("resources[{row}].value[{field}]")
-            })
-            .collect::<Vec<_>>()
-            .join(",");
+        let values = crate::resource::comma(fields.iter().map(|name| {
+            let (row, field) = plan
+                .resources
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| plan.str(row.source) == SOURCE)
+                .find_map(|(index, row)| {
+                    field_names(plan, row)
+                        .position(|field| field == name)
+                        .map(|field| (index, field))
+                })
+                .expect("clock field has a declaration");
+            format!("resources[{row}].value[{field}]")
+        }));
         js.push_str(&format!(
             "if(globalThis.exactSessionCold)return [{values}];"
         ));
     }
-    if fields.contains("formatLocale") || fields.contains("timeZone") {
-        js.push_str("const format=Intl.DateTimeFormat().resolvedOptions();");
-    }
-    let locale = if fields.contains("resolvedLocale") && !plan.locales.is_empty() {
-        if let Some(slot) = crate::texts::slot(plan) {
-            format!("s{slot}")
-        } else {
+    js.push_if(
+        fields.contains("formatLocale") || fields.contains("timeZone"),
+        "const format=Intl.DateTimeFormat().resolvedOptions();",
+    );
+    let locale =
+        if crate::texts::clock_slot(plan).is_some() || crate::commands::selected(plan).locale {
+            "$textsReady"
+        } else if fields.contains("resolvedLocale") && !plan.locales.is_empty() {
             js.push_str(&crate::texts::lookup(plan));
-            "resolved??tags[0]".into()
-        }
-    } else {
-        "''".into()
-    };
+            "resolved??tags[0]"
+        } else {
+            "navigator.language"
+        };
     let values = fields
         .iter()
         .map(|name| match name.as_str() {
@@ -196,7 +180,7 @@ pub(crate) fn sample(plan: &Plan) -> String {
             "locale" => "navigator.language",
             "timeZone" => "format.timeZone",
             "formatLocale" => "format.locale",
-            "resolvedLocale" => &locale,
+            "resolvedLocale" => locale,
             "seed" => "wallSeed??=crypto.getRandomValues(new Uint32Array(1))[0]",
             _ => unreachable!("admitted clock field"),
         })
@@ -217,22 +201,21 @@ pub(crate) fn events(plan: &Plan) -> Option<String> {
         return None;
     }
     let mut js = String::from("const wallStop=(()=>{");
-    if plan.facts.development {
-        js.push_str("if(globalThis.exactSessionCold)return ()=>{};");
-    }
-    if minute {
-        js.push_str(include_str!("wall-events.js"));
-    }
-    if language {
-        js.push_str("addEventListener('languagechange',platformChanged);");
-    }
+    js.push_if(
+        plan.facts.development,
+        "if(globalThis.exactSessionCold)return ()=>{};",
+    );
+    js.push_if(minute, include_str!("wall-events.js"));
+    js.push_if(
+        language,
+        "addEventListener('languagechange',platformChanged);",
+    );
     js.push_str("return ()=>{");
-    if language {
-        js.push_str("removeEventListener('languagechange',platformChanged);");
-    }
-    if minute {
-        js.push_str("stop();");
-    }
+    js.push_if(
+        language,
+        "removeEventListener('languagechange',platformChanged);",
+    );
+    js.push_if(minute, "stop();");
     js.push_str("};})();\n");
     Some(js)
 }
