@@ -1801,6 +1801,7 @@ grow = [
   [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
   [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
+  [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
 ]
 
 [[piece]]
