@@ -562,7 +562,8 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
     let temp = tempfile::tempdir().unwrap();
     let source = CONTRACT.replace(
         r#"sheet "/sheet""#,
-        r#"sheet "/sheet" modal sizing="form" width=640 detents="fit-content""#,
+        r#"extra "/extra" modal sizing="form" width=640 render=build
+    sheet "/sheet" modal sizing="form" width=640 detents="fit-content""#,
     );
     app_at(temp.path(), &source);
     for dev in [false, true] {
@@ -574,6 +575,7 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
             "{sheet}"
         );
         assert!(!pane(&html, "list").contains("data-sheet-width"));
+        assert_eq!(html.matches("--sheet-width:640px").count(), 1);
     }
 }
 

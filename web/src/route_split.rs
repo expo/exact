@@ -235,23 +235,30 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
-fn forms<'a>(plan: &'a Plan<'a>) -> impl Iterator<Item = (&'a str, f64, bool)> {
-    plan.route_sheet_sizes
+pub(crate) fn has_form_width(plan: &Plan) -> bool {
+    plan.route_sheet_sizes.iter().any(|s| s.width > 0.)
+}
+
+// The sheet stylesheet applies to siblings too. Keep a fitted first stop
+// independent of whether that route requests a width.
+fn sheet_rows<'a>(plan: &'a Plan<'a>, site: usize) -> impl Iterator<Item = (&'a str, f64, bool)> {
+    let mut sizes = plan.route_sheet_sizes.iter().peekable();
+    let infer = !props::has_prop(plan, site, PropId::NavigationDetent);
+    plan.routes
         .iter()
-        .filter(|s| s.width > 0.)
-        .map(|s| {
-            let route = &plan.routes[s.route.0 as usize];
-            (
-                plan.str(route.name),
-                s.width,
-                plan.sheet_stops(route).next() == Some("fit-content"),
-            )
+        .enumerate()
+        .filter_map(move |(i, route)| {
+            let width = sizes
+                .next_if(|s| s.route.0 as usize == i)
+                .map_or(0., |s| s.width);
+            let fit = infer && plan.sheet_stops(route).next() == Some("fit-content");
+            (width > 0. || fit).then(|| (plan.str(route.name), width, fit))
         })
 }
 
 fn has_sheet(plan: &Plan) -> bool {
     plan.router.is_some()
-        && (forms(plan).next().is_some()
+        && (has_form_width(plan)
             || crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent))
 }
 
@@ -261,11 +268,16 @@ pub(crate) fn sheet_style(plan: &Plan) -> String {
         return String::new();
     }
     let css = include_str!("route-sheet.css");
-    if forms(plan).next().is_none() {
+    if !has_form_width(plan) {
         return css.replace("var(--sheet-width,35rem)", "35rem");
     }
     let mut out = css.to_owned();
-    for (_, width, _) in forms(plan) {
+    let mut seen = std::collections::BTreeSet::new();
+    for size in plan.route_sheet_sizes.iter().filter(|s| s.width > 0.) {
+        let width = size.width;
+        if !seen.insert(width.to_bits()) {
+            continue;
+        }
         let _ = writeln!(
             out,
             r#"[data-sheet-width="{width}"]{{--sheet-width:{width}px}}"#
@@ -282,29 +294,34 @@ pub(crate) fn form_attrs(
     key: &str,
     attrs: &mut Vec<String>,
 ) {
-    if !owns_modal_presentation(plan, site) {
+    if !owns_modal_presentation(plan, site) || !has_form_width(plan) {
         return;
     }
     let mut rows = serde_json::Map::new();
-    for (name, width, fitted) in forms(plan) {
-        let mut row = serde_json::json!({"data-sheet-width": width.to_string()});
-        if fitted && !props::has_prop(plan, site, PropId::NavigationDetent) {
+    for (name, width, fitted) in sheet_rows(plan, site) {
+        let mut row = serde_json::json!({});
+        if width > 0. {
+            row["data-sheet-width"] = width.to_string().into();
+        }
+        if fitted {
             row["navigationdetent"] = "fit-content".into();
         }
         rows.insert(name.to_owned(), row);
     }
-    if !rows.is_empty() {
-        let forms = serde_json::Value::Object(rows);
-        let entry = crate::route_scroll::entry_depth(plan, code).and_then(|depth| {
-            crate::route_scroll::entries(plan, scope.frame_region(depth)?, false)?;
-            scope.row_item(plan, depth)
-        });
-        let name = match entry {
-            Some(item) => format!("{item}[1]"),
-            None => format!("(id=>nav.stack.find(v=>String(v[0])===id)?.[1])({key})"),
-        };
-        attrs.push(format!("...({forms})[{name}]"));
-    }
+    let forms = serde_json::Value::Object(rows);
+    let entry = crate::route_scroll::entry_depth(plan, code).and_then(|depth| {
+        crate::route_scroll::entries(plan, scope.frame_region(depth)?, false)?;
+        scope.row_item(plan, depth)
+    });
+    let name = match entry {
+        Some(item) => format!("{item}[1]"),
+        None if super::expanded(plan) => format!(
+            "(id=>{{for(const [,s] of nav[1])for(const v of s)\
+             if(String(v[0])===id)return v[1]}})({key})"
+        ),
+        None => format!("(id=>nav.stack.find(v=>String(v[0])===id)?.[1])({key})"),
+    };
+    attrs.push(format!("...({forms})[{name}]"));
 }
 
 pub(crate) fn modal_attrs(value: &str, key: &str, role: bool) -> String {
@@ -336,21 +353,20 @@ pub(crate) fn append_cold_modal_attrs(
         if let Some(key) = node
             .props
             .str(PropId::NavigationKey)
-            .filter(|_| forms(plan).next().is_some())
+            .filter(|_| has_form_width(plan))
         {
-            let name = selected_stack(plan, runner)
-                .and_then(|stack| {
-                    stack
-                        .iter()
-                        .find(|visit| visit_key(visit).as_deref() == Some(key))
-                })
-                .and_then(visit_route_name);
-            if let Some((_, width, fit)) = forms(plan).find(|(route, _, _)| Some(*route) == name) {
-                attrs.push_str(&format!(r#" data-sheet-width="{width}""#));
-                attrs.push_if(
-                    fit && !props::has_prop(plan, site, PropId::NavigationDetent),
-                    " navigationdetent=\"fit-content\"",
-                );
+            let name = tabs(plan, runner).and_then(|tabs| {
+                tabs.flat_map(|tab| tab.stack.iter())
+                    .find(|visit| visit_key(visit).as_deref() == Some(key))
+                    .and_then(visit_route_name)
+            });
+            if let Some((_, width, fit)) =
+                sheet_rows(plan, site).find(|(route, _, _)| Some(*route) == name)
+            {
+                if width > 0. {
+                    attrs.push_str(&format!(r#" data-sheet-width="{width}""#));
+                }
+                attrs.push_if(fit, " navigationdetent=\"fit-content\"");
             }
         }
         attrs.push_if(
@@ -551,17 +567,22 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     style
 }
 
-pub(crate) struct SelectedTab<'a> {
+pub(crate) struct RouteTab<'a> {
+    selected: bool,
     pub router: &'a Value,
     pub name: &'a Value,
     pub index: usize,
     pub stack: &'a Items,
 }
 
-pub(crate) fn selected_tab<'a>(
+pub(crate) fn selected_tab<'a>(plan: &Plan, runner: &'a DevStyleSnapshot) -> Option<RouteTab<'a>> {
+    tabs(plan, runner)?.find(|tab| tab.selected)
+}
+
+fn tabs<'a>(
     plan: &Plan,
     runner: &'a DevStyleSnapshot,
-) -> Option<SelectedTab<'a>> {
+) -> Option<impl Iterator<Item = RouteTab<'a>>> {
     let slot = plan.slot(plan.router?);
     let router = runner.slot(plan.str(slot.name))?;
     let Value::Record(fields) = router else {
@@ -570,20 +591,21 @@ pub(crate) fn selected_tab<'a>(
     let [tab, Value::List(tabs), ..] = &fields[..] else {
         return None;
     };
-    tabs.iter().enumerate().find_map(|(index, value)| {
+    Some(tabs.iter().enumerate().filter_map(move |(index, value)| {
         let Value::Record(row) = value else {
             return None;
         };
         let [name, Value::List(stack)] = &row[..] else {
             return None;
         };
-        (name == tab).then_some(SelectedTab {
+        Some(RouteTab {
+            selected: name == tab,
             router,
             name,
             index,
             stack,
         })
-    })
+    }))
 }
 
 pub(crate) fn selected_stack<'a>(plan: &Plan, runner: &'a DevStyleSnapshot) -> Option<&'a Items> {
