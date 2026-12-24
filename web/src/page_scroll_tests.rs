@@ -380,7 +380,12 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
     let tabs = |style: &str| {
         format!("{shell}      row role=\"tablist\":\n        button \"Home\" role=\"tab\" aria-controls=\"panel-home\" aria-selected=(nav.tab == \"home\") press=pick(\"home\")\n        button \"Other\" role=\"tab\" aria-controls=\"panel-other\" aria-selected=(nav.tab == \"other\") press=pick(\"other\")\n      for t in nav.tabs key=t.name:\n        column role=\"tabpanel\" id=`panel-${{t.name}}`{style}:\n          for e in t.stack key=e.id:\n            column navigationKey=`${{e.id}}` position=\"absolute\":\n              text e.name\n")
     };
+    let declared = |root: &str| {
+        format!("routes nav:\n  home \"/\" split Home width=280 minWidth=600 empty=Nothing render=build:\n    far \"/far\" Far render=build\n  notfound Nothing render=build\ncomponent App:\n  action go:\n    nav = push(nav, \"/far\")\n  view:\n    main:\n      button \"Go\" press=go\n      outlet\ncomponent Home:\n  view:\n    column{root}:\n      text \"Home\"\ncomponent Far:\n  view:\n    column{root}:\n      text \"Far\"\ncomponent Nothing:\n  view:\n    column{root}:\n      text \"Nothing\"\n")
+    };
     for (source, flows) in [
+        (declared(""), true),
+        (declared(" position=\"absolute\""), false),
         (stack("column"), true),
         (stack("column position=\"relative\""), true),
         (
@@ -408,12 +413,17 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
                     .values()
                     .any(|file| String::from_utf8_lossy(file).contains(text))
             };
-            for part in ["r._nav!==nav", "node.style.cssText+=node._box"] {
-                assert_eq!(found(part), flows, "{part}: {source}");
+            // A page that stays visible while it is covered may not hold a size of its own.
+            let below = ["navigationPresentation", "navigationSplit", " split "];
+            let below = below.iter().any(|name| source.contains(name));
+            for (part, expected) in [
+                ("r._nav!==(r._nav=nav)", flows),
+                ("Object.assign(node.style,node._box)", flows && !below),
+                ("node.style.cssText+=node._box", flows && below),
+                ("--exact-page-w", flows && below),
+            ] {
+                assert_eq!(found(part), expected, "{part}: {source}");
             }
-            let shown_below = ["navigationPresentation", "navigationSplit"];
-            let shown_below = shown_below.iter().any(|name| source.contains(name));
-            assert_eq!(found("--exact-page-w"), shown_below, "{source}");
         }
     }
 }

@@ -229,6 +229,16 @@ impl RowHooks {
     }
 }
 
+/// The parts of a runtime without their indentation and the empty lines that omitted parts leave.
+/// No string of a runtime spans lines.
+pub(crate) fn compact(runtime: &str) -> String {
+    let lines = runtime.lines().map(str::trim_start);
+    lines
+        .filter(|line| !line.is_empty())
+        .flat_map(|line| [line, "\n"])
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) fn row_runtime() -> String {
     RowHooks::plain()

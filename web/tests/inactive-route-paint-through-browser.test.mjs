@@ -185,7 +185,7 @@ ${rows('              ', 'Tab', 40)}`,
   },
 };
 
-// Narrower than the split's 560 px the list is covered as well.
+// Narrower than the split's 900 px the list is covered as well.
 flows.split = {
   ...flows.stack,
   source: `routes nav:
@@ -209,6 +209,45 @@ ${rows('              ', 'Inner', 40)}${rows('            ', 'Home', 60)}       
           column navigationKey=\`\${e.id}\` testId="far":
             button "Leave" press=leave testId="leave"
             text "Far"
+`,
+};
+
+// The publisher gives the shared components of a declared split their keys.
+flows.declared = {
+  ...flows.stack,
+  source: `routes nav:
+  home "/" split Home width=280 minWidth=600 empty=Nothing render=build:
+    far "/far" Far render=build
+  notfound Nothing render=build
+component App:
+  provide:
+    go = go
+    leave = leave
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    main position="relative" padding=20:
+      text "Above"
+      outlet
+component Home:
+  inject:
+    go: action
+  view:
+    column testId="home":
+      button "Go" press=go testId="go"
+      column testId="scroller" height=120 overflow-y="auto" flex-shrink=0:
+${rows('        ', 'Inner', 40)}${rows('      ', 'Home', 60)}component Far:
+  inject:
+    leave: action
+  view:
+    column testId="far":
+      button "Leave" press=leave testId="leave"
+      text "Far"
+component Nothing:
+  view:
+    text "Nothing"
 `,
 };
 
@@ -575,16 +614,29 @@ describe('web inactive-route paint-through refusal', () => {
         expect(await covered(await publish(name, mode, flow.source), flow), mode).toEqual({alone: true, kept: true, follows: true});
       const product = await publish(name, 'release', flow.source);
       const inFlow = html => html.replaceAll('position:fixed!important', '');
-      const size = name === 'split'
-        ? '--exact-page-w:${s.width};--exact-page-h:${s.height}'
-        : 'width:${s.width}!important;height:${s.height}!important';
+      // The properties of a split bind nothing once its page is shown again.
+      const properties = name === 'split' || name === 'declared';
+      const size = properties ? '--exact-page-w:${s.width};--exact-page-h:${s.height}' : 'n._box={width,height};';
       const unmeasured = html => once(html, size, '');
-      const stuck = html => html.replaceAll('if(row.inert&&node._box)', 'if(node._box)');
+      const stuck = html => html.replaceAll('if(row.inert)Object.assign(', 'Object.assign(');
       expect((await covered(product, flow, inFlow)).alone).toBe(false);
       expect((await covered(product, flow, unmeasured)).kept).toBe(false);
-      // The properties of a split bind nothing once its page is shown again.
-      if (name !== 'split') expect((await covered(product, flow, stuck)).follows).toBe(false);
+      if (!properties) expect((await covered(product, flow, stuck)).follows).toBe(false);
     }, 60000);
+
+  test('a list keeps its place beside its detail in a wide window', async () => {
+    for (const [name, narrow] of [['split', 'width<900px'], ['declared', 'width<600px']])
+      for (const mode of modes) {
+        const product = await publish(name, mode, flows[name].source);
+        const beside = mutate => withPage(product, async ({evaluate}) => {
+          await evaluate("get('go').click()");
+          await evaluate(frames);
+          return evaluate("getComputedStyle(get('home')).position !== 'fixed' && get('home').offsetWidth === 280");
+        }, {...frame, viewport: {width: 1100, height: 500}, mutate});
+        expect(await beside(), `${name}/${mode}`).toBe(true);
+        expect(await beside(html => html.replaceAll(narrow, 'width>0px')), `${name}/${mode} seed`).toBe(false);
+      }
+  }, 60000);
 
   test('a page opened by its address stands where it would stand alone', async () => {
     for (const [name, {source, direct}] of Object.entries(flows))

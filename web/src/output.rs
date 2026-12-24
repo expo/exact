@@ -58,24 +58,24 @@ pub(crate) fn page_in_flow(plan: &Plan) -> bool {
         if !crate::routes::joined(plan) {
             return false;
         }
+        let flows = |site: usize, node: &exact_plan::NodesRow| {
+            let tag = crate::projection::props::literal(plan, site, PropId::SemanticTag);
+            let position = crate::plan::first_style(plan, node, StyleId::PositionType)
+                .and_then(|style| crate::plan::scalar_literal(plan, style.expr));
+            !tag.is_some_and(|tag| matches!(&*tag, "thead" | "tbody" | "tfoot" | "tr"))
+                && !position.is_some_and(|v| matches!(v.as_str(), Some("absolute" | "fixed")))
+        };
         // A shared component that a declared split shows gets its key from the publisher.
-        let mut uses = plan.component_uses.iter();
-        if uses.any(|site| crate::routes::split::visit_depth(plan, site).is_some()) {
-            return true;
-        }
-        plan.nodes.iter().enumerate().any(|(site, node)| {
-            let table = || {
-                let tag = crate::projection::props::literal(plan, site, PropId::SemanticTag);
-                tag.is_some_and(|tag| matches!(&*tag, "thead" | "tbody" | "tfoot" | "tr"))
-            };
-            let position = || {
-                let style = crate::plan::first_style(plan, &node, StyleId::PositionType)?;
-                crate::plan::scalar_literal(plan, style.expr)
-            };
-            (is_page(plan, &node) || is_tabpanel(plan, site))
-                && !table()
-                && !position().is_some_and(|v| matches!(v.as_str(), Some("absolute" | "fixed")))
-        })
+        let shared = plan.component_uses.iter().any(|site| {
+            let arm = plan.component_defs[site.def.0 as usize].arm;
+            let mut roots = plan.nodes_at(None, Some(arm)).peekable();
+            crate::routes::split::visit_depth(plan, site).is_some()
+                && (roots.peek().is_none() || roots.any(|(id, node)| flows(id, &node)))
+        });
+        shared
+            || plan.nodes.iter().enumerate().any(|(site, node)| {
+                (is_page(plan, &node) || is_tabpanel(plan, site)) && flows(site, &node)
+            })
     })
 }
 
@@ -91,34 +91,41 @@ fn has_overlay(plan: &Plan) -> bool {
 
 /// Before a navigation moves any page, record the size of each page in the flow: a covered page
 /// keeps it, for its own lists and scrollers. Every page has an inline style, which the patch
-/// writes again when the page returns. A page under a modal is inert and must not keep the size
-/// there, nor may a list beside its detail, so an app with modals or a split holds it in properties
-/// that only the covering style reads.
+/// writes again when the page returns. A covered page measures the size that it holds.
 pub(crate) fn hold_pages(plan: &Plan) -> String {
     if !page_in_flow(plan) {
         return String::new();
     }
     let split = crate::routes::split::selected(plan);
-    let (size, under_modal) = if split || has_overlay(plan) {
-        (
-            "--exact-page-w:${s.width};--exact-page-h:${s.height}",
-            "if(n.inert)n.style.cssText+=n._box;",
-        )
+    let hold = if holds_properties(plan) {
+        "const s=getComputedStyle(n);\
+         n.style.cssText+=n._box=`;--exact-page-w:${s.width};--exact-page-h:${s.height}`;"
     } else {
-        (
-            "width:${s.width}!important;height:${s.height}!important",
-            "",
-        )
+        "const {width,height}=getComputedStyle(n);n._box={width,height};"
     };
     let top = pick(split, ",[data-route-top]");
     format!(
-        "if(r._nav!==nav){{r._nav=nav;\
-         for(const n of r.querySelectorAll('[data-route-pane]{top}')){{const s=getComputedStyle(n);\
-         if(s.position!=='fixed'){{n._box=`;{size}`;{under_modal}}}}}}}"
+        "if(r._nav!==(r._nav=nav))\
+         for(const n of r.querySelectorAll('[data-route-pane]{top}')){{{hold}}}"
     )
 }
-// The patch has just written the page's styles again.
-const HOLD_SIZE: &str = "if(row.inert&&node._box)node.style.cssText+=node._box;";
+
+/// A page under a modal is inert and must not keep the size there, nor may a list beside its
+/// detail, so an app with modals or a split holds it in properties that only the covering style
+/// reads.
+fn holds_properties(plan: &Plan) -> bool {
+    crate::routes::split::selected(plan) || has_overlay(plan)
+}
+
+/// The patch has just written the page's styles again.
+fn hold_size(plan: &Plan) -> &'static str {
+    let hold = if holds_properties(plan) {
+        "if(row.inert&&node._box)node.style.cssText+=node._box;"
+    } else {
+        "if(row.inert)Object.assign(node.style,node._box);"
+    };
+    pick(page_in_flow(plan), hold)
+}
 
 // Cancelling an inherited transition can start another one level down.
 // Count descendants only when a second pass is necessary.
@@ -141,7 +148,7 @@ pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'sta
     let tab = pick(has_tabpanel && !split, PANEL_INPUT);
     let snap = choose(split, "routeSettleInput(node);", PANE_INPUT);
     let end = pick(control_end, "if(node.inert)controlInside(node,controlEnd);");
-    let hold = pick(page_in_flow(plan), HOLD_SIZE);
+    let hold = hold_size(plan);
     if has_tabpanel && has_inert && !split {
         let guard = "if(name==='inert'&&row.inert!==undefined)continue;if(name==='data-route-pane'&&node._cov===undefined)node._cov=node.getAttribute(name)==='';";
         let patch = format!(

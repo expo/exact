@@ -472,6 +472,9 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     );
     let sheet = sheet_selector(plan).filter(|_| !embed);
     let sheet_ex = sheet.map_or_else(String::new, |s| format!(",:has(+[data-route-top=true]{s})"));
+    let sheet_not = sheet.map_or_else(String::new, |s| {
+        format!(":not(:has(+[data-route-top=true]{s}))")
+    });
     // A covered page takes no room beside the page on top (LLP 1172.007.000 D6).
     let flow = crate::output::page_in_flow(plan);
     let cover = |selector: &str| pick(flow, crate::output::out_of_flow(selector, true));
@@ -488,9 +491,6 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 layout.widths.push(split.width);
             }
         }
-        let sheet_not = sheet.map_or_else(String::new, |s| {
-            format!(":not(:has(+[data-route-top=true]{s}))")
-        });
         let mut style = format!(
             "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
 [data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}",
@@ -597,7 +597,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
 @media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}{}}}}}\
 [data-route-top=false]{{visibility:hidden}}",
         cover(&format!("[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex})")),
-        cover(covered),
+        cover(&format!("{covered}{sheet_not}")),
     );
     let mut widths: Vec<_> = (0..plan.nodes.len())
         .filter_map(|site| width(plan, site))
