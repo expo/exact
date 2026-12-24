@@ -6,13 +6,7 @@ use exact_core_data::{Capability, Due};
 fn book<const DATA: bool, const SELECT: u32>(
     session: &mut Session<DATA, SELECT>,
 ) -> &mut dyn exact_core_data::Book {
-    session
-        .state
-        .as_mut()
-        .unwrap()
-        .data
-        .as_deref_mut()
-        .expect("armed mutation")
+    session.data_mut().expect("armed mutation")
 }
 
 #[inline(never)]
@@ -73,6 +67,8 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             |_, _| Ok(()),
         ),
         crate::Due::Timer(index) => timers::step(session, index, false, at),
+        #[cfg(exact_live_reads)]
+        crate::Due::Feed(index) => session.ask_feed(index),
         crate::Due::Poll(_) => Ok(Vec::new()),
         crate::Due::LiveTime => session.tick_live_times(),
     }
@@ -119,7 +115,11 @@ pub(super) fn deliver<const SELECT: u32>(
                     .or_insert_with(|| session.slot(slot).cloned());
             }
         }
-        match session.run_due() {
+        // The engine projects the reply, its continuation and the next queue head together.
+        let reset = session.take_did_reset();
+        let result = session.run_due();
+        session.state.as_mut().unwrap().last_turn_reset |= reset;
+        match result {
             Ok(more) if !more.is_empty() => {
                 writes.extend(more);
                 writes.sort_unstable();

@@ -243,7 +243,9 @@ impl CalcExpression {
         raw / 64.
     }
     pub fn reads_basis(&self) -> bool {
-        self.fraction != 0. || !self.percent.is_zero()
+        // An authored 0% still needs a definite basis. Only a missing
+        // percentage has the default representation.
+        self.fraction != 0. || self.percent != AuthoredPercentage::default()
     }
     pub(crate) fn has_nan(self) -> bool {
         self.px.is_nan() || self.fraction.is_nan()
@@ -487,6 +489,8 @@ pub struct BoxStyle {
     pub box_sizing: BoxSizing,
     pub leaf_sizing: crate::LeafSizing,
     pub position: Position,
+    /// Transforms, filters and presented surfaces contain even fixed descendants.
+    pub contains_fixed: bool,
     /// An absolutely positioned box whose display before blockification
     /// (CSS Display 3 §2.7) was inline-level: its hypothetical static box is
     /// inline content, placed in a line (CSS 2.2 §10.3.7). False for every
@@ -547,6 +551,7 @@ impl Default for BoxStyle {
             box_sizing: BoxSizing::default(),
             leaf_sizing: Default::default(),
             position: Position::default(),
+            contains_fixed: false,
             hypothetical_inline: false,
             part: None,
             size: [LengthValue::Auto; 2],
@@ -630,6 +635,16 @@ impl Default for ColumnStyle {
 }
 
 impl BoxStyle {
+    /// Map a vertical text leaf's physical sizes and overflow to inline, block order.
+    /// Margins, borders and padding stay on their physical sides.
+    pub fn set_vertical_text(&mut self) {
+        self.writing.mode = WritingMode::VerticalRl;
+        self.size.swap(0, 1);
+        self.min_size.swap(0, 1);
+        self.max_size.swap(0, 1);
+        self.overflow.swap(0, 1);
+    }
+
     fn block_style_mut(&mut self) -> &mut BlockStyle {
         self.block.get_or_insert_with(Default::default)
     }

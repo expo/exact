@@ -264,7 +264,7 @@ where
         let safe = self.window.layout_env().safe_area;
         let mut edges = 0;
         let credit = |i: usize| {
-            if matches!(style.padding[i], exact_core::style_ir::StyleValue::Math(_)) {
+            if style.padding[i].math_input().is_some() {
                 limits[i].map(|limit| used[i].min(limit) as f32 / 64.)
             } else {
                 direct[i].map(|units| (units as f32 / 64.).min(safe[i]))
@@ -1015,6 +1015,8 @@ pub(super) fn measure_points<const SELECT: u32>(
                 text_box_trim: exact_schema::TextBoxTrim::from_wire(r.typography.text_box_trim())
                     .unwrap_or_default(),
                 text_box_edge: exact_schema::TextBoxEdge::from_wire(r.typography.text_box_edge())
+                    .unwrap_or_default(),
+                writing_mode: exact_schema::WritingMode::from_wire(r.typography.writing_mode())
                     .unwrap_or_default(),
                 text_wrap_style: TextWrapStyle::from_wire(r.typography.text_wrap_style)
                     .unwrap_or_default(),
