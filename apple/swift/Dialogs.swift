@@ -350,7 +350,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       ? frame.origin : .zero
   }
 
-  final class ContentController: UIViewController, UIGestureRecognizerDelegate {
+  class ContentController: UIViewController, UIGestureRecognizerDelegate {
     var opener: SheetOpener?
     var lastLayout: (CGSize, UIEdgeInsets)?
     var report: ((ContentController, Bool) -> Void)?
@@ -546,7 +546,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
       return alert
     }
-    let controller = ContentController()
+    let controller = dialogController(r)
     // Only a surface on the box itself selects document placement.
     let paint: ExactScenePaint? = s.row(id, .paint)
     let painted =
@@ -582,12 +582,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     return controller
   }
   // UIKit tracks a live source item. A clipped control needs its visible rect instead.
-  private func configurePopoverAnchor(
-    for controller: UIViewController, opener: SheetOpener? = nil, in host: SessionView,
-    container: UIView
-  ) {
-    guard let popover = controller.popoverPresentationController else { return }
-    if let anchor = opener?.view(in: host), anchor.window === container.window {
+  static func attachPopover(
+    _ popover: UIPopoverPresentationController, to anchor: UIView, in container: UIView
+  ) -> Bool {
+    if anchor.window === container.window {
       var visible = anchor.bounds
       var wasClipped = false
       for view in sequence(first: anchor, next: \.superview) {
@@ -611,11 +609,24 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
             popover.sourceView = container
             popover.sourceRect = clipped
           }
-          popover.permittedArrowDirections = .any
-          return
+          return true
         }
         visible = view.convert(visible, to: view.superview)
       }
+    }
+    return false
+  }
+  private func configurePopoverAnchor(
+    for controller: UIViewController, dialog: ExactSceneDialog? = nil, opener: SheetOpener? = nil,
+    in host: SessionView,
+    container: UIView
+  ) {
+    guard let popover = controller.popoverPresentationController else { return }
+    if let anchor = opener?.view(in: host),
+      Self.attachPopover(popover, to: anchor, in: container)
+    {
+      placePopover(popover, dialog, anchor, container)
+      return
     }
     popover.sourceItem = nil
     popover.sourceView = container
@@ -882,7 +893,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
     if dialog?.kind == 2 || controller.modalPresentationStyle == .popover {
       configurePopoverAnchor(
-        for: controller, opener: opener, in: host, container: owner.viewIfLoaded ?? host)
+        for: controller, dialog: dialog, opener: opener, in: host,
+        container: owner.viewIfLoaded ?? host)
     }
     // A nonzero scene tag sends hit testing around the banner’s pass-through override.
     if !(controller.viewIfLoaded is Banner) { controller.view.tag = Int(id) }
@@ -1369,4 +1381,14 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
 
 @MainActor private func sheetOpener(_: some UIView, _ target: ExactSceneTarget) -> SheetOpener {
   SheetOpener(target)
+}
+
+@MainActor private func dialogController(_: some Any) -> DialogHost.ContentController {
+  DialogHost.ContentController()
+}
+
+@MainActor private func placePopover(
+  _ popover: UIPopoverPresentationController, _: some Any, _: UIView, _: UIView
+) {
+  popover.permittedArrowDirections = .any
 }

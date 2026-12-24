@@ -464,6 +464,9 @@ pub(super) fn compile_and_link(
     if ctx.own.links.is_some() && !ctx.own.config.field_length {
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
+    if ctx.own.config.popover_side {
+        bridge += "#define EXACT_POPOVER_SIDE 1\n";
+    }
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }

@@ -286,7 +286,7 @@ pub fn uses_invokers(plan: &Plan) -> bool {
 }
 
 /// Single source of truth for UIKit popover presentation semantics (`P11`), shared
-/// between `engine/core-engine` (`Dialogs::entry`/`publish`) and `apple/tool` (`admit_ios_plan`).
+/// between `engine/core-engine` (`Sites::dialog_entry` and `Dialogs::publish`) and `apple/tool` (`admit_ios_plan`).
 #[inline]
 pub fn is_alertdialog_role(role: &str) -> bool {
     role == "alertdialog"

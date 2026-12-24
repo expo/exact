@@ -140,7 +140,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             crate::vocab::PropId::NavigationHistory as u16,
             K::Str,
         )),
-        "style.transition" if !apple => Some(Metadata),
+        "style.transition" | "style.position_area" if !apple => Some(Metadata),
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
         "handlers.event.resize" | "handlers.event.intersect" if !appkit => None,
         "handlers.event.toggle" if !appkit => None,

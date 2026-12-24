@@ -1,0 +1,85 @@
+import UIKit
+
+@MainActor func dialogController(_ dialog: ExactSceneDialog) -> DialogHost.ContentController {
+  dialog.kind == 3 ? AnchoredPanel() : DialogHost.ContentController()
+}
+
+@MainActor func placePopover(
+  _ popover: UIPopoverPresentationController, _ dialog: ExactSceneDialog?, _ anchor: UIView,
+  _ container: UIView
+) {
+  popover.permittedArrowDirections = .any
+  guard let panel = popover.presentedViewController as? AnchoredPanel else { return }
+  panel.follow(popover, dialog?.side ?? 0, anchor, container)
+}
+
+private final class AnchoredPanel: DialogHost.ContentController {
+  private var observations: [NSKeyValueObservation] = []
+  private var place: ((CGSize) -> Void)?
+
+  override var preferredContentSize: CGSize {
+    willSet { place?(newValue) }
+  }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    if isBeingDismissed || presentingViewController == nil {
+      observations.removeAll()
+      place = nil
+    }
+  }
+
+  func follow(
+    _ popover: UIPopoverPresentationController, _ side: UInt32, _ anchor: UIView,
+    _ container: UIView
+  ) {
+    observations.removeAll()
+    place = nil
+    guard side != 0 else { return }
+    place = { [weak popover, weak container, weak anchor] size in
+      guard let popover, let container, let anchor else { return }
+      if popover.sourceItem == nil && popover.containerView != nil {
+        _ = DialogHost.attachPopover(popover, to: anchor, in: container)
+      }
+      let rect =
+        popover.sourceItem == nil
+        ? popover.sourceRect : anchor.convert(anchor.bounds, to: container)
+      let safe = container.bounds.inset(by: container.safeAreaInsets)
+      let arrows = Self.direction(side, rect, safe, size)
+      if popover.permittedArrowDirections != arrows {
+        popover.permittedArrowDirections = arrows
+        // UIKit caches the arrow while the source item stays attached.
+        if popover.sourceItem != nil, popover.containerView != nil {
+          popover.sourceItem = nil
+          popover.sourceItem = anchor
+        }
+      }
+    }
+    place?(preferredContentSize)
+    let moved = { [weak self] in
+      guard let self else { return }
+      self.place?(self.preferredContentSize)
+    }
+    for view in sequence(first: anchor, next: \.superview) {
+      observations.append(view.layer.observe(\.bounds) { _, _ in moved() })
+      if view === container { break }
+      observations.append(view.layer.observe(\.position) { _, _ in moved() })
+    }
+  }
+
+  // UIKit can shrink a popover to fit the only permitted arrow. Reserve 10 points
+  // at the safe edge and 13 for the arrow before committing to either side.
+  private static func direction(
+    _ side: UInt32, _ rect: CGRect, _ safe: CGRect, _ size: CGSize
+  ) -> UIPopoverArrowDirection {
+    let vertical = side <= 2
+    let before = vertical ? rect.minY - safe.minY : rect.minX - safe.minX
+    let after = vertical ? safe.maxY - rect.maxY : safe.maxX - rect.maxX
+    let needed = (vertical ? size.height : size.width) + 23
+    let first: UIPopoverArrowDirection = vertical ? .down : .right
+    let last: UIPopoverArrowDirection = vertical ? .up : .left
+    if before < needed { return after >= needed ? last : .any }
+    if after < needed { return first }
+    return side == 1 || side == 3 ? first : last
+  }
+}

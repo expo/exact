@@ -752,7 +752,6 @@ fn build_at(
             || hooks.scroll_edge
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
-        let buttons = shortcuts || own.config.button_hints;
         native_hints |= main_thread_host
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
@@ -763,12 +762,13 @@ fn build_at(
             || own.config.hatches
             || hooks.material
             || hooks.transform
-            || (dedicated && !own.is_core() && buttons);
+            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         own.config.shortcut_rows = !native_hints && shortcuts;
-        if hooks.alerts {
-            sources.push(root().join("apple/swift/Dialogs.swift"));
-            hooks.dialog_access_fixture = simulator_checks && products::is_dialog_fixture(source);
-        }
+        own.config.popover_side = enabled(selection::popover_side);
+        sources.swift(hooks.alerts, "swift/Dialogs");
+        sources.swift(hooks.alerts && own.config.popover_side, "swift/PopoverSide");
+        hooks.dialog_access_fixture =
+            hooks.alerts && simulator_checks && products::is_dialog_fixture(source);
         sources.swift(hooks.alerts_acceptance, "tool/tests/alerts/Checks");
         let paragraphs = enabled(selection::inline_paragraphs);
         typography |= paragraphs
