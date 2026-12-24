@@ -230,7 +230,7 @@ pub(crate) fn refuses_action(plan: &Plan) -> bool {
     *plan.facts.refused_action.get_or_init(|| {
         if plan.router.is_some()
             || crate::resource::independent_live(plan)
-            || crate::height_drag::releases(plan)
+            || crate::height_drag::selected(plan).is_some()
         {
             return false;
         }
@@ -571,7 +571,8 @@ impl Active {
         let single = buttons
             .next()
             .map(|((id, _), _)| *id)
-            .filter(|_| cold.press && !cold.reader && !cold.submit && buttons.next().is_none());
+            .filter(|_| cold.press && !cold.reader && !cold.submit && !cold.media)
+            .filter(|_| buttons.next().is_none());
         if single.is_none() {
             js.push_str(&cold.activation());
         }
@@ -625,6 +626,7 @@ impl Active {
                 plan,
                 plan.multiple_handlers(),
                 false,
+                cold.sent(),
             ));
         }
         let mut attribute_writer = "";
