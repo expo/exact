@@ -160,11 +160,26 @@ In release Notes, add these two guards inside the outer `column`, before
 the sign-in button. The verifier can then replay each failure and check
 that its message appears.
 
-```contract
+```text
 if failed(account):
   text "Account unavailable" role="status" testId="account-failed"
 if failed(signInAttempt):
   text "Sign-in unavailable" role="status" testId="sign-in-failed"
+```
+
+To exercise both messages in `exact test`, fail one call in each case.
+
+```contract-test
+test "Account fails":
+  at "/"
+  fail call "exactAccount" as unavailable times 1
+  expect tree has "account-failed"
+
+test "Sign-in fails":
+  at "/"
+  fail call "exactSignIn" as unavailable times 1
+  tap "sign-in"
+  expect tree has "sign-in-failed"
 ```
 
 ## Set up a test server
