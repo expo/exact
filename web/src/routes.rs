@@ -1312,15 +1312,18 @@ pub(crate) fn entry_frame(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     single_visit(plan, node) || joined(plan) && visit_row(plan, node).is_some_and(nearest)
 }
 
-/// Whether the elements with a pane mark are the visits' frames. The mark then stands for the
-/// frame, whose key the key of the element ends with.
+/// Whether the elements with a pane mark are the visits' frames, in the document as in the live
+/// rows. The mark then stands for the frame, whose key the key of the element ends with.
 pub(crate) fn pane_frames(plan: &Plan) -> bool {
     *plan.facts.pane_frames.get_or_init(|| {
         joined(plan)
             && !split::selected(plan)
             && crate::resource::outlet_key(plan).is_some()
             && plan.nodes.iter().enumerate().all(|(site, node)| {
-                split::pane(plan, site) == entry_frame(plan, &node)
+                let pane = split::pane(plan, site);
+                let view = node.node_type == exact_kernel_style::NodeType::View as u8;
+                pane == entry_frame(plan, &node)
+                    && (!pane || view && crate::output::marks_page(plan, &node))
                     && !crate::resource::navigation_shell(plan, exact_plan::NodesId(site as u32))
             })
     })

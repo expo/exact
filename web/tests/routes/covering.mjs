@@ -348,15 +348,15 @@ ${rowPane}`)});
     const html = readFileSync(join(dir,location(dir,path).document),'utf8');
     return mode==='development' ? inlineDevelopment(dir,html) : html;
   }
-  // A shown page has the mark "0", a covered one the mark without a value. The script of an app
-  // that can cover a page holds the rule, so there only the markup must be free of it.
+  // A shown page can have the mark "0". The script of an app that can cover a page holds the
+  // rule, so there only the markup must be free of it.
   function publishesNoCover(fixture, mode, path, coversLater = false) {
     const html = documentText(fixture,mode,path);
     const check = html => {
       const markup = html.replace(/<script\b[^>]*>[^]*?<\/script>/g,'');
-      const covered = markup.match(/<[^<>]+>/g).filter(tag=>/ (?:data-route-pane|inert)(?=[ >])/.test(tag));
+      const covered = markup.match(/<[^<>]+>/g).filter(tag=>/ (?:data-route-pane(?!="0")|inert)\b/.test(tag));
       assert.deepEqual(covered,[],'covered elements');
-      assert.ok(!blocks(coversLater?markup:html,'style').includes(marker),'covering rule');
+      assert.ok(!blocks(coversLater?markup:html,'style').includes('[data-route-pane'),'covering rule');
     };
     check(html);
     assert.throws(()=>check(once(html,'</body>','<p data-route-pane inert></p></body>')),/covered elements/);
@@ -735,7 +735,7 @@ ${rowPane}`)});
         assert.equal(await page.evaluate('location.hash'),'#covering-marker');
       }});
       const shell = '/detail/unlisted/more';
-      assert.match(location(dir,shell).document,/^routes\/\d+\.html$/);
+      assert.match(location(join(root,'sites',fixture,mode),shell).document,/^routes\/\d+\.html$/);
       await observe(fixture,mode,shell,{cold:true,check});
       await observe(fixture,mode,entry,{beforeScript:check,check:async page=>{
         await shown(page,'visit-homeMore',all,'after releasing the script');

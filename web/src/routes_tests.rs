@@ -345,8 +345,11 @@ component App
         column navigationKey=`${visit.id}`
           heading "Page"
 "#;
+    // A document marks no page that takes no room.
+    let page = "column navigationKey=`${visit.id}`";
+    let absolute = stack.replace(page, &format!("{page} position=\"absolute\" inset=0"));
     let tabs = include_str!("../tests/routes/tab-outlet.contract");
-    for (source, marked) in [(stack, true), (tabs, false)] {
+    for (source, marked) in [(stack, true), (&absolute, false), (tabs, false)] {
         let plan = contract::compile(source).unwrap();
         let plan = Plan::new(&plan);
         assert!(plan.nodes.iter().any(|node| entry_frame(&plan, &node)));
