@@ -450,6 +450,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 check(conn.setComposingRegion(0, 1) && conn.finishComposingText())
             }
             expectEdit("pb", previousEdits + 7, "deleted text from before the composition")
+            expectEnd(previousEnds + 5, "pb", "p")
             if (errors.isNotEmpty()) return reportErrors()
             results.putString("final_state", finalState)
             results.putString("status", "ok")

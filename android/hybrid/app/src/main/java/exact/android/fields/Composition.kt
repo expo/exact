@@ -45,6 +45,12 @@ internal open class CompositionBinding : CaretBinding() {
     var submitAfterBatch = false
     val hasMark get() = prefix >= 0
 
+    // The keyboard can move the mark before the length filter trims its earlier edit.
+    fun trimComposition(start: Int, end: Int, length: Int) {
+        prefix -= (minOf(prefix, end) - start).coerceAtLeast(0)
+        suffix -= (end - maxOf(length - suffix, start)).coerceAtLeast(0)
+    }
+
     fun resetComposition() {
         prefix = -1
         segment = null

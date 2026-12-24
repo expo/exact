@@ -13,6 +13,7 @@ internal fun ExactFieldHost.bindCompletions(
 ) {}
 internal fun ExactFieldHost.FieldBinding.sampleComposition() {}
 internal fun ExactFieldHost.FieldBinding.resetComposition() {}
+internal fun ExactFieldHost.FieldBinding.trimComposition(start: Int, end: Int, length: Int) {}
 internal var ExactFieldHost.FieldBinding.submitAfterBatch: Boolean
     get() = false
     set(value) {}
