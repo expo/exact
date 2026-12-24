@@ -149,6 +149,8 @@ where
         let cause = Cause::Open(self.url.clone());
         match settled {
             Ok(changed) => {
+                #[cfg(exact_native)]
+                self.sample_passwords();
                 let windows = self.project_changes(&changed, false);
                 let session = self.session.as_ref().expect("committed session");
                 let recorded = changed

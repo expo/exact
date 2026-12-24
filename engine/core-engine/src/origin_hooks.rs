@@ -269,6 +269,8 @@ where
         let index = self.log.next_index();
         match session.write_slots(writes, journal_lines) {
             Ok(changed) => {
+                #[cfg(exact_native)]
+                self.sample_passwords();
                 let windows = self.project_changes(&changed, false);
                 let session = self.session.as_ref().expect("committed session");
                 let recorded: Vec<Write> = changed

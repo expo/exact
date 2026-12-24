@@ -47,6 +47,9 @@ where
             let row = self.inspect.locate_write(row, session.last_write_pc(slot));
             row
         }));
+        // The next handler can move or clear a password this one just set.
+        #[cfg(exact_native)]
+        self.sample_passwords();
     }
 
     pub(super) fn record_with_arrival(
@@ -80,8 +83,6 @@ where
         let verdict = self.flush_removed_focus(verdict, &mut writes);
         #[cfg(exact_engine_development)]
         let verdict = self.present_authored(verdict, &mut writes);
-        #[cfg(all(exact_native, any(exact_engine_development, exact_mac_focus)))]
-        self.sample_passwords();
         #[cfg(exact_native)]
         self.mask_passwords(&mut writes);
         // Observe every committed interval, even if a later turn undoes it before the host reads.

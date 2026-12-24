@@ -439,3 +439,37 @@ fn a_password_hidden_between_turns_stays_out_of_the_timer_record() {
     #[cfg(exact_engine_development)]
     assert!(!format!("{:?}", fields.engine.detail(turn.index)).contains("secret"));
 }
+
+#[cfg(exact_native)]
+#[test]
+fn a_password_trimmed_and_sent_in_one_turn_stays_out_of_the_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = " sample secret "
+  state sent = ""
+  action tidy:
+    draft = draft.trim()
+  action send:
+    sent = draft
+    draft = ""
+  view:
+    column focusout=send:
+      input type="password" value=draft blur=tidy aria-label="Password" testId="field"
+"#,
+    );
+    let blurred = fields.shown("field", |target| {
+        ShownInput::from(Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::Blur,
+            request: 0,
+            value: String::new(),
+        })
+    });
+    assert_eq!(blurred, Verdict::Accepted);
+    assert_eq!(fields.state("sent"), "sample secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let sent = turn.writes.iter().find(|w| w.slot == "sent").unwrap();
+    assert_eq!(sent.value, "\"•••\"", "{turn:?}");
+    #[cfg(exact_engine_development)]
+    assert!(!format!("{:?}", fields.engine.detail(turn.index)).contains("secret"));
+}

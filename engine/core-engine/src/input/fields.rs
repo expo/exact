@@ -144,15 +144,15 @@ mod passwords {
     {
         /// An unrecorded callback can change a field's type between turns.
         pub(crate) fn start_password_turn(&mut self) {
-            if const { !typed(SELECT) } {
+            if const { !typed(SELECT) } || self.session.is_none() {
                 return;
             }
             if let Some(p) = &mut self.view.sites.passwords {
                 if !p.recording {
                     p.texts.clear();
                     p.recording = true;
+                    self.sample_passwords();
                 }
-                self.sample_passwords();
             }
         }
 
