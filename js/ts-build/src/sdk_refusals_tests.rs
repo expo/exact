@@ -60,7 +60,15 @@ fn release_refusals() {
         "workload\tcause\tfallback on denial\tcount\tsource\tmapped line@bundle line:byte (Node uses source line:column)\n",
     );
     for &(name, source) in WORKLOADS {
-        ledger.push_str(&release(&tools, Path::new(&deps), name, source));
+        let rows = release(&tools, Path::new(&deps), name, source);
+        if name == "viem" {
+            let utils = source.replace("from \"viem\"", "from \"viem/utils\"");
+            assert_eq!(
+                release(&tools, Path::new(&deps), "viem/utils", &utils),
+                rows
+            );
+        }
+        ledger.push_str(&rows);
     }
     let expected = include_str!("../../ibex/sdk-matrix/refusals.tsv");
     assert!(
@@ -113,16 +121,33 @@ export { keccak256 } from "./node_modules/viem/_esm/utils/hash/keccak256.js";
             let meta = crate::checked_metafile(stage).unwrap();
             let inputs = meta.inputs.keys().map(String::as_str).collect::<Vec<_>>();
             let digest = crate::sha256_hex(raw.as_bytes());
-            let sites = census(name, &raw, &map, &inputs);
+            let sites = census(name, &raw, &map, &inputs, Bundle::new(&raw));
+            let confined = census(
+                name,
+                &raw,
+                &map,
+                &inputs,
+                Bundle::confined_stateless(&raw).unwrap(),
+            );
+            let kept: String = sites
+                .split_inclusive('\n')
+                .filter(|row| {
+                    !matches!(row.split('\t').nth(1), Some("[<dynamic>]" | ".constructor"))
+                })
+                .collect();
+            assert_eq!(confined, kept, "{name} changed an independent refusal");
+            print!("{confined}");
             rows.set(format!("# {name} sha256 {digest}\n{sites}"))
                 .unwrap();
         }
         Ok(result)
     })
     .unwrap_err();
-    if name == "viem" {
+    if matches!(name, "viem" | "viem/utils") {
         assert_eq!(err.code, "contract-ts-bundle", "{err}");
-        node_errors(&err.message)
+        let rows = node_errors(&err.message);
+        print!("{}", rows.replace("viem\t", &format!("{name}\t")));
+        rows
     } else {
         assert_eq!(err.code, "contract-ts-admission", "{name}: {err}");
         rows.into_inner().unwrap()
@@ -151,11 +176,10 @@ fn node_errors(message: &str) -> String {
     rows.concat()
 }
 
-fn census(name: &str, raw: &str, map: &str, inputs: &[&str]) -> String {
+fn census(name: &str, raw: &str, map: &str, inputs: &[&str], bundle: Bundle<'_>) -> String {
     let lines: Vec<_> = raw.split_inclusive('\n').collect();
     let (origins, locs) = decode_line_origins(map, &lines, inputs).unwrap();
     let mut groups = BTreeMap::new();
-    let bundle = Bundle::new(raw);
     let mut offset = 0;
     let mut base = 0;
     for group in origins.chunk_by(|a, b| a == b) {
@@ -223,7 +247,7 @@ fn fallback(symbol: &str, path: &str) -> &'static str {
 fn seeded_census_keeps_later_segments_and_repeated_sites() {
     let raw = "all[name];\nfunction f(x, k) { return x[k] + x[k] + x.constructor + window; }\n";
     let map = r#"{"version":3,"sources":["node_modules/dep.js"],"mappings":";AAAA"}"#;
-    let rows = census("seed", raw, map, &["node_modules/dep.js"]);
+    let rows = census("seed", raw, map, &["node_modules/dep.js"], Bundle::new(raw));
     assert_eq!(
         rows,
         "seed\t.constructor\tno\t1\tdep.js\t1@2:42\n\
@@ -232,5 +256,5 @@ fn seeded_census_keeps_later_segments_and_repeated_sites() {
     );
     let raw = "function pick(k) { return a[k] }\npick(1);\n";
     let map = r#"{"version":3,"sources":["node_modules/dep.js"],"mappings":"AAAA;"}"#;
-    assert!(census("seed", raw, map, &["node_modules/dep.js"]).is_empty());
+    assert!(census("seed", raw, map, &["node_modules/dep.js"], Bundle::new(raw)).is_empty());
 }

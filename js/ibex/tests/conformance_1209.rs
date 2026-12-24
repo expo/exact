@@ -1029,3 +1029,43 @@ fn seeded_package_local_calls_require_a_declared_operation() {
         }
     }
 }
+
+#[test]
+fn seeded_confined_dictionary_preserves_data_keys_and_receivers() {
+    let module = package(
+        r#"
+        export function run(name, index) {
+            const symbol = Symbol();
+            let conversions = 0;
+            const key = { [Symbol.toPrimitive]() { conversions++; return name; } };
+            const table = { [key]: 1, [symbol]() { return this[name]; } };
+            const defined = conversions;
+            table[key] += [2, 3][index];
+            return [table[name], table[symbol](), defined, conversions].join(",");
+        }
+    "#,
+    );
+    // ECMA-262 GetValue saves the converted key in the reference used by PutValue.
+    for module in [module.clone(), module.confined_stateless()] {
+        let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+        for (name, index, expected) in [("constructor", 0., "3,3,1,2"), ("require", 1., "4,4,1,2")]
+        {
+            let out = engine
+                .call_stateless(
+                    &module,
+                    "run",
+                    &[Value::str(name), Value::Number(index)],
+                    None,
+                )
+                .unwrap();
+            assert_eq!(
+                Value::from_bytes(&out.value_bytes).unwrap(),
+                Value::str(expected)
+            );
+            assert_eq!(
+                (out.clock_reads, out.entropy_draws, out.console_lines.len()),
+                (0, 0, 0)
+            );
+        }
+    }
+}
