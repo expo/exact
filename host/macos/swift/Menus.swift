@@ -681,22 +681,38 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 }
 
+// A popover has its own window. Forward keys that bubbled past its controls
+// to the session that owns this opening.
+private final class MacPopoverController: NSViewController {
+  var handleKey: ((NSEvent) -> Bool)?
+
+  override func keyDown(with event: NSEvent) {
+    if handleKey?(event) != true { super.keyDown(with: event) }
+  }
+}
+
 /// Only the current native popover may report a transient dismissal.
 final class MacPopoverHost: NSObject, NSPopoverDelegate {
   private var active: [UInt32: (popover: NSPopover, onClose: (UInt32) -> Void)] = [:]
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
-    _ id: UInt32, content: NSView, anchor: Anchor, transient: Bool,
+    _ id: UInt32, host: SessionView, content: NSView, anchor: Anchor, transient: Bool,
     onClose: @escaping (UInt32) -> Void
   )
     -> Bool
   {
     close(id)
     content.removeFromSuperview()
-    let vc = NSViewController()
+    let vc = MacPopoverController()
     vc.view = content
     let pop = NSPopover()
+    vc.handleKey = { [weak self, weak pop, weak host] event in
+      guard let pop, self?.active[id]?.popover === pop, let host, !host.retired else {
+        return false
+      }
+      return host.dispatchMacKeyEvent(event)
+    }
     pop.behavior = transient ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
