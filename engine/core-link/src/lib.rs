@@ -190,18 +190,11 @@ fn linked_theme(p: &Plan) -> String {
     if p.theme.is_empty() {
         return "None".into();
     }
-    let mut colours = Vec::new();
-    for row in p.theme.iter().filter(|r| r.kind == 0) {
-        let name = p.str(row.name);
-        if (THEME.colour)(p, name).is_none() {
-            colours.push(format!("({name:?}, {:?})", p.str(row.value)));
-        }
-    }
+    let colours: Vec<_> = exact_core_plan::theme_css_colours(p).collect();
     if colours.is_empty() {
         return "Some(exact_core_plan::THEME)".into();
     }
-    let pairs = colours.join(" | ");
-    format!("Some(exact_core_plan::ThemeLink {{ colour: |p, name| exact_core_plan::theme_colour_with(p, name, |css| matches!((name, css), {pairs})), ..exact_core_plan::THEME }})")
+    format!("Some(exact_core_plan::ThemeLink {{ colour: |p, name| exact_core_plan::theme_linked_colour(p, name, &{colours:?}), ..exact_core_plan::THEME }})")
 }
 
 fn link_product<const EMIT: bool>(
@@ -550,6 +543,8 @@ fn style_entries<const EMIT: bool>(
         (record.borrow_mut())(index, key, math)
     };
     let styles = base_links.styles?;
+    let palette =
+        std::cell::LazyCell::new(|| exact_core_plan::theme_css_colours(p).collect::<Vec<_>>());
     let rect_dims = std::cell::LazyCell::new(|| {
         p.nodes
             .iter()
@@ -946,7 +941,7 @@ fn style_entries<const EMIT: bool>(
                     open_numbers = true;
                     record(index, "open number", None)?;
                 }
-                if id == StyleId::TextColor
+                let srgb = id == StyleId::TextColor
                     || matches!(
                         field,
                         Some(
@@ -954,11 +949,24 @@ fn style_entries<const EMIT: bool>(
                         )
                     )
                     || host == AdmissionHost::AndroidCanvas
-                        && matches!(field, Some(F::Fill | F::Stroke))
-                {
+                        && matches!(field, Some(F::Fill | F::Stroke));
+                if srgb {
                     open_srgb = true;
                     record(index, "open sRGB", None)?;
                     style::open_roles(p, &b, parse_fn, &mut arm)?;
+                }
+                // A token name may come from state or an argument, outside the binding's code.
+                if srgb
+                    || id == StyleId::PlaceholderColor
+                    || matches!(
+                        field,
+                        Some(F::Fill | F::Stroke | F::Tint | F::AccentColor | F::GlassTint)
+                    )
+                {
+                    for &(name, _) in palette.iter() {
+                        let value = Value::str(name);
+                        arm(&value, parse_fn(p, &b, &value)?)?;
+                    }
                 }
                 if native::supports_open_paint(host, id, field) {
                     // Identical alternatives also reach the open reader. Resolve border

@@ -124,6 +124,22 @@ pub fn colour_with<'p>(
     })
 }
 
+/// Non-hex colours need a generated operand for each binding that can read them.
+pub fn css_colours(p: &Plan) -> impl Iterator<Item = (&str, &str)> {
+    p.theme
+        .iter()
+        .filter(|r| r.kind == 0 && fixed_colour(p, r).is_none())
+        .map(|r| (p.str(r.name), p.str(r.value)))
+}
+
+/// Replacing a baked CSS value with hex also invalidates its operand.
+pub fn linked_colour<'p>(p: &'p Plan, name: &str, colours: &[(&str, &str)]) -> Option<&'p str> {
+    let Some(&(_, expected)) = colours.iter().find(|(key, _)| *key == name) else {
+        return colour(p, name);
+    };
+    colour_with(p, name, |_| true).filter(|&css| css == expected)
+}
+
 fn fixed_colour<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
     let value = p.str(row.value);
     let literal = is_hex(value)

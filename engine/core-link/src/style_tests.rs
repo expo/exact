@@ -203,4 +203,10 @@ fn wide_gradient_keeps_interior_colours_and_hard_stops() {
     }
     let overflow = format!("linear-gradient({}oklch(1 0 0))", "red, ".repeat(max));
     assert!(parse(&overflow).is_none());
+    // Each transparent stop needs the hidden RGB of both neighbours.
+    let splits = format!(
+        "linear-gradient({}oklch(1 0 0))",
+        "red, transparent, blue, ".repeat(4)
+    );
+    assert!(parse(&splits).is_none());
 }
