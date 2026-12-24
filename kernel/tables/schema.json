@@ -2050,6 +2050,12 @@
     },
     {
       "id": 346,
+      "name": "kernelUnitLength",
+      "kind": "str",
+      "_comment": "SVG sample spacing for lighting and convolution filters."
+    },
+    {
+      "id": 347,
       "name": "typeSelect",
       "kind": "str",
       "_comment": "LLP 1115.002. -exact-type-select supplies NSTableViewDelegate.tableView(_:typeSelectStringFor:row:) on a workspace selection button."
