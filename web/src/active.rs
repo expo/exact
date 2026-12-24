@@ -385,24 +385,35 @@ impl Active {
         };
         let mut checks = Vec::new();
         let mut argument = None;
-        let uses = || {
-            crate::active::walk(plan, vec![action.body])
-                .iter()
-                .filter(|i| i.op == Opcode::LoadParam && i.args[0] == 0)
-                .count()
+        let mut parameter = |value: Expr, staging: Vec<Stage>, name: Option<String>| {
+            let repeated = || {
+                walk(plan, vec![action.body])
+                    .iter()
+                    .filter(|i| i.op == Opcode::LoadParam && i.args[0] == 0)
+                    .nth(1)
+                    .is_some()
+            };
+            if staging.is_empty() && name.is_none() && !repeated() {
+                return vec![value];
+            }
+            let captured = Expr::Parameter(Rc::new(value.clone()), name.is_some());
+            argument = Some(Argument {
+                value,
+                staging,
+                name,
+            });
+            vec![captured]
         };
-        let args = match (
-            handler.args.len,
-            action.params.len,
-            handler.event == EventKind::Input,
-        ) {
+        let input = handler.event == EventKind::Input;
+        let args = match (handler.args.len, action.params.len, input) {
             (0, 0, false) => vec![],
             (1, 1, false) => {
                 let code = plan.arg(handler.args.iter().next().unwrap()).expr;
                 let body = lower(code, &[], "an event handler argument")?;
-                if !body.writes.is_empty() {
-                    return Err("an event handler argument writes state".into());
-                }
+                reject_if(
+                    !body.writes.is_empty(),
+                    "an event handler argument writes state",
+                )?;
                 checks.extend(body.checks);
                 let param = single_param();
                 let name = plan.str(param.name);
@@ -411,33 +422,13 @@ impl Active {
                     && body.value.arithmetic()
                     && !body.value.finite_by_construction())
                 .then(|| name.to_owned());
-                if !body.staging.is_empty() || name.is_some() || uses() > 1 {
-                    let value = body.value;
-                    let captured = Expr::Parameter(Rc::new(value.clone()), name.is_some());
-                    argument = Some(Argument {
-                        value,
-                        staging: body.staging,
-                        name,
-                    });
-                    vec![captured]
-                } else {
-                    vec![body.value]
-                }
+                parameter(body.value, body.staging, name)
             }
             (0, 1, _)
                 if matches!(event.carried, Text | Control | Key)
                     && plan.type_(single_param().ty).kind == TypeKind::String =>
             {
-                if uses() > 1 {
-                    argument = Some(Argument {
-                        value: Expr::Input,
-                        staging: Vec::new(),
-                        name: None,
-                    });
-                    vec![Expr::Parameter(Rc::new(Expr::Input), false)]
-                } else {
-                    vec![Expr::Input]
-                }
+                parameter(Expr::Input, Vec::new(), None)
             }
             _ => return Err("an event handler beyond one scalar parameter".into()),
         };

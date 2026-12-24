@@ -273,6 +273,14 @@ pub(crate) fn project(
     )
 }
 
+pub(crate) fn select_styles(plan: &mut crate::plan::Plan, runner: &DevStyleSnapshot) {
+    plan.facts.live_style_choice = runner
+        .roots()
+        .iter()
+        .any(|root| mounted_live_style_choice(runner.view_node(*root).unwrap(), runner, plan));
+    plan.facts.live_length = crate::bindings::reachable_length(plan);
+}
+
 pub(crate) fn project_plan<'p>(
     mut plan: crate::plan::Plan<'p>,
     runner: &'p DevStyleSnapshot,
@@ -317,11 +325,7 @@ pub(crate) fn project_plan<'p>(
         })
         .collect();
     if style_candidate {
-        plan.facts.live_style_choice = runner
-            .roots()
-            .iter()
-            .any(|root| mounted_live_style_choice(runner.view_node(*root).unwrap(), runner, &plan));
-        plan.facts.live_length = crate::bindings::reachable_length(&plan);
+        select_styles(&mut plan, runner);
     }
     census.live_style |= plan.facts.local_style_turn();
     let live = live || plan.facts.local_style_turn();
@@ -649,12 +653,7 @@ fn open(
         page.note_popover(plan, site.0 as usize);
     }
     if census.native {
-        for key in authored
-            .bindings
-            .iter()
-            .map(|b| format!("binding {}", b.0))
-            .chain(authored.handlers.iter().map(|h| format!("handler {}", h.0)))
-        {
+        for key in crate::census::sites(&authored) {
             if !census.drops(&key) {
                 census.record(key, "markup");
             }

@@ -58,6 +58,8 @@ pub(crate) struct Out {
     pub(crate) long_list_hints: BTreeMap<String, list_hint::Hint>,
     pub(crate) tx_docs: Vec<region_tx::TxDoc>,
     pub(crate) colds: BTreeMap<String, control::ColdControls>,
+    /// Nodes selected by at least one independently scripted document.
+    pub(crate) local_sites: Vec<bool>,
 }
 
 /// What only the sequential projection reads.
@@ -225,11 +227,7 @@ pub(crate) fn project(
         census.defer_cover = !shared.routed
             || shared.request_regions && (!shared.baked_stack || census.pattern_cover);
         census.ink_order = "";
-        let previous = census
-            .refusals
-            .keys()
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>();
+        let previous: BTreeSet<_> = census.refusals.keys().cloned().collect();
         let starting = timed();
         // Only the booted view tells us which live styles are mounted. A style
         // in an inactive branch can still leave the page adopting rows by key.
@@ -300,20 +298,14 @@ pub(crate) fn project(
                     && (!shared.request_regions
                         || pattern_shell
                         || regions::continues(plan, &runner).map_err(projection::unsupported)?);
-                let mut route_arms: Option<BTreeMap<u32, usize>> = None;
-                let current;
-                let tabs = if all_tabs.script.is_some() && plan.router.is_some() {
-                    if can_change_route && !shared.tx_split {
-                        all_tabs
-                    } else {
-                        let arms =
-                            route_arms.get_or_insert_with(|| regions::selection(plan, &runner));
-                        current = tab_cache
-                            .entry(arms.clone())
-                            .or_insert_with(|| tab_keys::select_arms(plan, arms.clone()))
-                            .clone();
-                        &current
-                    }
+                let route_arms = std::cell::LazyCell::new(|| regions::selection(plan, &runner));
+                let tabs = if all_tabs.script.is_some()
+                    && plan.router.is_some()
+                    && (!can_change_route || shared.tx_split)
+                {
+                    tab_cache
+                        .entry(route_arms.clone())
+                        .or_insert_with_key(|arms| tab_keys::select_arms(plan, arms.clone()))
                 } else {
                     all_tabs
                 };
@@ -338,12 +330,15 @@ pub(crate) fn project(
                 );
                 let live_page = shared.development_view || activates && base_live;
                 let split = shared.tx_split && activates && base_live;
-                let arms = if split || local_actions {
-                    Some(
-                        route_arms
-                            .get_or_insert_with(|| regions::selection(plan, &runner))
-                            .clone(),
-                    )
+                let style_candidate = shared.style_candidate
+                    && (shared.development_view || activates && snapshot.is_none());
+                if local_actions && style_candidate {
+                    projection::select_styles(&mut projection_plan, &runner);
+                }
+                // A changing style already selects turns with the original view.
+                let select_actions = local_actions && !projection_plan.facts.local_style_turn();
+                let arms = if split || select_actions {
+                    Some(route_arms.clone())
                 } else {
                     (census.shared_region_url && !out.region_scripts.is_empty())
                         .then(|| regions::own_selection(plan, &runner))
@@ -366,9 +361,22 @@ pub(crate) fn project(
                         .name_guards
                         .clone_from(&plan.facts.name_guards);
                 }
-                let live_page =
-                    live_page && (!local_actions || active::refuses_action(&projection_plan));
-                census.mixed |= census.native || local_actions && !live_page;
+                if local_actions {
+                    out.local_sites.resize(plan.nodes.len(), false);
+                    for (seen, node) in out.local_sites.iter_mut().zip(plan.nodes.iter()) {
+                        *seen = *seen || regions::emitted_node(&projection_plan, &node);
+                    }
+                }
+                let direct = select_actions && !active::refuses_action(&projection_plan);
+                if direct {
+                    admission::admit_static(&projection_plan, map, app, census)?;
+                    // Only a sibling can write the state shown by a read-only page.
+                    census.native = regions::handler_count(&projection_plan) == 0
+                        && !projection::nodes::controlled(&projection_plan)
+                        && plan.timers.is_empty();
+                }
+                let live_page = live_page && !direct;
+                census.mixed |= census.native || direct;
                 projection_plan.facts.release_single_session =
                     shared.release_single_session || split;
                 let mut tx_doc = None;
@@ -376,7 +384,7 @@ pub(crate) fn project(
                     projection_plan.facts.tx_split = true;
                     projection_plan.facts.variable_address = shared.shells.contains(file)
                         || crate::url_inputs::in_view(&projection_plan);
-                    let arms = route_arms.as_ref().unwrap();
+                    let arms = &*route_arms;
                     let (derives, has_reactive_each, has_cold_handlers) =
                         split_facts.get(arms).cloned().unwrap_or_else(|| {
                             let facts = (
@@ -415,11 +423,7 @@ pub(crate) fn project(
                     Some((map, app)),
                     shared.routes,
                     census,
-                    (
-                        live_page,
-                        shared.style_candidate
-                            && (shared.development_view || activates && snapshot.is_none()),
-                    ),
+                    (live_page, style_candidate && !local_actions),
                 )?;
                 census.css_sheet.enabled = classes;
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
@@ -441,10 +445,9 @@ pub(crate) fn project(
                     );
                 }
                 if !options.development && options.fragment.is_none() {
-                    let arms = route_arms.get_or_insert_with(|| regions::selection(plan, &runner));
                     list_hint::collect_cached(
                         plan,
-                        arms,
+                        &route_arms,
                         map,
                         app,
                         file,
@@ -891,5 +894,9 @@ impl Out {
         self.long_list_hints.extend(part.long_list_hints);
         self.tx_docs.extend(part.tx_docs);
         self.colds.extend(part.colds);
+        self.local_sites.resize(part.local_sites.len(), false);
+        for (seen, selected) in self.local_sites.iter_mut().zip(part.local_sites) {
+            *seen |= selected;
+        }
     }
 }

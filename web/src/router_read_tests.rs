@@ -205,6 +205,88 @@ require('node:assert/strict').deepEqual(walk(root), ['Run', '1']);
 }
 
 #[test]
+fn direct_siblings_still_refuse_repeated_buttons() {
+    let button = r#"button "Add" press=add"#;
+    let app = MIXED.replace(
+        button,
+        &format!("for i in [1, 2] key=i:\n          {button}"),
+    );
+    let (_temp, mut request) = fixture(&app);
+    request.development = false;
+    let errors = crate::prepare(&request)
+        .err()
+        .expect("two buttons share one site");
+    assert_eq!(errors[0].id, "web.repeated-active-site");
+    let range = errors[0].range.as_ref().unwrap();
+    assert_eq!(&app[range.start..range.end], button);
+}
+
+#[test]
+fn direct_siblings_still_check_route_lengths() {
+    let app = MIXED
+        .replace("about \"/about\"", "auto \"/about\"")
+        .replace("text \"About\"", "box width=top(nav).name");
+    let (_temp, mut request) = fixture(&app);
+    request.development = false;
+    let error = crate::regressions_tests::refused(&request, "finite constant alternatives");
+    let range = error.range.unwrap();
+    assert_eq!(&app[range.start..range.end], "width");
+}
+
+#[test]
+fn an_unreachable_fallback_does_not_block_local_actions() {
+    let app = MIXED
+        .replace("  about \"/about\" render=build\n", "")
+        .replace("press=add", "press=run")
+        .replace("text \"About\"", "button \"Fallback\" press=run");
+    for app in [
+        app.replace("column:", "column:\n      box width=count"),
+        app,
+    ] {
+        let (_temp, mut request) = fixture(&app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        for (file, label) in [("index.html", "Run"), ("counter/index.html", "Add")] {
+            let html = std::str::from_utf8(&site.files[file]).unwrap();
+            assert!(html.contains(label));
+            assert!(!html.contains(">Fallback<"));
+        }
+    }
+}
+
+#[test]
+fn a_route_name_predicate_keeps_local_actions_on_their_own_page() {
+    let counter = script(MIXED, "/counter/", false);
+    for test in [r#"name.startsWith("ho")"#, r#"name.endsWith("me")"#] {
+        let app = MIXED.replace(r#"name == "home""#, test);
+        assert!(script(&app, "/about/", false).is_empty());
+        assert_eq!(script(&app, "/counter/", false), counter);
+    }
+}
+
+#[test]
+fn a_read_only_sibling_keeps_the_initial_value_in_markup() {
+    let app = MIXED
+        .replace(r#"name == "home""#, r#"name.startsWith("home")"#)
+        .replace(r#"text "About""#, "text count.toString()");
+    let record = format!(
+        "type P = {{ n: number }}\n{}",
+        app.replace("count = 0", "count = P(n=0)")
+            .replace("count < 3", "count.n < 3")
+            .replace("count + 1", "count with { n: count.n + 1 }")
+            .replace("count.toString()", "count.n.toString()")
+    );
+    for app in [app, record] {
+        let (_temp, mut request) = fixture(&app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["about/index.html"]).unwrap();
+        assert!(html.contains(">0<"));
+        assert!(!html.contains("<script"));
+    }
+}
+
+#[test]
 fn an_unsupported_local_action_identifies_its_button() {
     let app = MIXED.replacen("count + 1", "sin(count)", 1);
     let (_temp, mut request) = fixture(&app);
