@@ -98,7 +98,6 @@ fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
 
 #[test]
 fn only_an_item_count_over_a_list_links_the_membership_index() {
-    let source = include_str!("../../../contract/corpus/selection-count.contract");
     for (expr, needed) in [
         ("visible.filter(id => selected.includes(id)).length", true),
         (
@@ -107,9 +106,16 @@ fn only_an_item_count_over_a_list_links_the_membership_index() {
         ),
         (r#"["a"].filter(id => query.includes(id)).length"#, false),
     ] {
-        let program = source
-            .replace("  derive count", "  state query = \"abc\"\n  derive count")
-            .replace("visible.filter(id => selected.includes(id)).length", expr);
+        let program = format!(
+            r#"component App:
+  state visible = [1, 2]
+  state selected = [2]
+  state query = "abc"
+  derive count = {expr}
+  view:
+    text count.toString()
+"#
+        );
         let plan = contract::compile(&program).unwrap();
         let links = emit(&plan).unwrap();
         let mut capped = String::new();

@@ -157,7 +157,13 @@ component App
 
 #[test]
 fn selection_count_indexes_the_selection_in_plain_and_metered_scripts() {
-    let src = include_str!("../../contract/corpus/selection-count.contract");
+    let src = r#"component App:
+  state visible: number[256] = []
+  state selected: number[256] = []
+  derive count = visible.filter(id => selected.includes(id)).length
+  view:
+    text count.toString()
+"#;
     let raw = contract::compile(src).unwrap();
     let plan = crate::plan::Plan::new(&raw);
     let code = raw.derives[0].body;
