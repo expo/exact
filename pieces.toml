@@ -1547,6 +1547,7 @@ grow = [
   [3, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
   [39, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
   [10, "A named image keeps its hint when the image companion supplies its artwork, and a container releases its old accessibility children when a native view takes over."],
+  [5, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
 ]
 
 [[piece]]
@@ -1626,6 +1627,7 @@ grow = [
   [158, "Hostless tests catch a lost key when focus moves before a reply arrives."],
   [1, "Let `exact why` explain test ids that look like another session's ticket. Look up the whole subject as a mounted test id before refusing a ticket from another session."],
   [24, "Authored tests for apps with origin collections share one compilation across cases and reloads while each case opens its own store."],
+  [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
 ]
 
 [[piece]]
