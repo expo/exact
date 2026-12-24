@@ -21,7 +21,6 @@ const val KIND_VIDEO = 7
 const val KIND_SVG = 8
 const val KIND_NATIVE_VIEW = 9
 const val KIND_PROGRESS = 10
-const val VECTOR_TAIL_MAGIC = 0x45585643
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -60,8 +59,7 @@ const val PRESENTATION_SHEET = 1
 
 // Flags that affect HWUI canvas drawing so pure ARIA state flips do not dirty RenderNodes (P1).
 private const val VISUAL_FLAGS_MASK = FLAG_DISABLED or FLAG_SCROLLS or FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_LAYOUT_RTL
-// Bitmask flags recorded in `SceneState.axStateChanged` for targeted virtual accessibility
-// state-change events when accessibility services are active.
+// `SceneState.axStateChanged` holds these bits; each sends its own accessibility state event.
 const val AX_CHANGE_EXPANDED = 1 shl 0
 const val AX_CHANGE_INVALID = 1 shl 1
 const val AX_CHANGE_CHECKED = 1 shl 2
@@ -114,9 +112,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-const val ENTRIES_TAIL_MAGIC = 0x454E5452
-
-class SceneNode(var id: Int) : BackdropNode() {
+class SceneNode(var id: Int) : ControlNode() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0
@@ -260,6 +256,7 @@ class SceneNode(var id: Int) : BackdropNode() {
 
     fun reset(newId: Int) {
         inputToken = null
+        if (NATIVE_CONTROLS) nativeControl = false
         layoutSample = null
         id = newId
         generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0
@@ -297,6 +294,7 @@ class SceneState : ProgressOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
+    internal val backdrops = ExactBackdropBlur()
     var revision: Long = 0L
     var generation: Int = 0
     var roots: IntArray = SceneNode.EMPTY_INTS
@@ -355,6 +353,7 @@ class SceneState : ProgressOwner() {
     }
 
     internal fun removeNodeEntry(id: Int): SceneNode? {
+        if (NATIVE_CONTROLS) forgetControl(id)
         val chunks = nodeChunks
         val ci = id ushr NODE_CHUNK_SHIFT
         if (id >= 0 && ci < chunks.size) {
@@ -462,6 +461,8 @@ class SceneState : ProgressOwner() {
 
     private fun recycleNode(node: SceneNode) {
         if (PROGRESS && node.kind == KIND_PROGRESS) trackRing(node, false)
+        if (STATUS_BAR_STYLE) removeStatus(node)
+        if (BOX_SHADOWS) removeShadow(node)
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -505,6 +506,7 @@ class SceneState : ProgressOwner() {
             clearPickers()
         }
         imageNodesByUrl.clear()
+        if (NATIVE_CONTROLS) forgetControls()
         editableIds.clear()
         _liveRegionIds?.clear()
         if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) {
@@ -526,7 +528,7 @@ class SceneState : ProgressOwner() {
         dialogClearHook?.invoke()
         vectorClearHook?.invoke()
         transforms.clear()
-        if (EXACT_GRADIENTS_ENABLED && hardReset) gradients.clear()
+        if (hardReset) clearEffects()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewClearHook?.invoke(hardReset)
         if (hardReset) layoutMotion.clear()
     }
@@ -792,6 +794,7 @@ class SceneState : ProgressOwner() {
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
                 node.flags = buf.int
+                if (NATIVE_CONTROLS) indexControl(node)
                 check((node.flags and (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) != (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) {
                     "contradictory FLAG_AX_EXPANDED and FLAG_AX_COLLAPSED for node $id"
                 }
@@ -917,6 +920,8 @@ class SceneState : ProgressOwner() {
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
                 node.placeholder = readUtf8(buf)
+                if (STATUS_BAR_STYLE) readStatus(node, buf)
+                if (BOX_SHADOWS) readShadow(node, buf)
                 if (DATE_PICKERS) removePicker(id)
                 node.fieldHints = when (val tag = buf.get().toInt() and 0xFF) {
                     0 -> null
@@ -1145,6 +1150,7 @@ class SceneState : ProgressOwner() {
             }
         }
 
+        if (BOX_SHADOWS) indexShadows(parentsChanged || scrollableTopologyChanged)
         readGestureAndReorderTails(buf, nodeCount, removedCount, trackAx, parentsChanged)
         oldEntriesScratch[0] = null
         if (readEntriesTail(buf, trackAx, oldEntriesScratch)) {
@@ -1168,6 +1174,7 @@ class SceneState : ProgressOwner() {
         if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this, whole)) {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
+        applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)

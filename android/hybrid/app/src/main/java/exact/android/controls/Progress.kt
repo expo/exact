@@ -5,7 +5,7 @@ import android.graphics.Paint
 
 internal const val PROGRESS = true
 
-open class ProgressOwner : CanvasPanState() {
+open class ProgressOwner : ControlOwner() {
     internal val rings = HashSet<SceneNode>()
 }
 

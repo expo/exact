@@ -8,6 +8,7 @@ import android.graphics.RenderNode
 import android.os.Build
 import android.view.MotionEvent
 import android.view.VelocityTracker
+import android.view.View
 import android.widget.EdgeEffect
 import android.widget.OverScroller
 import kotlin.math.abs
@@ -359,7 +360,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
     for (cid in node.children) {
         if (pbOutId != 0 && cid == pbOutId) continue
         val child = scene.nodeById(cid) ?: continue
-        if (child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
+        if ((NATIVE_CONTROLS && child.nativeControl) || child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             val cgt = transformFor(child.id)
@@ -553,7 +554,7 @@ internal fun OverScroller.releaseScroll(
         across -> finalX / density
         else -> finalY / density
     }
-    val target = scene.snapTarget(node, across, projected)
+    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected) }
     if (target == projected) return coast
     val delta = (target * density).roundToInt() - (if (across) x else y)
     if (delta == 0) {
@@ -700,5 +701,14 @@ internal class CanvasScrollReports(private val scene: SceneState, private val on
         if (node != null && owner.matches(node) &&
             scene.canReplayScroll(node, renderRootOverride, held || owner.throughFade)
         ) offer(node, force = settled || owner.settled)
+    }
+}
+
+internal fun View.reportVelocity(pxPerSec: Float) {
+    if (Build.VERSION.SDK_INT >= 35) {
+        try {
+            frameContentVelocity = abs(pxPerSec)
+        } catch (_: Throwable) {
+        }
     }
 }
