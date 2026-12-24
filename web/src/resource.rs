@@ -214,7 +214,9 @@ pub(crate) fn view(
     let split = crate::routes::split::active(plan, census);
     scope.root_text =
         scope.flat && instances && !split && arm.is_none() && range_rows::root_text(plan);
-    nested(plan, parent, arm, census, &scope, split)
+    let mut body = nested(plan, parent, arm, census, &scope, split)?;
+    census.view_functions.share_literals(&mut body);
+    Ok(body)
 }
 
 pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs};
@@ -427,7 +429,8 @@ impl<'a> NodeContext<'a> {
         let (mut attrs, mut text, mut press, mut inert) =
             (vec![], None, "null".to_string(), String::new());
         part.live(plan, id, &mut attrs);
-        crate::projection::nodes::input_attributes(plan, node_id, tag, |name, value| {
+        let role = props::direct(plan, id, PropId::AccessibilityRole);
+        crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {
             attrs.push(format!("'{name}':'{value}'"));
         });
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
@@ -441,7 +444,8 @@ impl<'a> NodeContext<'a> {
         let (mut presentation, mut modal_key) = (None, String::from("''"));
         let level = shape.map(|(_, site)| site.level);
         let site_expr = || level.map_or_else(|| id.to_string(), |level| format!("s[{level}]"));
-        if let Some(name) = census.pointer.marker(id as u32) {
+        if let Some((name, paint)) = census.pointer.marker(id as u32) {
+            census.paired_paint |= paint.paired;
             attrs.push(format!("'{name}':{}", site_expr()));
         }
         let mut pin = String::new();
@@ -483,6 +487,10 @@ impl<'a> NodeContext<'a> {
             attrs.push("'data-route-frame':k".into());
         }
         let mut scroll_frame = String::new();
+        let fixed = crate::css_sheet::fixed_context(plan, NodesId(id as u32));
+        if !fixed.is_empty() {
+            style_parts.static_css.push(quote(fixed));
+        }
         let default_css = crate::projection::nodes::default_css(
             NodeType::from_wire(node.node_type).ok_or("node kind beyond the schema")?,
             tag,
@@ -898,6 +906,7 @@ impl<'a> NodeContext<'a> {
                 Ok(event) if node.node_type == NodeType::Video as u8 => {
                     census.media.recorded.player_event(event)
                 }
+                Ok(event) if node.node_type == NodeType::Text as u8 => events::on_text(plan, event),
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
                     let kind = props::literal(plan, node_site, PropId::Type).unwrap_or_default();
                     crate::active::events::on_control(event, &kind)
@@ -924,8 +933,8 @@ impl<'a> NodeContext<'a> {
             {
                 let (prefix, early) =
                     events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
-                capture = early;
-                body = prefix + &body;
+                capture = props::idref::field::read_authored(plan, &early);
+                body = props::idref::field::read_authored(plan, &prefix) + &body;
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
@@ -1410,6 +1419,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         &runtime,
         "node.onclick=row.press||null;",
         page.cold.sent(),
+        crate::press_keys::selected(plan),
+        !plan.disabled_fieldsets().is_empty(),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     if plan

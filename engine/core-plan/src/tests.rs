@@ -608,6 +608,7 @@ component App:
             }
         }
         let mut expected = positive.clone();
+        assert!(expected.remove("style.writing_mode"));
         if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
         }
@@ -669,6 +670,18 @@ component App:
             for key in ["style.filter", "style.scroll_behavior"] {
                 assert!(expected.remove(key), "{key}");
                 assert_eq!(lookup(key), None, "{key}");
+            }
+            if cfg!(any(not(exact_core_product), exact_native)) {
+                for key in [
+                    "style.animation_timeline",
+                    "style.animation_range",
+                    "style.timeline_scope",
+                    "style.scroll_timeline_name",
+                    "style.scroll_timeline_axis",
+                ] {
+                    assert!(expected.remove(key), "{key}");
+                    assert_eq!(lookup(key), None, "{key}");
+                }
             }
         }
         let stop = "style.scroll_snap_stop";

@@ -640,18 +640,6 @@ fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
 }
 
 #[test]
-fn dynamic_archives_reorder_sections_on_ios_only() {
-    for (target, cfgs, expected) in [
-        ("aarch64-apple-ios", &[][..], true),
-        ("aarch64-apple-darwin", &["exact_host_appkit"][..], false),
-    ] {
-        let args = dynamic_recipe("out", target, "rust-vectors", "inputs", true, cfgs);
-        let linked = args.iter().any(|a| a.contains("exact_section_reorder"));
-        assert_eq!(linked, expected, "{target}");
-    }
-}
-
-#[test]
 fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
     let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
@@ -691,7 +679,6 @@ fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions(
                 &catalogue,
                 "inputs",
                 selected.config.images,
-                &[],
             );
             assert!(args.iter().any(|arg| arg.contains("exact_canvas_images")));
             assert!(!args.iter().any(|arg| arg.contains("exact_vectors")));
@@ -841,5 +828,18 @@ fn live_options_link_only_for_changing_menus_or_reload() {
             let expected = live || resident || dynamic;
             assert!(swift.contains(&format!("linksLiveOptions() -> Bool {{ {expected} }}")));
         }
+    }
+}
+
+#[test]
+fn updates_keep_the_whole_ibex_prelude() {
+    use exact_plan::code_links::{header, NO_NORMALIZE, NO_URL};
+    let module = exact_js_ibex_compile::compile_module("app.ts", "export const run = () => 1;");
+    let ibc = module.unwrap().bytes;
+    for updates in [false, true] {
+        let mut links = header(false).to_string();
+        select_code(&mut links, updates, Some(&ibc));
+        assert_eq!(links.contains(NO_NORMALIZE), !updates);
+        assert_eq!(links.contains(NO_URL), !updates);
     }
 }
