@@ -380,9 +380,9 @@ fn can_remove_dialog(plan: &Plan, body: Code, dialog: usize) -> bool {
             [region.subject, region.key]
         })
         .collect();
-    crate::active::walk(plan, inputs)
-        .iter()
-        .any(|op| op.op == Opcode::LoadSlot && writes.contains(&(op.args[0] as u32)))
+    plan.any_instruction(inputs, |op| {
+        op.op == Opcode::LoadSlot && writes.contains(&(op.args[0] as u32))
+    })
 }
 
 pub(crate) fn lower(
