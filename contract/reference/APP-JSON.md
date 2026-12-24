@@ -108,7 +108,7 @@ Declare the receiving route and the names of its query parameters in `app.json`.
 Read a value with `searchParam(top(nav), "url")` on `/inbox`. A part that the sender did not give arrives as `""`.
 
 - **`url`** takes one page or link that starts with `http` or `https`. The extension refuses a link with a user name or password in it. For a page that is shared from Safari it is the address in the page's `<link rel="canonical">`, or the page's own address when it names none.
-- **`title`** is the title of the Safari page, or the title that another app gives with a link or a text. It is cut at 4,096 UTF-16 units. A link that the reader holds down in a Safari page arrives without a title, because the page's title is not the link's.
+- **`title`** is the title of the Safari page, or the title that the sending app puts on the shared item. The `title=` of `share(…)` is no such title: iOS gives it to Mail as the subject, and to no extension. The title is cut at 4,096 UTF-16 units. A link that the reader holds down in a Safari page arrives without a title, because the page's title is not the link's.
 - **`text`** takes one inline text item. It keeps the text of an attributed string and ignores formatting. Share text directly, without a file attachment.
 
 The app appears in the share sheet for text when it names `text`, and for pages and links when it names `url` or `title`. Without `url`, the address arrives in `text`. The extension saves the share, up to 65,536 UTF-8 bytes in all, and returns to the sender.

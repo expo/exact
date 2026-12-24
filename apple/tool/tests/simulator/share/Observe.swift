@@ -30,7 +30,6 @@ final class Observe: XCTestCase {
     XCTAssertEqual(sender.state, .runningForeground)
     reader.launch()
     expect(reader.staticTexts["https://example.org/a+b?x=1&y=%26z#part-2"].firstMatch)
-    expect(reader.staticTexts["Title: One + two"].firstMatch)
     reader.launch()
     expect(reader.staticTexts["Home"].firstMatch)
   }
