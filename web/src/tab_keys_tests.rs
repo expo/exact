@@ -179,3 +179,42 @@ component Item:
     let script = select(&Plan::new(&compiled)).script;
     assert!(script.is_some_and(|s| s.menu));
 }
+
+#[test]
+fn only_changing_slot_members_need_focus_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    for (place, first, expected) in [
+        ("legend", "button \"One\" role=\"tab\"", Keys::Tabs),
+        ("column", "button \"One\" role=\"tab\"", Keys::Roving),
+        (
+            "legend",
+            "if show:\n              button \"One\" role=\"tab\"",
+            Keys::Roving,
+        ),
+    ] {
+        let source = format!(
+            r#"component App:
+  state show = true
+  view:
+    fieldset disabled=true:
+      {place}:
+        row role="tablist":
+          Panel():
+            {first}
+          Panel():
+            button "Two" role="tab"
+component Panel:
+  slot
+  view:
+    column:
+      children
+"#
+        );
+        std::fs::write(&path, source).unwrap();
+        let (raw, _) = contract::compile_path_mapped_with_omissions(&path, false).unwrap();
+        assert_eq!(raw.component_uses.len(), 2);
+        let script = select(&Plan::new(&raw)).script.unwrap();
+        assert_eq!(script.keys, Some(expected), "{place} {first}");
+    }
+}

@@ -121,6 +121,16 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 })
     };
     let fieldsets = guarded.disabled_fieldsets();
+    let mut legends = BTreeSet::new();
+    for &group in fieldsets {
+        let group = NodesId(group);
+        if let Some((id, _)) = plan
+            .nodes_at(Some(group), plan.node(group).arm)
+            .find(|(id, _)| props::direct(plan, *id, PropId::SemanticTag) == Some("legend"))
+        {
+            legends.insert(NodesId(id as u32));
+        }
+    }
     let mut callers = BTreeMap::<ArmsId, Vec<_>>::new();
     if !fieldsets.is_empty() {
         for (site, root) in plan.component_trees() {
@@ -143,19 +153,26 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let indexed = has(PropId::TabIndex);
         let node = plan.node(NodesId(id as u32));
         let mut in_fieldset = false;
-        // A shared body and each fill start a separate tree. Cross each root
-        // once per ownership state, even when several calls reach the same body.
+        let mut inherits = false;
+        // A component or slot starts a tree. Only a conditional or repeated
+        // region between the member and its group can change membership.
         let mut seen = BTreeSet::new();
-        paths.push((node.parent, node.arm, !button));
-        while let Some((at, arm, mut owned)) = paths.pop() {
+        paths.push((node.parent, node.arm, !button, false));
+        while let Some((at, arm, mut owned, varying)) = paths.pop() {
             let parent = crate::mode::dom_parent(plan, at, arm);
+            let mut child = None;
             for parent in crate::mode::ancestry(plan, parent) {
-                in_fieldset |= fieldsets.contains(&parent.0);
+                if fieldsets.contains(&parent.0) {
+                    in_fieldset = true;
+                    inherits |= child.is_none_or(|id| !legends.contains(&id));
+                }
+                child = Some(parent);
                 // Only the nearest group owns the keys. Every surrounding menu holds focus.
                 if let Some(groups) = lists.get(&parent.0) {
                     held.insert(parent.0);
                     if !owned {
-                        owners.push((parent, groups));
+                        let changes = varying || arm != plan.node(parent).arm;
+                        owners.push((parent, groups, changes, arm != node.arm));
                         owned = groups.len() == 1;
                     }
                 }
@@ -166,16 +183,20 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let Some((root, _)) = plan.arm_path(arm).last() else {
                 continue;
             };
-            if seen.insert((root, owned)) {
+            let varying = varying || arm != Some(root);
+            if seen.insert((root, owned, varying)) {
                 for &(at, arm) in callers.get(&root).into_iter().flatten() {
-                    paths.push((at, arm, owned));
+                    paths.push((at, arm, owned, varying));
                 }
             }
         }
         let changing =
-            in_fieldset || indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
-        for (parent, groups) in owners.drain(..) {
-            let changing = changing || node.arm != plan.node(parent).arm;
+            inherits || indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
+        for (parent, groups, varying, shared) in owners.drain(..) {
+            if shared && !in_fieldset {
+                continue;
+            }
+            let changing = changing || varying;
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");

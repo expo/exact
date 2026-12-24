@@ -144,6 +144,7 @@ component Move(visit: action()):
         legend:
           button "Edit"
         link "Help" href="https://example.com/"
+        button "Locked"
 `;
     await exercise('fieldset', source, async page => {
       await page.evaluate(hold);
@@ -155,10 +156,11 @@ component Move(visit: action()):
             clicks.push(target.textContent);
           });
           document.querySelector('button').click();
-          target.click();
+          // A click already in flight can reach a disabled target. Its click() would do nothing.
+          target.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true}));
         }
         return [pending.length, clicks];
-      })).toEqual([2, ['Edit', 'Help']]);
+      })).toEqual([3, ['Edit', 'Help']]);
     });
   });
 

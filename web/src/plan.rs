@@ -798,8 +798,10 @@ impl<'p> Plan<'p> {
             self.view_nodes()
                 .filter(|(id, node)| {
                     node.node_type == exact_kernel_style::NodeType::View as u8
-                        && props::has_prop(self, *id, PropId::Disabled)
                         && props::direct(self, *id, PropId::SemanticTag) == Some("fieldset")
+                        && props::binding(self, *id, PropId::Disabled).is_some_and(|b| {
+                            scalar_literal(self, b.expr) != Some(Value::Bool(false))
+                        })
                         && crate::regions::emitted_node(self, node)
                 })
                 .map(|(id, _)| id as u32)

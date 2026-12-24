@@ -1433,33 +1433,9 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }, 15000);
 }
 
-test('first legend controls keep press feedback, layout drags and reorder', async () => {
-  const {result, out} = build('legend-gestures', `component App:
-  state sheetPx = 100
-  state heightChanges = 0
-  state pans = 0
-  state drops = ""
-  action snap(h: number, v: number):
-    sheetPx = h
-    heightChanges = heightChanges + 1
-  action move(dx: number, dy: number):
-    pans = pans + 1
-  action drop(item: string, before: string?):
-    drops = drops + item
-  view:
-    fieldset disabled=true:
-      legend:
-        button "Press" -exact-press-haptic="selection"
-        column id="sheet" width=200 height=sheetPx box-sizing="border-box":
-          column heightDragFor="sheet" heightrelease=snap testId="height" height=40 width=160
-        column pan=move testId="pan" height=40 width=160
-        list id="items" width=200 display="flex" flex-direction="row" flex-wrap="wrap" reorderdrop=drop:
-          for item in ["a", "b"] key=item:
-            column width=100 height=60:
-              button "Move" reorderFor="items" touch-action="none" aria-label=item
-      button "Locked" -exact-press-haptic="impact-light"
-      text \`\${heightChanges}|\${pans}|\${drops}\` testId="result"
-`, false);
+test('first legend controls keep press feedback, drags and reorder', async () => {
+  const source = readFileSync(join(import.meta.dir, 'fixtures/legend-gestures.contract'), 'utf8');
+  const {result, out} = build('legend-gestures', source, false);
   expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
   await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
     await page.addInitScript(() => {
@@ -1468,18 +1444,37 @@ test('first legend controls keep press feedback, layout drags and reorder', asyn
     });
     await page.goto(url.href);
     await page.locator('[data-reorderfor][tabindex="0"]').first().waitFor();
+    const result = () => page.getByTestId('result').textContent();
+    const drag = async (id, dx, dy) => {
+      const {x,y} = await page.getByTestId(id).boundingBox();
+      await page.mouse.move(x+30,y+10);
+      await page.mouse.down();
+      await page.mouse.move(x+30+dx,y+10+dy,{steps:dx ? 2 : 1});
+    };
     await page.getByText('Press').click();
     await page.getByText('Locked').click({force:true});
-    for (const id of ['height', 'pan']) {
-      const {x,y} = await page.getByTestId(id).boundingBox();
-      await page.mouse.move(x+10,y+20);
-      await page.mouse.down();
-      await page.mouse.move(x+10,y+40);
+    for (const id of ['height', 'pan', 'locked']) {
+      await drag(id,0,30);
       await page.mouse.up();
     }
+    await drag('swipe',150,0);
+    await page.mouse.up();
+    await drag('photo',60,0);
+    await page.mouse.up();
     await page.getByRole('button', {name:'b',exact:true}).press('Space');
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('Enter');
-    expect([await page.evaluate(() => cues), await page.getByTestId('result').textContent()]).toEqual([[5], '1|1|b']);
+    expect([await page.evaluate(() => cues), await result()]).toEqual([[5], 'height pan swipe photo b']);
+
+    const grip = page.getByTestId('d');
+    expect(await grip.evaluate(el => el.dispatchEvent(
+      new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true})))).toBe(true);
+    const disable = value => page.locator('fieldset').evaluate((el,v) => el.disabled=v, value);
+    await disable(false);
+    await drag('d',-100,0);
+    expect(await grip.getAttribute('aria-pressed')).toBe('true');
+    await disable(true);
+    await page.mouse.up();
+    expect(await result()).toBe('height pan swipe photo b');
   }, path => path !== '/' ? new Response(Bun.file(join(out,path))) : undefined);
 }, 60000);

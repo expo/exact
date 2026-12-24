@@ -284,6 +284,54 @@ fn disabled_group_diagnostics_agree_before_projection() {
 }
 
 #[test]
+fn an_unrelated_fieldset_does_not_change_shared_menu_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = |name, sibling| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      {sibling}
+      column role="menu":
+        Item(label="First")
+        Item(label="Second")
+component Item:
+  props:
+    label: string
+  view:
+    button label
+"#
+        );
+        let app = derived_fixture(dir.path(), name, &source);
+        inline_script(&published(&app, &app.join("out"), false))
+    };
+    assert_eq!(
+        keys("group", "fieldset disabled=true:\n        button \"Other\""),
+        keys("plain", "")
+    );
+}
+
+#[test]
+fn an_always_enabled_fieldset_adds_no_press_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = |name, condition| {
+        let source = format!(
+            r#"component App:
+  view:
+    fieldset{condition}:
+      button "Press" -exact-press-haptic="selection"
+"#
+        );
+        let app = derived_fixture(dir.path(), name, &source);
+        inline_script(&published(&app, &app.join("out"), false))
+    };
+    let plain = script("plain", "");
+    assert!(!plain.is_empty());
+    assert_eq!(script("enabled", " disabled=false"), plain);
+    assert_ne!(script("locked", " disabled=true"), plain);
+}
+
+#[test]
 fn static_fieldset_disables_the_group_without_script() {
     let dir = tempfile::tempdir().unwrap();
     let app = derived_fixture(
