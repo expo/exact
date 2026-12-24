@@ -41,6 +41,8 @@ pub const HOST_SOURCES: &[&str] = &[
     "../../../apple/scene/SceneReads.swift",
     "SessionView.swift",
     "Applier.swift",
+    "Placement.swift",
+    "ViewRecycling.swift",
     "Text.swift",
     "IdentifiedView.swift",
     "Borders.swift",
@@ -490,7 +492,10 @@ struct PresentedApp {
 impl PresentedApp {
     fn select_modules(&self, config: &MacosAppConfig, release: bool) -> SelectedPlan {
         let views = self.packages.local_views();
-        select::select_with_modules(&self.plan, config, release, views, self.packages.calls)
+        let mut selected =
+            select::select_with_modules(&self.plan, config, release, views, self.packages.calls);
+        selected.protocol_handlers = self.packages.has_protocol_handlers();
+        selected
     }
 
     fn select(&self, config: &mut MacosAppConfig, release: bool) -> SelectedPlan {
@@ -588,7 +593,10 @@ pub fn record_signing_plan(
     if crate::resources::declares_helper(app_dir)? && !permits_helper(options) {
         blockers.push(HELPER_SIGNING.into());
     }
-    if !app_dir.join("modules").is_dir() || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)? {
+    if local::protocol_routes(app_dir)?.is_empty()
+        && (!app_dir.join("modules").is_dir()
+            || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)?)
+    {
         return Ok(None);
     }
     let (plan, ..) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;

@@ -57,6 +57,10 @@ The web publisher writes `content-visibility` (`visible` or `auto`) and `contain
 
 To label a field, give the adjacent `text` an `id` and set `aria-labelledby` on the field to that ID.
 
+To disable a group of controls while saving, put them in a `fieldset disabled=saving` block. When `saving` is true, the fieldset disables every `button`, `input`, `textarea` and `select` inside it except those in its first `legend`. Links stay available. A control’s own `disabled` condition and any outer fieldset’s rules still apply.
+
+Put each `legend` directly inside its `fieldset`. If the fieldset has a `disabled` attribute, keep its first `legend` unconditional. Put conditions, loops, `let` and `with style` inside that `legend`.
+
 For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep the two fields consecutive among text inputs in the same branch and autofill section. Labels and separate columns are fine. The browser sees one form, and Enter runs only the focused field’s `submit` action.
 
 Bind a string to `input type="date"` or `input type="time"`. Use `YYYY-MM-DD` for a date and `HH:mm` for a time in minutes. The browser’s native picker sends its local value through `input` and `change`.
@@ -74,6 +78,10 @@ Use `:hover::slider-thumb` and `:active::slider-thumb` to change the shadow on h
 ## Themes and animation
 
 Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a subtree’s scheme, or call `setScheme("system" | "light" | "dark")` inside an action to build a theme toggle. Form controls use browser defaults unless you set `background-color` or `color`. Set `opacity` on `disabled` buttons with an explicit `background-color`.
+
+To set the accent for the whole page, declare `AccentColor` in the [`theme` block of `app.forma`](../docs/site/pages/forma.md#write-a-design). Checkboxes, switches, sliders and progress bars use that accent. So do links in the default link color and text and fills that use `AccentColor`.
+
+To change the accent for a group of controls, set `accent-color="#224466"` on their container. If `app.forma` declares `AccentColor`, text and fills that use `AccentColor` in that group also take the local color. The default link color stays the same.
 
 To dim the page behind an open dialog, set `background-color="light-dark(#00000066, #00000099)"` in a `::backdrop` block on the dialog or in its style. A hex color or a Forma color token works too. The backdrop follows the dialog’s scheme without closing the dialog or resetting its fields.
 
@@ -112,10 +120,10 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `form` | Contract spelling — there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts. |
 | `head` | Document metadata |
 | `canvas` | Drawing only. Otherwise refused because a drawing surface needs its renderer and lifecycle. |
-| `article`, `aside`, `audio`, `button`, `caption`, `dialog`, `em`, `footer`, `h1`, `h2`, `h3`, `h4` | HTML element of the same name |
-| `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `li`, `main`, `nav`, `ol`, `option`, `progress` | HTML element of the same name |
-| `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead`, `time`, `tr` | HTML element of the same name |
-| `ul`, `video` | HTML element of the same name |
+| `article`, `aside`, `audio`, `button`, `caption`, `dialog`, `em`, `fieldset`, `footer`, `h1`, `h2`, `h3` | HTML element of the same name |
+| `h4`, `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `legend`, `li`, `main`, `nav`, `ol` | HTML element of the same name |
+| `option`, `progress`, `section`, `select`, `strong`, `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead` | HTML element of the same name |
+| `time`, `tr`, `ul`, `video` | HTML element of the same name |
 | `input type="radio"` | Refused. control Radio projection: radio needs controlled group selection; use a select. |
 | `dd` | Refused. semantic element dd needs its web cases. |
 | `dl` | Refused. semantic element dl needs its web cases. |

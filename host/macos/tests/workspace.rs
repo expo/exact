@@ -225,6 +225,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let start = plain.find("struct MacHeaderFace").unwrap();
     let end = plain.find("func applyMacSectionHeaders(").unwrap();
     let headers = &plain[start..end + plain[end..].find('\n').unwrap()];
+    let swipe = &plain[plain.find("struct MacSwipe").unwrap()..];
     let scroll_links = plain
         .lines()
         .filter(|line| {
@@ -239,7 +240,6 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let focus = &host[host.find("  func acceptsMacEditor(").unwrap()
         ..host.find("  func responderChanged(").unwrap()];
     let text = include_str!("../swift/Text.swift");
-    let zoom = include_str!("../swift/PageZoom.swift");
     let appearance = &text[text.find("func macViewAppearance(").unwrap()..];
     let links = include_str!("../src/links_optional.rs");
     let alias = "typealias MacKeyListeners = MacProjectionIndex<UInt32>";
@@ -274,12 +274,13 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     std::fs::write(
         &source,
         [
-            &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
+            include_str!("../swift/PageZoom.swift"),
             include_str!("../swift/IdentifiedView.swift"),
             include_str!("../swift/Borders.swift"),
             include_str!("../swift/Controls.swift"),
             include_str!("../swift/TabStrip.swift"),
             include_str!("../swift/WorkspaceRules.swift"),
+            &swipe[..swipe.find("\n}").unwrap() + 2],
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
@@ -291,6 +292,8 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/GroupedLines.swift"),
             include_str!("../swift/DocumentMotion.swift"),
             include_str!("../swift/Applier.swift"),
+            include_str!("../swift/Placement.swift"),
+            include_str!("../swift/ViewRecycling.swift"),
             appearance,
             key_sync,
             "extension SessionView {",
@@ -312,6 +315,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             ),
             include_str!("HiddenViews.swift"),
             include_str!("HotPathReuse.swift"),
+            include_str!("PaintFixture.swift"),
             include_str!("HotPathParity.swift"),
         ]
         .join("\n"),

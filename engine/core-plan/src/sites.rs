@@ -701,7 +701,7 @@ pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<St
 
 // Share the string pool lookup across control and semantic tag checks.
 #[inline(never)]
-pub(super) fn literal_text<'a>(p: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
+pub fn literal_text<'a>(p: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
     literal_prop(p, node, prop).map(|id| p.str(id))
 }
 
@@ -782,6 +782,21 @@ fn controls_of_kind(p: &Plan, kind: LayoutKind) -> impl Iterator<Item = NodesId>
 
 pub fn needs_switch(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Switch).next().is_some()
+}
+
+/// Shared by saved-plan admission and the AppKit suppression button link.
+pub fn alert_checkboxes(p: &Plan) -> bool {
+    let mut cache = crate::ComponentCache::default();
+    let mounts = crate::Mounts::new(p, &mut cache);
+    p.nodes.iter().any(|n| {
+        n.node_type == NodeType::Control as u8
+            && literal_text(p, &n, PropId::Type) == Some("checkbox")
+            && mounts.ancestors(&n).into_iter().any(|id| {
+                let owner = p.node(id);
+                dialog_block(p, &owner)
+                    && literal_text(p, &owner, PropId::AccessibilityRole) == Some("alertdialog")
+            })
+    })
 }
 
 /// Products with a date control need the native calendar picker.

@@ -28,6 +28,8 @@ mod nodes;
 mod placement;
 pub use placement::{PIXEL as PLACEMENT_PIXEL, PLACES};
 mod render;
+#[cfg(any(not(exact_core_product), exact_list_selection))]
+mod selection;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Child {
@@ -541,9 +543,22 @@ impl List {
         let window = list.children()?;
         let mut nodes = Vec::with_capacity(window.len());
         let mut mounted = Vec::with_capacity(window.len());
+        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        let initial = core::cell::OnceCell::new();
         for child in window {
             let left = limit.saturating_sub(list.bytes);
-            let r = list.render(child, program, p, scope, previous, writes, live, left)?;
+            let r = list.render(
+                child,
+                program,
+                p,
+                scope,
+                previous,
+                writes,
+                live,
+                left,
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                Some(&initial),
+            )?;
             Rc::make_mut(&mut list.body_reads).extend(r.facts.reads());
             list.bytes = list.charge_row(list.bytes, r.facts.bytes, limit)?;
             nodes.push(r.node);
@@ -1194,7 +1209,18 @@ impl List {
             };
             let rendered = if update {
                 let left = limit.saturating_sub(bytes);
-                Some(self.render(child, program, p, scope, previous, writes, &mut live, left)?)
+                Some(self.render(
+                    child,
+                    program,
+                    p,
+                    scope,
+                    previous,
+                    writes,
+                    &mut live,
+                    left,
+                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    None,
+                )?)
             } else {
                 None
             };
@@ -1411,6 +1437,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         self.state.as_ref()?.region.as_ref()?.windows()
+    }
+
+    /// A live scroll mounts rows at the input sample even when it has no listener.
+    #[inline]
+    pub fn measure_window_at(
+        &mut self,
+        id: SlotId,
+        offset: f64,
+        target: crate::lists::WindowTarget,
+        now: Option<f64>,
+    ) -> Result<WindowFeedback, ActionError> {
+        if now.is_none() {
+            return self.measure_window(id, offset, target);
+        }
+        let missing = ActionError::Event(EventError::UnknownTarget(id));
+        self.sampled(now, missing, |s| s.measure_window(id, offset, target))
     }
 
     pub fn shown_target(
