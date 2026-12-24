@@ -251,11 +251,9 @@ strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
 ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 
 kotlinc="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"
-if [ ! -x "$kotlinc" ] && [ -x "$HOME/.local/kotlinc/bin/kotlinc" ]; then
+if [ ! -x "$kotlinc" ]; then
     kotlinc="$HOME/.local/kotlinc/bin/kotlinc"
-fi
-if [ ! -x "$kotlinc" ] && command -v kotlinc >/dev/null 2>&1; then
-    kotlinc=$(command -v kotlinc)
+    [ -x "$kotlinc" ] || kotlinc=$(command -v kotlinc || true)
 fi
 kotlin_compiler_jar=""
 kotlin_stdlib="${KOTLIN_STDLIB:-}"
@@ -265,21 +263,22 @@ if [ ! -f "$kotlin_stdlib" ] && [ -x "$kotlinc" ]; then
         real_kotlinc=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$kotlinc")
     fi
     kdir=$(CDPATH= cd -P -- "$(dirname -- "$real_kotlinc")/.." && pwd)
-    if [ -f "$kdir/lib/kotlin-stdlib.jar" ]; then
-        kotlin_stdlib="$kdir/lib/kotlin-stdlib.jar"
-    elif [ -f "$kdir/libexec/lib/kotlin-stdlib.jar" ]; then
-        kotlin_stdlib="$kdir/libexec/lib/kotlin-stdlib.jar"
-    fi
+    kotlin_stdlib="$kdir/lib/kotlin-stdlib.jar"
+    [ -f "$kotlin_stdlib" ] || kotlin_stdlib="$kdir/libexec/lib/kotlin-stdlib.jar"
 fi
 gradle_cache="$HOME/.gradle/caches/modules-2/files-2.1"
 if [ ! -x "$kotlinc" ] || [ ! -f "$kotlin_stdlib" ]; then
     kotlin_cache="$gradle_cache/org.jetbrains.kotlin"
+    kotlin_jars() {
+        for file in "$kotlin_cache/$1"/*/*/"$1"-*.jar; do
+            dir=${file%/*/*}
+            [ -f "$file" ] && [ "${file##*/}" = "$1-${dir##*/}.jar" ] && printf '%s\n' "$file"
+        done | sort -Vr
+    }
     # Another project may have cached a library too new for this compiler to read.
-    while IFS= read -r jar; do
-        [ -f "$jar" ] || continue
+    while IFS= read -r jar && [ -n "$jar" ]; do
         release_dir=${jar%/*/*}
         version=${release_dir##*/}
-        [ "${jar##*/}" = "kotlin-compiler-embeddable-$version.jar" ] || continue
         for lib in "$kotlin_stdlib" "$kotlin_cache/kotlin-stdlib/$version"/*/"kotlin-stdlib-$version.jar"; do
             [ -f "$lib" ] || continue
             kotlin_compiler_jar="$jar"
@@ -287,16 +286,21 @@ if [ ! -x "$kotlinc" ] || [ ! -f "$kotlin_stdlib" ]; then
             break 2
         done
     done <<EOF
-$(printf '%s\n' "$kotlin_cache"/kotlin-compiler-embeddable/*/*/kotlin-compiler-embeddable-*.jar | sort -Vr)
+$(kotlin_jars kotlin-compiler-embeddable)
 EOF
 fi
 kotlin_compiler_cp=""
 if [ -n "$kotlin_compiler_jar" ]; then
     kotlin_compiler_cp="$kotlin_compiler_jar:$kotlin_stdlib"
+    # Some compilers depend on an older release of kotlin-reflect.
+    for reflect in "$kotlin_cache/kotlin-reflect/$version"/*/"kotlin-reflect-$version.jar"; do
+        [ -f "$reflect" ] && break
+    done
+    [ -f "$reflect" ] || reflect=$(kotlin_jars kotlin-reflect | head -1)
     for extra in \
         "$gradle_cache"/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/*/*/kotlinx-coroutines-core-jvm-*.jar \
-        "$gradle_cache"/org.jetbrains.kotlin/kotlin-script-runtime/*/*/kotlin-script-runtime-*.jar \
-        "$gradle_cache"/org.jetbrains.kotlin/kotlin-reflect/*/*/kotlin-reflect-*.jar \
+        "$kotlin_cache/kotlin-script-runtime/$version"/*/"kotlin-script-runtime-$version.jar" \
+        "$reflect" \
         "$gradle_cache"/org.jetbrains/annotations/*/*/annotations-*.jar; do
         [ -f "$extra" ] || continue
         case "$extra" in *-sources.jar|*-javadoc.jar) continue ;; esac
