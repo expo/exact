@@ -106,13 +106,16 @@ where
 
     fn bar_at(&self, x: f32, y: f32) -> Option<(u32, Axis, crate::bars::Bar)> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
-        let scrollers = self.presented()?.scrollers.iter().rev();
-        let port = scrollers.into_iter().find(|s| s.port.contains(px, py))?;
-        bars(&self.snapshot, port)
-            .into_iter()
-            .flatten()
-            .find(|(_, bar)| bar.track.contains(px, py))
-            .map(|(axis, bar)| (port.node, axis, bar))
+        let ports = self.presented()?.scrollers.iter();
+        let under = ports.filter(|s| s.port.contains(px, py));
+        let top = under.clone().next_back()?.node;
+        // A scroller's bar is painted over the scrollers inside it.
+        let mut around = under.filter(|s| s.node == top || self.inside(top, s.node));
+        around.find_map(|port| {
+            let shown = bars(&self.snapshot, port).into_iter().flatten();
+            let mut held = shown.filter(|(_, bar)| bar.track.contains(px, py));
+            held.next().map(|(axis, bar)| (port.node, axis, bar))
+        })
     }
 
     /// Take a press on a scroll bar before the content under it.
@@ -191,12 +194,13 @@ where
             Axis::Across => {
                 let item = self.snapshot.item(node)?;
                 let most = crate::paint::scroll_width(&self.snapshot, &item.node);
-                (self.offset_across(node), most, clip.width)
+                // The port can have grown since the last pan.
+                (self.offset_across(node).min(most), most, clip.width)
             }
         })
     }
 
-    fn travel(&mut self, node: u32, axis: Axis, by: f32) {
+    pub(super) fn travel(&mut self, node: u32, axis: Axis, by: f32) {
         let Some((from, most, page)) = self.extent(node, axis) else {
             return;
         };
@@ -222,19 +226,25 @@ where
         })
     }
 
-    /// Bubble a sideways key from the focus toward the page.
+    /// Bubble a sideways key from the focus toward the page. Without focus, use
+    /// the first visible port.
     pub(super) fn pan_by(&mut self, by: f32) {
         let focus = self.live_focus();
-        let ports = self.presented().map(|p| p.scrollers.as_slice());
-        let node = ports.unwrap_or_default().iter().rev().map(|s| s.node);
-        let node = node.into_iter().find(|&n| {
+        let mut ports = self.presented.iter().flat_map(|p| &p.scrollers);
+        let moves = |port: &&crate::paint::Scroller| {
+            let n = port.node;
             focus.is_none_or(|f| f == n || self.inside(f, n))
+                && !port.port.is_empty()
                 && !self.snapshot.inert(n)
                 && self
                     .extent(n, Axis::Across)
                     .is_some_and(|(from, most, _)| (from + by).clamp(0., most) != from)
-        });
-        if let Some(node) = node {
+        };
+        let port = match focus {
+            Some(_) => ports.rfind(moves),
+            None => ports.find(moves),
+        };
+        if let Some(node) = port.map(|s| s.node) {
             self.travel(node, Axis::Across, by);
         }
     }

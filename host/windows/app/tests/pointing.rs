@@ -202,3 +202,112 @@ fn seeded_focus_brings_a_control_into_view_sideways() {
     press(&mut display, "near");
     assert_eq!(offsets(&display).0, 160.);
 }
+
+const LIST: &str = r##"component App:
+  view:
+    list width="100%" height="100%" listStyle="none":
+      for n in range(100) key=n:
+        text `Row ${n}` height=30
+"##;
+
+#[test]
+fn seeded_a_moved_list_leaves_no_old_scroll_bar() {
+    let mut display = open(LIST);
+    for by in [48., 100., -60., 900.] {
+        send(&mut display, Wheel(20, 20, by));
+        let moved = display.host.presented().unwrap().frame.pixels.clone();
+        for dark in [true, false] {
+            display.host.set_dark(dark);
+            send(&mut display, Tick);
+        }
+        let whole = &display.host.presented().unwrap().frame.pixels;
+        assert!(&moved == whole, "a scroll of {by} left old pixels");
+    }
+}
+
+const NESTED: &str = r##"component App:
+  view:
+    scroll width=200 height=200 testId="outer":
+      scroll width=200 height=300 testId="inner":
+        box width=200 height=900 background-color="#ff0000"
+      box width=200 height=500 background-color="#0000ff"
+"##;
+
+#[test]
+fn seeded_the_bar_on_top_takes_the_press() {
+    let mut display = open(NESTED);
+    let offsets = |display: &Display<()>| {
+        let shown = display.host.presented().unwrap();
+        ["outer", "inner"].map(|name| {
+            let node = display.host.find(name).unwrap();
+            shown
+                .scrollers
+                .iter()
+                .find(|s| s.node == node)
+                .unwrap()
+                .offset
+        })
+    };
+    send(&mut display, Down(194, 10));
+    send(&mut display, Move(194, 40));
+    send(&mut display, Up(194, 40));
+    let [outer, inner] = offsets(&display);
+    assert!(outer > 0., "{outer}");
+    assert_eq!(inner, 0.);
+}
+
+#[test]
+fn seeded_a_sideways_key_starts_at_the_offset_shown() {
+    let mut display = open(
+        r##"component App:
+  state width = 100
+  action grow:
+    width = 150
+  view:
+    column align-items="start":
+      button press=grow testId="grow":
+        text "Grow"
+      scroll width=width height=40 overflow="scroll":
+        row:
+          box width=200 height=40 flex-shrink=0
+      box height=300 flex-shrink=0
+      scroll width=100 height=40 overflow="scroll":
+        row:
+          box width=300 height=40 flex-shrink=0
+"##,
+    );
+    let across = |display: &Display<()>| {
+        let shown = &display.host.presented().unwrap().scrollers;
+        shown.iter().map(|s| s.across).collect::<Vec<_>>()
+    };
+    let key = |display: &mut Display<()>, name| {
+        send(display, Stroke(name, Default::default(), false));
+    };
+    // The second strip is below the window.
+    for _ in 0..6 {
+        key(&mut display, "ArrowRight");
+    }
+    assert_eq!(across(&display), [100., 0.]);
+    press(&mut display, "grow");
+    display.host.set_focus(None);
+    key(&mut display, "ArrowLeft");
+    assert_eq!(across(&display), [32., 0.]);
+}
+
+const PAGES: &str = r##"component App:
+  view:
+    scroll width=200 height=200 scroll-snap-type="y mandatory":
+      column width=200:
+        box width=200 height=150 flex-shrink=0 scroll-snap-align="start"
+        box width=200 height=150 flex-shrink=0 scroll-snap-align="start"
+        box width=200 height=600 flex-shrink=0 scroll-snap-align="start"
+"##;
+
+#[test]
+fn seeded_a_key_rests_on_a_snap_position() {
+    let mut display = open(PAGES);
+    send(&mut display, Stroke("ArrowDown", Default::default(), false));
+    assert_eq!(offsets(&display).1, 150.);
+    send(&mut display, Stroke("ArrowDown", Default::default(), false));
+    assert_eq!(offsets(&display).1, 300.);
+}

@@ -86,6 +86,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "`border-style-top` only as a literal `solid`, `none`",
         ),
         ("text \"a\" box-shadow=\"0 1px 2px #000\"", "`box-shadow`"),
+        ("text \"a\" font-family=\"Inter, serif\"", "generic font"),
         ("column overflow-y=\"auto\"", "`scroll` or a list"),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
         ("textarea aria-label=\"Letter\"", "`textarea`"),
@@ -95,6 +96,13 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         let found = refused(&view(body));
         assert!(found.contains(reason), "{body}: {found:?}");
     }
+    let family = |value: &str| {
+        refused(&plan(&format!(
+            "component App:\n  state on = true\n  state name = \"Georgia\"\n  action go:\n    on = !on\n  view:\n    button press=go:\n      text \"Go\" font-family={value}\n"
+        )))
+    };
+    assert_eq!(family("(on ? \"serif\" : \"monospace\")"), "");
+    assert!(family("name").contains("generic font"));
 }
 
 #[test]

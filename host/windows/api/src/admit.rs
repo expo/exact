@@ -448,6 +448,19 @@ impl Report<'_> {
             }
             _ => (),
         }
+        // The generic stacks come first in the plan (LLP 1019 D1).
+        if style == StyleId::FontFamily {
+            let generic = |v: &Value| match v {
+                Value::Number(n) => *n < 8.,
+                // A token names a family that the plan declares.
+                _ => !exact_core_link::plan_uses_custom_fonts(self.plan),
+            };
+            // A name the page computes can be any installed font.
+            let values = exact_core_plan::literal_values(self.plan, b);
+            if !values.is_some_and(|all| all.iter().all(generic)) {
+                self.refuse(FONT.into(), Some(site));
+            }
+        }
         // Only a scroll view or a list moves its content.
         let scrolls = matches!(on, NodeType::ScrollView | NodeType::List);
         if matches!(style, StyleId::OverflowX | StyleId::OverflowY) && !scrolls {
@@ -484,6 +497,9 @@ fn css(style: StyleId) -> String {
     }
     out
 }
+
+const FONT: &str =
+    "Windows draws only the generic font families, such as `sans-serif`, `serif` and `monospace`.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";

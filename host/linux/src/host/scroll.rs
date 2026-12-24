@@ -159,6 +159,11 @@ where
                 continue;
             }
             if let Some((next, most)) = self.scroll_step(id, &by) {
+                #[cfg(feature = "pointing")]
+                if self.snaps(id, crate::bars::Axis::Down) {
+                    let by = by(self.port(id).unwrap().0.height);
+                    return self.travel(id, crate::bars::Axis::Down, by);
+                }
                 return self.user_scroll(id, next, most);
             }
         }
