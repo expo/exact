@@ -2398,6 +2398,7 @@ grow = [
   [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
   [46, "Android apps include the localized link label only when a control can be a link, even when its role and destination depend on the same state."],
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [6, "An Android select opens the system menu and delivers the choice."],
 ]
 
 [[piece]]
@@ -3726,6 +3727,7 @@ grow = [
   [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
   [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [14, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
+  [77, "An Android select opens the system menu and delivers the choice."],
 ]
 
 [[piece]]
@@ -3756,6 +3758,7 @@ grow = [
   [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
   [369, "Android apps share one locked library runtime and package only the features, queries, metadata and private activities they approve."],
   [6, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
+  [2, "An Android select opens the system menu and delivers the choice."],
 ]
 
 [[piece]]
