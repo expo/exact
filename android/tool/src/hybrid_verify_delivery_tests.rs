@@ -241,6 +241,7 @@ fn an_apk_without_delivery_json_holds_nothing_of_updates() {
 
     let library = crate::tests::elf(crate::PAGE);
     let expected = HybridExpectation {
+        manifest: None,
         package: "com.example".into(),
         world: None,
         min_sdk: 29,

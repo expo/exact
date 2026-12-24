@@ -90,15 +90,15 @@ public final class UpdatesTest {
     /** The second window starts while the first one still opens the update that it then refuses. */
     private static void windowsOpenInTurn() throws Exception {
         ReleaseWindows windows = windows(new ArrayList<>());
-        AtomicBoolean refused = new AtomicBoolean();
+        AtomicBoolean started = new AtomicBoolean();
         AtomicReference<String> second = new AtomicReference<>();
         Thread other = new Thread(() -> windows.open((files, start) -> {
             second.set(plan(files));
             return 8L;
         }));
         windows.open((files, start) -> {
-            if (refused.getAndSet(true)) return 7L;
-            other.start();
+            if (!plan(files).equals("new plan")) return 7L;
+            if (!started.getAndSet(true)) other.start();
             long end = System.nanoTime() + 60_000_000_000L;
             while (other.getState() != Thread.State.BLOCKED && second.get() == null) {
                 check(System.nanoTime() < end, "the second window neither waits nor opens");
