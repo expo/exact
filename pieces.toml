@@ -1501,6 +1501,7 @@ grow = [
   [16, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [125, "UIKit asks about an edit before it makes it and reports a composition only afterwards, so the host keeps the extents outside the edit, settles marked text that ends without a callback, and trims to the limit without splitting a character."],
   [70, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
+  [39, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
 ]
 
 [[piece]]
@@ -2358,6 +2359,7 @@ grow = [
   [21, "The scene, plan and wire carry an optional limit, so a plan without one links and sends nothing."],
   [227, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [6, "Move the terminal links out of core-link's crate root. The crate root passed 1,500 lines when two landings met."],
+  [35, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
 ]
 
 [[piece]]
