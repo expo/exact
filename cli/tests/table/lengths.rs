@@ -232,11 +232,17 @@ fn native_checks_locate_one_length_error_per_authored_property() {
 
 #[test]
 fn writing_mode_requires_a_vertical_text_presenter() {
-    let source = r#"component App:
+    let source = r#"style Vertical:
+  writing-mode="vertical-rl"
+style Plain:
+  font-size=20
+component App:
+  state book = true
   view:
     column:
       text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl"
-      text "Font size"
+      text "Font size" writing-mode="horizontal-tb"
+      text "Sample" class=(book ? Vertical : Plain)
 "#;
     let files = [
         ("app.contract", source.as_bytes()),
@@ -250,12 +256,15 @@ fn writing_mode_requires_a_vertical_text_presenter() {
     for host in ["ios", "macos", "android", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         assert_eq!(out.exit_code, 1, "{host}");
-        assert!(
-            out.findings
-                .iter()
-                .any(|f| f.message.contains("writing-mode")
-                    && f.message.contains("horizontal")
-                    && f.range.as_ref().is_some_and(|r| r.line == 4)),
+        let sites: Vec<_> = out
+            .findings
+            .iter()
+            .filter(|f| f.message.contains("writing-mode") && f.message.contains("horizontal"))
+            .map(|f| f.range.as_ref().map(|r| r.line))
+            .collect();
+        assert_eq!(
+            sites,
+            [Some(9), Some(10), Some(11)],
             "{host} {:?}",
             out.findings
         );
