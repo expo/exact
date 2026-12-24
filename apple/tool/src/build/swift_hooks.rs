@@ -871,6 +871,13 @@ impl SwiftHooks {
 
     fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_shadow(out, self);
+        if self.menu_commands {
+            let _ = writeln!(
+                out,
+                "private let menuDisplayNone: UInt32 = {}",
+                exact_scene::state::DISPLAYNONE
+            );
+        }
         swift_sources! { out;
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];

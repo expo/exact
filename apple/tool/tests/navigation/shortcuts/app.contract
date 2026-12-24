@@ -8,10 +8,17 @@ component App:
   state bodies = 0
   state keys = 0
   state reveals = 0
+  state revealed = false
+  state grades = 0
+  action grade:
+    grades = grades + 1
+    revealed = false
   action reveal:
+    revealed = true
     reveals = reveals + 1
   action undoGrade:
     reveals = 0
+    revealed = false
   action newWindow:
     openWindow(path("home"), reuse=false)
   state count = 0
@@ -70,9 +77,15 @@ component App:
             button "Body" aria-keyshortcuts="Meta+Shift+S" disabled=(!useBody || bodies > 0) press=body
             button "Study" press=openStudy
             button "Reveal" -exact-menu="menu(Study)" press=reveal
-            button "Undo" -exact-menu="menu(Study) separator" press=undoGrade
+            if useBody:
+              button "Grade" -exact-menu="menu(Study)" aria-keyshortcuts="Meta+G" disabled=(!revealed) press=grade
+            else:
+              button "Grade" -exact-menu="menu(Study)" aria-keyshortcuts="Meta+Shift+K" disabled=(!revealed) press=grade
+            button "Undo" -exact-menu="menu(Study) separator" display=(useBody ? "none" : "flex") press=undoGrade
             button "Another deck" -exact-menu="file" press=newWindow
             button "Reset cards" -exact-menu="menu(Study Tools)" press=undoGrade
+            button "Answer" -exact-menu="menu(Study Tools)" aria-label=(revealed ? "Hide answer" : "Show answer") aria-pressed=revealed press=undoGrade
+            text `Grades ${grades}`
             text `Reveals ${reveals}`
             button "Open sheet" press=show height=44
       dialog id="popup" aria-label="Options" width="100%" height=240:

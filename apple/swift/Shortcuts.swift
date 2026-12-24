@@ -69,10 +69,10 @@ extension AppDelegate {
 }
 
 extension ScreenController {
-  private var windowID: String {
+  fileprivate var windowID: String {
     viewIfLoaded?.window?.windowScene?.session.persistentIdentifier ?? ""
   }
-  private typealias WindowButtons = [String: [[UInt32]]]
+  fileprivate typealias WindowButtons = [String: [[UInt32]]]
 
   // The menu belongs to the app. Each window validates its own candidates when it opens.
   fileprivate static func shortcuts(_ screens: [ScreenController]) -> [UIKeyCommand] {
@@ -112,10 +112,10 @@ extension ScreenController {
     return true
   }
 
-  private func resolve(_ command: UICommand, name: Bool = false) -> [UInt32]? {
+  fileprivate func resolve(_ command: UICommand, name: Bool = false) -> [UInt32]? {
     guard let scene = soleSession?.snapshot, let info = command.propertyList as? [Any],
       let key = info.first as? String, let buttons = info.last as? WindowButtons
-    else { return placedTarget(self, command) }
+    else { return placedTarget(self, command, validating: name) }
     let match = buttons[windowID]?.lazy.filter { target in
       guard target.count == 2, let node = scene.node(target[0]) else { return false }
       guard self.inShortcutPresentation(scene, target[0]) else { return false }
@@ -124,7 +124,10 @@ extension ScreenController {
         && scene.acceptsTarget(target[0], generation: target[1])
         && Shortcut.read(scene, target[0]).contains { $0.id == key }
     }.min { (scene.place($0[0]) ?? .max) < (scene.place($1[0]) ?? .max) }
-    if name, let id = match?.first { command.title = scene.name(id) }
+    if name, let id = match?.first {
+      command.title = scene.name(id)
+      command.attributes = []
+    }
     return match
   }
 
@@ -137,6 +140,7 @@ extension ScreenController {
     guard let host = soleSession, let button = resolve(command) else { return }
     if let editor = shortcutEditor(host), editor.markedTextRange != nil {
       editor.unmarkText()
+      if usesShortcutMenu { UIMenuSystem.main.setNeedsRevalidate() }
       guard host === soleSession, resolve(command) == button else { return }
     }
     guard let scene = host.snapshot else { return }
@@ -148,4 +152,6 @@ extension ScreenController {
   _: [some UIViewController], _: UIMenuBuilder, _ keys: [UIKeyCommand]
 ) -> [UIKeyCommand] { keys }
 
-@MainActor private func placedTarget(_: some UIViewController, _: UICommand) -> [UInt32]? { nil }
+@MainActor private func placedTarget(_: some UIViewController, _: UICommand, validating: Bool)
+  -> [UInt32]?
+{ nil }

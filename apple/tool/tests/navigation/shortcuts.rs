@@ -30,7 +30,12 @@ fn focused_field_receives_header_and_body_shortcuts() -> Result<()> {
         include_str!("shortcuts/Observe.swift"),
         "Test Case",
     )?;
-    for name in ["testFocusedShortcuts", "testPlacedCommands"] {
+    for name in [
+        "testFocusedShortcuts",
+        "testPlacedCommands",
+        "testGradeByKey",
+        "testGradeByMenu",
+    ] {
         assert!(
             log.lines()
                 .any(|line| line.contains(name) && line.contains("passed")),

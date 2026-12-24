@@ -80,25 +80,27 @@ final class Observe: XCTestCase {
     }
   }
 
+  @MainActor private func menu(_ title: String) -> [XCUIElement] {
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    system.statusBars.staticTexts["Shortcuts"].tap()
+    let titles = system.statusBars.buttons.allElementsBoundByIndex.map(\.label)
+    XCTAssertEqual(titles.filter { $0.hasPrefix("Study") }, ["Study", "Study Tools"])
+    system.statusBars.buttons[title].tap()
+    return system.collectionViews.buttons.allElementsBoundByIndex
+  }
+
   @MainActor func testPlacedCommands() {
     guard #available(iOS 27, *) else { return }
     let app = XCUIApplication(bundleIdentifier: "org.exact.shortcuts")
     XCUIDevice.shared.press(.home)
     app.launch()
-    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    func menu(_ title: String) -> [XCUIElement] {
-      system.statusBars.staticTexts["Shortcuts"].tap()
-      let titles = system.statusBars.buttons.allElementsBoundByIndex.map(\.label)
-      XCTAssertEqual(titles.filter { $0.hasPrefix("Study") }, ["Study", "Study Tools"])
-      system.statusBars.buttons[title].tap()
-      return system.collectionViews.buttons.allElementsBoundByIndex
-    }
-    func choose(_ title: String, _ command: String) {
+    func choose(_ title: String, _ command: String, enabled: Bool = false) {
       let rows = menu(title)
       if title == "Study" {
-        XCTAssertEqual(rows.map(\.label), ["Reveal", "Undo"])
-        if rows.count == 2 {
-          XCTAssertGreaterThan(rows[1].frame.minY, rows[0].frame.maxY, "missing separator")
+        XCTAssertEqual(rows.map(\.label), ["Reveal", "Grade, , k", "Undo"])
+        if rows.count == 3 {
+          XCTAssertEqual(rows[1].isEnabled, enabled)
+          XCTAssertGreaterThan(rows[2].frame.minY, rows[1].frame.maxY, "missing separator")
         }
       }
       let row = rows.first { $0.label == command }
@@ -113,13 +115,71 @@ final class Observe: XCTestCase {
     XCUIDevice.shared.press(.home)
     app.activate()
     choose("Study", "Reveal")
-    choose("Study", "Reveal")
+    choose("Study", "Reveal", enabled: true)
     XCTAssertTrue(app.staticTexts["Reveals 2"].exists)
+    app.typeKey("k", modifierFlags: [.command, .shift])
+    XCTAssertTrue(app.staticTexts["Grades 1"].exists)
     app.typeKey("w", modifierFlags: .command)
-    XCTAssertTrue(app.staticTexts["Reveals 1"].waitForExistence(timeout: 10))
     XCUIDevice.shared.press(.home)
     app.activate()
+    XCTAssertTrue(app.staticTexts["Reveals 1"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Grades 0"].exists)
     choose("Study Tools", "Reset cards")
     XCTAssertTrue(app.staticTexts["Reveals 0"].exists)
+  }
+
+  @MainActor func testGradeByKey() { checkGrade(keyboard: true) }
+  @MainActor func testGradeByMenu() { checkGrade(keyboard: false) }
+
+  @MainActor private func checkGrade(keyboard: Bool) {
+    guard #available(iOS 27, *) else { return }
+    let app = XCUIApplication(bundleIdentifier: "org.exact.shortcuts")
+    XCUIDevice.shared.press(.home)
+    app.launch()
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    func dismiss() {
+      let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.7))
+      outside.tap()
+      if system.statusBars.buttons["Shortcuts"].exists { outside.tap() }
+    }
+    func grade(_ enabled: Bool, count: Int) {
+      let rows = menu("Study")
+      XCTAssertEqual(rows.map(\.label), ["Reveal", "Grade, , k", "Undo"])
+      guard rows.count == 3 else { return }
+      XCTAssertEqual(rows[1].isEnabled, enabled)
+      if keyboard {
+        dismiss()
+        app.typeKey("k", modifierFlags: [.command, .shift])
+      } else {
+        rows[1].tap()
+        if !enabled && system.statusBars.buttons["Shortcuts"].exists { dismiss() }
+      }
+      XCTAssertTrue(app.staticTexts["Grades \(count)"].exists)
+    }
+    grade(false, count: 0)
+    app.buttons["Reveal"].tap()
+    let answer = menu("Study Tools").last
+    XCTAssertEqual(answer?.label, "Hide answer")
+    XCTAssertEqual(answer?.isSelected, true)
+    dismiss()
+    let commands = menu("Shortcuts")
+    XCTAssertFalse(commands.contains { $0.label.hasPrefix("Grade") })
+    dismiss()
+    grade(true, count: 1)
+    grade(false, count: 1)
+    guard keyboard else { return }
+    // Replace the owner with a button that requests Find Next's key.
+    app.buttons["Use body"].tap()
+    app.buttons["Reveal"].tap()
+    app.typeKey("k", modifierFlags: [.command, .shift])
+    menu("Edit").first { $0.label == "Find" }?.tap()
+    XCTAssertTrue(system.collectionViews.buttons["Find Next, , g"].exists)
+    dismiss()
+    app.typeKey("g", modifierFlags: .command)
+    XCTAssertTrue(app.staticTexts["Grades 1"].exists)
+    let reserved = menu("Study")
+    XCTAssertEqual(reserved.map(\.label), ["Reveal", "Grade"])
+    reserved.last?.tap()
+    XCTAssertTrue(app.staticTexts["Grades 2"].exists)
   }
 }
