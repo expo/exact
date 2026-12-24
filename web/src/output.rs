@@ -54,7 +54,7 @@ fn page_in_flow(plan: &Plan) -> bool {
 // A covered page keeps the size it had, which its own lists and scrollers read. A page that
 // comes back shares the flow with the one on top, so that one is measured first.
 const HOLD_SIZE: &str = "if(inert||node.inert){if(node.inert!==inert)\
-for(const n of inert?[node]:r.querySelectorAll('[data-route-pane=\"\"]:not([inert])')){\
+for(const n of inert?[node]:r.querySelectorAll('[data-route-pane]:not([inert])')){\
 const s=getComputedStyle(n);n._held??=[s.width,s.height];}\
 if(!inert)node._held=null;\
 for(const i of [0,1])node.style.setProperty('--exact-page-'+'wh'[i],node._held?.[i]??'');}";
