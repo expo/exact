@@ -2767,6 +2767,7 @@ grow = [
   [63, "The plan queries stand one a line, so two features that add one do not conflict."],
   [132, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [48, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
+  [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
 ]
 
 [[piece]]
@@ -3990,7 +3991,6 @@ grow = [
   [389, "An app can read one foreground position on iOS, Android and the web without its own native modules, and a request ends with its caller, its deadline or its screen."],
   [74, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [349, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
-  [12, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
 ]
 
 [[piece]]
@@ -5523,7 +5523,7 @@ grow = [
   [120, "Keeps the line a person is reading in place when a list changes width."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
-  [176, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
+  [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
 ]
 
 [[piece]]
