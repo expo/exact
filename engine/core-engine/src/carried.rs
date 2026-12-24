@@ -1349,8 +1349,8 @@ pub(super) fn display_fields(
             }
         }
     }
+    // The label row of an option carries its value, which an accessible name cannot replace.
     if kind == Kind::Text
-        && fields.label.is_none()
         && row
             .properties
             .string(StringProperty::SemanticTag)

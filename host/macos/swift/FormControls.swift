@@ -1,19 +1,28 @@
 import AppKit
 
-func postMacControlValue(
+@discardableResult func postMacControlValue(
   host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
-) {
+) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
     let node = snapshot.node(nodeId)
-  else { return }
+  else { return false }
   let target = ExactSceneTarget(
     revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-  _ = postAppNativeEvent(session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
-  if emitChange {
-    _ = postAppNativeEvent(
+  let input = postAppNativeEvent(
+    session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
+  let change =
+    !emitChange
+    || postAppNativeEvent(
       session, target, SceneNativeEvent.controlchange.rawValue, value, snapshot)
-  }
   host.take()
+  return input && change
+}
+
+extension Snapshot {
+  func formChecked(_ id: UInt32, flags: UInt32) -> Bool {
+    let authored: ExactSceneAuthored? = row(id, .authored)
+    return flags & 1 != 0 || (authored?.state ?? 0) & macFormCheckedMask != 0
+  }
 }
 
 @MainActor protocol MacFormControl: NSView {
@@ -27,7 +36,7 @@ func postMacControlValue(
 
 class MacFormView: NSView, MacFormControl {
   private(set) var nodeId: UInt32
-  fileprivate weak var host: SessionView?
+  private(set) weak var host: SessionView?
   let control: NSControl
   private var syncing = false
   private var lastAx: (String, String)?
@@ -88,8 +97,7 @@ class MacFormView: NSView, MacFormControl {
     if let range = self as? SceneRangeView {
       return range.updateBounds(flags & 4 != 0 ? row : nil)
     }
-    let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
-    let checked = flags & 1 != 0 || (authored?.state ?? 0) & macFormCheckedMask != 0
+    let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
       box.updateState(checked, mixed: flags & 2 != 0)
     } else if let view = self as? SceneSwitchView {
@@ -104,9 +112,9 @@ class MacFormView: NSView, MacFormControl {
   }
 }
 
-final class SceneSelectView: MacFormView, NSMenuDelegate {
+class SceneSelectView: MacFormView {
   let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-  private struct Choice: Equatable {
+  struct Choice: Equatable {
     let title: String, value: String
     let enabled: Bool
 
@@ -118,34 +126,19 @@ final class SceneSelectView: MacFormView, NSMenuDelegate {
   }
 
   private var choices: [Choice] = []
-  // The generation of the control whose menu is open, until its choice has arrived.
-  private var opened: UInt32?
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     popup.autoenablesItems = false
     super.init(nodeId: nodeId, frame: frame, control: popup, action: #selector(selectionChanged))
-    popup.menu?.delegate = self
   }
 
   override func resetForRecycle(newId: UInt32) {
     super.resetForRecycle(newId: newId)
-    opened = nil
     choices.removeAll(keepingCapacity: true)
     popup.removeAllItems()
   }
 
-  func menuWillOpen(_: NSMenu) { opened = host?.snapshot?.node(nodeId)?.generation }
-
-  func menuDidClose(_: NSMenu) {
-    // AppKit sends the choice after this call.
-    DispatchQueue.main.async { [self] in
-      guard opened != nil else { return }
-      opened = nil
-      if let snapshot = host?.snapshot { updateChoices(snapshot) }
-    }
-  }
-
-  private func option(_ id: UInt32, _ snapshot: Snapshot) -> Choice? {
+  func option(_ id: UInt32, _ snapshot: Snapshot) -> Choice? {
     guard let node = snapshot.node(id) else { return nil }
     let title = snapshot.text(id)
     // An explicit value, including the empty string, occupies the option's label row.
@@ -155,9 +148,7 @@ final class SceneSelectView: MacFormView, NSMenuDelegate {
       enabled: node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id))
   }
 
-  fileprivate func updateChoices(_ snapshot: Snapshot) {
-    // Replacing the items of an open menu drops its highlight, or puts another choice under it.
-    guard opened == nil else { return }
+  func updateChoices(_ snapshot: Snapshot) {
     let ids = snapshot.children(nodeId)
     let unchanged =
       ids.count == choices.count
@@ -178,6 +169,8 @@ final class SceneSelectView: MacFormView, NSMenuDelegate {
     if popup.indexOfSelectedItem != index { popup.selectItem(at: index) }
   }
 
+  func accepts(_: Choice) -> Bool { true }
+
   func selectValueFromScript(_ value: String) -> Bool {
     guard popup.isEnabled,
       let index = choices.firstIndex(where: { $0.enabled && $0.hasValue(value) })
@@ -189,17 +182,10 @@ final class SceneSelectView: MacFormView, NSMenuDelegate {
 
   @objc private func selectionChanged() {
     let index = popup.indexOfSelectedItem
-    guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled else { return }
-    let value = choices[index].value
-    if let opened {
-      // The options can change while the menu is open.
-      guard let snapshot = host?.snapshot, snapshot.node(nodeId)?.generation == opened,
-        snapshot.children(nodeId).contains(where: {
-          option($0, snapshot).map { $0.enabled && $0.hasValue(value) } ?? false
-        })
-      else { return }
-    }
-    send(value)
+    guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled,
+      accepts(choices[index])
+    else { return }
+    send(choices[index].value)
   }
 }
 

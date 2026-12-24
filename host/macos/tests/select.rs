@@ -148,7 +148,7 @@ fn macos_field_submit_links_on_every_archive_piece() {
 }
 
 #[test]
-fn popup_measurement_and_changing_options_are_linked_only_where_used() {
+fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let (plan, _) = compile_app_plan(&app).unwrap();
     admit_plan(&plan, &app, false).unwrap();
@@ -168,7 +168,8 @@ fn popup_measurement_and_changing_options_are_linked_only_where_used() {
         ] {
             let selected = select_for_plan(plan, &config, release);
             let (_, links) = emit_links(&selected);
-            assert_eq!(links.contains("SceneSelectView("), controls);
+            assert_eq!(links.contains("SceneSelectView("), controls && !live);
+            assert_eq!(links.contains("LiveSelectView("), live);
             for path in [None, Some("links.rs")] {
                 let args = exact_apple_tool::build::core_archive_recipe(
                     "target",
