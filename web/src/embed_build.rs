@@ -236,6 +236,11 @@ pub(crate) fn bundle_module(
 
     let raw_body = unwrap_script(&page.activation);
     let sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history)?;
+    let retire = if plan.reads_split() {
+        "platformRetire();"
+    } else {
+        "if(typeof routeSplitCleanup==='function')routeSplitCleanup();"
+    };
 
     let mut adapter = match embed.history {
         HistoryMode::Document => {
@@ -358,7 +363,7 @@ export function mount(host,opts={{}}){{\n\
     __idMo.observe(r,{{childList:true,subtree:true,attributes:true,attributeFilter:['id',...__IDREF_ATTRS]}});\n\
   }}\n\
   const __baseDestroy=r.exactDestroy;\n\
-  routeEmbedAc.signal.addEventListener('abort',()=>{{for(const o of __obs)try{{o.disconnect();}}catch{{}}for(const c of __chans)try{{c.close();}}catch{{}}for(const id of __timers)try{{globalThis.clearTimeout(id);globalThis.clearInterval(id);}}catch{{}}__timers.clear();if(typeof routeSplitCleanup==='function')routeSplitCleanup();}},{{once:true}});\n\
+  routeEmbedAc.signal.addEventListener('abort',()=>{{for(const o of __obs)try{{o.disconnect();}}catch{{}}for(const c of __chans)try{{c.close();}}catch{{}}for(const id of __timers)try{{globalThis.clearTimeout(id);globalThis.clearInterval(id);}}catch{{}}__timers.clear();{retire}}},{{once:true}});\n\
   r.addEventListener('click',e=>{{\n\
     if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;\n\
     const path=typeof e.composedPath==='function'?e.composedPath():[e.target];\n\

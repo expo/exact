@@ -260,6 +260,14 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
+pub(crate) fn can_block_panes(plan: &Plan) -> bool {
+    has_route_modal(plan)
+        || plan
+            .routes
+            .iter()
+            .any(|r| r.presentation != exact_plan::RoutePresentation::Push)
+}
+
 pub(crate) fn sheet_style(plan: &Plan) -> &'static str {
     if plan.router.is_some()
         && crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent)
@@ -752,11 +760,6 @@ pub(crate) fn runtime_for(
         }
         js.push(';');
     }
-    let has_modal = has_route_modal(plan)
-        || plan
-            .routes
-            .iter()
-            .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
@@ -778,7 +781,7 @@ pub(crate) fn runtime_for(
         ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-decl", decl_split),
-        ("split-modal", has_modal),
+        ("split-modal", can_block_panes(plan)),
         ("split-scopes", crate::bindings::scoped(plan)),
         ("split-inert", crate::output::covered_inert(plan)),
         ("split-embed", embed),

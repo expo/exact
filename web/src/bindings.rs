@@ -831,7 +831,17 @@ pub(crate) fn hidden(
         let item = scope
             .item(depth, scope.uses_route_frames(plan))
             .ok_or("Split visit is outside its stack")?;
-        shown.push_str(&format!("||routeSplitOpen(routeSplits[{item}[1]])"));
+        let selected = pick(
+            crate::routes::tab_contexts(plan),
+            format!("{item}[3]===nav.tab&&"),
+        );
+        let unblocked = pick(
+            crate::routes::split::can_block_panes(plan),
+            "&&!routeSplitModal()",
+        );
+        shown.push_str(&format!(
+            "||{selected}routeSplitOpen(routeSplits[{item}[1]]){unblocked}"
+        ));
     }
     let collect = |membership: &mut members::Membership| {
         members::tree(plan, Some(NodesId(id as u32)), node.arm, scope, membership)

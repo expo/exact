@@ -21,6 +21,10 @@ export function declaredSplitTests({ test, afterAll }) {
       hostname: '127.0.0.1', port: 0,
       async fetch(req) {
         const url = new URL(req.url);
+        if (url.pathname === '/index.js') return new Response(Bun.file(join(directory, 'index.js')));
+        if (url.pathname === '/mount') return new Response(
+          '<!doctype html><div id="a" style="width:699px"></div><div id="b" style="width:700px"></div>',
+          { headers: { 'content-type': 'text/html' } });
         if (url.pathname.startsWith('/regions/')) return scripts.region(directory, url.pathname);
         const file = Bun.file(join(directory, url.pathname, 'index.html'));
         if (!await file.exists()) return new Response('', { status: 404 });
@@ -105,6 +109,9 @@ export function declaredSplitTests({ test, afterAll }) {
     await page.goto(new URL('/?cold', url).href);
     await resizeAndPaint(page, 700);
     await check(false);
+    await page.goto(new URL('/book?cold', url).href);
+    assert.equal(await list.count(), 0);
+    assert.ok(await page.getByText('Book selected').isVisible());
     await resizeAndPaint(page, 699);
     await page.goto(url.href);
     await check(false);
@@ -129,12 +136,67 @@ export function declaredSplitTests({ test, afterAll }) {
       assert.equal(await detail.getAttribute('data-exact-visit'), visit);
       assert.ok(await detail.isVisible());
       assert.equal(await page.getByText('Shortcuts').isVisible(), width === 700);
+      if (width === 700) assert.equal(await separator.getAttribute('aria-valuenow'), '300');
     }
     await backAndPaint(page);
     await check(false);
     await page.evaluate(() => document.documentElement.style.width = '700px');
     await frames(page);
     await check(true);
+    assert.equal(await separator.getAttribute('aria-valuenow'), '300');
+    assert.deepEqual(errors, []);
+  }, engines);
+
+  regressionTest('split-embed', 980, 'reads splitCollapsed in separate mounts', async (page, url, errors) => {
+    await page.goto(new URL('/mount', url).href);
+    const initial = await page.evaluate(async () => {
+      const { mount } = await import('/index.js');
+      const a = document.querySelector('#a'), b = document.querySelector('#b');
+      window.stopMount = new AbortController();
+      window.mounts = [mount(a), mount(b, { shadow: false, signal: stopMount.signal })];
+      return [a.shadowRoot, b].map(root => root.querySelector('main').innerText.includes('Shortcuts'));
+    });
+    assert.deepEqual(initial, [false, true], 'each outlet is measured before the first resize');
+    const check = async wide => {
+      await frames(page);
+      for (const id of ['#a', '#b']) {
+        const root = page.locator(id);
+        assert.equal(await root.getByRole('button', { name: 'Book list' }).count(), 1);
+        assert.equal(await root.getByText('Shortcuts').isVisible(), id === wide);
+      }
+    };
+    await check('#b');
+    await page.evaluate(() => {
+      document.querySelector('#a').style.width = '700px';
+      document.querySelector('#b').style.width = '699px';
+    });
+    await check('#a');
+    const retired = await page.evaluate(() => {
+      mounts[0].destroy();
+      stopMount.abort();
+      for (const app of mounts) app.navigate('/book');
+      const urls = mounts.map(app => app.url);
+      mounts[1].destroy();
+      return urls;
+    });
+    assert.deepEqual(retired, ['/', '/'], 'a retired split cannot navigate or start observing again');
+    assert.deepEqual(errors, []);
+  }, engines);
+
+  regressionTest('split-covered', 550, 'defers splitCollapsed updates in covered panes', async (page, url, errors) => {
+    await page.goto(url.href);
+    const reading = page.locator('#panel-one').getByTestId('press');
+    for (const button of ['Two', 'Open']) {
+      await resizeAndPaint(page, 550);
+      assert.equal(await reading.textContent(), 'true');
+      await press(page, button);
+      await resizeAndPaint(page, 900);
+      assert.ok(await reading.evaluate(node => !!node.closest('[inert]')));
+      assert.equal(await reading.textContent(), 'true', 'the covered primary keeps its last text');
+      await press(page, button === 'Two' ? 'One' : 'Back');
+      await frames(page);
+      assert.equal(await reading.textContent(), 'false', 'the primary catches up when shown');
+    }
     assert.deepEqual(errors, []);
   }, engines);
 
@@ -142,6 +204,14 @@ export function declaredSplitTests({ test, afterAll }) {
     const layout = page.getByTestId('layout');
     await page.goto(new URL('/book?cold', url).href);
     assert.equal(await layout.textContent(), 'false true 390', 'the static snapshot uses its own width');
+    await page.addInitScript(() => {
+      const media = window.matchMedia.bind(window);
+      window.matchMedia = query => {
+        const list = media(query);
+        if (query.includes('horizontal-viewport-segments')) window.segments = list;
+        return list;
+      };
+    });
     await page.goto(new URL('/book', url).href);
     assert.equal(await layout.textContent(), 'false false 900');
     for (const [width, reading, count] of [[699, 'false true', 2], [349, 'true true', 1], [700, 'false false', 3]]) {
@@ -161,6 +231,11 @@ export function declaredSplitTests({ test, afterAll }) {
       assert.equal(await layout.textContent(), folded ? 'false false 900' : 'true true 900');
       assert.equal(await page.locator('[data-exact-visit]:visible:not([inert])').count(), folded ? 2 : 1);
     }
+    const { result } = await cdp.send('Runtime.evaluate', { expression: 'window.segments' });
+    const listeners = async () => (await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId })).listeners;
+    assert.equal((await listeners()).length, 1);
+    await page.evaluate(() => document.body.dispatchEvent(new Event('exact-retire')));
+    assert.equal((await listeners()).length, 0, 'the retired reader releases its display listener');
     assert.deepEqual(errors, []);
   });
 

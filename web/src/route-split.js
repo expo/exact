@@ -30,7 +30,12 @@ function routeSplitChanged(){
   if(!platformSample()&&!hidden)routeSplitDeclCommit();
 }
 /*}else{*//*}split-reader*/
-function routeSplitCleanup(){if(routeSplitRo){routeSplitRo.disconnect();routeSplitRo=null;}routeSplitHostEl=null;routeSplitMeasuredW=null;}
+function routeSplitCleanup(){
+  /*split-reader{*//*split-fold{*/routeFoldMedia.removeEventListener('change',routeSplitChanged);/*}else{*//*}split-fold*//*}else{*//*}split-reader*/
+  if(routeSplitRo){routeSplitRo.disconnect();routeSplitRo=null;}
+  routeSplitHostEl=null;
+  routeSplitMeasuredW=null;
+}
 const splitStyle=node=>/*split-form{*/node instanceof HTMLFormElement?Reflect.get(HTMLElement.prototype,'style',node):/*}else{*//*}split-form*/node.style;
 /*split-resize{*/const routeSplitUserW=new Map(),routeSplitKept=new WeakMap();let routeSplitRail=null;
 function routeSplitStorageKey(name){return routeSplitKeyPrefix+(typeof routeEmbedStorageKey==='string'&&routeEmbedStorageKey?routeEmbedStorageKey+':':'')+name;}
