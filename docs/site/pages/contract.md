@@ -1107,7 +1107,7 @@ In a macOS action, call `setLocale("de")` to choose German for this session. Cal
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
-A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels and `exactTime().resolvedLocale` change together when the table arrives. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 
