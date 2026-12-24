@@ -176,8 +176,10 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
       const active = `document.activeElement.id.split('@')[0]`;
       const always = html => once(html, '(commandVisit??top)===top||', '');
       for (const seed of [undefined, always]) {
-        const image = Promise.withResolvers();
+        const image = Promise.withResolvers(), asked = Promise.withResolvers();
         await page(mode, coveredSource, async p => {
+          // The browser does not ask for the image of a covered page.
+          await asked.promise;
           await p.evaluate(press('open'));
           expect(await p.evaluate(`[location.pathname, ${active}]`)).toEqual(['/far', '']);
           expect(await p.evaluate('focusWarnings')).toEqual(mode === 'development'
@@ -185,7 +187,11 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
           image.resolve(new Response(null, {status:404}));
           await fixtureReady(p, 'the covered page answers', `${shown('told')}.textContent === 'Told'`);
           expect(await p.evaluate(active)).toBe(seed ? 'search' : '');
-        }, {seed, onRequest:path => path === '/late.svg' ? image.promise : undefined});
+        }, {seed, onRequest(path) {
+          if (path !== '/late.svg') return;
+          asked.resolve();
+          return image.promise;
+        }});
       }
     });
 
