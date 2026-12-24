@@ -896,6 +896,12 @@ pub(crate) fn script(
         crate::media::retire_surface_hooks(plan),
     );
     let mut row_hooks = controls.rows(&remove_tree);
+    let exits = !plan.facts.motion.exits.is_empty();
+    if exits {
+        row_hooks
+            .record
+            .push_str("if(row.exit)(parent._exits??=new Map).set(node,row.exit);");
+    }
     row_hooks.stable_focus = crate::active::focus_placement(plan) || variable_address;
     // A managed field stops accepting events at controlDrop. Deliver its blur
     // before retirement when the patch owns focus loss.
@@ -1153,6 +1159,13 @@ pub(crate) fn script(
         dom = events::guard_patch(&dom)?;
     }
     crate::projection::nodes::specialize(plan, page, &mut dom)?;
+    if exits {
+        dom.after(
+            "function patch(parent,rows){",
+            "if(parent._exits?.size)playExits(parent,rows);",
+        )?;
+        js.push_str(&events::compact_script(include_str!("exit.js")));
+    }
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {

@@ -8,12 +8,77 @@ import {webPublisher} from './support/browser.mjs';
 const root = resolve(import.meta.dir, '../..');
 const unused = 'keyframes unused:\n  to opacity=0\n';
 const still = `keyframes fade:
-  from opacity=0
-  to opacity=1
+  from opacity=0 scale=1
+  to opacity=1 scale="0.4 0.55"
 component App:
   view:
-    text "Static" testId="mark" animation="fade 1s linear both paused"
+    box width=300 height=80 testId="mark" animation="fade 1s linear both paused"
 `;
+
+const swap = `keyframes shrink:
+  from scale=1 opacity=1
+  to scale="0.4 0.55" opacity=0
+component App:
+  state calling = false
+  action toggle:
+    calling = !calling
+  view:
+    column width=340 padding=12 gap=12:
+      button "Call" testId="call" press=toggle
+      if calling:
+        button "In call" testId="pill" width=120 height=44 press=toggle
+      else:
+        row width=300 height=80 testId="composer" align-items="center" gap=8 -exact-exit-animation="shrink 200ms linear both":
+          text "Draft"
+          button "Send" press=toggle width=56 height=32
+`;
+
+async function checkSwap(page) {
+  const call = page.getByTestId('call');
+  const composer = page.getByTestId('composer');
+  const before = await composer.boundingBox();
+  const frames = await call.evaluate(button => {
+    button.click();
+    const [exit] = document.getAnimations();
+    exit.pause();
+    const copy = exit.effect.target;
+    return [0, 100, 200].map(ms => {
+      exit.currentTime = ms;
+      const {x, y, width, height} = copy.getBoundingClientRect();
+      const send = copy.querySelector('button').getBoundingClientRect();
+      return [x + width / 2, y + height / 2, width, height, send.width, send.height,
+        Number(getComputedStyle(copy).opacity), copy.textContent];
+    });
+  });
+  const expected = [[300, 80, 56, 32, 1], [210, 62, 39.2, 24.8, 0.5], [120, 44, 22.4, 17.6, 0]];
+  for (const [i, frame] of frames.entries()) {
+    const values = [before.x + 150, before.y + 40, ...expected[i]];
+    values.forEach((v, j) => expect(frame[j]).toBeCloseTo(v, 2));
+    expect(frame.at(-1)).toBe('DraftSend');
+  }
+  expect(await composer.count()).toBe(0);
+  expect(await page.getByRole('button', {name:'Send'}).count()).toBe(0);
+  await page.evaluate(() => { document.getAnimations()[0].currentTime = 0; });
+  await page.getByTestId('pill').click();
+  expect(await composer.count()).toBe(1);
+  await page.evaluate(async () => {
+    const [exit] = document.getAnimations();
+    exit.finish();
+    await exit.finished;
+  });
+  expect(await page.getByText('Draft', {exact:true}).count()).toBe(1);
+  await call.evaluate(button => {
+    button.click();
+    document.getAnimations()[0].pause();
+  });
+  const draft = page.getByText('Draft', {exact:true});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await draft.waitFor({state:'detached'});
+  await page.getByTestId('pill').click();
+  await call.click();
+  expect(await page.getByText('Draft', {exact:true}).count()).toBe(0);
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+}
 
 const scroll = `keyframes grow:
   from scale=0.5
@@ -88,7 +153,7 @@ test('the browser runs the document’s selected keyframes and changes animation
     browser = await suiteBrowser();
     const live = readFileSync(resolve(root, 'contract/corpus/keyframes.contract'), 'utf8');
     const cli = webPublisher(process.env.EXACT_BIN);
-    for (const [name, source] of [['live', live], ['still', still], ['scroll', scroll], ['view', view]]) {
+    for (const [name, source] of [['live', live], ['still', still], ['swap', swap], ['scroll', scroll], ['view', view]]) {
       writeFileSync(resolve(app, 'app.contract'), unused + source);
       for (const dev of [false, true]) {
         site = resolve(app, name + (dev ? '-dev' : '-release'));
@@ -102,7 +167,10 @@ test('the browser runs the document’s selected keyframes and changes animation
           const names = await page.evaluate(() => Array.from(document.styleSheets)
             .flatMap(sheet => Array.from(sheet.cssRules))
             .filter(rule => rule instanceof CSSKeyframesRule).map(rule => rule.name));
-          if (name === 'view') {
+          if (name === 'swap') {
+            expect(names).toEqual(['shrink']);
+            await checkSwap(page);
+          } else if (name === 'view') {
             expect(names).toEqual(['grow']);
             if (!dev) expect(await page.locator('script').count()).toBe(0);
             // With a 20px inset, the card enters at 200 − 80 and leaves at 300 − 20.
@@ -113,12 +181,13 @@ test('the browser runs the document’s selected keyframes and changes animation
           } else if (name === 'still') {
             expect(names).toEqual(['fade']);
             if (!dev) expect(await page.locator('script').count()).toBe(0);
-            const opacity = await mark.evaluate(el => {
+            const frame = await mark.evaluate(el => {
               const animation = el.getAnimations()[0];
               animation.currentTime = 500;
-              return Number(getComputedStyle(el).opacity);
+              const {width, height} = el.getBoundingClientRect();
+              return [Number(getComputedStyle(el).opacity), width, height];
             });
-            expect(opacity).toBeCloseTo(0.5);
+            expect(frame).toEqual([0.5, 210, 62]);
           } else {
             expect(names.sort()).toEqual(['appear', 'breathe']);
             const animations = () => mark.evaluate(el => el.getAnimations().map(a => a.animationName));

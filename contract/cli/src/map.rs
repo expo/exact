@@ -211,6 +211,10 @@ impl SourceMap {
             refuse("lower-attr-tag", span,
                 format!("`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web."));
         }
+        if let Some(span) = sites.scale_pair {
+            refuse("lower-keyframes", span,
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web."));
+        }
         if let Some(span) = sites.backdrop {
             refuse(
                 "lower-attr-tag",

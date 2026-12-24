@@ -1,5 +1,5 @@
 //! Pay-for-use composable gesture, `motion.wasm`, and drag-to-reorder admission (`LLP 1241` D4, `LLP 1215.001`–`1215.004`).
-//! Emits zero bytes and zero files on plans that declare no gestures, gesture events, or reorder props.
+//! Only pages with a two-factor scale exit need the exit presenter.
 use crate::plan::Plan;
 use exact_kernel_style::{PropId, StyleId};
 use exact_plan::{BindingKind, EventKind};
@@ -9,7 +9,7 @@ use std::{
     process::Command,
 };
 
-pub(crate) fn check_ignored(
+pub(crate) fn check(
     raw: &exact_plan::Plan,
     map: &contract::SourceMap,
     census: &mut crate::census::Census,
@@ -19,11 +19,11 @@ pub(crate) fn check_ignored(
     if exits + layouts == 0 {
         return None;
     }
-    // Both readers skip CSS generation. Check their values with the host
-    // parser on a separate plan so probing choices selects no page helpers.
+    // Check choices on a separate plan so probing them selects no page helpers.
     let plan = &Plan::new(raw);
     let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
-    for node in plan.nodes.iter() {
+    let mut ignored_exit = false;
+    for (site, node) in plan.nodes.iter().enumerate() {
         for id in node.bindings.iter() {
             let b = plan.binding(id);
             let name = match (b.kind, StyleId::from_bit(b.id.into())) {
@@ -44,6 +44,25 @@ pub(crate) fn check_ignored(
                 if let Some(why) = frames.resolve(&mut style.rare.exit_animation).first() {
                     return Err(format!("{name} names missing keyframes. {why}"));
                 }
+                if name == exit {
+                    let list = &style.rare.exit_animation;
+                    if list.0.iter().any(|a| a.keyframes.has_scale_pair()) {
+                        if crate::plan::literal_string(plan, b.expr).is_none()
+                            || crate::mode::style_binding(plan, &node, StyleId::ExitAnimation)
+                                != Some(id)
+                        {
+                            return Err("For a two-factor `scale` exit, use one literal `-exact-exit-animation` on the box.".into());
+                        }
+                        crate::keyframes::check_exit(plan, site, list)?;
+                        census.motion.exits.insert(site, list.css());
+                        census
+                            .motion
+                            .exit_names
+                            .extend(list.0.iter().map(|a| a.name.clone()));
+                    } else {
+                        ignored_exit = true;
+                    }
+                }
                 Ok(String::new())
             });
             if let Err(why) = result {
@@ -51,9 +70,20 @@ pub(crate) fn check_ignored(
             }
         }
     }
-    let mut note = exact_diag::Diagnostic::new(crate::diagnostic::MOTION_IGNORED, format!(
-        "These declarations do not play on the web yet. The app’s source has {exits} {exit} and {layouts} {layout} declarations. Nodes disappear at once and layout changes are immediate."
-    ));
+    if !ignored_exit && layouts == 0 && !census.motion.exits.is_empty() {
+        return None;
+    }
+    let effect = if census.motion.exits.is_empty() {
+        "These declarations do not play on the web yet. Nodes disappear at once and layout changes are immediate."
+    } else {
+        "Only two-factor scale exits play on the web. Other removals and layout changes are immediate."
+    };
+    let mut note = exact_diag::Diagnostic::new(
+        crate::diagnostic::MOTION_IGNORED,
+        format!(
+            "The app’s source has {exits} {exit} and {layouts} {layout} declarations. {effect}"
+        ),
+    );
     note.doc = "web/ELEMENTS-AND-STYLES.md".into();
     Some(note)
 }
@@ -61,6 +91,8 @@ pub(crate) fn check_ignored(
 #[derive(Clone, Default)]
 pub(crate) struct Motion {
     pub(crate) enabled: bool,
+    pub(crate) exits: BTreeMap<usize, String>,
+    pub(crate) exit_names: std::collections::BTreeSet<String>,
     wasm: bool,
     reorder: bool,
     photo_geometry: bool,
@@ -83,6 +115,7 @@ impl Motion {
             reorder: handles(EventKind::Reorderdrop),
             photo_geometry: handles(EventKind::Transformgeometry),
             photo_release: handles(EventKind::Transformrelease),
+            ..Self::default()
         }
     }
 
