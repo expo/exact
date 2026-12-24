@@ -22,6 +22,7 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
 const OPTIONAL_HOSTS: &[&str] = &[
     "accessibility",
     "confirmation",
+    "excerpt",
     "fold",
     "keyboard",
     "panes",
@@ -183,6 +184,7 @@ fn swift_files_are_formatted() {
         "swift",
         "scene",
         "share",
+        "widgets",
         "controls",
         "auth/swift",
         "account-origin/swift",
