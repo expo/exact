@@ -1197,17 +1197,19 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
             if !plan.resource_pages.is_empty() || row.args.is_empty() {
                 return false;
             }
-            if plan
+            let local = plan
                 .module_named(plan.str(row.source))
-                .is_some_and(|m| plan.str(m.package).starts_with("local/"))
-            {
+                .is_some_and(|m| plan.str(m.package).starts_with("local/"));
+            // A routed session already compares each request. A router that emits no
+            // session leaves a local read to its own argument signature.
+            if plan.router.is_some() && (!local || crate::routes::enabled(plan)) {
+                return false;
+            }
+            if local {
                 return row
                     .args
                     .iter()
                     .any(|arg| !crate::bindings::settled(plan, plan.arg(arg).expr, None));
-            }
-            if plan.router.is_some() {
-                return false;
             }
             let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
                 return false;

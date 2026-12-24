@@ -286,6 +286,93 @@ component App:
     assert!(error.message.contains("searchCards") && error.message.contains("resource"));
 }
 
+/// Compiles an app whose local module has one read and one call.
+fn typescript_beside_a_read(
+    name: &str,
+    source: &str,
+    files: &[(&str, &str)],
+) -> Result<(), String> {
+    let app = crate::diagnostics::App::new(name);
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/cards"]}"#,
+    );
+    app.write(
+        "modules/cards/module.contract",
+        "module:\n  read lookup(key: string) -> string\n  async save(key: string) -> string\n",
+    );
+    for (path, text) in files {
+        app.write(path, text);
+    }
+    let entry = app.write(
+        "app.contract",
+        &format!("component App:\n  resource result = {source}(\"a\") as shape string\n  view:\n    text result\n"),
+    );
+    match contract::compile_path(&entry) {
+        Ok(plan) => {
+            assert!(plan
+                .modules
+                .iter()
+                .all(|m| plan.str(m.declared) != "lookup"));
+            Ok(())
+        }
+        Err(error) => {
+            assert_eq!(error.id, "contract-module-kind", "{error:?}");
+            Err(error.message)
+        }
+    }
+}
+
+const READ_IN_TYPESCRIPT: &str = "Use `lookup` from `local/cards` as a Contract resource. TypeScript can call only `async` and `present` operations.";
+
+#[test]
+fn a_namespace_import_refuses_only_the_read_it_reaches() {
+    let app = |body: &str| {
+        let text = format!(
+            "import * as cards from \"local/cards\";\nexport async function run(key:string) {{ {body} }}\n"
+        );
+        typescript_beside_a_read("module-namespace", "run", &[("app.ts", &text)])
+    };
+    app("return cards.save({key});").unwrap();
+    for body in [
+        "return cards.lookup({key});",
+        "return cards[\"lookup\"]({key});",
+        "const {lookup} = cards; return lookup({key});",
+    ] {
+        assert_eq!(app(body).unwrap_err(), READ_IN_TYPESCRIPT, "{body}");
+    }
+    // A parameter hides the namespace.
+    app("const f = (cards:{lookup:string}) => cards.lookup; return f({lookup:key});").unwrap();
+}
+
+#[test]
+fn an_export_star_refuses_only_the_read_it_reaches() {
+    let app = |helper: &str, text: &str| {
+        typescript_beside_a_read(
+            "module-star",
+            "run",
+            &[("helper.ts", helper), ("app.ts", text)],
+        )
+    };
+    let star = "export * from \"local/cards\";";
+    let call = |name: &str| {
+        format!("import {{{name}}} from \"./helper\";\nexport async function run(key:string) {{ return {name}({{key}}); }}")
+    };
+    app(star, &call("save")).unwrap();
+    assert_eq!(app(star, &call("lookup")).unwrap_err(), READ_IN_TYPESCRIPT);
+    let namespace = "import * as helper from \"./helper\";\nexport async function run(key:string) { return helper.lookup({key}); }";
+    assert_eq!(app(star, namespace).unwrap_err(), READ_IN_TYPESCRIPT);
+    // The helper's own export wins over the star.
+    let own = format!("{star}\nexport function lookup(row:{{key:string}}) {{ return row.key; }}");
+    app(&own, &call("lookup")).unwrap();
+    // Contract can also ask `app.ts` for a name that only its star supplies.
+    let run = "export async function run(key:string) { return key; }";
+    let text = format!("{star}\n{run}");
+    app("", &text).unwrap();
+    let error = typescript_beside_a_read("module-star", "lookup", &[("app.ts", &text)]);
+    assert_eq!(error.unwrap_err(), READ_IN_TYPESCRIPT);
+}
+
 #[test]
 fn a_saved_read_must_still_select_a_read_before_linking() {
     use exact_module_schema::{local, Target};

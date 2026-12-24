@@ -410,6 +410,59 @@ for(const run of [()=>first.request([[Infinity]]),()=>feed.request(NaN)]){
     );
 }
 
+#[test]
+fn a_routed_local_read_is_keyed_only_without_a_route_session() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/local-read");
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    for file in [
+        "app.json",
+        "modules/cards/module.contract",
+        "modules/cards/web/index.mjs",
+    ] {
+        let to = app.join(file);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(fixture.join(file), to).unwrap();
+    }
+    let publish = |name: &str, source: &str| {
+        fs::write(app.join("app.contract"), source).unwrap();
+        let out = tmp.path().join(name);
+        let result = crate::build(&crate::Build {
+            app: app.clone(),
+            out: out.clone(),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(
+            result.verdict,
+            exact_op::Verdict::Pass,
+            "{:?}",
+            result.findings
+        );
+        fs::read_to_string(out.join("index.html")).unwrap()
+    };
+    let source = fs::read_to_string(fixture.join("app.contract")).unwrap();
+    // The session compares each request, and its guards index the declared resources.
+    let session = publish("session", &source);
+    assert!(session.contains("function routeGates(){for"));
+    assert!(!session.contains("familyRows"));
+    let still = source
+        .replace(" pending=Waiting", "")
+        .replace("    when session else redirect home\n", "")
+        .replace("      link \"Cards\" href=\"/cards\"\n", "")
+        .replace("\" Home\n", "\" Home render=build\n")
+        .replace("\" Cards\n", "\" Cards render=build\n")
+        .replace("notfound Missing", "notfound Missing render=build")
+        .replace(
+            "component Waiting:\n  view:\n    text \"Waiting\" testId=\"screen\"\n",
+            "",
+        )
+        .replace("text url", "text \"Missing\"");
+    let still = publish("still", &still);
+    assert!(!still.contains("routeGates"));
+    assert!(still.contains("function familyRows("));
+}
+
 /// A module's view presses with an object of its own, which an action can cancel like an event.
 #[test]
 fn an_action_can_cancel_the_press_of_a_modules_view() {

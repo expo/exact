@@ -453,7 +453,7 @@ pub fn check_ios_calls(app: &Path, plan: &exact_plan::Plan) -> Result<(), String
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    selected_release(app, Target::Ios, "calls", &packages, vec![]).map(drop)
+    selected_release(app, plan, Target::Ios, "calls", &packages, vec![]).map(drop)
 }
 
 fn inspect_selected(
