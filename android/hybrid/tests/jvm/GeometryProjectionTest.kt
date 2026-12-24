@@ -544,9 +544,14 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     cover.bgColor = 0xFF000000.toInt()
     val frame = occScene.nodes.getValue(2)
     frame.kind = KIND_FRAME
-    check(occScene.projectFrame(frame, 0, 300f) { null } == null)
+    var sizes = 0
+    fun project() = occScene.projectFrame(frame, 0, 300f, { null }) { w, h ->
+        check(w == 100f && h == 100f)
+        sizes++
+    }
+    check(project() == null && sizes == 1)
     cover.opacity = 0f
-    check(occScene.projectFrame(frame, 0, 300f) { null } != null)
+    check(project() != null && sizes == 2)
     cover.opacity = 1f
     frame.kind = KIND_NATIVE_VIEW
     cover.width = 99f

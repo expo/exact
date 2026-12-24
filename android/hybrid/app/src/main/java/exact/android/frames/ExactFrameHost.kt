@@ -51,16 +51,22 @@ internal fun SceneState.readFrameTail(
     reloads.addAll(commands)
 }
 
-internal fun SceneState.projectFrame(
+internal inline fun SceneState.projectFrame(
     node: SceneNode,
     hidden: Int,
     height: Float,
-    transform: (Int) -> GestureController.TransformState?,
-) = projectMediaGeometry(this, node, hidden, transform)?.takeUnless {
-    coveredByLaterSibling(
-        node.id, it.visLeft, it.visTop, it.visRight, it.visBottom, transform, height,
-        strictOpaqueUnrounded = EXACT_NATIVE_VIEWS_ENABLED, hiddenReorderRowId = hidden,
-    )
+    noinline transform: (Int) -> GestureController.TransformState?,
+    size: (Float, Float) -> Unit,
+): VideoProjection? {
+    val p = projectMediaGeometry(this, node, hidden, transform)
+    // WebView computes the initial page scale even behind a cover.
+    size(p?.widthDp ?: node.shownWidth, p?.heightDp ?: node.shownHeight)
+    return p?.takeUnless {
+        coveredByLaterSibling(
+            node.id, it.visLeft, it.visTop, it.visRight, it.visBottom, transform, height,
+            strictOpaqueUnrounded = EXACT_NATIVE_VIEWS_ENABLED, hiddenReorderRowId = hidden,
+        )
+    }
 }
 
 internal class ExactFrameHost(
@@ -107,7 +113,9 @@ internal class ExactFrameHost(
             val node = scene.nodes[id] ?: continue
             val mount = mounts.getOrPut(id) { Mount(node, page) }
             if (mount.page.gone) continue
-            val p = scene.projectFrame(node, canvas.hiddenReorderRowId(), canvas.height / canvas.density, canvas::gestureTransform)
+            val p = scene.projectFrame(
+                node, canvas.hiddenReorderRowId(), canvas.height / canvas.density, canvas::gestureTransform,
+            ) { w, h -> mount.resize(node, w, h) }
             mount.visibility = if (p == null) View.INVISIBLE else View.VISIBLE
             if (p != null) mount.place(node, p)
         }
@@ -156,12 +164,19 @@ internal class ExactFrameHost(
             web.destroy()
         }
 
+        fun resize(n: SceneNode, width: Float, height: Float) {
+            val d = canvas.density
+            val w = ((width - n.borderLeft - n.borderRight) * d).roundToInt().coerceAtLeast(1)
+            val h = ((height - n.borderTop - n.borderBottom) * d).roundToInt().coerceAtLeast(1)
+            if (layoutParams.width == w && layoutParams.height == h) return
+            layoutParams = LayoutParams(w, h)
+            radii = FloatArray(0)
+        }
+
         fun place(n: SceneNode, p: VideoProjection) {
             val d = canvas.density
-            val w = ((p.widthDp - n.borderLeft - n.borderRight) * d).roundToInt().coerceAtLeast(1)
-            val h = ((p.heightDp - n.borderTop - n.borderBottom) * d).roundToInt().coerceAtLeast(1)
-            val resized = layoutParams.width != w || layoutParams.height != h
-            if (resized) layoutParams = LayoutParams(w, h)
+            val w = layoutParams.width
+            val h = layoutParams.height
             alpha = p.alpha
             translationX = (p.leftDp + n.borderLeft) * d
             translationY = (p.topDp + n.borderTop) * d
@@ -181,7 +196,7 @@ internal class ExactFrameHost(
                 radius(n.radiusBR, n.borderRight), radius(n.radiusBR, n.borderBottom),
                 radius(n.radiusBL, n.borderLeft), radius(n.radiusBL, n.borderBottom),
             )
-            if (!resized && radii.contentEquals(next)) return
+            if (radii.contentEquals(next)) return
             radii = next
             corners.rewind()
             corners.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radii, Path.Direction.CW)
