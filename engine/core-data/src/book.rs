@@ -62,6 +62,10 @@ pub struct ResourceRows<'a> {
 }
 
 impl<'a> ResourceRows<'a> {
+    pub fn owes_read(&self, index: usize) -> bool {
+        self.rows[index].held.reread
+    }
+
     pub fn stand_ins(&self) -> impl Iterator<Item = &'a Value> {
         self.rows.iter().map(|row| &row.placeholder)
     }
@@ -371,15 +375,7 @@ book! {
     /// The request that asks feed `index` again, with the arguments its answer has.
     #[cfg(exact_live_reads)]
     fn feed_work(&self, plan: &Plan, index: usize) -> Option<Work> {
-        let row = &self.resources[index];
-        #[cfg(not(exact_core_no_std))]
-        let seal = self.account.as_deref().map(|a| a.seal.as_str());
-        #[cfg(exact_core_no_std)]
-        let seal: Option<&str> = None;
-        match row.request(plan, row.held.asked.clone()?, None, true, seal) {
-            Question::Ask { work, .. } => Some(work),
-            _ => None,
-        }
+        self.reread(plan, index, &self.resources[index].held).map(|(_, work)| work)
     }
 
     /// Send `work` for feed `index` without touching what the screen shows. `turn` cancels
@@ -511,6 +507,7 @@ book! {
         match question {
             Question::Sample(_) | Question::Baked { .. } => true,
             Question::Close | Question::Unmount(_) => false,
+            Question::Reread => row.held.is_current_asked(row.context),
             Question::Family(update) | Question::Pages(update) => update.current,
             Question::Reuse { args }
             | Question::Rejected { args, .. }
@@ -861,6 +858,7 @@ book! {
         for row in &self.resources {
             out.push(u8::from(row.held.closed));
             out.push(u8::from(row.held.unmounted));
+            out.push(u8::from(row.held.reread));
             if !omit_cached {
                 for args in [&row.held.asked, &row.held.answered] {
                     push_opt_bytes(out, args.as_deref().map(encode_list).as_deref());

@@ -700,8 +700,7 @@ impl Plan {
                 && (resource.each.len != 2
                     || !list.is_some_and(|t| t.kind == TypeKind::List && t.elem.is_some())
                     || resource.initial.len != 0
-                    || resource.placeholder.is_some()
-                    || resource.context != 0)
+                    || resource.placeholder.is_some())
             {
                 return Err(PlanError::BadReference {
                     table: "resources",

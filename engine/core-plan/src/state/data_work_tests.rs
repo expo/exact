@@ -388,3 +388,83 @@ component Search:
     session.dispatch(target, EventKind::Press, None).unwrap();
     assert_eq!(session.take_calls().len(), 2);
 }
+
+#[test]
+fn an_equal_request_owes_one_read_per_visit_after_a_context_change() {
+    let source = r#"source load(seq: number) -> number:
+  url "https://chat.example/state"
+routes nav:
+  home "/" Other
+  chat "/chat" Chat
+component App:
+  action exitChat:
+    nav = back(nav)
+  view:
+    column:
+      button "Leave" press=exitChat testId="leave"
+      outlet
+component Other:
+  view:
+    text "Away"
+component Chat:
+  state seq = 0
+  resource messages = load() with seq as shape number
+  action advance:
+    seq = seq + 1
+  view:
+    column:
+      text messages.toString()
+      button "Event" press=advance testId="advance"
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.resources[0].context, 1);
+    assert!(!plan.resources[0].each.is_empty());
+    for leave in [false, true] {
+        let mut session = boot_selected(
+            &plan,
+            7,
+            Constraints::new(20480, 40960),
+            "/chat",
+            0.,
+            crate::Links {
+                fetches: Some(exact_core_fetch::FETCHES),
+                ..crate::DYNAMIC
+            },
+        )
+        .unwrap();
+        let [first] = session.take_http().try_into().ok().unwrap();
+        let first_view = session.take_revision().unwrap();
+        session.acknowledge(first_view.epoch).unwrap();
+        for id in ["advance"; 3].into_iter().chain(leave.then_some("leave")) {
+            let target = session.target(id).unwrap();
+            session.dispatch(target, EventKind::Press, None).unwrap();
+            assert!(session.take_http().is_empty(), "{id}");
+        }
+        if leave {
+            assert!(session.target("advance").is_none());
+            assert_eq!(session.take_cancelled(), [first.capability.ticket()]);
+            assert!(session
+                .settle_work(first.capability, Some(Value::Number(1.)))
+                .is_err());
+        } else {
+            session
+                .settle_work(first.capability, Some(Value::Number(1.)))
+                .unwrap();
+            assert_eq!(
+                session.resource_value(0),
+                Some(&Value::list(vec![Value::Number(1.)]))
+            );
+            let [second] = session.take_http().try_into().ok().expect("one follow-up");
+            assert!(second.work.request == first.work.request);
+            session
+                .settle_work(second.capability, Some(Value::Number(3.)))
+                .unwrap();
+            assert_eq!(
+                session.resource_value(0),
+                Some(&Value::list(vec![Value::Number(3.)]))
+            );
+            assert!(session.take_cancelled().is_empty());
+        }
+        assert!(session.take_http().is_empty());
+    }
+}

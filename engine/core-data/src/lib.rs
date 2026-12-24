@@ -367,9 +367,19 @@ struct Asked {
     closed: bool,
     unmounted: bool,
     in_flight_http: Option<HttpRequest>,
+    reread: bool,
 }
 
 impl Asked {
+    fn reuse(&mut self, args: Items, context: usize) {
+        // Once owed, the read survives a change back to the original context.
+        let start = args.len() - context;
+        if let Some(old) = &self.asked {
+            self.reread |= context != 0 && old[start..] != args[start..];
+        }
+        self.asked = Some(args);
+    }
+
     fn is_current(&self, now: &[Value], context: usize) -> bool {
         !self.closed
             && self.answered.as_deref().is_some_and(|ans| {
@@ -638,6 +648,7 @@ pub enum Question {
     Close,
     Unmount(Value),
     Reuse { args: Items },
+    Reread,
     Rejected { args: Items, cause: Failure },
     Ask { args: Items, work: Work },
 }
@@ -654,7 +665,7 @@ impl Question {
     pub fn pending(&self) -> bool {
         match self {
             Self::Family(update) | Self::Pages(update) => update.pending,
-            _ => matches!(self, Self::Ask { .. } | Self::Reuse { .. }),
+            _ => matches!(self, Self::Ask { .. } | Self::Reuse { .. } | Self::Reread),
         }
     }
     #[inline]
@@ -831,6 +842,17 @@ impl<
         const OWNERS: usize,
     > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
+    fn reread(&self, plan: &Plan, index: usize, held: &Asked) -> Option<(Items, Work)> {
+        #[cfg(not(exact_core_no_std))]
+        let seal = self.account_seal();
+        #[cfg(exact_core_no_std)]
+        let seal = None;
+        match self.resources[index].request(plan, held.asked.clone()?, None, true, seal) {
+            Question::Ask { args, work } => Some((args, work)),
+            _ => None,
+        }
+    }
+
     /// The target of a live capability, from its issuing record.
     pub fn target(&self, cap: Capability) -> Option<Target> {
         self.live
@@ -885,6 +907,12 @@ impl<
                     continue;
                 };
                 ask
+            } else if matches!(question, Question::Reread) {
+                let held = &self.resources[index].held;
+                let (args, work) = self
+                    .reread(plan, index, held)
+                    .ok_or(CoreFault::InvalidPlan)?;
+                (Question::Ask { args, work }, true)
             } else {
                 (question, false)
             };
@@ -995,11 +1023,12 @@ impl<
         for q in prepared.changes {
             #[cfg(exact_live_reads)]
             self.feeds.settled(q.index, &q.question, now);
+            let row = &mut self.resources[q.index];
             if let Question::Reuse { args } = q.question {
-                self.resources[q.index].held.asked = Some(args);
+                row.held.reuse(args, row.context);
                 continue;
             }
-            let row = &mut self.resources[q.index];
+            row.held.reread = false;
             row.held.active = q.cap;
             row.held.in_flight_http = q.http;
             row.held.closed = matches!(&q.question, Question::Close | Question::Unmount(_));
@@ -1017,8 +1046,11 @@ impl<
                 };
             }
             row.held.asked = match q.question {
-                Question::Family(_) | Question::Pages(_) | Question::Reuse { .. } => {
-                    unreachable!("prepared list change")
+                Question::Family(_)
+                | Question::Pages(_)
+                | Question::Reuse { .. }
+                | Question::Reread => {
+                    unreachable!("question handled during preparation")
                 }
                 Question::Sample(_) => {
                     row.held.answered = prepared.sample_args.clone();

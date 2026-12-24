@@ -1334,3 +1334,65 @@ fn declared_http_failure_reason_preserves_template_hooks() {
         }
     }
 }
+
+const CHAT: &str = r#"source load(id: number, seq: number, other: number) -> string:
+  url "https://chat.example/state"
+component App:
+  state seq = 0
+  state id = 0
+  state shown = true
+  resource view = load(id) with seq, 0 when shown as shape string
+  action advance:
+    seq = seq + 1
+  action change:
+    id = id + 1
+  action close:
+    shown = false
+  view:
+    column:
+      text(view, testId="value")
+      text(`${pending(view)}`, testId="pending")
+      text(`${failed(view)}`, testId="failed")
+      button("Event", press=advance, testId="advance")
+      button("Change", press=change, testId="change")
+      button("Close", press=close, testId="close")
+"#;
+
+#[test]
+fn an_equal_request_owes_one_read_only_for_changed_context() {
+    let ids = ["value", "pending", "failed"];
+    let check = |steps: Value, requests, cancelled, value: &str, pending: bool, failed: bool| {
+        let result = journey(CHAT, &steps, &ids);
+        let last = result["frames"].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            result["requests"],
+            json!(vec!["https://chat.example/state"; requests])
+        );
+        assert_eq!(result["cancellations"], cancelled);
+        assert_eq!(last["value"], value);
+        assert_eq!(last["pending"], pending.to_string());
+        assert_eq!(last["failed"], failed.to_string());
+    };
+    let event = json!({"press":"advance"});
+    let change = json!({"press":"change"});
+    let close = json!({"press":"close"});
+    let first = json!({"reply":0,"body":"running"});
+    let late = json!({"reply":0,"late":true});
+    let end = json!({"reply":1,"body":"done"});
+    let error = |i| json!({"reply":i,"status":500});
+    check(json!([event, first]), 2, 0, "running", true, false);
+    check(json!([event, first, end]), 2, 0, "done", false, false);
+    let burst = json!([event, event, event, change, first, end]);
+    check(burst, 2, 0, "done", false, false);
+    check(json!([event, error(0), end]), 2, 0, "done", false, false);
+    check(
+        json!([event, first, error(1)]),
+        2,
+        0,
+        "running",
+        false,
+        true,
+    );
+    check(json!([change, first]), 1, 0, "running", false, false);
+    check(json!([event, close, late]), 1, 1, "", false, false);
+}
