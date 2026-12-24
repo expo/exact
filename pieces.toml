@@ -536,6 +536,7 @@ grow = [
   [201, "Contract functions can compute distances and angles with matching square roots, sines and cosines on every host, and only pages that use trigonometry include its code."],
   [260, "Web stylesheets can read a component’s current value before activation and after each change."],
   [24, "Keep the divider in the active split tab. Use the stack entry's visit ID to select the top pane and track its modal, even when two entries have the same URL."],
+  [411, "A web Markdown field lets a reader move a whole block by keyboard, menu or drag and restore it with one Undo."],
 ]
 
 [[piece]]
