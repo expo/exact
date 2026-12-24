@@ -338,7 +338,7 @@ pub(crate) fn project(
                     tabs.script
                 };
                 let script = tabs.script.and(shared_script);
-                census.authored_tab_keys = tabs.marks(shared_script);
+                census.tab_keys = tabs.for_script(shared_script);
                 if let Some(script) = script {
                     out.tabs_by_document.insert(file.clone(), script);
                 }
