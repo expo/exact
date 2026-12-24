@@ -1323,7 +1323,7 @@ Failing input:
 Its record:
   error[verify.incomplete] finding: Verification coverage is incomplete
     verification coverage is incomplete (1 unknown)
-    actual    termination: app.contract:10:3: main entry `app`: Carried state `items` can change the list-step work in timer `poll`. The compiler cannot establish that it stays within 65,536 steps. Cap each list before iterating, for example `items.slice(0, 1)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.
+    actual    termination: main entry `app`: Carried state `items`: nothing limits the resulting rows or list steps at app.contract:10:3 timer `poll`. Cap each list before iterating, for example `items.slice(0, 1)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.
     lost      The app is not verified until all open obligations are decided.
     fix       Read the rule for verify.incomplete: exact explain verify.incomplete [a step to complete]
     doc       diag/REFERENCE.md#verify.incomplete
@@ -2106,7 +2106,7 @@ It has no machine-applicable fix: its fixes are steps to complete.
 <a id="dev.refused"></a>
 ### `dev.refused`
 
-The development launcher could not start or reach its target. environment, error; emitted by cli.
+`exact dev` could not build or launch the app. environment, error; emitted by cli.
 
 ```text
 `exact dev` could not bind its local port, build the app, resolve an eligible
@@ -2120,7 +2120,7 @@ Failing input:
   $ exact dev ios --pick --once
 
 Its record:
-  error[dev.refused] environment: The development launcher could not start or reach its target
+  error[dev.refused] environment: `exact dev` could not build or launch the app
     `--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)
     expected  --sim <udid|name>
     lost      The development launcher did not complete.
