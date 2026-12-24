@@ -340,6 +340,7 @@ pub(crate) struct Facts {
     pub(crate) view_each: Cell<bool>,
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
+    pub(crate) indexed_lists: OnceCell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,

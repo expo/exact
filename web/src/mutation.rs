@@ -585,7 +585,10 @@ pub(crate) fn script(
         && !plan.facts.range_selection.get()
         && !(routed && crate::routes::split::active(plan, census))
         && crate::tx_opt::cold_rows(plan, census);
-    let cold_patch = cold_rows && cold_writer && crate::tx_opt::cold_patch_eligible(plan, census);
+    let cold_patch = cold_rows
+        && cold_writer
+        && !viewport_lists
+        && crate::tx_opt::cold_patch_eligible(plan, census);
     if plan.facts.live_rows.borrow().kept && !cold_patch {
         return Err("A static subtree has no row, and this page's patch needs every row".into());
     }
@@ -629,7 +632,7 @@ pub(crate) fn script(
         }
     }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
-    let cooperative = fast_adopt && data_module;
+    let cooperative = fast_adopt && platform && data_module;
     census.cooperative_boot |= cooperative;
     if routed {
         let keep_rows = local && !deferred_local || transport.after_history;
@@ -753,6 +756,8 @@ pub(crate) fn script(
             runtime = crate::web_keep::template(plan, runtime)?;
         }
         sources::attach_pointers(plan, &mut runtime);
+    } else if viewport_lists {
+        crate::viewport_list::journal(plan, &mut runtime)?;
     }
     if cooperative {
         runtime.after(
@@ -763,6 +768,19 @@ pub(crate) fn script(
     runtime = crate::commands::wire(plan, runtime, development, popovers, data_module)?;
     runtime = crate::world::wire(plan, runtime)?;
     runtime = crate::media::wire(plan, runtime)?;
+    if viewport_lists && !platform {
+        runtime.patch(
+            "addEventListener('pagehide',event=>{if(event.persisted)return;hidden=true;",
+            "function retireRows(event){if(event.persisted||hidden)return;hidden=true;",
+        )?;
+        runtime.patch(
+            "verdict='Accepted';});",
+            concat!(
+                "verdict='Accepted';}addEventListener('pagehide',retireRows);",
+                "r.addEventListener('exact-retire',retireRows);"
+            ),
+        )?;
+    }
     runtime = crate::admission::clock::wire(
         plan,
         runtime,

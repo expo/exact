@@ -180,7 +180,7 @@ test('inbox load keeps a displayed viewport size and the pane in one resize turn
 }, 30000);
 
 test('inbox load reuses every row outside the old and new selection', async () => {
-  for (const size of [8, 64]) {
+  for (const [size, local] of [[8, false], [64, false], [8, true]]) {
     await suite.run('pressure', async ({evaluate}) => {
       const result = await evaluate(`(() => {
         const rows = () => Array.from(node('rows').querySelectorAll('[data-testid^="row-"]'));
@@ -206,7 +206,11 @@ test('inbox load reuses every row outside the old and new selection', async () =
         heights: [64, 32], labels: ['Less', 'More'],
       });
       return result;
-    }, {transform: source => source.replace('range(200)', 'range(' + size + ')')});
+    }, {transform(source) {
+      const rows = source.replace('range(200)', 'range(' + size + ')');
+      return local ? rows.replace(/^  resource answer.*|^  derive result.*|^ +text .*testId="remote"$/gm, '')
+        .replace(/derive visible = .*/, 'derive visible = rows') : rows;
+    }});
   }
 }, 30000);
 
@@ -696,7 +700,8 @@ test('inbox load reaches the measured end of a narrow conversation in one jump',
         return {
           count: list.querySelectorAll('[data-testid^=message-]').length,
           leading: leading(), stopped: window.stopped,
-          bottom: last && Math.round(last.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom),
+          bottom: last && Math.round(last.getBoundingClientRect().bottom -
+            (list.getBoundingClientRect().top + list.clientTop + list.clientHeight)),
           gap: list.scrollHeight - list.scrollTop - list.clientHeight,
         };
       })()`);

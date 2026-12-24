@@ -157,6 +157,22 @@ for(n of [8,64]){{bindingCache.clear();regionCache.clear();covered=false;s0=0;vi
         );
     }
 }
+
+#[test]
+fn a_media_rule_can_drop_the_viewport_and_keep_the_row_index() {
+    let source = include_str!("../tests/workloads/pressure.contract");
+    let raw = source.replace("i == current", "i < current");
+    for (app, indexed) in [(source, true), (raw.as_str(), false)] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("@media (width >= 840px)"));
+        assert!(!html.contains("platformSample"));
+        assert_eq!(html.contains("function viewportEach("), indexed);
+    }
+}
+
 #[test]
 fn viewport_rollback_leaves_list_captions_intact() {
     let caption =
