@@ -493,6 +493,17 @@ fn a_long_field_matches_the_full_line_clipped_at_the_caret() {
 }
 
 #[test]
+fn editing_a_shortcut_list_keeps_chords_separated_by_whitespace() {
+    let source = FORM.replace("aria-keyshortcuts=\"Control+S\"", "aria-keyshortcuts=name");
+    let mut host = boot(&source);
+    host.enter(host.find("name").unwrap(), "Mod+H\u{a0}Mod+S\u{b}/".into())
+        .unwrap();
+    host.frame().unwrap();
+    chord(&mut host, CONTROL, S);
+    assert_eq!(text(&host, "log"), "save;");
+}
+
+#[test]
 fn computed_shortcuts_ignore_bad_chords_and_keep_the_rest_of_the_list() {
     let source = FORM
         .replace(

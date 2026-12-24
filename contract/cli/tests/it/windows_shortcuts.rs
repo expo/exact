@@ -155,7 +155,7 @@ fn the_target_sets_the_command_key_in_button_and_link_plans() {
         &path,
         r#"component App:
   view:
-    column:
+    column -exact-menu-keys="close-window=Shift+Mod+W":
       button "Run" aria-keyshortcuts="Mod+K"
       link "Help" href="https://example.com" aria-keyshortcuts="Shift+Mod+Plus /"
 "#,
@@ -182,6 +182,16 @@ fn the_target_sets_the_command_key_in_button_and_link_plans() {
         assert_eq!(
             values,
             [format!("{key}+K"), format!("Shift+{key}+Plus /")],
+            "{host}"
+        );
+        let menu = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_prop(PropId::MenuKeys))
+            .unwrap();
+        assert_eq!(
+            literal_string(&plan, menu.expr).unwrap(),
+            format!("close-window=Shift+{key}+W"),
             "{host}"
         );
     }
@@ -213,6 +223,11 @@ fn shortcuts_check_the_authored_type_and_keep_fixed_state_reads_plain() {
 
 #[test]
 fn literal_shortcuts_name_the_bad_chord_and_the_allowed_modifiers() {
+    let menu = r#"component App:
+  view:
+    column -exact-menu-keys="close-window=Mod+Control+K"
+"#;
+    assert_eq!(contract::compile(menu).err().unwrap().id, "lower-menu-keys");
     for chord in ["Ctrl+K", "Cmd+K", "Mod+Control+K", "Meta+Shift+Mod+K"] {
         let source = format!(
             "component App:\n  view:\n    button \"Run\" aria-keyshortcuts=\"/ {chord}\"\n"

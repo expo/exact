@@ -168,6 +168,20 @@ export async function explicitLink(build, visit) {
 }
 
 export async function computedKeys(build, visit) {
+  const fixed = build('fixed-keys', `component App:
+  state keys = "Control+S"
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        button "Save" aria-keyshortcuts=keys
+`, false);
+  const published = readFileSync(join(fixed.out,'index.html'),'utf8');
+  expect(published).toContain('aria-keyshortcuts="Control+S"');
+  expect(published).not.toMatch(/\$shortcuts|navigator\.(platform|userAgentData)/);
   const {out} = build('changing-keys', `component App:
   state keys = "Control+S"
   action change(value: string):
@@ -192,6 +206,29 @@ export async function computedKeys(build, visit) {
     expect(await button.getAttribute('aria-keyshortcuts')).toBe('+ Meta++ Meta+Plus Shift+Meta+Control Shift+Meta+Meta+K /');
     expect(await page.evaluate(() => window.probes)).toBe(1);
     expect(html).toMatch(/'aria-keyshortcuts':[^\n]*\$work\.bindings\+\+/);
+  });
+}
+
+export async function invalidCommandKey(build, visit) {
+  const {out} = build('invalid-keys', `component App:
+  state keys = "Mod Shift+Mod /"
+  state active = true
+  action toggle:
+    active = !active
+  view:
+    button "Run" aria-keyshortcuts=(active ? keys : "Control+K") press=toggle
+`, false);
+  const html = readFileSync(join(out,'index.html'),'utf8');
+  expect(html).not.toMatch(/aria-keyshortcuts="[^"]*\bMod\b/);
+  expect(html).not.toContain('navigator.platform');
+  await visit(html, async (page,url) => {
+    await page.goto(url.href);
+    const button = page.getByRole('button');
+    expect(await button.getAttribute('aria-keyshortcuts')).toBe('/');
+    for (const expected of ['Control+K','/']) {
+      await button.click();
+      expect(await button.getAttribute('aria-keyshortcuts')).toBe(expected);
+    }
   });
 }
 

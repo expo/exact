@@ -719,9 +719,9 @@ impl Lowerer<'_> {
                         })?;
                         Some(value)
                     }
-                    _ if prop == PropId::MenuKeys => match &a.value {
-                        Expr::Str(text, span) => {
-                            Some(Expr::Str(text.replace("Mod+", "Meta+"), *span))
+                    _ if prop == PropId::MenuKeys => match (&a.value, self.cx.shortcut_modifier) {
+                        (Expr::Str(text, span), Some(key)) if text.contains("Mod+") => {
+                            Some(Expr::Str(text.replace("Mod+", &format!("{key}+")), *span))
                         }
                         _ => None,
                     },

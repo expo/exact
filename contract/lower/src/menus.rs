@@ -173,8 +173,13 @@ impl Lowerer<'_> {
             .call(F::Includes)
             .jump_if_false(unchanged);
         asm.load_local(input);
-        for space in ["\t", "\r", "\n", "\x0c"] {
-            asm.str(text(space)).str(text(" ")).call(F::ReplaceAll);
+        // Accept the separators of split_whitespace and the web's U+FEFF.
+        let spaces =
+            "\t\n\x0b\x0c\r\u{85}\u{a0}\u{1680}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
+        for space in spaces.chars().chain('\u{2000}'..='\u{200a}') {
+            asm.str(text(&space.to_string()))
+                .str(text(" "))
+                .call(F::ReplaceAll);
         }
         asm.str(text(" ")).call(F::Split);
         let chord = crate::next_local(&mut depth, span)?;

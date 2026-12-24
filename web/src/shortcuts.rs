@@ -33,9 +33,13 @@ fn alternatives(text: &str) -> [String; 2] {
 }
 
 pub(crate) fn markup(plan: &Plan, text: &str) -> String {
+    use crate::projection::props::html_attribute;
+    let choices = alternatives(text);
+    if choices[0] == choices[1] {
+        return html_attribute("aria-keyshortcuts", &choices[0]);
+    }
     plan.facts.command_key.set(true);
-    let choices = serde_json::to_string(&alternatives(text)).unwrap();
-    crate::projection::props::html_attribute("data-exact-keys", &choices)
+    html_attribute("data-exact-keys", &serde_json::to_string(&choices).unwrap())
 }
 
 pub(crate) fn live(
@@ -45,23 +49,28 @@ pub(crate) fn live(
     value: &str,
 ) -> Option<String> {
     use crate::resource::quote;
-    let mut portable = false;
-    let choices = crate::expr::finite(plan, code, scope, &mut |v| {
+    let mut scope = scope.clone();
+    scope.string_choices = true;
+    let mut rewrite = false;
+    let choices = crate::expr::finite(plan, code, &scope, &mut |v| {
         let text = v
             .as_str()
             .ok_or("shortcuts need text")?
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        if !text.contains("Mod+") {
+        if !text.contains("Mod") {
             return Ok(quote(&text));
         }
-        portable = true;
         let [control, meta] = alternatives(&text);
+        rewrite |= text != control;
+        if control == meta {
+            return Ok(quote(&control));
+        }
         Ok(format!("({APPLE}?{}:{})", quote(&meta), quote(&control)))
     });
     if let Ok((expr, _)) = choices {
-        return portable.then_some(expr);
+        return rewrite.then_some(expr);
     }
     plan.facts.live_rows.borrow_mut().shortcuts = true;
     Some(format!("$shortcuts({value})"))

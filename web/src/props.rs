@@ -704,7 +704,7 @@ pub(crate) fn attribute(
         _ => value.as_str().ok_or_else(bad)?.to_string(),
     };
     let text = printer.static_text(plan, text, namespace)?;
-    if id == PropId::AccessibilityKeyShortcuts && text.contains("Mod+") {
+    if id == PropId::AccessibilityKeyShortcuts && text.contains("Mod") {
         if let Some(plan) = plan {
             return Ok(crate::shortcuts::markup(plan, &text));
         }
