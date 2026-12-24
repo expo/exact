@@ -320,6 +320,7 @@ fn check_search_title_after_inline_header(device: &mut Simulator) -> Result<()> 
         json!({"press-bar":"Toggle pin"}),
         json!({"scroll":"end"}),
     ];
+    let automatic = walk(device, &product, "/", &[json!({"press":"Continue"})], "")?;
     let record = walk(device, &product, "/", &steps, "")?;
     let states = &record["walk"];
     let top = |state: &Value, text: &str| {
@@ -333,12 +334,17 @@ fn check_search_title_after_inline_header(device: &mut Simulator) -> Result<()> 
             .as_f64()
             .unwrap()
     };
-    let inline = top(&states[0], "Continue");
-    let expanded = top(&states[2], "First row");
-    assert!(
-        expanded > inline + 20.,
-        "expected room for a large title above the list, got {expanded} after {inline}"
-    );
+    for (start, list) in [
+        (&automatic["walk"][0], last(&automatic)),
+        (&states[0], &states[2]),
+    ] {
+        let inline = top(start, "Continue");
+        let expanded = top(list, "First row");
+        assert!(
+            expanded > inline + 20.,
+            "expected room for a large title above the list, got {expanded} after {inline}"
+        );
+    }
     assert_eq!(states[2]["hits"]["Search"], "Search");
     assert!(states[2]["searchController"].is_string());
     assert!(states[2]["searchEditor"].is_string());

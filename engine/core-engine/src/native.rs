@@ -479,7 +479,7 @@ impl Navigation {
         else {
             return (0, 0, None);
         };
-        let sticky = u32::from(row.layout.is_some_and(|layout| layout.sticky_top_edge())) << 8;
+        let sticky = u32::from(row.layout.is_some_and(|layout| layout.sticky_field_top())) << 8;
         let Some(props) = row.properties.carried() else {
             return (sticky, 0, None);
         };
