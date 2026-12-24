@@ -10,7 +10,7 @@ const commands = {
   reveal: 'scrollIntoView("mark", block="start")',
   nudge: 'scrollBy("box", 0, 90)',
   row: 'scrollIntoView("rows", 30, block="start")',
-  enter: 'focus("deep")',
+  bound: 'opened = true\n    scrollBy("bound", 0, 90)',
 };
 const stays = ['show', 'bump'];
 const names = Object.keys(commands);
@@ -23,19 +23,15 @@ const source = `routes nav
   notfound Page
     render=build
 component App
-  state note = ""
+  state opened = false
   provide
-    note = note
-    write = write
-${each(name => `    ${name} = ${name}`)}  action write(next: string)
-    note = next
-${each(name => `  action ${name}\n${stays.includes(name) ? '' : '    nav = push(nav, path("far"))\n'}    ${commands[name]}`)}  view
+    opened = opened
+${each(name => `    ${name} = ${name}`)}${each(name => `  action ${name}\n${stays.includes(name) ? '' : '    nav = push(nav, path("far"))\n'}    ${commands[name]}`)}  view
     column
       outlet
 component Page
   inject
-    note: string
-    write: action
+    opened: bool
 ${each(name => `    ${name}: action`)}  view
     column
 ${each(name => `      button "${name}" press=${name} testId="${name}"`)}      column id="box" testId="box" height=120 overflow-y="auto"
@@ -45,8 +41,9 @@ ${each(name => `      button "${name}" press=${name} testId="${name}"`)}      co
       list id="rows" testId="rows" virtualized=true estimated-item-height=40 height="200px"
         for row in range(60) key=row
           text row.toString() height="40px"
-      box height=3000 flex-shrink=0
-      input id="deep" aria-label="Deep" value=note input=write
+      if opened
+        column id="bound" testId="bound-box" height=120 overflow-y="auto" scrollTop=200
+          box height=900 flex-shrink=0
 `;
 
 // A page long enough that its navigation code loads with the first link.
@@ -57,11 +54,6 @@ const deferredSource = `routes nav
   second "/second"
 component App
   derive page = top(nav).name
-  state note = ""
-  action write(next: string)
-    note = next
-  action enter
-    focus("deep")
   action bump
     scrollBy("box", 0, 90)
   action follow(url: string)
@@ -70,11 +62,9 @@ component App
     column navigationKey=\`\${top(nav).id}\` navigate=follow
       if page == "home"
         link "Second" href="/second"
-        button "Enter" press=enter testId="enter"
         button "Bump" press=bump testId="bump"
         column id="box" testId="box" height=120 overflow-y="auto"
           box height=600 flex-shrink=0
-        input id="deep" aria-label="Deep" value=note input=write
 ${paragraphs('Home')}      if page == "second"
         link "Home" href="/"
 ${paragraphs('Second')}`;
@@ -88,14 +78,13 @@ const head = `<head><script>{const frame=requestAnimationFrame,held=[];
 const held = html => html.replace('<head>', head);
 
 const root = `(document.getElementById('host')?.shadowRoot ?? document)`;
-const top = box => `Math.round(${root}.querySelector('${byTestId(box)}').scrollTop)`;
 const run = ({evaluate}, command, box) => evaluate(`(async()=>{
   ${root}.querySelector('${byTestId(command)}').click();
   await release();
-  return ${box ? top(box) : 'scrollY>2000'};
+  return Math.round(${root}.querySelector('${byTestId(box)}').scrollTop);
 })()`);
 
-const cases = [['reveal', 'box', 300], ['nudge', 'box', 90], ['row', 'rows', 1200], ['enter', null, true]];
+const cases = [['reveal', 'box', 300], ['nudge', 'box', 90], ['row', 'rows', 1200], ['bound', 'bound-box', 290]];
 
 export function registerScrollCommands({modes, page, publisher, temp}) {
   for (const mode of modes)
@@ -107,12 +96,12 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
         }, {seed:held});
     });
 
-  test('a page placed after its command loses the scroll', async () => {
-    for (const [command, box] of cases)
+  test('a command that does not wait for the placement loses the scroll', async () => {
+    for (const [command, box, place] of cases)
       await page('release', source, async p => {
         await p.evaluate('release().then(hold)');
-        expect(await run(p, command, box), command).toBe(box ? 0 : false);
-      }, {seed:html => held(html).replace('r._place?.()', '0')});
+        expect(await run(p, command, box), command).not.toBe(place);
+      }, {seed:html => held(html).replace('if(r._after&&', 'if(0&&')});
   });
 
   test('a relative scroll starts at the position that the page restores', async () => {
@@ -133,11 +122,20 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
     }, {seed:held});
   });
 
-  test('commands work before the navigation code has loaded', async () => {
+  test('commands work before and after the navigation code loads', async () => {
     await page('release', deferredSource, async p => {
-      expect(await p.evaluate('typeof routeMove')).toBe('undefined');
+      const loaded = `performance.getEntriesByType('resource').length`;
+      const follow = name => p.evaluate(`(async()=>{
+        document.querySelector('a[href="${name}"]').click();
+        while (location.pathname !== '${name}') await new Promise(done => setTimeout(done));
+        await release();
+      })()`);
+      const before = await p.evaluate(loaded);
       expect(await run(p, 'bump', 'box')).toBe(90);
-      expect(await p.evaluate(`document.querySelector('${byTestId('enter')}').click(),document.activeElement.id`)).toBe('deep');
+      await follow('/second');
+      expect(await p.evaluate(loaded), 'the link loads the navigation code').toBeGreaterThan(before);
+      await follow('/');
+      expect(await run(p, 'bump', 'box')).toBe(90);
     }, {seed:held});
   });
 

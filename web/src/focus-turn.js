@@ -8,8 +8,8 @@ turn=(...args)=>{
   let result;
   try{result=commitBrowserTurn(...args);}
   finally{browserCommands=previous;}
-  if(result==='Accepted'){/*scroll-command{*/if(commands.length)r._place?.();/*}else{*//*}scroll-command*/
-    /*commit-blur{*/if(previous&&routeBlur.field)previous.push(...commands);else /*}else{*//*}commit-blur*/for(const [apply,target,key] of commands)apply(target,key);
+  if(result==='Accepted'){
+    /*commit-blur{*/if(previous&&routeBlur.field)previous.push(...commands);else /*}else{*//*}commit-blur*/for(const [apply,target,key] of commands)/*scroll-command{*/if(r._after&&(/*control.scrolls*/))r._after.push(()=>apply(target,key));else /*}else{*//*}scroll-command*/apply(target,key);
   }
   return result;
 };
