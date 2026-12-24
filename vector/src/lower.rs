@@ -233,6 +233,10 @@ struct Inherited {
 }
 
 impl Inherited {
+    fn strokes(&self) -> bool {
+        self.shape.width > 0.0 && self.shape.stroke != Paint::None
+    }
+
     fn into_shape(mut self, geometry: Geometry) -> Shape {
         self.shape.geometry = geometry;
         if self.shape.width <= 0.0 {
@@ -822,7 +826,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 let even_odd = if kind == SvgMask {
                     let s = &paint.shape;
                     if s.fill != (Paint::Color { light: u32::MAX, dark: u32::MAX })
-                        || s.stroke != Paint::None
+                        || paint.strokes()
                         || s.fill_opacity != 1.0
                         || opacity != 1.0
                     {
@@ -856,10 +860,10 @@ impl<'a, const META: bool> Lowering<'a, META> {
             return;
         }
         // The default mask region encloses the fill, but a wide stroke can extend beyond it.
-        if paint.masked && geometry.is_some() && paint.shape.stroke != Paint::None {
+        if paint.masked && geometry.is_some() && paint.strokes() {
             return self.refuse(site, "a stroke inside a masked drawing", "Use clip-path for a stroked target");
         }
-        if let Some(geom) = geometry.as_ref().filter(|_| paint.shape.width > 0.0 && paint.shape.stroke != Paint::None) {
+        if let Some(geom) = geometry.as_ref().filter(|_| paint.strokes()) {
             if let Err(msg) = crate::record::check_dash_budget(geom, &paint.shape.dashes) {
                 self.refuse(site, msg, "Use a larger dash period or fewer dashes (at most 1,000 computed dashes)");
                 return;

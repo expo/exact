@@ -125,3 +125,38 @@ fn each_reference_counts_toward_the_expanded_segment_limit() {
     let err = bake(&(source + second)).unwrap_err();
     assert!(err.contains("expansion exceeds 65,535"), "{err}");
 }
+
+#[test]
+fn an_empty_outline_still_clips_its_target() {
+    for effect in ["clip-path", "mask"] {
+        let tag = if effect == "mask" { "mask" } else { "clipPath" };
+        for body in ["", ":\n        rect width=0 height=8 fill=\"white\""] {
+            let source = format!(
+                r##"component App:
+  view:
+    svg width=8 height=8:
+      {tag} id="none"{body}
+      rect width=8 height=8 {effect}="url(#none)"
+"##
+            );
+            let plan = contract::compile(&source).unwrap();
+            let (records, issues) = lower_plan(&plan, None);
+            assert!(issues.is_empty(), "{source}: {issues:?}");
+            assert!(records[0].clips[&0].is_empty(), "{source}");
+            assert_eq!(exact_vector::bake_uikit(&plan).unwrap()[12] & 8, 8, "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_zero_width_stroke_does_not_affect_masks() {
+    let source = include_str!("clips/masks.contract");
+    for (from, unpainted, painted) in [
+        ("fill=\"#fff\"", "fill=\"#fff\" stroke=\"red\" stroke-width=0", "opaque white"),
+        ("fill=\"lime\"", "fill=\"lime\" stroke=\"red\" stroke-width=0", "stroke inside"),
+    ] {
+        let bake = |to: &str| exact_vector::bake_uikit(&contract::compile(&source.replace(from, to)).unwrap());
+        assert_eq!(bake(unpainted), exact_vector::bake_uikit(&contract::compile(source).unwrap()));
+        assert!(bake(&unpainted.replace("width=0", "width=1")).unwrap_err().contains(painted));
+    }
+}

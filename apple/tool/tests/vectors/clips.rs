@@ -69,6 +69,16 @@ fn compare_layers(initial: u32, changed: u32) {
         let bytes = exact_vector::bake_uikit(&plan).unwrap();
         fs::write(path.join(i.to_string()), &bytes[12..]).unwrap();
     }
+    let outline = "            path transform=\"scale(2)\" d=\"M0 0H12V9H0Z M2 2H9V7H2Z\"\n";
+    assert!(DRAWING.contains(outline));
+    let empty = DRAWING
+        .replace("clip-rule=\"evenodd\":", "clip-rule=\"evenodd\"")
+        .replace(outline, "");
+    let flat = DRAWING.replace(outline, "            rect width=0 height=9\n");
+    for (name, source) in [("empty", empty), ("flat", flat)] {
+        let bytes = exact_vector::bake_uikit(&contract::compile(&source).unwrap()).unwrap();
+        fs::write(path.join(name), &bytes[12..]).unwrap();
+    }
 
     // Exercise the view's layer construction on macOS without a UIKit window.
     let view = include_str!("../../../../apple/vectors/swift/VectorView.swift");

@@ -73,3 +73,14 @@ for seed in 0..<Int(CommandLine.arguments[1])! {
     precondition(drawing.matches(red, scale: scale) == (seed == 0), "seed \(seed)")
   }
 }
+
+let blank = [UInt32](repeating: 0, count: blue.count)
+for name in ["empty", "flat"] {
+  let (record, _) = try VectorRecord.decode(Data(contentsOf: URL(fileURLWithPath: name)))
+  let drawing = Layers(record)
+  for scale in 1...3 {
+    precondition(drawing.matches(blank, scale: scale), "\(name) clip painted its target")
+  }
+  drawing.layers[0].mask = nil
+  precondition(!drawing.matches(blank, scale: 1), "nothing to hide")
+}
