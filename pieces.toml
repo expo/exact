@@ -1715,6 +1715,7 @@ grow = [
   [181, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [5, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
   [51, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
+  [2, "The AppKit window report passes on whether a screen reader runs."],
 ]
 
 [[piece]]
@@ -2661,6 +2662,7 @@ grow = [
   [10, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [30, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [56, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
+  [4, "The viewport keeps the last report of a screen reader."],
 ]
 
 [[piece]]
@@ -5361,6 +5363,7 @@ grow = [
   [6, "Keep thin AppKit box borders visible on small boxes and across display and zoom changes while avoiding redraws when the painted width stays the same."],
   [57, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [54, "An anchored popover can open beside a word and keep its full width when the available space changes."],
+  [165, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
 ]
 
 [[piece]]
