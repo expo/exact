@@ -1596,6 +1596,7 @@ grow = [
   [62, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
   [7, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
   [10, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
+  [335, "Apps can present named iPad menus whose groups, enabled states and keyboard shortcuts follow the visible buttons in the active window or dialog."],
 ]
 
 [[piece]]
