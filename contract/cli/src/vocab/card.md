@@ -25,22 +25,23 @@ filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
 first: first(xs) -> T?
 formatDate: formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
-formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
+formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
 formatDecimal: (cents to "12.34"; literal digits)
 formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
 formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 frame: (action)
 includes: s.includes(x) -> bool  (text or list)
-indexOf: s.indexOf(x) -> number
+indexOf: s.indexOf(x) -> number  (-1 for none)
 isEmpty: s.isEmpty() -> bool
 join: xs.join(sep) -> string
-length: s.length -> number
+length: s.length -> number  (text or list)
 map: xs.map(x => U) -> U[]
 measure: (action)
 parseNumber: (none for "12px")
 performanceNow: (ms since launch)
 rangeFrame: (action)
 reset: reset(r, url) -> Router
+round: (half up)
 slice: s.slice(start, end?) -> text|list
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
 t: t("key", name=value) -> string  (localized)
@@ -88,7 +89,7 @@ component App:
 
 ## how
 ### a second screen, a sheet
-A sheet is a route with `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
+Use routes. Sheets use `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
 ```contract
 routes nav:
   home "/":
@@ -116,7 +117,7 @@ main(navigationKey=`${top(nav).id}`, navigationBack="back"):
             image("symbol:checkmark")
 ```
 ### a confirmation
-`aria-label` is the question. Cancel has no `press`. An action opens it with `showModal(id)`.
+Confirm via `aria-label`. Use `press` + `command="close"`, omit `press` for Cancel. Open via `command="show-modal"` or `showModal(id)`.
 ```contract
 state n = 1
 action remove:
@@ -127,7 +128,7 @@ dialog#remove(role="alertdialog", aria-label="Delete it?"):
   button("Cancel", commandfor="remove", command="close")
 ```
 ### a timer
-`every(ms, act)` repeats, `after(ms, act)` runs once. `vocab timers` has `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+`every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers` for `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
 ```contract
 state now = 0
 task tick mount:
@@ -137,7 +138,7 @@ action step:
 text(`${now}`)
 ```
 ### keeping a value
-Root `state` ≤16 KB: number, string, bool, string enum, or an option/list of one. Records go in a source (`files-and-grants`).
+Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records in a source (`files-and-grants`).
 ```contract
 state units = "C" persist
 ```
@@ -173,7 +174,7 @@ column:
       text(e.message)
 ```
 ### a dated record
-Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday.
+Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday. Tests pin `epoch` and `time-zone`.
 ```contract
 type Time = { epochAtZero: number, utcOffset: number }
 state days = []
@@ -183,7 +184,7 @@ action log:
   days = days.concat([formatDate(at, time.utcOffset, "iso")])
 ```
 ### a test, and verify
-Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
+Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
 ```contract-test
 test "a pick survives a relaunch":
   tap "pick"

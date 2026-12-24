@@ -189,7 +189,7 @@ pub fn card() -> String {
         out += &format!("  {l}\n");
     }
     out += &format!("  {intrinsics}\n\n");
-    out += "tags: attributes; on events. Every tag also takes CSS styles and colour roles (`vocab <style>`)\n";
+    out += "tags: attributes; on events. Every tag also takes CSS style attributes and colour roles (`contract vocab <style>`)\n";
     for t in tag_lines() {
         // A tag with a positional value (`text "…"`, `image "…"`) is written with it.
         let names: Vec<String> = t
@@ -210,12 +210,12 @@ pub fn card() -> String {
     for (_, call) in part_calls() {
         out += &format!("  {call}\n");
     }
-    out += "\ntest steps (app.test.contract; docs/contract-grammar.md)\n";
+    out += "\ntest steps (app.test.contract, see contract/reference/docs/contract-grammar.md)\n";
     for s in steps() {
         out += &format!("  {s}\n");
     }
     out += &format!("\n{}\n\n", operations());
-    out += "how to\n";
+    out += "how (snippets compile)\n";
     for h in hows() {
         out += &format!("{}: {}\n", h.title, h.rule);
         for line in h.code.lines() {

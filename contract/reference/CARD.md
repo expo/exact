@@ -24,7 +24,7 @@ functions: call -> result
   xs.flat() -> T[]
   floor(n) -> number
   formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso") -> string
-  formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
+  formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
   formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
   formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits) -> string  (1,234.5; 26%)
   formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
@@ -32,10 +32,10 @@ functions: call -> result
   frame(id) -> Geometry  (action)
   go(router, location) -> Router
   s.includes(x) -> bool  (text or list)
-  s.indexOf(x) -> number
+  s.indexOf(x) -> number  (-1 for none)
   s.isEmpty() -> bool
   xs.join(sep) -> string
-  s.length -> number
+  s.length -> number  (text or list)
   xs.map(x => U) -> U[]
   max(a, b) -> number
   measure("id") -> Geometry  (action)
@@ -51,7 +51,7 @@ functions: call -> result
   replace(router, location) -> Router
   text.replaceAll(find, with) -> string
   reset(r, url) -> Router
-  round(n) -> number
+  round(n) -> number  (half up)
   searchParam(entry, name) -> string
   select(router, tabName) -> Router
   sharedFiles(entry, name) -> SharedFiles
@@ -69,9 +69,9 @@ functions: call -> result
   x.toString() -> string
   text.toUpperCase() -> string
   text.trim() -> string
-  pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
+  pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
-tags: attributes; on events. Every tag also takes CSS styles and colour roles (`vocab <style>`)
+tags: attributes; on events. Every tag also takes CSS style attributes and colour roles (`contract vocab <style>`)
   view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex; on press hover keydown keyup focus blur contextmenu dblclick
   text "…": markup; on selectionchange
   image "…": alt; on load
@@ -98,7 +98,7 @@ parts: use X from "exact:content"; an option is none or some(…)
   RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
   AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
 
-test steps (app.test.contract; docs/contract-grammar.md)
+test steps (app.test.contract, see contract/reference/docs/contract-grammar.md)
   expect refusal "saved"
   tap "id" (… contextmenu)
   type "id" "text", type "id" key "Enter"
@@ -120,8 +120,8 @@ ops: exact <verb> [web|ios] (target = test ID)
   test [web] [<file>] (hostless by default)
   no host: record · checkpoint · verify [--depth <n>] [--states <n>]
 
-how to
-a second screen, a sheet: A sheet is a route with `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
+how (snippets compile)
+a second screen, a sheet: Use routes. Sheets use `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
   routes nav:
     home "/":
       edit "/edit"
@@ -146,7 +146,7 @@ a second screen, a sheet: A sheet is a route with `navigationPresentation="modal
             text("New", role="heading")
             button(press=save, buttonStyle="bordered-prominent", aria-label="Save"):
               image("symbol:checkmark")
-a confirmation: `aria-label` is the question. Cancel has no `press`. An action opens it with `showModal(id)`.
+a confirmation: Confirm via `aria-label`. Use `press` + `command="close"`, omit `press` for Cancel. Open via `command="show-modal"` or `showModal(id)`.
   state n = 1
   action remove:
     n = 0
@@ -154,14 +154,14 @@ a confirmation: `aria-label` is the question. Cancel has no `press`. An action o
   dialog#remove(role="alertdialog", aria-label="Delete it?"):
     button("Delete", press=remove, destructive=true, commandfor="remove", command="close")
     button("Cancel", commandfor="remove", command="close")
-a timer: `every(ms, act)` repeats, `after(ms, act)` runs once. `vocab timers` has `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. See `vocab timers` for `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
   state now = 0
   task tick mount:
     every(1000, step)
   action step:
     now = performanceNow()
   text(`${now}`)
-keeping a value: Root `state` ≤16 KB: number, string, bool, string enum, or an option/list of one. Records go in a source (`files-and-grants`).
+keeping a value: Root `state` ≤16 KB (number/string/bool or option/list thereof). Store records in a source (`files-and-grants`).
   state units = "C" persist
 colour: Keep default accents and controls. Prefer `label`, `secondary-label`, `secondary-background`, `secondary-fill`, `system-red` over hex.
   main:
@@ -188,14 +188,14 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
         text("Loading…")
       Failed(e):
         text(e.message)
-a dated record: Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday.
+a dated record: Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday. Tests pin `epoch` and `time-zone`.
   type Time = { epochAtZero: number, utcOffset: number }
   state days = []
   resource time = exactTime() as shape Time
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])
-a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
+a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact test` runs them; `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
   test "a pick survives a relaunch":
     tap "pick"
     clock data
