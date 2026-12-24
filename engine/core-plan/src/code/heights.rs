@@ -1,78 +1,110 @@
-//! Authored alternatives for a line height whose live value is not enumerable.
-//! Only the existing closed-value and fixed-template proofs can close a binding.
+//! Authored operands of open line heights. These are candidates to link,
+//! never a proof that the live value is one of them.
 use super::{domain, MAX_CHOICE_DEPTH};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
-    format,
     rc::Rc,
     vec,
     vec::Vec,
 };
-use exact_plan::{BindingsRow, Code, Opcode as Op, Plan, SlotsId, Stdlib, Value};
+use exact_plan::{ActionsRow, BindingsRow, Code, Opcode as Op, Plan, SlotsId, Stdlib, Value};
 
-type Choices = Rc<Vec<Value>>;
+// A write range can overlap another range. Index physical writes once per
+// slot and visit each distinct body that writes it once.
+pub(super) struct Writers {
+    targets: Vec<u32>,
+    seen: BTreeSet<(u32, u32)>,
+}
 
-impl crate::LineHeights {
-    /// Authored alternatives and whether they cover every possible live value.
-    pub fn known(p: &Plan, b: &BindingsRow) -> (Vec<Value>, bool) {
-        Self::collect::<true>(p, b)
+impl Writers {
+    pub(super) fn new(p: &Plan, slot: SlotsId) -> Self {
+        let targets = p
+            .writes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, w)| (w.slot == slot).then_some(i as u32))
+            .collect();
+        Self {
+            targets,
+            seen: BTreeSet::new(),
+        }
     }
 
-    pub(crate) fn collect<const LINKED: bool>(p: &Plan, b: &BindingsRow) -> (Vec<Value>, bool) {
-        let mut values = Vec::new();
-        if super::guarded_values::<{ crate::GUARD_CALLS }>(p, b, |v| {
-            values.push(v);
-            Some(())
-        })
-        .is_some()
-        {
-            return (values, true);
-        }
-        if let Some(v) = crate::fixed_template(p, b) {
-            return (vec![v], true);
-        }
-        let known = if LINKED {
-            Self::fragments(p, b).0
-        } else {
-            Vec::new()
-        };
-        (known, false)
-    }
-
-    /// Only a scan that resolved every operand can account for partial words
-    /// in the source. This does not close the live binding.
-    pub fn fragments(p: &Plan, b: &BindingsRow) -> (Vec<Value>, bool) {
-        let mut reads = Reads {
-            remaining: (p.code_len() + p.actions.len() + p.writes.len()).saturating_mul(8),
-            ..Reads::default()
-        };
-        let Some(result) = reads.body(p, b.expr, None) else {
-            return Default::default();
-        };
-        (
-            Rc::unwrap_or_clone(result),
-            !reads.partial && reads.cycles == 0,
-        )
+    pub(super) fn includes(&mut self, action: &ActionsRow) -> bool {
+        let (range, code) = (action.writes, action.body);
+        let at = self.targets.partition_point(|&i| i < range.start);
+        self.targets
+            .get(at)
+            .is_some_and(|&i| i - range.start < range.len)
+            && self.seen.insert((code.offset, code.len))
     }
 }
 
-// Keep loads lazy so testing a guard or discarding a helper argument never
-// causes a walk of the writers of an unrelated slot.
-#[derive(Clone)]
-enum Input {
-    Unknown,
-    Values(Choices),
-    Load(bool, u32),
+type Choices = Vec<(Value, bool)>;
+
+impl crate::LineHeights {
+    /// A live pixel suffix already has a reader. Whole literals in other
+    /// expressions are linked separately.
+    pub fn needs_writers(p: &Plan, b: &BindingsRow) -> bool {
+        let Some(code) = domain::value_expr(p, b) else {
+            return false;
+        };
+        let bytes = p.code_at(code);
+        if crate::direct(&bytes, Op::LoadSlot).is_some() {
+            return true;
+        }
+        let mut pixels = false;
+        for i in super::Scan::instructions(&bytes) {
+            if i.op == Op::BindLocal || i.op == Op::Concat && !pixels {
+                return true;
+            }
+            pixels = i.op == Op::Str && p.str(exact_plan::StrId(i.args[0] as u32)) == "px";
+        }
+        false
+    }
+
+    /// Only a complete set of operands can account for a partial length
+    /// in the binding's own expression.
+    pub fn covers_fragments(p: &Plan, b: &BindingsRow) -> bool {
+        Self::needs_writers(p, b) && open(p, b).is_some_and(|(_, complete)| complete)
+    }
+}
+
+pub(super) fn open(p: &Plan, b: &BindingsRow) -> Option<(Choices, bool)> {
+    let code = domain::value_expr(p, b)?;
+    let mut reads = Reads {
+        remaining: (p.code_len() + p.actions.len() + p.writes.len()).saturating_mul(8),
+        ..Default::default()
+    };
+    if let Some(id) = crate::direct(&p.code_at(code), Op::LoadSlot) {
+        let values = reads.load(p, true, id)?;
+        return Some((Rc::unwrap_or_clone(values), !reads.partial));
+    }
+    let values = reads.body(p, code, None)?;
+    Some((values, !reads.partial))
 }
 
 #[derive(Default)]
 struct Reads {
     remaining: usize,
-    writers: Option<BTreeMap<u32, Rc<Vec<Code>>>>,
-    cache: BTreeMap<(bool, u32), Choices>,
-    active: BTreeSet<(bool, u32)>,
-    cycles: usize,
     partial: bool,
+    cycles: usize,
+    cache: BTreeMap<(bool, u32), Rc<Choices>>,
+    active: BTreeSet<(bool, u32)>,
+}
+
+// A guard or a discarded argument never needs its slot's writers.
+#[derive(Clone, PartialEq)]
+enum Input {
+    Load(bool, u32),
+    Values(Rc<Choices>),
+    Unknown,
+}
+
+#[derive(Default, Clone, PartialEq)]
+struct Path {
+    locals: Vec<Input>,
+    stack: Vec<Input>,
 }
 
 impl Reads {
@@ -81,206 +113,176 @@ impl Reads {
         Some(())
     }
 
-    fn writers(&mut self, p: &Plan, id: u32) -> Option<Rc<Vec<Code>>> {
-        if self.writers.is_none() {
-            self.charge(p.actions.len())?;
-            let mut index = BTreeMap::<_, Rc<Vec<Code>>>::new();
-            let mut ranges = BTreeSet::new();
-            let mut seen = BTreeSet::new();
-            for action in p.actions.iter() {
-                let (body, writes) = (action.body, action.writes);
-                if !ranges.insert((body.offset, body.len, writes.start, writes.len)) {
-                    continue;
-                }
-                self.charge(writes.len as usize)?;
-                for w in writes.iter() {
-                    let slot = p.write(w).slot.0;
-                    if seen.insert((slot, body.offset, body.len)) {
-                        Rc::make_mut(index.entry(slot).or_default()).push(body);
-                    }
-                }
-            }
-            self.writers = Some(index);
-        }
-        let bodies = self.writers.as_ref()?.get(&id).cloned().unwrap_or_default();
-        self.charge(bodies.len())?;
-        Some(bodies)
-    }
-
-    fn resolve(&mut self, p: &Plan, input: Input) -> Option<Choices> {
-        let key @ (slot, id) = match input {
-            Input::Values(values) => return Some(values),
+    fn resolve(&mut self, p: &Plan, input: Input) -> Option<Rc<Choices>> {
+        match input {
+            Input::Load(slot, id) => self.load(p, slot, id),
+            Input::Values(values) => Some(values),
             Input::Unknown => {
                 self.partial = true;
-                return Some(Choices::default());
+                Some(Rc::default())
             }
-            Input::Load(slot, id) => (slot, id),
-        };
-        if let Some(values) = self.cache.get(&key) {
-            return Some(values.clone());
+        }
+    }
+
+    fn load(&mut self, p: &Plan, slot: bool, id: u32) -> Option<Rc<Choices>> {
+        let key = (slot, id);
+        if let Some(result) = self.cache.get(&key) {
+            return Some(result.clone());
         }
         if self.active.len() == MAX_CHOICE_DEPTH || !self.active.insert(key) {
             self.cycles += 1;
-            return Some(Choices::default());
+            self.partial = true;
+            return Some(Rc::default());
         }
         let before = self.cycles;
-        let mut values = Choices::default();
+        let mut values = Vec::new();
         if slot && p.router != Some(SlotsId(id)) {
-            let row = p.slots.get(id as usize)?;
-            self.partial |= row.owner.is_some() || domain::external_slot(p, SlotsId(id));
-            values = self.body(p, row.init, None)?;
-            let mut writes = Vec::new();
-            for &body in self.writers(p, id)?.iter() {
-                let written = self.body(p, body, Some(id))?;
-                self.charge(written.len())?;
-                writes.extend_from_slice(&written);
+            let slot = SlotsId(id);
+            self.partial |= p.slot(slot).owner.is_some() || domain::external_slot(p, slot);
+            values = self.body(p, p.slot(slot).init, None)?;
+            self.charge(p.actions.len() + p.writes.len())?;
+            let mut writers = Writers::new(p, slot);
+            for action in p.actions.iter().filter(|a| writers.includes(a)) {
+                values.extend(self.body(p, action.body, Some(id))?);
             }
-            if !writes.is_empty() {
-                values = self.distinct(values.iter().chain(&writes))?;
-            }
-        } else if let Some(body) = domain::alternative_body(p, id).filter(|_| !slot) {
-            values = self.body(p, body, None)?;
+        } else if let Some(code) = domain::alternative_body(p, id).filter(|_| !slot) {
+            values = self.body(p, code, None)?;
         } else {
             self.partial = true;
         }
-        self.active.remove(&key);
-        // A read through an unfinished slot is only valid on this path.
-        if before == self.cycles {
-            self.cache.insert(key, values.clone());
-        }
-        Some(values)
-    }
-
-    // Identical writes still give a single prefix or suffix for concatenation.
-    fn distinct<'a>(&mut self, values: impl Iterator<Item = &'a Value>) -> Option<Choices> {
-        let mut seen = BTreeMap::new();
-        for v in values {
+        let mut seen = BTreeSet::new();
+        let mut distinct = Vec::new();
+        for (v, initial) in &values {
             self.charge(1 + v.text_len() / 32)?;
-            let key = (v.as_str(), v.as_number().map(f64::to_bits));
-            seen.entry(key).or_insert_with(|| v.clone());
+            if seen.insert((v.as_str(), v.as_number().map(f64::to_bits))) {
+                distinct.push((v.clone(), *initial));
+            }
         }
-        Some(Rc::new(seen.into_values().collect()))
+        self.active.remove(&key);
+        let result = Rc::new(distinct);
+        // A recursive read is valid only on the path that cut the cycle.
+        if before == self.cycles {
+            self.cache.insert(key, result.clone());
+        }
+        Some(result)
     }
 
     fn body(&mut self, p: &Plan, code: Code, writer: Option<u32>) -> Option<Choices> {
         self.charge(code.len as usize)?;
-        let mut locals = Vec::<Input>::new();
-        let mut stack = Vec::<Input>::new();
-        let mut branches = BTreeMap::new();
-        let mut joins = BTreeMap::<usize, Vec<Value>>::new();
-        let mut output = Vec::new();
         let bytes = p.code_at(code);
         let mut reader = exact_plan::bytes::Reader::new(&bytes);
+        let mut paths = vec![Path::default()];
+        let mut branches = BTreeMap::<usize, Vec<Path>>::new();
+        let mut output = Vec::new();
         while !reader.is_empty() {
-            let pc = reader.position();
+            if let Some(incoming) = branches.remove(&reader.position()) {
+                for path in incoming {
+                    if !paths.contains(&path) {
+                        (paths.len() < MAX_CHOICE_DEPTH).then_some(())?;
+                        paths.push(path);
+                    }
+                }
+            }
             let (op, [arg, ..]) = exact_core_eval::instruction(&mut reader).ok()?;
-            if let Some((saved, args)) = branches.remove(&pc) {
-                (locals, stack) = (saved, args);
-            }
-            if let Some(arms) = joins.remove(&pc) {
-                let last = self.resolve(p, stack.pop()?)?;
-                stack.push(Input::Values(
-                    self.distinct(arms.iter().chain(last.iter()))?,
-                ));
-            }
             let id = arg as usize;
-            match op {
-                Op::Str | Op::Number => {
-                    let v = domain::literal(p, op, arg)?;
-                    self.charge(v.text_len() / 32)?;
-                    stack.push(Input::Values(Rc::new(vec![v])));
-                }
-                Op::LoadSlot | Op::LoadDerive => {
-                    stack.push(Input::Load(op == Op::LoadSlot, id as u32))
-                }
-                Op::BindLocal => locals.push(stack.pop()?),
-                Op::DropLocal => {
-                    locals.pop()?;
-                }
-                Op::LoadLocal => stack.push(locals.get(id)?.clone()),
-                // Match retains the payload on the present arm and pops it on the absent arm.
-                Op::None => stack.push(Input::Values(Choices::default())),
-                Op::Some | Op::Unwrap => {}
-                Op::JumpIfFalse | Op::JumpIfNone => {
-                    if op == Op::JumpIfFalse {
+            if op == Op::Jump {
+                branches.entry(id).or_default().append(&mut paths);
+                continue;
+            }
+            if matches!(op, Op::Map | Op::Filter) {
+                reader.bytes(id.checked_sub(reader.position())?).ok()?;
+            }
+            for Path { locals, stack } in &mut paths {
+                match op {
+                    Op::Str | Op::Number => {
+                        let v = domain::literal(p, op, arg)?;
+                        self.charge(v.text_len() / 32)?;
+                        stack.push(Input::Values(Rc::new(vec![(v, true)])));
+                    }
+                    Op::LoadSlot | Op::LoadDerive => {
+                        stack.push(Input::Load(op == Op::LoadSlot, id as u32))
+                    }
+                    Op::BindLocal => locals.push(stack.pop()?),
+                    Op::DropLocal => {
+                        locals.pop()?;
+                    }
+                    Op::LoadLocal => stack.push(locals.get(id)?.clone()),
+                    // The absent arm pops the subject. Only the present arm
+                    // can use its payload as a length or a fragment.
+                    Op::None => stack.push(Input::Values(Rc::default())),
+                    Op::Some | Op::Unwrap | Op::JumpIfNone => {}
+                    Op::Return if writer.is_some() => {}
+                    Op::StoreSlot if writer != Some(id as u32) => {
                         stack.pop()?;
                     }
-                    self.charge(stack.len() + locals.len())?;
-                    branches.insert(id, (locals.clone(), stack.clone()));
-                }
-                Op::Jump => {
-                    if let Some(input) = stack.pop() {
-                        let top = self.resolve(p, input)?;
-                        self.charge(top.len())?;
-                        joins.entry(id).or_default().extend_from_slice(&top);
+                    Op::Pop | Op::JumpIfFalse => {
+                        stack.pop()?;
                     }
-                }
-                Op::StoreSlot if writer == Some(id as u32) => {
-                    let writes = self.resolve(p, stack.pop()?)?;
-                    self.charge(writes.len())?;
-                    output.extend_from_slice(&writes);
-                }
-                Op::StoreSlot | Op::Pop => {
-                    stack.pop()?;
-                }
-                Op::Return if writer.is_none() => return self.resolve(p, stack.pop()?),
-                Op::Return => break,
-                Op::Command
-                | Op::Send
-                | Op::Refresh
-                | Op::MoreResource
-                | Op::RetryResource
-                | Op::CallActionProp => stack.clear(),
-                Op::Concat => {
-                    let right = self.resolve(p, stack.pop()?)?;
-                    let left = self.resolve(p, stack.pop()?)?;
-                    let mut joined = Vec::new();
-                    // Charge every outer iteration even when the other option has no payload.
-                    self.charge(left.len())?;
-                    for a in left.iter() {
-                        for b in right.iter() {
-                            let len = a.text_len() + b.text_len();
-                            self.charge(1 + len / 32)?;
-                            if len > exact_plan::strings::MAX_STRING {
-                                return None;
+                    Op::Return | Op::StoreSlot => {
+                        let values = self.resolve(p, stack.pop()?)?;
+                        self.charge(values.len())?;
+                        output.extend(
+                            values
+                                .iter()
+                                .map(|(v, initial)| (v.clone(), writer.is_none() && *initial)),
+                        );
+                    }
+                    Op::Command
+                    | Op::Send
+                    | Op::Refresh
+                    | Op::MoreResource
+                    | Op::RetryResource
+                    | Op::CallActionProp => stack.clear(),
+                    Op::Concat => {
+                        let right = self.resolve(p, stack.pop()?)?;
+                        let left = self.resolve(p, stack.pop()?)?;
+                        let mut joined = Vec::new();
+                        self.charge(left.len())?;
+                        for (a, first) in left.iter() {
+                            for (b, second) in right.iter() {
+                                self.charge(1 + (a.text_len() + b.text_len()) / 32)?;
+                                let mut v = a.clone();
+                                exact_core_eval::op::join_text(&mut v, b.clone(), 0).ok()?;
+                                joined.push((v, *first && *second));
                             }
-                            let text = format!("{}{}", a.as_str()?, b.as_str()?);
-                            joined.push(Value::from(text));
                         }
+                        stack.push(Input::Values(Rc::new(joined)));
                     }
-                    stack.push(Input::Values(Rc::new(joined)));
-                }
-                op if op == Op::Neg || op == Op::Call && arg == Stdlib::ToString as u64 => {
-                    let mut values = self.resolve(p, stack.pop()?)?;
-                    self.charge(values.len())?;
-                    for v in Rc::make_mut(&mut values) {
-                        if let Value::Number(n) = v {
+                    op if op == Op::Neg || op == Op::Call && arg == Stdlib::ToString as u64 => {
+                        let mut values = self.resolve(p, stack.pop()?)?;
+                        self.charge(values.len())?;
+                        for (v, _) in Rc::make_mut(&mut values) {
                             *v = if op == Op::Neg {
-                                Value::Number(-*n)
+                                Value::Number(-v.as_number()?)
                             } else {
-                                Value::from(exact_num::js(*n))
+                                exact_core_eval::calls::text_of(v)?
                             };
                         }
+                        stack.push(Input::Values(values));
                     }
-                    stack.push(Input::Values(values));
-                }
-                op => {
-                    let count = match op {
-                        Op::Map | Op::Filter => {
-                            reader.bytes(id.checked_sub(reader.position())?).ok()?;
-                            1
-                        }
-                        Op::Call => Stdlib::from_wire(arg as u8)?.arity(),
-                        Op::Record => p.type_(exact_plan::TypesId(id as u32)).fields.len as usize,
-                        Op::List => id,
-                        Op::NativeProps => id.checked_mul(2)?,
-                        _ => exact_core_eval::fixed_inputs(op)?,
-                    };
-                    stack.truncate(stack.len().checked_sub(count)?);
-                    stack.push(Input::Unknown);
+                    _ => {
+                        let n = match op {
+                            Op::Map | Op::Filter => 1,
+                            Op::Call => Stdlib::from_wire(arg as u8)?.arity(),
+                            Op::Record => {
+                                p.type_(exact_plan::TypesId(id as u32)).fields.len as usize
+                            }
+                            Op::List => id,
+                            Op::NativeProps => id.checked_mul(2)?,
+                            _ => exact_core_eval::fixed_inputs(op)?,
+                        };
+                        stack.truncate(stack.len().checked_sub(n)?);
+                        stack.push(Input::Unknown);
+                    }
                 }
             }
+            if matches!(op, Op::JumpIfFalse | Op::JumpIfNone) {
+                for path in &paths {
+                    self.charge(path.stack.len() + path.locals.len())?;
+                }
+                branches.entry(id).or_default().extend_from_slice(&paths);
+            }
         }
-        Some(Rc::new(output))
+        Some(output)
     }
 }

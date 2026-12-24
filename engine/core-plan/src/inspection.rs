@@ -667,7 +667,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     };
                     let paint_ready =
                         paint && (!filter || SELECT & MOUNTED_STYLE != 0 && (closed || dynamic));
-                    let site_kind = computed::StyleSite::Direct(&links);
                     c.computed = !masked
                         && !edge_missing
                         && (!block || (!other_display && block_guard.is_some()))
@@ -677,7 +676,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint_ready)
                         && styles.is_some_and(|unit| {
-                            unit.prepare(p, &b, paint, None, site_kind).is_some()
+                            unit.prepare(p, &b, paint, None, links.style_column)
+                                .is_some()
                         });
                     has_computed |= c.computed;
                     if c.computed && block {

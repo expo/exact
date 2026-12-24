@@ -24,25 +24,15 @@ pub(crate) mod paint_values;
 #[path = "theme_batch.rs"]
 pub(crate) mod theme_batch;
 
-// A saved string can stay behind a guard. Mark it for rejection on publication
-// so admission can distinguish it from a missing reader in an older product.
-pub(super) fn height_case(d: Option<Declaration>, closed: bool) -> Option<Declaration> {
-    match d {
-        None | Some(Declaration::Invalid(_)) if !closed => {
-            Some(Declaration::Invalid(String::new()))
-        }
-        _ => d,
-    }
-}
-
-pub(super) fn line_height_reader(p: &Plan, linked: bool) -> &'static str {
-    match (linked, exact_core_plan::LineHeights::needs_theme(p)) {
-        (true, true) => "Some(exact_core_plan::LineHeights::linked::<true>())",
-        (true, false) => "Some(exact_core_plan::LineHeights::linked::<false>())",
-        (false, true) => {
-            "Some(exact_core_plan::LineHeights::with_theme(exact_core_plan::themed_line_height))"
-        }
-        (false, false) => "Some(exact_core_plan::LineHeights::PLAIN)",
+pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
+    if exact_core_plan::LineHeights::needs_theme(p) {
+        "Some(exact_core_plan::LineHeights::THEMED)"
+    } else if p.bindings.iter().any(|b| {
+        b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::needs_writers(p, &b)
+    }) {
+        "Some(exact_core_plan::LineHeights::PLAIN)"
+    } else {
+        "Some(exact_core_plan::LineHeights::LIVE)"
     }
 }
 
@@ -1269,8 +1259,6 @@ pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String
                     let kept = kept || branches(&code) && branches(&plan.code_at(body));
                     next.push((body, None, whole, kept));
                 }
-                // The height reader indexes slot writers and joins their fragments.
-                Opcode::LoadSlot if binding.is_style(StyleId::LineHeight) => continue,
                 Opcode::LoadSlot => {
                     next.push((plan.slot(SlotsId(id)).init, None, whole, true));
                     let bodies = plan.actions.iter().map(|action| action.body);

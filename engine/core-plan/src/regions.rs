@@ -1,7 +1,7 @@
 use super::sites::{selected_layout_kind, BindingKey};
 use super::support::{Field, Lower};
 use crate::vocab::{NodeType, StyleId as S};
-use crate::{Admission, AdmissionHost, AdmissionSite};
+use crate::{Admission, AdmissionHost, AdmissionSite, StyleColumn};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{any::Any, cell};
 use exact_core::keyed::{
@@ -13,11 +13,7 @@ use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_regions::template::{component_scopes, Template};
 use exact_plan::{BindingCache, NodesId, Plan, Value};
 
-pub(crate) type RegionStyles<'a> = (
-    &'a crate::StyleUnit,
-    StyleOf<Value>,
-    Option<crate::StyleColumn>,
-);
+pub(crate) type RegionStyles<'a> = (&'a crate::StyleUnit, StyleOf<Value>, Option<StyleColumn>);
 
 pub(crate) type RegionTemplate = fn(
     &Plan,
@@ -122,7 +118,7 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
             .ok_or("regions.style-binding.computed");
     }
     let unit = styles.map(|(unit, ..)| unit);
-    let site = crate::computed::StyleSite::Mounted(styles.and_then(|s| s.2));
+    let column = styles.and_then(|(_, _, column)| column);
     match crate::rule_of(b, columns) {
         Some(Lower::Metadata) => Ok(None),
         Some(Lower::ControlType) => {
@@ -132,7 +128,7 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
             if scalar {
                 return Ok(None);
             }
-            unit.and_then(|unit| unit.prepare(p, b, true, None, site))
+            unit.and_then(|unit| unit.prepare(p, b, true, None, column))
                 .map(|_| rule.field(b.written))
                 .ok_or("regions.style-binding.computed")
         }
@@ -149,10 +145,15 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
                     });
                     if closed.is_none()
                         && (super::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_some()
-                            // Regional line heights read live values through the mounted table.
-                            || (property == exact_core::style_ir::StylePropId::LINE_HEIGHT
-                                && unit.and_then(|u| u.baked).is_none())
-                            || unit.and_then(|u| u.prepare(p, b, false, None, site)).is_none())
+                            || unit
+                                .and_then(|u| {
+                                    if property == exact_core::style_ir::StylePropId::LINE_HEIGHT {
+                                        u.region_height(p, b, column)
+                                    } else {
+                                        u.prepare(p, b, false, None, column)
+                                    }
+                                })
+                                .is_none())
                     {
                         return Err("regions.style-binding.computed");
                     }
@@ -310,7 +311,7 @@ pub(super) fn check<const LISTS: bool, const ROWS: u32>(
         AdmissionHost,
         crate::StyleUnit,
         StyleOf<Value>,
-        Option<crate::StyleColumn>,
+        Option<StyleColumn>,
     )>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str> {

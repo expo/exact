@@ -160,22 +160,23 @@ fn a_size_the_source_writes_is_linked_whatever_chooses_it() {
     }
 }
 
-/// A calculated line height selects its host column even without a literal on another node.
+/// The host's column decides a theme length, and only a literal declaration asks for it.
 #[test]
-fn a_theme_length_behind_a_call_needs_a_column_reader() {
+fn a_theme_length_behind_a_call_is_refused_on_apple_hosts() {
     let value = "(tag.length > 8 ? \"space.sm\" : \"space.md\")";
     let plan = compile(value, "padding-top", "", "");
     let (mac, _) = exact_core_link::appkit_presenter_refusals(&plan, false);
     assert_eq!(mac.len(), 1);
     exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap_err();
     exact_core_link::emit_android(&plan).unwrap();
-    for other in ["20px", "space.sm"] {
+    // An open line height reads the words of literal declarations.
+    for (other, refused) in [("20px", 1), ("space.sm", 0)] {
         let value = format!(
             "(tag.length > 8 ? \" space.sm \" : \"20px\"):\n      column line-height=\"{other}\""
         );
         let plan = compile(&value, "line-height", "", "");
-        assert!(refusals(&plan).is_empty(), "{other}");
-        assert!(exact_core_link::emit(&plan).unwrap().contains("space.sm"));
+        let (mac, _) = exact_core_link::appkit_presenter_refusals(&plan, false);
+        assert_eq!(mac.len(), refused, "{other}");
     }
 }
 
@@ -413,7 +414,6 @@ fn an_app_that_reads_its_platform_can_keep_a_calculation_for_the_web() {
         for (property, web, own, refused) in [
             ("padding-top", "`calc(10vw + ${n}px)`", "`${n}px`", refused),
             ("height", &unheld, "`${n}px`", refused),
-            ("line-height", "`calc(10vw + ${n}px)`", "`${n}px`", refused),
             ("height", live, "`${n}px`", refused),
             // A product links every value of a closed choice before it can start.
             ("height", &unheld, "\"8px\"", 1),

@@ -95,12 +95,11 @@ impl Mounted {
             return None;
         }
         let (_, binding) = style_binding(&self.plan, row.bindings, prop, written)?;
-        let site = crate::computed::StyleSite::Mounted(column);
         if crate::code::Scan::scalar(&self.plan.code_at(binding.expr)).is_some()
             || (check_product
                 && prop != StylePropId::LINE_HEIGHT
                 && unit
-                    .prepare(&self.plan, &binding, false, None, site)
+                    .prepare(&self.plan, &binding, false, None, column)
                     .is_none())
         {
             return None;
@@ -110,13 +109,13 @@ impl Mounted {
             Literal::Str(s) => Value::str(s),
             Literal::Bool(b) => Value::Bool(b),
         };
-        let d = unit.reader(column)(&self.plan, &binding, &val)?;
-        if let Declaration::Set(v) = d {
-            if prop == StylePropId::LINE_HEIGHT && unit.missing_environment(prop, v).is_some() {
-                return None;
+        unit.reader(column)(&self.plan, &binding, &val).or_else(|| {
+            (prop == StylePropId::LINE_HEIGHT).then_some(())?;
+            match (unit.line_height?.open?)(&self.plan, &binding, &val)? {
+                Declaration::Set(v) if unit.missing_environment(prop, v).is_some() => None,
+                d => Some(d),
             }
-        }
-        Some(d)
+        })
     }
 }
 impl Baked for Mounted {
@@ -397,7 +396,6 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                 store(&raw)?;
             } else if forest && crate::code::Scan::scalar(&p.code_at(b.expr)).is_none() {
                 let unit = links.styles?;
-                let site = crate::computed::StyleSite::Mounted(links.style_column);
                 // A closed set of scalar numbers needs no mounted declarations.
                 if crate::code::guarded_values::<SELECT>(p, &b, |v| match v {
                     Value::Number(_) => scalar(prop, &v, unit.named).map(drop),
@@ -421,7 +419,9 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                         table.store((prop, b.written), &v, value)?;
                     }
                 } else if (links.product.is_some()
-                    && unit.prepare(p, &b, false, None, site).is_none())
+                    && unit
+                        .prepare(p, &b, false, None, links.style_column)
+                        .is_none())
                     || !crate::computed::open_style_supported(prop)
                     || crate::code::guarded_values::<SELECT>(p, &b, |_| Some(())).is_some()
                 {

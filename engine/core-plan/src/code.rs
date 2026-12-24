@@ -344,8 +344,6 @@ pub fn resource_evaluation_order(plan: &exact_plan::Plan) -> Result<Vec<usize>, 
         .collect())
 }
 
-mod heights;
-
 const MAX_CHOICE_DEPTH: usize = 32;
 
 mod domain {
@@ -742,10 +740,7 @@ mod domain {
             return None;
         }
         let row = p.slot(slot);
-        let height = b.is_style(StyleId::LineHeight);
-        if Some(slot) == p.router
-            || row.owner.is_some()
-            || ((height || strict_slots) && host_supplied(p, slot))
+        if Some(slot) == p.router || row.owner.is_some() || (strict_slots && host_supplied(p, slot))
         {
             return None;
         }
@@ -755,31 +750,18 @@ mod domain {
             _ => return None,
         };
         add(literal(p, initial.0, initial.1)?)?;
-        // A write range can be shared or overlap another range. Locate the target
-        // in the physical table once, then read each distinct body at most once.
-        let targets = height.then(|| {
-            p.writes
-                .iter()
-                .enumerate()
-                .filter_map(|(i, w)| (w.slot == slot).then_some(i as u32))
-                .collect::<BTreeSet<_>>()
-        });
-        let mut seen = BTreeSet::new();
         let mut literals = BTreeSet::new();
+        let mut heights = b
+            .is_style(StyleId::LineHeight)
+            .then(|| super::heights::Writers::new(p, slot));
         let mut remaining = p.code_len();
         'writers: for action in p.actions.iter() {
-            let (body, writes) = (action.body, action.writes);
-            if let Some(targets) = &targets {
-                if targets
-                    .range(writes.start..writes.start + writes.len)
-                    .next()
-                    .is_none()
-                    || !seen.insert((body.offset, body.len))
-                {
+            if let Some(writers) = &mut heights {
+                if !writers.includes(&action) {
                     continue;
                 }
-                remaining = remaining.checked_sub(body.len as usize)?;
-            } else if !writes.iter().any(|i| p.write(i).slot == slot) {
+                remaining = remaining.checked_sub(action.body.len as usize)?;
+            } else if !action.writes.iter().any(|i| p.write(i).slot == slot) {
                 continue;
             }
             let code = p.code_at(action.body);
@@ -813,13 +795,13 @@ mod domain {
                 }
                 if op == Opcode::StoreSlot && args[0] == u64::from(slot.0) {
                     let (op, arg) = last.take()?;
-                    if !height || ((op, arg) != initial && literals.insert((op as u8, arg))) {
+                    if heights.is_none()
+                        || ((op, arg) != initial && literals.insert((op as u8, arg)))
+                    {
                         add(literal(p, op, arg)?)?;
                     }
                 }
-                if !height || op != Opcode::DropLocal {
-                    last = Some((op, args[0]));
-                }
+                last = Some((op, args[0]));
             }
         }
         Some(())
@@ -1039,59 +1021,95 @@ pub fn closed_values(
     domain::values::<0>(p, b, None, false, false, add)
 }
 
-/// A helper can construct a fixed CSS expression after lowering its arguments
-/// to locals. Evaluate only straight-line templates with the plan's own text
-/// conversions. The emitted guard still compares the entire runtime string.
-pub fn fixed_template(
-    p: &exact_plan::Plan,
-    b: &exact_plan::BindingsRow,
-) -> Option<exact_plan::Value> {
-    use exact_core_eval::{op, Scope, Step, Trap};
-    use exact_plan::{Opcode, Stdlib, Value};
-    struct Closed;
-    impl Scope for Closed {
-        fn slot(&mut self, _: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap> {
-            Err(Trap::Malformed { pc })
-        }
-        fn executable(&self, _: u32) -> Option<alloc::rc::Rc<[Step]>> {
-            None
-        }
-        fn cut(&self, _: Option<u32>) -> Option<u16> {
-            None
-        }
-    }
-    let code = p.code_at(b.expr);
-    let mut reader = exact_plan::bytes::Reader::new(&code);
-    let mut steps = Vec::new();
-    let mut joined = false;
-    while !reader.is_empty() {
-        let pc = reader.position();
-        let (opcode, [mut operand, ..]) = exact_core_eval::instruction(&mut reader).ok()?;
-        // Select only the template instructions. A product never links the dynamic resolver.
-        let run: fn(&mut exact_core_eval::Frame<'_>, &Step) -> Result<(), Trap> = match opcode {
-            Opcode::Number => op::number,
-            Opcode::Str => op::string,
-            Opcode::BindLocal => op::bind,
-            Opcode::LoadLocal => op::local,
-            Opcode::DropLocal => op::drop_local,
-            Opcode::Neg => op::neg,
-            Opcode::Return => op::finish,
-            Opcode::Call if operand == Stdlib::ToString as u64 => {
-                operand = Stdlib::ToString.arity() as u64;
-                exact_core_eval::calls::to_string
+#[derive(Default)]
+struct Template {
+    locals: Vec<exact_plan::Value>,
+    stack: Vec<exact_plan::Value>,
+    joined: bool,
+}
+
+impl Template {
+    fn step(&mut self, p: &Plan, op: Opcode, arg: u64) -> Option<()> {
+        use exact_plan::Value;
+        let value = match op {
+            Opcode::BindLocal => {
+                self.locals.push(self.stack.pop()?);
+                return Some(());
+            }
+            Opcode::DropLocal => {
+                self.locals.pop()?;
+                return Some(());
+            }
+            Opcode::LoadLocal => self.locals.get(arg as usize)?.clone(),
+            Opcode::Str => Value::str(p.strings.get(arg as usize)?),
+            Opcode::Number => Value::Number(f64::from_bits(arg)),
+            Opcode::Neg => Value::Number(-self.stack.pop()?.as_number()?),
+            Opcode::Call if arg == Stdlib::ToString as u64 => {
+                exact_core_eval::calls::text_of(&self.stack.pop()?)?
             }
             Opcode::Concat => {
-                joined = true;
-                op::concat
+                let right = self.stack.pop()?;
+                exact_core_eval::op::join_text(self.stack.last_mut()?, right, 0).ok()?;
+                self.joined = true;
+                return Some(());
             }
             _ => return None,
         };
-        steps.push(Step { run, pc, operand });
+        self.stack.push(value);
+        Some(())
     }
-    if !joined {
-        return None;
+
+    fn result(code: &[u8], p: &Plan) -> Option<exact_plan::Value> {
+        let mut template = Self::default();
+        let mut reader = exact_plan::bytes::Reader::new(code);
+        while !reader.is_empty() {
+            let (op, [arg, ..]) = exact_core_eval::instruction(&mut reader).ok()?;
+            if op == Opcode::Return && reader.is_empty() && template.joined {
+                return template.stack.pop();
+            }
+            template.step(p, op, arg)?;
+        }
+        None
     }
-    exact_core_eval::run(&steps, p, &mut Closed).ok()
+}
+
+pub fn fixed_template(p: &Plan, b: &BindingsRow) -> Option<exact_plan::Value> {
+    Template::result(&p.code_at(b.expr), p)
+}
+
+mod heights;
+
+impl crate::LineHeights {
+    /// Visit the known values, marking those that can be selected at mount.
+    /// A restored slot or a computed write leaves the domain open.
+    pub fn known(p: &Plan, b: &BindingsRow) -> Option<(Vec<(exact_plan::Value, bool)>, bool)> {
+        Self::choices::<true>(p, b)
+    }
+
+    pub(crate) fn choices<const WRITERS: bool>(
+        p: &Plan,
+        b: &BindingsRow,
+    ) -> Option<(Vec<(exact_plan::Value, bool)>, bool)> {
+        let mut values = Vec::new();
+        if guarded_values::<{ crate::GUARD_CALLS }>(p, b, |v| {
+            values.push((v, true));
+            Some(())
+        })
+        .is_some()
+        {
+            return Some((values, true));
+        }
+        if let Some(value) = fixed_template(p, b) {
+            return Some((alloc::vec![(value, true)], true));
+        }
+        if !Self::needs_writers(p, b) {
+            return Some((Vec::new(), false));
+        }
+        if !WRITERS {
+            return None;
+        }
+        heights::open(p, b).map(|(values, _)| (values, false))
+    }
 }
 
 /// [`closed_values`] with the selected guard calls and display option matches.
@@ -1103,7 +1121,9 @@ pub(crate) fn guarded_values<const SELECT: u32>(
     let position = const { crate::links::positions(SELECT) }
         && b.is_style(crate::vocab::StyleId::PositionType)
         && crate::literal_value(p, b).is_none();
-    let strict_slots = position || b.is_style(crate::vocab::StyleId::Filter);
+    let strict_slots = position
+        || b.is_style(crate::vocab::StyleId::Filter)
+        || b.is_style(crate::vocab::StyleId::LineHeight);
     domain::values::<SELECT>(p, b, None, position, strict_slots, add)
 }
 

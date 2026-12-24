@@ -39,7 +39,6 @@ fn shared_write_ranges_retain_closed_calculated_heights() {
         Some(())
     })
     .unwrap();
-    assert_eq!(values.len(), 2);
     assert_eq!(values, ["20px", "calc(3rem + 2px)"].map(Value::str));
 
     // A second entry point shares the suffix after the first numeric store.
@@ -47,9 +46,9 @@ fn shared_write_ranges_retain_closed_calculated_heights() {
     body.offset += 14;
     body.len -= 14;
     let plan = Plan::decode(&plan.encode()).unwrap();
-    let (choices, closed) = LineHeights::known(&plan, &height(&plan));
+    let (choices, closed) = LineHeights::known(&plan, &height(&plan)).unwrap();
     assert!(!closed);
-    assert!(choices.contains(&Value::str("calc(3rem + 2px)")));
+    assert!(choices.contains(&(Value::str("calc(3rem + 2px)"), false)));
 }
 
 #[test]
@@ -75,12 +74,12 @@ fn action_only_fragments_supply_both_height_choices_after_mount() {
 "#
         ))
         .unwrap();
-        let (values, closed) = LineHeights::known(&plan, &height(&plan));
+        let (values, closed) = LineHeights::known(&plan, &height(&plan)).unwrap();
         assert!(!closed);
-        assert!(values.contains(&Value::str("20px")));
+        assert!(values.contains(&(Value::str("20px"), true)));
         let linked = exact_core_link::emit(&plan).unwrap();
         for word in ["calc(2rem + 6px)", "calc(2rem + 2px)"] {
-            assert!(values.contains(&Value::str(word)), "{expr}");
+            assert!(values.contains(&(Value::str(word), false)), "{expr}");
             assert!(linked.contains(word), "missing {word}");
         }
     }
@@ -104,10 +103,9 @@ fn optional_prefixes_join_each_suffix_only_when_present() {
 "#
         ))
         .unwrap();
-        let (values, complete) = LineHeights::fragments(&plan, &height(&plan));
-        assert!(complete);
+        let (values, _) = LineHeights::known(&plan, &height(&plan)).unwrap();
         if actions.is_empty() {
-            assert_eq!(values, [Value::str("20px")]);
+            assert_eq!(values, [(Value::str("20px"), true)]);
             continue;
         }
         let linked = exact_core_link::emit(&plan).unwrap();
@@ -125,4 +123,50 @@ fn optional_prefixes_join_each_suffix_only_when_present() {
             }
         }
     }
+}
+
+#[test]
+fn distinct_writers_can_share_a_literal() {
+    let plan = contract::compile(
+        r#"component App:
+  state height = "20px"
+  state count = 0
+  action up:
+    count = 1
+    height = "28px"
+  action down:
+    count = 0
+    height = "28px"
+  action reset:
+    height = "20px"
+  view:
+    text "A" line-height=height
+"#,
+    )
+    .unwrap();
+    let (values, closed) = LineHeights::known(&plan, &height(&plan)).unwrap();
+    assert!(closed);
+    assert_eq!(values, ["20px", "28px"].map(|v| (Value::str(v), true)));
+}
+
+#[test]
+fn a_written_suffix_completes_a_calculation_in_the_host_column() {
+    let plan = contract::compile(
+        r#"component App:
+  state suffix = "2px)"
+  action change:
+    suffix = "space.md)"
+  view:
+    text "A" line-height=("calc(2rem + " + suffix)
+"#,
+    )
+    .unwrap();
+    let mut recorded = Vec::new();
+    exact_core_link::each_uikit_style(&plan, &mut |_, key| recorded.push(key.to_owned())).unwrap();
+    assert!(
+        recorded.iter().any(|k| k.contains("calc(2rem + space.md)")
+            && k.contains("Ios")
+            && k.contains("Op::Sum")),
+        "{recorded:?}"
+    );
 }

@@ -3,7 +3,8 @@ use super::*;
 struct Leading;
 impl exact_scene::text::StyledPlatform for Leading {
     fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
-        Metrics::new(24., request.runs[0].style.line_height.unwrap_or(24.), 9.)
+        let height = request.runs[0].style.line_height.unwrap_or(24.);
+        Metrics::new(24., height, height.min(9.))
     }
 }
 
@@ -103,19 +104,7 @@ fn pixel_line_height_mounts_without_other_style_tables() {
     .unwrap();
     let sizes = [(30.015625, 15.0096), (40., 20.), (40.5, 20.25)];
     check(CoreEngine::new(&plan, 7, host()).unwrap(), None, sizes);
-    // The initializer never reaches the hidden row. Product admission must not
-    // interpret the action bodies and offer every candidate to the live reader.
-    const LIVE: Links = Links {
-        styles: Some(&exact_core_plan::StyleUnit {
-            parse: |p, b, v| {
-                assert_ne!(v.as_str(), Some("0px"));
-                (LINKS.styles.unwrap().parse)(p, b, v)
-            },
-            ..*LINKS.styles.unwrap()
-        }),
-        ..LINKS
-    };
-    check(product!(plan, LIVE), None, sizes);
+    check(product!(plan, LINKS), None, sizes);
     assert_ne!(LINKS.selection() & MOUNTED_STYLE, 0);
     assert_eq!(WITHOUT.selection() & MOUNTED_STYLE, 0);
     const MISSING_READER: Links = Links {
@@ -442,7 +431,7 @@ fn live_line_height_keeps_linked_calculations_and_theme_tokens() {
         "/linked-leading.plan"
     )))
     .unwrap();
-    fn check(mut engine: impl Engine) {
+    fn check(mut engine: impl Engine, generated: bool) {
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
         drain_scene(&mut engine, &mut scene);
@@ -457,7 +446,7 @@ fn live_line_height_keeps_linked_calculations_and_theme_tokens() {
                     Verdict::Accepted
                 );
             } else if i > 1 {
-                if i == 5 {
+                if generated && i == 5 {
                     let node = find(&mut engine, "broken");
                     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
                     assert_eq!(engine.run(), Verdict::CommitRefused);
@@ -476,8 +465,8 @@ fn live_line_height_keeps_linked_calculations_and_theme_tokens() {
             }
         }
     }
-    check(CoreEngine::new(&plan, 7, host()).unwrap());
-    check(product!(plan, LINKS));
+    check(CoreEngine::new(&plan, 7, host()).unwrap(), false);
+    check(product!(plan, LINKS), true);
 }
 
 #[test]
@@ -717,6 +706,98 @@ fn linked_line_height_reads_the_current_column_and_theme() {
 }
 
 #[test]
+fn helper_height_uses_the_host_column_when_the_row_appears() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/helper-write-leading.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/helper-write-leading.plan"
+    )))
+    .unwrap();
+    fn verify(mut engine: impl Engine, spacing: f32, large: f32) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        drain_scene(&mut engine, &mut scene);
+        let direct = find(&mut engine, "direct");
+        assert_eq!(scene.item(direct).unwrap().node.height, 26.);
+        for (height, other) in [(spacing, large), (8., 28.), (38., 28.)] {
+            let node = find(&mut engine, "go");
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted, "expected {height}");
+            drain_scene(&mut engine, &mut scene);
+            let choice = find(&mut engine, "choice");
+            assert_eq!(scene.item(choice).unwrap().node.height, other);
+            for id in [direct, find(&mut engine, "mounted")] {
+                assert_eq!(scene.item(id).unwrap().node.height, height);
+            }
+        }
+    }
+    for (column, spacing, large) in [
+        (StyleColumn::Mac, 10., 20.),
+        (StyleColumn::Ios, 16., 20.),
+        (StyleColumn::Material, 16., 24.),
+    ] {
+        let inputs = || HostInputs { column, ..host() };
+        verify(CoreEngine::new(&plan, 7, inputs()).unwrap(), spacing, large);
+        verify(
+            CoreEngine::<
+                { LINKS.data.is_some() },
+                { edits(&LINKS) },
+                { routes(&LINKS) },
+                { LINKS.selection() },
+            >::product(&plan, 7, inputs(), LINKS.in_column(column))
+            .unwrap(),
+            spacing,
+            large,
+        );
+    }
+    const OTHER: Links = include!(concat!(env!("OUT_DIR"), "/helper-write-leading.without.rs"));
+    const STALE: Links = Links {
+        styles: Some(&exact_core_plan::StyleUnit {
+            metric: OTHER.styles.unwrap().metric,
+            ..*LINKS.styles.unwrap()
+        }),
+        ..LINKS
+    };
+    refuses_incomplete::<{ LINKS.selection() }>(&plan, STALE);
+}
+
+#[test]
+fn a_restored_height_survives_invalid_literal_and_computed_writes() {
+    use exact_plan::{SlotsId, Value};
+    struct Saved;
+    impl exact_core_plan::RootSettings for Saved {
+        fn load(&self, _: &Plan, _: SlotsId) -> Option<Value> {
+            Some(Value::str("20px"))
+        }
+
+        fn save(&self, _: &Plan, _: SlotsId, _: &Value) {
+            panic!("a refused height reached storage")
+        }
+    }
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/open-write-leading.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/open-write-leading.plan"
+    )))
+    .unwrap();
+    assert!(LINKS.styles.is_some());
+    let mut engine = product!(plan, LINKS);
+    engine.set_root_settings(std::sync::Arc::new(Saved));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    drain_scene(&mut engine, &mut scene);
+    let letter = find(&mut engine, "letter");
+    assert_eq!(scene.row::<exact_scene::Font>(letter).unwrap().0.size, 20.);
+    for id in ["known", "live"] {
+        let node = find(&mut engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::CommitRefused, "{id}");
+        drain_scene(&mut engine, &mut scene);
+        assert_eq!(scene.item(letter).unwrap().node.height, 20.);
+    }
+}
+
+#[test]
 fn action_only_fragments_and_captured_choices_reach_direct_and_mounted_text() {
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/fragment-leading.with.rs"));
     let plan = Plan::decode(include_bytes!(concat!(
@@ -765,52 +846,4 @@ fn action_only_fragments_and_captured_choices_reach_direct_and_mounted_text() {
     }
     const STALE: Links = include!(concat!(env!("OUT_DIR"), "/fragment-leading.without.rs"));
     refuses_incomplete::<{ LINKS.selection() }>(&plan, STALE);
-}
-
-#[test]
-fn invalid_live_height_refuses_only_when_published() {
-    use exact_core_plan::{boot_linked, style_refusal, ActionError};
-    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/invalid-leading.with.rs"));
-    let plan = Plan::decode(include_bytes!(concat!(
-        env!("OUT_DIR"),
-        "/invalid-leading.plan"
-    )))
-    .unwrap();
-    let space = exact_core::layout_seam::Constraints::new(320 * 64, 640 * 64);
-    let generated = boot_linked::<{ LINKS.data.is_some() }, { LINKS.selection() }>(
-        &plan,
-        1,
-        space,
-        "/",
-        0.,
-        LINKS.in_column(StyleColumn::Ios),
-    )
-    .unwrap();
-    verify(&plan, generated);
-    verify(
-        &plan,
-        exact_core_link::boot(&plan, 1, space, StyleColumn::Ios).unwrap(),
-    );
-
-    fn verify<const DATA: bool, const SELECT: u32>(
-        plan: &Plan,
-        mut session: exact_core_plan::Session<DATA, SELECT>,
-    ) {
-        let initial = session.reader().epoch();
-        for (action, target) in [(0, "direct"), (1, "row")] {
-            let error = session
-                .action(exact_plan::ActionsId(action), &[])
-                .unwrap_err();
-            let ActionError::MalformedStyle { binding } = error else {
-                panic!("{target}: {error:?}")
-            };
-            let message = style_refusal(plan, binding);
-            assert!(
-                message.contains("line-height") && message.contains(target),
-                "{message}"
-            );
-            assert!(!message.contains("33554432") && !message.contains("40.px"));
-            assert_eq!(session.reader().epoch(), initial);
-        }
-    }
 }
