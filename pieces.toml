@@ -47,6 +47,7 @@ grow = [
   [126, "Validate finite route domains and match their slugs, literal neighbors and retired redirects."],
   [9, "Keep literal path reservations opt-in for dynamic routes."],
   [32, "Check literal reservations in the compiler and route table and omit a shadowed ancestor on cold entry (LLP 1212 D1)."],
+  [4, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
@@ -596,6 +597,7 @@ grow = [
   [45, "The Windows CLI reports iOS source errors before host requirements, redacts signing inputs and preserves release constraints in offline archive checks."],
   [9, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
   [195, "Building an app for Windows replaces only folders and archives that an earlier build made, keeps the last release when an archive fails, refuses names that Windows reserves, and follows every file an app imports."],
+  [11, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
 ]
 
 [[piece]]
@@ -1591,6 +1593,9 @@ grow = [
   [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
   [16, "An iOS app can open a picker from full-screen page content or a painted popover on a sheet and receive the result on the originating page."],
   [19, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [62, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
+  [7, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
+  [10, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
 ]
 
 [[piece]]
@@ -2493,6 +2498,9 @@ grow = [
   [272, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
   [5, "An Android select opens the system menu and delivers the choice."],
   [7, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [44, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
+  [505, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
+  [9, "Move the run-time link tables out of the core link library file. A source file holds at most 1,500 lines. engine/core-link/src/lib.rs had 1,497 on main, so the next change to it could not land."],
 ]
 
 [[piece]]
@@ -5138,6 +5146,8 @@ grow = [
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [166, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
+  [1, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
 ]
 
 [[piece]]

@@ -52,6 +52,8 @@ struct Interface {
 
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
+#[path = "../../packages/translation/src/schema.rs"]
+pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
 
@@ -655,7 +657,13 @@ const UNSUBSCRIBE: &str = "unsubscribePush";
 /// for target checks and exclude the provider from app source discovery.
 pub fn provider_interface(id: &str) -> &str {
     match id.strip_prefix("local/") {
-        Some(name @ (media::PACKAGE_ID | NOTIFICATIONS | MAPS | browser::PACKAGE_ID)) => name,
+        Some(
+            name @ (media::PACKAGE_ID
+            | NOTIFICATIONS
+            | MAPS
+            | browser::PACKAGE_ID
+            | translation::PACKAGE_ID),
+        ) => name,
         _ => id,
     }
 }
@@ -664,21 +672,32 @@ pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
 }
 
-/// Calls that need a standalone provider, with the remedy for other iOS products.
+/// Declared operation and package ID for calls that require a standalone Apple provider.
+/// Collection plans retain the public ID. Bound calls use the local provider namespace.
+pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (&str, &str)> {
+    plan.modules.iter().filter_map(|m| {
+        let id = plan.str(m.package);
+        let name = plan.str(m.declared);
+        match provider_interface(id) {
+            browser::PACKAGE_ID | translation::PACKAGE_ID => Some((name, id)),
+            media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
+            _ => None,
+        }
+    })
+}
+
+/// The refusal of each such call, with the remedy for other iOS products.
 pub fn standalone_ios_refusals(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = (String, String)> + '_ {
-    plan.modules.iter().filter_map(|call| {
-        let package = provider_interface(plan.str(call.package));
-        let name = plan.str(call.declared);
-        let standalone = package == browser::PACKAGE_ID
-            || package == media::PACKAGE_ID && media::VIDEO_CALLS.contains(&name);
-        standalone.then(|| {
-            (
-                format!("{name} from {package} requires a standalone UIKit app"),
-                format!("Use {name} without collections, Canvas drawers or worlds."),
-            )
-        })
+    standalone_apple_calls(plan).map(|(name, id)| {
+        (
+            format!(
+                "{name} from {} requires a standalone UIKit app",
+                provider_interface(id)
+            ),
+            format!("Use {name} without collections, Canvas drawers or worlds."),
+        )
     })
 }
 
@@ -698,6 +717,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
+            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
