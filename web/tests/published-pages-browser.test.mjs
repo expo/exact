@@ -1,104 +1,13 @@
-import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
-import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {importMap, policyOf} from './route-loading/publication-host.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {expect, test} from 'bun:test';
+import {join} from 'node:path';
+import {doubled, heading, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
-const root = resolve(import.meta.dir, '../..');
-let browser, dir;
+const {newPage, publish, published} = publishedPages();
 
-beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'exact-published-pages-'));
-  browser = await suiteBrowser();
-});
-afterAll(async () => {
-  await browser?.close();
-  if (dir) rmSync(dir, {recursive: true, force: true});
-});
-
-function publish(name, source, dev, flags = []) {
-  const app = join(dir, name), out = join(app, dev ? 'development' : 'release');
-  mkdirSync(app, {recursive: true});
-  copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
-  writeFileSync(join(app, 'app.contract'), source);
-  const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
-    '--out', out, '--json', ...(dev ? ['--dev'] : []), ...flags], {cwd: root});
-  expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
-  return {site: out, regions: JSON.parse(build.stdout.toString()).result.regions};
-}
-
-// A null path lets the check mount the published HTML itself.
-function published(title, name, source, path, check, {flags, shell} = {}) {
-  test(title, async () => {
-    for (const dev of [false, true]) {
-      const {site} = publish(name, source, dev, flags);
-      const server = path && Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
-        const {pathname} = new URL(request.url);
-        const document = shell && pathname === path ? shell : join(pathname, 'index.html');
-        const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : document));
-        return await file.exists() ? new Response(file) : new Response(null, {status: 404});
-      }});
-      const context = await browser.newContext(), page = await context.newPage(), errors = [];
-      page.setDefaultTimeout(5000);
-      page.on('pageerror', error => errors.push(error.message));
-      try {
-        if (path) await page.goto(new URL(path, server.url).href);
-        await check(page, dev ? 'development' : 'release',
-          path ? undefined : await Bun.file(join(site, 'index.html')).text());
-        expect(errors).toEqual([]);
-      } finally {
-        await context.close();
-        server?.stop(true);
-      }
-    }
-  }, 120000);
-}
-
-const text = (page, id) => page.getByTestId(id).textContent();
-const press = (page, name) => page.getByRole('button', {name, exact: true}).click();
-const heading = (page, name) => page.getByRole('heading', {name, exact: true}).waitFor();
-const rows = page => page.getByTestId('row').allTextContents();
-
-// A release gives a route its own file only when that saves enough.
-const prose = Array.from({length: 45}, (_, i) =>
-  `        text "Paragraph ${i}, long enough for a route to get a file of its own."`).join('\n');
-const sections = (shared, second) => `
-component App:
-  state count = 0
-  action next:
-    count = count + 1
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    column navigationKey=\`\${top(nav).id}\` navigate=follow:
-${shared}
-      if top(nav).name == "home":
-        h1 "Home"
-        link "Second" href="/second"
-        button "Next" press=next
-        text \`\${count}\` testId="count"
-${prose}
-      if top(nav).name == "second":
-        h1 "Second"
-        link "Home" href="/"
-        button "Next" press=next
-${second}
-${prose}
-`;
-const requested = `routes nav:
-  home "/"
-  second "/second" render=request
-  notfound render=build
-`;
 const depth = '      text `Depth ${depth(nav)}`';
 const repeated = `        for i in range(3) key=i:
           text \`\${count}\` testId="row"`;
-
 const boxed = `        column:\n${repeated.replaceAll(/^/gm, '  ')}`;
-const tabbed = routes => routes.replace('home', 'tab home').replace('second', 'tab second');
-const doubled = source => source.replace('  action next', '  derive double = count * 2\n  action next');
 const mark = `component Mark(words: string):
   view:
     text words testId="row"
@@ -497,6 +406,158 @@ ${lines('              ')}
     await page.waitForFunction(() => scrollY === 400);
   });
 
+// The second address is known only when the link is followed.
+for (const [name, address] of [['', 'url'], [' of a chosen address', 'n > 0 ? "/about" : url']]) published(
+  `a page under an overlay${name} keeps its place`, `page-overlay${name.length}`, `routes nav:
+  feed "/" render=build
+  photo "/photo/:id" render=request
+  about "/about" render=build
+  notfound render=build
+
+component App:
+  state n = 0
+  state tab = "all"
+  action follow(url: string):
+    nav = go(nav, ${address})
+  action count:
+    n = n + 1
+  action other:
+    tab = tab == "all" ? "mine" : "all"
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "about":
+        scroll document flex=1 min-height=0 inert=true:
+          for i in range(100) key=i:
+            text \`About \${i}\` height=20
+      else:
+        for name in ["all", "mine"] key=name:
+          column role="tabpanel" display=(tab == name ? "flex" : "none"):
+            scroll document height="100%" inert=(top(nav).name == "photo"):
+              button \`Count \${n}\` press=count
+              button "Other" press=other
+              link "Photo" href="/photo/1"
+              link "About" href="/about"
+              for i in range(100) key=i:
+                text \`Feed \${i}\` height=20
+`, '/',
+  async page => {
+    const follow = name => page.getByRole('link', {name}).evaluate(node => node.click());
+    const settle = (path, shown) => page.waitForFunction(([path, shown]) => location.pathname === path &&
+      [...document.querySelectorAll(shown)].some(node => node.getClientRects().length), [path, shown])
+      .then(() => page.evaluate(() => new Promise(done => requestAnimationFrame(() =>
+        requestAnimationFrame(() => done(scrollY))))));
+    const photo = () => settle('/photo/1', '[inert] button'), feed = () => settle('/', ':not([inert]) > button');
+    await page.evaluate(() => scrollTo(0, 500));
+    // About is inert too, but it is another page.
+    await follow('About');
+    expect(await settle('/about', '[inert]:not(:has(button))')).toBe(0);
+    await page.goBack();
+    expect(await feed()).toBe(500);
+    await follow('Photo');
+    expect(await photo()).toBe(500);
+    await page.goBack();
+    expect(await feed()).toBe(500);
+    // The app shows its other feed without a move of the session.
+    await page.getByRole('button', {name: 'Other'}).evaluate(node => node.click());
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(0, 200);
+    await page.waitForFunction(() => scrollY === 700);
+    await follow('Photo');
+    expect(await photo()).toBe(700);
+    // The first move of a document installs the session.
+    await page.goto(new URL('/', page.url()).href);
+    await page.evaluate(() => scrollTo(0, 300));
+    await follow('Photo');
+    expect(await photo()).toBe(300);
+  });
+
+published('a page whose code for links loads later keeps its place under an overlay', 'page-later', `routes nav:
+  feed "/" render=build
+  photo "/photo" render=build
+  about "/about" render=build
+  notfound render=build
+
+component App:
+  state filter = ""
+  action edit(value: string):
+    filter = value
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "feed" || top(nav).name == "photo":
+        scroll document height="100%" inert=(top(nav).name == "photo"):
+          link "Photo" href="/photo"
+          link "About" href="/about"
+          input aria-label="Filter" value=filter input=edit
+          for i in range(100) key=i:
+            text \`Feed \${i}\` height=20
+      elif top(nav).name == "about":
+        scroll document height="100%":
+          text "${'A page of this size gets a file of its own. '.repeat(30)}"
+          for i in range(100) key=i:
+            text \`About \${i}\` height=20
+      else:
+        text "Nothing here"
+`, '/',
+  async page => {
+    await page.evaluate(() => scrollTo(0, 500));
+    await page.getByRole('link', {name: 'Photo'}).evaluate(node => node.click());
+    await page.waitForFunction(() => location.pathname === '/photo' && document.querySelector('[inert]'));
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await page.evaluate(() => scrollY)).toBe(500);
+    await page.goBack();
+    await page.waitForFunction(() => location.pathname === '/' && !document.querySelector('[inert]'));
+    await page.getByRole('link', {name: 'About'}).evaluate(node => node.click());
+    await page.getByText('About 0', {exact: true}).waitFor();
+    await page.waitForFunction(() => scrollY === 0);
+    await page.goBack();
+    await page.getByRole('link', {name: 'About'}).waitFor();
+    await page.waitForFunction(() => scrollY === 500);
+  });
+
+published('a photo that is open in another tab shows the top of the page under it', 'page-shared', `routes nav:
+  tab home "/" render=build:
+    photo "/photo" render=build
+  tab news "/news" render=build
+  notfound render=build
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      row position="fixed" bottom=0 left=0 z-index=2:
+        button "Home" press=pick("home")
+        button "News" press=pick("news")
+      scroll document height="100%" inert=(top(nav).name == "photo"):
+        link "Photo" href="/photo"
+        for i in range(100) key=i:
+          text \`\${nav.tab == "news" ? "News" : "Feed"} \${i}\` height=20
+`, '/',
+  async page => {
+    const photo = async from => {
+      await page.mouse.move(300, 300);
+      await page.mouse.wheel(0, from);
+      await page.waitForFunction(top => scrollY === top, from);
+      await page.getByRole('link', {name: 'Photo'}).evaluate(node => node.click());
+      await page.waitForFunction(() => location.pathname === '/photo' && document.querySelector('[inert]'));
+      return page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))));
+    };
+    expect(await photo(500)).toBe(500);
+    await page.getByRole('button', {name: 'News'}).click();
+    await page.getByText('News 0', {exact: true}).waitFor();
+    await page.waitForFunction(() => scrollY === 0);
+    expect(await photo(800)).toBe(0);
+    expect(await page.getByText('Feed 0', {exact: true}).count()).toBe(1);
+    // A photo that is not open yet opens over the page in view.
+    await page.goto(new URL('/news', page.url()).href);
+    expect(await photo(800)).toBe(800);
+    expect(await page.getByText('News 0', {exact: true}).count()).toBe(1);
+  });
+
 published('keyed rows that read the address appear once',
   'address-rows', `routes nav:
   home "/" render=build
@@ -573,6 +634,145 @@ component Frame:
     expect(await rows(page)).toEqual(shown(0));
     await page.getByRole('button', {name: 'Next'}).click();
     expect(await rows(page)).toEqual(shown(1));
+  });
+
+// The guard reads a list, which the page keeps in a cache of its script.
+const guarded = field => `routes nav:
+  home "/"
+  private "/private"
+    when drafts == [saved] else redirect home
+  denied "/denied"
+    when drafts == ["b"] else redirect home
+component App:
+  state draft = "a"
+  state saved = "a"
+  derive drafts = [draft]
+  action keep:
+    draft = saved
+  view:
+    column:
+${field}      text drafts.join(",")
+      if top(nav).name == "home":
+        h1 "Home"
+      if top(nav).name == "private":
+        h1 "Private"
+      if top(nav).name == "denied":
+        h1 "Denied"
+component Counter():
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button \`\${count}\` press=add
+`;
+for (const [what, name, field] of [
+  ['a page whose components have state', 'guard-state', '      Counter()\n      Counter()\n'],
+  ['a page with a field', 'guard-field', '      input blur=keep aria-label="Draft"\n'],
+]) published(`a guard over a derived list opens and refuses ${what}`, name, guarded(field), '/private',
+  async page => {
+    await heading(page, 'Private');
+    await page.goto(new URL('/denied', page.url()).href);
+    await heading(page, 'Home');
+  });
+
+const follow = `  action follow(url: string):
+    nav = go(nav, url)
+`;
+for (const [kind, name, {read = '', next = '', pages = '', plain}] of [
+  ['', '', {}],
+  [' that reads the router', '-router', {read: '        text nav.tab\n', next: ' ?next: string = ""'}],
+  [' in an app without a navigate handler', '-plain', {plain: true, pages: '  article "/a/:slug" render=build pages=["intro"]\n'}],
+]) published(`a guard decides every visit to a page${kind}`, `guard-visits${name}`, `routes nav:
+  home "/" render=request
+  private "/private" render=request
+    when allowed else redirect login
+  item "/item/:id"
+    when allowed else redirect login
+${pages}  login "/login"${next} render=request
+component App:
+  state allowed = false
+  state count = 0
+  action allow:
+    allowed = true
+  action leave:
+    allowed = false
+  action add:
+    count = count + 1
+${plain ? '' : follow}  view:
+    column${plain ? '' : ' navigationKey=`${top(nav).id}` navigate=follow'}:
+      if top(nav).name == "home":
+        h1 "Home"
+        button \`Add \${count}\` press=add
+        button "Allow" press=allow
+      if top(nav).name == "private":
+        h1 "Private"
+${read}      if top(nav).name == "item":
+        h1 "Item"
+        button "Leave" press=leave
+${read}      if top(nav).name == "login":
+        h1 "Login"
+        button "Allow" press=allow
+      text \`Count \${count}\`
+      link "Open" href="/private"
+      link "Show" href="/item/7"
+`, '/',
+  async page => {
+    const origin = page.url();
+    const button = name => page.getByRole('button', {name}).click();
+    const link = name => page.getByRole('link', {name}).click();
+    const refused = async () => {
+      await heading(page, 'Login');
+      expect(await page.getByRole('heading').allTextContents()).toEqual(['Login']);
+      expect(new URL(page.url()).pathname).toBe('/login');
+    };
+    const home = async () => {
+      await page.goto(new URL('/', page.url()).href);
+      // The page follows links itself once this module is there.
+      if (await page.evaluate("typeof regionPress === 'string'")) await page.evaluate('import(regionPress).then(() => {})');
+      await button('Add 0');
+    };
+    for (const path of ['/private', '/item/7', '/private#part']) {
+      // A document is loaded each time, also where only the fragment differs.
+      await page.goto('about:blank');
+      await page.goto(new URL(path, origin).href);
+      await refused();
+    }
+    if (next) expect(page.url()).toEndWith('/login?next=%2Fprivate%23part');
+    await home();
+    await link('Open');
+    await refused();
+    await page.goBack();
+    await heading(page, 'Home');
+    await link('Show');
+    await refused();
+    await button('Allow');
+    await link('Open');
+    await heading(page, 'Private');
+    await page.getByText('Count 1', {exact: true}).waitFor();
+    await link('Show');
+    await heading(page, 'Item');
+    await page.goBack();
+    await heading(page, 'Private');
+    await page.goForward();
+    await heading(page, 'Item');
+    await button('Leave');
+    await refused();
+    await page.goBack();
+    expect(await page.getByRole('heading', {name: /Private|Item/}).count()).toBe(0);
+    await page.evaluate(() => {
+      const home = navigation.entries().find(entry => new URL(entry.url).pathname === '/');
+      return navigation.traverseTo(home.key).finished.then(() => {});
+    });
+    await heading(page, 'Home');
+    await page.getByText('Count 1', {exact: true}).waitFor();
+    // The guard turns before the page that it names was ever shown.
+    await home();
+    await button('Allow');
+    await link('Show');
+    await heading(page, 'Item');
+    await button('Leave');
+    await refused();
+    await page.getByText('Count 1', {exact: true}).waitFor();
   });
 
 published('a measured list is the only box, and the app places it', 'manual-list', `routes nav:
@@ -773,356 +973,252 @@ component App:
       document.querySelector('[data-testid=own]').scrollLeft === 0);
   });
 
-const counter = `component Counter:
-  state count = 0
-  action add:
-    count = count + 1
+// A document is published with its route's own view. The page that a guard names adopts none of it.
+const many = Array.from({length: 60}, (_, i) => i);
+// A page of this length that reads from a server starts in steps.
+const longest = Array.from({length: 1200}, (_, i) => `      text "Row ${i}"\n`).join('');
+for (const [what, name, render, view, read = '', types = ''] of [
+  ['with many buttons', 'refused-buttons', 'client',
+    '      h1 top(nav).name\n' + many.map(i => `      button "Row ${i}" press=open\n`).join('')],
+  ['with many equal rows', 'refused-rows', 'request',
+    '      h1 top(nav).name\n      button "Go" press=open\n' + many.map(i => `      text "Row ${i}"\n`).join('')],
+  ['with other elements in the same places', 'refused-places', 'request', `      input aria-label="Note" value=note input=edit
+      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        link "login" href="/"
+`],
+  ['with a server read and very many rows', 'refused-read', 'client', `      h1 top(nav).name
+      for item in items key=item:
+        text \`Item \${item}\`
+${longest}`, '  resource items = loadItems() as shape number[] else empty()\n'],
+  ...['', '      text page.navigationType\n'].map(reading => [
+    `with a file for the view of the named page${reading && ' and a reading of the browser'}`,
+    reading ? 'refused-file-reading' : 'refused-file', 'client', `${reading}      if top(nav).name == "home":
+        h1 "home"
+      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        h1 "login"
+${many.slice(20).map(i => `        button "Field ${i} of the login page" press=save\n`).join('')}${many.map(i => `      text "Row ${i}"\n`).join('')}`,
+    `${reading && '  resource page = exactPage() as shape Page\n'}  mutation saved as shape number[]
+  action save:
+    send saved = loadItems()
+`, reading && 'type Page = { navigationType: string }\n']),
+  // The state starts from the first reading of the browser, not from the empty one before it.
+  ['with a component that keeps its first reading', 'refused-state', 'request', `      if top(nav).name == "private":
+        h1 "private"
+      if top(nav).name == "login":
+        Reading(ready=page.navigationType != "")
+component Reading(ready: bool):
+  state initial = ready
   view:
-    column:
-      button "Add" press=add
-      text \`\${count}\` testId="count"
-`;
-test('two permanent counters ship without the binding graph', async () => {
-  const {site} = publish('permanent', `component App:
-  view:
-    column:
-      Counter()
-      Counter()
-
-${counter}`, false);
-  const html = await Bun.file(join(site, 'index.html')).bytes();
-  expect(Bun.CryptoHasher.hash('sha256', html, 'hex'))
-    .toBe('d036b0a9c83c3ced1194dade3589188bb8990267719ed2d516d92d7ec8b16a9c');
+    h1 (initial ? "login" : "early")
+`, '  resource page = exactPage() as shape Page\n', 'type Page = { navigationType: string }\n'],
+]) published(`a refused page ${what} leaves nothing behind`, name, `${types}${read.includes('loadItems') ? `source loadItems() -> number[]:
+  url "https://items.invalid/items"
+` : ''}routes nav:
+  home "/" render=${render}
+  private "/private" render=${render}
+    when allowed else redirect login
+  login "/login" render=${render}
+component App:
+  state allowed = false
+  state note = ""
+${read}  action edit(value: string):
+    note = value
+  action open:
+    nav = go(nav, "/private")
+${follow}  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+${view}`, '/private', async (page, mode) => {
+  const main = page.locator('h1, a');
+  const onlyLogin = async () => {
+    await main.filter({hasText: 'login'}).waitFor();
+    expect(await main.allTextContents()).toEqual(['login']);
+    expect(new URL(page.url()).pathname).toBe('/login');
+  };
+  await onlyLogin();
+  if (mode === 'development' || !name.startsWith('refused-file')) return;
+  // The same visit while the login page's file fails to load once, and while the fragment changes
+  // before that file arrives.
+  for (const trouble of ['lost', 'moved']) {
+    let met = false;
+    await page.route('**/*.js', async route => {
+      const response = await route.fetch();
+      if (!met && (await response.text()).includes('Field 20 of the login page')) {
+        met = true;
+        if (trouble === 'lost') return route.abort();
+        await page.evaluate(() => { location.hash = 'part'; });
+      }
+      return route.fulfill({response});
+    });
+    await page.goto(new URL('/private', page.url()).href);
+    await onlyLogin();
+    expect(met).toBe(true);
+    await page.unroute('**/*.js');
+  }
 });
 
-published('a component that a condition removes starts afresh when it returns',
-  'fresh-component', `component App:
-  state shown = true
-  action toggle:
-    shown = !shown
-  view:
-    column:
-      button "Toggle" press=toggle
-      if shown:
-        Counter()
-
-${counter}`, '/',
-  async page => {
-    await press(page, 'Add');
-    expect(await text(page, 'count')).toBe('1');
-    await press(page, 'Toggle');
-    await page.getByTestId('count').waitFor({state: 'detached'});
-    await press(page, 'Toggle');
-    expect(await text(page, 'count')).toBe('0');
-  });
-
-published('a text in a grouped list with a changing role follows its state',
-  'grouped-text', `component App:
-  state word = "a"
-  state on = false
-  action next:
-    word = word + "b"
-  action turn:
-    on = !on
-  view:
-    column:
-      for w in ["p", "q"] key=w:
-        text word
-      list listStyle="plain" role=(on ? "list" : "group"):
-        section:
-          text word testId="grouped"
-          text "Other"
-      button "Next" press=next
-      button "Turn" press=turn
-`, '/',
-  async page => {
-    await press(page, 'Next');
-    expect(await text(page, 'grouped')).toBe('ab');
-    await press(page, 'Turn');
-    await press(page, 'Next');
-    expect(await text(page, 'grouped')).toBe('abb');
-  });
-
-// The height cap lets a row paint beyond its box. The list styles every row in place.
-published('text updates in a virtualized list that shows all its rows', 'styled-rows',
-  `component App:
-  state word = "a"
-  action next:
-    word = word + "b"
-  view:
-    column:
-      list virtualized=true height=200:
-        for k in ["p", "q"] key=k:
-          text word max-height=64 testId="row"
-      button "Next" press=next
-`, '/', async page => {
-    await press(page, 'Next');
-    expect(await rows(page)).toEqual(['ab', 'ab']);
-  });
-
-function fragment(title, name, source, check, before) {
-  published(title, name, source, null, async (page, mode, html) => {
-    if (before) {
-      const at = html.lastIndexOf('<script');
-      expect(at).toBeGreaterThan(0);
-      // Keep the activation script inert while the browser uses the published controls.
-      html = html.slice(0, at) + '<template>' + html.slice(at) + '</template>';
-    }
-    const url = 'https://site.example/';
-    await page.route(url + '**', route => {
-      if (route.request().url().endsWith('/names')) return route.fulfill({json: ['One']});
-      const content = route.request().url().endsWith('/shadow')
-        ? `<template shadowrootmode="open">${html}</template>` : html;
-      return route.fulfill({contentType: 'text/html',
-        body: `<!doctype html><div id="mount">${content}</div>`});
-    });
-    for (const path of ['shadow', '']) {
-      await page.goto(url + path);
-      if (before) {
-        await before(page);
-        await page.locator('template').evaluate(t => t.replaceWith(t.content));
-      }
-      await check(page);
-    }
-  }, {flags: ['--fragment', 'mount']});
-}
-
-fragment('a fragment activates adjacent button columns beside a conditional counter',
-  'columns', `component App:
-  state shown = true
-  state title = "Ready"
-  action toggle:
-    shown = !shown
-  action choose(value: string):
-    title = value
-  view:
-    column:
-      column:
-        button press=choose("North") testId="north":
-          text title
-      column:
-        button press=choose("South") testId="south":
-          text title
-      button "Toggle" press=toggle
-      if shown:
-        Counter()
-
-${counter}`, async page => {
-    await page.getByTestId('north').click();
-    expect(await text(page, 'south')).toBe('North');
-    await page.getByTestId('south').click();
-    expect(await text(page, 'north')).toBe('South');
-  });
-
-for (const [kind, field, target] of [
-  ['input', 'input aria-label=name', 'input'],
-  ['Markdown link', 'text "[Guide](https://example.com/)" markup="markdown"', 'a'],
-]) {
-  fragment(`a moved row keeps the focus on its ${kind} in a fragment`, 'moved-' + target,
-    `component App:
-  state flipped = false
-  action swap(key: string):
-    flipped = !flipped
-  view:
-    column:
-      for name in (flipped ? ["b", "a", "c"] : ["a", "b", "c"]) key=name:
-        ${field} testId=name keydown=swap
-`, async page => {
-      const row = page.getByTestId('b');
-      const control = await (target === 'a' ? row.getByRole('link') : row).elementHandle();
-      await control.focus();
-      await page.keyboard.press('x');
-      expect(await row.evaluate(node => node === node.parentElement.firstElementChild)).toBe(true);
-      expect(await control.evaluate(node => node.getRootNode().activeElement === node)).toBe(true);
-    });
-}
-
-fragment('a fragment records edits, presses and submits before activation in its own tree', 'record',
-  `component App:
-  state first = ""
-  state second = ""
-  state saved = ""
-  action write(value: string):
-    first = value
-  action change(value: string):
-    second = value
-  action save:
-    saved = saved + "save(" + first + second + ")"
-  action send:
-    saved = saved + "send(" + first + second + ")"
-  view:
-    column:
-      input value=first input=write submit=send aria-label="One"
-      input value=second input=change aria-label="Two"
-      button "Save" press=save
-      text saved testId="saved"
-`, async page => {
-    expect(await text(page, 'saved')).toBe('save(ab)send(cb)');
-    await press(page, 'Save');
-    expect(await text(page, 'saved')).toBe('save(ab)send(cb)save(cb)');
-  }, async page => {
-    const one = page.getByRole('textbox', {name: 'One'});
-    await page.getByRole('textbox', {name: 'Two'}).fill('b');
-    await one.fill('a');
-    await press(page, 'Save');
-    await one.fill('c');
-    await one.press('Enter');
-    expect(await text(page, 'saved')).toBe('');
-  });
-
-fragment('a fragment mounts the rows of a resource in its own tree', 'resource-rows',
-  `source names() -> string[]:
-  url "https://site.example/names"
+published('a guard reads the fragment of a link on a page with a small script', 'guard-link-part', `routes nav:
+  home "/" render=request
+  invite "/invite" render=request
+    when fragment(top(nav)) != "" else redirect home
 component App:
-  resource rows = names() as shape string[] else empty()
-  view:
-    column:
-      for name in rows key=name:
-        input aria-label=name
-`, async page => {
-    await page.getByRole('textbox', {name: 'One'}).waitFor();
-  });
-
-for (const [kind, routes] of [['tab', tabbed(requested)], ['page', requested]]) {
-  published(`a ${kind} that opened the site keeps the label of its button`,
-    'returning-' + kind, doubled(routes.replace(' render=request', '')
-      + sections('', '        text `${double}` testId="row"')), '/',
-    async page => {
-      await page.getByRole('link', {name: 'Second'}).click();
-      await heading(page, 'Second');
-      await page.getByRole('link', {name: 'Home'}).click();
-      await heading(page, 'Home');
-      await page.getByRole('button', {name: 'Next', exact: true}).click();
-      await page.getByRole('link', {name: 'Second'}).click();
-      await heading(page, 'Second');
-      expect(await rows(page)).toEqual(['2']);
-    });
-}
-
-for (const [kind, panes] of [
-  ['stack', `      for t in nav.tabs key=t.name:
-        for entry in t.stack key=entry.id:
-          column navigationKey=\`\${entry.id}\`:
-            input aria-label=entry.name testId=entry.name`],
-  ['fixed', `      column navigationKey="0":
-        text \`Home \${count}\`
-        input aria-label="Home" testId="home"`],
-]) {
-  published(`a covered tab keeps its field when the other tab loads with a ${kind} pane`,
-    'covered-' + kind, doubled(tabbed(requested).replace(' render=request', '')
-      + sections(panes, '        text `${double}` testId="row"')), '/',
-    async page => {
-      const field = page.getByTestId('home');
-      await field.fill('typed draft');
-      await page.getByRole('link', {name: 'Second'}).click();
-      await heading(page, 'Second');
-      await page.getByRole('link', {name: 'Home'}).click();
-      await heading(page, 'Home');
-      expect(await field.inputValue()).toBe('typed draft');
-    });
-}
-
-const sharedEntry = input => requested.replace(' render=request', '') + sections(`      text top(nav).${input}
-      Entry(label="One")
-      Entry(label="Two")`, '') + `component Entry(label: string):
-  view:
-    column:
-      text label
-      input aria-label=label
-`;
-const keepDrafts = names => async page => {
-  const fields = page.getByRole('textbox');
-  await fields.nth(0).fill('first');
-  await fields.nth(1).fill('second');
-  for (const name of names) {
-    await page.getByRole('link', {name}).click();
-    await heading(page, name);
-    expect(await fields.evaluateAll(nodes => nodes.map(node => node.value)))
-      .toEqual(['first', 'second']);
-  }
-};
-published('typed text in a component that two pages share stays after a link when a page shows its fragment',
-  'shared-entry', sharedEntry('fragment'), '/', keepDrafts(['Second', 'Home']));
-published('typed text in a component shared with a path parameter page stays after a link',
-  'shared-path', sharedEntry('params.id').replace('"/second"', '"/second/:id"')
-    .replace('href="/second"', 'href="/second/7"'),
-  '/second/7', keepDrafts(['Home', 'Second']), {shell: 'routes/1.html'});
-
-for (const data of [false, true]) {
-  const routes = data ? `source names(id: string) -> string[]:
-  url "https://site.example/names/{id}"
-` + requested.replace(' render=request', '') : requested;
-  test(`an automatic menu keeps the script policy of ${data ? 'data' : 'request'} regions`, async () => {
-    const {site, regions} = publish('region-menu-' + data, routes + `component App:
-${data ? '  resource items = names(top(nav).name)' : ''}
   state count = 0
-  action next:
+  action more:
     count = count + 1
-  action follow(url: string):
-    nav = go(nav, url)
   view:
-    column navigationKey=top(nav).id.toString() navigate=follow:
-      button "Open" popovertarget="menu"
-      column id="menu" role="menu" popover="auto" aria-label="Menu":
-        button "Next" role="menuitem" press=next
-      text count.toString()
+    column:
+      h1 top(nav).name
       if top(nav).name == "home":
-        link "Second" href="/second"
-${data ? '      for item in items key=item:\n        text item' : ''}
-`, false);
-    expect(regions.data === true).toBe(data);
-    expect(regions.policies['index.html']).toBeDefined();
-    for (const [file, policy] of Object.entries(regions.policies)) {
-      const html = await Bun.file(join(site, file)).text();
-      expect(Object.keys(importMap(html).integrity).length).toBeGreaterThan(0);
-      expect(policy).toBe(policyOf(html));
-    }
-  });
-}
+        button \`Count \${count}\` press=more
+        link "Invite" href="/invite#ticket"
+      if top(nav).name == "invite":
+        text fragment(top(nav))
+        text nav.tab
+`, '/', async (page, mode) => {
+  // A development page has its whole script at once. Its guard is asked before the visit has a fragment.
+  if (mode === 'development') return;
+  await page.getByRole('button', {name: 'Count 0'}).click();
+  await page.getByRole('button', {name: 'Count 1'}).waitFor();
+  await page.getByRole('link', {name: 'Invite'}).click();
+  await heading(page, 'invite');
+  await page.getByText('ticket', {exact: true}).waitFor();
+  expect(page.url()).toEndWith('/invite#ticket');
+});
 
-const opened = (page, id) => page.getByTestId(id)
-  .evaluate(node => node.matches(':popover-open'));
+published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
+  constructor "/" render=request
+  item "/item/:id" render=request
+  private "/private" render=request
+    when "no" == "yes" else redirect constructor
+component App:
+  view:
+    text \`Depth \${depth(nav)} at \${fragment(top(nav))}\`
+`, '/item/7#one', async page => {
+  await page.getByText('Depth 2 at one', {exact: true}).waitFor();
+  await page.evaluate(() => { location.hash = 'two'; });
+  await page.getByText('Depth 2 at two', {exact: true}).waitFor();
+  await page.goto(new URL('/private', page.url()).href);
+  await page.getByText(/^Depth 1 at/).waitFor();
+});
 
-for (const [kind, opener, action] of [
-  ['popovertarget', 'popovertarget="more"', ''],
-  ['showPopover', 'id="opener" press=reveal', '  action reveal:\n    showPopover("more", source="opener")'],
-]) {
-  published(`Tab leaves a menu opened during parsing with ${kind}`, 'early-' + kind,
-    `component App:
+for (const [what, name, home, article] of [
+  ['in a branch of their own', 'guard-documents', 'if top(nav).name == "home"', 'elif top(nav).name == "article"'],
+  ['in the other branch of the live pages', 'guard-documents-else', 'if top(nav).name != "article"', 'else'],
+]) published(`a guarded page beside documents with Markdown ${what}`, name, `routes nav:
+  home "/" render=build
+  article "/a/:slug" render=build pages=["first", "second"]
+  recipe "/r/:slug" render=build pages=["one"]
+  private "/private" render=client
+    when allowed else redirect home
+component App:
+  state allowed = true
   state count = 0
-${action}
-  action pick:
+  action leave:
+    allowed = false
+  action more:
     count = count + 1
   view:
     column:
-      button "Menu" popovertarget="menu"
-      column id="more" popover="auto" role="menu" aria-label="More" testId="more":
-        button "Three" role="menuitem" press=pick
-      column id="menu" popover="auto" role="menu" aria-label="Menu" testId="menu":
-        button "One" role="menuitem" press=pick
-        button "More" role="menuitem" ${opener}
-      button "After" press=pick
-`, null,
-    async (page, mode, html) => {
-      const url = 'https://site.example/';
-      await page.route(url, route => route.fulfill({contentType: 'text/html', body: ''}));
-      await page.goto(url);
-      const at = html.lastIndexOf('<script');
-      expect(at).toBeGreaterThan(0);
-      // Pause after activation, before the script that sets the menu tab stops.
-      await page.evaluate(start => { document.open(); document.write(start); }, html.slice(0, at));
-      await press(page, 'Menu');
-      await page.getByRole('menuitem', {name: 'More'}).click();
-      await page.evaluate(end => { document.write(end); document.close(); }, html.slice(at));
-      // The inner menu precedes its opener in the document.
-      await page.waitForFunction(() =>
-        document.querySelector('[data-testid=more] [role=menuitem]').tabIndex === 0);
-      await page.getByRole('menuitem', {name: 'More'}).focus();
-      await page.keyboard.press('Tab');
-      expect(await page.getByTestId('more').evaluate(n => n.contains(document.activeElement))).toBe(true);
-      expect([await opened(page, 'menu'), await opened(page, 'more')]).toEqual([true, true]);
-      await page.getByRole('menuitem', {name: 'One'}).focus();
-      await page.keyboard.press('Shift+Tab');
-      expect(await opened(page, 'menu')).toBe(false);
-    });
-}
+      ${home}:
+        h1 top(nav).name
+        if top(nav).name == "recipe":
+          button \`Count \${count}\` press=more
+        if top(nav).name == "private":
+          button "Leave" press=leave
+      ${article}:
+        text(top(nav).params.slug, markup="markdown")
+${article === 'else' ? '' : `      else:
+        h1 top(nav).name
+        if top(nav).name == "recipe":
+          button \`Count \${count}\` press=more
+        if top(nav).name == "private":
+          button "Leave" press=leave
+`}`, '/private', async page => {
+  await heading(page, 'private');
+  await page.getByRole('button', {name: 'Leave'}).click();
+  await heading(page, 'home');
+  await page.goto(new URL('/r/one', page.url()).href);
+  await page.getByRole('button', {name: 'Count 0'}).click();
+  await page.getByRole('button', {name: 'Count 1'}).waitFor();
+});
+
+published('a guard that reads the fragment decides with it', 'guard-fragment', `routes nav:
+  home "/" render=request
+  invite "/invite" render=request
+    when fragment(top(nav)) != "" else redirect home
+component App:
+  view:
+    h1 top(nav).name
+`, '/invite#ticket', async page => {
+  await heading(page, 'invite');
+  await page.goto(new URL('/invite', page.url()).href);
+  await heading(page, 'home');
+});
+
+for (const [what, name, routes, path] of [
+  ['the first page also decides the pages that open above it', 'guard-first', `  home "/" render=request
+    when "no" == "yes" else redirect login
+  detail "/detail" render=request`, '/detail'],
+  ['the first page also decides a fixed page above it', 'guard-first-fixed', `  home "/" render=request
+    when "no" == "yes" else redirect login
+  detail "/detail" render=build`, '/detail'],
+  ['the first page also decides the page for unknown addresses', 'guard-missing', `  home "/" render=request
+    when "no" == "yes" else redirect login
+  notfound render=build`, '/404.html'],
+  ['the first page of a tab also decides the other tabs', 'guard-tab', `  tab detail "/" render=request
+  tab account "/account" render=request
+    when "no" == "yes" else redirect login`, '/'],
+  ['a page above a tab that stands on another page decides', 'guard-nested-tab', `  section "/section" render=build
+    tab home "/" render=request
+      detail "/detail" render=client
+        when "no" == "yes" else redirect login`, '/detail'],
+]) published(`a guard on ${what}`, name, `routes nav:
+${routes}
+  login "/login" render=request
+component App:
+${follow}  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      h1 top(nav).name
+      link "First" href="/"
+`, path, async page => {
+  await heading(page, 'login');
+  expect(new URL(page.url()).pathname).toBe('/login');
+});
+
+for (const [what, history, guard, initial, from, shown, to] of [
+  ['leaves the address around it alone', 'memory', '"no" == "yes"', '/private', '/around#part', 'login', '/around#part'],
+  ['does not take the fragment around it for its own', 'memory', 'fragment(top(nav)) != ""', '/private', '/around#part', 'login', '/around#part'],
+  ['reads the fragment of the address it was given', 'memory', 'fragment(top(nav)) != ""', '/private#part', '/around', 'private', '/around'],
+  ['reads the fragment of its address in the hash', 'hash', 'fragment(top(nav)) != ""', '/', '/around#/private#part', 'private', '/around#/private#part'],
+  ['changes the address it owns', 'document', '"no" == "yes"', '/private', '/private#part', 'login', '/login?next=%2Fprivate%23part'],
+]) test(`a guard of an embedded app ${what}`, async () => {
+  const {site} = publish('guard-embed', `routes nav:
+  home "/"
+  private "/private"
+    when ${guard} else redirect login
+  login "/login"
+    ?next: string = ""
+component App:
+  view:
+    column:
+      h1 top(nav).name
+`, '--embed', '--history', history);
+  const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
+    const {pathname} = new URL(request.url);
+    return pathname.endsWith('.js') ? new Response(Bun.file(join(site, pathname))) :
+      new Response(`<div id="host"></div><script type="module">import {mount} from '/index.js';
+mount(document.getElementById('host'), {initialUrl: '${initial}'});</script>`, {headers: {'content-type': 'text/html'}});
+  }});
+  const page = await newPage();
+  try {
+    await page.goto(new URL(from, server.url).href);
+    await heading(page, shown);
+    expect(page.url()).toBe(new URL(to, server.url).href);
+  } finally {
+    await page.close();
+    server.stop(true);
+  }
+}, 120000);
