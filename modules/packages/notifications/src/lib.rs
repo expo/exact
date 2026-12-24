@@ -613,6 +613,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "notifications.deliver".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Withdraw this session's local reminder. An unknown id has no effect.".into(),

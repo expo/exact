@@ -182,7 +182,7 @@ pub(super) fn reminders(
         module: root
             .join("app.ts")
             .exists()
-            .then(|| super::compile_script(map, plan, &[], release))
+            .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
             .transpose()?,
     };
     if let Some(envelope) = linked.envelope()? {
