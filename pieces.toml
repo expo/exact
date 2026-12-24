@@ -2474,6 +2474,7 @@ grow = [
   [197, "Existing labels and newly shown rows resolve helper-selected line heights in the active platform scale and keep their layout and saved setting when a write fails."],
   [72, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [97, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [34, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
 ]
 
 [[piece]]
@@ -4311,6 +4312,7 @@ grow = [
   [160, "Follow the system's text size, contrast theme, clock and zone (LLP 1271.004 D2 and LLP 1271.005 D4)."],
   [108, "Keep an app's sample rows on this computer (LLP 1271.004 D4)."],
   [94, "Offer a select's options in a system menu (LLP 1271.002 D5)."],
+  [70, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
 ]
 
 [[piece]]
