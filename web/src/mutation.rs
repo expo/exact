@@ -870,7 +870,10 @@ pub(crate) fn script(
         (true, true) => "if(row.pins||row.mode)pinChildren(node,row);",
         (true, false) => "if(row.pins)pinChildren(node,row);",
     };
-    let multi = if cold && !plan_hover {
+    // A retained row must use the same event table as the continuation.
+    let retained_events =
+        census.list_windows.enabled() && kinds.iter().copied().any(events::extended);
+    let multi = if cold && !plan_hover && !retained_events {
         census.events_multiple
     } else {
         plan.multiple_handlers()
@@ -1135,7 +1138,12 @@ pub(crate) fn script(
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()
                 }),
             census.list_windows,
-            (adopt_windows.then_some(adoption_inputs), continued),
+            crate::list_window::Adoption {
+                publication: adopt_windows.then_some(adoption_inputs),
+                continued,
+                cold,
+                artwork: (cold || continued) && page.boot.rows.has_artwork(),
+            },
             viewport_lists,
             kinds.contains(&E::Intersect),
             (

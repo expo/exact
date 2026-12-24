@@ -475,6 +475,16 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
 
+// The continuation looks up an enclosing list by its full path. A reachstart
+// queue also compares the first two keys across the handoff.
+pub(crate) fn needs_cold_keys(plan: &Plan) -> bool {
+    windows(plan).iter().any(|(&site, w)| {
+        let node = plan.node(NodesId(site as u32));
+        (w.start || plan.repeated(node.arm))
+            && crate::regions::included(plan, node.parent, node.arm)
+    })
+}
+
 pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, bool)> {
     let mut ports = (false, false);
     for (&site, window) in windows(plan).iter().filter(|(_, window)| window.measured) {
@@ -684,6 +694,14 @@ impl Selection {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Adoption<'a> {
+    pub publication: Option<&'a crate::viewport_list::Adoption>,
+    pub continued: bool,
+    pub cold: bool,
+    pub artwork: bool,
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "Runtime flags mirror emission facts."
@@ -693,7 +711,7 @@ pub(crate) fn runtime(
     (record_scroll, keep_heights): (bool, bool),
     route_links: bool,
     selection: Selection,
-    (publication, continued): (Option<&crate::viewport_list::Adoption>, bool),
+    adoption: Adoption,
     retained: bool,
     intersection: bool,
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
@@ -709,6 +727,8 @@ pub(crate) fn runtime(
     let keep = when(kept);
     let fresh_only = when(fresh);
     let approach = when(selection.measured_end);
+    let publication = adoption.publication;
+    let continued = adoption.continued;
     let baked = publication.is_some();
     let staged = publication.is_some_and(|a| a.window);
     let cold = when(baked);
@@ -868,6 +888,7 @@ pub(crate) fn runtime(
             ("hidden-pins", if selection.keep {"&&!state.requestPins"} else {""}),
             ("deliver-pins", if selection.keep {"if(state.requestPins)windowBand(node,state);"} else {""}),
             ("include-pins", if selection.keep {"for(const i of state.authoredPins||[])if((i<first||i>=end)&&!pins.includes(i))pins.push(i);state.requestPins=false;"}else{""}),
+            ("edge-map", pick(continued && selection.reach, "regionState.windows||")),
             ("height-holder", keep("const windowHeights=new Map();")),
             ("reuse-heights", keep("if(state.reuse){state.reuse=0;state.revise(rows);}")),
             ("keep-leading", &optional(kept, || format!("{height_guard}for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);"))),
@@ -944,7 +965,8 @@ pub(crate) fn runtime(
                 },
             ),
             ("report-scroll", pick(selection.scroll, "if(state.scrollPending){state.scrollPending=false;state.reportScroll?.(windowScrollEvent(state));}")),
-            ("disconnect-intersection", if intersection { "node._windowIntersection?.disconnect();" } else { "" }),
+            // The observer belongs to the retained row, even after its opening script retires.
+            ("disconnect-intersection", &optional(intersection, || format!("{}node._windowIntersection?.disconnect();", pick(adoption.cold, "if(!hidden)")))),
             (
                 "mark-keys",
                 &format!("{rearm}{}", if mixed_extent {
@@ -1097,7 +1119,8 @@ pub(crate) fn runtime(
     // A slot that the first script made or adopted has a key. Its published item can be stale.
     if baked {
         let slots = include_str!("list-window-baked.js");
-        source.push_str(&select_template(slots, "continued", continued));
+        let slots = select_template(slots, "artwork", adoption.artwork);
+        source.push_str(&select_template(&slots, "continued", continued));
     }
     let keyed = baked || selection.scroll || selection.keep;
     source.push_if(keyed, include_str!("list-window-item.js"));

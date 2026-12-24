@@ -494,6 +494,8 @@ pub(super) fn dynamic(
     if let Some(hooks) = &page.control_hooks {
         retire.push_str(hooks.retire());
     }
+    // Keep each edge queue's armed state. Its next frame must see the new list.
+    bridge.push_if(local.list_windows.reach, "regionState.windows=windowLists;");
     // The continuation adopts each list, so only its own runtime may answer a scroll.
     retire.push_if(local.list_windows.enabled(), "windowDropTree(r);");
     if crate::control::admission::outside(&cold_plan)

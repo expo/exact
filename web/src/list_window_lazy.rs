@@ -358,7 +358,7 @@ component App:
             (false, false),
             false,
             selection,
-            (None, false),
+            Default::default(),
             false,
             false,
             (false, false, false),

@@ -1,6 +1,6 @@
 function windowShape(node,row){
   if(!node||node.localName!==row.tag||row.ns&&node.namespaceURI!==row.ns)return false;
-  if(row.windowPitch!==undefined)return true;
+  if(row.windowPitch!==undefined/*artwork{*/||row.attrs['data-symbol']/*}else{*//*}artwork*/)return true;
   const rows=row.children||[];
   return node.children.length===rows.length&&rows.every((child,i)=>windowShape(node.children[i],child));
 }

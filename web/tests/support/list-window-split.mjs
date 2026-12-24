@@ -43,17 +43,20 @@ component App:
               input aria-label=name testId=\`late-\${name}\`
 `;
 
-const list = (items, child = 'text name height=40 testId="long-row"') => `${routes}
+const list = (items, child = 'text name height=40 testId="long-row"', grouped = false) => {
+  const rows = `      list virtualized=true height=200 testId="long":
+        for name in ${items} key=name:
+          ${child}`;
+  return `${routes}
 component App:
   view:
     column:
       link "Other" href="/item/other" testId="other"
-      list virtualized=true height=200 testId="long":
-        for name in ${items} key=name:
-          ${child}
+${grouped ? '      for group in ["first", "second"] key=group:\n' + rows.replace(/^/gm, '  ') : rows}
       if top(nav).name == "item":
         text top(nav).params.id testId="id"
 `;
+};
 
 const fixed = list(names('r', 40)) + `        row role="tablist":
           button "One" role="tab"
@@ -63,10 +66,45 @@ const fixed = list(names('r', 40)) + `        row role="tablist":
             row:
               text "Settings"
 `;
-const filtered = list(`(top(nav).name == "item" ? ${names('r', 8, 32)} : ${names('r', 40)})`,
-  `row height=40:
+const filtered = `(top(nav).name == "item" ? ${names('r', 8, 32)} : ${names('r', 40)})`;
+const editor = `row height=40:
             text name testId="long-row"
-            input aria-label=name`);
+            input aria-label=name`;
+const focus = once(list(filtered, editor + ' focus=record'), '  view:', `  state count = 0
+  action record:
+    count = count + 1
+  view:`) + `        button "Destination" focus=record press=record
+        text count testId="count"
+`;
+const events = `${routes}
+component App:
+  state starts = 0
+  state ends = 0
+  state offset = 0
+  state visible = 0
+  state more = false
+  action prepend:
+    more = true
+  action start:
+    starts = starts + 1
+  action end:
+    ends = ends + 1
+  action moved(x: number, y: number, e: ScrollEvent):
+    offset = y
+  action seen(name: string, e: IntersectionObserverEntry):
+    if name == "r7" && e.isIntersecting:
+      visible = visible + 1
+  view:
+    column:
+      link "Other" href="/item/other" testId="other"
+      text \`\${starts}/\${ends}/\${offset}/\${visible}\` testId="report"
+      button "Prepend" press=prepend
+      list virtualized=true height=200 testId="long" scroll=moved reachstart=start reachend=end:
+        for name in (more ? ${names('r', 41)} : ${names('r', 40, 1)}) key=name:
+          text name height=40 testId="long-row" intersect=seen(name)
+      if top(nav).name == "item":
+        text top(nav).params.id testId="id"
+`;
 
 export function registerSplitLists({ cli, root, frames, browser }) {
   const visit = async (files, path, act, html = files) => {
@@ -83,7 +121,7 @@ export function registerSplitLists({ cli, root, frames, browser }) {
         await frames(page);
         return page.getByTestId(list + '-row').allTextContents();
       };
-      const scroll = top => page.getByTestId('long').evaluate((list, top) => { list.scrollTop = top; }, top);
+      const scroll = top => page.getByTestId('long').first().evaluate((list, top) => { list.scrollTop = top; }, top);
       const whole = async (last, note) => {
         await scroll(0);
         expect((await rows('long')).slice(0, 5), note).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
@@ -155,17 +193,58 @@ export function registerSplitLists({ cli, root, frames, browser }) {
       expect(await settings.evaluate(node => getComputedStyle(node).getPropertyValue('--exact-background'))).not.toBe('');
     })), 60000);
 
-  test('a split site keeps a scrolled draft when navigation filters the list', () =>
-    publish(filtered, 'release', read => visit(read, '/', async ({ page, rows, scroll, navigate }) => {
+  for (const [kind, contract] of [
+    ['plain', list(filtered, editor)],
+    ['with a symbol', list(filtered, editor + '\n            image "symbol:star" alt=""')],
+    ['inside a keyed group', list(filtered, editor, true)],
+  ]) test(`a split site keeps a scrolled draft (${kind}) when navigation filters the list`, () =>
+    publish(contract, 'release', read => visit(read, '/', async ({ page, scroll, navigate }) => {
+      const list = page.getByTestId('long').first();
+      const original = await list.elementHandle();
       await scroll(1e6);
-      expect((await rows('long')).at(-1)).toBe('r39');
-      const field = page.getByLabel('r38');
-      const original = await field.elementHandle();
+      await frames(page);
+      expect(await list.getByTestId('long-row').last().textContent()).toBe('r39');
+      const field = list.getByLabel('r38');
       await field.fill('typed');
+      const input = await field.elementHandle();
       await navigate();
-      expect((await rows('long'))[0]).toBe('r32');
-      expect(await field.evaluate((node, old) => node === old, original)).toBe(true);
+      await frames(page);
+      expect(await list.getByTestId('long-row').first().textContent()).toBe('r32');
+      expect(await list.evaluate((node, old) => node === old, original)).toBe(true);
+      expect(await field.evaluate((node, old) => node === old, input)).toBe(true);
       expect(await field.inputValue()).toBe('typed');
+    })), 60000);
+
+  test('a split site keeps row focus handlers when the destination adds a second handler', () =>
+    publish(focus, 'release', read => visit(read, '/', async ({ page, scroll, navigate }) => {
+      await scroll(1e6);
+      const field = page.getByLabel('r38');
+      await field.focus();
+      await navigate();
+      expect(await page.getByTestId('count').textContent()).toBe('1');
+      await field.focus();
+      expect(await page.getByTestId('count').textContent()).toBe('2');
+    })), 60000);
+
+  test('a split site keeps edge, scroll and intersection events on a shared list', () =>
+    publish(events, 'release', read => visit(read, '/', async ({ page, scroll, navigate }) => {
+      const report = async () => {
+        await frames(page);
+        return page.getByTestId('report').textContent();
+      };
+      expect(await report()).toBe('1/0/0/0');
+      const row = await page.getByText('r7', { exact: true }).elementHandle();
+      await navigate();
+      expect(await report()).toBe('1/0/0/0');
+      await scroll(100);
+      expect(await report()).toBe('1/0/100/1');
+      expect(await row.evaluate(node => node.isConnected)).toBe(true);
+      await scroll(1e6);
+      expect(await report()).toBe('1/1/1400/1');
+      await scroll(0);
+      expect(await report()).toBe('1/1/0/1');
+      await page.getByText('Prepend').click();
+      expect(await report()).toBe('2/1/0/1');
     })), 60000);
 
   test('a split site leaves a complete fixed list script-free', async () => {
