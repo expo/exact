@@ -239,8 +239,19 @@ test("each seeded adapter guard fails the check written for it, in chromium unle
   expect(refused.length).toBe(SEEDS.length);
 }, 600_000);
 
-test("published package commands send named options after an accepted turn on a nested route", async () => {
+function publishApp(app, site, {dev = false, expected = "pass"} = {}) {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const args = [exact, "--static-web", "build", app, "--out", site, "--json"];
+  if (dev) args.push("--dev");
+  const {exitCode, stdout} = Bun.spawnSync(args, {cwd: ROOT});
+  const report = JSON.parse(stdout);
+  expect(exitCode, stdout.toString()).toBe(expected === "pass" ? 0 : 1);
+  expect(report.verdict, stdout.toString()).toBe(expected);
+  if (!exitCode) writeFileSync(site + ".json", stdout);
+  return report;
+}
+
+test("published package commands send named options after an accepted turn on a nested route", async () => {
   const app = mkdtempSync(join(tmpdir(), "exact-published-clipboard-"));
   const browser = await suiteBrowser();
   const manifest = {app: {id: "dev.exact.packagecopy", name: "Clipboard"}, packages: ["@exact/clipboard"]};
@@ -273,20 +284,16 @@ component App:
 `;
   try {
     writeFileSync(join(app, "app.contract"), source);
-    function publish(grants, out, development) {
+    function grant(grants) {
       writeFileSync(join(app, "app.json"), JSON.stringify({...manifest, grants}));
-      const args = [exact, "--static-web", "build", app, "--out", out, "--json"];
-      if (development) args.push("--dev");
-      const result = Bun.spawnSync(args, {cwd: ROOT});
-      return JSON.parse(result.stdout.toString());
     }
-    const denied = publish([], join(app, "denied"), false);
+    grant([]);
+    const denied = publishApp(app, join(app, "denied"), {expected: "findings"});
     expect(denied.findings.map(f => f.message).join(" ")).toContain("clipboard.write");
+    grant(["clipboard.write"]);
     for (const dev of [false, true]) {
       const site = join(app, dev ? "dev" : "release");
-      const result = publish(["clipboard.write"], site, dev);
-      expect(result.verdict, JSON.stringify(result.findings)).toBe("pass");
-      writeFileSync(site + ".json", JSON.stringify(result));
+      publishApp(app, site, {dev});
       await withStaticHandler(site, async origin => {
         const page = await browser.newPage();
         try {
@@ -314,7 +321,6 @@ component App:
 }, 30000);
 
 test("a local provider can retry a stopped recording and discard it", async () => {
-  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = mkdtempSync(join(tmpdir(), "exact-voice-"));
   const site = join(app, "release");
   const browser = await suiteBrowser("chromium", ENGINES.chromium.launch);
@@ -366,22 +372,21 @@ export function implementation({storage}) {
     return "recognized";
   }};
 }`);
-    function publish(scope) {
+    function grant(scope) {
       writeFileSync(join(app, "app.json"), JSON.stringify({
         app: {id: "dev.exact.voice", name: "Voice"},
         packages: ["@exact/media", "local/voice"],
         grants: ["media.microphone", "fs.read " + scope, "fs.write " + scope],
       }));
-      const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
-      return JSON.parse(build.stdout.toString());
     }
-    const denied = publish("app:/tmp2").findings.map(f => f.message).join(" ");
+    grant("app:/tmp2");
+    const {findings} = publishApp(app, site, {expected: "findings"});
+    const denied = findings.map(f => f.message).join(" ");
     expect(denied).toContain("fs.read app:/tmp");
     expect(denied).toContain("fs.write app:/tmp");
-    const result = publish("app:/tmp");
-    expect(result.verdict, JSON.stringify(result.findings)).toBe("pass");
+    grant("app:/tmp");
+    publishApp(app, site);
     expect(readFileSync(join(site, "exact-pkg/media/audio.mjs"), "utf8")).not.toContain("AudioContext");
-    writeFileSync(site + ".json", JSON.stringify(result));
     await withStaticHandler(site, async origin => {
       const page = await browser.newPage({permissions: ["microphone"]});
       try {
@@ -420,7 +425,6 @@ export function implementation({storage}) {
 }, 30000);
 
 test("published sign-in passes each configured client ID to its browser SDK", async () => {
-  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const browser = await suiteBrowser();
   const app = mkdtempSync(join(tmpdir(), "exact-published-sign-in-"));
   const site = join(app, "site");
@@ -447,9 +451,7 @@ component App:
       button "Google" press=openGoogle
       text (match google { case some(x) => x.userId, case none => match failure(google) { case some(e) => e.code, case none => "" } }) testId="Google"
 `);
-    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
-    expect(build.exitCode, build.stdout.toString()).toBe(0);
-    writeFileSync(site + ".json", build.stdout);
+    publishApp(app, site);
     await withStaticHandler(site, async origin => {
       const page = await browser.newPage();
       await page.addInitScript(() => {
@@ -480,7 +482,6 @@ component App:
 }, 30000);
 
 test("published source links isolate the tab and answer when it closes", async () => {
-  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = mkdtempSync(join(tmpdir(), "exact-reader-"));
   const site = join(app, "site");
   const browser = await suiteBrowser();
@@ -500,9 +501,7 @@ component App:
       button "Source" press=read("https://example.org/article")
       text (done ? "Dismissed" : failed(reader) ? "Failed" : "Ready")
 `);
-    const result = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
-    expect(result.exitCode, result.stdout.toString()).toBe(0);
-    writeFileSync(site + ".json", result.stdout);
+    publishApp(app, site);
     expect(existsSync(join(site, "exact-modules.mjs"))).toBe(false);
     expect(readFileSync(join(site, "index.html"), "utf8")).not.toContain("$modReady");
     await withStaticHandler(site, async origin => {
@@ -578,8 +577,7 @@ component App:
   view:
     button "Source" press=read
 `);
-    const result = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
-    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    publishApp(app, site);
     const page = await browser.newPage();
     // Count calls to destroy, including a second call after the tab has already closed.
     const html = readFileSync(join(site, "index.html"), "utf8")
@@ -611,15 +609,12 @@ component App:
 }, 30000);
 
 test("the published meter shows 28 bars from one microphone and resets on stop", async () => {
-  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = join(ROOT, "modules/packages/media/tests/meter");
   const dir = mkdtempSync(join(tmpdir(), "exact-meter-"));
   const site = join(dir, "release");
   const browser = await suiteBrowser("chromium", ENGINES.chromium.launch);
   try {
-    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
-    expect(build.exitCode, build.stdout.toString()).toBe(0);
-    writeFileSync(site + ".json", build.stdout);
+    publishApp(app, site);
     await withStaticHandler(site, async origin => {
       const page = await browser.newPage({permissions: ["microphone"]});
       try {
@@ -715,7 +710,6 @@ test("web push clicks open only destinations under the publication root", async 
 });
 
 test("web push policy allows the published worker on a live Markdown page", async () => {
-  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const alerts = join(ROOT, "modules/packages/notifications/tests/alerts");
   const app = mkdtempSync(join(tmpdir(), "exact-alerts-reader-"));
   const site = join(app, "site");
@@ -724,12 +718,9 @@ test("web push policy allows the published worker on a live Markdown page", asyn
     const source = readFileSync(join(alerts, "app.contract"), "utf8");
     writeFileSync(join(app, "app.json"), JSON.stringify({...manifest, web_live_markdown: true}));
     writeFileSync(join(app, "app.contract"), source + '      text alert.body markup="markdown"\n');
-    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
-    expect(build.exitCode, build.stdout.toString()).toBe(0);
-    writeFileSync(site + ".json", build.stdout);
+    const record = publishApp(app, site);
     const {found} = await staticPublication(site)("/");
     expect(found.policy).toContain("; worker-src 'self';");
-    const record = JSON.parse(build.stdout);
     record.result.reader_policies["index.html"] = found.policy.replace("worker-src 'self'", "worker-src 'none'");
     writeFileSync(site + ".json", JSON.stringify(record));
     expect(() => staticPublication(site)).toThrow("Invalid recorded policy");
@@ -739,15 +730,12 @@ test("web push policy allows the published worker on a live Markdown page", asyn
 });
 
 test("published web push registers on demand and forwards receipt and click", async () => {
-  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = join(ROOT, "modules/packages/notifications/tests/alerts");
   const dir = mkdtempSync(join(tmpdir(), "exact-alerts-"));
   const site = join(dir, "site");
   const browser = await suiteBrowser();
   try {
-    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
-    expect(build.exitCode, build.stdout.toString()).toBe(0);
-    writeFileSync(site + ".json", build.stdout);
+    publishApp(app, site);
     await withStaticHandler(site, async origin => {
       const page = await browser.newPage({permissions: ["notifications"]});
       const cdp = await page.context().newCDPSession(page);
