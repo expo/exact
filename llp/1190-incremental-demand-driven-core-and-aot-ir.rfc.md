@@ -1589,10 +1589,12 @@ operand and conflicting stack types at a join. A projection test
 compares mixed and fully prepared axes with ordinary layout on a
 fractional change and the following turn (`seeded_projection_prepares_only_pure_arithmetic_and_drops_it_on_relayout`).
 
-For a complete projection, convert each row's numbers to a displacement
-before reading the next row. Only the displacement array grows with the
-group. A fractional coordinate or an overflowing displacement discards
-the array and returns the whole group to ordinary rendering.
+When all dynamic position bindings are prepared, convert each row's
+numbers to a displacement before reading the next row. Only the
+displacement array grows with the group. A nonnumeric or fractional
+coordinate or an overflow returns the whole group to ordinary rendering.
+Count only the bindings evaluated before leaving the prepared path
+(`projected_work_stops_at_the_first_nonnumeric_position`).
 
 For other groups, stage one number per dynamic binding in row order.
 Keep a separate read set only when the row's subscriptions change.

@@ -59,6 +59,38 @@ component App:
 }
 
 #[test]
+#[cfg(debug_assertions)]
+fn projected_work_stops_at_the_first_nonnumeric_position() {
+    let count = |left, top| {
+        let source = format!(
+            r#"type Row = {{ id: number, end: string }}
+component App:
+  state t = 0
+  task animate mount:
+    every(8, advance)
+  action advance():
+    t = t + 1
+  derive data = [Row(id=1, end="auto")]
+  view:
+    column(width=160, height=100, position="relative", overflow="hidden"):
+      for r in data key=r.id:
+        box(position="absolute", left={left}, top={top}, width=2, height=2)
+"#
+        );
+        let plan = Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap();
+        let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+        s.project_positions(|id| Some(id.slot)).unwrap();
+        let before = s.core().table_work().read();
+        s.action(ActionsId(0), &[]).unwrap();
+        assert!(s.presentation_offsets().is_none());
+        s.core().table_work().read().bindings_run - before.bindings_run
+    };
+    let mixed = "(t == 0 ? floor((r.id + 1) * 2 + 2 + r.id) : r.end)";
+    let numeric = "(t == 0 ? floor((r.id + 1) * 2 + 2 + r.id) : r.id)";
+    assert_eq!(count(mixed, numeric) + 1, count(numeric, mixed));
+}
+
+#[test]
 fn projected_single_axis_restores_every_row_on_a_late_overflow() {
     let source = r#"component App:
   state t = 0

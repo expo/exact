@@ -40,7 +40,7 @@ impl Rows {
         if let Some(group) = projection.filter(|_| plan.prepared(numbers)) {
             let mut offsets = Vec::with_capacity(group.bases.len());
             let items = self.kept.iter().map(|k| &k.item);
-            let complete = plan
+            let stopped = plan
                 .refresh_numbers(p, scope, items, numbers, |i, values| {
                     let Some(offset) = updates.displacement(group.bases[i], values) else {
                         return false;
@@ -50,11 +50,10 @@ impl Rows {
                 })
                 .map_err(at_region)?;
             turn.table_work().count(|c| {
-                let rows = offsets.len() + usize::from(!complete);
-                c.bindings_run += (rows * numbers.len()) as u64;
-                c.rows_visited += rows as u64;
+                c.bindings_run += (offsets.len() * numbers.len() + stopped.unwrap_or(0)) as u64;
+                c.rows_visited += (offsets.len() + usize::from(stopped.is_some())) as u64;
             });
-            return Ok(complete.then_some(Update::Offsets(offsets)));
+            return Ok(stopped.is_none().then_some(Update::Offsets(offsets)));
         }
         let values = &mut updates.values;
         values.reserve_exact(self.kept.len() * updates.bindings.len());
