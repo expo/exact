@@ -587,7 +587,8 @@ where
             .ok_or(Verdict::StaleGeneration)
     }
 
-    /// Dispatch an input already checked against a companion scene publisher.
+    /// The companion checks its published target. For presses and text edits,
+    /// the engine also checks the live mount and any unpublished route change.
     pub fn dispatch_published_shown(
         &mut self,
         identity: ShownIdentity,

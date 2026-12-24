@@ -400,12 +400,12 @@ fn tick_before_edit() -> (ImageSession, Target, ShownIdentity) {
 
 #[test]
 fn an_older_image_flight_cannot_release_a_later_field_edit() {
-    let (mut session, mut owner, _) = tick_before_edit();
+    let (mut session, owner, shown) = tick_before_edit();
     let older = session.take(false).cast::<Revision>();
     assert!(!older.is_null());
     let h = unsafe { Box::from_raw(older) }.header;
-    owner.revision = h.revision;
-    let shown = unsafe { *Box::from_raw(capture(&mut session)) };
+    // The host still shows the acknowledged field while it prepares this revision.
+    assert_eq!(owner.revision, h.base);
     let raw = (&mut session as *mut ImageSession).cast();
     assert!(Input::Text.post(raw, owner, shown));
     assert!(unsafe { exact_images_run(raw) });
