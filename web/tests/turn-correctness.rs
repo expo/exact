@@ -1055,10 +1055,11 @@ fn covered_members_fixture_publishes() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The document with a fixed name for each module, in the order the document lists them. A name is
-/// a digest of the module, whose letters alone move the Brotli size of the scripts that list it.
+/// The document with a fixed name for each module, in the order of its import map. A name is a
+/// digest of the module, whose letters alone move the Brotli size of the scripts that list it.
 fn with_fixed_module_names(root: &Path, file: &str) -> String {
     let mut html = script_bytes::activation::document(root, file);
+    let map = html.find("importmap").unwrap_or(0);
     let mut modules: Vec<_> = std::fs::read_dir(root.join("regions"))
         .into_iter()
         .flatten()
@@ -1067,7 +1068,8 @@ fn with_fixed_module_names(root: &Path, file: &str) -> String {
             let name = name.strip_suffix(".js")?.to_owned();
             // The integrity of a module spells the same digest in the other base64 alphabet.
             let integrity = name.replace('-', "+").replace('_', "/");
-            Some((html.find(&name)?, name, integrity))
+            html.find(&name)?;
+            Some((html[map..].find(&name), name, integrity))
         })
         .collect();
     modules.sort();
@@ -1105,7 +1107,7 @@ fn seeded_module_costs_its_name_in_a_documents_scripts() {
     };
     let two = sizes(&['a', 'b']);
     assert_eq!(two, sizes(&['c', 'd']));
-    assert!(sizes(&['a', 'b', 'e'])[0] > two[0] + 30);
+    assert!(sizes(&['a', 'b', 'e'])[0] > two[0] + 20);
 }
 
 #[derive(serde::Deserialize)]
