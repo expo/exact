@@ -863,11 +863,15 @@ final class MacEditorWait {
 extension ExactWindow {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if super.performKeyEquivalent(with: event) { return true }
-    guard let host = sessionView, host.openingKeys.isOpening || host.shortcutInput.hasPendingKey,
+    guard let host = sessionView, "#,
+            optional(selected.opening_keys, "host.openingKeys.isOpening || "),
+            r#"host.shortcutInput.hasPendingKey,
       let session = host.session, !host.retired, host.isWindowKey,
       event.window == nil || event.window === self, macStandardEdit(event) != nil
     else { return false }
-    return host.openingKeys.hold(event, host) || host.shortcutInput.hold(event, session)
+    return "#,
+            optional(selected.opening_keys, "host.openingKeys.hold(event, host) || "),
+            r#"host.shortcutInput.hold(event, session)
   }
 }
 

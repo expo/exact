@@ -265,6 +265,12 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
             true,
             true,
         ),
+        (
+            "focusin=clear",
+            "input aria-label=\"Find\"\n      button \"Clear\" -exact-menu=\"edit\" press=clear",
+            false,
+            true,
+        ),
         ("keydown=record", "text \"List\"", true, false),
         ("keydown=record", r#"input bind=query aria-label="Find""#, true, false),
         (
@@ -338,7 +344,7 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
             assert_eq!(swift.contains("openingKeys.hold("), worker && needed);
             assert_eq!(
                 swift.contains("override func performKeyEquivalent("),
-                worker && needed && selected.field
+                worker && (needed || ordered) && selected.field
             );
             assert_eq!(
                 swift.contains("exact_worker_key_needs_wake"),
