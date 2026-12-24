@@ -17,12 +17,10 @@ struct Snapshot {
   var raw: Snapshot { self }
   func path(_ id: UInt32) -> [UInt32] { Array(sequence(first: id) { $0 > 1 ? $0 - 1 : nil }) }
   // The owner must not ask this. The answer includes the state the press committed.
-  func inert(_ id: UInt32) -> Bool {
-    path(id).contains { inertNodes.contains($0) || covered.contains($0) }
-  }
+  func inert(_ id: UInt32) -> Bool { !inertNodes.union(covered).isDisjoint(with: path(id)) }
 }
 func exact_snapshot_navigation_covered(_ scene: Snapshot, _ id: UInt32) -> Bool {
-  scene.path(id).contains { scene.covered.contains($0) }
+  !scene.covered.isDisjoint(with: scene.path(id))
 }
 
 final class SessionView: UIView {
