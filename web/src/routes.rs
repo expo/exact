@@ -4,13 +4,14 @@ pub(crate) use crate::control_emission::select_template;
 use crate::events::Template;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
 use crate::{
-    active::{events::replace_once, reached},
+    active::{events::replace_once, reached, single_visit, visit_row},
     census::Census,
     diagnostic::{invalid, unsupported},
     plan::Plan,
     projection::{nodes, props, Page},
 };
-use exact_plan::{Plan as RawPlan, RenderPolicy, RoutesRow, TypeKind};
+use exact_kernel_style::PropId;
+use exact_plan::{Opcode, Plan as RawPlan, RenderPolicy, RoutesRow, TypeKind};
 use serde_json::json;
 use std::collections::BTreeSet;
 #[path = "route_codec.rs"]
@@ -145,7 +146,7 @@ pub(crate) fn opens_unmatched(plan: &Plan) -> bool {
             && !plan.routes.iter().any(|route| route.notfound)
             && plan.view_nodes().any(|(_, node)| {
                 node.node_type != exact_kernel_style::NodeType::SvgUse as u8
-                    && crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::Href)
+                    && crate::plan::first_prop(plan, &node, PropId::Href)
                         .is_some_and(|href| unmatched_link(plan, href.expr))
             })
     })
@@ -190,8 +191,7 @@ fn has_href(plan: &Plan) -> bool {
         plan.bindings.iter().any(|b| {
             #[cfg(test)]
             crate::census::record_visit(&plan.facts.publication_work.route_binding_visits);
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel_style::PropId::Href as u16
+            b.kind == exact_plan::BindingKind::Prop && b.id == PropId::Href as u16
         })
     })
 }
@@ -419,6 +419,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || crate::window_mode::enabled(plan)
             || has_pattern_shell(plan)
             || !plan.query_params.is_empty()
+            || !plan.route_guards.is_empty()
             || crate::url_inputs::needed(plan)
             || scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
@@ -612,7 +613,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) 
     Ok((documents, serde_json::to_vec(&rows).unwrap(), shells))
 }
 pub(crate) fn pane_attr(plan: &Plan, site: usize, covered: &str) -> String {
-    if crate::projection::props::has_prop(plan, site, exact_kernel_style::PropId::Inert) {
+    if props::has_prop(plan, site, PropId::Inert) {
         format!("'data-route-pane':({covered}?'':'0')")
     } else {
         "'data-route-pane':''".into()
@@ -681,6 +682,7 @@ fn moving_stack(plan: &Plan) -> bool {
 
 pub(crate) fn stateful(plan: &Plan) -> bool {
     session_state(plan)
+        || !plan.route_guards.is_empty()
         || crate::page_scroll::offset(plan)
         || enabled(plan) && {
             let reads = reached(plan);
@@ -720,7 +722,7 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
         && scalar_session(plan)
         && plan.handlers.iter().any(|h| {
             exact_plan::bytecode::instructions(plan.code(plan.action(h.action).body))
-                .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::Refresh))
+                .any(|i| i.is_ok_and(|i| i.op == Opcode::Refresh))
         })
     {
         return Err(unsupported(
@@ -953,13 +955,16 @@ pub(crate) fn layered(plan: &Plan) -> bool {
     reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some())
 }
 
+// A direct load can include a parent or another tab even without a navigation action.
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
         plan.router.is_some()
             && !(plan.handlers.is_empty() && plan.timers.is_empty())
             && crate::resource::outlet_key(plan).is_some()
-            && layered(plan)
-            && crate::resource::shows_visits(plan)
+            && (reached(plan).stack || reached(plan).tabs)
+            && (reached(plan).can_stack
+                || plan.routes.iter().filter(|r| !r.notfound).nth(1).is_some())
+            && plan.nodes.iter().any(|n| visit_row(plan, &n).is_some())
     })
 }
 
@@ -1006,6 +1011,11 @@ pub(crate) fn roots(plan: &RawPlan) -> impl Iterator<Item = (usize, &RoutesRow)>
         .filter(|(_, r)| !r.notfound && r.parent.is_none())
 }
 
+/// Whether a route other than the first root has neither a parent nor `tab`.
+pub(crate) fn loose_root(plan: &Plan) -> bool {
+    roots(plan).any(|(id, r)| !r.tab && Some(id) != first_root(plan))
+}
+
 pub(crate) fn multiple_roots(plan: &Plan) -> bool {
     roots(plan).nth(1).is_some()
 }
@@ -1032,7 +1042,11 @@ const PLAIN_HEADING: &[(&str, &str)] = &[
 pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> {
     let root = first_root(plan).map(|i| (plan.routes[i].name, i as u32));
     move |r| {
-        let implicit = root.filter(|&(name, _)| !r.tab && !r.notfound && r.name != name);
+        // The first tab can be declared under a page, which stands on that tab all the same.
+        if root.is_some_and(|(name, _)| r.name == name) {
+            return None;
+        }
+        let implicit = root.filter(|_| !r.tab && !r.notfound);
         r.parent.map(|p| p.0).or(implicit.map(|(_, i)| i))
     }
 }
@@ -1061,7 +1075,7 @@ pub(crate) fn activated(plan: &Plan, development: bool) -> bool {
 }
 
 pub(crate) fn dialog_or_popover(plan: &Plan, site: usize) -> bool {
-    props::has_prop(plan, site, exact_kernel_style::PropId::Popover)
+    props::has_prop(plan, site, PropId::Popover)
         || nodes::plan_element(plan, &plan.node(exact_plan::NodesId(site as u32)))
             .is_ok_and(|(tag, _)| tag == "dialog")
 }
@@ -1099,8 +1113,6 @@ pub(crate) fn tab_contexts(plan: &Plan) -> bool {
 }
 
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
-    use exact_kernel_style::PropId;
-    use exact_plan::Opcode;
     let (root, _) = plan
         .nodes_at(None, None)
         .next()
@@ -1110,11 +1122,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .nodes
         .iter()
         .enumerate()
-        .filter_map(|(id, node)| {
-            let binding = crate::plan::first_prop(plan, &node, PropId::NavigationKey)?;
-            let item = !crate::active::access(plan, binding.expr, Opcode::LoadItem).is_empty();
-            item.then(|| format!("[data-k^='n{id}[']"))
-        })
+        .filter(|(_, node)| visit_row(plan, node).is_some() || single_visit(plan, node))
+        .map(|(site, _)| format!("[data-k^='n{site}[']"))
         .collect::<Vec<_>>();
     let pane = match frames.as_slice() {
         _ if !plan.route_splits.is_empty() => {
@@ -1159,7 +1168,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         options.kept_windows,
     )?;
     source = select_template(&source, "overlay-scroll", overlay);
-    if !plan.nodes.iter().any(|node| entry_frame(plan, &node)) {
+    let framed = plan.nodes.iter().any(|node| entry_frame(plan, &node));
+    if !framed {
         source.patch_all(PLAIN_HEADING)?;
         // Preserve the shorter Brotli spelling for each existing pane selection.
         let recurse = if frames.is_empty() {
@@ -1171,7 +1181,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         };
         source.patch(HEADING_CHILD, recurse)?;
     }
-    let source = select_template(&source, "embed", plan.facts.embed_non_doc.get());
+    let embed = plan.facts.embed_non_doc.get();
+    // The fragment of the page around an embedded app must not decide a guard.
+    let own_hash = embed && !plan.route_guards.is_empty();
+    let source = source.replace("/*own-hash*/", pick(own_hash, "const location={hash:typeof routeHashFull==='function'?routeHashFull().replace(/^[^#]*/,''):new URL(routeMemEntries[routeMemIdx].url).hash};"));
+    let source = select_template(&source, "embed", embed);
     let waits = options.data_module && (redirects || !plan.route_guards.is_empty());
     let source = split_hooks(&source, waits);
     let source = select_template(&source, "keep-arrival", options.has_continuation);
@@ -1212,7 +1226,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "route-delivery", !options.deferred_local);
     let source = select_template(&source, "tab-focus", plan.routes.iter().any(|r| r.tab));
     let autofocus = plan.facts.route_options.client_shell
-        && crate::plan::has_prop(plan.view_bindings(), exact_kernel_style::PropId::Autofocus);
+        && crate::plan::has_prop(plan.view_bindings(), PropId::Autofocus);
     let source = select_template(&source, "arrival-autofocus", autofocus);
     let visit_params = parameterized || options.has_continuation;
     let source = select_template(&source, "path-params", parameterized);
@@ -1260,12 +1274,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.
     let source = select_template(&source, "empty-stack", expanded || native);
     let source = select_template(&source, "development", plan.facts.development);
-    let source = select_template(
-        &source,
-        "frame-record",
-        plan.facts.development || !frames.is_empty(),
-    );
-    let source = select_template(&source, "visit-frame", !frames.is_empty());
+    let source = select_template(&source, "frame-record", plan.facts.development || framed);
+    let source = select_template(&source, "visit-frame", framed);
     // The templates use explicit statement boundaries. Authored strings enter after this step.
     let source: String = source.lines().map(str::trim).collect();
     const OVERLAY: &str = "||Array.from(r.querySelectorAll('dialog[open],:popover-open,[role=menu]:not([popover])')).some(routeVisible)";
@@ -1312,12 +1322,9 @@ pub(crate) fn wrap_direct_handlers(plan: &Plan, development: bool) -> bool {
 }
 
 pub(crate) fn entry_frame(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    crate::plan::bindings(plan, node).any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel_style::PropId::NavigationKey as u16
-            && exact_plan::bytecode::instructions(plan.code(b.expr))
-                .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::LoadItem && i.args[0] == 0))
-    })
+    // The last pair in the frame key must belong to the visit itself.
+    let nearest = |row| plan.repeat_regions(node.arm).next() == Some(row);
+    single_visit(plan, node) || joined(plan) && visit_row(plan, node).is_some_and(nearest)
 }
 
 pub(crate) fn commit_body(plan: &Plan, routed: bool) -> &'static str {
