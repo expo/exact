@@ -254,8 +254,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   mounted.dataSources = async () => (await ensure("app")).impl;
   mounted.call = (extension, op, args = [], signal, command, sample) => {
     /*waits{*/
-    // These calls wait for a person. Other calls must not queue behind them.
-    if (extension === "in-app-browser" || extension === "location") {
+    // This call waits for a person. Other calls must not queue behind it.
+    if (extension === "location") {
       const ready = instances.get(extension);
       if (ready) return ready.impl[op](args[0], signal);
       return ensure(extension).then(entry => {
