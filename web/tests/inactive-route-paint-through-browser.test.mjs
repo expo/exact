@@ -276,6 +276,13 @@ component App:
             text "Far"
 `;
 
+// A sheet leaves the list of a split visible in every window.
+const sheet = 'navigationPresentation="modal" navigationDetent="medium"';
+const underSheet = Object.fromEntries(Object.entries({
+  split: ['column navigationKey=\`\${e.id}\` testId="far"', 'column navigationKey=\`\${e.id}\` testId="far" ' + sheet],
+  declared: ['column testId="far"', 'column testId="far" ' + sheet],
+}).map(([name, [page, modal]]) => [name, once(flows[name].source, page, modal)]));
+
 describe('web inactive-route paint-through refusal', () => {
   let temp, publisher, browser;
 
@@ -635,6 +642,23 @@ describe('web inactive-route paint-through refusal', () => {
         }, {...frame, viewport: {width: 1100, height: 500}, mutate});
         expect(await beside(), `${name}/${mode}`).toBe(true);
         expect(await beside(html => html.replaceAll(narrow, 'width>0px')), `${name}/${mode} seed`).toBe(false);
+      }
+  }, 60000);
+
+  test('a list keeps its place under a sheet in a narrow window', async () => {
+    for (const [name, source] of Object.entries(underSheet))
+      for (const mode of modes) {
+        const product = await publish(`${name}-sheet`, mode, source);
+        const under = mutate => withPage(product, async ({evaluate}) => {
+          await evaluate("get('go').click()");
+          await evaluate(frames);
+          return evaluate(`(({position, clipPath, visibility}) => position !== 'fixed' && clipPath === 'none' && visibility === 'visible')(
+            getComputedStyle(get('home'))) && !!get('home').closest('[inert]')`);
+        }, {...frame, mutate});
+        expect(await under(), `${name}/${mode}`).toBe(true);
+        const everywhere = html => html.replace(/:not\(:has\(\+\[data-route-top=true\][^)]*\)\)/g, '')
+          .replace(/,:has\(\+\[data-route-top=true\][^)]*\)/g, '');
+        expect(await under(everywhere), `${name}/${mode} seed`).toBe(false);
       }
   }, 60000);
 

@@ -589,7 +589,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         return style;
     }
     // An explicitly visible child can paint and take focus inside a hidden ancestor.
-    let covered = "[data-route-list][data-route-top=false]";
+    let covered = format!("[data-route-list][data-route-top=false]{sheet_not}");
     let width_ex = pick(bound(plan), "[data-route-width],");
     let mut style = format!(
         "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
@@ -597,7 +597,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
 @media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}{}}}}}\
 [data-route-top=false]{{visibility:hidden}}",
         cover(&format!("[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex})")),
-        cover(&format!("{covered}{sheet_not}")),
+        cover(&covered),
     );
     let mut widths: Vec<_> = (0..plan.nodes.len())
         .filter_map(|site| width(plan, site))
