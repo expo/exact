@@ -1550,6 +1550,7 @@ grow = [
   [10, "A named image keeps its hint when the image companion supplies its artwork, and a container releases its old accessibility children when a native view takes over."],
   [5, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
+  [147, "UIKit keeps the editor’s selection and composition intact when its container flattens, and Core identifies which dialog must wait for the requested blur."],
 ]
 
 [[piece]]
@@ -2435,6 +2436,7 @@ grow = [
   [6, "A named image keeps its hint when the image companion supplies its artwork, and a container releases its old accessibility children when a native view takes over."],
   [2, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
   [4, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
+  [37, "UIKit keeps the editor’s selection and composition intact when its container flattens, and Core identifies which dialog must wait for the requested blur."],
 ]
 
 [[piece]]
