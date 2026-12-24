@@ -324,6 +324,28 @@ fn focus_within_requires_a_host_that_knows_both_elements() {
 }
 
 #[test]
+fn a_character_range_requires_a_host_that_measures_text() {
+    let source = r#"component App
+  state start = 0
+  action inspect(e: PointerEvent)
+    start = e.characterRange?.start ?? -1
+  view
+    text "Some text" contextmenu=inspect
+"#;
+    let web = check_focus("web", source);
+    assert_eq!(web.verdict, Verdict::Pass, "{:?}", web.findings);
+    let plain = source.replace("e.characterRange?.start ?? -1", "e.offsetX");
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let out = check_focus(host, source);
+        let error = finding(&out, "[character-range-target]").unwrap();
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], "characterRange");
+        let out = check_focus(host, &plain);
+        assert!(finding(&out, "[character-range-target]").is_none());
+    }
+}
+
+#[test]
 fn press_detail_requires_a_host_that_counts_clicks() {
     let app = br#"component App:
   state count = 0
@@ -823,5 +845,32 @@ fn macos_helper_plans_require_a_signed_direct_release() {
             );
             assert_eq!(check.result["errors"], 1);
         }
+    }
+}
+
+#[test]
+fn selectable_paragraph_context_menu_is_a_secondary_click_on_macos() {
+    let app = r#"component App:
+  state target = ""
+  state saved = ""
+  action aim(id: string):
+    target = id
+  action save:
+    saved = target
+  view:
+    column:
+      text "今日も本を読む。" user-select="text" contextmenu=aim("first") contextPopover="actions"
+      column id="actions" popover="auto" role="menu":
+        button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide"
+      text saved
+"#;
+    let files: Files = &[("app.contract", app.as_bytes())];
+    let mac = run("exact check macos", files).0;
+    assert_eq!(mac.verdict, Verdict::Pass, "{:?}", mac.findings);
+    let ios = run("exact check ios", files).0;
+    let error = finding(&ios, "value.style.user_select").unwrap();
+    assert_eq!(error.range.as_ref().unwrap().line, 10);
+    for word in ["user-select", "contextmenu", "long press", "macOS", "web"] {
+        assert!(error.message.contains(word), "{error:?}");
     }
 }

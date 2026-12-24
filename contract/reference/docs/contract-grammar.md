@@ -38,6 +38,7 @@ others are called as functions.
 | `ceil(n)` | Number; `Math.ceil` | `ceil(2.1)` is `3` |
 | `round(n)` | Number; JavaScript's `Math.round`: a half rounds up (`round(2.5)` is 3, `round(-2.5)` is -2), not away from zero. Two decimals is `round(v * 100) / 100` | `round(2.5)` is `3` |
 | `parseNumber(text)` | `option<number>`; `some` for a decimal numeral in the text, trimmed as `trim` does: an optional sign, digits with an optional fraction or a fraction alone, an optional exponent (`" 12.5 "`, `"-3"`, `".5"`, `"1e3"`), the nearest double as `Number()` reads it; `none` for anything else (`""`, `"12px"`, `"0x1F"`, `"1_000"`, `"Infinity"`), past the largest finite, or a nonzero numeral that rounds to zero | `parseNumber(" 12.5 ")` is `some(12.5)` |
+| `calendarAdd(day, n, "days" or "months" or "years")` | `option<string>` holding the Gregorian `YYYY-MM-DD` key after moving `day` by `n` whole units. A negative count moves back. If the target month lacks the day, the result is its last day. An invalid key, a fractional or non-finite count, or a result outside years 0000–9999 gives `none`. | `calendarAdd("2027-01-31", 1, "months")` is `some("2027-02-28")` |
 | `calendarDiff(from, to, "years" or "months" or "days")` | `option<number>` counting whole periods between two Gregorian `YYYY-MM-DD` dates in years 0000–9999. Days count date boundaries regardless of clock changes. A month completes when the later day reaches the earlier day, a year when the month and day do. A Feb 29 start completes a year on Mar 1 of a common year. Reversing the keys negates the result. An invalid key gives `none`. | `calendarDiff("2026-03-07", "2026-03-09", "days")` is `some(2)` |
 | `max(a, b)` | Number | `max(3, 7)` is `7` |
 | `min(a, b)` | Number | `min(3, 7)` is `3` |
@@ -123,10 +124,14 @@ exist only in an app with a `routes` declaration. In an app with a `split`
 route, `splitCollapsed(router, "split")` returns whether that split shows one
 column (for example, `splitCollapsed(nav, "home")` is `true` when the panes
 share one column). The second argument is the literal name of a declared
-`split` route. It works on macOS, Linux, standalone iOS builds and apps with
-their own Windows host; `exact check windows` and `exact build windows` refuse
-it, as do Android, tvOS and the web. Root state initializers and route guards
-cannot read it, even through a function or a `derive`.
+`split` route. Root state initializers and route guards cannot read it, even
+through a function or a `derive`.
+
+On the web, each document or embedded app (`--embed`) measures its own split
+outlet. A `--fragment` build has no split outlet and rejects `splitCollapsed`.
+The function also works on macOS, Linux, standalone iOS builds and apps with
+their own Windows host. Android, tvOS, `exact check windows` and
+`exact build windows` refuse it.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
@@ -236,19 +241,21 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
-A child component can own a mutation at a fixed use, under an `if` and under
-an arm of a view `match` on an enum or a resource. It cannot in a `for` row,
-an arm of a `match` on an option, a tab panel, a route screen or a component
-`key=`. If the child unmounts during a send, the session still finishes the
-write, as long as its window stays open. The result, status and handlers of
-that send end with the child: when the child is shown again, it starts
-without them. The mutation's `refreshes` can name only the child's own
-resources, which request nothing while the child is hidden.
+A child component can own a mutation at a fixed use, under an `if` or in a
+view `match` arm for an enum, a string or the outcome of a resource or
+mutation. Keep the mutation outside `for` rows, option `match` arms (`some`
+and `none`), tab panels, route screens and components with `key=`.
 
-The static web build refuses a mutation in a child under an `if` or view
-`match` arm. For static web, or to refresh a root resource after the child
-closes, declare the mutation in the root component and pass the action that
-sends it as a prop.
+If the child unmounts during a send, the session keeps the accepted write
+until it finishes or the session ends. Unmounting clears the mutation's
+result and status. A late reply cannot run that send's handlers, even if
+the child appears again.
+
+The mutation's `refreshes` can name only the child's own resources, which
+request nothing while the child is hidden.
+
+To refresh a root resource after the child closes, declare the mutation in
+the root component and pass the action that sends it as a prop.
 
 Finite string parameters are written `enum<"draft", "published">`. Members must be
 quoted, distinct strings, with at least one member. A literal call argument must be a
@@ -301,14 +308,26 @@ Exact 3 runtimes do not yet execute all of them:
   fraction digit count for `"decimal"` and `"percent"`. Like `formatTime`, `formatDate` and
   `formatDay`, they require the default `en-US` format locale.
 
+`calendarAdd` and `calendarDiff` work on every host and in published pages.
+Both operate on day keys without reading a clock, time zone or locale.
+
 ### Formatting by locale
 
-`exactTime().resolvedLocale` names the strings table that `t` reads. On macOS
-and live standalone web pages, `setLocale("de-AT")` chooses the first available
-table among `de-AT`, `de` and the base table. On macOS the switch takes effect
-when the action commits and lasts for the session. A web page saves the tag
-when local storage is available and switches when the table is ready.
-Use `setLocale("")` to follow the system or browser language again.
+`exactTime().resolvedLocale` names the strings table that `t` reads. iOS, macOS,
+Android, Linux, Windows and live web pages choose the table from the person's
+preferred languages, in order. Android tries its display language first. For
+each language, Exact tries the full tag and then shorter prefixes, so someone who
+prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
+match ends the search, even when it is the base table. If no language matches,
+Exact uses the base table. Some apps do not read this list yet: terminal apps,
+iOS apps with a collection, macOS and Linux apps with an account collection, and
+Linux apps with `app.ts`, HTTP data, native modules or signed updates.
+
+On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
+available table among `de-AT`, `de` and the base table. On macOS the switch
+takes effect when the action commits and lasts for the session. A web page
+saves the tag when local storage is available and switches when the table is
+ready. Use `setLocale("")` to follow the system or browser language again.
 Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and
@@ -447,7 +466,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
-| `back` | Closes the top dialog or sheet, or returns from a pushed route. | `back` |
+| `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
 | `defer send SLOT` | Keeps replies to the named mutation pending. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending. | `defer send saved` |
 | `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |
@@ -493,6 +512,13 @@ whole number from 0 through 4294967295. `has header` checks the last matching re
 the app released, regardless of reply order, and ignores ASCII case in the name
 ([RFC 9110 §5.1](https://www.rfc-editor.org/rfc/rfc9110#section-5.1)). It sees only that the
 field is present, and cannot compare or print the value.
+
+The address in `answer fetch`, `fail fetch`, `pass fetch`, `expect fetch` and
+`expect request` can start with `{env:NAME}`, as in
+`expect request GET "{env:API_BASE_URL}/menu"`. List the name in `env` in
+`app.json` without `launch: true`, and set it to an absolute HTTP(S) API base in
+the environment, `.env.local` or `.env`. The rest of the address is joined to that
+base as an endpoint's path is joined to its `api` group's `url`.
 
 ### Steps that need a host
 

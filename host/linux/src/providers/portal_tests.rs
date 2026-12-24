@@ -209,7 +209,7 @@ component App:
             capabilities: capabilities.clone(),
             ..Default::default()
         };
-        Services::start(&plan, vec![package], grants, Some(root)).unwrap()
+        Services::start(&plan, vec![package], grants, Some(root), Target::Linux).unwrap()
     };
     let failure = || {
         Package::with_reminders(&bytes, |package| {

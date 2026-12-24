@@ -443,6 +443,9 @@ fn set(
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
             return Some(Declaration::Clear);
         }
+        if field.is_timeline() {
+            return paint_values::timeline(plan, binding, value).map(Declaration::Timeline);
+        }
         return paint_values::parse(plan, binding, id, field, value, allow_roles)
             .map(Declaration::Paint);
     }
@@ -463,6 +466,7 @@ fn set(
         K::OverflowWrap => Some(|p| p.overflow_wrap as u16),
         K::Hyphens => Some(|p| p.hyphens as u16),
         K::TextWrapStyle => Some(|p| p.text_wrap_style as u16),
+        K::WritingMode => Some(|p| p.writing_mode as u16),
         K::FieldSizing => Some(|p| p.field_sizing as u16),
         K::TextBoxTrim => Some(|p| p.text_box_trim as u16),
         K::TextBoxEdge => Some(|p| p.text_box_edge as u16),

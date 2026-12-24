@@ -18,8 +18,8 @@ mod analysis;
 mod calls;
 #[path = "expr_finite.rs"]
 mod finite_eval;
-pub(crate) use finite_eval::StyleFacts;
 use finite_eval::StyleType;
+pub(crate) use finite_eval::{StyleFacts, Swatch};
 #[path = "expr_print.rs"]
 mod printer;
 #[path = "expr_script.rs"]
@@ -77,7 +77,7 @@ pub(crate) struct Scope {
     pub(crate) page: bool,
     pub(crate) timer_clock: bool,
     pub(crate) root_background: bool,
-    pub(crate) swatch: Option<(exact_kernel_style::StyleId, String)>,
+    pub(crate) swatch: Option<Swatch>,
     pub(crate) svg_length: Option<exact_kernel_style::StyleId>,
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) flat: bool,
@@ -153,9 +153,7 @@ impl Scope {
         })
     }
     pub(crate) fn slot(&self, plan: &Plan, id: u32, index: usize) -> String {
-        if (self.instances || self.component_def.is_some())
-            && plan.slots[id as usize].owner.is_some()
-        {
+        if (self.instances || self.component_def.is_some()) && plan.instance_value(id) {
             if self.flat || self.component_def.is_some() {
                 format!("(routeLocal({index},k).value)")
             } else {
@@ -1282,7 +1280,7 @@ fn lower_checked(
                     }
                     let store = match transactional {
                         _ if (scope.instances || scope.component_def.is_some())
-                            && slot.owner.is_some() =>
+                            && plan.instance_value(id) =>
                         {
                             format!("routeWrite({},k,{value});", state()?)
                         }
@@ -1336,13 +1334,15 @@ fn lower_checked(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    statements.push_str(&crate::commands::lower(
-                        plan,
-                        command,
-                        &args,
-                        scope.command_site.as_ref(),
-                        scope.callback_event,
-                    )?);
+                    if !crate::commands::other_host(plan, &ops, at) {
+                        statements.push_str(&crate::commands::lower(
+                            plan,
+                            command,
+                            &args,
+                            scope.command_site.as_ref(),
+                            scope.callback_event,
+                        )?);
+                    }
                     None
                 }
                 Opcode::NativeProps if scope.authored_data.group(&ops, at) => Some(
