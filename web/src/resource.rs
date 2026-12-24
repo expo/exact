@@ -556,7 +556,7 @@ impl<'a> NodeContext<'a> {
             .is_some_and(|b| crate::projection::nodes::keep_style(tag, b.id, b.written));
         let implied = demand.reads && !has_color;
         let fallback = if pressable { "unset" } else { "revert-layer" };
-        let mut base = String::new();
+        let mut base = crate::css_sheet::fixed_context(plan, NodesId(id as u32)).to_owned();
         if pressable {
             attrs.push("type:\"button\"".into());
             let reset = props::pressable_reset(plan, id);

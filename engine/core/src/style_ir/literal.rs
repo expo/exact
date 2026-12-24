@@ -30,6 +30,10 @@ pub fn clears(text: &str) -> bool {
 
 /// The selected product's additional typed constants, shared by its mounted rows.
 pub trait Baked {
+    fn contains_fixed(&self, _declaration: u32) -> bool {
+        false
+    }
+
     fn get(
         &self,
         declaration: Option<u32>,

@@ -259,6 +259,7 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         contains_fixed: exact_core_plan::FIXED_EFFECTS.iter().any(|&id| {
             s.mask.has(id)
                 && match s.get(id) {
+                    RowValue::Number(0.) if id == StyleId::Perspective => false,
                     RowValue::Filter(f) => !f.is_none(),
                     RowValue::BackdropFilter(f) => !f.is_none(),
                     RowValue::Transform(t) => !t.0.is_empty(),
@@ -649,14 +650,33 @@ pub fn compute_layout_with_text(
     ) else {
         return Ok(());
     };
-    // A document can be taller or shorter than its viewport. Give the solver
-    // the same outer box as CoreLayoutDriver when fixed insets need that size.
-    let root_key = if width.is_finite()
-        && height.is_finite()
-        && key_to_view
+    // Only fixed boxes that reach the viewport need a separate root.
+    // A dialog or popover forms its own top layer outside the document flow.
+    let mut needs_viewport = false;
+    let mut surfaces = std::collections::BTreeSet::new();
+    if width.is_finite() && height.is_finite() {
+        for &key in key_to_view
             .keys()
-            .any(|&key| simple.style(key).position == el::Position::Fixed)
-    {
+            .filter(|&&k| simple.style(k).position == el::Position::Fixed)
+        {
+            let path = || std::iter::successors(Some(key), |&k| simple.parent(k));
+            if path().any(|k| simple.style(k).display == el::Display::None) {
+                continue;
+            }
+            let mut contained = false;
+            for ancestor in path().skip(1).filter(|&k| simple.style(k).contains_fixed) {
+                contained = true;
+                let node = tree.node(key_to_view[&ancestor]).unwrap();
+                if node.props.str(PropId::SemanticTag) == Some("dialog")
+                    || node.props.get(PropId::Popover).is_some()
+                {
+                    surfaces.insert(ancestor);
+                }
+            }
+            needs_viewport |= !contained;
+        }
+    }
+    let root_key = if needs_viewport || !surfaces.is_empty() {
         let viewport = simple.insert(
             None,
             BoxStyle {
@@ -667,6 +687,12 @@ pub fn compute_layout_with_text(
             },
         );
         simple.reparent(root_key, viewport, 0);
+        for surface in surfaces {
+            let mut style = simple.style(surface).clone();
+            style.position = el::Position::Absolute;
+            simple.set_style(surface, style);
+            simple.reparent(surface, viewport, 0);
+        }
         viewport
     } else {
         root_key

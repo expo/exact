@@ -468,7 +468,7 @@ pub(crate) fn node_styles(
     mode_runner: Option<&exact_core_engine::DevStyleSnapshot>,
     split_dyn: Option<&std::collections::BTreeSet<StyleId>>,
 ) -> (String, String) {
-    let mut css = String::new();
+    let mut css = crate::css_sheet::fixed_context(plan, exact_plan::NodesId(site)).to_owned();
     let mut dyn_css = String::new();
     let mut gaps = [String::new(), String::new()];
     for id in node.style.mask.union(node.style.written).iter() {
@@ -956,12 +956,6 @@ pub(crate) fn own_declaration(
         css.push_str(&format!("-moz-osx-font-smoothing:{moz};"));
     }
     if id == StyleId::Transition {
-        // Keep the containing block when the transition is at rest.
-        if crate::css_sheet::uses_fixed(plan)
-            && matches!(style.get(id), RowValue::Transitions(t) if exact_core_plan::fixed_transition(t))
-        {
-            css.push_str("will-change:transform;");
-        }
         if let (Some(drags), RowValue::Transitions(value)) =
             (crate::height_drag::selected(plan), style.get(id))
         {

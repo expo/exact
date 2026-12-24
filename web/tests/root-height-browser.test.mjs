@@ -13,7 +13,8 @@ test('root percentages match the kernel and native document scrolling',async()=>
     const path=resolve(dir,'cases.json');
     const activePath=resolve(dir,'active.json');
     const fixedPath=resolve(dir,'fixed.json');
-    const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','root_height'],{cwd:root,env:{...process.env,EXACT_ROOT_HEIGHT_CASES:path,EXACT_ROOT_HEIGHT_ACTIVE:activePath,EXACT_FIXED_CASE:fixedPath},stdout:'pipe',stderr:'pipe'});
+    const containers=resolve(dir,'containers.json');
+    const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','root_height'],{cwd:root,env:{...process.env,EXACT_ROOT_HEIGHT_CASES:path,EXACT_ROOT_HEIGHT_ACTIVE:activePath,EXACT_FIXED_CASE:fixedPath,EXACT_FIXED_CONTAINERS:containers},stdout:'pipe',stderr:'pipe'});
     const [stdout,stderr]=await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text()]);
     expect(await child.exited,stdout+stderr).toBe(0);
     const data=JSON.parse(readFileSync(path,'utf8'));
@@ -111,16 +112,19 @@ test('root percentages match the kernel and native document scrolling',async()=>
     expect(()=>checkBadge(viewport),'viewport-only seed').toThrow();
     await evaluate(`document.querySelector('[data-testid=panel]').style.willChange='auto'`);
     expect((await readBoxes()).inside).toEqual([10,10,780,580]);
-    await load(fixed.surfaces);
-    for(const [selector,open,close] of [['dialog','showModal','close'],['[popover]','showPopover','hidePopover']]){
-      const offset=await evaluate(`(()=>{
-        const el=document.querySelector('${selector}');
-        el.${open}();
-        const parent=el.getBoundingClientRect(),child=el.firstElementChild.getBoundingClientRect();
-        el.${close}();
-        return [child.x-parent.x,child.y-parent.y,child.width,child.height];
-      })()`);
-      expect(offset,selector).toEqual(badge);
+    for(const {html,boxes} of JSON.parse(readFileSync(containers,'utf8'))){
+      await load(html);
+      await evaluate(`document.querySelector('dialog[data-testid=surface]')?.showModal();
+        document.querySelector('[popover]')?.showPopover();void 0`);
+      const measured=await readBoxes();
+      // The browser centres top-layer surfaces. The engine reports their local frames.
+      if(measured.surface){
+        measured.badge[0]-=measured.surface[0];
+        measured.badge[1]-=measured.surface[1];
+      }
+      assertBoxes(measured,boxes,'fixed containing block');
+      expect(await evaluate(`[...document.querySelectorAll('[data-testid=unrelated],[data-testid=other]')]
+        .every(e=>getComputedStyle(e).willChange==='auto')`)).toBe(true);
     }
     const baseline=data.find(c=>c.name==='height'&&!c.tall);
     const embed=fragment=>`<!doctype html><style>body{margin:0}#mount{width:320px;height:480px}</style><div id="mount">${fragment}</div>`;

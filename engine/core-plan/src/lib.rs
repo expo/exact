@@ -771,7 +771,7 @@ mod terminal;
 mod translate;
 use rows::Sources;
 #[cfg(not(exact_core_no_std))]
-pub use tags::fixed_transition;
+pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
 pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
 

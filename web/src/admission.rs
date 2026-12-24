@@ -267,7 +267,7 @@ fn authored_nodes(
     app: &Path,
     census: &mut crate::census::Census,
 ) {
-    use crate::plan::{bindings, first_prop, scalar_literal};
+    use crate::plan::{first_prop, scalar_literal};
     use crate::projection::props;
     use exact_kernel_style::{NodeType, PropId};
     let mut unnamed = std::collections::BTreeSet::new();
@@ -275,15 +275,11 @@ fn authored_nodes(
         if node.node_type == exact_kernel_style::NodeType::Image as u8 {
             census.image_sites.push(site);
         }
-        if crate::css_sheet::uses_fixed(plan)
-            && bindings(plan, &node).any(|b| exact_core_plan::fixed_position(plan, &b))
-            && crate::mode::ancestry(plan, crate::mode::parent(plan, &node)).any(|id| {
-                let ancestor = plan.node(id);
-                ancestor.node_type == NodeType::List as u8
-                    && first_prop(plan, &ancestor, PropId::Virtualized)
-                        .and_then(|b| scalar_literal(plan, b.expr))
-                        == Some(exact_plan::Value::Bool(true))
-            })
+        if node.node_type == NodeType::List as u8
+            && first_prop(plan, &node, PropId::Virtualized)
+                .and_then(|b| scalar_literal(plan, b.expr))
+                == Some(exact_plan::Value::Bool(true))
+            && crate::css_sheet::fixed_ancestors(plan).contains(&exact_plan::NodesId(site as u32))
         {
             let mut diagnostic = refusal(
                 crate::diagnostic::INPUT,

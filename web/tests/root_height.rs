@@ -304,54 +304,167 @@ fn fixed_boxes_use_the_viewport_or_the_nearest_transform() {
       box filter="none" width=200 height=120:
         box position="fixed" right=0 top=56 width=10 height=10 testId="outside"
 "#;
+    let boxes = fixed_frames(
+        source,
+        "/",
+        &[
+            ("header", (0., 0., 800., 56.)),
+            ("add", (736., 536., 48., 48.)),
+            ("below", (0., 4000., 20., 20.)),
+            ("badge", (155., 93., 40., 20.)),
+            ("inside", (10., 130., 180., 100.)),
+            ("outside", (790., 56., 10., 10.)),
+        ],
+    );
+    if let Some(path) = std::env::var_os("EXACT_FIXED_CASE") {
+        std::fs::write(path, boxes.to_string()).unwrap();
+    }
+}
+
+type Rect = (f32, f32, f32, f32);
+
+fn fixed_frames(source: &str, url: &str, expected: &[(&str, Rect)]) -> Value {
     let (dir, result) = fixture(source, None);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
+    let html = std::fs::read_to_string(dir.path().join(format!("site{url}/index.html"))).unwrap();
     let plan = contract::compile(source).unwrap();
-    let runner = core_engine::TestRunner::boot(
-        plan,
-        (),
-        Viewport {
-            width: 800.,
-            height: 600.,
-            ..Default::default()
-        },
-        "/",
-    )
-    .unwrap();
-    let tree = runner.kernel();
-    let frames = runner.layout_frames(tree.roots()[0], 800., 600.).unwrap();
+    let snapshot =
+        exact_core_engine::style_snapshot::project_static_snapshot_at(&plan, url, None, &[])
+            .unwrap();
+    let tree = snapshot.tree();
+    let mut frames = std::collections::HashMap::new();
+    contract::testing::compute_layout(tree, tree.roots()[0], 800., 600., &mut frames).unwrap();
+    // The portable scene has no rotation painter. The web snapshot still measures it.
+    let rotating = plan.bindings.iter().any(|b| {
+        b.kind == exact_plan::BindingKind::Style
+            && b.id == exact_kernel_style::StyleId::Rotate as u16
+    });
+    let scene = (!rotating).then(|| {
+        core_engine::TestRunner::boot(
+            plan,
+            (),
+            Viewport {
+                width: 800.,
+                height: 600.,
+                ..Default::default()
+            },
+            url,
+        )
+        .unwrap()
+    });
     let mut boxes = serde_json::Map::new();
-    for (id, expected) in [
-        ("header", (0., 0., 800., 56.)),
-        ("add", (736., 536., 48., 48.)),
-        ("below", (0., 4000., 20., 20.)),
-        ("badge", (155., 93., 40., 20.)),
-        ("inside", (10., 130., 180., 100.)),
-        ("outside", (790., 56., 10., 10.)),
-    ] {
+    for &(id, expected) in expected {
         let key = tree.find_by_test_id(id)[0];
         let f = frames[&key];
-        assert_eq!((f.x, f.y, f.width, f.height), expected, "{id}");
-        let frame = runner.scene().window_frame(runner.core_node(key)).unwrap();
-        assert_eq!(frame, expected, "scene {id}");
-        boxes.insert(id.into(), json!(frame));
+        assert_eq!((f.x, f.y, f.width, f.height), expected, "{id} in {source}");
+        if let Some(runner) = &scene {
+            let key = runner.kernel().find_by_test_id(id)[0];
+            let frame = runner.scene().window_frame(runner.core_node(key)).unwrap();
+            assert_eq!(frame, expected, "scene {id} in {source}");
+        }
+        boxes.insert(id.into(), json!([f.x, f.y, f.width, f.height]));
     }
-    if let Some(path) = std::env::var_os("EXACT_FIXED_CASE") {
-        let (surfaces, result) = fixture(
+    json!({"html":html,"boxes":boxes})
+}
+
+#[test]
+fn only_viewport_fixed_children_need_an_outer_box() {
+    let page = r#"component App:
+  view:
+    column height="100%" margin-top=20 testId="root":
+      box height=40 testId="content"
+      box translate="0px" height=120:
+        box position="fixed" top=0
+      box position="fixed" display="none"
+"#;
+    let baseline = page.replace("position=\"fixed\"", "position=\"absolute\"");
+    assert_eq!(model(page, 800., 600.), model(&baseline, 800., 600.));
+}
+
+#[test]
+fn fixed_containers_in_regions_and_top_layer() {
+    let mut cases = Vec::new();
+    for effect in [
+        r#"translate="0% 0%""#,
+        r#"transform="translateX(0px)""#,
+        r#"scale=1"#,
+        r#"rotate="0deg""#,
+        r#"perspective="400px""#,
+        r#"perspective="none""#,
+        "perspective=0",
+        r#"filter="blur(2px)""#,
+        r#"backdrop-filter="blur(2px)""#,
+        r#"transition="filter 120ms""#,
+    ] {
+        let source = format!(
+            r#"component App:
+  state visible = true
+  view:
+    column height=3000 testId="root":
+      if visible:
+        box {effect} width=200 height=120 testId="card":
+          box position="fixed" bottom=7 right=5 width=40 height=20 testId="badge"
+      box transition="translate 120ms" testId="unrelated"
+      dialog aria-label="Other" testId="other"
+"#
+        );
+        let badge = if matches!(effect, r#"perspective="none""# | "perspective=0") {
+            (755., 573., 40., 20.)
+        } else {
+            (155., 93., 40., 20.)
+        };
+        cases.push(fixed_frames(&source, "/", &[("badge", badge)]));
+    }
+    for surface in [r#"dialog aria-label="Notice""#, r#"box popover="manual""#] {
+        let source = format!(
             r#"component App:
   view:
     column height=3000 testId="root":
-      dialog id="notice" aria-label="Notice" width=200 height=120 padding=0 border-width=0:
-        box position="fixed" bottom=7 right=5 width=40 height=20
-      box id="menu" popover="manual" width=200 height=120 padding=0 border-width=0:
-        box position="fixed" bottom=7 right=5 width=40 height=20
-"#,
-            None,
+      box height=60
+      {surface} width=200 height=120 padding=0 border-width=0 testId="surface":
+        box position="fixed" bottom=7 right=5 width=40 height=20 testId="badge"
+      box height=30 testId="content"
+"#
         );
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let surfaces = std::fs::read_to_string(surfaces.path().join("site/index.html")).unwrap();
-        let data = json!({"html":html,"boxes":boxes,"surfaces":surfaces});
-        std::fs::write(path, data.to_string()).unwrap();
+        cases.push(fixed_frames(
+            &source,
+            "/",
+            &[
+                ("badge", (155., 93., 40., 20.)),
+                ("content", (0., 60., 800., 30.)),
+            ],
+        ));
+    }
+    for kind in ["sheet", "modal", "fullscreen"] {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+  sheet "/sheet" render=build
+  notfound render=build
+component App:
+  action open:
+    nav = push(nav, "/sheet")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${{top(nav).id}}` navigate=follow position="relative" height=500 testId="root":
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${{visit.id}}` position="absolute" inset=0:
+            button "Sheet" press=open
+        if visit.name == "sheet":
+          column navigationKey=`${{visit.id}}` navigationPresentation="{kind}" position="absolute" left=0 right=0 top=160 bottom=0:
+            box position="fixed" bottom=16 right=16 width=48 height=48 testId="badge"
+"#
+        );
+        let y = if kind == "fullscreen" { 536. } else { 436. };
+        cases.push(fixed_frames(
+            &source,
+            "/sheet",
+            &[("badge", (736., y, 48., 48.))],
+        ));
+    }
+    if let Some(path) = std::env::var_os("EXACT_FIXED_CONTAINERS") {
+        std::fs::write(path, json!(cases).to_string()).unwrap();
     }
 }

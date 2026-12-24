@@ -214,8 +214,10 @@ pub fn fixed_transition(rows: &exact_motion::Transitions) -> bool {
     })
 }
 
+/// At rest these surfaces and transitions need a containing block even
+/// when the browser has no active transform or filter.
 #[cfg(not(exact_core_no_std))]
-pub(super) fn contains_fixed(p: &Plan, n: &NodesRow) -> bool {
+pub fn fixed_boundary(p: &Plan, n: &NodesRow) -> bool {
     node_bindings(p, n).any(|b| {
         if b.is_style(StyleId::Transition) {
             return literal(p, &b)
@@ -225,9 +227,30 @@ pub(super) fn contains_fixed(p: &Plan, n: &NodesRow) -> bool {
         if b.is_prop(PropId::NavigationPresentation) {
             return matches!(literal(p, &b), Some("sheet" | "modal"));
         }
-        b.style_id().is_some_and(|id| FIXED_EFFECTS.contains(&id))
-            && !matches!(literal(p, &b), Some("none" | "unset"))
+        b.is_prop(PropId::Popover)
+            || b.is_prop(PropId::SemanticTag) && literal(p, &b) == Some("dialog")
     })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(super) fn contains_fixed(p: &Plan, n: &NodesRow) -> bool {
+    fixed_boundary(p, n)
+        || node_bindings(p, n).any(|b| {
+            if b.is_style(StyleId::Perspective) {
+                return match crate::literal_value(p, &b) {
+                    Some(exact_plan::Value::Number(n)) => n != 0.,
+                    Some(v) => v.as_str().is_some_and(|s| {
+                        let s = s.trim();
+                        !s.eq_ignore_ascii_case("none")
+                            && s != "unset"
+                            && s.strip_suffix("px").unwrap_or(s).parse::<f32>() != Ok(0.)
+                    }),
+                    None => true,
+                };
+            }
+            b.style_id().is_some_and(|id| FIXED_EFFECTS.contains(&id))
+                && !matches!(literal(p, &b), Some("none" | "unset"))
+        })
 }
 
 pub(super) fn defaults<const REGIONAL: bool>(p: &Plan, n: &NodesRow, rules: &mut Vec<StyleRule>) {
