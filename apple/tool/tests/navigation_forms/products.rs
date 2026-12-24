@@ -76,10 +76,20 @@ pub fn counted_source(source: &Path, out: &Path) -> Result<()> {
         "  action submitQuantity:\n    submitInvocations = submitInvocations + 1\n    save()\n  action save:\n",
     )?;
     let variant = replace_once(&variant, "submit=save", "submit=submitQuantity")?;
+    // The accessory check taps Done twice during one held save. Keep Quantity
+    // in the first legend so both taps reach the counter while Save is disabled.
+    let start = variant
+        .find("text \"Quantity\"")
+        .ok_or("missing Quantity label")?;
+    let field = variant[start..]
+        .split_once("\n                        if loaded && editing && quantityInvalid:")
+        .ok_or("missing Quantity validation")?
+        .0;
+    let legend = field.replace('\n', "\n  ");
     let variant = replace_once(
         &variant,
-        "                        text \"Quantity\"",
-        "                        text `Submits: ${submitInvocations}`\n                        text \"Quantity\"",
+        field,
+        &format!("text `Submits: ${{submitInvocations}}`\n                        legend:\n                          {legend}"),
     )?;
     fs::write(out.join("app.contract"), variant).map_err(|error| error.to_string())?;
     Ok(())
@@ -144,7 +154,7 @@ pub fn without_submit_source(source: &Path, out: &Path) -> Result<()> {
         fs::read_to_string(source.join("app.contract")).map_err(|error| error.to_string())?;
     let variant = replace_once(
         &original,
-        "\n                          submit=submitQuantity",
+        "\n                            submit=submitQuantity",
         "",
     )?;
     let variant = replace_once(
