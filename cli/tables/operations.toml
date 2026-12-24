@@ -117,7 +117,8 @@ verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
 # +1657 documents offline key generation and signing (LLP 1172.014 E5).
 # +19 lists the module inspection refusal (LLP 1172.008.003 D6).
 # Native cache management and build tracing guidance (LLP 1172.008.002).
-help_bytes = 50779
+# +41 covers compiler ids in explain.
+help_bytes = 50820
 
 [[flag]]
 name = "json"
@@ -327,10 +328,10 @@ description = """
 Without a target, lists every diagnostic id with its class and title. With an
 id, prints its rule, the failing input of its fixture, the record that input
 produces and, when the record has a machine-applicable fix, the repaired
-input."""
+input. A compiler id prints an example and its report, or its messages."""
 handler = "crate::ops::explain::run"
 hosts = []
-target = { name = "id", required = false, help = "A diagnostic id, such as cli.unknown-verb." }
+target = { name = "id", required = false, help = "A diagnostic id, such as cli.unknown-verb or type-unknown-name." }
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -346,7 +347,7 @@ output = '''
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "layer", "class", "severity", "title"],
+        "required": ["id", "layer", "class", "title"],
         "properties": {
           "id": { "type": "string" },
           "layer": { "type": "string" },
@@ -356,7 +357,10 @@ output = '''
           "rule": { "type": "string" },
           "failing": { "$ref": "#/$defs/files" },
           "record": { "$ref": "#/$defs/record" },
-          "repaired": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/files" }] }
+          "repaired": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/files" }] },
+          "note": { "type": "string" },
+          "messages": { "type": "array", "items": { "type": "string" } },
+          "doc": { "type": "string" }
         }
       }
     }

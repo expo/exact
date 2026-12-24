@@ -125,14 +125,39 @@ fn exit_status_agrees_with_the_verdict_for_every_verb() {
 }
 
 #[test]
-fn explain_names_the_reference_for_compiler_and_web_ids() {
-    for (id, reference) in [
+fn explain_answers_compiler_ids() {
+    let explain = |id: &str| {
+        let (status, stdout, _) = exact(&["explain", id, "--json"]);
+        assert_eq!(status, 0, "{id}: {stdout}");
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        envelope["result"]["entries"][0].clone()
+    };
+    let refused = explain("type-unknown-name");
+    assert_eq!(refused["severity"], "error");
+    let failing = refused["failing"][0]["text"].as_str().unwrap();
+    assert_eq!(
+        contract::compile(failing).unwrap_err().id,
+        "type-unknown-name"
+    );
+    let warned = explain("lower-symbol-alias");
+    assert_eq!(warned["severity"], "warning");
+    let messages = explain("manifest-required");
+    assert_eq!(messages["severity"], serde_json::Value::Null);
+    assert_eq!(messages["messages"][0], "Add the required member `…`.");
+    let table = explain("analyze-read-after-assign");
+    assert!(table["rule"].is_string());
+}
+
+#[test]
+fn explain_refuses_an_unknown_id_and_names_the_nearest() {
+    for (id, reference, nearest) in [
+        ("type-unknown-nam", None, Some("type-unknown-name")),
         (
-            "type-unknown-name",
-            Some("contract/reference/DIAGNOSTICS.md"),
+            "web.static-required",
+            Some("web/REFERENCE.md#refusals"),
+            None,
         ),
-        ("web.static-required", Some("web/REFERENCE.md#refusals")),
-        ("cli.unknown-verbb", None),
+        ("cli.unknown-verbb", None, Some("cli.unknown-verb")),
     ] {
         let (status, stdout, _) = exact(&["explain", id, "--json"]);
         let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
@@ -144,7 +169,10 @@ fn explain_names_the_reference_for_compiler_and_web_ids() {
         let expected = finding["expected"].as_str().unwrap();
         match reference {
             Some(reference) => assert!(expected.contains(reference), "{id}: {expected}"),
-            None => assert_eq!(expected, "an id from the diagnostic table"),
+            None => assert_eq!(expected, "a diagnostic id"),
+        }
+        if let Some(nearest) = nearest {
+            assert!(finding["fixes"].to_string().contains(nearest), "{finding}");
         }
     }
 }

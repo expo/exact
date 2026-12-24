@@ -470,10 +470,10 @@ Usage: exact explain [id]
 Without a target, lists every diagnostic id with its class and title. With an
 id, prints its rule, the failing input of its fixture, the record that input
 produces and, when the record has a machine-applicable fix, the repaired
-input.
+input. A compiler id prints an example and its report, or its messages.
 
 Hosts: none; it takes no host.
-Target: <id>, optional. A diagnostic id, such as cli.unknown-verb.
+Target: <id>, optional. A diagnostic id, such as cli.unknown-verb or type-unknown-name.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -520,6 +520,9 @@ Its result, when it passes:
               "internal"
             ]
           },
+          "doc": {
+            "type": "string"
+          },
           "failing": {
             "$ref": "#/$defs/files"
           },
@@ -527,6 +530,15 @@ Its result, when it passes:
             "type": "string"
           },
           "layer": {
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "note": {
             "type": "string"
           },
           "record": {
@@ -559,7 +571,6 @@ Its result, when it passes:
           "id",
           "layer",
           "class",
-          "severity",
           "title"
         ],
         "type": "object"
