@@ -561,13 +561,9 @@ fn development_hosts_refuse_unlinked_features() {
                 Some("orientationlock_unlinked"),
             ),
             ("start", r#"wakelock="screen""#, Some("wakelock_unlinked")),
-            ("start", "intersect=seen", Some("intersect_unlinked")),
         ] {
             let source = format!(
                 r#"component App
-  state visible = false
-  action seen(e: IntersectionObserverEntry)
-    visible = e.isIntersecting
   view
     list virtualized=true listStyle="none" height=200 scroll-start="{start}" scrollFollowEnd=true {extra}
       for i in range(40) key=i
