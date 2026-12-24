@@ -2463,6 +2463,7 @@ grow = [
   [20, "Android apps receive one load or error for the bitmap still requested after a timer, dialog change, file retry or scene recovery."],
   [32, "Keyed rows keep their own line heights, widths and borders through list and theme edits, and a refused edit preserves the last committed style choices."],
   [20, "Check queued image presses and plain text edits against the live route so a push cannot send input to a covered page before the next frame."],
+  [197, "Existing labels and newly shown rows resolve helper-selected line heights in the active platform scale and keep their layout and saved setting when a write fails."],
 ]
 
 [[piece]]
