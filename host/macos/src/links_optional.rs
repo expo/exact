@@ -239,16 +239,21 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
 @inline(__always) func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
 "#);
     swift_sources!(swift; selected.tab_indices => [r#"let macHasTabRanks = true
-func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? {
-  guard let row: ExactSceneKeyboardHints = snapshot.row(id, .keyboardhints), row.flags & 1 != 0 else { return nil }
-  return row.rank
+private func macTabRank(_ row: ExactSceneKeyboardHints) -> Int64? {
+  row.flags & 1 != 0 ? row.rank : nil
 }
-func macTabRanksChanged(_ revision: Revision) -> Bool {
-  !revision.keyboard_hints.isEmpty || revision.removals.contains { $0.table == SceneTable.keyboardhints.rawValue }
+func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? {
+  snapshot.row(id, .keyboardhints).flatMap(macTabRank)
+}
+func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
+  revision.keyboard_hints.contains { macTabRank(before, $0.node) != macTabRank($0) }
+    || revision.removals.contains {
+      $0.table == SceneTable.keyboardhints.rawValue && macTabRank(before, UInt32($0.key)) != nil
+    }
 }
 "#] else r#"let macHasTabRanks = false
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
-@inline(__always) func macTabRanksChanged(_ revision: Revision) -> Bool { false }
+@inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
     swift_sources!(swift; selected.retain_focus => [r#"func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   var node: UInt32? = id
@@ -321,6 +326,10 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
 }
 
 fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) {
+    hooks! { swift, selected.workspace_activation;
+        @MainActor "activateMacListRow(_ host: SessionView, _ target: ExactSceneTarget, _ event: NSEvent?)" =>
+            "if event?.clickCount == 2 { (host.workspaceStorage as? MacWorkspace)?.activateListRow(target) }";
+    }
     hooks! { swift, selected.workspace;
         @MainActor "installMacDocumentCommands()" => ["{ ExactTextDocument.installCommands() }"];
         @MainActor "installMacWorkspace(_ window: ExactWindow, _ host: SessionView)" =>
