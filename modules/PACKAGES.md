@@ -25,7 +25,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
   from [`@exact/notifications`](#exactnotifications).
 - Standalone macOS apps without collections can call `scheduleLocal`.
 - On Linux, ordinary apps and device-local collections can call
-  `scheduleLocal` with or without `app.ts`. Omit `host.linux.updates`
+  `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
@@ -57,7 +57,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
 | [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -485,7 +485,8 @@ registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string` and `requestPermission: bool` | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool` and `tapUrl: string` (Linux) | none | `notifications.deliver` |
+| `cancelLocal` | `id: string` (Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 
@@ -531,6 +532,11 @@ package for launch after exit. Its desktop entry and D-Bus service
 open the app directly at the path. This requires xdg-desktop-portal
 1.20 or later. Each click target works once. On exit, the app withdraws
 reminders without a destination and all reminders from uninstalled builds.
+
+To dismiss a Linux reminder, import `cancelLocal` from the same package
+and call `cancelLocal(id="review")`. It uses the same grant and withdraws
+only the current session's post. An unknown or already withdrawn id has
+no effect. The app can reuse the id to post again.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls

@@ -589,22 +589,22 @@ impl Services {
         if exports.len() + methods.len() != local.count() {
             return Err("unlinked or duplicate Linux operation".into());
         }
+        let bindings: Vec<_> = schemas
+            .iter()
+            .map(|schema| {
+                let slices = schema.slices.iter().map(|s| s.name.clone()).collect();
+                (schema.package_id.clone(), slices)
+            })
+            .collect();
         let mut door = ModuleDoor::new(1, 1, Target::Linux, schemas, grants, false)?;
-        for id in workers.keys() {
-            let (slice, permission) = if id == NOTIFICATIONS {
-                ("local", PermissionState::Prompt)
+        for (id, slices) in bindings {
+            let permission = if id == NOTIFICATIONS {
+                PermissionState::Prompt
             } else {
-                ("core", PermissionState::Granted)
+                PermissionState::Granted
             };
-            door.bind_package(
-                id,
-                "default",
-                Binding::Real,
-                [slice.into()].into(),
-                true,
-                permission,
-            )
-            .map_err(|e| format!("{e:?}"))?;
+            door.bind_package(&id, "default", Binding::Real, slices, true, permission)
+                .map_err(|e| format!("{e:?}"))?;
         }
         let shared = Arc::new(Mutex::new(Session {
             door,

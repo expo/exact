@@ -689,6 +689,7 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
 }
 
 const SCHEDULE: &str = "scheduleLocal";
+const CANCEL: &str = "cancelLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 
@@ -759,6 +760,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             }
             (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
+            (NOTIFICATIONS, "dismiss", CANCEL) => target == "linux",
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
         };

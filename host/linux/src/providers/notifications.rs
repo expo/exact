@@ -160,17 +160,39 @@ impl Reminders {
 }
 
 impl Service for Reminders {
-    fn invoke(&mut self, ctx: &Context, _: &str, args: &Fields) -> Result<Json, String> {
+    fn invoke(&mut self, ctx: &Context, operation: &str, args: &Fields) -> Result<Json, String> {
         let id = args
             .get("id")
             .and_then(Json::as_str)
             .ok_or("Missing reminder id")?;
+        let id = format!("{}.{id}", self.prefix);
+        if operation == "cancelLocal" {
+            if !self.posted.contains_key(&id) {
+                return Ok(Json::Null);
+            }
+            self.bus
+                .as_ref()
+                .ok_or("Missing reminder connection")?
+                .call_sync(
+                    Some(DESKTOP),
+                    PATH,
+                    INTERFACE,
+                    "RemoveNotification",
+                    Some(&(id.as_str(),).to_variant()),
+                    Some(glib::VariantTy::UNIT),
+                    gio::DBusCallFlags::NO_AUTO_START,
+                    2000,
+                    gio::Cancellable::NONE,
+                )
+                .map_err(failure)?;
+            discard(self.posted.remove(&id).flatten());
+            return Ok(Json::Null);
+        }
         let title = args
             .get("title")
             .and_then(Json::as_str)
             .ok_or("Missing reminder title")?;
         let body = args.get("body").and_then(Json::as_str);
-        let id = format!("{}.{id}", self.prefix);
         if self.posted.len() >= MAX_REMINDERS && !self.posted.contains_key(&id) {
             return Err("Unavailable: Reuse an existing reminder id in this session.".into());
         }

@@ -285,6 +285,7 @@ fn entry(name: &str) -> Option<Entry> {
     let command = match name {
         "exactMIDI" => Some(MIDI_SOURCE.to_string()),
         "scheduleLocal"
+        | "cancelLocal"
         | "subscribePush"
         | "unsubscribePush"
         | "pushEvents"
@@ -787,7 +788,7 @@ const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shap
 
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
 const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
-    Linux supports device-local collections and an app worker built from `app.ts`. Omit `app.ibc`, `rust.module.package`, `host.linux.updates` and `host.linux.drawing`. The desktop controls visibility without a permission prompt. \
+    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` to open a local route on click and use `cancelLocal(id=...)` to dismiss a reminder from this session. Omit `app.ibc`, `rust.module.package`, `host.linux.updates` and `host.linux.drawing`. The desktop controls visibility without a permission prompt. \
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";

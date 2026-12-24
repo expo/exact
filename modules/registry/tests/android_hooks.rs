@@ -38,7 +38,7 @@ const INTERNET: &str = "android.permission.INTERNET";
 const NETWORK_STATE: &str = "android.permission.ACCESS_NETWORK_STATE";
 
 /// Every slice of every Beta roster package, by package and slice.
-const SLICES: [(&str, &str, Android); 23] = [
+const SLICES: [(&str, &str, Android); 24] = [
     ("@exact/in-app-browser", "core", Presentation("Browser.kt")),
     (
         "@exact/auth-session",
@@ -75,6 +75,7 @@ const SLICES: [(&str, &str, Android); 23] = [
             &["android.permission.POST_NOTIFICATIONS"],
         ),
     ),
+    ("@exact/notifications", "dismiss", Refused("cancelLocal")),
     (
         "@exact/notifications",
         "push",

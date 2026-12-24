@@ -216,7 +216,9 @@ component App:
                     assert!(error.message.contains(target), "{error}");
                     if target == "linux" {
                         assert!(
-                            error.message.contains("Linux supports scheduleLocal only"),
+                            error
+                                .message
+                                .contains("Linux supports scheduleLocal and cancelLocal"),
                             "{error}"
                         );
                     }
@@ -589,4 +591,22 @@ component Item(id: number):
     press(&mut engine, "reopen");
     assert_eq!(engine.take_work().len(), 1);
     assert_eq!(text(&mut engine, "item-1"), "");
+}
+
+#[test]
+fn cancel_local_requires_the_linux_session_owner() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use cancelLocal as dismiss from "@exact/notifications"
+component App:
+  action clear:
+    dismiss(id="one")
+  view:
+    button "Clear" press=clear
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    contract::check_plan_target(&plan, "linux", Some(&map), path).unwrap();
+    for host in ["ios", "macos", "android", "web"] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
+    }
 }

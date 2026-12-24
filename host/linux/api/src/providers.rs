@@ -71,8 +71,11 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
                 return !plan.str(m.package).starts_with("local/")
                     || m.live
                     || !m.send
-                    || plan.str(m.declared) != "scheduleLocal"
-                    || !plan.str(m.request).starts_with("schema:local:");
+                    || match plan.str(m.declared) {
+                        "scheduleLocal" => !plan.str(m.request).starts_with("schema:local:"),
+                        "cancelLocal" => !plan.str(m.request).starts_with("schema:dismiss:"),
+                        _ => true,
+                    };
             }
             m.live
                 || !(plan.str(m.package).starts_with("local/")

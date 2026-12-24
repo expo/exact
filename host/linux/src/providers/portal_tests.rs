@@ -100,10 +100,6 @@ fn submit(
     body: Option<&str>,
     url: Option<&str>,
 ) -> impl FnOnce() -> Result<(), String> {
-    let mail = Arc::new(Mailbox::default());
-    let (wake, ready) = mpsc::channel();
-    mail.wake_with(Box::new(move || wake.send(()).unwrap()));
-    let source = services.exports.keys().next().unwrap().clone();
     let args = Value::record(vec![
         body.map_or(Value::Option(None), |text| Value::some(Value::str(text))),
         Value::str(id),
@@ -111,6 +107,34 @@ fn submit(
         url.map_or(Value::Option(None), |text| Value::some(Value::str(text))),
         Value::str(title),
     ]);
+    call(services, key, "scheduleLocal", args)
+}
+
+fn cancel(services: &mut Services, key: u64, id: &str) -> impl FnOnce() -> Result<(), String> {
+    call(
+        services,
+        key,
+        "cancelLocal",
+        Value::record(vec![Value::str(id)]),
+    )
+}
+
+fn call(
+    services: &mut Services,
+    key: u64,
+    operation: &str,
+    args: Value,
+) -> impl FnOnce() -> Result<(), String> {
+    let mail = Arc::new(Mailbox::default());
+    let (wake, ready) = mpsc::channel();
+    mail.wake_with(Box::new(move || wake.send(()).unwrap()));
+    let source = services
+        .exports
+        .iter()
+        .find(|(_, export)| export.operation == operation)
+        .unwrap()
+        .0
+        .clone();
     services.call(&source, &[args], Answer::to(key, mail.clone()));
     move || {
         ready.recv_timeout(LIMIT).unwrap();
@@ -135,11 +159,13 @@ fn exercise(bus: gio::DBusConnection, calls: mpsc::Receiver<(String, Variant)>) 
     fs::write(
         &entry,
         format!(
-            r#"use scheduleLocal as post from "{package}"
+            r#"use scheduleLocal as post, cancelLocal as dismiss from "{package}"
 routes nav:
   home "/":
     note "/notes/:id"
 component App:
+  action cancel:
+    dismiss(id="one")
   action route:
     post(id="one", title="Review", tapUrl=path("note", "42"))
   action remind:
@@ -151,6 +177,7 @@ component App:
     column:
       button "Remind" press=remind testId="post"
       button "Open" press=route testId="route"
+      button "Cancel" press=cancel testId="cancel"
       button "Replace" press=replace testId="replace"
 "#
         ),
@@ -244,6 +271,11 @@ component App:
     Package::with_reminders(&bytes, |_| Ok(())).unwrap();
     Package::with_reminders(&bytes, |package| {
         let mut session = services(package);
+        let pending = queue(&mut session, 6, "unposted", "Pending", None);
+        let withdraw = cancel(&mut session, 7, "unposted");
+        session.flush_reminders();
+        pending()?;
+        withdraw()?;
         let mut routed = |key| {
             let result = submit(&mut session, key, "one", "Review", None, Some("/notes/42"));
             session.flush_reminders();
@@ -266,6 +298,15 @@ component App:
         assert_eq!(take(&token, &id).as_deref(), Some("/notes/42"));
         assert_eq!(take(&token, &id), None);
         assert_eq!(take("../other", &id), None);
+        let (_, withdrawn) = routed(3);
+        let done = cancel(&mut session, 4, "one");
+        session.flush_reminders();
+        done()?;
+        assert_eq!(removed(), id);
+        assert_eq!(take(&withdrawn, &id), None);
+        let repeat = cancel(&mut session, 5, "one");
+        session.flush_reminders();
+        repeat()?;
         for bad in ["https://example.org", "//example.org", "/missing"] {
             let args = Fields::from([("id".into(), "one".into()), ("tapUrl".into(), bad.into())]);
             assert!(
@@ -276,19 +317,17 @@ component App:
         Ok(())
     })
     .unwrap();
-    removed();
     let mut first = String::new();
     Package::with_reminders(&bytes, |package| {
         let (_host, id) = post(package);
         first = id;
-        let mut second = String::new();
         Package::with_reminders(&bytes, |package| {
-            let (_host, id) = post(package);
-            second = id;
+            let (mut host, second) = post(package);
             assert_ne!(first, second);
+            host.press(host.find("cancel").unwrap()).unwrap();
+            assert_eq!(removed(), second);
             Ok(())
         })?;
-        assert_eq!(removed(), second);
         Ok(())
     })
     .unwrap();
@@ -307,14 +346,23 @@ component App:
         }
         let reused = queue(&mut session, 129, "0", "Replaced", None);
         session.flush_reminders();
-        reused()
+        reused()?;
+        let done = cancel(&mut session, 130, "0");
+        session.flush_reminders();
+        done()?;
+        let fresh = queue(&mut session, 131, "128", "Fresh", None);
+        session.flush_reminders();
+        fresh()
     })
     .unwrap();
     let mut ids = (0..128)
         .map(|_| added("New", None))
         .collect::<BTreeSet<_>>();
     assert_eq!(ids.len(), 128);
-    assert!(ids.contains(&added("Replaced", None)));
+    let replaced = added("Replaced", None);
+    assert_eq!(removed(), replaced);
+    assert!(ids.remove(&replaced));
+    assert!(ids.insert(added("Fresh", None)));
     for _ in 0..128 {
         assert!(ids.remove(&removed()));
     }
