@@ -1090,7 +1090,7 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
                 ("app.json", include_bytes!("../../../apps/hello/app.json")),
             ],
         );
-        let admitted = matches!(host, "ios" | "macos" | "web");
+        let admitted = matches!(host, "ios" | "macos" | "web" | "android");
         assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
         if !admitted {
             assert!(

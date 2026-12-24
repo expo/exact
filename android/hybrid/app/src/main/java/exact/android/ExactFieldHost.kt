@@ -66,7 +66,7 @@ internal class ExactFieldHost(
         hasFocus: Boolean,
     ) -> Unit,
     private val suppressFocusRestore: () -> Boolean = { false },
-) : FieldCommandHost() {
+) : CompositionHost() {
     internal data class SavedFieldFocus(
         val nodeId: Int,
         val generation: Int,
@@ -186,13 +186,17 @@ internal class ExactFieldHost(
             val next = super.onCreateInputConnection(outAttrs)?.let { FieldConnection(it) }
             val wasBatching = inImeBatchEdit
             connection = next
-            if (wasBatching) onCompositionChanged?.invoke()
+            if (wasBatching) changed()
+            if (FIELD_COMPOSITION && next != null && Build.VERSION.SDK_INT >= 33) {
+                return next.observeAttributes(::changed)
+            }
             return next
         }
 
         // Connections share the editable. Even a replaced connection can finish its
         // composing span, but only the current connection controls the batch.
         private fun changed() {
+            if (FIELD_COMPOSITION) binding?.sampleComposition()
             if (!inImeBatchEdit) onCompositionChanged?.invoke()
         }
 
@@ -225,11 +229,11 @@ internal class ExactFieldHost(
 
         override fun onSelectionChanged(selStart: Int, selEnd: Int) {
             super.onSelectionChanged(selStart, selEnd)
-            changed()
+            if (!inImeBatchEdit) onCompositionChanged?.invoke()
         }
     }
 
-    internal inner class FieldBinding(val id: Int, val view: GrowingEditText, val defaultKeyListener: KeyListener?) : CaretBinding(), FieldSettlement {
+    internal inner class FieldBinding(val id: Int, val view: GrowingEditText, val defaultKeyListener: KeyListener?) : CompositionBinding(), FieldSettlement {
         var generation: Int = Int.MIN_VALUE
         var leftPx: Int = Int.MIN_VALUE
         var topPx: Int = Int.MIN_VALUE
@@ -371,6 +375,7 @@ internal class ExactFieldHost(
 
             if (binding.generation != node.generation) {
                 binding.view.pendingWindowFocus = null
+                if (FIELD_COMPOSITION) binding.resetComposition()
                 binding.generation = node.generation
                 binding.isInvalid = node.isAxInvalid
                 binding.expandedState = CanvasAccessibility.expandedStateOf(node)
@@ -703,6 +708,7 @@ internal class ExactFieldHost(
                         dispatchLiveTextEdit(id, binding, target, value.toString())
                     }
                 }
+                if (FIELD_COMPOSITION) finishComposition(binding)
                 maybeReleaseHeldEngineText(binding)
             }
         }
@@ -833,6 +839,10 @@ internal class ExactFieldHost(
     private fun commitAndSubmit(id: Int, binding: FieldBinding, target: SceneNode) {
         val edit = binding.view
         edit.clearComposingText()
+        if (FIELD_COMPOSITION && binding.hasMark) {
+            binding.sampleComposition()
+            if (!isComposing(edit)) finishComposition(binding)
+        }
         val live = edit.text?.toString() ?: ""
         val needsFlush = if (binding.changeOnlyMode) {
             binding.changeDraftDirty && live != binding.changeDraftOriginal
@@ -1217,6 +1227,7 @@ internal class ExactFieldHost(
 
     private fun maybeReleaseHeldEngineText(binding: FieldBinding) {
         if (binding.pendingTextPosts > 0 || binding.engineEditQueued) return
+        if (FIELD_COMPOSITION && binding.hasMark) return
         // An input action can trim an edit back to the bound value without publishing a delta.
         val value = binding.pendingEngineText ?: binding.lastAppliedEngineText.takeIf {
             binding.controlledInput && it != binding.lastDispatchedText

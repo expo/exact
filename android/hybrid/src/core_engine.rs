@@ -134,6 +134,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android progressive-blur requires --cfg exact_native --cfg exact_backdrop_blur"
     } else if !(native && cfg!(exact_hrefs)) && link::plan_uses_hrefs(plan) {
         "Android external links require --cfg exact_native --cfg exact_hrefs"
+    } else if !(native && cfg!(exact_composition)) && link::plan_uses_composition_end(plan) {
+        "Rebuild the Android host with compositionend or use submit on a single-line input."
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
         "Android field-sizing=\"content\" requires --cfg exact_native --cfg exact_field_sizing"
     } else if cfg!(debug_assertions)

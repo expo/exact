@@ -21,6 +21,11 @@ component App:
   state draft = ""
   state edits = 0
   state firstEdit = ""
+  state ends = 0
+  state settled = ""
+  action finish(value: string, e: CompositionEvent):
+    ends = ends + 1
+    settled = value + "|" + e.data
   action onEdit(v: string):
     if edits == 0:
       firstEdit = v
@@ -31,10 +36,11 @@ component App:
   view:
     column width="100%" height="100%" background-color="#f8fafc" padding=24 gap=16:
       text "BiDi Probe" role="heading" aria-level=1 font-size=22 testId="bidi-hdr"
-      input value=draft input=onEdit autocapitalize="none" placeholder="BiDi" aria-label="BiDi field" width=300 height=56 background-color="#ffffff" testId="bidi-field"
+      input value=draft input=onEdit compositionend=finish autocapitalize="none" placeholder="BiDi" aria-label="BiDi field" width=300 height=56 background-color="#ffffff" testId="bidi-field"
       button press=serverUpdate width=240 height=52 background-color="#e2e8f0" testId="btn-update":
         text "Server Update"
       text `State | v=${draft} | n=${edits} | first=${firstEdit}` font-size=16 testId="bidi-state"
+      text `${ends}|${settled}` testId="completion"
 "##;
 
 const INSTRUMENTATION_KT: &str = r##"
@@ -77,6 +83,12 @@ class BidiProbeInstrumentation : Instrumentation() {
             }
 
             fun state() = onUi { node(canvas, "bidi-state")?.second?.text?.toString().orEmpty() }
+            fun completion() = onUi { node(canvas, "completion")?.second?.text?.toString() }
+            fun expectEnd(count: Int, value: String, data: String) {
+                val expected = "$count|$value|$data"
+                val result = await(::completion) { it == expected }
+                if (result != expected) errors.add("expected completion $expected, got $result")
+            }
             val empty = "State | v= | n=0 | first="
             val initial = await(::state) { it == empty }
             if (initial != empty) errors.add("initial state mismatch: $initial")
@@ -170,6 +182,9 @@ class BidiProbeInstrumentation : Instrumentation() {
             if (selected && clicked && updatedLive == expectedUpdated) {
                 expectSelection(6, 11, "authoritative BiDi update clobbered mid-string selection")
             }
+            // The server update follows the entire batch on the owner queue.
+            val firstEnd = completion()
+            if (firstEnd != "1|$expectedMixed| Exact 42 ") errors.add("first completion was $firstEnd")
             if (errors.isNotEmpty()) return reportErrors()
 
             // Journey 4: Replace mid-string selection via composing span + finishComposingText.
@@ -180,6 +195,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 conn.finishComposingText()
             }
             expectEdit(expectedReplaced, 2, "mid-string BiDi replacement delivery wrong")
+            expectEnd(2, expectedReplaced, "App")
             expectComposition(expectedReplaced, 9, false, "mid-string BiDi replacement wrong")
 
             // A closed connection may never balance its nested batch.
@@ -219,6 +235,9 @@ class BidiProbeInstrumentation : Instrumentation() {
             val afterSwap = "$expectedReplaced!? 日"
             expectEdit(afterSwap, 5, "lost edit on swap")
 
+            // The three batches without composing spans produced no completion.
+            expectEnd(2, expectedReplaced, "App")
+
             // Android can create the replacement before the old connection clears the span.
             fun composeAcrossSwap(text: String, end: (InputConnection) -> Unit) = onUi {
                 val composing = keyboard()
@@ -235,8 +254,48 @@ class BidiProbeInstrumentation : Instrumentation() {
                 it.endBatchEdit()
             }
             val finalText = "${afterSwap}本語"
-            val finalState = expectEdit(finalText, 7, "lost composition on late finish")
+            expectEdit(finalText, 7, "lost composition on late finish")
             expectComposition(finalText, finalText.length, false, "wrong final text or selection")
+            expectEnd(4, finalText, "語")
+            val kana = finalText + "かな"
+            onUi {
+                val conn = keyboard()
+                check(conn.setComposingText("かな", 1))
+                check(conn.finishComposingText())
+                conn.finishComposingText()
+            }
+            expectEdit(kana, 8, "unchanged confirmation")
+            expectEnd(5, kana, "かな")
+            onUi {
+                val conn = keyboard()
+                check(conn.beginBatchEdit() && conn.beginBatchEdit())
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    check(conn.setComposingText("かな", 1, null))
+                    check(conn.commitText("仮名", 1, null))
+                } else {
+                    check(conn.setComposingText("かな", 1))
+                    check(conn.commitText("仮名", 1))
+                }
+                conn.endBatchEdit()
+                check(conn.commitText("!", 1))
+                conn.endBatchEdit()
+            }
+            val converted = kana + "仮名!"
+            expectEdit(converted, 9, "nested conversion")
+            expectEnd(6, converted, "仮名")
+            onUi {
+                val conn = keyboard()
+                check(conn.setComposingText("か", 1))
+                check(conn.commitText("", 1))
+            }
+            expectEnd(7, converted, "")
+            onUi {
+                val conn = keyboard()
+                check(conn.setComposingRegion(finalText.length, kana.length))
+                check(conn.finishComposingText())
+            }
+            expectEnd(8, converted, "かな")
+            val finalState = expectEdit(converted, 9, "cancellation or unchanged region repeated input")
             if (errors.isNotEmpty()) return reportErrors()
             results.putString("final_state", finalState)
             results.putString("status", "ok")
@@ -584,6 +643,10 @@ fn repackage_instrumented_apk(
             continue;
         }
         let dst = src_dir.join(&name);
+        if name == "CompositionStub.kt" {
+            kt_sources.push(kt_root.join("fields/Composition.kt"));
+            continue;
+        }
         if name == "ExactFieldHost.kt" {
             let orig = fs::read_to_string(&path).expect("read ExactFieldHost.kt");
             let content = match mutate_field_host {
@@ -930,16 +993,14 @@ fn android_rtl_bidi_composition_and_selection_witnesses() {
     let replaced =
         "\u{0645}\u{0631}\u{062d}\u{0628}\u{0627} App 99 \u{05e9}\u{05dc}\u{05d5}\u{05dd}";
     let expected_final = format!(
-        "INSTRUMENTATION_RESULT: final_state=State | v={replaced}!? 日本語 | n=7 | first={MIXED_COMMIT}"
+        "INSTRUMENTATION_RESULT: final_state=State | v={replaced}!? 日本語かな仮名! | n=9 | first={MIXED_COMMIT}"
     );
     assert!(
         output.lines().any(|line| line == expected_final),
         "unseeded instrumentation output missing final BiDi state {expected_final:?}:\n{output}"
     );
 
-    // 3. Seeded probe APK (out-of-band ExactFieldHost.kt mutation): re-introduce the mid-batch
-    //    commit leak and unconditional end-of-field selection clobbering, then confirm the same
-    //    live Android emulator probe catches and refuses both regressions.
+    // The same driver must catch all three defects in the mutated APK.
     let seeded_apk = repackage_instrumented_apk(
         &root,
         &sdk,
@@ -951,11 +1012,14 @@ fn android_rtl_bidi_composition_and_selection_witnesses() {
             let b = "if (!inImeBatchEdit) onCompositionChanged?.invoke()";
             let c = "edit.inImeBatchEdit || (s != null";
             let d = "edit.setSelection(selection.first, selection.second)";
+            let observer = "if (FIELD_COMPOSITION) binding?.sampleComposition()";
+            assert!(src.contains(observer), "missing span observer");
             assert!(src.contains(a), "anchor a missing");
             assert!(src.contains(b), "anchor b missing");
             assert!(src.contains(c), "anchor c missing");
             assert!(src.contains(d), "anchor d missing");
-            src.replacen(a, "", 1)
+            src.replacen(observer, "", 1)
+                .replacen(a, "", 1)
                 .replace(b, "onCompositionChanged?.invoke()")
                 .replacen(c, "(s != null", 1)
                 .replacen(d, "edit.setSelection(value.length)", 1)
@@ -967,12 +1031,12 @@ fn android_rtl_bidi_composition_and_selection_witnesses() {
         "seeded RTL/BiDi regression unexpectedly passed (code={seeded_code}):\n{seeded_output}"
     );
     assert!(
-        caught_bidi_seed(&seeded_output),
-        "seeded failure did not catch both BiDi batch leak and selection clobber:\n{seeded_output}"
+        caught_bidi_seed(&seeded_output) && seeded_output.contains("first completion was 0|"),
+        "the probe must catch a partial edit, a lost selection and a missing completion:\n{seeded_output}"
     );
 
     eprintln!();
     eprintln!(
-        "seed refused: android-rtl-bidi-composition :: mixed-direction composition leaked mid-batch commit and clobbered BiDi selection"
+        "seed refused: android-rtl-bidi-composition :: partial edit, collapsed selection and missing completion"
     );
 }

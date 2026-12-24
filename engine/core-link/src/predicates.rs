@@ -542,6 +542,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
         .map(exact_core_plan::AdmissionSite::Binding)
 }
 
+pub fn plan_uses_composition_end(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Compositionend)
+}
+
 /// Whether `p` declares any `textarea` with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).
 pub fn plan_uses_growing_textarea(p: &Plan) -> bool {
     p.nodes

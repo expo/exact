@@ -375,10 +375,10 @@ echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profil
 # Decode the plan once. The answers follow the query order.
 host_tool exact-core-link \
     --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
-    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion \
+    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-composition-end --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_backdrop_blur has_status_bar has_shadows has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_vectors has_fonts \
-    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion < "$stage/plan-flags"
+    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_composition has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion < "$stage/plan-flags"
 # The installed version travels with the launch sample before the first frame.
 version_source=clock/InstalledVersionStub.kt
 if [ "$has_bundle_version" = "1" ]; then
@@ -481,6 +481,9 @@ fi
 if [ "$has_inputs" = "1" ]; then
     rustflags="--cfg exact_single_line_inputs $rustflags"
 fi
+if [ "$has_composition" = "1" ]; then
+    rustflags="--cfg exact_composition $rustflags"
+fi
 if [ "$has_field_sizing" = "1" ]; then
     rustflags="--cfg exact_field_sizing $rustflags"
 fi
@@ -582,6 +585,7 @@ for option in \
     "$has_wall_clock:wall-clock" \
     "$has_page:page" \
     "$has_reduced_motion:motion" \
+    "$has_composition:composition" \
     "$has_image_sizes:images" \
     "$has_placement:placement" \
     "$has_open_url:url"
@@ -594,6 +598,9 @@ done
     echo "{"
     echo "  global:"
     echo "    Java_exact_android_Native_*;"
+    if [ "$has_composition" = 1 ]; then
+        echo "    Java_exact_android_CompositionNative_finish;"
+    fi
     if [ "$has_image_sizes" = "1" ]; then
         echo "    Java_exact_android_images_ImageNative_report;"
     fi
@@ -823,28 +830,19 @@ for f in "$host_dir"/*.kt; do
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
     fi
     case "$base" in
+        ExactPickerHostStub.kt) [ "$has_date_picker" = 0 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
+        InputEditText.kt) [ "$has_inputs" = 1 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
+        FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
+        CompositionStub.kt) [ "$has_composition" = 0 ] || f="$host_dir/fields/Composition.kt" ;;
+        CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
+        GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
     esac
-    if [ "$base" = ExactPickerHostStub.kt ] && [ "$has_date_picker" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/pickers/ExactPickerHost.kt"
-    fi
-    if [ "$base" = InputEditText.kt ] && [ "$has_inputs" = 0 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/fields/InputEditTextStub.kt"
-    fi
-    if [ "$base" = FieldCommandsStub.kt ] && [ "$has_field_commands" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/fields/FieldCommands.kt"
-    fi
-    if [ "$base" = CaretStub.kt ] && [ "$has_caret_color" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/fields/Caret.kt"
-    fi
-    if [ "$base" = GestureController.kt ] && [ "$stub_gestures" = 1 ]; then
-        f="$host_dir/gestures/GestureControllerStub.kt"
-    fi
     if [ "$base" = MaterialBackdropStub.kt ] && [ "$material_backdrop" = 1 ]; then
         f="$host_dir/glass/MaterialBackdrop.kt"
     fi
@@ -1220,6 +1218,7 @@ compile_host() {
     fi
     rm -f "$stage/classes/exact/android/CaretStubKt.class" \
         "$stage/classes/exact/android/ExactPickerHostStubKt.class" \
+        "$stage/classes/exact/android/CompositionStubKt.class" \
         "$stage/classes/exact/android/FieldCommandsStubKt.class" \
         "$stage/classes/exact/android/ListRevealsStubKt.class" \
         "$stage/classes/exact/android/ExactLocalCallsStubKt.class" \
