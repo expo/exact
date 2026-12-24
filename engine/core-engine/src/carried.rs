@@ -1419,7 +1419,9 @@ pub(super) fn display_fields(
         }
     }
     // The label row of an option carries its value, which an accessible name cannot replace.
+    // A product without selects has no option to find under a name.
     if kind == Kind::Text
+        && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
         && row
             .properties
             .string(StringProperty::SemanticTag)

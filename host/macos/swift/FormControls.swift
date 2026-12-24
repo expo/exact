@@ -163,9 +163,11 @@ class SceneSelectView: MacFormView {
         popup.menu?.addItem(item)
       }
     }
-    let bound: ExactSceneText? = snapshot.row(nodeId, .text)
     let value = snapshot.text(nodeId)
-    let index = choices.firstIndex { bound == nil ? $0.enabled : $0.hasValue(value) } ?? -1
+    // An empty value is bound when the select has a text row.
+    let row: ExactSceneText? = value.isEmpty ? snapshot.row(nodeId, .text) : nil
+    let unbound = value.isEmpty && row == nil
+    let index = choices.firstIndex { unbound ? $0.enabled : $0.hasValue(value) } ?? -1
     if popup.indexOfSelectedItem != index { popup.selectItem(at: index) }
   }
 

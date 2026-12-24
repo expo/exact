@@ -25,11 +25,22 @@ extension ExactMacAppDelegate {
       popup.selectItem(at: row)
       precondition(popup.sendAction(popup.action, to: popup.target))
     }
-    func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+    final class Marker: NSObject {
+      var reached = false
+      @objc func reach() { reached = true }
+    }
+    // The menu settles in a timer, and timers of one mode fire in the order of their dates.
+    func settle() {
+      let marker = Marker()
+      marker.perform(#selector(Marker.reach), with: nil, afterDelay: 0)
+      while !marker.reached { _ = RunLoop.main.run(mode: .default, before: .distantFuture) }
+    }
 
     let two = ["Basic", "Cloze"]
     let three = ["Cloze", "Listening", "Basic"]
     check("opened", two, "Basic", "Basic 0")
+    let unbound = host.views[host.nodeByTestId("unbound")!] as! SceneSelectView
+    precondition(unbound.popup.titleOfSelectedItem == "Any")
     open()
     press("Install")
     precondition(!control.selectValueFromScript("Cloze"))
@@ -53,15 +64,29 @@ extension ExactMacAppDelegate {
     close(choosing: 2)
     settle()
     check("a disabled choice", three, "Cloze", "Cloze 2")
+    open()
+    press("Turn")
+    close(choosing: 1)
+    settle()
+    check("a disabled control", three, "Cloze", "Cloze 2")
+    press("Turn")
+    open()
+    control.resetForRecycle(newId: id)
+    control.updateChoices(host.snapshot!)
+    check("a view used again", three, "Cloze", "Cloze 2")
+    open()
+    close(choosing: 1)
+    settle()
+    check("its new choice", three, "Listening", "Listening 3")
     press("Expect")
-    check("a choice to come", three, nil, "Reading 2")
+    check("a choice to come", three, nil, "Reading 3")
     press("Arrive")
-    check("its arrival", ["Listening", "Reading"], "Reading", "Reading 2")
+    check("its arrival", ["Listening", "Reading"], "Reading", "Reading 3")
     open()
     press("Hide")
     close(choosing: 0)
     settle()
-    guard host.nodeByTestId("other") != nil, host.snapshot!.text(log) == "Reading 2" else {
+    guard host.nodeByTestId("other") != nil, host.snapshot!.text(log) == "Reading 3" else {
       fatalError("a control that has gone sent its choice")
     }
   }

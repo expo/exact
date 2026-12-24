@@ -161,9 +161,10 @@ fn an_accessible_name_leaves_the_value_of_an_option() {
     let (_, scene, select) = open(
         r#"component App:
   view:
-    select value="ca" aria-label="State":
-      option "CA" value="ca" aria-label="California"
-      option "NY" aria-label="New York"
+    column:
+      select value="ca" aria-label="State":
+        option "CA" value="ca" aria-label="California"
+        option "NY" aria-label="New York"
 "#,
     );
     let children = &scene.item(select).unwrap().children;

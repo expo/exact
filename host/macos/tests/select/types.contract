@@ -3,6 +3,7 @@ component App:
   state types = ["Basic", "Cloze"]
   state locked = ""
   state shown = true
+  state off = false
   state changes = 0
   action choose(next: string):
     choice = next
@@ -17,6 +18,8 @@ component App:
     choice = "Reading"
   action arrive:
     types = ["Listening", "Reading"]
+  action turn:
+    off = !off
   action hide:
     shown = false
   view:
@@ -27,9 +30,13 @@ component App:
       button "Lock" press=lock aria-label="Lock"
       button "Expect" press=expect aria-label="Expect"
       button "Arrive" press=arrive aria-label="Arrive"
+      button "Turn" press=turn aria-label="Turn"
       button "Hide" press=hide aria-label="Hide"
+      select aria-label="Any type" testId="unbound":
+        option "Any" value="any"
+        option "None" value=""
       if shown:
-        select value=choice change=choose aria-label="Note type" testId="types":
+        select value=choice change=choose disabled=off aria-label="Note type" testId="types":
           for keyName in types key=keyName:
             option keyName value=keyName disabled=(keyName == locked)
       else:
