@@ -636,38 +636,6 @@ fn inert(id: PropId) -> bool {
     )
 }
 
-pub(crate) fn dataset_attributes(
-    plan: Option<&Plan>,
-    value: &PropValue,
-    custom: &mut String,
-) -> Result<String, String> {
-    let invalid = "dataset needs a record of text values";
-    let text = value.as_str().ok_or(invalid)?;
-    let data: std::collections::BTreeMap<String, String> =
-        serde_json::from_str(text).map_err(|_| invalid)?;
-    let mut out = String::new();
-    for (word, value) in data {
-        if contract_lower::part_colors::property(&word).is_some() {
-            continue;
-        }
-        let name = crate::expr::dataset::field_name(&word)?;
-        if name.starts_with("--") {
-            if !value.is_empty() && contract_lower::dataset::custom_value(&value) {
-                write!(custom, "{name}:{value};").unwrap();
-            }
-            continue;
-        }
-        if let Some(plan) = plan {
-            part_rule(plan, &name, &value)?;
-        }
-        if value.contains('\0') {
-            return Err(format!("{name} needs text without NUL"));
-        }
-        out.push_str(&html_attribute(&name, &value).replace('\r', "&#13;"));
-    }
-    Ok(out)
-}
-
 pub(crate) fn attribute(
     plan: Option<&Plan>,
     id: PropId,
@@ -682,7 +650,7 @@ pub(crate) fn attribute(
         return paint_parts::material_attribute(plan, id, value, tag);
     }
     if id == PropId::Dataset {
-        return dataset_attributes(plan, value, &mut String::new());
+        return crate::expr::dataset::attributes(plan, value, &mut String::new());
     }
     if inert(id) || id == PropId::ScrollDocument && value.as_bool() == Some(false) {
         return Ok(String::new());

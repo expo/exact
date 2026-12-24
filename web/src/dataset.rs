@@ -1,12 +1,47 @@
 use super::{collect, entry, known, lower_checked, quote, Checked, Entry, Helper};
 use crate::events::Template;
+use crate::projection::props::{html_attribute, part_rule};
 use crate::{active, plan::Plan};
+use exact_kernel_style::PropValue;
 use exact_plan::bytecode::Instruction;
 use exact_plan::{Code, Opcode, Stdlib, Value};
+use std::fmt::Write;
 use std::ops::Range;
 
 #[path = "dataset-format.rs"]
 mod format;
+
+pub(crate) fn attributes(
+    plan: Option<&Plan>,
+    value: &PropValue,
+    custom: &mut String,
+) -> Result<String, String> {
+    let invalid = "dataset needs a record of text values";
+    let text = value.as_str().ok_or(invalid)?;
+    let data: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(text).map_err(|_| invalid)?;
+    let mut out = String::new();
+    for (word, value) in data {
+        if contract_lower::part_colors::property(&word).is_some() {
+            continue;
+        }
+        let name = field_name(&word)?;
+        if name.starts_with("--") {
+            if !value.is_empty() && contract_lower::dataset::custom_value(&value) {
+                write!(custom, "{name}:{value};").unwrap();
+            }
+            continue;
+        }
+        if let Some(plan) = plan {
+            part_rule(plan, &name, &value)?;
+        }
+        if value.contains('\0') {
+            return Err(format!("{name} needs text without NUL"));
+        }
+        out.push_str(&html_attribute(&name, &value).replace('\r', "&#13;"));
+    }
+    Ok(out)
+}
 
 pub(crate) fn collect_dataset(
     plan: &Plan,

@@ -1,5 +1,4 @@
 //! Transactional mutation lowering, compared with the runner (LLP 1172.011 E10).
-use crate::bindings::{custom_step, data_attr_step};
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::plan::Plan;
@@ -1018,14 +1017,7 @@ pub(crate) fn script(
         routes.push_str(&runtime);
         inert = format!("if(!row.split){{{inert}}}");
     }
-    row_hooks.attrs.insert_str(0, data_attr_step(plan));
-    row_hooks.attrs.insert_str(0, custom_step(plan));
-    row_hooks.attrs.insert_str(0, guard);
-    if census.sdui_document {
-        row_hooks
-            .attrs
-            .push_str(&crate::sdui::publish::style_write(plan));
-    }
+    crate::bindings::attribute_steps(plan, &mut row_hooks.attrs, guard, census.sdui_document);
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);

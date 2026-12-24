@@ -944,8 +944,8 @@ fn open(
         let result = (|| -> Result<(), Box<Diagnostic>> {
             match id {
                 PropId::Dataset => {
-                    let fields =
-                        props::dataset_attributes(Some(plan), value, &mut custom).map_err(needs)?;
+                    let fields = crate::expr::dataset::attributes(Some(plan), value, &mut custom)
+                        .map_err(needs)?;
                     if !custom.is_empty() {
                         census.local_insets |= styles::reads_local_inset(&custom);
                     }
