@@ -1,6 +1,7 @@
 import {expect, test} from 'bun:test';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {fixtureReady} from './browser.mjs';
 import {byTestId} from './dialog-regressions.mjs';
 
 // Each command opens the other page and then scrolls something on it. `show` stays.
@@ -38,7 +39,7 @@ component Page
     found: bool
     find: action
 ${each(name => `    ${name}: action`)}  view
-    column
+    column position="absolute" left=0 right=0
 ${each(name => `      button "${name}" press=${name} testId="${name}"`)}      input id="search" value="" focus=find aria-label="Search"
       if found
         column id="results" testId="results" height=120 overflow-y="auto"
@@ -62,8 +63,8 @@ const returning = source.replace('  view\n    column\n      outlet', `  action l
       button "Leave" press=leave
       outlet`);
 
-// `open` names a field of the page that it covers. `remind` runs in the home page after
-// that page is covered.
+// `open` names a field of the page that it covers. `remind` runs in the home page when its
+// image fails, after that page is covered.
 const coveredSource = `routes nav
   home "/" Home
     render=build
@@ -89,18 +90,13 @@ component Home
   inject
     open: action
     tell: action
-  state due = false
-  action wait
-    due = true
-  action remind
+  action remind(message: string)
     tell()
     focus("search")
-  task reminder when due
-    after(200, remind)
   view
     column
       button "Open" press=open testId="open"
-      button "Wait" press=wait testId="wait"
+      image "/late.svg" alt="Late" width=10 height=10 error=remind
       input id="draft" value="" aria-label="Draft"
       input id="search" value="" aria-label="Search"
 component Far
@@ -177,23 +173,19 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
   for (const mode of modes)
     test(`${mode} a command does not reach a covered page`, async () => {
       const active = `document.activeElement.id.split('@')[0]`;
-      await page(mode, coveredSource, async p => {
-        await p.evaluate(`${press('open')}`);
-        expect(await p.evaluate(`[location.pathname, ${active}]`)).toEqual(['/far', '']);
-        expect(await p.evaluate('focusWarnings')).toEqual(mode === 'development'
-          ? [expect.stringMatching(/draft is inert/)] : []);
-      });
       const always = html => html.replace('commandVisit===routeTop()[0]||', '');
-      for (const seed of [undefined, always])
+      for (const seed of [undefined, always]) {
+        const image = Promise.withResolvers();
         await page(mode, coveredSource, async p => {
-          expect(await p.evaluate(`(async()=>{
-            ${press('wait')};
-            ${press('open')};
-            const told = ${shown('told')};
-            while (told.textContent !== 'Told') await new Promise(done => setTimeout(done, 10));
-            return ${active};
-          })()`), 'a reminder of the covered page').toBe(seed ? 'search' : '');
-        }, {seed});
+          await p.evaluate(press('open'));
+          expect(await p.evaluate(`[location.pathname, ${active}]`)).toEqual(['/far', '']);
+          expect(await p.evaluate('focusWarnings')).toEqual(mode === 'development'
+            ? [expect.stringMatching(/draft is inert/)] : []);
+          image.resolve(new Response(null, {status:404}));
+          await fixtureReady(p, 'the covered page answers', `${shown('told')}.textContent === 'Told'`);
+          expect(await p.evaluate(active)).toBe(seed ? 'search' : '');
+        }, {seed, onRequest:path => path === '/late.svg' ? image.promise : undefined});
+      }
     });
 
   test('a lookup that keeps the covered page loses the command', async () => {
