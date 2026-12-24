@@ -922,7 +922,7 @@ fn prepare_use<'a>(
     let row_task = !c.tasks.is_empty()
         && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
         && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
-        && c.supports_frame_tasks();
+        && c.supports_frame_tasks(true);
     if row_task {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }

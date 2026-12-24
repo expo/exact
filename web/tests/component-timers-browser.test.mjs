@@ -72,6 +72,20 @@ test('row deadlines follow their mounts in Chrome',()=>withClock(async(build,run
   }
 }),120000);
 
+test('a change task runs in each row that stays in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/row_changes.contract'),'utf8');
+  const steps=[
+    "const read=()=>out.push(['log','a','b'].map(id=>document.querySelector(`[data-testid=${id}]`)?.textContent??'gone').join(' '))",
+    'advance(0)','read()','press("swap")','advance(1)','read()','press("pick")','advance(2)','read()',
+    'press("leave")','advance(3)','read()',
+  ];
+  expect(JSON.parse(await run(build('changes',source),steps,'a')))
+    .toEqual(['ab stop -','ab stop -','abab - stop','ababb gone -']);
+  const endless=build('endless',source.replace('ran = ran + name','selected = selected == name ? "-" : name'));
+  const [message]=JSON.parse(await run(endless,['try { advance(1); } catch(e) { out.push(e.message); }'],'a'));
+  expect(message).toMatch(/4096.*Item\.follow.*2 mounted instances/);
+}),120000);
+
 test('one wake runs all 200 row turns in Chrome',()=>withClock(async(build,run)=>{
   const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/bells.contract'),'utf8');
   const html=build('bells',source);

@@ -970,7 +970,7 @@ pub(crate) fn prepare_with_expanded_tier(
             Err("has-state-action-or-host-decls")
         } else if !shareable {
             Err("has-host-or-ambient-decls")
-        } else if !c.tasks.is_empty() && !c.supports_frame_tasks() {
+        } else if !c.tasks.is_empty() && !c.supports_frame_tasks(single_use(&c.name)) {
             Err("task-needs-inline-owner")
         } else if stateless && typed && display_only(c, classes.is_some()) {
             Ok((false, BTreeSet::new()))

@@ -623,13 +623,14 @@ fn callback(
 }
 
 impl Component {
-    /// Whether each task can run in a mounted component frame.
-    pub fn supports_frame_tasks(&self) -> bool {
+    /// Whether each task can run in a mounted component frame. The root runs changes made in one
+    /// commit in the order of the calls, so a call that can lift `change` to the root does.
+    pub fn supports_frame_tasks(&self, required: bool) -> bool {
         !self.states.is_empty()
             && self
                 .tasks
                 .iter()
-                .all(|t| t.kind != crate::TaskKind::Change && t.options.is_empty())
+                .all(|t| t.options.is_empty() && (required || t.kind != crate::TaskKind::Change))
     }
 }
 

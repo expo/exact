@@ -677,3 +677,26 @@ component Avatar:
         "{error}"
     );
 }
+
+/// A `change` task has no delay. Rows that keep changing one another's key would never settle.
+#[test]
+fn row_changes_that_never_settle_reach_the_same_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        &include_str!("../../../../contract/cli/tests/compiled_components/row_changes.contract")
+            .replace(
+                "ran = ran + name",
+                r#"selected = selected == name ? "-" : name"#,
+            ),
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    let error = engine.test_clock(TestClock::Advance(1.)).unwrap_err();
+    assert!(
+        error.contains("4096")
+            && error.contains("Item.follow")
+            && error.contains("2 mounted instances"),
+        "{error}"
+    );
+}

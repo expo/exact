@@ -490,6 +490,63 @@ fn row_deadlines_follow_mounts_through_reorder_and_removal() {
     }
 }
 
+const CHANGES: &str = include_str!("row_changes.contract");
+
+/// A `change` task runs once when its row mounts and once for each new key, in mount order.
+/// Moving a row does not run it, and a row that leaves in the same commit never does.
+#[test]
+fn a_change_task_runs_in_each_row_that_stays() {
+    let mut r = boot(contract::compile(CHANGES).unwrap()).unwrap();
+    let mut now = 0.;
+    r.advance(now).unwrap();
+    assert_eq!(
+        texts(&r, ["log", "a", "b"]),
+        ["ab", "stop", "-"].map(|s| Some(s.into()))
+    );
+    for (edit, log, b) in [
+        ("swap", "ab", "-"),
+        ("pick", "abab", "stop"),
+        ("leave", "ababb", "-"),
+    ] {
+        let button = find_by_test_id(&r, edit).unwrap();
+        r.dispatch(button, Event::Press).unwrap();
+        now += 1.;
+        r.advance(now).unwrap();
+        assert_eq!(
+            texts(&r, ["log", "b"]),
+            [Some(log.into()), Some(b.into())],
+            "{edit}"
+        );
+        assert_eq!(r.timer_due_ms(), None);
+    }
+}
+
+/// Calls outside a row keep the order of the page, whichever component they use.
+#[test]
+fn change_tasks_outside_rows_run_in_the_order_of_the_calls() {
+    let calls = r#"      Item(id="a", selected=selected, report=log)
+      Last(selected=selected, report=log)
+      Item(id="b", selected=selected, report=log)
+"#;
+    let source = CHANGES.replace(
+        "      for name in names key=name:\n        Item(id=name, selected=selected, report=log)\n",
+        calls,
+    ) + r#"
+component Last(selected: string, report: action(string)):
+  action sync:
+    report("z")
+  task follow key=selected:
+    change(sync)
+  view:
+    text "z"
+"#;
+    let plan = contract::compile(&source).unwrap();
+    assert!(plan.component_def_timers.is_empty());
+    let mut r = boot(plan).unwrap();
+    r.advance(0.).unwrap();
+    assert_eq!(texts(&r, ["log"])[0].as_deref(), Some("azb"));
+}
+
 #[test]
 fn simultaneous_row_turns_present_once() {
     use exact_engine_api::{Deadlines, Engine, Verdict};
