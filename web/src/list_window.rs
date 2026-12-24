@@ -1,5 +1,5 @@
 //! Plan facts shared by cold projection and the browser window.
-use crate::control_emission::{choose, optional, pick, when};
+use crate::control_emission::{choose, optional, pick, select_template, when};
 use crate::events::reach::EdgeMargin;
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
@@ -863,9 +863,7 @@ pub(crate) fn runtime(
             ("include-pins", if selection.keep {"for(const i of state.authoredPins||[])if((i<first||i>=end)&&!pins.includes(i))pins.push(i);state.requestPins=false;"}else{""}),
             ("height-holder", keep("const windowHeights=new Map();")),
             ("reuse-heights", keep("if(state.reuse){state.reuse=0;state.revise(rows);}")),
-            ("keep-leading", &if kept {
-                format!("{height_guard}for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);")
-            } else { String::new() }),
+            ("keep-leading", &optional(kept, || format!("{height_guard}for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);"))),
             ("retry-before", keep("const i=state.indexed;")),
             ("retry-after", keep("i!==state.indexed&&retryScroll();")),
             ("leading", &if kept {
@@ -1069,9 +1067,7 @@ pub(crate) fn runtime(
                 _ => "",
             }),
             ("reset-rail-slots", if retained { "rail._slots=null;" } else { "" }),
-            ("work-init", &if development {
-                format!("node.windowRowWork={{{end_work}frames:0,reads:0,positions:0,mounted:0,removed:0,patches:0,prefix:0,measurements:0,discovered:0,reindexed:0}};")
-            } else { String::new() }),
+            ("work-init", &optional(development, || format!("node.windowRowWork={{{end_work}frames:0,reads:0,positions:0,mounted:0,removed:0,patches:0,prefix:0,measurements:0,discovered:0,reindexed:0}};"))),
             ("work-discover", counter("node.windowRowWork.discovered++;")),
             ("work-frame", counter("const windowWork=node.windowRowWork;windowWork.frames++;windowWork.reads+=2;")),
             ("work-leave", counter("const work=state.node.windowRowWork;work.positions++;work.removed++;")),
@@ -1095,11 +1091,7 @@ pub(crate) fn runtime(
     }
     source.push_str(&lazy_runtime);
     if record_scroll {
-        let anchor = crate::routes::select_template(
-            include_str!("list-window-anchor.js"),
-            "window-kept",
-            kept,
-        );
+        let anchor = select_template(include_str!("list-window-anchor.js"), "window-kept", kept);
         let next = format!("next{padding}");
         let mixed = format!("y+({next}-a[3])");
         let parts: &[(&str, &str)] = if kept {
@@ -1125,9 +1117,7 @@ pub(crate) fn runtime(
             include_str!("list-window-edge.js"),
             &[
                 ("margins", read),
-                ("leading-edge", &if selection.start {
-                    format!("if(first>0&&node._startQueue&&offsetAt(1)>offset-({before})&&!pins.includes(0))pins.push(0);")
-                } else { String::new() }),
+                ("leading-edge", &optional(selection.start, || format!("if(first>0&&node._startQueue&&offsetAt(1)>offset-({before})&&!pins.includes(0))pins.push(0);"))),
                 ("trailing-edge", &if selection.end {
                     let nearby = format!("offsetAt(last)<offset+height+{after}");
                     let nearby = if selection.measured_end {
@@ -1185,18 +1175,17 @@ pub(crate) fn runtime(
     }
     if selection.estimated {
         let work = counter("node.windowRowWork.prefix++;");
-        let template = crate::routes::select_template(
+        let template = select_template(
             include_str!("list-window-measured.js"),
             "window-element",
             selection.measured_element,
         );
-        let template = crate::routes::select_template(&template, "window-kept", kept);
+        let template = select_template(&template, "window-kept", kept);
         let template = crate::control_emission::parts(
             &template,
             &[("image-guard", pick(mixed_rows, "state.imageRows&&"))],
         )?;
-        let template =
-            crate::routes::select_template(&template, "window-image", selection.image_rows);
+        let template = select_template(&template, "window-image", selection.image_rows);
         let extent = crate::control_emission::parts(
             &template,
             &[
