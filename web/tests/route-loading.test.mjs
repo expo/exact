@@ -140,7 +140,9 @@ test('the static file handler serves hashed templates as immutable', async () =>
     assert.equal(validated.status, 304);
     assert.equal(validated.headers.get('x-content-type-options'), 'nosniff');
     assert.equal((await validated.arrayBuffer()).byteLength, 0);
-    assert.equal((await fetch(origin + '/regions/preview.js')).status, 404);
+    for (const prefix of ['/regions/', '/%72egions/', '//regions/', '/%2Fregions%2F']) {
+      assert.equal((await fetch(origin + prefix + 'preview.js')).status, 404, prefix + 'preview.js');
+    }
     const document = await fetch(origin + '/index.html');
     assert.equal(document.status, 200);
     assert.equal(document.headers.get('cache-control'), 'no-cache');

@@ -95,18 +95,12 @@ async function readDirectoryFile(dist, pathname, accept = '') {
   }
   const prefix = root.endsWith(sep) ? root : root + sep;
   const tryFile = async (route) => {
-    let decoded;
     try {
-      decoded = decodeURIComponent(route);
-    } catch {
-      return null;
-    }
-    if (!decoded.startsWith('/') || decoded.includes('\\') || decoded.includes('\0')) return null;
-    const parts = decoded.slice(1).split('/');
-    if (parts.some((p) => p === '.' || p === '..' || p.startsWith('.'))) return null;
-    if (route.startsWith('/regions/') && !REGION_TEMPLATE.test(route)) return null;
-    const at = resolve(root, '.' + decoded);
-    try {
+      const decoded = decodeURIComponent(route).replace(/\/+/g, '/');
+      if (!decoded.startsWith('/') || decoded.includes('\\') || decoded.includes('\0')) return null;
+      if (decoded.includes('/.')) return null;
+      if (decoded.startsWith('/regions/') && !REGION_TEMPLATE.test(decoded)) return null;
+      const at = resolve(root, '.' + decoded);
       const real = realpathSync(at);
       if (real !== at || !real.startsWith(prefix) || !statSync(real).isFile()) return null;
       return { path: real, route, body: await readFile(real), immutable: false };
