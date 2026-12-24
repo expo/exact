@@ -726,17 +726,59 @@ fn seeded_url_links_cover_indirect_global_access() {
     assert!(selected(
         "const scope = globalThis; return new scope[key]('a')"
     ));
+    assert!(selected(
+        "const pick = scope => new scope[key]('a'); return pick(globalThis)"
+    ));
+}
+
+#[test]
+fn seeded_normalize_links_follow_the_name() {
+    use exact_plan::code_links;
+    let selected = |body: &str| {
+        let source = format!("export function check(text, key) {{ {body} }}");
+        let module = compile_module("use.js", &source).unwrap();
+        !exact_js_ibex::links::for_module(&module.bytes).contains(code_links::NO_NORMALIZE)
+    };
+    assert!(!selected("return text.trim()"));
+    assert!(!selected("return new URL(text).href"));
+    assert!(selected("return text.normalize('NFD')"));
+    assert!(selected(r"return text.norm\u0061lize()"));
+    assert!(selected(
+        "const { normalize } = String.prototype; return normalize.call(text)"
+    ));
+    assert!(selected(
+        "return ['trim', 'normalize'].map(name => text[name]())"
+    ));
+}
+
+#[test]
+fn normalize_reaches_every_native_realm() {
+    let module = compile_module(
+        "normalize.js",
+        r#"
+        export function check() {
+            return ["e\u0301".normalize(), "\u00e9".normalize("NFD").length,
+                    "\uff11".normalize("NFKC")].join("|");
+        }
+        "#,
+    )
+    .unwrap();
+    each_native_realm(&module, |call| {
+        for _ in 0..2 {
+            assert_eq!(call("check").unwrap(), Value::str("\u{e9}|2|1"));
+        }
+    });
 }
 
 #[test]
 fn seeded_digest_links_require_a_granted_call() {
-    use exact_plan::code_links::{NO_DIGEST, NO_URL};
+    use exact_plan::code_links::{NO_DIGEST, NO_NORMALIZE, NO_URL};
     let links = |body: &str, grants| {
         let source = format!("export function check(key) {{ {body} }}");
         let module = compile_module("digest.js", &source)
             .unwrap()
             .with_grants(grants);
-        exact_js_ibex::links::for_module(&module.bytes)
+        exact_js_ibex::links::for_module(&module.bytes).replace(NO_NORMALIZE, "")
     };
     let crypto = StatelessGrants::CRYPTO_RANDOM;
     let digest = "return crypto.subtle.digest(key, new Uint8Array(1))";
