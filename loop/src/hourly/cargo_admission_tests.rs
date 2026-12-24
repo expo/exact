@@ -653,6 +653,25 @@ fn device_wrapper_refusals_name_their_cause() {
     let spelled = |config: &str| format!("{both} --config \"{config}\"");
     let cases = [
         ("admitted", &admitted, 555, valid, both.clone(), None),
+        // A game's page build tells changed inputs by their content.
+        (
+            "fingerprint",
+            &admitted,
+            555,
+            valid,
+            format!("{both} --config 'build.fingerprint=\"content\"'"),
+            None,
+        ),
+        (
+            "second line",
+            &admitted,
+            555,
+            valid,
+            format!(
+                "{both} --config 'build.fingerprint=\"content\"\nbuild.rustc-wrapper=\"/tmp/evil\"'"
+            ),
+            Some(other),
+        ),
         (
             "digest",
             &misnamed,
@@ -747,7 +766,8 @@ fn device_wrapper_refusals_name_their_cause() {
             Some(other),
         ),
     ];
-    let spellings = ["spaced", "spaced alone", "inline table", "quoted key", "escaped key"];
+    let spellings =
+        ["spaced", "spaced alone", "inline table", "quoted key", "escaped key", "second line"];
     let mut failures = Vec::new();
     let mut checked = 0;
     for (row, directory) in [
