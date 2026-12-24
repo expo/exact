@@ -310,6 +310,7 @@ selection_flags! {
         retain_focus: true [hint] from selection::native_property(plan, &[PropId::RetainFocus]),
         dialogs: true [shown] => "macosHasDialogs",
         prompt_fields: true,
+        alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
         dialog_sheets: true,
         toggle_events: true => "macosHasToggleEvents" from handles(plan, &[Toggle]),
@@ -513,6 +514,7 @@ pub(crate) fn select_with_modules(
         || s.archive_plan.interest;
     s.dialog_sheets = s.dialogs && selection::dialog_sheet(plan);
     s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
+    s.alert_checkboxes = s.dialogs && s.form_controls && exact_core_plan::alert_checkboxes(plan);
     (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);
     s.native_chain |= s.auxiliary_areas;
     (s.window_content_insets, s.screen_insets) = if s.auxiliary_areas {
