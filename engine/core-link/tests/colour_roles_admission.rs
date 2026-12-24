@@ -844,3 +844,26 @@ fn android_carets_use_the_platform_colour_fallback_without_a_palette() {
         );
     }
 }
+
+#[test]
+fn android_links_tint_roles_without_the_open_srgb_parser() {
+    for property in ["accent-color", "-exact-tint-color", "-exact-glass-tint"] {
+        let source = format!(
+            r##"component App:
+  state ink = "#123456"
+  action set(next: string):
+    ink = next
+  view:
+    column {property}=ink:
+      button "Reset" press=set("AccentColor")
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let links = exact_core_link::emit_android(&plan).unwrap();
+        assert!(links.contains("Some(\"AccentColor\")"), "{property}");
+        assert!(
+            links.contains("parse_scalar_open_with::<false>"),
+            "{property}"
+        );
+    }
+}

@@ -119,7 +119,7 @@ The plan census compiles [Local Chat](../apps/local-chat/app.contract) as the Wi
 
 When a conditional returns fixed colours, the product generator includes every reachable colour even if only one branch calls a helper. A jump over an inlined helper skips that helper’s local cleanup. The plan reader strips only cleanup shared by both branches. A branch that returns a runtime value keeps the set open (`a_paint_choice_can_call_a_helper_in_just_its_last_arm`).
 
-An open border, background, pressed background, text or caret colour links the sRGB parser (`only_open_colours_link_the_srgb_parser`). It shares the literal reader’s hex, named, RGB, HSL and HWB rules and reads both colours of a `light-dark()` pair. A malformed update refuses the whole turn, including any text change from the same press (`live_border_and_label_commit_together_on_press`).
+An open border, background, pressed background, text or caret colour links the sRGB parser (`only_open_colours_link_the_srgb_parser`). Android links the role names for open accent, glass tint and tint colours independently. Those properties read literal pairs without the sRGB parser. It shares the literal reader’s hex, named, RGB, HSL and HWB rules and reads both colours of a `light-dark()` pair. A malformed update refuses the whole turn, including any text change from the same press (`live_border_and_label_commit_together_on_press`).
 
 For wide-gamut backgrounds, pressed backgrounds and borders, the product generator clips each literal to 8-bit sRGB at build time. It preserves alpha and clips each half of `light-dark()` separately. `wide_gamut_paint_bakes_both_appearances_on_apple_hosts` checks both appearances, the pressed colour and all four border sides in the UIKit and AppKit links.
 

@@ -559,11 +559,7 @@ pub(super) fn uses_open_srgb(
             field,
             Some(F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_))
         )
-        || host == AdmissionHost::AndroidCanvas
-            && matches!(
-                field,
-                Some(F::Fill | F::Stroke | F::AccentColor | F::GlassTint | F::Tint)
-            )
+        || host == AdmissionHost::AndroidCanvas && matches!(field, Some(F::Fill | F::Stroke))
 }
 
 pub(super) fn supports_open_paint(
