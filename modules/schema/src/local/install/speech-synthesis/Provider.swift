@@ -9,7 +9,7 @@ final class SpeechSynthesisModule: ExactModule {
   func speak(
     context: CallContext, args: LocalSpeechSynthesis_SpeakArgs
   ) async throws -> SpeechUtteranceInfo {
-    try reader.speak(args.text, lang: args.lang)
+    try await reader.speak(args.text, lang: args.lang)
   }
 
   func cancelSpeech(context: CallContext, args: LocalSpeechSynthesis_CancelSpeechArgs) async throws
@@ -29,6 +29,8 @@ final class SpeechSynthesisModule: ExactModule {
 @MainActor
 final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   private let voice = AVSpeechSynthesizer()
+  private let voices = DispatchQueue(label: "speech.voice.lookup")
+  private var pending: CheckedContinuation<SpeechUtteranceInfo, Error>?
   private var active: AVSpeechUtterance?
   private var text: NSString = ""
   private var readers = [UUID: AsyncStream<SpeechSynthesisState>.Continuation]()
@@ -50,23 +52,49 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     }
   }
 
-  func speak(_ text: String, lang: String) throws -> SpeechUtteranceInfo {
-    guard !text.isEmpty, !lang.isEmpty, let selected = AVSpeechSynthesisVoice(language: lang) else {
+  func speak(_ text: String, lang: String) async throws -> SpeechUtteranceInfo {
+    guard !text.isEmpty, !lang.isEmpty else {
       throw ModuleCallError.declaredRefusal(reason: "Supply text and an installed voice language.")
     }
     stop()
+    let id = UUID().uuidString
+    state = SpeechSynthesisState(utterance: id, charIndex: 0, charLength: 0)
+    // Language lookup can wait on the system voice service. Keep Stop available.
+    return try await withCheckedThrowingContinuation { reply in
+      pending = reply
+      voices.async { [weak self] in
+        let selected = AVSpeechSynthesisVoice(language: lang)
+        DispatchQueue.main.async { [weak self] in
+          self?.begin(text, id: id, voice: selected)
+        }
+      }
+    }
+  }
+
+  private func begin(_ text: String, id: String, voice selected: AVSpeechSynthesisVoice?) {
+    guard state.utterance == id, let pending else { return }
+    self.pending = nil
+    guard let selected else {
+      finish()
+      pending.resume(
+        throwing: ModuleCallError.declaredRefusal(reason: "Install a voice for this language."))
+      return
+    }
     let next = AVSpeechUtterance(string: text)
     next.voice = selected
     active = next
     self.text = text as NSString
-    let id = UUID().uuidString
-    state = SpeechSynthesisState(utterance: id, charIndex: 0, charLength: 0)
     voice.delegate = self
     voice.speak(next)
-    return SpeechUtteranceInfo(id: id)
+    pending.resume(returning: SpeechUtteranceInfo(id: id))
   }
 
   func stop() {
+    if let pending {
+      self.pending = nil
+      finish()
+      pending.resume(throwing: CancellationError())
+    }
     guard active != nil else { return }
     finish()
     voice.stopSpeaking(at: .immediate)
