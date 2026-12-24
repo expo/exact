@@ -100,6 +100,10 @@ component Intro(still: bool):
 fn a_motion_change_starts_a_timer_and_a_refused_change_is_tried_again() {
     let plan = contract::compile(
         r#"type Media = { prefersReducedMotion: bool }
+routes nav:
+  home "/" Home
+  detail "/detail" Detail
+  notfound Home
 component App:
   resource media = exactViewport() as shape Media
   state beat = 0
@@ -111,8 +115,16 @@ component App:
   task autoplay when !media.prefersReducedMotion key=(100 / beat):
     every(100, play)
   view:
-    button press=wait:
-      text "Wait"
+    main:
+      button press=wait:
+        text "Wait"
+      outlet
+component Detail:
+  view:
+    text "Detail"
+component Home:
+  view:
+    text "Home"
 "#,
     )
     .unwrap()
@@ -133,7 +145,9 @@ component App:
         },
     )
     .unwrap();
-    assert!(session.set_reduced_motion(false, 0));
+    let home = session.export_nav_snapshot().unwrap();
+    assert!(!session.open_with_motion("/detail", false, 0));
+    assert_eq!(session.export_nav_snapshot().unwrap(), home);
     let refused = session.take_error();
     assert!(session.take_error().is_empty());
     assert!(refused.contains("reduced motion refused"), "{refused}");
