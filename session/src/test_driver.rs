@@ -232,6 +232,9 @@ pub(super) fn check_calls(
 type Request = (String, String, Vec<u8>);
 type CaseResult<T> = Result<(T, Vec<String>), (Span, String)>;
 
+pub(crate) const WITHOUT_HOST: &str =
+    "For cases with public test data, remove any `on` list and run `exact test` without a host";
+
 #[derive(Debug, Default)]
 pub struct TestResult {
     pub unknown: Option<(Span, String)>,

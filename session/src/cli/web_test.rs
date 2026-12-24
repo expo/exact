@@ -1,6 +1,7 @@
 //! A case owns its publication and browser. No socket or engine is attached.
 use super::*;
-use crate::{hosts::Running, test_driver::TestResult, Hosts};
+use crate::test_driver::{burst_refusal, TestResult, WITHOUT_HOST};
+use crate::{hosts::Running, Hosts};
 use contract_syntax::{Span, Step, TapForm, TestDecl};
 
 enum Action<'a> {
@@ -52,22 +53,26 @@ pub(super) fn run(
                 // The browser may have selected a secure field.
                 Action::Input(edit, format!("type {target}"))
             }
-            Step::Burst { span, .. } => {
-                return Err((*span, crate::test_driver::burst_refusal("web")))
-            }
+            Step::Burst { span, .. } => return Err((*span, burst_refusal("web"))),
             Step::Back { .. } => Action::Input(Record::Back, "back".into()),
             Step::ExpectText { target, value, .. } => Action::Text(target, value),
             _ => {
-                let span = step.span();
-                let line = source
-                    .lines()
-                    .nth(span.line as usize - 1)
-                    .unwrap_or(step.kind());
-                let mut why = format!("web tests do not support `{}`", line.trim());
-                if matches!(step, Step::DeferSend { .. } | Step::ReleaseSend { .. }) {
-                    why.push_str(". Run this case with `exact test` without a host.");
-                }
-                return Err((span, why));
+                // Preflight hasn't seen the page. Any typed value may be a password.
+                let why = match step {
+                    Step::DeferSend { slot, .. } | Step::ReleaseSend { slot, .. } => {
+                        format!("holding or releasing `send {slot}`. {WITHOUT_HOST}.")
+                    }
+                    Step::FailCall { .. } | Step::FailFetch { .. } => {
+                        format!("forcing a call or fetch to fail. {WITHOUT_HOST}.")
+                    }
+                    Step::Tap { .. } => r#"this form of `tap`. Try a plain `tap "id"`."#.into(),
+                    Step::Type { .. } => "`append`. Omit it to replace the whole field.".into(),
+                    Step::TypeRefusal { .. } => {
+                        "`type … expect refusal`. A plain `type` must succeed.".into()
+                    }
+                    _ => format!("the {} step.", step.kind()),
+                };
+                return Err((step.span(), format!("web tests do not support {why}")));
             }
         };
         steps.push((step.span(), action));

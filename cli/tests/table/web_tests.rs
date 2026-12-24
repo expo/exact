@@ -104,6 +104,7 @@ fn burst_needs_the_hostless_reply_schedule() {
             .iter()
             .find(|f| f.message.contains("`burst`"))
             .unwrap_or_else(|| panic!("{command}: {out:?}"));
+        assert!(refusal.message.contains("public test data"), "{refusal:?}");
         assert!(refusal.message.contains("exact test"), "{refusal:?}");
         assert_eq!(refusal.range.as_ref().unwrap().line, 2);
     }
@@ -238,7 +239,7 @@ pass fetch "/a"
 request POST "/a" {}
 fresh
 seed 1
-type "id" "x" expect refusal
+type "id" "sample-field-value" expect refusal
 type "id" key "Escape"
 pick "id" cancel
 authorize cancel
@@ -274,7 +275,7 @@ expect fetch "/a" method POST times == 1
 expect request GET "/a"
 expect no requests
 expect no failures
-type "id" "x" append
+type "id" "sample-field-value" append
 tap "id" modifiers "Shift"
 tap "id" at 3 5
 tap "id" dragenter text "A"
@@ -308,11 +309,14 @@ tap "id" mediasession "play"
         ],
     );
     assert_eq!(out.findings.len(), tests.len());
+    let reply = serde_json::to_string(&out).unwrap();
+    assert!(!reply.contains("sample-field-value"));
     for (i, case) in tests.iter().enumerate() {
         let step = &case.steps[0];
         let why = preflight_reason(&out, i, "app.test.contract", step.span().line as usize);
         assert!(why.contains("web tests do not support"), "{why}");
         if matches!(step, Step::DeferSend { .. } | Step::ReleaseSend { .. }) {
+            assert!(why.contains("public test data"), "{why}");
             assert!(why.contains("send saved"), "{why}");
             assert!(why.contains("`exact test` without a host"), "{why}");
         }
