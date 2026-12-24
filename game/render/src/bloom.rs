@@ -154,7 +154,6 @@ pub(crate) struct BloomTargets {
     pub levels: Vec<wgpu::TextureView>,
     pub binds: Vec<wgpu::BindGroup>,
     source: wgpu::BindGroup,
-    source_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     sampling: wgpu::Buffer,
     /// Last logical size uploaded to `sampling` and its octave dimensions.
@@ -236,7 +235,6 @@ impl BloomTargets {
             )
         };
         let source = bind(hdr);
-        let source_view = hdr.clone();
         let split = ["odd", "even"].map(|_| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -319,7 +317,6 @@ impl BloomTargets {
             levels,
             binds,
             source,
-            source_view,
             sampler,
             sampling,
             sampling_cache: None,
@@ -336,9 +333,6 @@ impl BloomTargets {
         uniform: &wgpu::Buffer,
         hdr: &wgpu::TextureView,
     ) {
-        if self.source_view == *hdr {
-            return;
-        }
         self.source = bloom_bind(
             device,
             &pipelines.bloom_layout,
@@ -347,12 +341,6 @@ impl BloomTargets {
             &self.sampler,
             hdr,
         );
-        self.source_view = hdr.clone();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn source_view(&self) -> &wgpu::TextureView {
-        &self.source_view
     }
 
     pub fn encode(
