@@ -486,6 +486,7 @@ grow = [
   [185, "Web sign-in fields share a form across reusable components and intervening text fields while each login and confirmation keeps its own Enter action."],
   [13, "Bring the byte checks of routed pages back under their limits. Keep the records that an answer repeats only if the answer holds a list."],
   [13, "Refresh a list after its pending save is cancelled. Setting a mutation's value while its newest send is pending cancels the send."],
+  [121, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
 ]
 
 [[piece]]
@@ -2666,6 +2667,7 @@ grow = [
   [30, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [56, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
   [20, "Android panels and cards play layout transitions with their children inside."],
+  [29, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
 ]
 
 [[piece]]
