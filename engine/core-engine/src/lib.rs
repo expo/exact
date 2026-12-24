@@ -1065,7 +1065,25 @@ where
         self.finish_timed_arrival(verdict == Verdict::Accepted);
         #[cfg(any(exact_native, exact_engine_development))]
         if secure {
-            input::mask(&mut event, &mut writes);
+            let edit = input::mask(&mut event);
+            if const { input::fields::typed(SELECT) } {
+                let passwords = self.view.sites.passwords.get_or_insert_default();
+                passwords.edit = Some(edit);
+                #[cfg(exact_engine_development)]
+                if let (input::SecureEdit::Text, Some((_, _, old))) = (edit, &dev_aimed) {
+                    passwords.records.extend(
+                        old.iter()
+                            .filter(|(name, value)| {
+                                value.starts_with('[') && writes.iter().any(|w| w.slot == *name)
+                            })
+                            .cloned(),
+                    );
+                }
+            } else {
+                for write in &mut writes {
+                    write.value = format!("\"{}\"", input::MASKED);
+                }
+            }
         }
         #[cfg(not(exact_core_no_std))]
         let arrival = queued.arrival;

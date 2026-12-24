@@ -18,7 +18,7 @@ where
 }
 
 #[cfg(any(exact_native, exact_engine_development))]
-pub(crate) use passwords::{declared, hide_strings, Passwords};
+pub(crate) use passwords::{declared, typed, Passwords};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -28,6 +28,11 @@ mod passwords {
     use super::*;
     use exact_core_plan::{BindingKey, CARRIED, PROPERTY_WORDS};
     use exact_plan::{bytecode, BindingsRow, NodesId, Opcode};
+    #[cfg(exact_engine_development)]
+    use std::{
+        collections::{HashMap, HashSet},
+        hash::BuildHasher,
+    };
 
     /// A field that can be a password field, and the root state that it shows.
     struct Password {
@@ -40,7 +45,7 @@ mod passwords {
     }
 
     /// A product without either bit gives no field a type.
-    const fn typed(select: u32) -> bool {
+    pub(crate) const fn typed(select: u32) -> bool {
         select & (CARRIED | PROPERTY_WORDS) != 0
     }
 
@@ -97,20 +102,36 @@ mod passwords {
         (!fields.is_empty()).then(|| {
             Box::new(Passwords {
                 fields,
-                texts: Vec::new(),
-                recording: false,
+                ..Default::default()
             })
         })
     }
 
+    #[derive(Default)]
     pub(crate) struct Passwords {
+        pub(crate) edit: Option<SecureEdit>,
+        /// A text edit may leave public members of a record unchanged.
+        #[cfg(exact_engine_development)]
+        pub(crate) records: Vec<(String, String)>,
+        /// Remember which strings in each slot were hidden, even after forget_turns.
+        #[cfg(exact_engine_development)]
+        masked: HashMap<String, HashSet<u64>>,
         fields: Vec<Password>,
         /// Whole strings in the record's spelling, including values a handler replaced.
         texts: Vec<String>,
         recording: bool,
     }
 
+    #[cfg(exact_engine_development)]
     impl Passwords {
+        pub(crate) fn hide_previous(&self, write: &mut Write) {
+            if let Some(hidden) = self.masked.get(&write.slot) {
+                hide_strings(&mut write.value, |s| {
+                    hidden.contains(&self.masked.hasher().hash_one(s))
+                });
+            }
+        }
+
         pub(crate) fn hide(&self, value: &mut String) {
             if self.texts.iter().any(|text| value.contains(text.as_str())) {
                 hide_strings(value, |s| self.texts.iter().any(|text| text == s));
@@ -118,27 +139,64 @@ mod passwords {
         }
     }
 
-    /// Match only inside quoted strings because a password can be a comma.
-    pub(crate) fn hide_strings(value: &mut String, private: impl Fn(&str) -> bool) {
+    /// A transform can remove every byte of an edit. A direct literal store
+    /// is independent of the edit unless another path jumps to that store.
+    #[cfg(not(exact_core_no_std))]
+    fn literal_write<const DATA: bool, const SELECT: u32>(
+        plan: &Plan,
+        session: &Session<DATA, SELECT>,
+        name: &str,
+    ) -> Option<String> {
+        use Opcode::{Filter, Jump, JumpIfFalse, JumpIfNone, Map};
+        let slot = plan
+            .slots
+            .iter()
+            .position(|s| s.owner.is_none() && plan.str(s.name) == name)?;
+        let at = session.last_write_pc(SlotsId(slot as u32))?;
+        let action = plan.action(exact_plan::ActionsId((at >> 32) as u32));
+        let store = at as u32 as usize;
+        let mut literal = None;
+        for step in bytecode::instructions(&plan.code_at(action.body)).map_while(Result::ok) {
+            if step.pc == store && step.op == Opcode::StoreSlot && step.args[0] == slot as u64 {
+                let mut quoted = String::new();
+                exact_plan::value::quote_json(plan.str(literal?), &mut quoted);
+                return Some(quoted);
+            }
+            if matches!(step.op, Jump | JumpIfFalse | JumpIfNone | Map | Filter)
+                && step.args[0] == store as u64
+            {
+                return None;
+            }
+            literal = (step.op == Opcode::Str).then_some(exact_plan::StrId(step.args[0] as u32));
+        }
+        None
+    }
+
+    /// Split off one quoted string. A password can itself be punctuation.
+    fn next_string<'a>(rest: &mut &'a str) -> Option<(&'a str, &'a str)> {
+        let start = rest.find('"')?;
+        let mut escaped = false;
+        let end = rest[start + 1..].find(|c| {
+            let closes = c == '"' && !escaped;
+            escaped = c == '\\' && !escaped;
+            closes
+        })?;
+        let (before, string) = rest.split_at(start);
+        let (string, after) = string.split_at(end + 2);
+        *rest = after;
+        Some((before, string))
+    }
+
+    fn hide_strings(value: &mut String, mut private: impl FnMut(&str) -> bool) {
         let shown = core::mem::take(value);
         let mut rest = shown.as_str();
-        while let Some(start) = rest.find('"') {
-            let mut escaped = false;
-            let end = rest[start + 1..].find(|c| {
-                let closes = c == '"' && !escaped;
-                escaped = c == '\\' && !escaped;
-                closes
-            });
-            let Some(end) = end else { break };
-            let (before, string) = rest.split_at(start);
-            let (string, after) = string.split_at(end + 2);
+        while let Some((before, string)) = next_string(&mut rest) {
             value.push_str(before);
             value.push_str(if private(string) {
                 "\"•••\""
             } else {
                 string
             });
-            rest = after;
         }
         value.push_str(rest);
     }
@@ -184,14 +242,69 @@ mod passwords {
             if const { !typed(SELECT) } {
                 return;
             }
-            if let Some(passwords) = &mut self.view.sites.passwords {
-                passwords.recording = false;
-                if !passwords.texts.is_empty() {
-                    writes.iter_mut().for_each(|w| passwords.hide(&mut w.value));
-                    if !cfg!(exact_engine_development) {
-                        passwords.texts.clear();
-                    }
+            let Some(passwords) = &mut self.view.sites.passwords else {
+                return;
+            };
+            passwords.recording = false;
+            let edit = passwords.edit.take();
+            #[cfg(exact_engine_development)]
+            let records = core::mem::take(&mut passwords.records);
+            for write in writes {
+                #[cfg(exact_engine_development)]
+                let previous = passwords.masked.remove(&write.slot);
+                #[cfg(exact_engine_development)]
+                let mut hidden = HashSet::new();
+                if !write.value.contains('"') && edit != Some(SecureEdit::Compound) {
+                    continue;
                 }
+                let sampled = passwords
+                    .texts
+                    .iter()
+                    .any(|s| write.value.contains(s.as_str()));
+                #[cfg(exact_engine_development)]
+                let sampled = sampled || previous.is_some();
+                if edit.is_none() && !sampled {
+                    continue;
+                }
+                let computed = match edit {
+                    #[cfg(not(exact_core_no_std))]
+                    Some(SecureEdit::Text) if let Some(session) = &self.session => {
+                        literal_write(&self.plan, session, &write.slot).as_ref()
+                            != Some(&write.value)
+                    }
+                    _ => edit.is_some(),
+                };
+                #[cfg(exact_engine_development)]
+                let mut prior = records
+                    .iter()
+                    .find(|(name, _)| *name == write.slot)
+                    .map_or("", |(_, s)| s.as_str());
+                hide_strings(&mut write.value, |s| {
+                    #[cfg(exact_engine_development)]
+                    let computed =
+                        computed && next_string(&mut prior).is_none_or(|(_, old)| s != old);
+                    let private =
+                        (computed && s != "\"\"") || passwords.texts.iter().any(|text| text == s);
+                    #[cfg(exact_engine_development)]
+                    {
+                        let key = passwords.masked.hasher().hash_one(s);
+                        if private || previous.as_ref().is_some_and(|p| p.contains(&key)) {
+                            hidden.insert(key);
+                            return true;
+                        }
+                    }
+                    private
+                });
+                if edit == Some(SecureEdit::Compound) {
+                    write.value = format!("\"{MASKED}\"");
+                }
+                #[cfg(exact_engine_development)]
+                if !hidden.is_empty() {
+                    passwords.masked.insert(write.slot.clone(), hidden);
+                }
+            }
+            if !cfg!(exact_engine_development) {
+                passwords.texts.clear();
             }
         }
 

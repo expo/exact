@@ -44,7 +44,7 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
 }
 
 /// What a secure field's typed value is recorded as.
-const MASKED: &str = "•••";
+pub(super) const MASKED: &str = "•••";
 
 /// Bound the key before decoding it, even in a session without a key receiver.
 #[cfg(exact_native)]
@@ -55,9 +55,16 @@ fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'s
     Ok(())
 }
 
-/// Clear a secure field's captured value from the recorded cause and its turn's writes.
 #[cfg(any(exact_native, exact_engine_development))]
-pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SecureEdit {
+    Text,
+    Compound,
+}
+
+/// Compound key and composition payloads can supply several values.
+#[cfg(any(exact_native, exact_engine_development))]
+pub(super) fn mask(event: &mut Event) -> SecureEdit {
     match event {
         Event::Text { text, .. }
         | Event::Paste { text, .. }
@@ -65,25 +72,12 @@ pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
             action: FieldAction::Change(text),
             ..
         } => {
-            // A handler can copy the edit without leaving it in the field.
-            if !text.is_empty() {
-                let mut quoted = String::new();
-                exact_plan::value::quote_json(text, &mut quoted);
-                let typed = &quoted[1..quoted.len() - 1];
-                for write in writes {
-                    if write.value.contains(typed) {
-                        fields::hide_strings(&mut write.value, |s| {
-                            s[1..s.len() - 1].contains(typed)
-                        });
-                    }
-                }
-            }
             text.clear();
-            return;
+            return SecureEdit::Text;
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         Event::Key { key, .. } => key.clear(),
-        Event::Shown { input, .. } => return mask(input, writes),
+        Event::Shown { input, .. } => return mask(input),
         Event::Observed { record, value } => {
             record.value_offset = 0;
             record.value_count = 0;
@@ -93,10 +87,7 @@ pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
         Event::Native { value, .. } => value.clear(),
         _ => {}
     }
-    // Native key and composition payloads can yield several different strings.
-    for write in writes {
-        write.value = format!("\"{MASKED}\"");
-    }
+    SecureEdit::Compound
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>

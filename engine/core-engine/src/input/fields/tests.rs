@@ -55,6 +55,17 @@ impl Fields {
         self.engine.slot_by_name(name).unwrap().as_str().unwrap()
     }
 
+    #[cfg(exact_engine_development)]
+    fn type_text(&mut self, text: &str) {
+        let node = self.node("field");
+        let event = Event::Text {
+            node,
+            text: text.into(),
+        };
+        assert_eq!(self.engine.post(event), Verdict::Queued);
+        assert_eq!(self.engine.run(), Verdict::Accepted);
+    }
+
     pub fn present(&mut self) {
         while let Some(revision) = self.engine.take_revision().unwrap() {
             let h = revision.header;
@@ -518,16 +529,7 @@ fn a_password_edit_preserves_other_writes_and_their_old_values() {
     input type="password" value=draft input=edit aria-label="Password" testId="field"
 "#,
     );
-    let edit = |fields: &mut Fields, text: &str| {
-        let node = fields.node("field");
-        let event = Event::Text {
-            node,
-            text: text.into(),
-        };
-        assert_eq!(fields.engine.post(event), Verdict::Queued);
-        assert_eq!(fields.engine.run(), Verdict::Accepted);
-    };
-    edit(&mut fields, "first secret");
+    fields.type_text("first secret");
     let turn = fields.engine.latest_turn().unwrap();
     let old = &fields.engine.detail(turn.index).unwrap().old;
     let change = |i: usize| {
@@ -542,11 +544,62 @@ fn a_password_edit_preserves_other_writes_and_their_old_values() {
     assert_eq!(change(1), ("dirty", "false", "true"));
     assert_eq!(change(2), ("error", "\"Try again\"", "\"\""));
     assert_eq!(change(3), ("message", "\"\"", "\"•••\""));
-    edit(&mut fields, "next secret");
+    fields.type_text("next secret");
     let turn = fields.engine.latest_turn().unwrap();
     let detail = fields.engine.detail(turn.index).unwrap();
     assert_eq!(fields.state("sent"), "next secret");
     let draft = turn.writes.iter().position(|w| w.slot == "draft").unwrap();
     assert_eq!(detail.old[draft].as_deref(), Some("\"•••\""));
     assert!(!format!("{turn:?} {detail:?}").contains("secret"));
+}
+
+#[cfg(exact_engine_development)]
+#[test]
+fn forgetting_the_edit_keeps_password_copies_hidden_until_replaced() {
+    let mut fields = Fields::open(
+        r#"type Form = { user: string, pin: string }
+
+component App:
+  state form = Form(user="reader", pin="")
+  state sent = ""
+  state hint = ""
+  action edit(value: string):
+    form = Form(user=form.user, pin="PIN=" + value)
+    sent = value.trim()
+    hint = "At least 8 characters"
+  action update(e: KeyboardGeometryEvent):
+    form = Form(user="updated", pin=form.pin)
+  action clear:
+    form = Form(user=form.user, pin="")
+    sent = ""
+  view:
+    main keyboardgeometrychange=update:
+      input type="password" input=edit aria-label="Password" testId="field"
+      button "Clear" press=clear testId="clear"
+"#,
+    );
+    fields.type_text("a");
+    let turn = fields.engine.latest_turn().unwrap();
+    let hint = turn.writes.iter().find(|w| w.slot == "hint").unwrap();
+    assert_eq!(hint.value, "\"At least 8 characters\"");
+    fields.type_text(" sample secret ");
+    assert_eq!(fields.state("sent"), "sample secret");
+    let engine = &mut fields.engine;
+    let turn = engine.latest_turn().unwrap();
+    assert!(!format!("{turn:?}").contains("secret"), "{turn:?}");
+    assert_eq!(turn.writes[0].value, "[\"reader\",\"•••\"]");
+    let mut sample = engine.viewport_sample();
+    sample.keyboard_height = 200.;
+    engine.resize_placed(sample, 200.);
+    assert_eq!(engine.keyboard_settled(200.), Verdict::Accepted);
+    engine.post(Event::Clock { by_ms: Some(1.) });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    engine.forget_turns(engine.next_turn_index());
+    assert_eq!(engine.turns(0).len(), 1);
+    fields.press("clear");
+    let turn = fields.engine.latest_turn().unwrap();
+    let old = &fields.engine.detail(turn.index).unwrap().old;
+    assert_eq!(old[0].as_deref(), Some("[\"updated\",\"•••\"]"));
+    assert_eq!(old[1].as_deref(), Some("\"•••\""));
+    assert_eq!(turn.writes[0].value, "[\"updated\",\"\"]");
 }

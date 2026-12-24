@@ -727,7 +727,7 @@ where
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),
         };
-        let old = Self::snapshot_slots(&self.plan, session);
+        let old = self.snapshot_slots(session);
         let reader = session.reader();
         let Some(id) = reader.resolve(node) else {
             return Some((None, None, old));
@@ -751,14 +751,17 @@ where
 
     pub(super) fn dev_snapshot_slots(&self) -> Option<Vec<(String, String)>> {
         self.inspect.dev.as_ref()?;
-        Some(Self::snapshot_slots(&self.plan, self.session.as_ref()?))
+        Some(self.snapshot_slots(self.session.as_ref()?))
     }
 
-    fn snapshot_slots(plan: &Plan, session: &Session<DATA, SELECT>) -> Vec<(String, String)> {
-        (0..plan.slots.len())
+    fn snapshot_slots(&self, session: &Session<DATA, SELECT>) -> Vec<(String, String)> {
+        (0..self.plan.slots.len())
             .filter_map(|i| {
                 let slot = SlotsId(i as u32);
-                let write = journal::write(plan, slot, session.slot(slot)?);
+                let mut write = journal::write(&self.plan, slot, session.slot(slot)?);
+                if let Some(passwords) = &self.view.sites.passwords {
+                    passwords.hide_previous(&mut write);
+                }
                 Some((write.slot, write.value))
             })
             .collect()
@@ -800,21 +803,7 @@ where
         detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
-                // A previous edit may have written a copy outside the field.
                 let mut value = value.clone();
-                if secure && value != "\"\"" && value.contains('"') {
-                    let previous = self
-                        .log
-                        .turns
-                        .iter()
-                        .rev()
-                        .skip(1)
-                        .flat_map(|t| t.writes.iter().rev())
-                        .find(|w| w.slot == write.slot);
-                    if let Some(w) = previous.filter(|w| w.value.contains("\"•••\"")) {
-                        value.clone_from(&w.value);
-                    }
-                }
                 if let Some(passwords) = &self.view.sites.passwords {
                     passwords.hide(&mut value);
                 }
@@ -856,7 +845,7 @@ where
             return Ok(None);
         };
         let mut tables = Self::walked(session, &self.view, self.inspect.dev.as_deref())?;
-        // A host needs the editor's value. Inspection uses the same field read as a subtree query.
+        // Only inspection hides the value. The host needs the text for editing.
         if self.admitted.used().contains_key("prop.type") {
             for item in &tables.items {
                 if item.node.kind != Kind::Field as u32 {
@@ -864,10 +853,9 @@ where
                 }
                 let node = item.node.node;
                 if let Some((_, text)) = tables.sides.texts.get_mut(&u64::from(node)) {
-                    let mut values = self.texts(node).map_err(|v| v.fix())?;
-                    *text = values
-                        .pop()
-                        .ok_or("field value missing from the current scene")?;
+                    if !text.is_empty() && self.secure_node(node) {
+                        input::MASKED.clone_into(text);
+                    }
                 }
             }
         }
