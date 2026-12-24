@@ -59,8 +59,6 @@ if [ "$origin_set" = "1" ]; then
     fi
 fi
 
-. "$root/android/hybrid/delivery.sh"
-
 pkg_override=$pkg
 if [ -f "$app_dir/app.json" ]; then
     if [ -z "$pkg" ]; then
@@ -101,6 +99,7 @@ if [ -d "$root/android/hosts" ]; then
         exit 2
     fi
 fi
+. "$root/android/hybrid/delivery.sh"
 host_tool() (
     name=$1
     shift
@@ -371,12 +370,12 @@ fi
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
 # Decode the plan once. The answers follow the query order.
-host_tool exact-core-link \
-    --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
-    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion \
+plan_queries="--has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-backdrop-blur --has-status-bar-style --has-box-shadows --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-hrefs --has-vectors --has-fonts \
+    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-caret-color --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-pan --has-image-sizes --has-page --has-bundle-version --has-reduced-motion"
+host_tool exact-core-link $plan_queries "--has-clipboard-writer=$app_dir/app.json" \
     "$stage/assets/app.plan" > "$stage/plan-flags"
-read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_backdrop_blur has_status_bar has_shadows has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_vectors has_fonts \
-    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion < "$stage/plan-flags"
+read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_backdrop_blur has_status_bar has_shadows has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_hrefs has_vectors has_fonts \
+    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_caret_color has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_pan has_image_sizes has_page has_bundle_version has_reduced_motion has_clipboard < "$stage/plan-flags"
 # The installed version travels with the launch sample before the first frame.
 version_source=clock/InstalledVersionStub.kt
 if [ "$has_bundle_version" = "1" ]; then
@@ -710,10 +709,11 @@ else
     )
 fi
 # Published module previews admit each plan above, then read its styles and
-# layout through the dynamic engine. Releases keep the emitted product links.
+# layout through the dynamic engine. So does an app with signed updates, because an
+# update brings another plan. Other releases keep the emitted product links.
 links=""
 stub_gestures=0
-if [ "$use_core" = 1 ] && {
+if [ "$use_core" = 1 ] && [ "$has_delivery" = 0 ] && {
     [ "$profile" != host-dev ] || [ "$has_native_views$has_local_calls" = "00" ] ||
         { [ -z "$export_kit" ] && [ "$installed" = 0 ]; }
 }; then
@@ -726,7 +726,7 @@ if [ "$use_core" = 1 ] && {
         rustflags="--cfg exact_canvas_pans $rustflags"
     fi
 else
-    # A reloaded plan can introduce a layout pan.
+    # A reloaded plan or a signed update can introduce a layout pan.
     has_pan=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle
@@ -1373,6 +1373,7 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copyfile(full, dest)
 PYEOF
+    delivery_assets
 fi
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.

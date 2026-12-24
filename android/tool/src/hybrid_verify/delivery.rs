@@ -2,7 +2,7 @@
 
 use super::{check_platform_needed, verify, HashSet, HybridTools, Result};
 use crate::delivery::PLAN_FILES;
-use exact_delivery::{Blob, DeliveryBootstrap};
+use exact_delivery::{encode_hex, Blob, DeliveryBootstrap, ANDROID_HOST, ANDROID_PLAN};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -70,5 +70,13 @@ pub(super) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     }
     reject_if!(embedded != packaged =>
         "{EMBEDDED} does not name the packaged plan files; rebuild the APK");
+    let plan = embedded.get("app.plan").map(|plan| encode_hex(plan.sha256));
+    let plan = format!("{ANDROID_PLAN}{}", plan.unwrap_or_default());
+    let linked = &bootstrap.linked_capabilities;
+    reject_if!(!linked.contains(ANDROID_HOST) || !linked.contains(&plan) =>
+        "{BOOTSTRAP} does not list the host features of the packaged plan; rebuild the APK");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -31,20 +31,14 @@ internal object DeliveryNative {
 }
 
 /** The files a build derives from one plan. An update replaces all of them or none. */
-private val PLAN_FILES = listOf("app.plan", "app.ibc")
+private val PLAN_FILES = listOf("app.plan", "app.ibc", "vectors.bin")
 
-/**
- * The files a launch runs from: the APK's assets, with [PLAN_FILES] taken from one update if
- * one is selected. Opening one of those waits for the selection.
- */
-internal class ReleaseFiles(
-    private val apk: AssetManager,
-    private val update: Future<Map<String, ByteArray?>?>,
-) {
-    val isUpdate: Boolean get() = update.get() != null
+/** [PLAN_FILES] of the selected update, or of the APK. Opening one waits for the selection. */
+internal class ReleaseFiles(private val apk: AssetManager) {
+    /** The selected update's files by name, or null when the embedded release runs. */
+    @Volatile lateinit var update: Future<Map<String, ByteArray?>?>
 
     fun open(name: String): InputStream {
-        if (name !in PLAN_FILES) return apk.open(name)
         val files = update.get() ?: return apk.open(name)
         return ByteArrayInputStream(files[name] ?: throw FileNotFoundException("The update has no $name"))
     }
@@ -68,9 +62,7 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
     private val shown = AtomicBoolean()
     private var appHandle = 0L
 
-    @Volatile
-    var files = ReleaseFiles(app.assets, work.submit(Callable { launch() }))
-        private set
+    val files = ReleaseFiles(app.assets).apply { update = work.submit(Callable { launch() }) }
 
     /** Opens the store and selects a release. Any failure runs the embedded one. */
     private fun launch(): Map<String, ByteArray?>? = try {
@@ -98,18 +90,18 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
      */
     @Synchronized
     fun refuse(failure: Exception?): Boolean {
-        if (shown.get() || !files.isUpdate) return false
+        if (shown.get() || files.update.get() == null) return false
         Log.w(TAG, "The app refused the update: ${failure?.message}")
         // Another window can hold the refused app, so its native object stays.
         appHandle = 0L
-        files = ReleaseFiles(app.assets, work.submit(Callable {
+        files.update = work.submit(Callable {
             try {
                 DeliveryNative.refuse(session)
                 selected()
             } catch (failure: Throwable) {
                 embedded(failure)
             }
-        }))
+        })
         return true
     }
 

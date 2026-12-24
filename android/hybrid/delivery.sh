@@ -3,29 +3,43 @@
 
 has_delivery=0
 if [ -f "$app_dir/delivery.json" ]; then
-    if [ "$use_core" = 1 ]; then
-        has_delivery=1
+    if [ "$installed" = 1 ]; then
+        no_delivery="this toolchain has no update library, and a source checkout builds one"
+    elif [ "$use_core" != 1 ]; then
+        no_delivery="only a build with --core takes them"
     else
-        echo "warning: This APK leaves out delivery.json and cannot receive signed updates, because it was not built with --core. See toolchain/guides/app.md." >&2
+        no_delivery=""
+        has_delivery=1
+    fi
+    if [ "$has_delivery" = 0 ]; then
+        echo "warning: This APK leaves out delivery.json and cannot receive signed updates: $no_delivery. See toolchain/guides/app.md." >&2
     fi
 fi
 
 # Checks the signed root, refuses by name what an update cannot serve yet, and writes the
-# bootstrap with the digests of the embedded plan and bytecode.
+# bootstrap with the host features this build links and the digests of the files an update
+# replaces. A second call adds the images, fonts and videos the build bundled since the first.
 delivery_assets() {
     [ "$has_delivery" = 1 ] || return 0
+    {
+        printf 'cleartext=%s\nopen-url=%s\nworld=%s\n' "$allow_cleartext" "$has_open_url" "$world_game"
+        set -- $plan_queries --has-clipboard
+        for answer in $(cat "$stage/plan-flags"); do
+            name=${1#--}
+            # The general engine has a layout pan for every plan.
+            [ "$name" = has-pan ] || printf '%s=%s\n' "${name#has-}" "$answer"
+            shift
+        done
+        # The least API and the module count follow from the module sources.
+        grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' "$stage/providers.meta"
+    } > "$stage/delivery.facts"
     host_tool exact-android-tool stage-delivery "$app_dir" "$stage/assets" \
-        "cleartext=$allow_cleartext" "open-url=$has_open_url" "world=$world_game" \
-        "launch-requests=$(ls "$stage/assets/launch.exls" 2>/dev/null)"
+        "$stage/delivery.facts" "$nv_stage/src"
 }
 
 # The library is the same for every app: it holds no part of a plan.
 delivery_library() {
     [ "$has_delivery" = 1 ] || return 0
-    if [ "$installed" = 1 ]; then
-        echo "This toolchain has no Android library for delivery.json. Build from a source checkout." >&2
-        exit 1
-    fi
     echo "[2c/6] Building libexact_delivery.so for delivery.json..."
     printf '{\n  global:\n    Java_exact_android_DeliveryNative_*;\n  local:\n    *;\n};\n' > "$stage/delivery.map"
     delivery_map="$root/target/android/delivery.map"

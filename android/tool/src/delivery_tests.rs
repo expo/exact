@@ -82,59 +82,141 @@ fn seeded_forged_or_expired_delivery_json_is_refused() {
     }
 }
 
-const PLAIN: [&str; 4] = ["cleartext=0", "open-url=0", "world=", "launch-requests="];
+/// The staged files of an app whose APK would hold a plan, bytecode and one image.
+struct Staged {
+    app: tempfile::TempDir,
+    dir: tempfile::TempDir,
+}
+
+const FACTS: &str = "cleartext=0\nopen-url=0\nworld=\nimages=1\nvideo=0\nmaterial-sp=14,16\n";
+
+impl Staged {
+    fn new() -> Self {
+        let app = app_with(&signed_root(&key(), now() - DAY));
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in [
+            ("assets/app.plan", "plan"),
+            ("assets/app.ibc", "code"),
+            ("assets/exact-origin.txt", "not from the plan"),
+            ("assets/app_assets/art/logo.png", "logo"),
+            ("modules/AndroidManifest.xml", "manifest"),
+            ("modules/calls.kt", "calls"),
+        ] {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        Self { app, dir }
+    }
+
+    fn stage(&self, facts: &str) -> crate::Result<()> {
+        let path = |name| self.dir.path().join(name);
+        std::fs::write(path("facts"), facts).unwrap();
+        stage_delivery(
+            self.app.path(),
+            &path("assets"),
+            &path("facts"),
+            &path("modules"),
+        )
+    }
+
+    fn read(&self, name: &str) -> Vec<u8> {
+        std::fs::read(self.dir.path().join("assets").join(name)).unwrap()
+    }
+
+    fn change(&self, from: &str, to: &str) {
+        let path = self.app.path().join("delivery.json");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{text}");
+        std::fs::write(&path, text.replace(from, to)).unwrap();
+    }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
+    exact_delivery::encode_hex(digest.as_ref().try_into().unwrap())
+}
 
 #[test]
-fn a_hybrid_apk_gets_the_bootstrap_and_the_digests_of_its_plan_files() {
-    let app = app_with(&signed_root(&key(), now() - DAY));
-    let assets = tempfile::tempdir().unwrap();
-    std::fs::write(assets.path().join("app.plan"), b"plan").unwrap();
-    std::fs::write(assets.path().join("app.ibc"), b"code").unwrap();
-    std::fs::write(assets.path().join("other.bin"), b"other").unwrap();
-    stage_delivery(app.path(), assets.path(), &PLAIN).unwrap();
-    let read = |name: &str| std::fs::read(assets.path().join(name)).unwrap();
-    exact_delivery::DeliveryBootstrap::parse_for_launch(&read("delivery.json")).unwrap();
+fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
+    let staged = Staged::new();
+    staged.stage(FACTS).unwrap();
     let embedded: std::collections::BTreeMap<String, exact_delivery::Blob> =
-        serde_json::from_slice(&read("delivery-assets.json")).unwrap();
-    assert_eq!(
-        embedded.keys().collect::<Vec<_>>(),
-        ["app.ibc", "app.plan"]
-    );
-    let digest = ring::digest::digest(&ring::digest::SHA256, b"plan");
-    assert_eq!(embedded["app.plan"].sha256, digest.as_ref());
-    assert_eq!(embedded["app.plan"].bytes, 4);
+        serde_json::from_slice(&staged.read("delivery-assets.json")).unwrap();
+    let names: Vec<_> = embedded.keys().collect();
+    assert_eq!(names, ["app.ibc", "app.plan"]);
+    let plan = &embedded["app.plan"];
+    assert_eq!(exact_delivery::encode_hex(plan.sha256), digest(b"plan"));
+    assert_eq!(plan.bytes, 4);
+
+    let (bootstrap, _) =
+        exact_delivery::DeliveryBootstrap::parse_for_launch(&staged.read("delivery.json")).unwrap();
+    let linked: Vec<_> = bootstrap.linked_capabilities.iter().collect();
+    let short = |bytes| digest(bytes)[..16].to_owned();
+    let calls = format!("calls.kt {}\n", short(b"calls"));
+    let expected = [
+        "host.android.v1".into(),
+        format!(
+            "host.android.v1.file:assets/art/logo.png#{}",
+            short(b"logo")
+        ),
+        "host.android.v1.images".into(),
+        format!("host.android.v1.manifest:{}", short(b"manifest")),
+        "host.android.v1.material-sp:14,16".into(),
+        format!("host.android.v1.modules:{}", short(calls.as_bytes())),
+        format!("host.android.v1.plan:{}", digest(b"plan")),
+    ];
+    assert_eq!(linked, expected.iter().collect::<Vec<_>>());
 }
 
 #[test]
 fn a_hybrid_build_refuses_by_name_what_an_update_cannot_serve() {
-    let app = app_with(&signed_root(&key(), now() - DAY));
-    let assets = tempfile::tempdir().unwrap();
-    for (index, fact, reason) in [
-        (1, "open-url=1", "openURL"),
-        (2, "world=orbit", "a world"),
-        (3, "launch-requests=launch.exls", "requests that start at launch"),
-    ] {
-        let mut facts = PLAIN;
-        facts[index] = fact;
-        let error = stage_delivery(app.path(), assets.path(), &facts).unwrap_err();
-        assert!(error.contains(reason), "{error}");
-        assert_eq!(std::fs::read_dir(assets.path()).unwrap().count(), 0);
-    }
-    let error = stage_delivery(app.path(), assets.path(), &PLAIN[..2]).unwrap_err();
-    assert!(error.contains("world="), "{error}");
+    let refusal = |staged: &Staged, facts: &str| {
+        let error = staged.stage(facts).unwrap_err();
+        let written = staged.dir.path().join("assets/delivery.json").exists();
+        assert!(!written, "{error}");
+        error
+    };
+    let staged = Staged::new();
+    let error = refusal(&staged, &FACTS.replace("open-url=0", "open-url=1"));
+    assert!(error.contains("openURL"), "{error}");
+    let error = refusal(&staged, &FACTS.replace("world=", "world=orbit"));
+    assert!(error.contains("a world"), "{error}");
+    let error = refusal(&staged, &FACTS.replace("world=", "worlds="));
+    assert!(error.contains("needs world=<value>"), "{error}");
+    let requests = staged.dir.path().join("assets/launch.exls");
+    std::fs::write(requests, b"requests").unwrap();
+    let error = refusal(&staged, FACTS);
+    assert!(error.contains("requests that start at launch"), "{error}");
+
+    let staged = Staged::new();
+    staged.change("android-arm64", "ios-arm64");
+    let error = refusal(&staged, FACTS);
+    assert!(error.contains("target \"android-arm64\""), "{error}");
+}
+
+#[test]
+fn a_hybrid_build_refuses_host_features_the_author_declares() {
+    let staged = Staged::new();
+    let path = staged.app.path().join("delivery.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    json["linked_capabilities"] = serde_json::json!(["host.android.v1.video"]);
+    std::fs::write(&path, json.to_string()).unwrap();
+    let error = staged.stage(FACTS).unwrap_err();
+    assert!(
+        error.contains("cannot declare host capabilities"),
+        "{error}"
+    );
 }
 
 #[test]
 fn a_local_origin_needs_a_build_that_allows_cleartext() {
-    let app = app_with(&signed_root(&key(), now() - DAY));
-    let path = app.path().join("delivery.json");
-    let text = std::fs::read_to_string(&path).unwrap();
-    let local = text.replace("https://updates.example", "http://127.0.0.1:8787");
-    std::fs::write(&path, local).unwrap();
-    let assets = tempfile::tempdir().unwrap();
-    let error = stage_delivery(app.path(), assets.path(), &PLAIN).unwrap_err();
+    let staged = Staged::new();
+    staged.change("https://updates.example", "http://127.0.0.1:8787");
+    let error = staged.stage(FACTS).unwrap_err();
     assert!(error.contains("--allow-cleartext"), "{error}");
-    let mut facts = PLAIN;
-    facts[0] = "cleartext=1";
-    stage_delivery(app.path(), assets.path(), &facts).unwrap();
+    staged
+        .stage(&FACTS.replace("cleartext=0", "cleartext=1"))
+        .unwrap();
 }

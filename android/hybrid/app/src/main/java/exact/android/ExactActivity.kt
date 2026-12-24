@@ -161,7 +161,7 @@ class ExactActivity : MotionActivity() {
             HttpTransport({ HttpTransport.createBackend(this) }, ownsBackend = true)
         }
         keptStore = ExactKeptStore { cacheDir }
-        preloadCache = ExactPreloadCache(releaseFiles()::open)
+        preloadCache = ExactPreloadCache(assets::open)
         val reserved = preloadCache.startExlsPreload(httpTransport, keptStore::execute)
         postBoot {
             Native.ensureLoaded()
@@ -291,7 +291,7 @@ class ExactActivity : MotionActivity() {
         }
         if (IMAGE_SIZES) images.bindImageSizes(scene, owner, { sessionHandle }, ::drainOwnerAndNotifyUi)
         if (IMAGE_EVENTS) images.bindImageEvents(scene, owner, { sessionHandle }, ::nowMs, ::drainOwnerAndNotifyUi)
-        val vectors = ExactVectorRenderer(assets).also { it.attach(scene) }
+        val vectors = ExactVectorRenderer(releaseFiles()).also { it.attach(scene) }
 
         rootLayout = if (EXACT_VIDEO_CONTROLS_ENABLED) {
             object : FieldScrollLayout(this) {
