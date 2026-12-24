@@ -85,7 +85,12 @@ pub const SLICES: &[Slice] = &[
         dir: "media",
         slice: "video",
         schema: exact_pkg_media::schema,
-        swift: &["swift/ExactMedia.swift", "swift/Movie.swift"],
+        swift: &[
+            "swift/ExactMedia.swift",
+            "swift/Movie.swift",
+            "swift/RecordingProvider.swift",
+            "swift/VideoProvider.swift",
+        ],
     },
     Slice {
         dir: "media",
@@ -539,7 +544,13 @@ fn no_adapter_declares_process_wide_mutable_state() {
         "an exception names no line"
     );
     // A class declared in one source is a reference type in every other.
-    assert!(types.iter().any(|t| t == "ExactMediaAudioSessions"));
+    for name in [
+        "ExactMediaAudioSessions",
+        "RecordingProvider",
+        "MovieCapture",
+    ] {
+        assert!(types.iter().any(|t| t == name), "missing adapter {name}");
+    }
     assert!(
         types.iter().any(|t| t == "ExactWebViewInstance"),
         "{types:?}"

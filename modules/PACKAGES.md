@@ -351,14 +351,18 @@ collections, Canvas drawers or `worlds` can record audio or video with sound.
 On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
 under `apple.permissions` for video. Call `startVideoRecording()` from a button
 press to record the front camera at 640 × 480 and the microphone together.
+The first video frame starts the file. On iOS 16, video follows the app
+window’s orientation at the start of the take and defaults to portrait
+when the orientation is unknown.
 Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
 restore sound. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
 MP4 with H.264 video and AAC audio.
 
 Stop before ten minutes and keep the app in the foreground. An interruption,
-a clock failure or reaching the limit discards the take. In that case stop
-reports a failure and you can start again. Only one recording can run at a time.
+a clock failure or reaching the limit discards the take. You can start
+again immediately. Muting or stopping a discarded take reports
+`NotRecording`. Only one recording can run at a time.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string? }`.
 On iOS and the web, match `result.path` and pass the string in `some(path)` to a

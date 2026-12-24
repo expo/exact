@@ -63,7 +63,15 @@ struct Probe {
         checks.that(late.allSatisfy { $0 == 0 }, "a delayed muted packet leaked")
       }
     }
+    let limit = ms(600_000)
+    checks.that(try MovieWriter.durationMs(limit) == 600_000, "refused a take at the limit")
+    let over = try? MovieWriter.durationMs(limit + CMTime(value: 1, timescale: 48000))
+    checks.that(over == nil, "accepted a movie over ten minutes")
     try movie.sound.setMuted(false, at: ms(0))
+    let early = try? samples(movie.sound.filter(packet(0), at: ms(0)))
+    checks.that(early?.allSatisfy { $0 == 0 } == true, "same-tick audio must stay silent")
+    try movie.append(packet(100), video: false, at: ms(200))
+    checks.that(movie.writer.status == .unknown, "audio chose the start of the movie")
     try movie.sound.setMuted(true, at: ms(250))
     try movie.sound.setMuted(false, at: ms(750))
     var meter = movie.sound
@@ -84,6 +92,9 @@ struct Probe {
         try await Task.sleep(for: .milliseconds(5))
       }
       try movie.append(frame(time), video: true, at: ms(time + 1000))
+      if time == 0 {
+        try movie.append(packet(-100), video: false, at: .invalid)
+      }
       try movie.append(packet(time), video: false, at: ms(time + 1000))
     }
     let session = ExactMediaSession()
@@ -121,11 +132,23 @@ struct Probe {
     }
     try await session.removeFile(path)
     checks.that(!FileManager.default.fileExists(atPath: url.path), "the deleted movie survived")
+    let burst = try MovieWriter(url: url)
+    try burst.sound.setMuted(false, at: .zero)
+    for time in stride(from: 0, to: 800, by: 100) {
+      try burst.append(frame(time), video: true, at: ms(time + 1000))
+      try burst.append(packet(time), video: false, at: ms(time + 1000))
+    }
+    let short = try await burst.finish(in: session)
+    checks.that(short.durationMs > 0, "a burst of samples aborted the movie")
+    try await session.removeFile(short.path!)
     let silent = try MovieWriter(url: url)
     try silent.append(frame(0), video: true, at: ms(0))
     let incomplete = try? await silent.finish(in: session)
     checks.that(incomplete == nil, "published a movie with no microphone track")
     checks.that(!FileManager.default.fileExists(atPath: url.path), "a partial take survived")
+    #if os(iOS)
+      try await ExactMediaModule.probeCapture(checks)
+    #endif
     checks.finish()
   }
 }

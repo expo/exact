@@ -46,6 +46,17 @@ fn recording_providers(check: impl Fn(&Packages)) {
         assert_eq!(provider.bindings.contains(START_VIDEO), video);
         check(&pkg);
         if video {
+            let issues = crate::admit_ios_plan(&plan, app.path(), true).unwrap_err();
+            assert!(
+                issues.iter().any(|issue| {
+                    issue.message.contains(START_VIDEO)
+                        && issue
+                            .guidance
+                            .as_deref()
+                            .is_some_and(|hint| hint.contains("worlds"))
+                }),
+                "{issues:?}"
+            );
             doc["grants"] = serde_json::json!(["media.microphone"]);
             fs::write(&manifest, doc.to_string()).unwrap();
             assert!(ios(&plan, app.path())

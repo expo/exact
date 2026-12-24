@@ -2,6 +2,7 @@
 @_spi(Recorder) import ExactAppModules
 import ExactModules
 import UIKit
+import os
 
 final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
   nonisolated let packageId = "@exact/media"
@@ -15,7 +16,9 @@ final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
   private var finishing = false
   private var opening: Task<Void, Error>?
 
-  override var busy: Bool { movie != nil || super.busy }
+  override var busy: Bool {
+    opening != nil || finishing || movie?.discarded == false || super.busy
+  }
 
   func startVideoRecording(
     context call: CallContext, args: ExactMedia_StartVideoRecordingArgs
@@ -34,7 +37,18 @@ final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
         throw ModuleCallError.grantDenied(capability: "media.microphone")
       }
       try context.register(session, for: call)
-      try await take.start(orientation: UIDevice.current.orientation)
+      var orientation = UIInterfaceOrientation.unknown
+      if #unavailable(iOS 17) {
+        orientation = try await context.present(call) { owner, reply in
+          reply.send(owner.viewIfLoaded?.window?.windowScene?.interfaceOrientation ?? .portrait)
+          return {}
+        }
+      }
+      try await withTaskCancellationHandler {
+        try await take.start(orientation: orientation)
+      } onCancel: {
+        take.cancel()
+      }
       try Task.checkCancellation()
     }
     opening = start
@@ -54,7 +68,7 @@ final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
   }
 
   private func current() throws -> MovieCapture {
-    guard let movie, opening == nil, !finishing else {
+    guard let movie, !movie.discarded, opening == nil, !finishing else {
       throw ModuleCallError.custom(code: "NotRecording", message: "Start a video recording first.")
     }
     return movie
@@ -94,6 +108,9 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
 {
   private let queue = DispatchQueue(label: "media.movie")
   private let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp4")
+  private let cancelled = OSAllocatedUnfairLock(initialState: false)
+  var discarded: Bool { cancelled.withLock { $0 } }
+
   private var capture: AVCaptureSession?
   private var movie: MovieWriter?
   private var observers: [NSObjectProtocol] = []
@@ -116,32 +133,12 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
     }
   }
 
-  func start(orientation: UIDeviceOrientation) async throws {
+  func start(orientation: UIInterfaceOrientation) async throws {
     try await perform { [self] in
+      guard !discarded else { throw CancellationError() }
       let session = AVCaptureSession()
       capture = session
-      session.automaticallyConfiguresApplicationAudioSession = false
-      guard
-        let camera = AVCaptureDevice.default(
-          .builtInWideAngleCamera, for: .video, position: .front),
-        let mic = AVCaptureDevice.default(for: .audio)
-      else { throw failed }
       try ExactMediaAudioSessions.process.acquire(holder: ObjectIdentifier(self))
-      for device in [camera, mic] {
-        let input = try AVCaptureDeviceInput(device: device)
-        guard session.canAddInput(input) else { throw failed }
-        session.addInput(input)
-      }
-      guard session.canSetSessionPreset(.vga640x480) else { throw failed }
-      session.sessionPreset = .vga640x480
-      let video = AVCaptureVideoDataOutput()
-      let audio = AVCaptureAudioDataOutput()
-      for output in [video, audio] as [AVCaptureOutput] {
-        guard session.canAddOutput(output) else { throw failed }
-        session.addOutput(output)
-      }
-      video.setSampleBufferDelegate(self, queue: queue)
-      audio.setSampleBufferDelegate(self, queue: queue)
       for name in [
         AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification,
       ] {
@@ -150,26 +147,8 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
             [weak self] _ in self?.cancel()
           })
       }
-      if #available(iOS 17, *) {
-        let writer = try MovieWriter(url: url)
-        let rotation = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: nil)
-        let degrees = rotation.videoRotationAngleForHorizonLevelCapture
-        writer.video.transform = CGAffineTransform(rotationAngle: degrees * .pi / 180)
-        movie = writer
-      } else {
-        guard let connection = video.connection(with: .video),
-          connection.isVideoOrientationSupported
-        else { throw failed }
-        switch orientation {
-        case .landscapeLeft: connection.videoOrientation = .landscapeRight
-        case .landscapeRight: connection.videoOrientation = .landscapeLeft
-        case .portraitUpsideDown: connection.videoOrientation = .portraitUpsideDown
-        default: connection.videoOrientation = .portrait
-        }
-        movie = try MovieWriter(url: url, portrait: !orientation.isLandscape)
-      }
-      session.startRunning()
-      guard session.isRunning else { throw failed }
+      guard !discarded else { throw CancellationError() }
+      try configure(session, orientation: orientation)
       try movie?.sound.setMuted(false, at: now)
       queue.asyncAfter(
         deadline: .now() + .milliseconds(Int(ExactMediaSession.maxRecordingDurationMs))
@@ -177,6 +156,51 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         [weak self] in self?.discard()
       }
     }
+  }
+
+  private func configure(_ session: AVCaptureSession, orientation: UIInterfaceOrientation) throws {
+    session.automaticallyConfiguresApplicationAudioSession = false
+    guard
+      let camera = AVCaptureDevice.default(
+        .builtInWideAngleCamera, for: .video, position: .front),
+      let mic = AVCaptureDevice.default(for: .audio)
+    else { throw failed }
+    for device in [camera, mic] {
+      let input = try AVCaptureDeviceInput(device: device)
+      guard session.canAddInput(input) else { throw failed }
+      session.addInput(input)
+    }
+    guard session.canSetSessionPreset(.vga640x480) else { throw failed }
+    session.sessionPreset = .vga640x480
+    let video = AVCaptureVideoDataOutput()
+    let audio = AVCaptureAudioDataOutput()
+    for output in [video, audio] as [AVCaptureOutput] {
+      guard session.canAddOutput(output) else { throw failed }
+      session.addOutput(output)
+    }
+    video.setSampleBufferDelegate(self, queue: queue)
+    audio.setSampleBufferDelegate(self, queue: queue)
+    if #available(iOS 17, *) {
+      let writer = try MovieWriter(url: url)
+      let rotation = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: nil)
+      let degrees = rotation.videoRotationAngleForHorizonLevelCapture
+      writer.video.transform = CGAffineTransform(rotationAngle: degrees * .pi / 180)
+      movie = writer
+    } else {
+      guard let connection = video.connection(with: .video),
+        connection.isVideoOrientationSupported
+      else { throw failed }
+      switch orientation {
+      case .landscapeLeft: connection.videoOrientation = .landscapeLeft
+      case .landscapeRight: connection.videoOrientation = .landscapeRight
+      case .portraitUpsideDown: connection.videoOrientation = .portraitUpsideDown
+      default: connection.videoOrientation = .portrait
+      }
+      movie = try MovieWriter(url: url, portrait: !orientation.isLandscape)
+    }
+    guard !discarded else { throw CancellationError() }
+    session.startRunning()
+    guard session.isRunning, !discarded else { throw failed }
   }
 
   func captureOutput(
@@ -192,7 +216,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
 
   func mute(_ muted: Bool) async throws {
     try await perform { [self] in
-      guard let movie else { throw failed }
+      guard let movie, !discarded else { throw failed }
       try movie.sound.setMuted(muted, at: now)
     }
   }
@@ -206,10 +230,12 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
   }
 
   func cancel() {
+    cancelled.withLock { $0 = true }
     queue.async { [self] in discard() }
   }
 
   private func discard() {
+    cancelled.withLock { $0 = true }
     guard capture != nil else { return }
     close()
     if movie?.writer.status == .writing { movie?.writer.cancelWriting() }
@@ -220,7 +246,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
   func finish(_ session: ExactMediaSession) async throws -> RecordingOutput {
     let encoder: MovieWriter = try await withCheckedThrowingContinuation { done in
       queue.async { [self] in
-        guard let movie else { return done.resume(throwing: failed) }
+        guard let movie, !discarded else { return done.resume(throwing: failed) }
         close()
         self.movie = nil
         done.resume(returning: movie)

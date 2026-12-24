@@ -30,7 +30,7 @@ struct MovieSound {
       pcm.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0,
       pcm.mFormatFlags & (kAudioFormatFlagIsFloat | kAudioFormatFlagIsSignedInteger) != 0,
       let rate = Int32(exactly: pcm.mSampleRate), rate > 0,
-      let data = sample.dataBuffer, start.isNumeric, now.isNumeric, now > last,
+      let data = sample.dataBuffer, start.isNumeric, now.isNumeric, last.isNumeric, now >= last,
       data.dataLength == sample.numSamples * Int(pcm.mBytesPerFrame)
     else { throw invalidTake }
     last = now
@@ -76,6 +76,7 @@ final class MovieWriter {
       AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 1, AVSampleRateKey: 48000,
     ])
   var sound = MovieSound()
+  private var firstFrame: CMTime?
 
   init(url: URL, portrait: Bool = false) throws {
     video = AVAssetWriterInput(
@@ -96,14 +97,23 @@ final class MovieWriter {
   func append(_ sample: CMSampleBuffer, video isVideo: Bool, at now: CMTime) throws {
     let time = sample.presentationTimeStamp
     guard time.isNumeric else { throw invalidTake }
-    if writer.status == .unknown {
-      guard writer.startWriting() else { throw writer.error ?? invalidTake }
-      writer.startSession(atSourceTime: time)
+    // Inputs can arrive out of order. Anchor both tracks to the first accepted picture.
+    if let firstFrame {
+      guard time >= firstFrame else { return }
+    } else if !isVideo {
+      return
     }
+    if writer.status == .unknown && !writer.startWriting() { throw writer.error ?? invalidTake }
+    guard writer.status == .writing else { throw writer.error ?? invalidTake }
     let input = isVideo ? video : audio
-    guard input.isReadyForMoreMediaData,
-      try input.append(isVideo ? sample : sound.filter(sample, at: now))
-    else { throw writer.error ?? invalidTake }
+    guard input.isReadyForMoreMediaData else { return }
+    if firstFrame == nil {
+      writer.startSession(atSourceTime: time)
+      firstFrame = time
+    }
+    guard try input.append(isVideo ? sample : sound.filter(sample, at: now)) else {
+      throw writer.error ?? invalidTake
+    }
   }
 
   func finish(in session: ExactMediaSession) async throws -> RecordingOutput {
@@ -123,7 +133,7 @@ final class MovieWriter {
   }
 
   private func finalize() async throws -> Int64 {
-    guard writer.status == .writing else { throw invalidTake }
+    guard firstFrame != nil, writer.status == .writing else { throw invalidTake }
     video.markAsFinished()
     audio.markAsFinished()
     await writer.finishWriting()
@@ -134,6 +144,15 @@ final class MovieWriter {
       let v = tracks.first(where: { $0.mediaType == .video }),
       try await a.load(.timeRange).intersection(v.load(.timeRange)).duration > .zero
     else { throw invalidTake }
-    return try await asset.load(.duration).convertScale(1000, method: .default).value
+    return try await Self.durationMs(asset.load(.duration))
+  }
+
+  static func durationMs(_ duration: CMTime) throws -> Int64 {
+    guard duration.isNumeric, duration > .zero else { throw invalidTake }
+    guard duration <= CMTime(value: ExactMediaSession.maxRecordingDurationMs, timescale: 1000)
+    else {
+      throw ModuleCallError.custom(code: "DurationExceeded", message: "Stop before ten minutes.")
+    }
+    return duration.convertScale(1000, method: .default).value
   }
 }
