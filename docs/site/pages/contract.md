@@ -1070,7 +1070,7 @@ A web page carries the base table and shows its text first. If the selected tabl
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 
-To add a language picker to a web app, use the same two tables with this `app.contract`. The buttons switch the text in place.
+To add a language picker to a live standalone web page, use the same two tables with this `app.contract`. The buttons switch the text in place. Fragments, embedded apps and snapshots cannot use `setLocale`.
 
 ```contract app.contract
 component App:
@@ -1085,6 +1085,6 @@ component App:
       button("Use browser language", press=system)
 ```
 
-The browser saves the requested tag for this app in local storage when available. The next load uses that tag before the browser language. An empty string clears the choice and follows the browser again. If storage is blocked, the choice lasts for the current session.
+When an action succeeds, the page saves its last choice in local storage for this app. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
 
 Keep `setLocale` in the web entry. Native targets check both arms of `if page.platform == "web"` and reject the command even inside that guard.

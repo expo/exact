@@ -8,10 +8,12 @@ try{
 }catch(e){console.warn('Cannot read the language preference',e);}
 function setLocale(tag){
   if(!validLocale(tag))throw Error('setLocale expects a BCP 47 tag or the empty string');
-  browserCommands.push([$textsKeep,tag]);
+  const choice=browserCommands.find(([apply])=>apply===$textsKeep);
+  if(choice)choice[1]=tag;
+  else browserCommands.push([$textsKeep,tag]);
 }
 function $textsKeep(tag){
-  if(tag===$textsChoice)return;
+  if(tag===$textsChoice)return $textsSelect();
   $textsChoice=tag;
   try{
     if(tag)localStorage.setItem($textsKey,tag);

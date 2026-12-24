@@ -1459,7 +1459,7 @@ A host can accept a command and do nothing. For example, `haptic` plays only on 
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | Web |
 | `setPageZoom(factor)` | Zooms the window's content. | macOS |
-| `setLocale(tag)` | Chooses a language for `t` and saves the tag for this app when local storage is available. Pass `""` to follow the browser again. Requires string tables. | Web |
+| `setLocale(tag)` | Chooses a language for `t` and saves the tag for this app when local storage is available. Pass `""` to follow the browser again. Requires string tables. | Standalone web pages |
 
 ### Frames, canvases and games
 

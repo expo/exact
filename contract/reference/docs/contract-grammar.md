@@ -277,8 +277,8 @@ Exact 3 runtimes do not yet execute all of them:
 
 ### Formatting by locale
 
-`exactTime().resolvedLocale` names the strings table that `t` reads. Only the web
-accepts `setLocale(tag)`. In an app with string tables, `setLocale("de")`
+`exactTime().resolvedLocale` names the strings table that `t` reads. Only live standalone
+web pages accept `setLocale(tag)`. In an app with string tables, `setLocale("de")`
 selects German and saves the tag for this app when local storage is
 available. Use `setLocale("")` to follow the browser again.
 

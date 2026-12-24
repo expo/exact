@@ -350,6 +350,14 @@ pub(crate) fn admit(
         .then_some(id)
     });
     let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
+    if !standalone && crate::commands::selected(plan).locale {
+        return Err(refusal(
+            STATIC,
+            "setLocale needs a live standalone document",
+            "Remove setLocale or publish a standalone page without snapshots",
+        )
+        .into());
+    }
     let mut missing_resource = None;
     let mut delivery = None;
     if live {

@@ -627,7 +627,7 @@ fn prepare_inner(
         .or_else(|| manifest["app"]["webpageOrigin"].as_str())
         .map(str::to_owned);
     // A saved choice can take a network round trip. The first paint uses the base table.
-    let lang = if commands::selected(&plan).locale && texts::enabled(&plan) {
+    let lang = if commands::selected(&plan).locale && !compiled.locales.is_empty() {
         compiled.str(compiled.locales[0].name)
     } else {
         lang

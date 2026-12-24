@@ -114,10 +114,10 @@ pub(crate) fn runtime(plan: &Plan, app_id: Option<&str>) -> Result<String, Strin
     if plan.locales.len() == 1 && !picker {
         return Ok(js);
     }
-    // A refused render leaves the previous locale in the slot.
-    let lang = if picker {
+    // The clock publishes the language on acceptance, including a replay.
+    let lang = if picker && !clock {
         let ready = slot.map_or(String::new(), |i| format!("s{i}===l&&"));
-        format!("if({ready}r===document.body&&document.documentElement.lang!==l)document.documentElement.lang=l;")
+        format!("if({ready}document.documentElement.lang!==l)document.documentElement.lang=l;")
     } else {
         String::new()
     };
