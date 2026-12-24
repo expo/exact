@@ -85,6 +85,9 @@ impl SourceMap {
                 .collect();
             errors.push(error);
         }
+        for &span in &sites.grid_reorder {
+            errors.push(crate::collection::grid_refusal(target, span).into());
+        }
         for &span in &sites.frame_sizing {
             errors.push(refusal(
                 "lower-attr-tag",
