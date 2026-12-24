@@ -43,7 +43,7 @@ async function withClock(check) {
     const run=async(page,steps,id="a")=>{html=page;const {targetId,sessionId}=await browser.page();const call=(m,p)=>browser.cdp.send(m,p,sessionId,100000);
       const evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression:'if(self.clockError) throw self.clockError; '+expression,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
       try{await call('Page.enable');await call('Page.addScriptToEvaluateOnNewDocument',{source:injected});await call('Page.navigate',{url:server.url.href});
-        await fixtureReady({evaluate},'component timers',`!!document.querySelector('[data-testid=${id}]')`);
+        await fixtureReady({evaluate},'component timers',`document.readyState==='complete'&&!!document.querySelector('[data-testid=${id}]')`);
         return await evaluate(`globalThis.out=[];${helpers}${steps.join(';')};JSON.stringify(out)`);
       }finally{await browser.cdp.send('Target.closeTarget',{targetId});}};
     await check(build,run);
