@@ -375,7 +375,7 @@ class CanvasProbe : Instrumentation() {
                 bgColor = Color.GREEN
             }
             box(4, 40f, 80f, 32f, 20f).flags = FLAG_PRESSABLE
-            box(5, 92f, 102f, 40f, 32f).apply {
+            box(5, 88f, 102f, 40f, 32f).apply {
                 kind = KIND_FIELD
                 fieldHints = FieldHints(0, 0)
             }
