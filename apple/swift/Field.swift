@@ -109,6 +109,11 @@ extension SessionView {
   func fieldCompletionInputSettled<T>(_ id: T) {}
   @inline(__always) func textInputReadsValue<T>(_ flags: T) -> Bool { true }
   @inline(__always) private func permitsEdit<T>(_ flags: T) -> Bool { true }
+  @inline(__always) func acceptFieldLength<T>(_ input: T, _ edit: (NSRange, String)?) -> Bool {
+    true
+  }
+  @inline(__always) func settleFieldLength<T>(_ input: T) {}
+  @inline(__always) func forgetFieldLength<T>(_ input: T) {}
   @inline(__always) func textInputIsChangeOnly<T>(_ flags: T) -> Bool { false }
   @inline(__always) func beginTextInputChange<T>(_ id: T, _ input: TextInputView) {}
   @inline(__always) func finishTextInputChange<T>(_ id: T, _ input: TextInputView) {}
@@ -189,6 +194,7 @@ extension SessionView: UITextFieldDelegate {
       changeDrafts[id] = FieldChangeDraft(original: readTextInput(id, input), owner: nil)
     }
     func finishTextInputChange(_ id: UInt32, _ input: TextInputView) {
+      settleFieldLength(input)
       guard views[id] === input, !fieldCompletion(input, .end),
         let draft = changeDrafts.removeValue(forKey: id),
         var shown = draft.owner
@@ -258,9 +264,9 @@ extension SessionView: UITextFieldDelegate {
       textInputPermitsEdit(field)
     }
     func textField(
-      _ field: UITextField, shouldChangeCharactersIn _: NSRange, replacementString _: String
+      _ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString text: String
     ) -> Bool {
-      textInputPermitsEdit(field, continuingComposition: true)
+      textInputPermitsEdit(field, replacing: (range, text))
     }
   #endif
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {
@@ -276,6 +282,7 @@ extension SessionView: UITextFieldDelegate {
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     (fieldValues[id], dirtyFields[id], composingFields[id]) = (nil, nil, nil)
     fieldCompletion(input, .cancel)
+    forgetFieldLength(input)
     clearTextInputChange(id)
     clearTextInputHeldKeys(id)
     clearTextInputPrivateCapture(id)
@@ -296,6 +303,7 @@ extension SessionView: UITextFieldDelegate {
     if equivalent || source != .assignment, known?.utf8.elementsEqual(live.utf8) == false { return }
     observeMarkedRange(input, beforeWrite: live)
     worked("field-write", id)
+    forgetFieldLength(input)
     if !equivalent, fieldCompletion(input, .cancel) { clearTextInputChange(id) }
     if let field = input as? UITextField, field.isFirstResponder, field.delegate === self,
       listensToFieldEdits(),
@@ -328,14 +336,15 @@ extension SessionView: UITextFieldDelegate {
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     clearTextInputPrivateCapture(id)
   }
-  func textInputPermitsEdit(_ input: TextInputView, continuingComposition: Bool = false) -> Bool {
+  func textInputPermitsEdit(_ input: TextInputView, replacing: (NSRange, String)? = nil) -> Bool {
     let id = UInt32(clamping: input.tag)
     guard views[id] === input, let snapshot, let node = snapshot.node(id),
       !snapshot.fieldInert(id), node.flags & SceneFlag.disabled == 0,
       node.flags & SceneFlag.editable != 0
     else { return false }
-    return (continuingComposition && input.markedTextRange != nil)
-      || permitsEdit(node.flags)
+    guard let replacing else { return permitsEdit(node.flags) }
+    return input.markedTextRange != nil
+      || permitsEdit(node.flags) && acceptFieldLength(input, replacing)
   }
   func revealInputCaret(_ input: TextInputView) {
     #if SCROLL
@@ -356,6 +365,7 @@ extension SessionView: UITextFieldDelegate {
     endTextInputFocus(id, input)
   }
   private func endTextInputFocus(_ id: UInt32, _ input: TextInputView) {
+    settleFieldLength(input)
     clearTextInputHeldKeys(id)
     #if FIELD_KEYS
       if let window = input.window as? KeyWindow, window.editing === input { window.editing = nil }
@@ -473,7 +483,9 @@ extension SessionView: UITextFieldDelegate {
   }
   func textInputDidEdit(_ input: TextInputView) {
     let id = UInt32(clamping: input.tag)
-    guard let snapshot, views[id] === input, let n = snapshot.node(id) else { return }
+    guard let snapshot, views[id] === input, let n = snapshot.node(id),
+      acceptFieldLength(input, nil)
+    else { return }
     let allowed =
       !snapshot.fieldInert(id) && n.flags & SceneFlag.disabled == 0
       && n.flags & SceneFlag.editable != 0
@@ -483,11 +495,8 @@ extension SessionView: UITextFieldDelegate {
     guard let session else {
       #if DEVELOPMENT
         if allowed {
-          if input is UITextField {
-            textSink?(target)
-          } else {
-            recordTextInputSink(target)
-          }
+          let sink = input is UITextField ? textSink : recordTextInputSink
+          sink?(target)
         }
       #endif
       return
