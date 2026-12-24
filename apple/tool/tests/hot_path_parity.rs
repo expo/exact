@@ -623,9 +623,54 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
     joined[1].animation(forKey: "exact.keyframe.0.backgroundColor") == nil,
     "a shadow must not animate the background")
 
+  // Drop-shadow (filter: drop-shadow(...) / text-shadow) paints alpha-channel shadow directly on the view layer.
+  var dropWriter = WireWriter()
+  dropWriter.bytes.append(contentsOf: ShadowWire.magic)
+  dropWriter.u8(ShadowWire.version)
+  dropWriter.u8(2)
+  for (oy, blur, rgba): (Float, Float, UInt32) in [(1, 2, 0x0000_008c), (0, 2, 0x0000_0073)] {
+    dropWriter.u8(ShadowWire.flagDrop)
+    dropWriter.f(0)
+    dropWriter.f(oy)
+    dropWriter.f(blur)
+    dropWriter.f(0)
+    dropWriter.u32(rgba)
+    dropWriter.u32(rgba)
+  }
+  let dropWire = Data(dropWriter.bytes).base64EncodedData() as NSData
+  v.layer.masksToBounds = true
+  snap.boxShadows[7]?.wire_count = UInt32(dropWire.length)
+  snap.sideTexts[7] = dropWire
+  host.syncBoxShadow(7)
+  require(shadowHost.outerLayers(for: 7).isEmpty, "drop-shadow must not mount rectangular outer layers")
+  require(v.layer.shadowPath == nil, "drop-shadow must use alpha-channel shadow, not rectangular shadowPath")
+  require(!v.layer.masksToBounds, "drop-shadow must clear masksToBounds so halo is not clipped")
+  require(v.layer.shadowOpacity > 0.7 && v.layer.shadowRadius == 1 && v.layer.shadowOffset == CGSize(width: 0, height: 1), "drop-shadow must combine stacked opacity and apply offset/radius")
+  var mixedDrop = WireWriter()
+  mixedDrop.bytes.append(contentsOf: ShadowWire.magic)
+  mixedDrop.u8(ShadowWire.version)
+  mixedDrop.u8(2)
+  for (ox, oy, blur, rgba): (Float, Float, Float, UInt32) in [(0, 0, 2, 0xff00_0080), (2, 4, 6, 0x0000_ff80)] {
+    mixedDrop.u8(ShadowWire.flagDrop)
+    mixedDrop.f(ox)
+    mixedDrop.f(oy)
+    mixedDrop.f(blur)
+    mixedDrop.f(0)
+    mixedDrop.u32(rgba)
+    mixedDrop.u32(rgba)
+  }
+  let mixedWire = Data(mixedDrop.bytes).base64EncodedData() as NSData
+  snap.boxShadows[7]?.wire_count = UInt32(mixedWire.length)
+  snap.sideTexts[7] = mixedWire
+  host.syncBoxShadow(7)
+  require(v.layer.shadowOffset == CGSize(width: 2, height: 4) && v.layer.shadowRadius == 3, "stacked drop-shadow must preserve non-zero offset from subsequent layers and max blur")
+  let blendedComps = v.layer.shadowColor?.components ?? []
+  require(blendedComps.count >= 3 && blendedComps[0] > 0.5 && blendedComps[2] > 0.2, "stacked drop-shadow must blend RGB across layers")
+
   snap.boxShadows[7] = nil
   host.refreshBoxShadowAppearance()
   require(outer0.superlayer == nil, "removed shadow row stayed mounted")
+  require(v.layer.shadowOpacity == 0, "retiring drop-shadow must clear view layer shadowOpacity")
   host.detachBoxShadowHost()
   require(BoxShadowHost.attached(to: host) == nil, "detachBoxShadowHost must clear host")
 }

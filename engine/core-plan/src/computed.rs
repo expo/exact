@@ -662,11 +662,54 @@ fn parse_shadows_open(plan: &Plan, raw: &str) -> Option<Declaration> {
             colour: colour?,
             geometry: lengths.map(f32::to_bits),
             inset,
+            drop: false,
         });
     }
     Some(Declaration::Shadows(ShadowList::new(
         layers.into_boxed_slice(),
     )))
+}
+
+fn parse_text_shadow_open(plan: &Plan, raw: &str) -> Option<Declaration> {
+    use crate::paint::{ShadowColour, ShadowLayer, ShadowList};
+    let raw = raw.trim();
+    if css_wide(raw, &["none"]) {
+        return Some(Declaration::EmptyShadow);
+    }
+    if split_top(raw, |c| c == ',').nth(1).is_some() {
+        return None;
+    }
+    let (mut lengths, mut n, mut colour, mut closed) = ([0f32; 3], 0usize, None, false);
+    for token in split_top(raw, |c| c.is_ascii_whitespace()).filter(|s| !s.is_empty()) {
+        if let Some(px) = parse_pixel_length_open(token) {
+            if closed || n >= 3 {
+                return None;
+            }
+            lengths[n] = px;
+            n += 1;
+            continue;
+        }
+        closed = n != 0;
+        if colour.is_some() {
+            return None;
+        }
+        colour = Some(match literal_colour(plan, token)? {
+            StyleValue::Color(c) => ShadowColour::Fixed(c),
+            StyleValue::ColorPair(p) => ShadowColour::Pair(p),
+            _ => return None,
+        });
+    }
+    if n < 2 || lengths[2] < 0. {
+        return None;
+    }
+    let layers = vec![ShadowLayer {
+        colour: colour.unwrap_or(ShadowColour::Fixed(0x0000_00ff)),
+        geometry: [lengths[0], lengths[1], lengths[2], 0.0f32].map(f32::to_bits),
+        inset: false,
+        drop: true,
+    }]
+    .into_boxed_slice();
+    Some(Declaration::Shadows(ShadowList::new(layers)))
 }
 
 fn parse_scalar(
@@ -745,7 +788,13 @@ fn parse_scalar(
                         _ => PaintOp::translate_z(z.to_bits()),
                     });
                 }
-                F::Shadows => return parse_shadows_open(p, value.as_str()?),
+                F::Shadows => {
+                    let raw = value.as_str()?;
+                    if b.id == StyleId::TextShadow as u16 {
+                        return parse_text_shadow_open(p, raw);
+                    }
+                    return parse_shadows_open(p, raw);
+                }
                 F::ColorScheme => {
                     let raw = text()?;
                     if css_wide(raw, &["normal"]) {

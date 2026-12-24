@@ -285,6 +285,7 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
     let layers = vec![
         ShadowLayer {
             inset: false,
+            drop: false,
             offset_x: 0.0,
             offset_y: 4.0,
             blur: 12.0,
@@ -294,6 +295,7 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
         },
         ShadowLayer {
             inset: true,
+            drop: false,
             offset_x: 1.5,
             offset_y: 2.0,
             blur: 6.0,
@@ -318,8 +320,11 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
     bad_ver[4] = 99;
     assert!(crate::shadow::decode_bytes(&bad_ver).is_err());
     let mut bad_flags = crate::shadow::encode_bytes(&layers).unwrap();
-    bad_flags[6] = 0x02;
+    bad_flags[6] = 0x04;
     assert!(crate::shadow::decode_bytes(&bad_flags).is_err());
+    let drop_layer = vec![ShadowLayer { inset: false, drop: true, ..layers[0] }];
+    let drop_wire = encode_base64_wire(&drop_layer).expect("encode drop shadow");
+    assert_eq!(decode_base64_wire(&drop_wire).expect("decode drop shadow"), drop_layer);
 }
 
 #[test]

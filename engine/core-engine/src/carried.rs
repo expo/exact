@@ -598,10 +598,15 @@ pub(super) fn box_shadow_row(
     node: u32,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
 ) -> Option<(exact_scene::BoxShadow, String)> {
-    let layers = paint?.shadows;
+    let paint = paint?;
     let mut out = Vec::new();
     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-    for layer in layers.iter().take(exact_scene::shadow::SHADOW_MAX_LAYERS) {
+    for layer in paint
+        .shadows
+        .iter()
+        .chain(paint.drop_shadows.iter())
+        .take(exact_scene::shadow::SHADOW_MAX_LAYERS)
+    {
         let [light_rgba, dark_rgba] = match layer.colour {
             exact_core_plan::paint::ShadowColour::Fixed(c) => [c, c],
             exact_core_plan::paint::ShadowColour::Pair(pair) => pair,
@@ -612,6 +617,7 @@ pub(super) fn box_shadow_row(
         let [x, y, blur, spread] = layer.geometry.map(f32::from_bits);
         out.push(exact_scene::shadow::ShadowLayer {
             inset: layer.inset,
+            drop: layer.drop,
             offset_x: finite(x),
             offset_y: finite(y),
             blur: finite(blur).max(0.0),

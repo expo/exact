@@ -136,6 +136,7 @@ pub type Gradient = alloc::sync::Arc<LinearFill>;
 #[derive(Default)]
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
+    pub drop_shadows: &'a [ShadowLayer],
     pub background: [u32; 2],
     pub gradient: Option<Gradient>,
     /// One plus the schema colour role of the background and each physical side.
@@ -923,11 +924,22 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
                 continue;
             }
             Source::Dynamic(o) if BOUND && preview_filter(o) => {
-                out.foreground_blur = props
-                    .style_choice(o)
-                    .filter(|&bits| bits != u32::MAX)
-                    .map(f32::from_bits);
-                continue;
+                if let Some(bits) = props.style_choice(o) {
+                    if bits != u32::MAX && bits & 0x8000_0000 != 0 {
+                        out.foreground_blur = None;
+                        out.drop_shadows = &[];
+                        let Some(op) = rows.dynamic_ops.get(bits & 0x7fff_ffff) else {
+                            continue;
+                        };
+                        op
+                    } else {
+                        out.drop_shadows = &[];
+                        out.foreground_blur = (bits != u32::MAX).then(|| f32::from_bits(bits));
+                        continue;
+                    }
+                } else {
+                    continue;
+                }
             }
             Source::Dynamic(o) if BOUND => {
                 let Some(op) = props.style_choice(o).and_then(|i| rows.dynamic_ops.get(i)) else {

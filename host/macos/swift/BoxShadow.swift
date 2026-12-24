@@ -131,6 +131,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     var outer = 0
     var inset = 0
     for spec in entry.specs {
+      if spec.drop { continue }
       let rgba = paint.dark ? spec.darkRgba : spec.lightRgba
       let (dx, dy) = (CGFloat(spec.offsetX), CGFloat(spec.offsetY))
       let (blur, spread) = (CGFloat(spec.blur), CGFloat(spec.spread))

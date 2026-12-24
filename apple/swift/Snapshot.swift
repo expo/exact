@@ -9,12 +9,29 @@ extension Snapshot {
     func tier(_ n: ExactSceneNode) -> SceneTier {
       if n.flags & SceneFlag.stickyTopHeader != 0 || n.tier == .view { return .view }
       let base = baseTier(n, liveTables)
-      if base != .view, n.kind == SceneKind.box.rawValue, let container = node(parent(n.node)),
-        container.flags & SceneFlag.scrolls != 0
-      {
-        return .view
+      if base != .view, n.kind == SceneKind.box.rawValue {
+        if let container = node(parent(n.node)), container.flags & SceneFlag.scrolls != 0 {
+          return .view
+        }
+        if hasDropShadow(n.node) {
+          return .view
+        }
       }
       return base
+    }
+    private func hasDropShadow(_ id: UInt32) -> Bool {
+      guard row(id, .boxshadow) as ExactSceneBoxShadow? != nil else { return false }
+      let wire = stringBytes {
+        exact_snapshot_side_text(raw, SceneTable.boxshadow.rawValue, UInt64(id), $0)
+      }
+      guard let data = Data(base64Encoded: wire), data.count >= 6 else { return false }
+      guard data[0] == 0x45, data[1] == 0x58, data[2] == 0x53, data[3] == 0x48, data[4] == 1 else {
+        return false
+      }
+      let count = Int(data[5])
+      guard count >= 1, count <= 8, data.count == 6 + count * 25 else { return false }
+      for i in 0..<count where (data[6 + i * 25] & 2) != 0 { return true }
+      return false
     }
   #endif
   /// The node is `display: none`: it and its subtree draw nothing.

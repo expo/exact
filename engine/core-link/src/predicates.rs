@@ -499,7 +499,7 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
                 }
             }
             Some(K::AccentColor) => return true,
-            Some(K::BoxShadow) if !all_closed::<0>(p, &b, true, &shadow) => return true,
+            Some(K::BoxShadow | K::TextShadow | K::Filter) if !all_closed::<0>(p, &b, true, &shadow) => return true,
             _ => {}
         }
     }

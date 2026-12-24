@@ -14,6 +14,7 @@ pub struct ShadowLayer {
     pub geometry: [u32; 4],
     pub colour: ShadowColour,
     pub inset: bool,
+    pub drop: bool,
 }
 #[derive(Clone, Debug)]
 pub struct ShadowList {
@@ -38,5 +39,9 @@ impl ShadowList {
     }
 }
 fn shadow_layers<'a>(list: &'a ShadowList, out: &mut PaintInputs<'a>) {
-    out.shadows = &list.layers;
+    if list.layers.first().is_some_and(|l| l.drop) {
+        out.drop_shadows = &list.layers;
+    } else {
+        out.shadows = &list.layers;
+    }
 }

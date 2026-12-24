@@ -107,13 +107,17 @@ pub(super) fn gradient(
     ))
 }
 
+pub(super) fn is_drop_shadow_only(filters: &FilterList) -> bool {
+    !filters.0.is_empty() && filters.0.iter().all(|f| matches!(f, FilterFn::DropShadow(..)))
+}
+
 pub fn plan_uses_foreground_blur(plan: &Plan) -> bool {
     let clear = |value: Value| {
         if matches!(value, Value::Option(None)) || super::unsets(StyleId::Filter as u16, &value) {
             return Some(());
         }
         let filters = FilterList::parse(value.as_str()?)?;
-        (foreground_blur_radius(&filters) == Some(0.)).then_some(())
+        (foreground_blur_radius(&filters) == Some(0.) || is_drop_shadow_only(&filters)).then_some(())
     };
     plan.bindings.iter().any(|b| {
         b.is_style(StyleId::Filter)
@@ -155,9 +159,25 @@ fn active_bindings<'a>(
     })
 }
 
-/// Whether a box shadow can draw a layer, including after a binding changes.
+/// Whether a box shadow, text shadow, or drop-shadow filter can draw a layer, including after a binding changes.
 pub fn plan_uses_box_shadow(p: &Plan) -> bool {
-    active_bindings(p, &[StyleId::BoxShadow]).next().is_some()
+    if active_bindings(p, &[StyleId::BoxShadow, StyleId::TextShadow])
+        .next()
+        .is_some()
+    {
+        return true;
+    }
+    let no_drop = |value: Value| {
+        if matches!(value, Value::Option(None)) || super::unsets(StyleId::Filter as u16, &value) {
+            return Some(());
+        }
+        let filters = FilterList::parse(value.as_str()?)?;
+        (!is_drop_shadow_only(&filters)).then_some(())
+    };
+    p.bindings.iter().any(|b| {
+        b.is_style(StyleId::Filter)
+            && binding_closed_values_with::<GUARD_CALLS>(p, &b, true, no_drop).is_none()
+    })
 }
 
 pub fn plan_uses_gradient(p: &Plan) -> bool {

@@ -8,12 +8,24 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
   private struct Carriers {
     var outer = [CALayer](), inset = [CALayer]()
     weak var owner: UIView?
+    weak var dropLayer: CALayer?
     var unregister: (() -> Void)?
     var dynamic = false, dark = false
     var wire: String?
     var outerSpecs = [ShadowLayer](), insetSpecs = [ShadowLayer]()
+    var dropSpec: ShadowLayer?
     var size = CGSize(width: -1, height: -1)
     var baseCorner: CGFloat = -1
+
+    @MainActor mutating func clearDrop() {
+      if let layer = dropLayer {
+        layer.shadowOpacity = 0
+        layer.shadowColor = nil
+        layer.shadowRadius = 0
+        layer.shadowOffset = .zero
+      }
+      dropLayer = nil
+    }
 
     @MainActor mutating func paint(for view: UIView, wireChanged: Bool = false) {
       let isDark = view.traitCollection.userInterfaceStyle == .dark
@@ -32,6 +44,10 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       }
       for (layer, spec) in zip(outer, outerSpecs.reversed()) { apply(layer, spec) }
       for (layer, spec) in zip(inset, insetSpecs) { apply(layer, spec) }
+      if let layer = dropLayer, let spec = dropSpec {
+        if layer.shadowPath != nil { layer.shadowPath = nil }
+        apply(layer, spec)
+      }
     }
   }
 
@@ -67,8 +83,56 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       guard let parsed = ShadowWire.decode(wire), !parsed.isEmpty else { return retire(id) }
       entry.wire = wire
       entry.dynamic = parsed.contains { $0.lightRgba != $0.darkRgba }
-      entry.outerSpecs = parsed.filter { !$0.inset }
-      entry.insetSpecs = parsed.filter(\.inset)
+      entry.outerSpecs = parsed.filter { !$0.inset && !$0.drop }
+      entry.insetSpecs = parsed.filter { $0.inset && !$0.drop }
+      let dropSpecs = parsed.filter(\.drop)
+      if let first = dropSpecs.first {
+        if dropSpecs.count == 1 {
+          entry.dropSpec = first
+        } else {
+          // CALayer supports one alpha-channel shadow; combine stacked drop-shadows using premultiplied
+          // alpha-over colour blending, alpha-weighted offsets, and strongest blur.
+          func blendRgba(_ top: UInt32, _ bottom: UInt32) -> UInt32 {
+            let at = Float(top & 255) / 255.0
+            let ab = Float(bottom & 255) / 255.0
+            let ao = min(1.0, at + ab * (1.0 - at))
+            guard ao > 0 else { return 0 }
+            func ch(_ shift: UInt32) -> UInt32 {
+              let ct = Float((top >> shift) & 255) / 255.0
+              let cb = Float((bottom >> shift) & 255) / 255.0
+              let co = (ct * at + cb * ab * (1.0 - at)) / ao
+              return UInt32((min(1.0, max(0.0, co)) * 255.0).rounded()) << shift
+            }
+            return ch(24) | ch(16) | ch(8) | UInt32((ao * 255.0).rounded())
+          }
+          var light = first.lightRgba
+          var dark = first.darkRgba
+          var blur = first.blur
+          var oxSum: Float = 0, oySum: Float = 0, wSum: Float = 0
+          for spec in dropSpecs {
+            let w = max(Float(spec.lightRgba & 255), Float(spec.darkRgba & 255)) / 255.0
+            let mag = abs(spec.offsetX) + abs(spec.offsetY)
+            if mag > 0 && w > 0 {
+              oxSum += spec.offsetX * w
+              oySum += spec.offsetY * w
+              wSum += w
+            }
+          }
+          for extra in dropSpecs.dropFirst() {
+            light = blendRgba(light, extra.lightRgba)
+            dark = blendRgba(dark, extra.darkRgba)
+            blur = max(blur, extra.blur)
+          }
+          let ox = wSum > 0 ? oxSum / wSum : first.offsetX
+          let oy = wSum > 0 ? oySum / wSum : first.offsetY
+          entry.dropSpec = ShadowLayer(
+            inset: false, drop: true, offsetX: ox, offsetY: oy,
+            blur: blur, spread: 0, lightRgba: light, darkRgba: dark)
+        }
+      } else {
+        entry.dropSpec = nil
+        entry.clearDrop()
+      }
       func resize(_ layers: inout [CALayer], count: Int, inset: Bool) {
         while layers.count > count { layers.removeLast().removeFromSuperlayer() }
         while layers.count < count {
@@ -94,7 +158,18 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
     let placement = session.placement(id)
     let frame = placement?.1 ?? node.frame
     let owner = targetView ?? placement?.0 ?? session
-    entry.paint(for: owner, wireChanged: wireChanged)
+    let nextDropLayer = entry.dropSpec != nil ? (targetView?.layer ?? paintLayer) : nil
+    let dropChanged = entry.dropLayer !== nextDropLayer
+    if dropChanged {
+      entry.clearDrop()
+      entry.dropLayer = nextDropLayer
+    }
+    if let layer = entry.dropLayer, layer.masksToBounds,
+      targetView is UILabel ? layer.cornerRadius == 0 : (snapshot.row(id, .cliprect) as ExactSceneClipRect? == nil)
+    {
+      layer.masksToBounds = false
+    }
+    entry.paint(for: owner, wireChanged: wireChanged || dropChanged)
     // UIKit can deliver an inherited scheme after the scene and scope walks have finished.
     let observed = entry.dynamic ? owner : nil
     if entry.owner !== observed {
@@ -172,8 +247,9 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
 
   func outerLayers(for id: UInt32) -> [CALayer] { entries[id]?.outer ?? [] }
   func retire(_ id: UInt32) {
-    guard !entries.isEmpty, let entry = entries.removeValue(forKey: id) else { return }
+    guard !entries.isEmpty, var entry = entries.removeValue(forKey: id) else { return }
     entry.unregister?()
+    entry.clearDrop()
     for l in entry.outer { l.removeFromSuperlayer() }
     for l in entry.inset { l.removeFromSuperlayer() }
   }

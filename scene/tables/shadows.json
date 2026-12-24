@@ -4,7 +4,8 @@
   "version": 1,
   "max_layers": 8,
   "flags": {
-    "inset": 1
+    "inset": 1,
+    "drop": 2
   },
   "header": {
     "bytes": 6,

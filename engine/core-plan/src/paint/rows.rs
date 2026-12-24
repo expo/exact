@@ -162,7 +162,11 @@ impl PaintRows {
                         field: PaintField::ForegroundBlur,
                         value: PaintValue::Points(bits),
                         ..
-                    }) => Some(bits),
+                    }) => Some((f32::from_bits(bits) + 0.0).to_bits()),
+                    Declaration::Shadows(_) | Declaration::EmptyShadow => {
+                        let idx = self.dynamic_ops.push(Op::from(decl)?)?;
+                        (idx < 0x7fff_ffff).then_some(idx | 0x8000_0000)
+                    }
                     Declaration::Clear => Some(u32::MAX),
                     _ => None,
                 };
