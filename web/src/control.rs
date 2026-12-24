@@ -699,13 +699,9 @@ impl Hooks {
         presses: bool,
         replay_locals: bool,
     ) {
-        if development {
-            js.push_str(if self.activates_early() || presses {
-                "if(!globalThis.exactSessionCold){"
-            } else {
-                "if(!globalThis.exactSessionCold)"
-            });
-        }
+        let branch = development && (self.activates_early() || presses);
+        js.push_if(development, "if(!globalThis.exactSessionCold)");
+        js.push_if(branch, "{");
         js.push_str(choose(
             platform,
             "platformFirst();r._viewportReveal?.();",
@@ -714,7 +710,7 @@ impl Hooks {
         js.push_if(replay_locals, "replaying=!!publishedLocals;");
         self.finish_adoption(js, presses, "verdict!=='Accepted'");
         js.push_if(replay_locals, "replaying=false;");
-        if (self.activates_early() || presses) && development {
+        if branch {
             js.push_str("}else{");
             self.finish_adoption(js, presses, "true");
             js.push('}');
