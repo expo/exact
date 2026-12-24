@@ -1004,7 +1004,9 @@ fn open(
                         }
                     } else if !*split
                         && crate::routes::joined(plan)
-                        && crate::output::plan_has_tabpanel(plan)
+                        && (crate::output::plan_has_tabpanel(plan)
+                            || crate::output::page_in_flow(plan)
+                                && crate::output::is_page(plan, &plan.node(site)))
                     {
                         attrs.push_str(" data-route-pane=\"0\"");
                     }
