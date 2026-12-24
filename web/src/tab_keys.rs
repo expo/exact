@@ -308,7 +308,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     Selection { script, authored }
 }
 
-pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) {
+/// Returns the number of bytes inserted before the document body.
+pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) -> usize {
     use crate::control_emission::optional;
 
     let inline = |js: String, separate_menu| {
@@ -356,6 +357,7 @@ pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) {
         html.splice(at..at, early.bytes());
     }
     html.extend_from_slice(keys.as_bytes());
+    early.len()
 }
 
 // The web projects only focusable button and link members. Plain toolbars

@@ -356,6 +356,7 @@ pub(crate) fn project_plan<'p>(
         page.cold.leave();
     } else {
         let fragment = context.census.fragment.is_some();
+        page.cold.fragment = fragment;
         let facts = crate::control::Hooks::for_plan(plan, plan, false, fragment);
         page.cold.cut(plan, &facts);
     }

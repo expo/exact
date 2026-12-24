@@ -816,6 +816,7 @@ impl Active {
             "r.exact={verdict:'Accepted',deliveries:[],work:[],cancelled:[]};",
         );
         if let Some(node) = single {
+            js.push_str(cold.retire_recorder());
             js.push_str(&crate::control::drain_button(
                 &format!("n{node}"),
                 &format!("n{node}.onclick"),

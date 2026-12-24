@@ -3,6 +3,7 @@ import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {importMap, policyOf} from './route-loading/publication-host.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
@@ -25,14 +26,14 @@ function publish(name, source, dev, flags = []) {
   const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
     '--out', out, '--json', ...(dev ? ['--dev'] : []), ...flags], {cwd: root});
   expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
-  return out;
+  return {site: out, regions: JSON.parse(build.stdout.toString()).result.regions};
 }
 
 // A null path lets the check mount the published HTML itself.
 function published(title, name, source, path, check, flags) {
   test(title, async () => {
     for (const dev of [false, true]) {
-      const site = publish(name, source, dev, flags);
+      const {site} = publish(name, source, dev, flags);
       const server = path && Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
         const {pathname} = new URL(request.url);
         const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html')));
@@ -764,8 +765,14 @@ published('text updates in a virtualized list that shows all its rows', 'styled-
     expect(await rows(page)).toEqual(['ab', 'ab']);
   });
 
-function fragment(title, name, source, check) {
+function fragment(title, name, source, check, before) {
   published(title, name, source, null, async (page, mode, html) => {
+    if (before) {
+      const at = html.lastIndexOf('<script');
+      expect(at).toBeGreaterThan(0);
+      // Keep the activation script inert while the browser uses the published controls.
+      html = html.slice(0, at) + '<template>' + html.slice(at) + '</template>';
+    }
     const url = 'https://site.example/';
     await page.route(url + '**', route => {
       if (route.request().url().endsWith('/names')) return route.fulfill({json: ['One']});
@@ -774,8 +781,12 @@ function fragment(title, name, source, check) {
       return route.fulfill({contentType: 'text/html',
         body: `<!doctype html><div id="mount">${content}</div>`});
     });
-    for (const path of ['', 'shadow']) {
+    for (const path of ['shadow', '']) {
       await page.goto(url + path);
+      if (before) {
+        await before(page);
+        await page.locator('template').evaluate(t => t.replaceWith(t.content));
+      }
       await check(page);
     }
   }, ['--fragment', 'mount']);
@@ -804,7 +815,7 @@ for (const [kind, field, target] of [
     });
 }
 
-fragment('a fragment records edits and presses in its own tree', 'record',
+fragment('a fragment records edits, presses and submits before activation in its own tree', 'record',
   `component App:
   state first = ""
   state second = ""
@@ -814,18 +825,27 @@ fragment('a fragment records edits and presses in its own tree', 'record',
   action change(value: string):
     second = value
   action save:
-    saved = first + second
+    saved = saved + "save(" + first + second + ")"
+  action send:
+    saved = saved + "send(" + first + second + ")"
   view:
     column:
-      input value=first input=write aria-label="One"
+      input value=first input=write submit=send aria-label="One"
       input value=second input=change aria-label="Two"
       button "Save" press=save
       text saved testId="saved"
 `, async page => {
-    await page.getByRole('textbox', {name: 'Two'}).fill('b');
-    await page.getByRole('textbox', {name: 'One'}).fill('a');
+    expect(await text(page, 'saved')).toBe('save(ab)send(cb)');
     await press(page, 'Save');
-    expect(await text(page, 'saved')).toBe('ab');
+    expect(await text(page, 'saved')).toBe('save(ab)send(cb)save(cb)');
+  }, async page => {
+    const one = page.getByRole('textbox', {name: 'One'});
+    await page.getByRole('textbox', {name: 'Two'}).fill('b');
+    await one.fill('a');
+    await press(page, 'Save');
+    await one.fill('c');
+    await one.press('Enter');
+    expect(await text(page, 'saved')).toBe('');
   });
 
 fragment('a fragment mounts the rows of a resource in its own tree', 'resource-rows',
@@ -841,19 +861,21 @@ component App:
     await page.getByRole('textbox', {name: 'One'}).waitFor();
   });
 
-published('a tab that opened the site keeps the label of its button',
-  'returning-tab', doubled(tabbed(requested).replace(' render=request', '')
-    + sections('', '        text `${double}` testId="row"')), '/',
-  async page => {
-    await page.getByRole('link', {name: 'Second'}).click();
-    await heading(page, 'Second');
-    await page.getByRole('link', {name: 'Home'}).click();
-    await heading(page, 'Home');
-    await page.getByRole('button', {name: 'Next', exact: true}).click();
-    await page.getByRole('link', {name: 'Second'}).click();
-    await heading(page, 'Second');
-    expect(await rows(page)).toEqual(['2']);
-  });
+for (const [kind, routes] of [['tab', tabbed(requested)], ['page', requested]]) {
+  published(`a ${kind} that opened the site keeps the label of its button`,
+    'returning-' + kind, doubled(routes.replace(' render=request', '')
+      + sections('', '        text `${double}` testId="row"')), '/',
+    async page => {
+      await page.getByRole('link', {name: 'Second'}).click();
+      await heading(page, 'Second');
+      await page.getByRole('link', {name: 'Home'}).click();
+      await heading(page, 'Home');
+      await page.getByRole('button', {name: 'Next', exact: true}).click();
+      await page.getByRole('link', {name: 'Second'}).click();
+      await heading(page, 'Second');
+      expect(await rows(page)).toEqual(['2']);
+    });
+}
 
 for (const [kind, panes] of [
   ['stack', `      for t in nav.tabs key=t.name:
@@ -898,6 +920,38 @@ published('typed text in a component that two pages share stays after a link whe
         .toEqual(['first', 'second']);
     }
   });
+
+for (const data of [false, true]) {
+  const routes = data ? `source names(id: string) -> string[]:
+  url "https://site.example/names/{id}"
+` + requested.replace(' render=request', '') : requested;
+  test(`an automatic menu keeps the script policy of ${data ? 'data' : 'request'} regions`, async () => {
+    const {site, regions} = publish('region-menu-' + data, routes + `component App:
+${data ? '  resource items = names(top(nav).name)' : ''}
+  state count = 0
+  action next:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button "Open" popovertarget="menu"
+      column id="menu" role="menu" popover="auto" aria-label="Menu":
+        button "Next" role="menuitem" press=next
+      text count.toString()
+      if top(nav).name == "home":
+        link "Second" href="/second"
+${data ? '      for item in items key=item:\n        text item' : ''}
+`, false);
+    expect(regions.data === true).toBe(data);
+    expect(regions.policies['index.html']).toBeDefined();
+    for (const [file, policy] of Object.entries(regions.policies)) {
+      const html = await Bun.file(join(site, file)).text();
+      expect(Object.keys(importMap(html).integrity).length).toBeGreaterThan(0);
+      expect(policy).toBe(policyOf(html));
+    }
+  });
+}
 
 const opened = (page, id) => page.getByTestId(id)
   .evaluate(node => node.matches(':popover-open'));

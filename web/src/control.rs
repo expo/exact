@@ -106,6 +106,7 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct ColdControls {
     pub routed: bool,
+    pub fragment: bool,
     pub press: bool,
     pub control_press: bool,
     pub reader: bool,
@@ -227,6 +228,14 @@ impl ColdControls {
         format!("if(r._log?.length)acts.set(node,{callback});")
     }
 
+    pub fn retire_recorder(self) -> &'static str {
+        if self.reader {
+            RETIRE_IME
+        } else {
+            pick(self.fragment, "r._ime?.abort();r._ime=null;")
+        }
+    }
+
     pub fn activation(self) -> String {
         if !self.actions() {
             return String::new();
@@ -234,7 +243,7 @@ impl ColdControls {
         admission::writer();
         let clear = format!(
             "{}r._log={}{}{}null;",
-            pick(self.reader, RETIRE_IME),
+            self.retire_recorder(),
             pick(self.press, "r.onclick="),
             pick(self.submit, "r.onsubmit="),
             pick(self.choice_reader, "r.oninput=r._before="),
@@ -410,7 +419,7 @@ pub(crate) fn cold_doors(
         }
         if watched {
             script.push_str("const watch=r._watch=new AbortController();for(const type of ['beforeinput','pointerdown','keydown','compositionstart'])r.addEventListener(type,r._sample,{capture:true,signal:watch.signal});");
-            script.push_str("const input=r.oninput;r.oninput=null;addEventListener('input',e=>{if(e.target instanceof Node&&r.contains(e.target))input(e);},{capture:true,signal:watch.signal});");
+            script.push_if(!cold.fragment, "const input=r.oninput;r.oninput=null;addEventListener('input',e=>{if(e.target instanceof Node&&r.contains(e.target))input(e);},{capture:true,signal:watch.signal});");
         }
         if cold.actions() && !unread.is_empty() {
             let sites = crate::resource::comma(unread.iter().map(|id| format!("'n{id}'")));
@@ -442,6 +451,25 @@ pub(crate) fn cold_doors(
                     .replace("/*control.target*/", if choices { "mark(n)" } else { "n" })
                     .replace("/*control.sample*/", &format!("{sample}{held}")),
             );
+        }
+        if cold.fragment && (cold.reader || cold.actions()) {
+            // A shadow root has no event handler attributes. Retire these
+            // listeners with the composition listeners when the view takes over.
+            script.push_str("if(!s){");
+            script.push_if(!cold.reader, "const ime=r._ime=new AbortController();");
+            script.push_str("const options={signal:ime.signal};");
+            for (needed, event) in [
+                (cold.reader || choices, "input"),
+                (cold.press, "click"),
+                (cold.submit, "submit"),
+            ] {
+                if needed {
+                    script.push_str(&format!(
+                        "r.addEventListener('{event}',r.on{event},options);"
+                    ));
+                }
+            }
+            script.push('}');
         }
         script.push_script(&login);
         script.push_script(focus);

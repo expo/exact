@@ -353,8 +353,8 @@ fn split_tx(
     crate::bindings::select_graph(plan);
     let scoped = crate::bindings::scoped(plan);
     // Scopes retire rows that leave the page and keep covered panes mounted.
-    // Without scopes a returning tab can reuse a row with missing children.
-    let expire = optional(!scoped && routes::tab_contexts(plan), || {
+    // Without scopes a returning page can reuse a row with missing children.
+    let expire = optional(!scoped, || {
         let mut js = pick(
             common_bound.contains("bindingCache"),
             "bindingCache.clear();",
