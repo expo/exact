@@ -907,5 +907,9 @@ The Exact 2 docs name packages that are not in this list, such as
 `@exact/health`, `@exact/nfc`, `@exact/passkeys`, `@exact/payments`,
 `@exact/purchases`, `@exact/push`, `@exact/speech-recognition` and
 `@exact/widgets`. `exact check` refuses an import from one of them with
-`contract-use-standard-unavailable`. Build an [app-owned
-module](AUTHORING.md) for one of these features.
+`contract-use-standard-unavailable`. To read one foreground position on
+iOS, Android or the web, use the [location package](#exactlocation). For
+push registration on iOS or Web Push, use the
+[notifications package](#exactnotifications). Check each package's
+[native app limits](#where-packages-run). Build an [app-owned
+module](AUTHORING.md) for the other features.
