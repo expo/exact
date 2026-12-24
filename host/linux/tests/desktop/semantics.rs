@@ -1064,6 +1064,62 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_button_joins_the_parent_with_its_size_and_state() {
+    let (host, target) = counter();
+    let mut frames = replies(host, [Action::End]);
+    let c = frames[0]
+        .controls
+        .iter_mut()
+        .find(|c| c.target == target)
+        .unwrap();
+    c.rect.x = -7;
+    c.rect.y = 43;
+    c.enabled = false;
+    let fixed = Fixed::new();
+    let (tx, rx) = mpsc::channel();
+    let mut button = Native::bind(
+        c,
+        tx,
+        Rc::default(),
+        &Default::default(),
+        None,
+        #[cfg(feature = "providers")]
+        &Default::default(),
+    )
+    .unwrap();
+    let first = Rc::new(Cell::new(None));
+    let observed = first.clone();
+    button.widget.connect_parent_notify(move |child| {
+        if child.parent().is_some() {
+            observed.set(Some((
+                child.width_request(),
+                child.height_request(),
+                child.is_sensitive(),
+            )));
+        }
+    });
+    button.put_button(&fixed, c, 0, &mut Default::default());
+    assert_eq!(first.get(), Some((c.rect.w, c.rect.h, false)));
+    assert_eq!(
+        fixed
+            .child_transform(&button.widget)
+            .unwrap()
+            .to_translate(),
+        (-7., 43.)
+    );
+    c.enabled = true;
+    button.apply(c, 0, &mut Default::default());
+    assert!(button.widget.is_sensitive());
+    button
+        .widget
+        .downcast_ref::<Button>()
+        .unwrap()
+        .emit_clicked();
+    assert!(matches!(rx.try_recv(), Ok(Action::Press(t)) if t == target));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_pressable_click_keeps_its_generation() {
     let (host, target) = counter();
     let mut frames = replies(host, [Action::End]);

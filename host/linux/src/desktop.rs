@@ -329,6 +329,7 @@ impl WindowState {
             let target = c.target;
             let popup = c.meta.popover.as_ref().is_some_and(|p| p.target.is_none());
             let reuse = old.get(&target).is_some_and(|w| w.reusable(&c));
+            let mut button_layer = None;
             let mut native = if reuse {
                 old.remove(&target).unwrap()
             } else {
@@ -359,12 +360,20 @@ impl WindowState {
                     self.layers.root.add_overlay(&new.widget);
                 } else if ready.is_none() {
                     let parent = self.container(c.parent, c.modal);
-                    let next = controls.as_slice().first();
-                    pending = scroll::NewRow::put(parent, &new.widget, &c, next, &old);
+                    if new.widget.is::<Button>() {
+                        button_layer = Some(parent.clone());
+                    } else {
+                        let next = controls.as_slice().first();
+                        pending = scroll::NewRow::put(parent, &new.widget, &c, next, &old);
+                    }
                 }
                 new
             };
-            native.apply(&c, frame.edit, &mut self.sources);
+            if let Some(parent) = button_layer {
+                native.put_button(&parent, &c, frame.edit, &mut self.sources);
+            } else {
+                native.apply(&c, frame.edit, &mut self.sources);
+            }
             if let Some(layer) = &native.scroll {
                 let allow = self.widgets.is_empty()
                     && old.is_empty()
