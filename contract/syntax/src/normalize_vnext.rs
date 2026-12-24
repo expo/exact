@@ -131,6 +131,23 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         .map(|s| (s.name.clone(), s.clone()))
         .collect();
 
+    // Resolve the payload after module scoping and enum resolution, before any use is shared.
+    let mut pairs = ComponentPairs::new();
+    for c in &file.components {
+        if let Some(pair) = &c.binding {
+            let read = &c.props[pair.value];
+            let write = &c.props[pair.edit];
+            pairs.insert(
+                c.name.clone(),
+                (
+                    read.name.clone(),
+                    write.name.clone(),
+                    read.ty.clone().expect("binding has a typed value prop"),
+                ),
+            );
+        }
+    }
+
     // 6. Normalize each component: `TypeExpr::Infer`,
     //    view normalization (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`),
     //    pre-inlining `chrome` title/bar binding on single-root route components,
@@ -140,6 +157,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
             comp,
             vnext,
             &styles_map,
+            &pairs,
             &file.shapes,
             route_comps.contains(&comp.name),
         )?;
@@ -172,7 +190,8 @@ fn component_needs_normalization(c: &Component) -> bool {
         || c.mutations
             .iter()
             .any(|m| matches!(m.shape, TypeExpr::Infer(_)));
-    has_vnext_node
+    c.binding.is_some()
+        || has_vnext_node
         || has_vnext_stmt
         || has_infer
         || !c.resources.is_empty()
@@ -785,6 +804,7 @@ fn normalize_component(
     c: &mut Component,
     vnext: &VNextSyntax,
     styles: &BTreeMap<String, StyleDecl>,
+    pairs: &ComponentPairs,
     shapes: &[crate::ast::ShapeDecl],
     is_route: bool,
 ) -> Result<(), SyntaxError> {
@@ -813,7 +833,7 @@ fn normalize_component(
     // 2. Normalize view nodes (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`).
     c.view = normalize_view_nodes(&c.view, styles)?;
 
-    desugar_control_binds(c)?;
+    desugar_binds(c, pairs)?;
 
     // 2b. Attach `chrome` `title`/`bar` on single-element route roots pre-inlining so dynamic
     //     references to props/state/resources get rewritten by `rewrite_component_outcomes` and
@@ -1188,9 +1208,12 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
     out
 }
 
+type ComponentPairs = BTreeMap<String, (String, String, TypeExpr)>;
+
 /// Lower a binding in the component that owns the state, before expansion (LLP 1259.003).
-fn desugar_control_binds(c: &mut Component) -> Result<(), SyntaxError> {
+fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result<(), SyntaxError> {
     let mut bindings = Bindings {
+        pairs,
         states: c.states.iter().map(|s| s.name.as_str()).collect(),
         setters: BTreeMap::new(),
     };
@@ -1200,8 +1223,9 @@ fn desugar_control_binds(c: &mut Component) -> Result<(), SyntaxError> {
 }
 
 struct Bindings<'a> {
+    pairs: &'a ComponentPairs,
     states: BTreeSet<&'a str>,
-    setters: BTreeMap<(String, &'static str), crate::Action>,
+    setters: BTreeMap<(String, String), crate::Action>,
 }
 
 impl Bindings<'_> {
@@ -1209,7 +1233,9 @@ impl Bindings<'_> {
         &mut self,
         attrs: &mut Vec<Attr>,
         pos: usize,
-        (prop, event, ty): (&str, &str, &'static str),
+        prop: &str,
+        event: &str,
+        ty: &TypeExpr,
     ) -> Result<(), SyntaxError> {
         let bind = &mut attrs[pos];
         let span = bind.span;
@@ -1231,38 +1257,48 @@ impl Bindings<'_> {
             return Err(invalid());
         }
         let path = field.map_or_else(|| slot.clone(), |name| format!("{slot}.{name}"));
-        let setter = self.setters.entry((path.clone(), ty)).or_insert_with(|| {
-            // The update reads its base on dispatch. Its parameter must never hide that base.
-            let param = if field.is_some() {
-                Expr::BIND_PARAM
-            } else {
-                "v"
-            };
-            let value = Expr::Ident(param.into(), span);
-            let expr = match field {
-                None => value,
-                Some(name) => Expr::RecordUpdate {
-                    base: Box::new(base.clone()),
-                    fields: vec![Expr::NamedArg(name.clone(), Box::new(value), span)],
+        let next = self.setters.len();
+        let setter = self
+            .setters
+            .entry((path.clone(), ty.to_string()))
+            .or_insert_with(|| {
+                // The update reads its base on dispatch. Its parameter must never hide that base.
+                let param = if field.is_some() {
+                    Expr::BIND_PARAM
+                } else {
+                    "v"
+                };
+                let value = Expr::Ident(param.into(), span);
+                let expr = match field {
+                    None => value,
+                    Some(name) => Expr::RecordUpdate {
+                        base: Box::new(base.clone()),
+                        fields: vec![Expr::NamedArg(name.clone(), Box::new(value), span)],
+                        span,
+                    },
+                };
+                let name = match ty {
+                    TypeExpr::Named(n, _) if matches!(n.as_str(), "string" | "number" | "bool") => {
+                        format!("@__bind_{path}_{n}")
+                    }
+                    _ => format!("@__bind_{path}@{next}"),
+                };
+                crate::Action {
+                    name,
+                    params: vec![crate::Param {
+                        name: param.into(),
+                        ty: Some(ty.clone()),
+                        span,
+                    }],
+                    requires: Vec::new(),
+                    body: vec![Stmt::Assign {
+                        target: slot.clone(),
+                        expr,
+                        span,
+                    }],
                     span,
-                },
-            };
-            crate::Action {
-                name: format!("@__bind_{path}_{ty}"),
-                params: vec![crate::Param {
-                    name: param.into(),
-                    ty: Some(TypeExpr::Named(ty.into(), span)),
-                    span,
-                }],
-                requires: Vec::new(),
-                body: vec![Stmt::Assign {
-                    target: slot.clone(),
-                    expr,
-                    span,
-                }],
-                span,
-            }
-        });
+                }
+            });
         bind.name = prop.into();
         attrs.insert(
             pos + 1,
@@ -1300,12 +1336,34 @@ impl Bindings<'_> {
                     ..
                 } => {
                     if let Some(pos) = attrs.iter().position(|a| a.name == "bind") {
-                        let pair = control_pair(tag, attrs, attrs[pos].span)?;
-                        self.expand(attrs, pos, pair)?;
+                        let span = attrs[pos].span;
+                        let (prop, event, ty) = control_pair(tag, attrs, span)?;
+                        self.expand(attrs, pos, prop, event, &TypeExpr::Named(ty.into(), span))?;
                     }
                     self.nodes(children)?;
                 }
-                Node::Use { children, .. } => self.nodes(children)?,
+                Node::Use {
+                    name,
+                    args,
+                    children,
+                    ..
+                } => {
+                    if let Some((prop, event, ty)) = self.pairs.get(name) {
+                        if let Some(pos) = args.iter().position(|a| a.name == "bind") {
+                            if let Some(arg) =
+                                args.iter().find(|a| a.name == *prop || a.name == *event)
+                            {
+                                return Err(bind_error(arg.span, format!(
+                                    "`bind=` supplies both `{prop}` and `{event}`. Remove `{}` or pass both props explicitly", arg.name
+                                )));
+                            }
+                            self.expand(args, pos, prop, event, ty)?;
+                            args[pos].written = false;
+                            args[pos + 1].written = false;
+                        }
+                    }
+                    self.nodes(children)?;
+                }
                 Node::When {
                     then, otherwise, ..
                 } => {

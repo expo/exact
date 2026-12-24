@@ -1083,7 +1083,7 @@ fn draft_source() -> String {
 #[test]
 fn bind_edits_the_current_record() {
     let (_, mut r) = boot(&draft_source(), EmptySource);
-    let front = view_id(&r, "front");
+    let front = view_id(&r, "word");
     assert_eq!(text_of(&r, "result"), "cat 猫");
     r.dispatch(view_id(&r, "flip"), Event::Press).unwrap();
     assert_eq!(text_of(&r, "result"), "cat 犬");
@@ -1092,6 +1092,9 @@ fn bind_edits_the_current_record() {
     r.dispatch(view_id(&r, "back"), Event::Input("子犬".into()))
         .unwrap();
     assert_eq!(text_of(&r, "result"), "dog 子犬");
+    r.dispatch(view_id(&r, "front"), Event::Input("puppy".into()))
+        .unwrap();
+    assert_eq!(text_of(&r, "result"), "puppy 子犬");
 }
 
 #[test]
@@ -1159,4 +1162,89 @@ component App:
             Value::str("2026-12-02"),
         ]))
     );
+}
+
+#[test]
+fn bind_pairs_are_checked_at_declaration_and_use() {
+    let draft = draft_source();
+    let duplicate = draft.replace(
+        "component WordField(",
+        "component WordField:\n  view:\n    text \"first\"\ncomponent WordField(",
+    );
+    assert_eq!(
+        contract::compile(&duplicate).unwrap_err().id,
+        "syntax-duplicate-declaration"
+    );
+    let pair = "bind value = edit";
+    for (from, to, expected) in [
+        (pair, "bind value = edit\n  bind value = edit", "bind"),
+        (pair, "bind missing = edit", "missing"),
+        (pair, "bind value = absent", "absent"),
+        (pair, "bind edit = value", "value prop"),
+        (
+            "WordField(value:",
+            "WordField(bind: string, value:",
+            "Rename",
+        ),
+        (
+            "bind=draft.front)",
+            "bind=draft.front, value=\"x\")",
+            "value",
+        ),
+        ("bind=draft.front)", "edit=flip, bind=draft.front)", "edit"),
+    ] {
+        let source = draft.replace(from, to);
+        let err = contract::compile(&source).unwrap_err();
+        assert!(err.message.contains(expected), "{err}");
+    }
+    for ty in [
+        "action",
+        "action()",
+        "action(number)",
+        "action(string, string)",
+        "string",
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    text "No uses"
+component Field(value: string, edit: {ty}):
+  bind value = edit
+  view:
+    text value
+"#
+        );
+        let err = contract::compile(&source).unwrap_err();
+        assert_eq!(err.span.line, 5, "{err}");
+        assert!(err.message.contains("action(string)"), "{err}");
+    }
+}
+
+#[test]
+fn bind_expands_before_sharing_and_leaves_an_ordinary_bind_prop_alone() {
+    let src = r#"component App:
+  state a = false
+  state b = true
+  view:
+    column:
+      Toggle(bind=a, id="first")
+      Toggle(bind=b, id="second")
+      Caption(bind="unchanged")
+component Toggle(shown: bool, setShown: action(bool), id: string):
+  bind shown = setShown
+  view:
+    button (shown ? "On" : "Off") press=setShown(!shown) testId=id
+component Caption(bind: string):
+  view:
+    text bind testId="caption"
+"#;
+    let (plan, mut r) = boot(src, EmptySource);
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(text_of(&r, "caption"), "unchanged");
+    r.dispatch(view_id(&r, "first"), Event::Press).unwrap();
+    assert_eq!(r.slot("a"), Some(&Value::Bool(true)));
+    assert_eq!(r.slot("b"), Some(&Value::Bool(true)));
+    r.dispatch(view_id(&r, "second"), Event::Press).unwrap();
+    assert_eq!(r.slot("a"), Some(&Value::Bool(true)));
+    assert_eq!(r.slot("b"), Some(&Value::Bool(false)));
 }

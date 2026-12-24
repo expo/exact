@@ -813,11 +813,14 @@ test('a bound field edits the latest draft and keeps the other field', async () 
     await show('cat 猫');
     await click('Flip');
     await show('cat 犬');
-    await edit('Front').fill('dog');
+    await edit('Word').fill('dog');
     await show('dog 犬');
     expect(await edit('Back').inputValue()).toBe('犬');
     await edit('Back').fill('子犬');
     await show('dog 子犬');
     expect(await edit('Front').inputValue()).toBe('dog');
+    await edit('Front').fill('puppy');
+    await show('puppy 子犬');
+    expect(await edit('Word').inputValue()).toBe('puppy');
   });
 }, 20000);

@@ -506,6 +506,8 @@ pub struct Component {
     pub name: String,
     /// `props` (empty for the root).
     pub props: Vec<Param>,
+    /// The optional value and action props supplied by one `bind=` argument.
+    pub binding: Option<Box<BindingPair>>,
     /// `inject` declarations: typed names a use site does not pass — the
     /// nearest enclosing component's `provide` section fills them (LLP 1017
     /// P4a, LLP 1035.005.000 D9).

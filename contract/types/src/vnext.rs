@@ -71,6 +71,7 @@ pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
     }
     for c in file.components.iter().skip(1) {
         let ct = component::check_component(c, types, None, sink);
+        uses::check_binding_pair(c, &ct, sink);
         types.components.push(ct);
     }
 }
