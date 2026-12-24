@@ -47,13 +47,17 @@ pub(crate) fn check(
                 if name == exit {
                     let list = &style.rare.exit_animation;
                     if list.0.iter().any(|a| a.keyframes.has_scale_pair()) {
+                        if census.embed.is_some() {
+                            return Err("A two-factor `scale` exit needs a standalone page. Omit `--embed` or use `animation` on a mounted box.".into());
+                        }
                         if crate::plan::literal_string(plan, b.expr).is_none()
                             || crate::mode::style_binding(plan, &node, StyleId::ExitAnimation)
                                 != Some(id)
                         {
                             return Err("For a two-factor `scale` exit, use one literal `-exact-exit-animation` on the box.".into());
                         }
-                        crate::keyframes::check_exit(plan, site, list)?;
+                        census.motion.exit_fields |=
+                            crate::keyframes::check_exit(plan, site, list)?;
                         census.motion.exits.insert(site, list.css());
                         census
                             .motion
@@ -92,6 +96,7 @@ pub(crate) fn check(
 pub(crate) struct Motion {
     pub(crate) enabled: bool,
     pub(crate) exits: BTreeMap<usize, String>,
+    exit_fields: bool,
     pub(crate) exit_names: std::collections::BTreeSet<String>,
     wasm: bool,
     reorder: bool,
@@ -100,6 +105,12 @@ pub(crate) struct Motion {
 }
 
 impl Motion {
+    pub(crate) fn exit_script(&self, modes: bool) -> String {
+        let script =
+            crate::routes::select_template(include_str!("exit.js"), "fields", self.exit_fields);
+        crate::events::compact_script(&crate::routes::select_template(&script, "modes", modes))
+    }
+
     pub(crate) fn detect(plan: &exact_plan::Plan) -> Self {
         let handles = |event| plan.handlers.iter().any(|h| h.event == event);
         let has_event = plan.handlers.iter().any(|h| is_motion_event(h.event));

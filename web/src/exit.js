@@ -9,20 +9,31 @@ function playExits(parent,rows){
     const {left,top,width,height}=node.getBoundingClientRect();
     if(!width||!height)continue;
     const copy=node.cloneNode(true),css=getComputedStyle(node);
+    /*fields{*/
+    // Cloning a field keeps its edited value. Restore its viewport after layout.
+    const fields='input,textarea';
+    const offsets=Array.from(node.querySelectorAll(fields),field=>[field.scrollLeft,field.scrollTop]);
+    /*}else{*//*}fields*/
     copy.inert=true;
     copy.setAttribute('aria-hidden','true');
     for(const element of [copy,...copy.querySelectorAll('*')]){
       for(const attr of element.getAttributeNames()){
+        if(['data-exact-layout','data-exact-control','data-exact-mode','data-exact-ink'].includes(attr))continue;
         if(attr.startsWith('data-')||['id','name','form','autofocus'].includes(attr))element.removeAttribute(attr);
       }
     }
+    /*modes{*/
+    for(const name of css)if(name.startsWith('--exact-mode-'))copy.style.setProperty(name,css.getPropertyValue(name));
+    /*}else{*//*}modes*/
+    for(const name of ['font','lineHeight','color','colorScheme','direction','textAlign',
+                       'letterSpacing','wordSpacing','whiteSpace'])copy.style[name]=css[name];
     Object.assign(copy.style,{
       position:'fixed',margin:0,inset:'auto',left:left+'px',top:top+'px',
       boxSizing:'border-box',width:width+'px',height:height+'px',
-      font:css.font,color:css.color,direction:css.direction,pointerEvents:'none',
-      transition:'none',animation
+      pointerEvents:'none',transition:'none',animation
     });
     document.documentElement.append(copy);
+    /*fields{*/copy.querySelectorAll(fields).forEach((field,i)=>field.scroll(...offsets[i]));/*}else{*//*}fields*/
     function retire(){
       copy.remove();
       reduced.removeEventListener('change',retire);

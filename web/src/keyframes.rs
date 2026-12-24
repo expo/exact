@@ -54,8 +54,8 @@ pub(crate) fn stylesheet(plan: &Plan) -> String {
 }
 
 // Copying a live surface could start a second player, frame or module.
-// A plain box can leave a passive copy outside the reconciled tree.
-pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<(), String> {
+// A plain box can leave a passive copy. Report whether it needs field scroll offsets.
+pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<bool, String> {
     use exact_kernel_style::NodeType;
     use exact_motion::Property;
     use exact_plan::{NodesId, RegionKind};
@@ -88,13 +88,17 @@ pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<
             b.kind == BindingKind::Style
                 && match StyleId::from_bit(b.id.into()) {
                     Some(Scale | Rotate | Translate | Animation) => true,
-                    Some(OverflowX | OverflowY | ClipPath | Opacity) => id != root,
+                    Some(
+                        OverflowX | OverflowY | ClipPath | Opacity | MaskImage | Filter
+                        | BackdropFilter,
+                    ) => id != root,
                     _ => false,
                 }
         }) {
-            return Err("Use a two-factor `scale` exit on an untransformed box outside animated, translucent or clipped containers.".into());
+            return Err("Use a two-factor `scale` exit on an untransformed box outside animated, translucent, clipped, masked or filtered containers.".into());
         }
     }
+    let mut fields = false;
     let mut pending = vec![root];
     while let Some(id) = pending.pop() {
         let n = plan.node(id);
@@ -103,9 +107,11 @@ pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<
         use NodeType::*;
         let plain = match (NodeType::from_wire(n.node_type), tag.as_str()) {
             (Some(View), "div") => true,
-            (Some(Text), "div" | "span")
-            | (Some(Pressable | Control), "button")
-            | (Some(TextInput), "input" | "textarea") => id != root,
+            (Some(Text), "div" | "span") | (Some(Pressable | Control), "button") => id != root,
+            (Some(TextInput), "input" | "textarea") => {
+                fields = true;
+                id != root
+            }
             _ => false,
         };
         if !plain
@@ -117,5 +123,5 @@ pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<
         }
         pending.extend(plan.nodes_at(parent, n.arm).map(|(i, _)| NodesId(i as u32)));
     }
-    Ok(())
+    Ok(fields)
 }

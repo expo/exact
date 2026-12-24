@@ -170,7 +170,7 @@ component App:
           button "Send" press=start
 ```
 
-Use a literal exit on a plain box directly inside an outer `if` on an interactive page without a router. Keep the box and its parents free of other animations and transforms. Avoid parents that clip or set opacity. The exit can animate `scale` and `opacity` and needs at least one stop with unequal scale factors. The box can contain plain boxes, text, buttons and text fields. Use `animation` for a box that stays mounted.
+Use a literal exit on a plain box directly inside an outer `if` on a standalone interactive page without a router. Keep the box and its parents free of other animations and transforms. Avoid parents that clip, mask, filter or set opacity. The exit can animate `scale` and `opacity` and needs at least one stop with unequal scale factors. The box can contain plain boxes, text, buttons and text fields. Use `animation` for a box that stays mounted.
 
 ## Press feedback
 

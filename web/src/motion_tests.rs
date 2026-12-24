@@ -277,12 +277,22 @@ component App:
         "literal",
     );
     refuses_motion(&source.replace("opacity=0", "rotate=90"), "opacity");
-    refuses_motion(
-        &source.replace("column:", "column scale=2:"),
-        "untransformed",
-    );
+    for style in [
+        "scale=2",
+        r#"mask-image="linear-gradient(#000, transparent)""#,
+        r#"filter="blur(4px)""#,
+        r#"backdrop-filter="blur(4px)""#,
+    ] {
+        refuses_motion(
+            &source.replace("column:", &format!("column {style}:")),
+            "untransformed",
+        );
+    }
     refuses_motion(
         &source.replace("box -exact", "text \"Caption\" -exact"),
         "plain box",
     );
+    let result = crate::build_embed(&request, &Default::default());
+    assert_eq!(result.exit_code, 1);
+    assert!(result.findings[0].message.contains("--embed"));
 }

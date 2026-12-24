@@ -15,10 +15,12 @@ component App:
     box width=300 height=80 testId="mark" animation="fade 1s linear both paused"
 `;
 
-const swap = `keyframes shrink:
+const shrink = `keyframes shrink:
   from scale=1 opacity=1
   to scale="0.4 0.55" opacity=0
-component App:
+`;
+// The long list selects positional adoption on release pages.
+const swap = shrink + `component App:
   state calling = false
   action toggle:
     calling = !calling
@@ -31,7 +33,61 @@ component App:
         row width=300 height=80 testId="composer" align-items="center" gap=8 -exact-exit-animation="shrink 200ms linear both":
           text "Draft"
           button "Send" press=toggle width=56 height=32
+      for i in range(50) key=i:
+        text \`Row \${i}\`
 `;
+
+// With a viewport subscription, a passive subtree can skip its first patch.
+const passive = swap.replace('component App:', 'type Media = { prefersReducedMotion: bool }\ncomponent App:')
+  .replace('  state calling', '  resource media = exactViewport() as shape Media\n  state calling')
+  .replace('button "Send" press=toggle', 'text "Send"')
+  .replace('      for i', '      if media.prefersReducedMotion:\n        text "Reduce"\n      for i');
+
+const fields = shrink + `component App:
+  state warm = true
+  state shown = true
+  action flip:
+    warm = !warm
+  action hide:
+    shown = false
+  view:
+    column letter-spacing=3 text-align="right" -exact-mode=(warm ? "tone=warm" : "tone=cool"):
+      button "Call" testId="call" press=hide
+      if shown:
+        row width=300 height=80 background-color="draft.ink" testId="composer" -exact-exit-animation="shrink 200ms linear both":
+          textarea aria-label="Message" width=100 height=40
+          input aria-label="Note" width=80 placeholder="Note":
+            ::placeholder:
+              color="#123456"
+          button blur=flip press=hide appearance="none" width=56 height=32 padding=6:
+            text "Send"
+`;
+
+async function checkFields(page) {
+  await page.locator('textarea').fill('One\nTwo\nThree\nFour\nFive');
+  await page.locator('input').fill('A long note that scrolls horizontally');
+  const [before, after] = await page.getByTestId('composer').evaluate(row => {
+    const read = node => {
+      const style = getComputedStyle(node), send = node.querySelector('button');
+      const area = node.querySelector('textarea'), input = node.querySelector('input');
+      return [area.scrollTop, input.scrollLeft, area.value, input.value, send.offsetWidth,
+        send.offsetHeight, getComputedStyle(input, '::placeholder').color,
+        style.letterSpacing, style.textAlign, style.backgroundColor];
+    };
+    row.querySelector('textarea').scrollTop = 500;
+    row.querySelector('input').scrollLeft = 500;
+    const live = read(row);
+    document.querySelector('[data-testid=call]').click();
+    const [exit] = document.getAnimations();
+    exit.pause();
+    exit.currentTime = 0;
+    return [live, read(exit.effect.target)];
+  });
+  expect(before[0]).toBeGreaterThan(0);
+  expect(before[1]).toBeGreaterThan(0);
+  expect(before.at(-1)).toBe('rgb(153, 51, 17)');
+  expect(after).toEqual(before);
+}
 
 async function checkSwap(page) {
   const call = page.getByTestId('call');
@@ -45,7 +101,7 @@ async function checkSwap(page) {
     return [0, 100, 200].map(ms => {
       exit.currentTime = ms;
       const {x, y, width, height} = copy.getBoundingClientRect();
-      const send = copy.querySelector('button').getBoundingClientRect();
+      const send = copy.lastElementChild.getBoundingClientRect();
       return [x + width / 2, y + height / 2, width, height, send.width, send.height,
         Number(getComputedStyle(copy).opacity), copy.textContent];
     });
@@ -153,7 +209,15 @@ test('the browser runs the document’s selected keyframes and changes animation
     browser = await suiteBrowser();
     const live = readFileSync(resolve(root, 'contract/corpus/keyframes.contract'), 'utf8');
     const cli = webPublisher(process.env.EXACT_BIN);
-    for (const [name, source] of [['live', live], ['still', still], ['swap', swap], ['scroll', scroll], ['view', view]]) {
+    for (const [name, source] of [['live', live], ['still', still], ['swap', swap], ['passive', passive],
+      ['scroll', scroll], ['view', view], ['fields', fields]]) {
+      if (name === 'fields') writeFileSync(resolve(app, 'app.forma'), `forma composer
+axes
+  tone = cool | warm
+theme
+  draft.ink = #225577
+    when tone=warm: #993311
+`);
       writeFileSync(resolve(app, 'app.contract'), unused + source);
       for (const dev of [false, true]) {
         site = resolve(app, name + (dev ? '-dev' : '-release'));
@@ -167,7 +231,9 @@ test('the browser runs the document’s selected keyframes and changes animation
           const names = await page.evaluate(() => Array.from(document.styleSheets)
             .flatMap(sheet => Array.from(sheet.cssRules))
             .filter(rule => rule instanceof CSSKeyframesRule).map(rule => rule.name));
-          if (name === 'swap') {
+          if (name === 'fields') {
+            await checkFields(page);
+          } else if (name === 'swap' || name === 'passive') {
             expect(names).toEqual(['shrink']);
             await checkSwap(page);
           } else if (name === 'view') {
