@@ -70,6 +70,19 @@ MainActor.assumeIsolated {
   scene.nodes[2]!.generation += 1
   scene.nodes[3]!.text = "New row"
   check([])
+  scene.nodes[7] = .init(role: .log, parent: 1)
+  scene.nodes[8] = .init(text: "Ana: Hello", parent: 7)
+  revision.roles = [.init(node: 7)]
+  check([])
+  scene.nodes[9] = .init(text: "Ben: Lunch?", parent: 7)
+  check(["Ben: Lunch?"])
+  scene.nodes[8] = nil
+  check([])
+  scene.nodes[3]!.text = "Two"
+  scene.nodes[10] = .init(text: "tasks", parent: 2)
+  check(["Two tasks!"])
+  scene.nodes[10]!.text = "notes"
+  check(["Two notes!"])
   precondition(scene.scans == 1)
   check([], listening: false)
   scene.nodes[3]!.text = "Unobserved"

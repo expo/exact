@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor struct MacLiveRegions {
-  private var previous: [UInt32: (generation: UInt32, text: String)]?
+  private var previous: [UInt32: (generation: UInt32, texts: [UInt32: String])]?
 
   mutating func applied(_ host: SessionView, _ revision: Revision) {
     guard let scene = host.snapshot else { return }
@@ -30,19 +30,23 @@ import AppKit
     } else {
       candidates = Set(scene.all)
     }
-    var current: [UInt32: (generation: UInt32, text: String)] = [:]
+    var current: [UInt32: (generation: UInt32, texts: [UInt32: String])] = [:]
     var changes: [(UInt32, String, NSAccessibilityPriorityLevel)] = []
     for id in candidates {
       guard let node = scene.node(id), let priority = scene.livePriority(id) else { continue }
-      let text = scene.announcementText(id)
-      current[id] = (node.generation, text)
-      guard let previous, !text.isEmpty else { continue }
+      let texts = scene.announcementTexts(id)
+      current[id] = (node.generation, Dictionary(uniqueKeysWithValues: texts))
+      guard let previous else { continue }
+      var added = texts
       if let old = previous[id], old.generation == node.generation {
-        if text == old.text { continue }
+        added = texts.filter { old.texts[$0.0] != $0.1 }
       } else if scene.role(id) != .alert {
         continue
       }
-      changes.append((id, text, priority))
+      guard !added.isEmpty else { continue }
+      // ARIA makes an alert and a status atomic. A log speaks only its new lines.
+      if [.alert, .status].contains(scene.role(id)) { added = texts }
+      changes.append((id, added.map(\.1).joined(separator: " "), priority))
     }
     previous = current
     changes.sort { (scene.place($0.0) ?? .max) < (scene.place($1.0) ?? .max) }
@@ -63,14 +67,14 @@ extension Snapshot {
     }
   }
 
-  fileprivate func announcementText(_ id: UInt32) -> String {
+  fileprivate func announcementTexts(_ id: UInt32) -> [(UInt32, String)] {
     var ancestor = parent(id)
     while let next = UInt32(exactly: ancestor) {
-      if displayNone(next) { return "" }
+      if displayNone(next) { return [] }
       ancestor = parent(next)
     }
     var pending = [id]
-    var parts: [String] = []
+    var parts: [(UInt32, String)] = []
     while let child = pending.popLast() {
       guard !isAccessibilityHidden(child), !displayNone(child) else { continue }
       guard node(child)?.kind != SceneKind.field.rawValue else { continue }
@@ -84,9 +88,9 @@ extension Snapshot {
       if part.isEmpty {
         pending.append(contentsOf: children(child).reversed())
       } else {
-        parts.append(part)
+        parts.append((child, part))
       }
     }
-    return parts.joined(separator: " ")
+    return parts
   }
 }
