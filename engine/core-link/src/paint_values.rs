@@ -181,6 +181,66 @@ pub fn animation_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '_ {
     active_bindings(p, &[StyleId::Animation, StyleId::ExitAnimation])
 }
 
+pub(super) fn timeline(
+    p: &Plan,
+    binding: &BindingsRow,
+    value: &Value,
+) -> Option<super::super::paint::Timeline> {
+    use super::super::paint::Timeline;
+    use exact_kernel_style::timeline::{self, Offset, RangeEdge, TimelineScope};
+    timeline::link();
+    let mut patch = StyleProps::default();
+    let id = super::set_binding_style(&mut patch, binding, value, p).ok()?;
+    let key = |name: &str| {
+        p.strings
+            .iter()
+            .position(|s| s.trim() == name)
+            .map(|i| i as u32 + 1)
+    };
+    Some(match id {
+        StyleId::AnimationTimeline => {
+            let t = &patch.rare.animation_timeline;
+            if t.anonymous().is_some() || t.clock().is_some() {
+                return None;
+            }
+            Timeline::Consumer(match t.name() {
+                Some(n) => key(n)?,
+                None => 0,
+            })
+        }
+        StyleId::ScrollTimelineName => {
+            Timeline::Source(match patch.rare.scroll_timeline_name.0.as_deref() {
+                Some(n) => key(n)?,
+                None => 0,
+            })
+        }
+        StyleId::ScrollTimelineAxis => {
+            Timeline::Horizontal(timeline::reads_x(patch.rare.scroll_timeline_axis))
+        }
+        StyleId::TimelineScope => Timeline::Scope(match &patch.rare.timeline_scope {
+            TimelineScope::None => Box::new([]),
+            TimelineScope::All => Box::new([0]),
+            TimelineScope::Names(names) => names.split(", ").filter_map(key).collect(),
+        }),
+        StyleId::AnimationRange => {
+            let ends = patch
+                .animation_range
+                .0
+                .unwrap_or([RangeEdge::START, RangeEdge::END]);
+            let mut percent = 0;
+            let values = core::array::from_fn(|i| match ends[i].offset {
+                Offset::Px(v) => v.to_bits(),
+                Offset::Percent(v) => {
+                    percent |= 1 << i;
+                    v.to_bits()
+                }
+            });
+            Timeline::Range(values, percent)
+        }
+        _ => return None,
+    })
+}
+
 pub(super) fn parse_keyframe_anim(
     plan: &Plan,
     id: StyleId,
@@ -190,22 +250,13 @@ pub(super) fn parse_keyframe_anim(
 }
 
 pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
-    use std::fmt::Write as _;
     use super::super::paint::AnimEasing;
-    let fmt_easing = |e: &AnimEasing| -> String {
-        match e {
-            AnimEasing::Linear => "exact_core_plan::paint::AnimEasing::Linear".into(),
-            AnimEasing::Ease => "exact_core_plan::paint::AnimEasing::Ease".into(),
-            AnimEasing::EaseIn => "exact_core_plan::paint::AnimEasing::EaseIn".into(),
-            AnimEasing::EaseOut => "exact_core_plan::paint::AnimEasing::EaseOut".into(),
-            AnimEasing::EaseInOut => "exact_core_plan::paint::AnimEasing::EaseInOut".into(),
-            AnimEasing::CubicBezier(pts) => {
-                format!("exact_core_plan::paint::AnimEasing::CubicBezier({pts:?})")
-            }
-            AnimEasing::PiecewiseLinear(stops) => {
-                format!("exact_core_plan::paint::AnimEasing::PiecewiseLinear(Box::new({stops:?}))")
-            }
+    use std::fmt::Write as _;
+    let fmt_easing = |e: &AnimEasing| match e {
+        AnimEasing::PiecewiseLinear(stops) => {
+            format!("exact_core_plan::paint::AnimEasing::PiecewiseLinear(Box::new({stops:?}))")
         }
+        _ => format!("exact_core_plan::paint::AnimEasing::{e:?}"),
     };
     let mut out = String::from("KeyframeAnims(exact_core_plan::paint::AnimList::new(Box::new([");
     for e in list.entries() {
@@ -253,15 +304,7 @@ pub(super) fn parse(
     v: &Value,
     allow_roles: bool,
 ) -> Option<PaintOp> {
-    if matches!(
-        f,
-        PaintField::VectorMetric(_)
-            | PaintField::AnimationTimeline
-            | PaintField::AnimationRange
-            | PaintField::TimelineScope
-            | PaintField::ScrollTimelineName
-            | PaintField::ScrollTimelineAxis
-    ) {
+    if matches!(f, PaintField::VectorMetric(_)) {
         return match super::super::parse_scalar_open(p, b, v)? {
             super::super::Declaration::Paint(op) => Some(op),
             _ => None,

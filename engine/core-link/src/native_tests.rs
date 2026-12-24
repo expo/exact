@@ -619,3 +619,38 @@ fn grouped_header_records_its_named_font_reader() {
     .unwrap();
     assert!(named);
 }
+
+#[test]
+fn ios_scroll_timeline_keeps_point_offsets_and_is_local_to_uikit() {
+    let source = r#"keyframes fade
+  from opacity=0
+  to opacity=1
+component App
+  view
+    column timeline-scope="--swipe"
+      scroll height=100 scroll-timeline="--swipe x"
+        text "Food" animation="fade 1s linear both" animation-timeline="--swipe" animation-range="0px 16px"
+      box animation="fade 1s linear(0, .8 50%, 1) both" animation-timeline="--swipe" animation-range="4px 80%"
+"#;
+    let plan = contract::compile(source).unwrap();
+    admit_ios(&plan, false).unwrap();
+    let links = emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(links.contains("PiecewiseLinear"));
+    for value in [16f32, 4., 80.] {
+        assert!(
+            links.contains(&value.to_bits().to_string()),
+            "missing range edge {value}"
+        );
+    }
+    let mac = emit_appkit(&plan, false, false, true, false).unwrap_err();
+    assert!(
+        mac.contains("animation_timeline") || mac.contains("animation-timeline"),
+        "{mac}"
+    );
+    let view = contract::compile(&source.replace(
+        "animation-timeline=\"--swipe\"",
+        "animation-timeline=\"view()\"",
+    ))
+    .unwrap();
+    assert!(admit_ios(&view, false).is_err());
+}

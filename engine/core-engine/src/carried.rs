@@ -926,21 +926,34 @@ pub(super) fn press_feedback_row(
 }
 
 /// Resolved CSS keyframe animations (`animation` and `-exact-exit-animation`) projected onto
-/// `Table::KeyframeAnim` via compact `EXKA` v1 base64 wire.
+/// `Table::KeyframeAnim` via the `EXKA` wire format.
 #[cfg(exact_native)]
 pub(super) fn keyframe_anim_row(
     node: u32,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
 ) -> Result<Option<(exact_scene::KeyframeAnim, String)>, String> {
     use exact_core_plan::paint::{AnimEasing, AnimEntry};
-    use exact_scene::motion::{anim_flag, encode_base64_wire, WireAnim, WireEasing, WireStop};
+    use exact_scene::motion::{
+        anim_flag, encode_base64_motion, WireAnim, WireEasing, WireStop, WireTimeline,
+    };
     let Some(paint) = paint else {
         return Ok(None);
     };
     let [enter, exit] = &paint.animations;
-    let has_st_source = paint.scroll_timeline_name != 0;
-    let has_st_scope = paint.timeline_scope != 0;
-    if enter.is_empty() && exit.is_empty() && !has_st_source && !has_st_scope {
+    let t = &paint.timeline;
+    let timeline = (t.source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
+        .then(|| {
+            let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
+            WireTimeline {
+                source: t.source,
+                horizontal: t.horizontal,
+                scope: t.scope.to_vec(),
+                consumer: t.consumer,
+                range,
+                percent_mask,
+            }
+        });
+    if enter.is_empty() && exit.is_empty() && timeline.is_none() {
         return Ok(None);
     }
     let map_easing = |e: &AnimEasing| match e {
@@ -962,11 +975,7 @@ pub(super) fn keyframe_anim_row(
                 .collect(),
         ),
     };
-    let st_binding = (paint.animation_timeline != 0).then(|| {
-        let [r0, r1] = paint.animation_range.unwrap_or([0.0, 1.0]);
-        (paint.animation_timeline, r0, r1)
-    });
-    let map_entries = |slice: &[AnimEntry], bind: Option<(u32, f32, f32)>| -> Vec<WireAnim> {
+    let map_entries = |slice: &[AnimEntry]| -> Vec<WireAnim> {
         slice
             .iter()
             .map(|e| WireAnim {
@@ -992,45 +1001,14 @@ pub(super) fn keyframe_anim_row(
                         background: s.background,
                     })
                     .collect(),
-                scroll_timeline: bind,
             })
             .collect()
     };
-    let mut enter_wire = map_entries(enter, st_binding);
-    if has_st_source && enter_wire.len() < exact_scene::motion::MAX_ANIMS {
-        enter_wire.push(WireAnim {
-            name: "__exact_st_src__".into(),
-            duration_ms: 0.0,
-            delay_ms: 0.0,
-            iterations: 0.0,
-            infinite: false,
-            paused: true,
-            direction: 0,
-            fill_mode: 0,
-            easing: WireEasing::Linear,
-            stops: Vec::new(),
-            scroll_timeline: Some((paint.scroll_timeline_name, f32::from(paint.scroll_timeline_axis), 0.0)),
-        });
-    }
-    if has_st_scope && enter_wire.len() < exact_scene::motion::MAX_ANIMS {
-        enter_wire.push(WireAnim {
-            name: "__exact_st_scope__".into(),
-            duration_ms: 0.0,
-            delay_ms: 0.0,
-            iterations: 0.0,
-            infinite: false,
-            paused: true,
-            direction: 0,
-            fill_mode: 0,
-            easing: WireEasing::Linear,
-            stops: Vec::new(),
-            scroll_timeline: Some((paint.timeline_scope, 0.0, 0.0)),
-        });
-    }
-    let exit_wire = map_entries(exit, None);
+    let enter_wire = map_entries(enter);
+    let exit_wire = map_entries(exit);
     let flags = u32::from(!enter_wire.is_empty()) * anim_flag::HAS_ENTER
         | u32::from(!exit_wire.is_empty()) * anim_flag::HAS_EXIT;
-    let wire = encode_base64_wire(&enter_wire, &exit_wire)
+    let wire = encode_base64_motion(&enter_wire, &exit_wire, timeline.as_ref())
         .map_err(|e| format!("node {node} keyframe animation wire encoding failed: {e}"))?;
     Ok(Some((exact_scene::KeyframeAnim::new(node, flags), wire)))
 }

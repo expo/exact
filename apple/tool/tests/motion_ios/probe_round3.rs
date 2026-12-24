@@ -51,7 +51,6 @@ pub(crate) fn swift_checks() -> String {
                         background: None,
                     },
                 ],
-                scroll_timeline: None,
             },
             WireAnim {
                 name: "fastOp".into(),
@@ -64,7 +63,6 @@ pub(crate) fn swift_checks() -> String {
                 fill_mode: 3,
                 easing: WireEasing::Linear,
                 stops: vec![op_stop(0.0, 0.0), op_stop(1.0, 0.9)],
-                scroll_timeline: None,
             },
         ],
         &[],
@@ -102,7 +100,6 @@ pub(crate) fn swift_checks() -> String {
                     background: None,
                 },
             ],
-            scroll_timeline: None,
         }],
         &[],
     );
@@ -139,7 +136,6 @@ pub(crate) fn swift_checks() -> String {
                     background: Some([0x0000_ffff, 0xffff_00ff]),
                 },
             ],
-            scroll_timeline: None,
         }],
         &[],
     );
@@ -157,7 +153,6 @@ pub(crate) fn swift_checks() -> String {
             fill_mode: 3,
             easing: WireEasing::Linear,
             stops: vec![op_stop(0.0, 0.2), op_stop(1.0, 0.8)],
-            scroll_timeline: None,
         }],
         &[],
     );
@@ -173,7 +168,6 @@ pub(crate) fn swift_checks() -> String {
             fill_mode: 1,
             easing: WireEasing::Linear,
             stops: vec![op_stop(0.0, 0.2), op_stop(1.0, 0.8)],
-            scroll_timeline: None,
         }],
         &[],
     );
@@ -192,7 +186,6 @@ pub(crate) fn swift_checks() -> String {
             fill_mode: 3,
             easing: WireEasing::Linear,
             stops: vec![op_stop(0.0, 0.2), op_stop(1.0, 0.8)],
-            scroll_timeline: None,
         }],
     );
 
@@ -229,7 +222,6 @@ pub(crate) fn swift_checks() -> String {
                     background: Some([0x0000_ffff, 0x0000_ffff]),
                 },
             ],
-            scroll_timeline: None,
         }],
         &[],
     );
@@ -266,7 +258,6 @@ pub(crate) fn swift_checks() -> String {
                     background: None,
                 },
             ],
-            scroll_timeline: None,
         }],
         &[],
     );
@@ -304,7 +295,6 @@ pub(crate) fn swift_checks() -> String {
                         background: Some([0x0000_ffff, 0x0000_ffff]),
                     },
                 ],
-                scroll_timeline: None,
             },
             WireAnim {
                 name: "r4RunRot".into(),
@@ -336,7 +326,6 @@ pub(crate) fn swift_checks() -> String {
                         background: None,
                     },
                 ],
-                scroll_timeline: None,
             },
         ],
         &[],
@@ -357,7 +346,6 @@ pub(crate) fn swift_checks() -> String {
                 fill_mode: 3,
                 easing: WireEasing::Linear,
                 stops: vec![op_stop(0.0, 0.3), op_stop(1.0, 0.0)],
-                scroll_timeline: None,
             },
             WireAnim {
                 name: "exBack".into(),
@@ -389,7 +377,6 @@ pub(crate) fn swift_checks() -> String {
                         background: None,
                     },
                 ],
-                scroll_timeline: None,
             },
             WireAnim {
                 name: "exFwd".into(),
@@ -421,7 +408,6 @@ pub(crate) fn swift_checks() -> String {
                         background: None,
                     },
                 ],
-                scroll_timeline: None,
             },
         ],
     );
@@ -441,7 +427,6 @@ pub(crate) fn swift_checks() -> String {
                 fill_mode: 3,
                 easing: WireEasing::Linear,
                 stops: vec![op_stop(0.0, 0.2), op_stop(1.0, 0.8)],
-                scroll_timeline: None,
             },
             WireAnim {
                 name: "exGrow".into(),
@@ -473,7 +458,6 @@ pub(crate) fn swift_checks() -> String {
                         background: None,
                     },
                 ],
-                scroll_timeline: None,
             },
         ],
     );
@@ -511,7 +495,6 @@ pub(crate) fn swift_checks() -> String {
                         background: None,
                     },
                 ],
-                scroll_timeline: None,
             },
             WireAnim {
                 name: "pausedOp".into(),
@@ -524,7 +507,6 @@ pub(crate) fn swift_checks() -> String {
                 fill_mode: 0,
                 easing: WireEasing::Linear,
                 stops: vec![op_stop(0.0, 0.2), op_stop(1.0, 0.8)],
-                scroll_timeline: None,
             },
         ],
         &[],
@@ -563,7 +545,6 @@ pub(crate) fn swift_checks() -> String {
                         background: None,
                     },
                 ],
-                scroll_timeline: None,
             },
             WireAnim {
                 name: "zdBothOp".into(),
@@ -576,7 +557,6 @@ pub(crate) fn swift_checks() -> String {
                 fill_mode: 3,
                 easing: WireEasing::Linear,
                 stops: vec![op_stop(0.0, 0.2), op_stop(1.0, 0.8)],
-                scroll_timeline: None,
             },
         ],
         &[],
@@ -596,7 +576,6 @@ pub(crate) fn swift_checks() -> String {
                 fill_mode: 3,
                 easing: WireEasing::Linear,
                 stops: vec![op_stop(0.0, 0.0), op_stop(1.0, 0.4)],
-                scroll_timeline: None,
             },
             WireAnim {
                 name: "tempBackwards".into(),
@@ -609,7 +588,6 @@ pub(crate) fn swift_checks() -> String {
                 fill_mode: 2,
                 easing: WireEasing::Linear,
                 stops: vec![op_stop(0.0, 0.2), op_stop(1.0, 0.8)],
-                scroll_timeline: None,
             },
         ],
         &[],
@@ -629,7 +607,6 @@ pub(crate) fn swift_checks() -> String {
                 fill_mode: 1,
                 easing: WireEasing::Linear,
                 stops: vec![op_stop(0.0, 0.1), op_stop(1.0, 0.75)],
-                scroll_timeline: None,
             },
             WireAnim {
                 name: "loopPct".into(),
@@ -661,7 +638,6 @@ pub(crate) fn swift_checks() -> String {
                         background: None,
                     },
                 ],
-                scroll_timeline: None,
             },
         ],
         &[],
@@ -681,7 +657,6 @@ pub(crate) fn swift_checks() -> String {
                 fill_mode: 1,
                 easing: WireEasing::Linear,
                 stops: vec![op_stop(0.0, 0.1), op_stop(1.0, 0.75)],
-                scroll_timeline: None,
             },
             WireAnim {
                 name: "loopBg".into(),
@@ -713,7 +688,6 @@ pub(crate) fn swift_checks() -> String {
                         background: Some([0x0000_ffff, 0xffff_00ff]),
                     },
                 ],
-                scroll_timeline: None,
             },
         ],
         &[],

@@ -1,4 +1,4 @@
-//! Generates fail-closed `EXKA` v1 keyframe animation wire codecs and press-feedback flag
+//! Generates fail-closed `EXKA` keyframe animation wire codecs and press-feedback flag
 //! constants for Rust and Swift from `scene/tables/motion.json` (`LLP 1055` D5, `LLP 1063`,
 //! `P11`, `P15`).
 use serde_json::Value;
@@ -19,7 +19,8 @@ struct MotionSpec {
     anim_has_exit: u32,
     entry_infinite: u8,
     entry_paused: u8,
-    entry_has_scroll_timeline: u8,
+    timeline_version: u8,
+    max_linear_stops: u8,
     prop_opacity: u8,
     prop_translate: u8,
     prop_scale: u8,
@@ -59,7 +60,20 @@ fn parse_spec(table: &Value) -> MotionSpec {
         table["easing_kinds"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
     assert_eq!(
         easing_kinds,
-        ["linear", "ease", "ease_in", "ease_out", "ease_in_out", "cubic_bezier", "piecewise_linear"]
+        [
+            "linear",
+            "ease",
+            "ease_in",
+            "ease_out",
+            "ease_in_out",
+            "cubic_bezier",
+            "piecewise_linear"
+        ]
+    );
+    let timeline = table["timeline"].as_array().unwrap();
+    assert_eq!(
+        timeline.iter().map(|row| row[1].as_str().unwrap()).collect::<Vec<_>>(),
+        ["u32", "u32", "u8", "u8", "f32", "f32", "u16", "u32[scope_count]"]
     );
     MotionSpec {
         magic_bytes,
@@ -76,7 +90,8 @@ fn parse_spec(table: &Value) -> MotionSpec {
         anim_has_exit: table["anim_flags"]["has_exit"].as_u64().unwrap() as u32,
         entry_infinite: table["entry_flags"]["infinite"].as_u64().unwrap() as u8,
         entry_paused: table["entry_flags"]["paused"].as_u64().unwrap() as u8,
-        entry_has_scroll_timeline: table["entry_flags"]["has_scroll_timeline"].as_u64().unwrap() as u8,
+        timeline_version: table["timeline_version"].as_u64().unwrap() as u8,
+        max_linear_stops: table["max_linear_stops"].as_u64().unwrap() as u8,
         prop_opacity: table["prop_mask"]["opacity"].as_u64().unwrap() as u8,
         prop_translate: table["prop_mask"]["translate"].as_u64().unwrap() as u8,
         prop_scale: table["prop_mask"]["scale"].as_u64().unwrap() as u8,
@@ -93,7 +108,7 @@ pub(super) fn generate(table: &Value) -> (String, String) {
 
 fn generate_rust(s: &MotionSpec) -> String {
     let [m0, m1, m2, m3] = s.magic_bytes;
-    let entry_valid = s.entry_infinite | s.entry_paused | s.entry_has_scroll_timeline;
+    let entry_valid = s.entry_infinite | s.entry_paused;
     let prop_valid =
         s.prop_opacity | s.prop_translate | s.prop_scale | s.prop_rotate | s.prop_background;
     let mut out = String::new();
@@ -124,7 +139,8 @@ pub const MAX_FILL_MODE: u8 = {max_fill_mode};
 
 pub const ENTRY_INFINITE: u8 = {entry_infinite};
 pub const ENTRY_PAUSED: u8 = {entry_paused};
-pub const ENTRY_HAS_SCROLL_TIMELINE: u8 = {entry_has_scroll_timeline};
+pub const TIMELINE_VERSION: u8 = {timeline_version};
+pub const MAX_LINEAR_STOPS: usize = {max_linear_stops};
 pub const ENTRY_VALID_MASK: u8 = {entry_valid};
 
 pub const PROP_OPACITY: u8 = {prop_opacity};
@@ -169,10 +185,28 @@ pub struct WireAnim {{
     pub fill_mode: u8,
     pub easing: WireEasing,
     pub stops: Vec<WireStop>,
-    /// Scroll-timeline binding: `(timeline_name_hash_fnv1a32, range_start_pct_0_1, range_end_pct_0_1)`.
-    /// A sentinel entry with `name == "__exact_st_src__"` declares a scroller source (`timeline_name_hash`, axis `0=y,1=x`).
-    /// A sentinel entry with `name == "__exact_st_scope__"` declares a timeline-scope (`timeline_name_hash`).
-    pub scroll_timeline: Option<(u32, f32, f32)>,
+}}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WireTimeline {{
+    pub source: u32,
+    pub consumer: u32,
+    pub horizontal: bool,
+    pub percent_mask: u8,
+    pub range: [f32; 2],
+    pub scope: Vec<u32>,
+}}
+
+impl WireTimeline {{
+    fn validate(&self) -> Result<(), &'static str> {{
+        if self.percent_mask > 3 || !self.range.iter().all(|x| x.is_finite())
+            || (self.source == 0 && self.consumer == 0 && self.scope.is_empty())
+            || (self.scope.len() > 1 && self.scope.contains(&0))
+        {{
+            return Err("invalid animation timeline");
+        }}
+        Ok(())
+    }}
 }}
 
 fn validate_easing(e: &WireEasing) -> Result<(), &'static str> {{
@@ -186,7 +220,7 @@ fn validate_easing(e: &WireEasing) -> Result<(), &'static str> {{
             }}
         }}
         WireEasing::PiecewiseLinear(stops) => {{
-            if stops.len() < 2 || stops.len() > 64 {{
+            if !(2..=MAX_LINEAR_STOPS).contains(&stops.len()) {{
                 return Err("invalid piecewise-linear stop count");
             }}
             let mut prev = 0.0f32;
@@ -222,11 +256,6 @@ fn validate_anim(a: &WireAnim) -> Result<(), &'static str> {{
         return Err("invalid animation fill mode");
     }}
     validate_easing(&a.easing)?;
-    if let Some((_, r0, r1)) = a.scroll_timeline {{
-        if !r0.is_finite() || !r1.is_finite() {{
-            return Err("non-finite scroll timeline range");
-        }}
-    }}
     if a.stops.len() > MAX_STOPS {{
         return Err("too many keyframe stops");
     }}
@@ -310,15 +339,9 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
     out.push(a.direction);
     out.push(a.fill_mode);
     let flags = (if a.infinite {{ ENTRY_INFINITE }} else {{ 0 }})
-        | (if a.paused {{ ENTRY_PAUSED }} else {{ 0 }})
-        | (if a.scroll_timeline.is_some() {{ ENTRY_HAS_SCROLL_TIMELINE }} else {{ 0 }});
+        | (if a.paused {{ ENTRY_PAUSED }} else {{ 0 }});
     out.push(flags);
     push_easing(out, &a.easing);
-    if let Some((hash, r0, r1)) = a.scroll_timeline {{
-        push_u32(out, hash);
-        push_f32(out, r0);
-        push_f32(out, r1);
-    }}
     out.push(a.stops.len() as u8);
     for stop in &a.stops {{
         push_f32(out, stop.offset);
@@ -370,14 +393,29 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
 }}
 
 pub fn encode_wire(enter: &[WireAnim], exit: &[WireAnim]) -> Result<Vec<u8>, &'static str> {{
+    encode_motion(enter, exit, None)
+}}
+
+pub fn encode_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&WireTimeline>) -> Result<Vec<u8>, &'static str> {{
     if enter.len() > MAX_ANIMS || exit.len() > MAX_ANIMS {{
         return Err("too many animations");
     }}
     let mut out = Vec::with_capacity(64);
     out.extend_from_slice(&WIRE_MAGIC);
-    out.push(WIRE_VERSION);
+    out.push(if timeline.is_some() {{ TIMELINE_VERSION }} else {{ WIRE_VERSION }});
     out.push(enter.len() as u8);
     out.push(exit.len() as u8);
+    if let Some(t) = timeline {{
+        t.validate()?;
+        push_u32(&mut out, t.source);
+        push_u32(&mut out, t.consumer);
+        out.push(u8::from(t.horizontal));
+        out.push(t.percent_mask);
+        for edge in t.range {{ push_f32(&mut out, edge); }}
+        let count = u16::try_from(t.scope.len()).map_err(|_| "too many timeline names")?;
+        out.extend_from_slice(&count.to_le_bytes());
+        for &id in &t.scope {{ push_u32(&mut out, id); }}
+    }}
     for a in enter {{
         push_anim(&mut out, a)?;
     }}
@@ -487,7 +525,7 @@ impl<'a> WireCursor<'a> {{
             }},
             6 => {{
                 let count = usize::from(self.u8()?);
-                if count < 2 || count > 64 {{
+                if !(2..=MAX_LINEAR_STOPS).contains(&count) {{
                     return Err("invalid piecewise-linear stop count");
                 }}
                 let mut stops = Vec::with_capacity(count);
@@ -514,11 +552,6 @@ impl<'a> WireCursor<'a> {{
             return Err("unknown animation entry flags");
         }}
         let easing = self.easing()?;
-        let scroll_timeline = if (flags & ENTRY_HAS_SCROLL_TIMELINE) != 0 {{
-            Some((self.u32()?, self.f32()?, self.f32()?))
-        }} else {{
-            None
-        }};
         let stop_count = usize::from(self.u8()?);
         if stop_count > MAX_STOPS {{
             return Err("too many keyframe stops");
@@ -569,7 +602,6 @@ impl<'a> WireCursor<'a> {{
             fill_mode,
             easing,
             stops,
-            scroll_timeline,
         }};
         validate_anim(&anim)?;
         Ok(anim)
@@ -580,7 +612,17 @@ pub fn encode_base64_wire(enter: &[WireAnim], exit: &[WireAnim]) -> Result<Strin
     Ok(encode_base64(&encode_wire(enter, exit)?))
 }}
 
-pub fn decode_wire(bytes: &[u8]) -> Result<(Vec<WireAnim>, Vec<WireAnim>), &'static str> {{
+pub fn encode_base64_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&WireTimeline>) -> Result<String, &'static str> {{
+    Ok(encode_base64(&encode_motion(enter, exit, timeline)?))
+}}
+
+pub struct WireMotion {{
+    pub enter: Vec<WireAnim>,
+    pub exit: Vec<WireAnim>,
+    pub timeline: Option<WireTimeline>,
+}}
+
+pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
     if bytes.len() < WIRE_HEADER_BYTES {{
         return Err("truncated motion header");
     }}
@@ -588,7 +630,8 @@ pub fn decode_wire(bytes: &[u8]) -> Result<(Vec<WireAnim>, Vec<WireAnim>), &'sta
     if c.take(4)? != WIRE_MAGIC {{
         return Err("invalid motion magic");
     }}
-    if c.u8()? != WIRE_VERSION {{
+    let version = c.u8()?;
+    if version != WIRE_VERSION && version != TIMELINE_VERSION {{
         return Err("unsupported motion version");
     }}
     let enter_count = usize::from(c.u8()?);
@@ -596,6 +639,22 @@ pub fn decode_wire(bytes: &[u8]) -> Result<(Vec<WireAnim>, Vec<WireAnim>), &'sta
     if enter_count > MAX_ANIMS || exit_count > MAX_ANIMS {{
         return Err("too many animations");
     }}
+    let timeline = if version == TIMELINE_VERSION {{
+        let source = c.u32()?;
+        let consumer = c.u32()?;
+        let horizontal = match c.u8()? {{
+            0 => false,
+            1 => true,
+            _ => return Err("invalid timeline axis"),
+        }};
+        let percent_mask = c.u8()?;
+        let range = [c.f32()?, c.f32()?];
+        let count = usize::from(c.u16()?);
+        let scope = (0..count).map(|_| c.u32()).collect::<Result<Vec<_>, _>>()?;
+        let timeline = WireTimeline {{ source, consumer, horizontal, percent_mask, range, scope }};
+        timeline.validate()?;
+        Some(timeline)
+    }} else {{ None }};
     let mut enter = Vec::with_capacity(enter_count);
     for _ in 0..enter_count {{
         enter.push(c.anim()?);
@@ -607,10 +666,10 @@ pub fn decode_wire(bytes: &[u8]) -> Result<(Vec<WireAnim>, Vec<WireAnim>), &'sta
     if c.1 != bytes.len() {{
         return Err("trailing bytes in motion wire");
     }}
-    Ok((enter, exit))
+    Ok(WireMotion {{ enter, exit, timeline }})
 }}
 
-pub fn decode_base64_wire(wire: &str) -> Result<(Vec<WireAnim>, Vec<WireAnim>), &'static str> {{
+pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
     decode_wire(&decode_base64(wire)?)
 }}"#,
         ver = s.version,
@@ -627,7 +686,8 @@ pub fn decode_base64_wire(wire: &str) -> Result<(Vec<WireAnim>, Vec<WireAnim>), 
         anim_has_exit = s.anim_has_exit,
         entry_infinite = s.entry_infinite,
         entry_paused = s.entry_paused,
-        entry_has_scroll_timeline = s.entry_has_scroll_timeline,
+        timeline_version = s.timeline_version,
+        max_linear_stops = s.max_linear_stops,
         entry_valid = entry_valid,
         prop_opacity = s.prop_opacity,
         prop_translate = s.prop_translate,
@@ -642,7 +702,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<(Vec<WireAnim>, Vec<WireAnim>), 
 
 fn generate_swift(s: &MotionSpec) -> String {
     let [m0, m1, m2, m3] = s.magic_bytes;
-    let entry_valid = s.entry_infinite | s.entry_paused | s.entry_has_scroll_timeline;
+    let entry_valid = s.entry_infinite | s.entry_paused;
     let prop_valid =
         s.prop_opacity | s.prop_translate | s.prop_scale | s.prop_rotate | s.prop_background;
     let mut out = String::new();
@@ -713,11 +773,14 @@ struct MotionAnimSpec: Equatable {{
   let fillMode: UInt8
   let easing: MotionEasingSpec
   let stops: [MotionStopSpec]
-  let scrollTimelineHash: UInt32
-  let scrollRangeStart: Float
-  let scrollRangeEnd: Float
+}}
 
-  var hasScrollTimeline: Bool {{ scrollTimelineHash != 0 }}
+struct MotionTimeline {{
+  let source, consumer: UInt32
+  let horizontal: Bool
+  let percentMask: UInt8
+  let start, end: Float
+  let scope: [UInt32]
 }}
 
 enum MotionWire {{
@@ -730,7 +793,7 @@ enum MotionWire {{
   static let maxFillMode: UInt8 = {max_fill_mode}
   static let entryInfinite: UInt8 = {entry_infinite}
   static let entryPaused: UInt8 = {entry_paused}
-  static let entryHasScrollTimeline: UInt8 = {entry_has_scroll_timeline}
+  static let timelineVersion: UInt8 = {timeline_version}
   static let entryValidMask: UInt8 = {entry_valid}
   static let propOpacity: UInt8 = {prop_opacity}
   static let propTranslate: UInt8 = {prop_translate}
@@ -789,7 +852,7 @@ enum MotionWire {{
         else {{ return nil }}
         return .cubicBezier(x1, y1, x2, y2)
       case 6:
-        guard let count = u8(), count >= 2, count <= 64 else {{ return nil }}
+        guard let count = u8(), count >= 2, count <= {max_linear_stops} else {{ return nil }}
         var stops: [MotionLinearStop] = []
         stops.reserveCapacity(Int(count))
         var prev: Float = 0
@@ -816,15 +879,6 @@ enum MotionWire {{
         let flags = u8(), (flags & ~MotionWire.entryValidMask) == 0,
         let easing = easing()
       else {{ return nil }}
-      var scrollHash: UInt32 = 0
-      var scrollStart: Float = 0
-      var scrollEnd: Float = 1
-      if (flags & MotionWire.entryHasScrollTimeline) != 0 {{
-        guard let h = u32(), let r0 = f32(), let r1 = f32(), r0.isFinite, r1.isFinite else {{ return nil }}
-        scrollHash = h
-        scrollStart = r0
-        scrollEnd = r1
-      }}
       guard let stopCount = u8(), Int(stopCount) <= MotionWire.maxStops else {{ return nil }}
       var stops: [MotionStopSpec] = []
       stops.reserveCapacity(Int(stopCount))
@@ -893,27 +947,39 @@ enum MotionWire {{
         direction: direction,
         fillMode: fillMode,
         easing: easing,
-        stops: stops,
-        scrollTimelineHash: scrollHash,
-        scrollRangeStart: scrollStart,
-        scrollRangeEnd: scrollEnd
+        stops: stops
       )
     }}
   }}
 
-  static func decode(_ wire: String) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec])? {{
+  static func decode(_ wire: String) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec], timeline: MotionTimeline?)? {{
     guard !wire.isEmpty, let data = Data(base64Encoded: wire) else {{ return nil }}
     return decodeBytes([UInt8](data))
   }}
 
-  static func decodeBytes(_ bytes: [UInt8]) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec])? {{
+  static func decodeBytes(_ bytes: [UInt8]) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec], timeline: MotionTimeline?)? {{
     guard bytes.count >= headerBytes else {{ return nil }}
     var cursor = Cursor(bytes: bytes)
     guard let m = cursor.take(4), Array(m) == magic,
-      let v = cursor.u8(), v == version,
+      let v = cursor.u8(), v == version || v == timelineVersion,
       let enterCount = cursor.u8(), Int(enterCount) <= maxAnims,
       let exitCount = cursor.u8(), Int(exitCount) <= maxAnims
     else {{ return nil }}
+    var timeline: MotionTimeline?
+    if v == timelineVersion {{
+      guard let source = cursor.u32(), let consumer = cursor.u32(),
+        let axis = cursor.u8(), axis <= 1, let mask = cursor.u8(), mask <= 3,
+        let start = cursor.f32(), start.isFinite, let end = cursor.f32(), end.isFinite,
+        let count = cursor.u16(), source != 0 || consumer != 0 || count > 0
+      else {{ return nil }}
+      var scope: [UInt32] = []
+      for _ in 0..<count {{
+        guard let id = cursor.u32(), id != 0 || count == 1 else {{ return nil }}
+        scope.append(id)
+      }}
+      timeline = MotionTimeline(source: source, consumer: consumer, horizontal: axis == 1,
+        percentMask: mask, start: start, end: end, scope: scope)
+    }}
     var enter: [MotionAnimSpec] = []
     enter.reserveCapacity(Int(enterCount))
     for _ in 0..<Int(enterCount) {{
@@ -927,7 +993,7 @@ enum MotionWire {{
       exit.append(a)
     }}
     guard cursor.pos == cursor.bytes.count else {{ return nil }}
-    return (enter, exit)
+    return (enter, exit, timeline)
   }}
 }}"#,
         ver = s.version,
@@ -944,7 +1010,8 @@ enum MotionWire {{
         anim_has_exit = s.anim_has_exit,
         entry_infinite = s.entry_infinite,
         entry_paused = s.entry_paused,
-        entry_has_scroll_timeline = s.entry_has_scroll_timeline,
+        timeline_version = s.timeline_version,
+        max_linear_stops = s.max_linear_stops,
         entry_valid = entry_valid,
         prop_opacity = s.prop_opacity,
         prop_translate = s.prop_translate,

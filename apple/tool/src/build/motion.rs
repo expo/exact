@@ -10,8 +10,7 @@ pub(super) const MOTION_HOOKS: &str = "@MainActor @inline(__always) func syncMot
      @MainActor @inline(__always) func resetRecycledMotion(_ view: SessionView, _ id: UInt32, _ child: UIView) { MotionHost.attached(to: view)?.resetRecycled(id, child, on: view) }\n\
      @MainActor @inline(__always) func resetPooledLayerMotion(_ view: SessionView, _ layer: CALayer) { MotionHost.attached(to: view)?.resetPooledLayer(layer) }\n\
      @MainActor @inline(__always) func refreshMotionAppearanceHook(_ view: SessionView) { view.refreshMotionAppearance() }\n\
-     @MainActor @inline(__always) func scrollTimelineMotionHook(_ view: SessionView, _ id: UInt32, _ scroll: UIScrollView) { view.scrollTimelineMoved(id, scroll) }\n\
-     @MainActor @inline(__always) func closeMotionHost(_ view: SessionView) { view.detachMotionHost() }\n";
+     @MainActor @inline(__always) func closeMotionHost(_ view: SessionView) { MotionHost.detach(from: view) }\n";
 
 pub(super) fn presents_transforms(hooks: &SwiftHooks) -> bool {
     hooks.gestures || hooks.transform || hooks.motion || hooks.hatches
@@ -38,6 +37,22 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
 "#];
         hooks.refresh => [super::swift_link::REFRESH_HOOKS];
         hooks.motion => [MOTION_HOOKS];
+        hooks.motion && !hooks.scroll_timelines => [r#"struct ScrollTimelines {
+  func update(_: UInt32, _: MotionTimeline?, _: [MotionAnimSpec]) -> Bool { false }
+  func drives(_: UInt32) -> Bool { false }
+  func remove(_: UInt32) {}
+  func sync(_: MotionHost, _: SessionView) {}
+}
+"#];
+        hooks.scroll_timelines && !hooks.row_recycle && !hooks.snap => [
+            "extension SessionView: UIScrollViewDelegate {}\n"
+        ];
+        hooks.scroll_timelines && !hooks.row_recycle => [r#"extension SessionView {
+  func scrollViewDidScroll(_ scroll: UIScrollView) {
+    scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
+  }
+}
+"#];
         hooks.motion && !hooks.keyframe_shadows => [r#"typealias KeyframePaint = CALayer?
 @_transparent func keyframePaint(_ paint: CALayer?, _: SessionView, _: UInt32) -> KeyframePaint { paint }
 @_transparent func cancelKeyframePaint(_ paint: KeyframePaint, _: String, _ cancel: (CALayer) -> Void) { if let paint { cancel(paint) } }

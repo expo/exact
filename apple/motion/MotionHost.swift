@@ -67,15 +67,8 @@ final class MotionHost: NSObject {
 
   private weak var session: SessionView?
   private var pressStates: [UInt32: PressState] = [:]
+  let timelines = ScrollTimelines()
   private var animStates: [UInt32: AnimState] = [:]
-  private struct ScrollTimelineSource {
-    var hash: UInt32
-    var axisX: Bool
-  }
-  private var scrollSources: [UInt32: ScrollTimelineSource] = [:]
-  private var timelineScopes: [UInt32: UInt32] = [:]
-  private var scrollConsumers: [UInt32: [MotionAnimSpec]] = [:]
-  private var scrollPoses: [UInt32: MotionPose] = [:]
   private struct ExitLayer {
     let layer: CALayer
     weak var predecessor: CALayer?
@@ -133,10 +126,6 @@ final class MotionHost: NSObject {
     host.activeGhosts.removeAll()
     host.pressStates.removeAll()
     host.animStates.removeAll()
-    host.scrollSources.removeAll()
-    host.timelineScopes.removeAll()
-    host.scrollConsumers.removeAll()
-    host.scrollPoses.removeAll()
     host.session = nil
     objc_setAssociatedObject(view, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
@@ -152,40 +141,27 @@ final class MotionHost: NSObject {
   func syncTouched(_ touched: Set<UInt32>, on session: SessionView) {
     self.session = session
     restoreExitOrder()
-    var scrollDirty = false
     for id in touched {
-      if syncKeyframes(id, on: session) { scrollDirty = true }
-      if scrollConsumers[id] != nil || scrollSources[id] != nil { scrollDirty = true }
+      syncKeyframes(id, on: session)
       syncPress(id, on: session)
     }
-    if scrollDirty && !scrollConsumers.isEmpty && !scrollSources.isEmpty {
-      applyAllScrollTimelines(on: session)
-    }
+    timelines.sync(self, session)
   }
 
   func reapplyTransforms(_ revision: SceneRevision, on session: SessionView) {
     self.session = session
-    guard !animStates.isEmpty || !pressStates.isEmpty || !scrollConsumers.isEmpty else { return }
+    guard !animStates.isEmpty || !pressStates.isEmpty else { return }
     var ids = Set<UInt32>()
-    var reapplyScroll = false
     for row in revision.transforms where animStates[row.node] != nil || pressStates[row.node] != nil
     {
       ids.insert(row.node)
-    }
-    if !scrollConsumers.isEmpty {
-      for row in revision.transforms where scrollConsumers[row.node] != nil {
-        reapplyScroll = true
-        break
-      }
     }
     // A gesture can give up a rotated pose without a replacement box row.
     for r in revision.removals
     where r.table == SceneTable.transform.rawValue || r.table == SceneTable.gesture.rawValue {
       let id = UInt32(truncatingIfNeeded: r.key)
       if animStates[id] != nil || pressStates[id] != nil { ids.insert(id) }
-      if scrollConsumers[id] != nil { reapplyScroll = true }
     }
-    if reapplyScroll { applyAllScrollTimelines(on: session) }
     guard !ids.isEmpty else { return }
     for id in ids {
       flushElapsedEnterSpecs(for: id, on: session, reapplyPress: false)
@@ -226,9 +202,7 @@ final class MotionHost: NSObject {
     for id in Array(animStates.keys) {
       syncKeyframes(id, on: session)
     }
-    if !scrollConsumers.isEmpty && !scrollSources.isEmpty {
-      applyAllScrollTimelines(on: session)
-    }
+    timelines.sync(self, session)
     for (id, state) in pressStates where state.isPressed {
       applyPressVisual(id, row: state.row, pressed: true, animated: false, on: session)
     }
@@ -453,6 +427,7 @@ final class MotionHost: NSObject {
 
   func resetRecycled(_ id: UInt32, _ view: UIView, on session: SessionView) {
     self.session = session
+    timelines.remove(id)
     let old = pressStates.removeValue(forKey: id)?.control
     old?.removeTarget(self, action: nil, for: .allEvents)
     if let control = view as? UIControl, control !== old {
@@ -467,10 +442,6 @@ final class MotionHost: NSObject {
       }
       keyframeShadows(session, id).forEach { $0.opacity = 1 }
     }
-    scrollSources.removeValue(forKey: id)
-    timelineScopes.removeValue(forKey: id)
-    scrollConsumers.removeValue(forKey: id)
-    scrollPoses.removeValue(forKey: id)
     clearPaintAnimations(paintLayer)
     pruneGhosts(attachedTo: view.layer, paintLayer: paintLayer)
     withoutMotionActions {
@@ -908,28 +879,23 @@ final class MotionHost: NSObject {
     }
   }
 
-  @discardableResult
-  private func syncKeyframes(_ id: UInt32, on session: SessionView) -> Bool {
+  private func syncKeyframes(_ id: UInt32, on session: SessionView) {
     guard let snapshot = session.snapshot,
       snapshot.row(id, .keyframeanim) as ExactSceneKeyframeAnim? != nil
     else {
-      let hadScroll =
-        scrollSources.removeValue(forKey: id) != nil
-        || timelineScopes.removeValue(forKey: id) != nil
-        || scrollConsumers.removeValue(forKey: id) != nil
       retireKeyframes(id, departing: false, on: session)
-      return hadScroll
+      return
     }
     let wire = stringBytes {
       exact_snapshot_side_text(snapshot.raw, SceneTable.keyframeanim.rawValue, UInt64(id), $0)
     }
-    let rawEnterSpecs: [MotionAnimSpec]
+    let enterSpecs: [MotionAnimSpec]
     let exitSpecs: [MotionAnimSpec]
     let hasPct: Bool
     let hasBgTrack: Bool
     let wireUnchanged: Bool
     if let prev = animStates[id], prev.lastWire == wire {
-      rawEnterSpecs = prev.enterSpecs
+      enterSpecs = prev.enterSpecs
       exitSpecs = prev.exitSpecs
       hasPct = prev.hasPercentTranslate
       hasBgTrack = prev.hasBackgroundTrack
@@ -937,51 +903,21 @@ final class MotionHost: NSObject {
     } else {
       guard let decoded = MotionWire.decode(wire) else {
         retireKeyframes(id, departing: false, on: session)
-        return false
+        return
       }
-      rawEnterSpecs = decoded.enter
+      if timelines.drives(id) { retireKeyframes(id, departing: false, on: session) }
+      let driven = timelines.update(id, decoded.timeline, decoded.enter)
+      enterSpecs = driven ? [] : decoded.enter
       exitSpecs = decoded.exit
-      var src: ScrollTimelineSource?
-      var scopeHash: UInt32 = 0
-      var boundScrollSpecs: [MotionAnimSpec] = []
-      for spec in rawEnterSpecs {
-        if spec.name == "__exact_st_src__", spec.hasScrollTimeline {
-          src = ScrollTimelineSource(hash: spec.scrollTimelineHash, axisX: spec.scrollRangeStart >= 0.5)
-        } else if spec.name == "__exact_st_scope__", spec.hasScrollTimeline {
-          scopeHash = spec.scrollTimelineHash
-        } else if spec.hasScrollTimeline && !spec.stops.isEmpty {
-          boundScrollSpecs.append(spec)
-        }
-      }
-      if let src { scrollSources[id] = src } else { scrollSources.removeValue(forKey: id) }
-      if scopeHash != 0 { timelineScopes[id] = scopeHash } else { timelineScopes.removeValue(forKey: id) }
-      if !boundScrollSpecs.isEmpty {
-        scrollConsumers[id] = boundScrollSpecs
-      } else {
-        scrollConsumers.removeValue(forKey: id)
-        restoreScrollPose(for: id, on: session)
-      }
-      if boundScrollSpecs.isEmpty && exitSpecs.isEmpty
-        && rawEnterSpecs.allSatisfy({ $0.name == "__exact_st_src__" || $0.name == "__exact_st_scope__" })
-      {
-        if let old = animStates.removeValue(forKey: id) {
-          clearEnterAnimations(old, id: id, on: session)
-        }
-        return src != nil || scopeHash != 0
-      }
-      hasPct = rawEnterSpecs.contains { spec in
+      hasPct = enterSpecs.contains { spec in
         spec.stops.contains { s in
           if let t = s.translate { return t.2 != 0 || t.3 != 0 }
           return false
         }
       }
-      hasBgTrack = rawEnterSpecs.contains { spec in spec.stops.contains { $0.background != nil } }
+      hasBgTrack = enterSpecs.contains { spec in spec.stops.contains { $0.background != nil } }
       wireUnchanged = false
     }
-    let enterSpecs = rawEnterSpecs.filter {
-      !$0.hasScrollTimeline && $0.name != "__exact_st_src__" && $0.name != "__exact_st_scope__"
-    }
-    let hasScrollConsumer = scrollConsumers[id] != nil
     let gen = snapshot.node(id)?.generation ?? 0
     let parentId = snapshot.parent(id)
     let view = session.views[id]
@@ -1106,7 +1042,7 @@ final class MotionHost: NSObject {
             }
           }
           reapplyPressedIfNeeded(id, on: session)
-          return hasScrollConsumer
+          return
         } else if !reduced {
           if let primaryBg = paintLayer ?? view?.layer {
             let layers = targetLayers()
@@ -1177,7 +1113,7 @@ final class MotionHost: NSObject {
             existing.committedPose = pose
             animStates[id] = existing
             reapplyPressedIfNeeded(id, on: session)
-            return hasScrollConsumer
+            return
           }
         }
         existing.committedPose = preSupersedePose
@@ -1195,7 +1131,7 @@ final class MotionHost: NSObject {
     nextRunToken &+= 1
     guard let primaryBg = paintLayer ?? view?.layer else {
       animStates[id] = state
-      return hasScrollConsumer
+      return
     }
 
     let rest = basis()
@@ -1220,7 +1156,35 @@ final class MotionHost: NSObject {
     }
 
     animStates[id] = state
-    return hasScrollConsumer
+  }
+
+  func seek(_ id: UInt32, specs: [MotionAnimSpec], progress: Double?, on session: SessionView) {
+    guard let state = animStates[id] else { return }
+    let view = session.views[id]
+    let basis = KeyframeBasis(
+      size: state.lastSize, alpha: CGFloat(state.lastRestingEffect ?? 1),
+      transform: restingTransform(for: id, size: state.lastSize, on: session),
+      background: state.lastRestingBg)
+    var pose = MotionPose()
+    if let progress {
+      for spec in specs {
+        let directed: Double?
+        if state.reducedMotion {
+          directed = spec.fillsAfter ? Self.finalDirectedProgress(spec) : nil
+        } else {
+          let end = max(0, Double(spec.delayMs) / 1000 + spec.activeDuration)
+          let time = spec.infinite ? max(0, Double(spec.delayMs) / 1000) : progress * end
+          directed = Self.directedProgress(spec, atLocalTime: time)
+        }
+        if let directed { pose.merge(sampleSpec(spec, atProgress: directed, basis: basis)) }
+      }
+    }
+    animStates[id]?.committedPose = pose
+    applyPose(
+      pose, replacing: state.committedPose, for: id, view: view,
+      paintLayer: paintLayerFor(id, on: session), restTransform: basis.transform,
+      isDark: state.isDark, on: session)
+    reapplyPressedIfNeeded(id, on: session)
   }
 
   private func clearEnterAnimations(_ state: AnimState, id: UInt32, on session: SessionView) {
@@ -1237,106 +1201,10 @@ final class MotionHost: NSObject {
   }
 
   private func retireKeyframes(_ id: UInt32, departing: Bool, on session: SessionView) {
-    scrollSources.removeValue(forKey: id)
-    timelineScopes.removeValue(forKey: id)
-    scrollConsumers.removeValue(forKey: id)
-    if !departing {
-      restoreScrollPose(for: id, on: session)
-    } else {
-      scrollPoses.removeValue(forKey: id)
-    }
+    timelines.remove(id)
     guard let old = animStates.removeValue(forKey: id) else { return }
     if departing { return }
     clearEnterAnimations(old, id: id, on: session)
-  }
-
-  // MARK: - Scroll-Driven Animations (native UIKit scrollViewDidScroll)
-
-  private func restoreScrollPose(for id: UInt32, on session: SessionView) {
-    guard let oldPose = scrollPoses.removeValue(forKey: id), !oldPose.isEmpty else { return }
-    let view = session.views[id]
-    let paintLayer = paintLayerFor(id, on: session)
-    withoutMotionActions {
-      restoreReleasedChannels(
-        from: oldPose, to: MotionPose(), for: id, view: view, paintLayer: paintLayer, on: session)
-    }
-  }
-
-  private func resolveTimelineScope(for node: UInt32, hash: UInt32, in snapshot: Snapshot) -> UInt32? {
-    var cur = snapshot.parent(node)
-    while cur >= 0 {
-      let cid = UInt32(cur)
-      if timelineScopes[cid] == hash { return cid }
-      if scrollSources[cid]?.hash == hash { return cid }
-      cur = snapshot.parent(cid)
-    }
-    return nil
-  }
-
-  func applyScrollTimeline(scroller id: UInt32, scroll: UIScrollView, on session: SessionView) {
-    guard let src = scrollSources[id], !scrollConsumers.isEmpty, let snapshot = session.snapshot else {
-      return
-    }
-    let inset = scroll.adjustedContentInset
-    let offset: CGFloat
-    let maxScroll: CGFloat
-    if src.axisX {
-      maxScroll = max(0, scroll.contentSize.width + inset.left + inset.right - scroll.bounds.width)
-      let rawX = scroll.contentOffset.x + inset.left
-      offset = scroll.effectiveUserInterfaceLayoutDirection == .rightToLeft ? maxScroll - rawX : rawX
-    } else {
-      offset = scroll.contentOffset.y + inset.top
-      maxScroll = max(0, scroll.contentSize.height + inset.top + inset.bottom - scroll.bounds.height)
-    }
-    let rawProgress: Double = maxScroll > 0 ? min(max(Double(offset / maxScroll), 0.0), 1.0) : 0.0
-    let scrollerScope = resolveTimelineScope(for: id, hash: src.hash, in: snapshot)
-    let expectedOwner = scrollerScope ?? id
-    withoutMotionActions {
-      for (consumerId, specs) in scrollConsumers {
-        guard specs.contains(where: { $0.scrollTimelineHash == src.hash }) else { continue }
-        let consumerOwner = consumerId == expectedOwner ? consumerId : resolveTimelineScope(for: consumerId, hash: src.hash, in: snapshot)
-        guard consumerOwner == expectedOwner else { continue }
-        let view = session.views[consumerId]
-        let paintLayer = paintLayerFor(consumerId, on: session)
-        guard view != nil || paintLayer != nil else { continue }
-        let size = targetBoundsSize(for: consumerId, view: view, on: session)
-        let restTransform = restingTransform(for: consumerId, size: size, on: session)
-        let basis = KeyframeBasis(
-          size: size, alpha: restingAlpha(for: consumerId, on: session),
-          transform: restTransform, background: restingBackgroundPair(for: consumerId, on: session))
-        var pose = MotionPose()
-        for spec in specs where spec.scrollTimelineHash == src.hash {
-          let r0 = Double(spec.scrollRangeStart)
-          let r1 = Double(spec.scrollRangeEnd)
-          let span = r1 - r0
-          let localTime: Double
-          if rawProgress < r0 {
-            localTime = -1.0
-          } else if span <= 0 || rawProgress >= r1 {
-            localTime = Double(spec.durationMs) / 1000.0 + Double(spec.delayMs) / 1000.0
-          } else {
-            let frac = (rawProgress - r0) / span
-            localTime = Double(spec.delayMs) / 1000.0 + frac * (Double(spec.durationMs) / 1000.0)
-          }
-          if let directed = Self.directedProgress(spec, atLocalTime: localTime) {
-            pose.merge(sampleSpec(spec, atProgress: directed, basis: basis))
-          }
-        }
-        let oldPose = scrollPoses[consumerId] ?? MotionPose()
-        scrollPoses[consumerId] = pose
-        applyPose(
-          pose, replacing: oldPose, for: consumerId, view: view, paintLayer: paintLayer,
-          restTransform: restTransform, isDark: isDarkScheme(for: view, on: session), on: session)
-      }
-    }
-  }
-
-  func applyAllScrollTimelines(on session: SessionView) {
-    for id in scrollSources.keys {
-      if let scroll = session.views[id] as? UIScrollView {
-        applyScrollTimeline(scroller: id, scroll: scroll, on: session)
-      }
-    }
   }
 }
 
@@ -1366,13 +1234,5 @@ extension SessionView {
 
   func refreshMotionAppearance() {
     MotionHost.attached(to: self)?.refreshAppearance(on: self)
-  }
-
-  func detachMotionHost() {
-    MotionHost.detach(from: self)
-  }
-
-  func scrollTimelineMoved(_ id: UInt32, _ scroll: UIScrollView) {
-    MotionHost.attached(to: self)?.applyScrollTimeline(scroller: id, scroll: scroll, on: self)
   }
 }

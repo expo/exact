@@ -182,7 +182,9 @@ private func checkThumbnail() {
   precondition(p[0] > 240 && p[2] < 15 && p[4] < 15 && p[6] > 240)
 }
 
+struct MotionLinearStop: Equatable { let input, output: Float }
 enum MotionEasingSpec: Equatable {
+  case piecewiseLinear([MotionLinearStop])
   case linear, ease, easeIn, easeOut, easeInOut
   case cubicBezier(Float, Float, Float, Float)
 }
@@ -216,6 +218,7 @@ private func refEval(_ easing: MotionEasingSpec, _ input: Double) -> Double {
   let x = min(max(input, 0.0), 1.0)
   let pts: (Double, Double, Double, Double)
   switch easing {
+  case .piecewiseLinear: preconditionFailure("expected a cubic timing function")
   case .linear: return x
   case .ease: pts = (0.25, 0.1, 0.25, 1.0)
   case .easeIn: pts = (0.42, 0.0, 1.0, 1.0)
@@ -275,6 +278,12 @@ struct ParityMain {
     checkThumbnail()
     // 1. KeyframeTracks parity across edge cases (empty, implicit endpoints, duplicate offsets,
     //    custom overshoot cubic-bezier, p < 0, p == 0, p == 1, p > 1).
+    let jump = MotionEasingSpec.piecewiseLinear([
+      MotionLinearStop(input: 0, output: 0), MotionLinearStop(input: 0.5, output: 0.25),
+      MotionLinearStop(input: 0.5, output: 0.75), MotionLinearStop(input: 1, output: 1),
+    ])
+    precondition(jump.evaluate(at: 0.25) == 0.125 && jump.evaluate(at: 0.5) == 0.75)
+    precondition(jump.reversed().evaluate(at: 0.75) == 0.875)
     let host = TrackHost()
     let specs: [MotionAnimSpec] = [
       MotionAnimSpec(
