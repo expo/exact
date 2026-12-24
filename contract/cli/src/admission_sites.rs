@@ -39,6 +39,9 @@ pub fn binding_declarations(
     uses
 }
 
+#[path = "press_detail.rs"]
+mod press_detail;
+
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     let remedy = if target == "ios" {
         "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
@@ -178,10 +181,22 @@ impl SourceMap {
                 errors.push(alert_checkbox_refusal(target, span));
             }
         }
-        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
+        if sites.mouse_detail.is_some() && matches!(target, "ios" | "android") {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            if let Some((node, kind)) =
+                press_detail::unsupported(plan, &sites.mouse_detail_actions, target)
+            {
+                errors.push(refusal(
+                    "mouse-detail-target", sites.nodes[node].span,
+                    format!("On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page."),
+                ));
+            }
+        }
+        let counts = matches!(target, "macos" | "ios" | "android");
+        if let Some(span) = sites.mouse_detail.filter(|_| !counts) {
             errors.push(refusal(
                 "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
             ));
         }
         if let Some(span) = sites.section_reorder {

@@ -1620,6 +1620,7 @@ grow = [
   [200, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
   [8, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
   [193, "A streaming chat can keep its growing last line in view while yielding to a drag or a jump and preserving the settled position across inset changes."],
+  [71, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -2532,7 +2533,7 @@ grow = [
   [39, "A host can list every literal that a page may give a style, and ask whether a list holds only the rows near its port."],
   [22, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
   [79, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
-  [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -3876,6 +3877,7 @@ grow = [
   [5, "Compile Android apps that show no image. An Android app without images did not compile."],
   [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
   [79, "An Android select opens the system menu and delivers the choice."],
+  [41, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -3916,6 +3918,7 @@ grow = [
   [2, "An Android select opens the system menu and delivers the choice."],
   [30, "Android setup checks Kotlin and Python as the build does, and the build uses the JDK that setup accepted."],
   [2, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
+  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -5189,7 +5192,7 @@ grow = [
   [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [1, "Names the watch state switch among those that a macOS build leaves off."],
   [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
-  [68, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
