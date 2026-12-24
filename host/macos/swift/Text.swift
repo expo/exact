@@ -604,7 +604,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   // Only a painted label retains a scene paint row. A color or edge
   // change can reuse the glyphs while the label stays a painted box.
-  private final class LabelPaint {
+  final class LabelPaint {
     var row: ExactScenePaint
     init(_ paint: ExactScenePaint) { row = paint }
   }

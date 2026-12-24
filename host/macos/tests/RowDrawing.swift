@@ -39,7 +39,7 @@ extension MacVectorStore {
   }
 }
 
-private func pixels(_ view: NSView, scale: CGFloat) -> Data {
+private func pixels(_ view: NSView, scale: CGFloat, smooth: Bool = true) -> Data {
   let w = Int(view.bounds.width * scale)
   let h = Int(view.bounds.height * scale)
   let ctx = CGContext(
@@ -49,6 +49,8 @@ private func pixels(_ view: NSView, scale: CGFloat) -> Data {
   ctx.translateBy(x: 0, y: CGFloat(h))
   ctx.scaleBy(x: scale, y: -scale)
   if let glyph = view as? MacGlyphTextView {
+    ctx.setAllowsFontSmoothing(true)
+    ctx.setShouldSmoothFonts(smooth)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
     view.effectiveAppearance.performAsCurrentDrawingAppearance { glyph.draw(view.bounds) }
@@ -138,6 +140,9 @@ private func checkDrawing() {
       precondition(pixels(live, scale: scale) != clear, "transparent paint stays clear")
       apply(glyph)
       let text = pixels(glyph, scale: scale)
+      precondition(
+        text == pixels(glyph, scale: scale, smooth: false),
+        "extra font smoothing changed the weight of shaped text")
       glyph.displayIfNeeded()
       glyph.resetForRecycle(keeping: wire)
       apply(glyph)

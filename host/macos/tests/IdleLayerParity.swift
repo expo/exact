@@ -224,6 +224,10 @@ private func makeWire(_ text: String, font: CTFont) -> String {
   var advances = [CGSize](repeating: .zero, count: utf16.count)
   CTFontGetAdvancesForGlyphs(font, .horizontal, glyphs, &advances, utf16.count)
   let utf8 = Array(text.utf8)
+  let offsets =
+    text.indices.map { text.utf8.distance(from: text.startIndex, to: $0) }
+    + [utf8.count]
+  precondition(offsets.count == glyphs.count + 1)
   var data = Data("EXGL".utf8)
   func put<T>(_ v: T) { withUnsafeBytes(of: v) { data.append(contentsOf: $0) } }
   put(UInt16(2))
@@ -245,8 +249,8 @@ private func makeWire(_ text: String, font: CTFont) -> String {
     put(x)
     put(asc)
     put(adv)
-    put(UInt32(i))
-    put(UInt32(i + 1))
+    put(UInt32(offsets[i]))
+    put(UInt32(offsets[i + 1]))
     x += adv
   }
   return data.base64EncodedString()
@@ -422,10 +426,23 @@ private func checkIdleLayerParity() {
   precondition(origins(NSEdgeInsets(), painted: false) == plain, "text kept stale insets")
 
   let glyph = MacGlyphTextView(frame: NSRect(x: 0, y: 56, width: 520, height: 24))
-  let wire = makeWire("Tier-2 shaped label", font: font)
+  let wire = makeWire("Café — shaped label", font: font)
   glyph.apply(wire: wire, lightInk: 0x1122_33ff, darkInk: 0xeeff_ddff, hasInk: true, host: host)
   panel.addSubview(glyph)
   precondition(glyph.wantsUpdateLayer, "MacGlyphTextView must use wantsUpdateLayer")
+
+  let first = glyph.accessibilityFrame(for: NSRange(location: 0, length: 1))
+  let last = glyph.accessibilityFrame(for: NSRange(location: 14, length: 5))
+  precondition(first.width > 0 && first.maxX < last.minX && last.width > first.width)
+  precondition(glyph.accessibilityFrame(for: NSRange(location: 19, length: 1)).isEmpty)
+  let dash = NSRange(location: 5, length: 1)
+  let dashRect = glyph.accessibilityFrame(for: dash)
+  for x in [dashRect.minX + 0.1, dashRect.maxX - 0.1] {
+    precondition(glyph.accessibilityRange(for: NSPoint(x: x, y: dashRect.midY)) == dash)
+  }
+  precondition(
+    glyph.accessibilityRange(for: NSPoint(x: dashRect.midX, y: dashRect.maxY + 1)).location
+      == NSNotFound)
 
   let store = MacVectorStore()
   store.installParityIcon()
@@ -523,6 +540,19 @@ private func checkIdleLayerParity() {
         precondition(layerPixels.contains { $0 != 0 }, "empty MacGlyphTextView render")
         precondition(layerPixels == directPixels, "MacGlyphTextView layer/draw RGBA mismatch")
 
+        var chip = emptyRounded
+        chip.background_light = 0x1818_1b1a
+        chip.background_dark = 0xf5f5_f51a
+        glyph.apply(
+          wire: wire, lightInk: 0x1122_33ff, darkInk: 0xeeff_ddff, hasInk: true, host: host,
+          paint: chip)
+        glyph.updateLayer()
+        let fill = name == .darkAqua ? chip.background_dark : chip.background_light
+        precondition(macCGColorMatchesRGBA(glyph.layer!.backgroundColor, fill))
+        precondition(glyph.layer!.cornerRadius == 8)
+        precondition((glyph.layer!.contents as! CGImage) === glyphImg)
+        glyph.resetForRecycle(keeping: wire)
+        precondition(glyph.layer!.backgroundColor == nil && glyph.layer!.cornerRadius == 0)
         glyph.selectAll(nil)
         glyph.updateLayer()
         precondition((glyph.layer!.contents as! CGImage).width == fullW)
@@ -573,7 +603,7 @@ private func checkIdleLayerParity() {
   precondition(!panel.canBecomeKeyView, "hidden box remained focusable")
   precondition(
     label.accessibilityLabel() == "Inbox #42" && label.accessibilityRole() == .staticText)
-  precondition(glyph.accessibilityLabel() == "Tier-2 shaped label" && !glyph.decodedLines.isEmpty)
+  precondition(glyph.accessibilityLabel() == "Café — shaped label" && !glyph.decodedLines.isEmpty)
   precondition(!label.acceptsFirstResponder && !glyph.acceptsFirstResponder)
 
   let lateLabel = SceneTextView(frame: NSRect(x: 0, y: 160, width: 300, height: 22))

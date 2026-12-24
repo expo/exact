@@ -2996,6 +2996,15 @@ This applies to both plain labels and shaped glyph lines. A window
 snapshot draws both even outside the preparation margin. The row
 drawing check compares a deferred glyph image with its visible pixels.
 
+A shaped label paints its background and border independently of the
+glyph bitmap. Resolve the box colors in the current appearance and clear
+the box on reuse. Direct drawing and the bitmap use the same antialiased
+stroke weight. For accessibility, map the shaped clusters’ UTF-8 byte
+ranges to UTF-16 ranges and their rectangles to screen coordinates.
+A point in either half of a cluster returns its entire source range.
+Check both directions and the painted layer in
+`macos_appkit_idle_layer_memory_and_pixel_parity`.
+
 On a painted label, reuse square edges and single-color rounded rings
 across size and color changes. Update the mask when the radii change
 and remove it when the backing layer can draw the corners. Check layer
