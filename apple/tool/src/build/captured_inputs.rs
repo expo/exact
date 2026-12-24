@@ -16,6 +16,7 @@ pub struct LinkSelection {
     pub companion: bool,
     pub accessible: bool,
     pub navigation: bool,
+    pub back_history: bool,
     pub live_routes: bool,
     pub dialog_owner: bool,
     pub core_in_app: bool,
@@ -51,6 +52,7 @@ impl CapturedInputs {
                             | EventKind::Key
                             | EventKind::Keycapture
                             | EventKind::Hover
+                            | EventKind::Intersect
                             | EventKind::Scrolldragstart
                             | EventKind::Load
                             | EventKind::Error
@@ -122,6 +124,7 @@ impl CapturedInputs {
             (true, session, "open", "bool", bytes_in),
             (true, session, "resize", "bool", "void *, float, float, float"),
             (true, session, "back", "bool", "void *"),
+            (links.back_history, publisher, "traverse", "bool", "void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t"),
             (true, session, "dismiss_modal", "bool", "void *, uint64_t, uint32_t"),
             (navigation, session, "set_webpage_origin", "void", bytes_in),
             (navigation, session, "set_dual_screen", "void", "void *, bool"),
@@ -175,7 +178,7 @@ impl CapturedInputs {
             (direct, session, "scroll_clearance", "bool", &scroll("ExactScrollClearance")),
             (direct, session, "navigation_clearance", "bool", &scroll("ExactNavigationClearance")),
             (live_routes, session, "inset_readers", "ExactInsetReaders", "void *"),
-            (live_routes, session, "sheet_preferences", "void", "void *, void *, void (*)(void *, uint32_t, bool), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t)"),
+            (live_routes, session, "sheet_preferences", "void", "void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t)"),
             (live_routes, session, "route_stops", "void", "void *, void *, void (*)(void *, uint32_t, size_t, const char *, double)"),
             (direct, session, "reads_native_hierarchy", "bool", "void *, bool"),
             (direct, session, "viewport_cover", "bool", "void *"),
