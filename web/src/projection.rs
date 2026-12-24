@@ -197,6 +197,7 @@ pub(crate) fn project_plan<'p>(
 ) -> Result<Page, Box<Diagnostic>> {
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
     plan.idref_sources = sources.map(|(map, _)| map);
+    plan.event_fields = sources.map(|(map, _)| map.event_fields());
     // The handler census compares this document's records with what it emits.
     census.document_handlers.clear();
     #[cfg(test)]
@@ -285,6 +286,8 @@ pub(crate) fn project_plan<'p>(
     page.cold.routed = plan.router.is_some();
     census.layout_defaults = styles::LayoutDefaults::default();
     census.editable_button_layout = false;
+    census.input = false;
+    census.events_multiple = false;
     census.root_height = false;
     census.local_insets = 0;
     census.paired_paint = false;
@@ -802,7 +805,7 @@ fn open(
         .mask
         .iter()
         .any(|id| styles::paired_value(node.style.get(id)));
-    if *live && !page.paired_paint {
+    if *live && !page.paired_paint && crate::bindings::styles::has_live_shadow(plan, site) {
         census.mounted_shadows.insert(site.0 as usize);
     }
     if *live && matches!(node.node_type, NodeType::Control | NodeType::TextInput) && kind != 0 {
