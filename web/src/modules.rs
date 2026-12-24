@@ -182,7 +182,7 @@ impl Modules {
                 .map_or(ext, |(_, name)| name);
             if pkg.starts_with("local/") {
                 let (path, activation) =
-                    local::bundle(app, pkg, &mut views, assets, &mut local_grants)?;
+                    local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
                 needs_activation |= activation;
                 loaders.insert(ext.to_owned(), path);
             } else if slug == BROWSER {

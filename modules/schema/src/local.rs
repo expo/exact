@@ -645,6 +645,26 @@ pub fn load(app: &Path, package_id: &str, target: Target) -> Result<ModuleSchema
     Ok(unit.schema)
 }
 
+/// A stored resource must never restart a provider operation declared as a send.
+pub fn check_operation_modes(plan: &exact_plan::Plan, schema: &ModuleSchema) -> Result<(), String> {
+    let package = &schema.package_id;
+    for row in plan
+        .modules
+        .iter()
+        .filter(|m| plan.str(m.package) == package)
+    {
+        let name = plan.str(row.declared);
+        if let Some(op) = schema.operations.iter().find(|op| op.name == name) {
+            if row.live || row.send == op.read_only {
+                return Err(format!(
+                    "{package}.{name} has a different call mode. Recompile the app with its current module.contract"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 const NOTIFICATIONS: &str = "@exact/notifications";
 const SCHEDULE: &str = "scheduleLocal";
 const SUBSCRIBE: &str = "subscribePush";

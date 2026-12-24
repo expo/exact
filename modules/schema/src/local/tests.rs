@@ -611,14 +611,19 @@ fn seeded_linux_provider_camera_needs_a_press_and_its_own_grant() {
 fn seeded_linux_provider_result_must_be_a_closed_scalar_record() {
     let app = App::new();
     app.file("modules/barcode/linux/lib.rs", "");
-    let generate = |field: &str| {
+    let generate = |kind: &str, field: &str| {
         app.file("modules/barcode/module.contract", &format!(
-            "type Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  async read() -> Code\n"
+            "type Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  {kind} findCode(query: string) -> Code\n"
         ));
         crate::codegen::generate_linux(&load(&app.0, "local/barcode", Target::Linux)?)
     };
-    generate("number").unwrap();
-    assert!(generate("bytes").is_err());
+    let binding = generate("read", "number").unwrap();
+    assert!(binding.contains("fn find_code("));
+    assert_eq!(binding, generate("async", "number").unwrap());
+    let error = generate("read", "bytes").unwrap_err();
+    assert!(
+        error.contains("Code.index") && error.contains("findCode") && error.contains("required")
+    );
     app.file(
         "modules/barcode/module.contract",
         "module:\n  present pick() -> string\n",

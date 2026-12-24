@@ -1185,7 +1185,16 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
             if !row.each.is_empty() {
                 return true;
             }
-            if plan.router.is_some() || !plan.resource_pages.is_empty() || row.args.is_empty() {
+            if !plan.resource_pages.is_empty() || row.args.is_empty() {
+                return false;
+            }
+            if plan
+                .module_named(plan.str(row.source))
+                .is_some_and(|m| plan.str(m.package).starts_with("local/"))
+            {
+                return true;
+            }
+            if plan.router.is_some() {
                 return false;
             }
             let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
@@ -1268,7 +1277,14 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         "[[\"\",undefined]]".into()
     };
     let initial = resource(plan, &member)?;
-    let (args, carrier, input, origin) = if crate::app_data::esm::resource(plan, row) {
+    let (args, carrier, input, origin) = if crate::modules::resource(plan, row) {
+        (
+            arguments(plan, row)?,
+            crate::modules::local::request(plan, row)?,
+            "v".to_owned(),
+            ",origin:'module'".to_owned(),
+        )
+    } else if crate::app_data::esm::resource(plan, row) {
         (
             crate::app_data::esm::arguments(plan, row)?,
             "appMember:true".to_owned(),

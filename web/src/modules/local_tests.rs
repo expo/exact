@@ -148,7 +148,7 @@ fn local_views_and_calls_pin_only_the_reached_packages_and_their_dependencies() 
 }
 
 #[test]
-fn value_snapshot_and_stream_are_both_carried_by_the_session() {
+fn session_carries_a_value_a_stream_and_a_read_keyed_by_its_input() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let app = root.join("live");
@@ -160,12 +160,13 @@ fn value_snapshot_and_stream_are_both_carried_by_the_session() {
     .unwrap();
     fs::write(
         app.join("modules/meter/module.contract"),
-        "module:\n  value ready: boolean\n  stream samples: string lossless(10)\n",
+        "module:\n  value ready: boolean\n  stream samples: string lossless(10)\n  read describe(input: string) -> string\n",
     )
     .unwrap();
     fs::write(
         app.join("modules/meter/web/index.mjs"),
         r#"export const ready = true;
+export async function describe({input}) { return input; }
 export async function* samples({signal}) {
   yield "first";
   await new Promise(resolve => setTimeout(resolve, 100));
@@ -178,16 +179,17 @@ export async function* samples({signal}) {
     .unwrap();
     fs::write(
         app.join("app.contract"),
-        r#"use ready, samples from "local/meter"
+        r#"use ready, samples, describe from "local/meter"
 component App:
   state shown = true
   resource available = ready() as shape bool
   resource last = samples() when shown as shape string else empty()
+  resource label = describe(input=last) as shape string
   action stop:
     shown = false
   view:
     column:
-      text (available ? last : "pending")
+      text (available ? label : "pending")
       button "Stop" press=stop
 "#,
     )
@@ -207,6 +209,8 @@ component App:
     );
     let html = fs::read_to_string(out.join("index.html")).unwrap();
     assert!(html.contains("moduleSample"));
+    assert!(html.contains("function familyRows("));
+    assert!(html.contains("request:args=>moduleRequest("));
 }
 
 #[test]
