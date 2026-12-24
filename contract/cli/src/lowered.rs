@@ -472,7 +472,7 @@ fn compile_loaded_lowered_with_holes(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android")) = host {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux")) = host {
         if file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
