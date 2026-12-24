@@ -162,6 +162,7 @@ pub(super) fn product_archive(
                 origin,
                 button_hints: hooks.button_hints,
                 press_detail: hooks.press_detail,
+                live_options: hooks.live_options,
             }),
             development,
         ),

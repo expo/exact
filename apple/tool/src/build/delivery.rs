@@ -373,6 +373,7 @@ pub(super) struct AccountArchive<'a> {
     pub origin: &'a origin::Origin,
     pub button_hints: bool,
     pub press_detail: bool,
+    pub live_options: bool,
 }
 
 /// Builds the opt-in link unit `exact-apple-<unit>` (`delivery`, `auth` or `account-origin`)
@@ -411,6 +412,7 @@ pub(super) fn build_archive(
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
             (account.press_detail, "exact_press_detail"),
+            (account.live_options, "exact_live_options"),
         ]));
         let clipboard = app.account_clipboard;
         for feature in selected([
