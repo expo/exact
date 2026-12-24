@@ -889,6 +889,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       let page =
         (owner as? UINavigationController)?.topViewController?.viewIfLoaded as? SceneContent
       let container: UIView = page.flatMap { $0.host === host ? $0 : nil } ?? host
+      // Page controls can rank as high as twice a signed 32-bit z-index.
+      banner.layer.zPosition = container === host ? 0 : CGFloat(1 << 34)
       banner.frame = container.bounds
       banner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       container.addSubview(banner)

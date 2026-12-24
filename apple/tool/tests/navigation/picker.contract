@@ -82,6 +82,6 @@ component App:
                 row:
                   button "Add" press=attach
               button "Close" commandfor="editor" command="close"
-      column id="banner" popover="manual" position="absolute" top=180 left=0 right=0 background-color="white" padding=16:
+      column id="banner" popover="manual" position="absolute" top=85 left=0 right=0 background-color="white" padding=16:
         button "Pick" press=attach
         text (pending(result) ? "Picking" : outcome)
