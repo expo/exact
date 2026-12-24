@@ -1269,6 +1269,13 @@ fn seeded_stateless_profile_is_part_of_the_artifact() {
         .confined_stateless();
     assert!(ibex_bc::verify_module_header(&module.bytes).is_err());
     verify_ibc_bytes(&module.bytes).unwrap();
+    let failed = compile_module(
+        "init.js",
+        "Date.now(); throw new Error('initialized'); export function run(){}",
+    )
+    .unwrap()
+    .with_grants(StatelessGrants::CLOCK)
+    .confined_stateless();
     let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
     let call = |e: &mut IbexEngine, m: &CompiledModule| e.call_stateless(m, "run", &[], None);
     let first = call(&mut engine, &module).unwrap();
