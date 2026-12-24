@@ -1430,6 +1430,10 @@ pub(super) fn image_field_queue_walk(device: &mut Simulator) -> Result<()> {
 #[test]
 #[ignore = "presses focus controls against a mounted navigation header and page on UIKit"]
 fn focus_checks_the_editor_and_its_authored_ancestors() -> Result<()> {
+    composition_device("field-focus", field_focus_policy)
+}
+
+pub(super) fn field_focus_policy(device: &mut Simulator) -> Result<()> {
     let name = "phase-field-focus-policy";
     let source = fixture(
         name,
@@ -1476,14 +1480,11 @@ component App:
         name,
         &source,
     )?;
-    let mut device = Simulator::named(name)?;
     let steps = [
         "Hidden", "Clear", "Disabled", "Clear", "Find", "Clear", "Edit",
     ]
     .map(|button| json!({"press": button}));
-    let record = walk_capturing(&mut device, &product, "/", &steps, "", |_| false);
-    device.delete()?;
-    let record = record?;
+    let record = walk_capturing(device, &product, "/", &steps, "", |_| false)?;
     let focused: Vec<_> = record["walk"]
         .as_array()
         .unwrap()
