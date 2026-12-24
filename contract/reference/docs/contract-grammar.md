@@ -307,12 +307,21 @@ Exact 3 runtimes do not yet execute all of them:
 
 ### Formatting by locale
 
-`exactTime().resolvedLocale` names the strings table that `t` reads. On macOS
-and live standalone web pages, `setLocale("de-AT")` chooses the first available
-table among `de-AT`, `de` and the base table. On macOS the switch takes effect
-when the action commits and lasts for the session. A web page saves the tag
-when local storage is available and switches when the table is ready.
-Use `setLocale("")` to follow the system or browser language again.
+`exactTime().resolvedLocale` names the strings table that `t` reads. iOS, macOS,
+Android, Linux, Windows and live web pages choose the table from the person's
+preferred languages, in order. Android tries its display language first. For
+each language, Exact tries the full tag and then shorter prefixes, so someone who
+prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
+match ends the search, even when it is the base table. If no language matches,
+Exact uses the base table. Some apps do not read this list yet: terminal apps,
+iOS apps with a collection, macOS and Linux apps with an account collection, and
+Linux apps with `app.ts`, HTTP data, native modules or signed updates.
+
+On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
+available table among `de-AT`, `de` and the base table. On macOS the switch
+takes effect when the action commits and lasts for the session. A web page
+saves the tag when local storage is available and switches when the table is
+ready. Use `setLocale("")` to follow the system or browser language again.
 Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and
@@ -451,7 +460,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
-| `back` | Closes the top dialog or sheet, or returns from a pushed route. | `back` |
+| `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
 | `defer send SLOT` | Keeps replies to the named mutation pending. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending. | `defer send saved` |
 | `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |
