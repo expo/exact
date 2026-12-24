@@ -139,6 +139,8 @@ A Badge with ink follows the surrounding scheme. Removing the ink restores the d
 
 Signed letter spacing accepts pixels, em and rem. A binding that can return rem subscribes to changes in the body size. For line height, match linked declarations and theme tokens before reading the live value. A number or an explicit em factor follows the font size. Convert pixel lengths with the same checked rounding as measured text (`pixel_line_height_mounts_without_other_style_tables`). Unitless text cannot supply a factor (LLP 1172.004).
 
+A line height can come from a saved setting, a helper or a conditional write. Link each known result in the session’s metric column, including rows created after mount. A direct binding reports an invalid value when selected and clears its declaration. A row must admit its default and every member of a closed choice before mount. A refused write to an open row leaves both state and layout unchanged.
+
 A text colour can depend on the top route. When `top(nav)` chooses between literal colours, the product generator parses both alternatives and emits their light and dark channels. The route can change which pair the scene publishes without parsing a colour at runtime (`route_text_colour_tracks_the_selected_tab`).
 
 A grouped button can test a trimmed string for emptiness by comparison, `isEmpty()` or `length`. The test selects between fixed text and symbol colours. UIKit links the tertiary label for the disabled state and the action or destructive colour for the enabled state. The mounted row uses the selected light and dark pair at launch and after each edit (`grouped_button_uses_both_colours_when_disabled_depends_on_trim`, `grouped_button_with_bound_disabled_links_both_ink_choices_on_ios`).

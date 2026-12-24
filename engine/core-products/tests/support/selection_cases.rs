@@ -413,6 +413,27 @@ component App:
         "width=`${size}px`",
     ),
     (
+        "helper-write-leading",
+        r#"fn leading(s: string, small: bool) -> string = small ? `space.${s}` : "calc(2rem + 4px)"
+component App:
+  state height = "26px" persist
+  state shown = false
+  action change:
+    let small = height == "26px"
+    shown = true
+    height = leading("md", small)
+  view:
+    column font-size=20:
+      button "Go" testId="go" press=change
+      text "A" testId="direct" line-height=height
+      if shown:
+        text "B" testId="mounted" line-height=height
+        text "C" testId="choice" line-height=(height == "space.md" ? "space.lg" : "28px")
+"#,
+        r#"leading("md","#,
+        r#"leading("sm","#,
+    ),
+    (
         "metric-leading",
         r#"component App:
   state h = "26px"

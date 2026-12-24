@@ -703,3 +703,59 @@ fn linked_line_height_reads_the_current_column_and_theme() {
         .missing;
     assert!(!missing.is_empty(), "{missing:?}");
 }
+
+#[test]
+fn helper_height_uses_the_host_column_when_the_row_appears() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/helper-write-leading.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/helper-write-leading.plan"
+    )))
+    .unwrap();
+    fn verify(mut engine: impl Engine, spacing: f32, large: f32) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        drain_scene(&mut engine, &mut scene);
+        let direct = find(&mut engine, "direct");
+        assert_eq!(scene.item(direct).unwrap().node.height, 26.);
+        for (height, other) in [(spacing, large), (38., 28.)] {
+            let node = find(&mut engine, "go");
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            drain_scene(&mut engine, &mut scene);
+            let choice = find(&mut engine, "choice");
+            assert_eq!(scene.item(choice).unwrap().node.height, other);
+            for id in [direct, find(&mut engine, "mounted")] {
+                assert_eq!(scene.item(id).unwrap().node.height, height);
+            }
+        }
+    }
+    for (column, spacing, large) in [
+        (StyleColumn::Mac, 10., 20.),
+        (StyleColumn::Ios, 16., 20.),
+        (StyleColumn::Material, 16., 24.),
+    ] {
+        let inputs = || HostInputs { column, ..host() };
+        verify(CoreEngine::new(&plan, 7, inputs()).unwrap(), spacing, large);
+        verify(
+            CoreEngine::<
+                { LINKS.data.is_some() },
+                { edits(&LINKS) },
+                { routes(&LINKS) },
+                { LINKS.selection() },
+            >::product(&plan, 7, inputs(), LINKS.in_column(column))
+            .unwrap(),
+            spacing,
+            large,
+        );
+    }
+    const OTHER: Links = include!(concat!(env!("OUT_DIR"), "/helper-write-leading.without.rs"));
+    const STALE: Links = Links {
+        styles: Some(&exact_core_plan::StyleUnit {
+            metric: OTHER.styles.unwrap().metric,
+            ..*LINKS.styles.unwrap()
+        }),
+        ..LINKS
+    };
+    refuses_incomplete::<{ LINKS.selection() }>(&plan, STALE);
+}

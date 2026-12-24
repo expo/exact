@@ -635,7 +635,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             node: &node,
                             datasets: &datasets,
                         });
-                        links.styles.and_then(|u| u.prepare(p, &b, paint, at))
+                        links
+                            .styles
+                            .and_then(|u| u.prepare(p, &b, paint, at, links.style_column))
                     } else {
                         None
                     };

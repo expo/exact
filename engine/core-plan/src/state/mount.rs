@@ -769,7 +769,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     links
                         .styles
                         .ok_or("link the computed style")?
-                        .prepare(p, &b, paint, at)
+                        .prepare(p, &b, paint, at, links.style_column)
                         .ok_or_else(|| {
                             format!(
                                 "unrepresented style alternative for {}",
