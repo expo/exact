@@ -138,10 +138,20 @@ pub(crate) fn runtime(
     reveal: bool,
     geometry: bool,
     target_action: bool,
-    mounted: bool,
+    covered: Option<&str>,
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
-    let targets = choose(mounted, "liveTargets(group.nodes)", "group.nodes");
+    let covers = covered.is_some();
+    let targets = choose(
+        covers,
+        "commandTargets(group,key)",
+        "focusRowTargets(group.rows,key)||group.nodes",
+    );
+    let ambiguous = choose(
+        covers,
+        "return warnFocus(id,nodes.size?'ambiguous':'inert');",
+        "return warnFocus(id,'ambiguous');",
+    );
     let (args, check_aria, action) = match (geometry, select_text || reveal || target_action) {
         (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
         (_, true) => (",apply", "", APPLY),
@@ -150,17 +160,15 @@ pub(crate) fn runtime(
     let refusal = |warning| if development { warning } else { "return;" };
     let missing = "const outside=r.ownerDocument.getElementById(id);return warnFocus(id,outside&&!r.contains(outside)?'outside the mount':'missing');";
     let mut script = crate::control_emission::parts(
-        include_str!("focus-target.js"),
+        crate::routes::select_template(include_str!("focus-target.js"), "covered", covers)
+            .replace("COVERED", covered.unwrap_or_default()),
         &[
             ("targets", targets),
             ("target-arg", args),
             ("check-aria", check_aria),
             ("target-action", action),
             ("focus-missing", refusal(missing)),
-            (
-                "focus-ambiguous",
-                refusal("return warnFocus(id,'ambiguous');"),
-            ),
+            ("focus-ambiguous", refusal(ambiguous)),
             ("focus-inert", refusal("return warnFocus(id,'inert');")),
             (
                 "focus-hidden",

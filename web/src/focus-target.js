@@ -72,11 +72,24 @@ function focusRowTargets(rows,key){
   }
 }
 
-function focusById(id,key/*control.target-arg*/){
+/*covered{*/// A page under another stays in the document, inert, with its own copy of each id.
+const inCoveredPage=node=>node.closest('COVERED');
+function liveTargets(nodes){
+  return nodes.size<2?nodes:new Set([...nodes].filter(node=>!inCoveredPage(node)));
+}
+// The visit on top when the turn of the running command began.
+let commandVisit;
+// After its turn opens a page, a command means that page and not the one it ran from.
+function commandTargets({nodes,rows},key){
+  const row=focusRowTargets(rows,key);
+  return row&&(commandVisit===routeTop()[0]||![...row].some(inCoveredPage))?row:liveTargets(nodes);
+}
+
+/*}else{*//*}covered*/function focusById(id,key/*control.target-arg*/){
   refreshFocusRecords(focusObserver.takeRecords());
   const group=focusTargets.get(id);
   if(!group||!r.isConnected){/*control.focus-missing*/}
-  const nodes=focusRowTargets(group.rows,key)||/*control.targets*/;
+  const nodes=/*control.targets*/;
   if(nodes.size!==1){/*control.focus-ambiguous*/}
   const node=nodes.values().next().value;
   for(let parent=node;;parent=parent.parentElement){

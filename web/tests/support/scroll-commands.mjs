@@ -54,6 +54,61 @@ ${each(name => `      button "${name}" press=${name} testId="${name}"`)}      in
       button "Deep" press=show id="deep"
 `;
 
+// The same app with an action that goes back.
+const returning = source.replace('  view\n    column\n      outlet', `  action leave
+    nav = back(nav)
+  view
+    column
+      button "Leave" press=leave
+      outlet`);
+
+// `open` names a field of the page that it covers. `remind` runs in the home page after
+// that page is covered.
+const coveredSource = `routes nav
+  home "/" Home
+    render=build
+  far "/far" Far
+    render=build
+  notfound Far
+    render=build
+component App
+  state told = false
+  provide
+    open = open
+    tell = tell
+  action open
+    nav = push(nav, path("far"))
+    focus("draft")
+  action tell
+    told = true
+  view
+    column
+      text (told ? "Told" : "Waiting") testId="told"
+      outlet
+component Home
+  inject
+    open: action
+    tell: action
+  state due = false
+  action wait
+    due = true
+  action remind
+    tell()
+    focus("search")
+  task reminder when due
+    after(200, remind)
+  view
+    column
+      button "Open" press=open testId="open"
+      button "Wait" press=wait testId="wait"
+      input id="draft" value="" aria-label="Draft"
+      input id="search" value="" aria-label="Search"
+component Far
+  view
+    column
+      input id="search" value="" aria-label="Search"
+`;
+
 // A page long enough that its navigation code loads with the first link.
 const paragraphs = name => Array.from({length:45}, (_, i) =>
   `        text "${name} paragraph ${i}, long enough for a file."\n`).join('');
@@ -88,12 +143,14 @@ const head = `<head><script>{const frame=requestAnimationFrame,held=[];
 const held = html => html.replace('<head>', head);
 
 const root = `(document.getElementById('host')?.shadowRoot ?? document)`;
-const press = command => `${root}.querySelector('${byTestId(command)}').click()`;
+// The page below stays in the document, inert.
+const shown = testId => `[...${root}.querySelectorAll('${byTestId(testId)}')].find(n => !n.closest('[inert]'))`;
+const press = command => `${shown(command)}.click()`;
 const run = ({evaluate}, command) => evaluate(`(async()=>{
   ${press(command)};
   await release();
-  const top = box => Math.round(${root}.querySelector(box)?.scrollTop ?? 0);
-  return [top('${byTestId('box')}'), top('${byTestId('rows')}'), top('${byTestId('results')}'), scrollY > 2000, document.activeElement.id.split('@')[0]];
+  const top = box => Math.round(box?.scrollTop ?? 0);
+  return [top(${shown('box')}), top(${shown('rows')}), top(${shown('results')}), scrollY > 2000, document.activeElement.id.split('@')[0]];
 })()`);
 
 const cases = {
@@ -109,12 +166,44 @@ const cases = {
 export function registerScrollCommands({modes, page, publisher, temp}) {
   for (const mode of modes)
     test(`${mode} a command that scrolls keeps its place on the page that it opened`, async () => {
-      for (const [command, place] of Object.entries(cases))
-        await page(mode, source, async p => {
-          await p.evaluate('release().then(hold)');
-          expect(await run(p, command), command).toEqual(place);
-        }, {seed:held});
+      for (const app of [source, returning])
+        for (const [command, place] of Object.entries(cases))
+          await page(mode, app, async p => {
+            await p.evaluate('release().then(hold)');
+            expect(await run(p, command), command).toEqual(place);
+          }, {seed:held});
     });
+
+  for (const mode of modes)
+    test(`${mode} a command does not reach a covered page`, async () => {
+      const active = `document.activeElement.id.split('@')[0]`;
+      await page(mode, coveredSource, async p => {
+        await p.evaluate(`${press('open')}`);
+        expect(await p.evaluate(`[location.pathname, ${active}]`)).toEqual(['/far', '']);
+        expect(await p.evaluate('focusWarnings')).toEqual(mode === 'development'
+          ? [expect.stringMatching(/draft is inert/)] : []);
+      });
+      const always = html => html.replace('commandVisit===routeTop()[0]||', '');
+      for (const seed of [undefined, always])
+        await page(mode, coveredSource, async p => {
+          expect(await p.evaluate(`(async()=>{
+            ${press('wait')};
+            ${press('open')};
+            const told = ${shown('told')};
+            while (told.textContent !== 'Told') await new Promise(done => setTimeout(done, 10));
+            return ${active};
+          })()`), 'a reminder of the covered page').toBe(seed ? 'search' : '');
+        }, {seed});
+    });
+
+  test('a lookup that keeps the covered page loses the command', async () => {
+    for (const app of [source, returning])
+      await page('release', app, async p => {
+        await p.evaluate('release().then(hold)');
+        expect(await run(p, 'enter')).toEqual([0, 0, 0, false, '']);
+      }, {seed:html => held(html).replace(
+        'commandTargets(group,key)', 'focusRowTargets(group.rows,key)||group.nodes')});
+  });
 
   test('the frame that places a page undoes a scroll that the turn did not mark', async () => {
     for (const [command, place] of Object.entries(cases))
@@ -134,7 +223,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
           await release();
           hold();
           ${press(command)};
-          const box = ${root}.querySelector('${byTestId('box')}');
+          const box = ${shown('box')};
           box.scrollTo(150, 200);
           await release();
           return [box.scrollLeft, box.scrollTop];
@@ -145,7 +234,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
   test('a scroll does not reach the page that the user returns to', async () => {
     await page('release', source, async p => {
       expect(await p.evaluate(`(async()=>{
-        const box = () => ${root}.querySelector('${byTestId('box')}');
+        const box = () => ${shown('box')};
         await release();
         box().scrollTop = 200;
         await release();
@@ -167,7 +256,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
         while (link.isConnected) await new Promise(done => setTimeout(done));
         await release();
       })()`);
-      const show = `(${press('show')},${root}.querySelector('${byTestId('box')}').scrollTop)`;
+      const show = `(${press('show')},${shown('box')}.scrollTop)`;
       const before = await p.evaluate(loaded);
       expect(await p.evaluate(show)).toBe(300);
       await follow('/second');
