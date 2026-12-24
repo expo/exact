@@ -311,7 +311,7 @@ component App:
   }
 }, 30000);
 
-test("a local provider can retry a stopped recording and discard it", async () => {
+test("after the browser stops recording, a local provider can retry the clip and discard it", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = mkdtempSync(join(tmpdir(), "exact-voice-"));
   const site = join(app, "release");
@@ -386,6 +386,7 @@ export function implementation({storage}) {
           window.chunks = [];
           window.MediaRecorder = class extends MediaRecorder {
             start() {
+              window.capture = this;
               this.addEventListener("dataavailable", e => chunks.push(e.data));
               super.start(100);
             }
@@ -395,6 +396,14 @@ export function implementation({storage}) {
         const click = name => page.getByRole("button", {name}).click({timeout: 5000});
         await click("Record");
         await page.waitForFunction(() => chunks.filter(chunk => chunk.size).length >= 2, null, {timeout: 5000});
+        const input = await page.evaluate(async () => {
+          const rec = window.capture;
+          const ended = new Promise(resolve => rec.addEventListener("stop", resolve, {once: true}));
+          rec.stop();
+          await ended;
+          return rec.stream.getAudioTracks()[0].readyState;
+        });
+        expect(input).toBe("ended");
         await click("Stop");
         await click("Recognize");
         await page.getByText("Retry", {exact: true}).waitFor({timeout: 5000});
