@@ -516,7 +516,8 @@ fn verify_app(name: &str) -> support::Scratch {
 fn verify_waits_past_a_missed_wait_for_the_walks_own_verdict() {
     use exact_session::api::{self, OpenVerdict, Reply};
     let scratch = verify_app("verify-waits");
-    let app = &scratch.0;
+    // On macOS `/tmp` is a link, and the client names its session after the real path.
+    let app = &scratch.0.canonicalize().unwrap();
     let socket = exact_session::socket(&exact_session::default_dir(app).unwrap());
     let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
     let walk = json!({"handle": "s/verify-1", "kind": "verify", "host": "hostless", "url": "",
