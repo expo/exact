@@ -738,14 +738,15 @@ where
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
         };
-        let listener = || {
-            let slot = match kind {
-                NativeEvent::HoverLeave | NativeEvent::DragEnd => {
-                    session.shown_target(&self.view.numbers, target.node, target.generation)
-                }
-                _ => self.live_native_slot(target, true),
+        let listener = |event| {
+            let slot = if event == EventKind::Dragleave
+                || matches!(kind, NativeEvent::HoverLeave | NativeEvent::DragEnd)
+            {
+                session.shown_target(&self.view.numbers, target.node, target.generation)
+            } else {
+                self.live_native_slot(target, true)
             };
-            slot.filter(|&id| session.handler(id, event_kind).is_some())
+            slot.filter(|&id| session.handler(id, event).is_some())
         };
         match kind {
             NativeEvent::Navigate => {
@@ -820,12 +821,7 @@ where
                     return Verdict::AppRefused;
                 }
                 let delivery = |event| {
-                    let id = if event == EventKind::Dragleave {
-                        session.shown_target(&self.view.numbers, target.node, target.generation)?
-                    } else {
-                        self.live_native_slot(target, true)?
-                    };
-                    session.handler(id, event)?;
+                    let id = listener(event)?;
                     let reader = session.reader();
                     let row = reader.get(id)?;
                     let payload = crate::native::local_drop(&row.properties, value, event)?;
@@ -848,7 +844,7 @@ where
                 if request != 0 || !value.is_empty() {
                     return Verdict::AppRefused;
                 }
-                let Some(id) = listener() else {
+                let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;
                 };
                 self.deliver_action(id, event_kind, None, writes)
@@ -912,7 +908,7 @@ where
             }
             #[cfg(any(not(exact_core_product), exact_composition))]
             NativeEvent::MarkedInput | NativeEvent::CompositionEnd => {
-                let Some(id) = listener() else {
+                let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;
                 };
                 if !matches!(
@@ -1002,7 +998,7 @@ where
                 let Some(record) = record else {
                     return Verdict::AppRefused;
                 };
-                match listener() {
+                match listener(event_kind) {
                     Some(id) => self.deliver_action(id, event_kind, Some(record), writes),
                     None => Verdict::Dropped,
                 }
@@ -1022,7 +1018,7 @@ where
                 self.deliver_key(id, EventKind::Key, event, writes)
             }
             NativeEvent::HoverEnter | NativeEvent::HoverLeave => {
-                let Some(id) = listener() else {
+                let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;
                 };
                 let entered = kind == NativeEvent::HoverEnter;
