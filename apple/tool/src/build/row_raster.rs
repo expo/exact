@@ -1,4 +1,4 @@
-use super::SwiftHooks;
+use super::{SwiftFiles, SwiftHooks, SwiftSource};
 use std::path::{Path, PathBuf};
 
 /// C header declarations for the opt-in `ibex3` app carrier (`exact-apple-session --features ibex-carrier`).
@@ -7,7 +7,9 @@ void *exact_ibex_carrier_create(const uint8_t *, size_t, const uint8_t *, size_t
 bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
 const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
 void exact_ibex_carrier_free(void *);\n\
-bool exact_ibex_carrier_pump_session(void *, void *);\n";
+void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
+bool exact_mac_calls_pump(void *, void *);\n\
+void exact_mac_calls_close(void *);\n";
 
 /// Off-main `CoreEngine` worker C header declarations (`LLP 1250.001`, `P2`, `P9`).
 pub const WORKER_ENGINE_C_HEADER: &str = "\
@@ -37,6 +39,13 @@ fn enabled(app_dir: &Path, variable: &str, pointer: &str, default: bool) -> bool
 }
 
 impl SwiftHooks {
+    // Intersection posts need the native catalogue but no synchronous session queries.
+    pub(crate) fn select_native_hints(&mut self, other: bool, geometry: bool) -> bool {
+        self.geometry_only = geometry && !other;
+        self.native_hints = other || geometry;
+        self.native_hints
+    }
+
     /// Returns whether a list, measured button or animated app should run the off-main `CoreEngine` worker (`LLP 1250.001`).
     ///
     /// Automatically enabled on release Core products with lists or button measurements,
@@ -52,7 +61,8 @@ impl SwiftHooks {
         simulator: bool,
     ) -> bool {
         let animated = self.uses_transform && self.clock;
-        let unsupported_hints = self.native_hints && !self.uses_transform && !button_metrics;
+        let unsupported_hints =
+            self.native_hints && !self.geometry_only && !self.uses_transform && !button_metrics;
         core && self.text_styles
             && (self.row_recycle || button_metrics || animated)
             && !self.window_host
@@ -119,6 +129,15 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              \x20 let rtl = ((snapshot.node(id)?.flags ?? 0) & SceneFlag.layoutRtl) != 0\n\
              \x20 return RowRasterTextStyle(weight: row.weight, alignment: align, rtl: rtl)\n\
              }\n",
+        );
+    }
+    if hooks.image_cache_only {
+        out.push_str(
+            r#"func rowRasterNeedsImageView(_ view: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {
+  let source: ExactSceneImageSource? = scene.row(id, .imagesource)
+  return cacheOnlyImage(source?.kind ?? 0) || cacheOnlyImage((view.views[id] as? SceneImageView)?.loadedKind ?? 0)
+}
+"#,
         );
     }
     if hooks.images {
@@ -210,22 +229,34 @@ impl SwiftHooks {
         &mut self,
         app_dir: &Path,
         simulator: bool,
+        plan: &exact_plan::Plan,
+        reloadable: bool,
         header: &mut String,
         sources: &mut Vec<PathBuf>,
     ) {
-        let root = crate::root();
-        if self.layout_pan {
-            sources.push(root.join("apple/transform/LayoutPan.swift"));
+        if let Some(pan) = self.layout_pan {
+            sources.swift(true, "transform/LayoutPan");
+            sources.swift(pan.axis, "transform/AxisLayoutPan");
+            sources.swift(pan.selection, "transform/PanSelection");
         }
-        if self.ibex_carrier {
-            header.push_str(IBEX_CARRIER_C_HEADER);
-            sources.push(root.join("apple/swift/IbexCarrier.swift"));
-        }
+        header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
+        sources.swift(self.ibex_carrier, "native-views/AppWorker");
+        sources.swift(self.ibex_carrier, "swift/IbexCarrier");
+        header.when(self.app_http, super::super::APP_HTTP_HEADER);
+        sources.swift(self.app_http, "native-views/HttpSender");
+        header.when(self.gestures, super::GESTURE_BRIDGE_C_HEADER);
         if self.gestures {
-            header.push_str(super::GESTURE_BRIDGE_C_HEADER);
-            sources.push(root.join("apple/swift/GestureBridge.swift"));
+            sources.swift(true, "motion/GestureEvents");
+            if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
+                sources.group("motion", &["AppleReorder", "ReorderGesture"]);
+            } else {
+                sources.swift(true, "motion/NoReorder");
+            }
+            sources.swift(true, "swift/GestureBridge");
         }
+        // Raster rows dispatch a node id without the touch that ended on the button.
         self.row_raster = self.row_recycle
+            && !self.press_detail
             && enabled(
                 app_dir,
                 "EXACT_APPLE_ROW_RASTER",
@@ -233,6 +264,7 @@ impl SwiftHooks {
                 !self.development && !simulator,
             );
         if self.row_raster {
+            let root = crate::root();
             sources.extend([
                 root.join("apple/row-raster/RowRasterShelf.swift"),
                 root.join("apple/row-raster/RowRasterPainter.swift"),
@@ -249,14 +281,14 @@ pub fn emit_row_raster_list_links(row_raster: bool) -> String {
     out += "func appLinks(_ openAtCreation: Bool) -> UnsafeMutableRawPointer? { nil }\n";
     out += "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
     out += &super::create_app_session("exact_session_create", "measureText", false);
-    super::window_hooks::select_menus(&mut out, &mut Vec::new(), false, false, false, false);
-    super::SwiftHooks {
+    let mut hooks = SwiftHooks {
         row_recycle: true,
         row_raster,
         scroll: true,
         ..Default::default()
-    }
-    .emit(&mut out);
+    };
+    hooks.select_menus(&mut out, &mut Vec::new(), false, false, false, false);
+    hooks.emit(&mut out);
     out
 }
 

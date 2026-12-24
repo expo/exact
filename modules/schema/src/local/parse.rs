@@ -19,6 +19,14 @@ fn ty(expr: &TypeExpr) -> Result<TypeRef, String> {
             },
             other => TypeRef::Named { name: other.into() },
         },
+        TypeExpr::Id(entity, contract_syntax::IdCarrier::String, _) => TypeRef::Id {
+            entity: entity.clone(),
+        },
+        TypeExpr::Id(entity, contract_syntax::IdCarrier::Number, _) => {
+            return Err(format!(
+                "local modules require string IDs. Use `Id<{entity}>`"
+            ));
+        }
         TypeExpr::Option(t, _) => TypeRef::Option {
             inner: Box::new(ty(t)?),
         },
@@ -85,7 +93,9 @@ fn signature(text: &str) -> Result<(&str, Vec<FieldDecl>, &str), String> {
     let (name, rest) = text.split_once('(').ok_or("expected name(arguments)")?;
     let (args, end) = rest.split_once(')').ok_or("missing closing parenthesis")?;
     if !is_ident(name) {
-        return Err(format!("invalid name {name:?}"));
+        return Err(format!(
+            "invalid name {name:?}. Use an identifier starting with an ASCII letter, such as `readItem`"
+        ));
     }
     Ok((name, fields(args)?, end.trim()))
 }
@@ -128,7 +138,7 @@ fn view_member(
                 let v: Value = serde_json::from_str(literal)
                     .map_err(|err| format!("invalid default: {err}"))?;
                 let valid = match prop.ty {
-                    TypeRef::String { .. } => v.is_string(),
+                    TypeRef::String { .. } | TypeRef::Id { .. } => v.is_string(),
                     TypeRef::Int { .. } => v.is_i64(),
                     TypeRef::Float { .. } => v.is_number(),
                     TypeRef::Bool => v.is_boolean(),
@@ -195,7 +205,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
         .split_once(' ')
         .ok_or("expected a module member with a name")?;
     let name = match kind {
-        "async" | "present" => {
+        "async" | "present" | "read" => {
             let (name, args, end) = signature(text)?;
             let ret = end
                 .strip_prefix("->")
@@ -213,6 +223,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
                     ExecutionAffinity::Pool
                 },
                 requires_foreground: main,
+                read_only: kind == "read",
                 requires_user_activation: main,
                 contention: ContentionPolicy::Busy,
                 sync_from_owner: false,
@@ -231,16 +242,30 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
             let (decl, mode) = text
                 .rsplit_once(' ')
                 .ok_or("stream needs a delivery policy")?;
-            let f = single(decl)?;
+            let (field, args) = if decl.contains('(') {
+                let (name, args, end) = signature(decl)?;
+                let ty = end
+                    .strip_prefix(':')
+                    .ok_or("expected : and a stream item type")?;
+                if args.is_empty() {
+                    return Err(format!(
+                        "omit () for a parameterless stream: stream {name}:{ty} {mode}"
+                    ));
+                }
+                (single(&format!("{name}:{ty}"))?, args)
+            } else {
+                (single(decl)?, Vec::new())
+            };
             schema.streams.push(StreamDecl {
-                name: f.name.clone(),
+                name: field.name.clone(),
                 slice: "core".into(),
-                item: f.ty,
+                args,
+                item: field.ty,
                 contract: stream_mode(mode)?,
                 grants: vec![],
                 doc: String::new(),
             });
-            return Ok(Some(f.name));
+            return Ok(Some(field.name));
         }
         "value" => {
             let f = single(text)?;
@@ -269,6 +294,9 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
             tag
         }
         "requires" => {
+            if text == apple::PUSH {
+                return Err(apple::NO_PUSH.into());
+            }
             if text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)) {
                 return Err("expected a capability name".into());
             }
@@ -321,6 +349,7 @@ pub(super) fn read(
         });
     }
     let mut defaults = BTreeMap::new();
+    let mut push_line = None;
     let mut in_view = false;
     let mut names = BTreeSet::new();
     for (i, raw) in lines.iter().enumerate().skip(start + 1) {
@@ -337,6 +366,9 @@ pub(super) fn read(
         } else if indent == 2 {
             let text = line.trim_start();
             in_view = text.starts_with("view ");
+            if text == PUSH_REQUIREMENT {
+                push_line = Some(i as u32 + 1);
+            }
             if let Some(name) = member(&mut schema, text).map_err(error)? {
                 if !names.insert(name.clone()) {
                     return Err(error(format!("duplicate export {name}")));
@@ -352,6 +384,7 @@ pub(super) fn read(
     Ok((
         Interface {
             schema,
+            push_line,
             defaults,
             origins: BTreeMap::new(),
         },

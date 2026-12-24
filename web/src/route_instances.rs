@@ -1,160 +1,164 @@
 //! Per-instance arm-local and framed-component state lowering for the static web route runtime.
-use crate::{census::Census, plan::Plan};
+use crate::events::Template;
+use crate::plan::Plan;
+use crate::resource::sources;
+use exact_plan::RegionKind;
 use serde_json::json;
 
-use super::{
-    checked_route_hooks, commit_body, enabled, entry_frame, kept, route_frame, select_template,
-    wrap_direct_handlers, InstanceSlots,
-};
+use super::{commit_body, enabled, kept, select_template, InstanceSlots};
 
-pub(crate) fn instances(
-    plan: &Plan,
-    authored: &Plan,
-    (head, tail): (&mut String, &mut String),
-    mut view: String,
-    census: &Census,
-    startup: bool,
-    routed: bool,
-    slots: &InstanceSlots<'_>,
-) -> Result<String, String> {
-    let reached = crate::resource::slots(plan);
-    let mut depths = vec![0isize; reached.len()];
-    let mut framed_slots = false;
-    for (i, id) in reached.iter().enumerate() {
-        let mut arm = plan.slots[*id as usize].owner;
-        if let Some(depth) = slots.kept_depth(i) {
-            depths[i] = depth as isize;
-            continue;
-        }
-        if arm.is_some_and(|owner| {
+/// A row or a repeated fill can extend the key of the component that owns the state.
+fn extends_state_key(plan: &Plan) -> bool {
+    let owners: std::collections::BTreeSet<_> = plan
+        .component_def_frames
+        .iter()
+        .filter(|df| df.slots.len > 0)
+        .map(|df| plan.component_def(df.def).arm)
+        .collect();
+    let lists = plan
+        .regions
+        .iter()
+        .filter(|r| r.kind == RegionKind::Each)
+        .map(|r| r.arm);
+    let fills = plan
+        .component_use_frames
+        .iter()
+        .filter(|frame| frame.slot_arm.is_some())
+        .map(|frame| plan.component_use(frame.use_id))
+        .filter(|u| plan.keyed_fills().contains(&u.def))
+        .map(|u| plan.caller_arm(u));
+    lists.chain(fills).any(|arm| {
+        plan.lexical_arms(arm)
+            .last()
+            .is_some_and(|(root, _)| owners.contains(root))
+    })
+}
+
+pub(crate) struct InstancePaths {
+    depths: Vec<isize>,
+    pub(crate) cache: bool,
+}
+
+impl InstanceSlots<'_> {
+    pub(crate) fn paths(&self, plan: &Plan, development: bool) -> InstancePaths {
+        let framed = |owner| {
             plan.component_def_frames
                 .iter()
                 .any(|df| plan.component_def(df.def).arm == owner)
-        }) {
-            depths[i] = -1;
-            framed_slots = true;
-            continue;
+        };
+        let reached = crate::resource::slots(plan);
+        let mut depths = Vec::with_capacity(reached.len());
+        for (i, &id) in reached.iter().enumerate() {
+            let arm = plan.slots[id as usize].owner;
+            let depth = if let Some(depth) = self.kept_depth(i) {
+                depth as isize
+            } else if arm.is_some_and(framed) {
+                -1
+            } else {
+                plan.repeat_regions(arm).count() as isize
+            };
+            depths.push(depth);
         }
-        while let Some(a) = arm {
-            let region = plan.region(plan.arm(a).region);
-            depths[i] += isize::from(region.kind == exact_plan::RegionKind::Each);
-            arm = region.arm;
-        }
+        // Four root calls save more bytes than the turn-local path table.
+        let cache = !development
+            && plan.router.is_none()
+            && depths.contains(&-1)
+            && plan.keyed_fills().is_empty()
+            && plan
+                .component_uses
+                .iter()
+                .filter(|u| plan.caller_arm(u).is_none())
+                .nth(3)
+                .is_some();
+        InstancePaths { depths, cache }
     }
-    if !plan.facts.flat_view.get() {
-        let mut instrument = Census::default();
-        instrument.development = census.development;
-        instrument.session_selection = census.session_selection;
-        instrument.sites = census.sites.clone();
-        for (i, id) in reached.iter().enumerate() {
-            if let Some(owner) = plan.slots[*id as usize].owner {
-                if plan
-                    .component_def_frames
-                    .iter()
-                    .any(|df| plan.component_def(df.def).arm == owner)
-                {
-                    continue;
-                }
-                if !plan
-                    .slots
-                    .iter()
-                    .any(|s| s.owner == Some(owner) && crate::resource::sources::delayed(plan, s))
-                {
-                    let body =
-                        crate::resource::view(plan, None, Some(owner), &mut instrument, true)?;
-                    view = code_replace(&view, &body, &format!("(routeLocal({i},k),{body})"));
-                }
-            }
-        }
-        if wrap_direct_handlers(plan, census.development) {
-            view = view
-                .replace(
-                    "e=>{e.stopPropagation();",
-                    "e=>{e.stopPropagation();turn(()=>{",
-                )
-                .replace("gates();render()}", "})}");
-        }
-        if !census.development && plan.mutations.is_empty() {
-            for (_i, h) in authored.handlers.iter().enumerate().filter(|(i, h)| {
-                h.event == exact_plan::EventKind::Input && plan.facts.route_inputs.contains(i)
-            }) {
-                let body = crate::resource::expr(plan, plan.action(h.action).body)?;
-                view = code_replace(
-                    &view,
-                    &body,
-                    &crate::control_emission::routed_payload(h.args.len, &body),
-                );
-            }
-        }
-        for (i, id) in reached.iter().enumerate().rev() {
-            if plan.slots[*id as usize].owner.is_none() {
-                continue;
-            }
-            view = code_replace(&view, &format!("s{i}"), &format!("routeLocal({i},k).value"));
-            view = code_replace(&view, &format!("write({i},"), &format!("routeWrite({i},k,"));
-        }
-    }
+}
+
+pub(crate) fn instances(
+    plan: &Plan,
+    (head, tail): (&mut String, &mut String),
+    view: String,
+    development: bool,
+    startup: bool,
+    routed: bool,
+    (slots, paths): (&InstanceSlots<'_>, InstancePaths),
+) -> Result<String, String> {
+    let reached = crate::resource::slots(plan);
     if plan.facts.cold_region.is_some() {
         return Ok(view);
     }
-    if plan.router.is_some() && !plan.facts.flat_view.get() {
-        for (id, node) in plan.nodes.iter().enumerate() {
-            if entry_frame(plan, &node) {
-                view = route_frame(view, id)?;
-            }
+    let mut local_slots = plan.slots.iter().filter(|s| s.owner.is_some());
+    let delayed = local_slots.clone().any(|s| sources::delayed(plan, s));
+    let snapshot = slots.snapshot(plan);
+    let mut runtime = kept::instances(plan, development, delayed, startup, slots);
+    let own = slots.keeps();
+    let graph = plan.facts.binding_graph.get();
+    let observers = !plan.conditional_mutations().is_empty();
+    if graph {
+        runtime =
+            crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()))?;
+        if observers {
+            runtime.patch("routeLocals.delete(k);", "detachMutation(k);")?;
         }
     }
-    let delayed = plan
-        .slots
-        .iter()
-        .any(|s| s.owner.is_some() && crate::resource::sources::delayed(plan, s));
-    let snapshot = slots.snapshot(plan);
-    let runtime = kept::instances(plan, census.development, delayed, startup, slots);
-    let own = slots.keeps();
-    let runtime = if plan.facts.binding_graph.get() {
-        crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()))?
-    } else {
-        runtime
-    };
-    let runtime = if framed_slots {
-        checked_route_hooks(
-            runtime,
-            &[(
-                "JSON.parse(key||'[]').slice(0,routeDepth[slot])",
-                "(routeDepth[slot]<0?JSON.parse(key||'[]'):JSON.parse(key||'[]').slice(0,routeDepth[slot]))",
-            )],
-        )?
-    } else {
-        runtime
-    };
-    let runtime = if delayed {
-        let runtime = if own {
-            checked_route_hooks(
-                runtime,
-                &[("keptValue(slot,key)", "keptValue(slot,key,init)")],
-            )?
-        } else {
-            runtime
-        };
-        checked_route_hooks(
-            runtime,
-            &[
-                (
-                    "function routeLocal(slot,key){",
-                    "function routeLocal(slot,key,init){",
-                ),
-                ("{value:read()[slot]}", "{value:init?init():read()[slot]}"),
-            ],
-        )?
-    } else {
-        runtime
-    };
-    let route_enabled = enabled(plan);
-    let locals = !route_enabled
-        || reached
+    let depths = &paths.depths;
+    let framed_slots = depths.contains(&-1);
+    let uniform = !development
+        && plan.router.is_none()
+        && framed_slots
+        && !own
+        && reached
             .iter()
-            .any(|&id| plan.slots[id as usize].owner.is_some());
-    if snapshot && locals {
+            .zip(depths)
+            .all(|(&id, &depth)| depth < 0 || plan.slots[id as usize].owner.is_none());
+    if framed_slots {
+        let path = if paths.cache {
+            head.push_str("let paths;");
+            "(paths||{})[key]??=JSON.parse(key||'[]')"
+        } else {
+            "JSON.parse(key||'[]')"
+        };
+        // Slice a fresh prefix for each owner. Rows and shown children
+        // extend the path after the last component step.
+        let prefix = match (extends_state_key(plan), uniform) {
+            (false, true) => path.to_owned(),
+            (true, true) => format!("(p=>p.slice(0,p.findLastIndex(s=>s[0]==='u')+1))({path})"),
+            (true, false) => format!("(p=>p.slice(0,routeDepth[slot]<0?p.findLastIndex(s=>s[0]==='u')+1:routeDepth[slot]))({path})"),
+            (false, false) if !paths.cache => format!("(routeDepth[slot]<0?{path}:{path}.slice(0,routeDepth[slot]))"),
+            (false, false) => format!("(p=>routeDepth[slot]<0?p:p.slice(0,routeDepth[slot]))({path})"),
+        };
+        runtime.patch("JSON.parse(key||'[]').slice(0,routeDepth[slot])", &prefix)?;
+    }
+    if delayed {
+        if own {
+            runtime.patch("keptValue(slot,key)", "keptValue(slot,key,init)")?;
+        }
+        // Kept visits and early input replay refer to init by name. With only
+        // delayed locals, the fallback is always null (sources::initial).
+        let shared = own || plan.facts.adoption.get().is_some_and(|a| a.locals);
+        let (signature, value) = if shared || local_slots.any(|s| sources::constant(plan, s)) {
+            (
+                "function routeLocal(slot,key,init){",
+                "{value:init?init():read()[slot]}",
+            )
+        } else {
+            ("function routeLocal(slot,key,f){", "{value:f?f():null}")
+        };
+        runtime.patch("function routeLocal(slot,key){", signature)?;
+        runtime.patch("{value:read()[slot]}", value)?;
+    }
+    if !plan.component_def_timers.is_empty() {
+        tail.patch(
+            "routeLocals=saved.instances;",
+            "routeLocals=saved.instances;clockDraft=new Map(clockRows);",
+        )?;
+        runtime.patch(
+            "routeLocals.set(identity,{value:",
+            "routeLocals.set(identity,{identity,value:",
+        )?;
+    }
+    let locals = !enabled(plan) || own || slots.ordinary;
+    if snapshot && locals && !uniform {
         head.push_str(&format!("const routeDepth={};", json!(depths)));
     }
     let runtime = select_template(&runtime, "ordinary-local", !own || slots.ordinary);
@@ -163,55 +167,17 @@ pub(crate) fn instances(
     if snapshot {
         *tail = kept::wire(std::mem::take(tail), commit, own)?;
     }
-    let scope = if plan.facts.binding_graph.get() {
+    let scope = if graph {
         *tail = crate::bindings::scope_wire(plan, tail, commit, snapshot)?;
         "scopeNew()"
     } else {
+        if observers {
+            tail.patch(
+                "if(!routeSeen.has(key))routeLocals.delete(key);",
+                "if(!routeSeen.has(key))detachMutation(key);",
+            )?;
+        }
         "new Set()"
     };
     Ok(format!("{{routeSeen={scope};return {view}}}"))
-}
-
-// Specialisation sees JavaScript tokens, never the contents of authored strings.
-fn code_replace(source: &str, from: &str, to: &str) -> String {
-    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let mut out = String::new();
-    let mut at = 0;
-    while at < source.len() {
-        let rest = &source[at..];
-        let c = rest.chars().next().unwrap();
-        if ['\'', '"', '`'].contains(&c) {
-            let mut escaped = false;
-            let mut end = at + c.len_utf8();
-            for ch in source[end..].chars() {
-                end += ch.len_utf8();
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == c {
-                    break;
-                }
-            }
-            out.push_str(&source[at..end]);
-            at = end;
-            continue;
-        }
-        let end = at + from.len();
-        let boundary = (!from.chars().next().is_some_and(ident)
-            || !source[..at].chars().next_back().is_some_and(ident))
-            && (!from.chars().next_back().is_some_and(ident)
-                || !source
-                    .get(end..)
-                    .and_then(|s| s.chars().next())
-                    .is_some_and(ident));
-        if rest.starts_with(from) && boundary {
-            out.push_str(to);
-            at = end;
-        } else {
-            out.push(c);
-            at += c.len_utf8();
-        }
-    }
-    out
 }

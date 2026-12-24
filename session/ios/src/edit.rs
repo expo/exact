@@ -51,14 +51,6 @@ pub(super) fn prepare_style(
     design: Option<(&Path, &str)>,
     source_digest: Option<&str>,
 ) -> Result<Edit, Box<Diagnostic>> {
-    let Record::SetStyle {
-        test_id,
-        property,
-        value,
-    } = record
-    else {
-        unreachable!("this arm takes a typed style edit")
-    };
     let app = source.parent().expect("private app directory");
     let before = match held {
         Some(text) => text.to_owned(),
@@ -77,14 +69,13 @@ pub(super) fn prepare_style(
         }
     }
     let result = (|| {
-        let edit = exact_session::edit::locate_in_capture_with_design(
+        let edit = exact_session::edit::locate_record(
             app,
-            "iOS",
-            test_id,
-            property,
-            value,
+            record,
+            None,
             &[(source.to_owned(), before)],
             design,
+            Some("iOS"),
         )?;
         edit.entry_only()?;
         Ok(edit)
@@ -185,6 +176,11 @@ impl Ios {
         source_digest: Option<&str>,
         accept: impl FnOnce(&mut Self, Answered, replay::Reached) -> Result<T, Box<Diagnostic>>,
     ) -> Result<T, Box<Diagnostic>> {
+        if self.live {
+            return Err(refused(
+                "Close the live iOS host and reopen without --live.",
+            ));
+        }
         let source = self.private_source();
         let design = self
             .design

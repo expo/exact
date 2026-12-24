@@ -1,7 +1,10 @@
 //! The document owns metadata; embedded mounts never write it (LLP 1172.011 E14).
+use crate::active::{self, Active};
+use crate::census::Census;
+use crate::control_emission::pick;
 use crate::plan::Plan;
 use crate::projection::props;
-use exact_kernel_style::PropId;
+use exact_kernel_style::{NodeType, PropId};
 use std::collections::BTreeSet;
 
 // Cold HTML and the live updater share the field, element, selector and value attribute.
@@ -79,19 +82,99 @@ pub(crate) fn tags(head: &exact_plan_kernel_helpers::head::Head) -> String {
     tags
 }
 
-pub(crate) fn enabled(plan: &Plan) -> bool {
+fn heads<'a>(plan: &'a Plan) -> impl Iterator<Item = exact_plan::NodesRow> + 'a {
     plan.nodes
         .iter()
-        .any(|n| n.node_type == exact_kernel_style::NodeType::Head as u8)
+        .filter(|n| n.node_type == NodeType::Head as u8)
 }
-pub(crate) fn helper(plan: &Plan, census: &crate::census::Census) -> String {
-    if patch_end(plan, census).is_empty() {
+
+pub(crate) fn enabled(plan: &Plan) -> bool {
+    heads(plan).next().is_some()
+}
+
+pub(crate) fn owns(plan: &Plan, census: &Census) -> bool {
+    census.fragment.is_none() && census.embed.is_none() && enabled(plan)
+}
+
+pub(crate) fn changing(plan: &Plan) -> bool {
+    heads(plan)
+        .flat_map(|node| crate::plan::bindings(plan, &node))
+        .any(|b| active::depends(plan, b.expr))
+}
+
+/// The small script only sees mounted sites. Account for fields excluded
+/// from every document by a constant guard.
+pub(crate) fn settle_hidden(plan: &Plan, census: &mut Census) {
+    let mut fixed = plan.unselected();
+    fixed.facts.route_arms = Some(crate::expr::constant_guards(plan).iter().copied().collect());
+    for node in heads(plan) {
+        if !crate::regions::included(&fixed, node.parent, node.arm) {
+            census.unshown(&node);
+        }
+    }
+}
+
+/// A prerendered document can have different handlers from its siblings.
+/// Only fields those handlers write need an update. Return None to use the
+/// region runtime for competing heads, URL validation or non-scalar reads.
+pub(crate) fn action_script(
+    plan: &Plan,
+    runner: &exact_core_engine::DevStyleSnapshot,
+) -> Option<Active> {
+    let mut sites = Vec::new();
+    let mut actions = Vec::new();
+    for id in runner.visible_views(|_, _| false) {
+        let site = runner.view_site(id)?;
+        let node = plan.node(site);
+        if node.node_type == NodeType::Head as u8 {
+            sites.push(site);
+        }
+        actions.extend(
+            node.handlers
+                .iter()
+                .map(|id| plan.action(plan.handler(id).action).body),
+        );
+    }
+    let mut active = Active::default();
+    let writes = active::stores(plan, actions, false);
+    for &site in &sites {
+        for b in crate::plan::bindings(plan, &plan.node(site)) {
+            if active::access(plan, b.expr, exact_plan::Opcode::LoadSlot).is_disjoint(&writes) {
+                continue;
+            }
+            if sites.len() != 1 {
+                return None;
+            }
+            active.bind_head(plan, site, &b)?;
+        }
+    }
+    Some(active)
+}
+
+pub(crate) fn write_text(prop: PropId, value: &str) -> Option<String> {
+    match prop {
+        PropId::HeadTitle => Some(format!(
+            "{{const v={value};if(document.head.querySelector('title')?.text!==v)document.title=v}}"
+        )),
+        PropId::HeadDescription | PropId::HeadRobots => {
+            let (_, [_, tag, key, name, attr]) = TAGS.into_iter().find(|(id, _)| *id == prop)?;
+            Some(format!(
+                "{{const h=document.head,v={value};let n=h.querySelector('{tag}[{key}={name}]');\
+                 if(!n){{n=document.createElement('{tag}');n.{key}='{name}';h.append(n)}}\
+                 if(n.getAttribute('{attr}')!==v)n.{attr}=v}}"
+            ))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn helper(plan: &Plan, census: &Census) -> String {
+    if !owns(plan, census) {
         return String::new();
     }
-    let fields = plan
-        .view_nodes()
-        .filter(|(_, node)| node.node_type == exact_kernel_style::NodeType::Head as u8)
-        .flat_map(|(_, node)| node.bindings.iter().map(|id| plan.binding(id)))
+    let fields = heads(plan)
+        .filter(|node| plan.baked_site(node))
+        .flat_map(|node| crate::plan::bindings(plan, &node))
         .filter(|b| b.kind == exact_plan::BindingKind::Prop)
         .map(|b| b.id)
         .collect::<BTreeSet<_>>();
@@ -117,55 +200,29 @@ pub(crate) fn helper(plan: &Plan, census: &crate::census::Census) -> String {
     }
 }
 
-pub(crate) fn patch_end(plan: &Plan, census: &crate::census::Census) -> &'static str {
-    if census.fragment.is_none() && census.embed.is_none() && enabled(plan) {
-        "if(parent===r)documentHead();"
-    } else {
-        ""
-    }
+pub(crate) fn patch_end(plan: &Plan, census: &Census) -> &'static str {
+    pick(owns(plan, census), "if(parent===r)documentHead();")
 }
 
-pub(crate) fn simple_patch(
-    plan: &Plan,
-    template: &str,
-    census: &crate::census::Census,
-) -> Result<String, String> {
-    crate::active::events::replace_once(template, "/*head.patch-end*/", patch_end(plan, census))
+pub(crate) fn simple_patch(plan: &Plan, template: &str, census: &Census) -> Result<String, String> {
+    use crate::events::{replace_once, Template};
+    let mut patch = replace_once(template, "/*head.patch-end*/", patch_end(plan, census))?;
+    if census.sdui_document {
+        let guard = "if(node.getAttribute(name)!==String(value))";
+        patch.before(guard, crate::sdui::publish::STYLE_WRITE)?;
+    }
+    Ok(patch)
 }
+
 fn query_independent(plan: &Plan) -> bool {
-    if !plan.resources.is_empty() || !plan.mutations.is_empty() {
-        return false;
-    }
-    for (i, node) in plan
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.node_type == exact_kernel_style::NodeType::Head as u8)
-    {
-        let mut codes = node
-            .bindings
-            .iter()
-            .map(|b| plan.binding(b).expr)
-            .collect::<Vec<_>>();
-        let mut parent = Some(exact_plan::NodesId(i as u32));
-        while let Some(id) = parent {
-            let node = plan.node(id);
-            let mut arm = node.arm;
-            while let Some(id) = arm {
-                let region = plan.region(plan.arm(id).region);
-                codes.extend([region.subject, region.key]);
-                arm = region.arm;
-            }
-            parent = node.parent;
-        }
-        if codes
-            .into_iter()
-            .any(|c| crate::url_inputs::reads(plan, c, false).is_some())
-        {
-            return false;
-        }
-    }
-    true
+    let reads_query = |node: exact_plan::NodesRow| {
+        let regions = plan.arm_path(node.arm).map(|(_, id)| plan.region(id));
+        crate::plan::bindings(plan, &node)
+            .map(|b| b.expr)
+            .chain(regions.flat_map(|r| [r.subject, r.key]))
+            .any(|code| crate::url_inputs::reads(plan, code, false).is_some())
+    };
+    plan.resources.is_empty() && plan.mutations.is_empty() && !heads(plan).any(reads_query)
 }
 
 pub(crate) const DEFAULT_LIMIT: usize = 512;
@@ -294,6 +351,15 @@ pub(crate) fn entry_documents(
         serde_json::from_slice(table).map_err(|e| e.to_string())?;
     for value in entries {
         let url = value.as_str().ok_or("web_entries needs URL strings")?;
+        // The notfound route can preserve escapes that the host rejects in a concrete row.
+        let path = url.split(['?', '#']).next().unwrap();
+        for (at, _) in path.match_indices('%') {
+            if let Some(escape @ ("%00" | "%2F" | "%2f" | "%5C" | "%5c")) = path.get(at..at + 3) {
+                return Err(format!(
+                    "Remove {escape} from the path of {url} in web_entries. A path segment cannot contain a separator or NUL"
+                ));
+            }
+        }
         if crate::routes::address(plan, url)? != url {
             return Err(format!("Noncanonical web entry {url}"));
         }

@@ -5,6 +5,7 @@
 //! payloads with a synchronous 128-bit `Math.imul` digest (never truncating GraphQL bodies), scrubs
 //! `Cache-Control: no-store` and `Vary: *` entries, and bounds storage at `256 KiB` per entry and
 //! `512 KiB` total across `exact:kept:v1:*` with stale-plan and oldest-entry eviction.
+use crate::events::Template;
 use crate::{census::Census, plan::Plan};
 use sha2::{Digest, Sha256};
 
@@ -24,17 +25,10 @@ pub(crate) fn eligible_indices(plan: &Plan, census: &Census) -> Vec<usize> {
         if !row.keep || row.transient || row.placeholder.is_some() || !row.each.is_empty() {
             continue;
         }
-        if crate::resource::sources::platform(plan, row)
-            || crate::world::resource(plan, row)
-            || crate::app_data::esm::resource(plan, row)
-        {
+        if crate::resource::sources::bypasses_request(plan, row) {
             continue;
         }
-        let Some(fetch) = plan
-            .fetches
-            .iter()
-            .find(|f| plan.str(plan.sources[f.source.0 as usize].name) == plan.str(row.source))
-        else {
+        let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
             continue;
         };
         let forbidden_header = plan.fetch_parts(fetch.headers).any(|(k, v)| {
@@ -42,10 +36,9 @@ pub(crate) fn eligible_indices(plan: &Plan, census: &Census) -> Vec<usize> {
                 || k.eq_ignore_ascii_case("authorization")
                 || k.eq_ignore_ascii_case("cookie")
         });
-        if forbidden_header {
-            continue;
+        if !forbidden_header {
+            out.push(i);
         }
-        out.push(i);
     }
     out
 }
@@ -58,75 +51,58 @@ pub(crate) fn plan_digest12(plan: &Plan) -> String {
     format!("{:x}", h.finalize())[..12].to_owned()
 }
 
-/// Inject `keptHydrate` and `keptPersist` into `runtime` and routed `head` when `has_kept`.
-pub(crate) fn wire_runtime(
-    plan: &Plan,
-    indices: &[usize],
-    routed: bool,
-    runtime: String,
-    head: &mut String,
-) -> String {
-    if indices.is_empty() {
-        return runtime;
-    }
-    let mut rt = self::runtime(plan, indices) + &runtime;
+/// Select the scalar reply and its request gate on the transaction template.
+/// A paginated plan routes keyed and ordinary reads through pageScalarGate.
+pub(crate) fn template(plan: &Plan, mut turn: String) -> Result<String, String> {
+    use crate::active::events::replace_once;
     if !plan.resource_pages.is_empty() {
         let active = "row.active={resource:index,request,forced:refresh};";
-        rt = rt.replace(
-            active,
-            &format!("{active}keptHydrate(row.family??index,row,request);"),
-        );
+        turn.after(active, "keptHydrate(row.family??index,row,request);")?;
+    } else if crate::resource::sources::keyed(plan) {
+        turn.patch(
+            "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;",
+            "const req=enabled?f.request(args):null;row.active=enabled?{resource:index,request:req,forced:force}:null;if(req)keptHydrate(family,row,req);",
+        )?;
     }
-    rt = rt.replace(
-        "r.active={resource:index,request:r.request(),forced:forced.has(index)||before[index]===false};",
-        "const req=r.request();r.active={resource:index,request:req,forced:forced.has(index)||before[index]===false};keptHydrate(index,r,req);",
-    );
-    rt = rt.replace(
-        "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;",
-        "const req=enabled?f.request(args):null;row.active=enabled?{resource:index,request:req,forced:force}:null;if(req)keptHydrate(family,row,req);",
-    );
-    rt = rt.replace(
+    replace_once(
+        &turn,
         "if(success)row.value=answer.value;",
         "if(success){row.value=answer.value;keptPersist(row.family??entry.resource,entry.request,reply);}",
-    );
-    if routed {
-        *head = head.replace(
-            "row.active={resource:index,request:row.request(),forced:!!row.force||row.enabled===false};",
-            "const req=row.request();row.active={resource:index,request:req,forced:!!row.force||row.enabled===false};keptHydrate(index,row,req);",
-        );
-    }
-    rt
+    )
 }
 
 /// Compact `localStorage` `keep` runtime injected ONLY when `eligible_indices` is non-empty (`P9`).
 /// Exposes:
-/// - `keptHasAny()` — O(localStorage.length) check for any entry matching this plan's prefix
+/// - Only a cold patch calls `keptHasAny()` to decide whether to paint before the first turn.
 /// - `keptHydrate(index, row, req)` — synchronously hydrates `row.value` via `row.decode(JSON.parse(b))`
 /// - `keptPersist(index, req, reply)` — scrubs on `no-store`/`Vary: *`, else writes raw JSON under
 ///   256 KiB entry / 512 KiB total cap with stale-plan and oldest-entry eviction.
-pub(crate) fn runtime(plan: &Plan, indices: &[usize]) -> String {
+pub(crate) fn runtime(plan: &Plan, indices: &[usize], cold_patch: bool) -> String {
     const KEPT_ONE: usize = 256 * 1024;
     const KEPT_MAX: usize = 512 * 1024;
     let digest = plan_digest12(plan);
-    let set = indices
-        .iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
+    let scan = crate::control_emission::pick(cold_patch, "function keptHasAny(){try{const s=globalThis.localStorage;if(!s)return false;for(let i=0;i<s.length;i++)if(s.key(i)?.startsWith(KEPT_PRE))return true;}catch{}return false;}");
+    // A Set initializer would keep the storage prefix in every route module.
+    let (ids, skip) = if indices.len() == plan.resources.len() {
+        (String::new(), "")
+    } else {
+        let set = crate::resource::comma(indices.iter());
+        (format!(",KEPT_IDS=new Set([{set}])"), "!KEPT_IDS.has(i)||")
+    };
     format!(
-        r#"const KEPT_ALL='exact:kept:v1:',KEPT_PRE='{prefix}',KEPT_IDS=new Set([{set}]);
+        r#"const KEPT_PRE='exact:kept:v1:{digest}:'{ids};
 function keptHash(s){{let a=0x243f6a88,b=0x85a308d3,c=0x13198a2e,d=0x03707344;for(let i=0;i<s.length;i++){{const x=s.charCodeAt(i);a=Math.imul(a^x,0x9e3779b1);b=Math.imul(b^(x+1),0x85ebca6b);c=Math.imul(c^(x+2),0xc2b2ae35);d=Math.imul(d^(x+3),0x27d4eb2f);a^=b>>>13;b^=c>>>15;c^=d>>>11;d^=a>>>16;}}return [a,b,c,d].map(v=>(v>>>0).toString(16).padStart(8,'0')).join('');}}
 function keptKey(i,req){{const h=(req.headers||[]).map(([k,v])=>[String(k).toLowerCase(),String(v)]).sort((x,y)=>x[0]<y[0]?-1:x[0]>y[0]?1:x[1]<y[1]?-1:x[1]>y[1]?1:0);return KEPT_PRE+i+':'+keptHash(JSON.stringify([req.method,req.url,h,req.body||'']));}}
-function keptHasAny(){{try{{const s=globalThis.localStorage;if(!s)return false;for(let i=0;i<s.length;i++)if(s.key(i)?.startsWith(KEPT_PRE))return true;}}catch{{}}return false;}}
-function keptForbids(reply){{const cc=String(reply.cc||'').toLowerCase(),v=String(reply.vary||'');return /(?:^|,)\s*no-store(?:\s*,|$)/.test(cc)||v.split(',').some(t=>t.trim()==='*');}}
-function keptHydrate(i,row,req){{if(!KEPT_IDS.has(i)||row._kh)return;row._kh=1;try{{const raw=globalThis.localStorage?.getItem(keptKey(i,req));if(!raw)return;const env=JSON.parse(raw);if(env&&typeof env.b==='string')row.value=row.decode(JSON.parse(env.b));}}catch{{}}}}
-function keptPersist(i,req,reply){{if(!KEPT_IDS.has(i)||typeof reply?.body!=='string')return;try{{const s=globalThis.localStorage;if(!s)return;const k=keptKey(i,req);if(keptForbids(reply)){{s.removeItem(k);return;}}if(reply.body.length>{KEPT_ONE}){{s.removeItem(k);return;}}const val=JSON.stringify({{t:Date.now(),b:reply.body}});const items=[];let total=val.length;for(let j=s.length-1;j>=0;j--){{const x=s.key(j);if(!x||!x.startsWith(KEPT_ALL))continue;if(!x.startsWith(KEPT_PRE)){{s.removeItem(x);continue;}}if(x===k)continue;const v=s.getItem(x)||'';let t=0;try{{t=JSON.parse(v)?.t||0;}}catch{{}}items.push([x,t,v.length]);total+=v.length;}}if(total>{KEPT_MAX}){{items.sort((a,b)=>a[1]-b[1]);for(const [x,,len]of items){{if(total<={KEPT_MAX})break;s.removeItem(x);total-=len;}}}}if(total<={KEPT_MAX})s.setItem(k,val);}}catch{{}}}}"#,
-        prefix = format!("exact:kept:v1:{digest}:"),
+{scan}
+function keptForbids(reply){{return /(^|,)\s*no-store\s*(,|$)/i.test(reply.cc)||/(^|,)\s*\*\s*(,|$)/.test(reply.vary);}}
+function keptHydrate(i,row,req){{if({skip}row._kh)return;row._kh=1;try{{const raw=globalThis.localStorage?.getItem(keptKey(i,req));const env=raw&&JSON.parse(raw);if(typeof env?.b==='string')row.value=row.decode(JSON.parse(env.b));}}catch{{}}}}
+function keptPersist(i,req,reply){{if({skip}typeof reply?.body!=='string')return;try{{const s=globalThis.localStorage;if(!s)return;const k=keptKey(i,req);if(keptForbids(reply)||reply.body.length>{KEPT_ONE}){{s.removeItem(k);return;}}const val=JSON.stringify({{t:Date.now(),b:reply.body}});const items=[];let total=val.length;for(let j=s.length-1;j>=0;j--){{const x=s.key(j);if(!x?.startsWith('exact:kept:v1:')||x===k)continue;if(!x.startsWith(KEPT_PRE)){{s.removeItem(x);continue;}}const v=s.getItem(x)||'';let t=0;try{{t=JSON.parse(v)?.t||0;}}catch{{}}items.push([x,t,v.length]);total+=v.length;}}if(total>{KEPT_MAX}){{items.sort((a,b)=>a[1]-b[1]);for(const [x,,len]of items){{if(total<={KEPT_MAX})break;s.removeItem(x);total-=len;}}}}if(total<={KEPT_MAX})s.setItem(k,val);}}catch{{}}}}"#,
     )
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::options;
     use std::path::Path;
     use std::process::Command;
 
@@ -137,12 +113,7 @@ mod tests {
 
         // Hello has no kept resources.
         let hello_out = temp.path().join("hello");
-        let hello_res = crate::build_unmeasured(&crate::Build {
-            app: root.join("apps/hello"),
-            out: hello_out.clone(),
-            development: false,
-            fragment: None,
-        });
+        let hello_res = crate::build_unmeasured(&options(&root.join("apps/hello"), &hello_out));
         assert_eq!(hello_res.exit_code, 0, "{:?}", hello_res.findings);
         let hello_html = std::fs::read_to_string(hello_out.join("index.html")).unwrap();
         assert!(
@@ -156,23 +127,13 @@ mod tests {
 
         // Notes exercises hydration during adoption. The split publication test covers Shop.
         let notes_out = temp.path().join("notes");
-        let notes_res = crate::build_unmeasured(&crate::Build {
-            app: root.join("apps/notes"),
-            out: notes_out.clone(),
-            development: false,
-            fragment: None,
-        });
+        let notes_res = crate::build_unmeasured(&options(&root.join("apps/notes"), &notes_out));
         assert_eq!(notes_res.exit_code, 0, "{:?}", notes_res.findings);
 
         // Embedding Notes must omit the kept runtime.
         let embed_out = temp.path().join("notes-embed");
         let embed_res = crate::build_embed(
-            &crate::Build {
-                app: root.join("apps/notes"),
-                out: embed_out.clone(),
-                development: false,
-                fragment: None,
-            },
+            &options(&root.join("apps/notes"), &embed_out),
             &crate::EmbedBuild {
                 history: crate::route_embed::HistoryMode::Memory,
                 custom_element: None,
@@ -197,7 +158,7 @@ mod tests {
         let (plan_notes, _) =
             contract::compile_path_mapped(&root.join("apps/notes/app.contract")).unwrap();
         let notes_plan = crate::plan::Plan::new(&plan_notes);
-        let kept_js = super::runtime(&notes_plan, &[0]);
+        let kept_js = super::runtime(&notes_plan, &[0], true);
         let script_path = temp.path().join("check_1240_006.mjs");
         let script = format!(
             r#"
@@ -251,7 +212,8 @@ if (keptKey(0, req1) === keptKey(0, req2)) throw Error('128-bit hash collided on
 if (keptKey(0, req1) !== keptKey(0, req1DiffCase)) throw Error('header casing broke canonical key');
 
 // B2: Cold persist -> repeat hydrate -> decode fail-closed on corrupt JSON.
-if (keptHasAny()) throw Error('expected empty store initially');
+keptPersist(1, req1, {{ body: '{{}}' }});
+if (keptHasAny()) throw Error('saved a reply for an excluded resource');
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Mens' }}), cc: 'max-age=60', vary: 'Accept-Encoding' }});
 if (!keptHasAny()) throw Error('keptHasAny false after persist');
 const row = {{ value: null, decode: (v) => {{ if (typeof v?.title !== 'string') throw Error('bad'); return [v.title]; }} }};
@@ -266,7 +228,7 @@ if (JSON.stringify(rowBad.value) !== '["fallback"]') throw Error('corrupt payloa
 
 // B3: no-store and Vary: * scrub pre-existing entry and refuse storage.
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'A' }}), cc: '', vary: '' }});
-keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Secret' }}), cc: 'private, no-store', vary: '' }});
+keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Secret' }}), cc: 'private, No-Store', vary: '' }});
 if (store.has(keptKey(0, req1))) throw Error('no-store failed to scrub stale entry');
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'A' }}), cc: '', vary: '' }});
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Star' }}), cc: 'max-age=60', vary: 'Accept, *' }});

@@ -22,7 +22,14 @@ pub const FETCHES: FetchLink = FetchLink {
 pub const FAILURE_RECORDS: FetchLink = FetchLink {
     failure: Some(&exact_core_data::FetchFailures {
         decode: failure,
-        http_reason: exact_js_value::declared::http_reason,
+        http_reason: |_, _, body| exact_js_value::declared::http_reason(body),
+    }),
+    ..FETCHES
+};
+pub const REFUSAL_FIELDS: FetchLink = FetchLink {
+    failure: Some(&exact_core_data::FetchFailures {
+        decode: failure,
+        http_reason: exact_js_value::declared::http_refusal,
     }),
     ..FETCHES
 };
@@ -119,6 +126,7 @@ fn request(
         for ((name, _), (arg, ty)) in plan
             .fetch_parts(row.params)
             .zip(args.iter().zip(signature.params.iter()))
+            .filter(|((name, _), _)| plan.fetch_body_carries(row, name))
         {
             let shape = shapes
                 .shape(plan.source_param(ty).ty)
@@ -353,7 +361,7 @@ pub fn decode_bound_flat(
 ) -> (Option<Value>, Option<MappedFieldFailure>, select::Counts) {
     let mut failure = None;
     let (value, counts) = with_selection(plan, row, ty, None, |sel| {
-        select::select_spelled(body, sel, &mut failure)
+        select::select_spelled_by(body, sel, &mut failure, select::Whole)
     });
     let value = value.filter(|v| select::conforms_spelled(plan, ty, v));
     (value, failure, counts)
@@ -396,31 +404,14 @@ fn selected<P: select::Numbers + Default>(
 }
 
 #[inline(always)]
-fn selected_listed<P: select::Numbers + Default>(
-    plan: &Plan,
-    row: &FetchesRow,
-    ty: TypesId,
-    body: &[u8],
-    held: Option<&Value>,
-) -> (Option<Value>, bool) {
-    let mut shifted = false;
-    let (value, _) = with_selection(plan, row, ty, held, |sel| {
-        let (v, s) = select::select_listed::<P>(body, sel);
-        shifted = s;
-        (v, select::Counts::default())
-    });
-    (value, shifted)
-}
-
-#[inline(always)]
-fn with_selection<T>(
+fn with_selection<T, U: Default>(
     plan: &Plan,
     row: &FetchesRow,
     ty: TypesId,
     held: Option<&Value>,
-    f: impl FnOnce(&select::Selection<'_>) -> (Option<T>, select::Counts),
-) -> (Option<T>, select::Counts) {
-    let refused = (None, select::Counts::default());
+    f: impl FnOnce(&select::Selection<'_>) -> (Option<T>, U),
+) -> (Option<T>, U) {
+    let refused = (None, U::default());
     let Ok(shape) = Shape::from_plan(plan, ty) else {
         return refused;
     };
@@ -451,24 +442,4 @@ mod listed;
 pub use listed::{listed, listing};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_host_without_a_serving_origin_explains_the_missing_grant() {
-        let source = r#"source load() -> string:
-  url "/api/text"
-  origin serving
-component App:
-  resource answer = load() as shape string
-  view:
-    text answer
-"#;
-        let plan = contract::compile(source).unwrap();
-        let error = request(&plan, &plan.fetches[0], &[], None).err().unwrap();
-        assert_eq!(
-            error.message(),
-            Some(format!("load: {}", Plan::MISSING_SERVING_ORIGIN).as_str())
-        );
-    }
-}
+mod tests;

@@ -1,17 +1,11 @@
 //! Compile the plan's typed URL codec and static redirects. Guards run after
 //! slot initialization so the same URL reader works at cold entry (LLP 1212 D4).
 
+use crate::control_emission::{choose, pick, when};
+use crate::events::Template;
 use crate::plan::Plan;
-use crate::resource::quote;
+use crate::resource::{comma, quote};
 use serde_json::{json, Value as Json};
-
-#[derive(Clone)]
-struct QuerySpec {
-    name: String,
-    required: bool,
-    identity: bool,
-    default_value: String,
-}
 
 /// Single-hop static redirect from a disjoint source pattern to a declared target route.
 #[derive(Clone)]
@@ -32,7 +26,9 @@ pub(crate) struct RouteSpec {
     tab: bool,
     notfound: bool,
     presentation: exact_plan::RoutePresentation,
-    query_params: Vec<QuerySpec>,
+    query_names: Vec<String>,
+    required_queries: Vec<String>,
+    identity_defaults: Vec<[String; 2]>,
     types: serde_json::Map<String, Json>,
     static_pages: Option<Vec<String>>,
 }
@@ -59,12 +55,15 @@ pub(crate) struct CodecSpec {
 
 #[derive(Clone, Default)]
 pub(crate) struct Options {
-    pub(crate) external_paths: Vec<String>,
+    pub(crate) external_paths: contract_syntax::ExternalPaths,
     pub(crate) client_shell: bool,
+    pub(crate) slide: bool,
     preserve_query_order: bool,
     pub(crate) reserve_literals: bool,
     pub(crate) stack_hash: bool,
     numbered_queries: Vec<String>,
+    /// Routes the author requires to load separately (LLP 1177.022.000 D3).
+    pub(crate) separate: Vec<String>,
 }
 
 pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), String> {
@@ -72,9 +71,11 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
     plan.facts.route_options.external_paths = contract::external_paths(manifest)?;
     plan.facts.route_options.preserve_query_order = opts["preserve_query_order"] == true;
     plan.facts.route_options.client_shell = opts["client_shell"] == true;
+    plan.facts.route_options.slide = opts["transition"] == "slide";
     if plan.facts.route_options.client_shell && plan.router.is_none() {
         return Err("web_routes.client_shell requires a router at /".into());
     }
+    plan.facts.route_options.separate = contract::separate_routes(manifest, plan)?;
     plan.facts.route_options.reserve_literals = opts["reserved_literals"] == true;
     if plan.facts.route_options.reserve_literals {
         if let Some(why) = contract::reserved_literals_refusal(plan) {
@@ -112,7 +113,9 @@ impl CodecSpec {
                 tab: r.tab,
                 notfound: r.notfound,
                 presentation: r.presentation,
-                query_params: Vec::new(),
+                query_names: Vec::new(),
+                required_queries: Vec::new(),
+                identity_defaults: Vec::new(),
                 types: serde_json::Map::new(),
                 static_pages: plan.route_static_pages(r),
             })
@@ -123,15 +126,17 @@ impl CodecSpec {
             let row = &mut routes[p.route.0 as usize];
             let name = plan.str(p.name);
             if p.is_query {
-                if p.identity && !identity_queries.iter().any(|q| q == name) {
-                    identity_queries.push(name.to_owned());
+                row.query_names.push(name.to_owned());
+                if p.required {
+                    row.required_queries.push(name.to_owned());
                 }
-                row.query_params.push(QuerySpec {
-                    name: name.to_owned(),
-                    required: p.required,
-                    identity: p.identity,
-                    default_value: plan.str(p.default_value).to_owned(),
-                });
+                if p.identity {
+                    if !identity_queries.iter().any(|q| q == name) {
+                        identity_queries.push(name.to_owned());
+                    }
+                    row.identity_defaults
+                        .push([name.to_owned(), plan.str(p.default_value).to_owned()]);
+                }
             }
             let descriptor = match p.kind {
                 Text => continue,
@@ -204,16 +209,16 @@ impl CodecSpec {
 
     fn all_query_names(&self) -> Vec<String> {
         let mut names = self.shared_queries.clone();
-        for q in self.routes.iter().flat_map(|r| &r.query_params) {
-            if !names.contains(&q.name) {
-                names.push(q.name.clone());
+        for name in self.routes.iter().flat_map(|r| &r.query_names) {
+            if !names.contains(name) {
+                names.push(name.clone());
             }
         }
         names
     }
 
     fn has_route_scoped_queries(&self) -> bool {
-        self.routes.iter().any(|r| !r.query_params.is_empty())
+        self.routes.iter().any(|r| !r.query_names.is_empty())
     }
 
     pub(crate) fn has_typed_params(&self) -> bool {
@@ -227,11 +232,11 @@ pub(crate) fn prelude_encodes(plan: &Plan) -> bool {
         || plan.route_params.iter().any(|p| p.is_query)
         || !plan.redirects.is_empty()
         || crate::route_window::enabled(plan)
-        || plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
+        || super::tab_contexts(plan)
         || routes.any(|r| r.notfound || parameterized(plan.str(r.pattern)))
 }
 
-pub(super) fn parameterized(pattern: &str) -> bool {
+pub(crate) fn parameterized(pattern: &str) -> bool {
     pattern.split('/').any(|p| p.starts_with(':'))
 }
 
@@ -241,6 +246,13 @@ pub(crate) fn split_parts(pattern: &str, notfound: bool) -> Vec<&str> {
     } else {
         pattern.trim_start_matches('/').split('/').collect()
     }
+}
+
+pub(crate) fn pattern_literals(pattern: &str) -> Vec<Option<String>> {
+    pattern
+        .split('/')
+        .map(|part| (!part.starts_with(':')).then(|| exact_location::decode_url(part, false)))
+        .collect()
 }
 
 /// Emit standalone guard admission (`routeGuards`, `routeAdmit`, `routeGuardEnforce`)
@@ -269,11 +281,7 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
         let pred_js = crate::expr::expr(plan, g.predicate)?;
         let res_ids = plan.route_guard_resources(g);
         has_settled |= !res_ids.is_empty();
-        let res_js = res_ids
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
+        let res_js = comma(res_ids.iter());
         by_route
             .entry(plan.str(route.name))
             .or_default()
@@ -294,14 +302,14 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             "const routeSettled=new Set();let routeHolding=false;function routeSetHold(v){{routeHolding=!!v;{hold_set}}}"
         ));
     }
-    js.push_str("const routeGuards={");
+    js.push_str("const routeGuards=new Map([");
     for (i, (rname, rules)) in by_route.iter().enumerate() {
         if i > 0 {
             js.push(',');
         }
-        js.push_str(&format!("{}:[{}]", quote(rname), rules.join(",")));
+        js.push_str(&format!("[{},[{}]]", quote(rname), rules.join(",")));
     }
-    js.push_str("};");
+    js.push_str("]);");
     let (hold_check, set_hold_true, set_hold_false, hold_replace) = if has_settled {
         (
             if super::operations(plan).reset {
@@ -327,13 +335,12 @@ if(target.row.name!==cur.row.name&&g[2]&&!t.includes('next='))t+=(t.includes('?'
     };
     // The session opens the initial URL before the slots and guard table exist.
     // Hoist only the binding so routeMove's typeof check waits for this assignment.
-    // routeGuardEnforce checks the initial stack before the first view.
     js.push_str(&format!(
         "var routeAdmit=d=>{{\
 {original}\
 let cur=d,hop=0,red=false;\
 while(hop++<routeRows.length){{\
-const gs=routeGuards[cur.row.name];if(!gs)break;\
+const gs=routeGuards.get(cur.row.name);if(!gs)break;\
 let moved=false;\
 for(const g of gs){{\
 {hold_check}\
@@ -406,29 +413,20 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
         .routes
         .iter()
         .filter(|r| r.tab && !r.notfound && r.path_params().next().is_none())
-        .filter(|r| !r.query_params.iter().any(|q| q.required))
+        .filter(|r| r.required_queries.is_empty())
         .map(|r| r.name.as_str())
         .collect();
     let destinations = spec.routes.iter().filter(|r| !r.notfound && !r.tab).count();
     let has_tab_contexts = tab_contexts.len() >= 2 && destinations > 0;
     let share_contexts = has_tab_contexts && destinations > 1;
-    let shared = spec.reserve_literals
-        && exact_location::overlapping_captures(spec.routes.iter().map(|r| r.pattern.as_str()));
+    let shared = spec.reserve_literals && has_path_params;
     let rows: Vec<Json> = spec
         .routes
         .iter()
         .map(|r| {
             let parts = split_parts(&r.pattern, r.notfound);
-            let spell: Vec<String> = parts
-                .iter()
-                .map(|p| {
-                    if p.starts_with(':') || exact_location::plain_literal(p) {
-                        (*p).to_owned()
-                    } else {
-                        exact_location::url::canonical(&format!("/{p}"))[1..].to_owned()
-                    }
-                })
-                .collect();
+            let canonical = exact_location::url::canonical(&r.pattern);
+            let spell = split_parts(&canonical, r.notfound);
             let mut row = json!({
                 "name": r.name,
                 "parts": parts,
@@ -463,27 +461,19 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
                 FullScreen => row["presentation"] = json!("fullscreen"),
                 ModalOnCompact => row["presentation"] = json!("modalOnCompact"),
             }
-            if spell.iter().zip(&parts).any(|(a, b)| a != b) {
+            if r.pattern.contains('%') {
+                row["literals"] = json!(pattern_literals(&r.pattern[1..]));
+            }
+            if spell != parts {
                 row["spell"] = json!(spell);
             }
             if has_scoped_queries {
-                let mut qlist: Vec<&str> = r
-                    .query_params
-                    .iter()
-                    .map(|q| q.name.as_str())
-                    .chain(spec.shared_queries.iter().map(String::as_str))
-                    .collect();
-                qlist.sort_unstable();
-                qlist.dedup();
-                row["queries"] = json!(qlist);
-                let req: Vec<&str> = r
-                    .query_params
-                    .iter()
-                    .filter(|q| q.required)
-                    .map(|q| q.name.as_str())
-                    .collect();
-                if !req.is_empty() {
-                    row["req"] = json!(req);
+                let mut names: Vec<_> = r.query_names.iter().chain(&spec.shared_queries).collect();
+                names.sort_unstable();
+                names.dedup();
+                row["queries"] = json!(names);
+                if !r.required_queries.is_empty() {
+                    row["req"] = json!(r.required_queries);
                 }
             }
             if !r.types.is_empty() {
@@ -503,16 +493,8 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
                     row["anc"] = json!(anc);
                 }
             }
-            if has_identity_queries {
-                let id_q: Vec<[&str; 2]> = r
-                    .query_params
-                    .iter()
-                    .filter(|q| q.identity)
-                    .map(|q| [q.name.as_str(), q.default_value.as_str()])
-                    .collect();
-                if !id_q.is_empty() {
-                    row["idQ"] = json!(id_q);
-                }
+            if !r.identity_defaults.is_empty() {
+                row["idQ"] = json!(r.identity_defaults);
             }
             if let Some(pages) = &r.static_pages {
                 row["pages"] = json!(pages);
@@ -566,11 +548,7 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
         js.push_str(super::ROUTE_ENCODER.trim_end());
     }
 
-    let parts_expr = if has_spelling {
-        "(row.spell||row.parts)"
-    } else {
-        "row.parts"
-    };
+    let parts_expr = choose(has_spelling, "(row.spell||row.parts)", "row.parts");
     if has_path_params {
         let path = format!(
             "'/'+{parts_expr}.map(p=>params&&p.startsWith(':')?urlEncode(params[p.slice(1)]):p).join('/')"
@@ -581,18 +559,6 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
                 "function routePathname(row,params){const path=formatPath(row,params),owner=routeURL(path).row;",
                 "if(owner!==row)urlRefuse('UnknownRoute',row.name,path+' belongs to '+owner.name+'. Choose a different path value.');",
                 "return path;}",
-            ));
-        } else if spec.reserve_literals {
-            js.push_str(concat!(
-                "const reservedPaths=new Map(routeRows.filter(r=>!r.notfound&&!r.parts.some(p=>p.startsWith(':')))",
-                ".map(r=>['/'+r.parts.join('/'),r]));",
-                "const routePathname=(row,params)=>{const path=",
-            ));
-            js.push_str(&path);
-            js.push_str(concat!(
-                ",owner=reservedPaths.get(path);",
-                "if(owner&&owner!==row)urlRefuse('UnknownRoute',row.name,'choose a path value that does not name a reserved literal');",
-                "return path;};",
             ));
         } else {
             js.push_str(&format!("const routePathname=(row,params)=>{path};"));
@@ -629,9 +595,10 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
     js.push_str("function routeURL(raw,external=false){");
     // Keep separators inside the tail, including newlines in a malformed input.
     js.push_str(r"const [base,h]=raw.split(/#(.*)/s),[path,q]=base.split(/\?(.*)/s);");
-    if !opening {
-        js.push_str("const fragment=h?new URL('http://x/#'+h).hash.slice(1):'';");
-    }
+    js.push_if(
+        !opening,
+        "const fragment=h?new URL('http://x/#'+h).hash.slice(1):'';",
+    );
     js.push_str("const values=new Map();for(const pair of q?q.split('&'):[]){");
     js.push_str("const [k,v]=pair.split(/=(.*)/s);let key;");
     js.push_str("try{key=urlDecode(k)}catch(e){if(external)continue;if(v!=null)throw e}");
@@ -658,7 +625,7 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
             "if(rParts.length!==segments.length)continue;",
             "const bound=Object.create(null);let ok=true;",
             "for(let i=0;i<rParts.length;i++){const rp=rParts[i],sv=segments[i];",
-            "if(rp.startsWith(':')){if(!sv||sv==='.'||sv==='..'||/[\\/\\\\]/.test(sv)){ok=false;break;}bound[rp.slice(1)]=sv;}",
+            "if(rp.startsWith(':')){if(!sv||sv==='.'||sv==='..'||/[\\/\\\\\\0]/.test(sv)){ok=false;break;}bound[rp.slice(1)]=sv;}",
             "else if(rp!==sv){ok=false;break;}}",
             "if(ok){const target=routeRows.find(r=>!r.notfound&&r.name===toRoute);",
             "segments=target.parts.map(tp=>tp.startsWith(':')?bound[pMap.find(([d])=>d===tp.slice(1))[1]]:tp);",
@@ -666,26 +633,33 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
         ));
     }
 
+    let path = when(has_path_params);
     let notfound_filter = if has_fallback { "!r.notfound&&" } else { "" };
     let param_match = if has_static_pages {
         "!!segments[i]&&(!r.pages||r.pages.includes(segments[i]))"
     } else {
         "!!segments[i]"
     };
-    if has_typed && has_path_params {
-        js.push_str(&format!(
-            "let row=routeRows.find(r=>{notfound_filter}r.parts.length===segments.length&&r.parts.every((p,i)=>!p.startsWith(':')&&p===segments[i]))||routeRows.find(r=>{notfound_filter}r.parts.length===segments.length&&r.parts.every((p,i)=>p.startsWith(':')?{param_match}:p===segments[i]));"
-        ));
+    // Test the capture marker before decoding. An escaped colon is literal.
+    let literal = if spec.routes.iter().any(|r| r.pattern.contains('%')) {
+        "(r.literals||r.parts)[i]===segments[i]"
     } else {
-        let seg_match = if has_path_params {
-            format!("p.startsWith(':')?{param_match}:p===segments[i]")
-        } else {
-            "p===segments[i]".into()
-        };
-        js.push_str(&format!(
-            "let row=routeRows.find(r=>{notfound_filter}r.parts.length===segments.length&&r.parts.every((p,i)=>{seg_match}));"
-        ));
+        "p===segments[i]"
+    };
+    let find = |condition: &str| {
+        format!("routeRows.find(r=>{notfound_filter}r.parts.length===segments.length&&r.parts.every((p,i)=>{condition}))")
+    };
+    js.push_str("let row=");
+    if has_typed && has_path_params {
+        js.push_str(&find(&format!("!p.startsWith(':')&&{literal}")));
+        js.push_str("||");
     }
+    if has_path_params {
+        js.push_str(&find(&format!("p.startsWith(':')?{param_match}:{literal}")));
+    } else {
+        js.push_str(&find(literal));
+    }
+    js.push(';');
     if has_fallback {
         js.push_str("const unmatched=!row;if(unmatched)row=routeRows.find(r=>r.notfound);else");
     } else {
@@ -701,19 +675,11 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
 
     // Without queries only path parameters can remain, and only names need sorting.
     if !has_queries && !has_scoped_queries && spec.numbered_queries.is_empty() && !has_typed {
-        let sort = if spec.preserve_query_order {
-            ""
-        } else {
-            ".sort()"
-        };
-        let check = if has_path_params {
-            "if(!row.parts.includes(':'+k))"
-        } else {
-            ""
-        };
+        let sort = pick(!spec.preserve_query_order, ".sort()");
+        let check = path("if(!row.parts.includes(':'+k))");
         js.push_str(&format!("const keys=[...values.keys()]{sort};for(const k of keys){check}urlRefuse('UnknownParameter',k,'use a parameter declared on this destination');"));
         if has_path_params {
-            js.push_str(r"for(const k of keys)if(/^[.]{0,2}$|[\/\\]/.test(values.get(k)))urlRefuse('Type',k,'use a non-empty, non-dot path segment without separators');");
+            js.push_str(r"for(const k of keys)if(/^[.]{0,2}$|[\/\\\0]/.test(values.get(k)))urlRefuse('Type',k,'exclude ., .., separators and NUL from path segments');");
         }
     } else {
         js.push_str(if spec.preserve_query_order {
@@ -722,47 +688,27 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
             "const ordered=[...values].sort(([a],[b])=>a<b?-1:a>b?1:0);"
         });
         if has_scoped_queries {
-            let is_path = if has_path_params {
-                "row.parts.includes(':'+name)"
-            } else {
-                "false"
-            };
+            let is_path = choose(has_path_params, "row.parts.includes(':'+name)", "false");
             js.push_str(&format!(
             "const allowed=row.queries||queryNames,kept=[];for(const [name,value]of ordered){{if({is_path}){{kept.push([name,value]);continue;}}if(!allowed.includes(name){name_check}){{if(external)continue;urlRefuse('UnknownParameter',name,'use a parameter declared on this destination');}}kept.push([name,value]);}}"
         ));
         } else {
-            let query_ok = if has_queries {
-                "!queryNames.includes(name)"
-            } else {
-                "true"
-            };
-            let path_ok = if has_path_params {
-                "&&!row.parts.includes(':'+name)"
-            } else {
-                ""
-            };
+            let query_ok = choose(has_queries, "!queryNames.includes(name)", "true");
+            let path_ok = path("&&!row.parts.includes(':'+name)");
             js.push_str(&format!(
             "for(const [name]of ordered)if({query_ok}{path_ok}{name_check})urlRefuse('UnknownParameter',name,'use a parameter declared on this destination');"
         ));
         }
 
-        if has_path_params {
-            js.push_str("for(const [name,value]of ordered)if(row.parts.includes(':'+name)&&(!value||value==='.'||value==='..'||/[\\/\\\\]/.test(value)))urlRefuse('Type',name,'use a non-empty, non-dot path segment without separators');");
-        }
+        js.push_if(has_path_params, "for(const [name,value]of ordered)if(row.parts.includes(':'+name)&&(!value||value==='.'||value==='..'||/[\\/\\\\\\0]/.test(value)))urlRefuse('Type',name,'exclude ., .., separators and NUL from path segments');");
     }
-    let query_list = if has_scoped_queries {
-        "kept"
-    } else {
-        "ordered"
-    };
+    let query_list = choose(has_scoped_queries, "kept", "ordered");
     if has_typed {
         js.push_str(&format!(
             "for(const [name,value]of {query_list})routeCheckType(row,name,value);"
         ));
     }
-    if has_scoped_queries {
-        js.push_str("if(row.req)for(const req of row.req)if(!kept.some(([n])=>n===req))urlRefuse('Missing',req,'supply the required query parameter');");
-    }
+    js.push_if(has_scoped_queries, "if(row.req)for(const req of row.req)if(!kept.some(([n])=>n===req))urlRefuse('Missing',req,'supply the required query parameter');");
 
     if has_tab_contexts {
         js.push_str(
@@ -783,25 +729,16 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
     js.push_str("for(const [name,value]of outlets){routeURL(value);urlRefuse('Placement',name.slice(8),'declare this outlet on its owning destination');}");
 
     // Opening already selected the owner. Only named construction needs the check.
-    let formatter = if shared {
-        "formatPath"
-    } else {
-        "routePathname"
-    };
-    let fallback = if has_fallback {
-        "unmatched?new URL('http://x/'+segments.map(urlEncode).join('/')).pathname:"
-    } else {
-        ""
-    };
+    let formatter = choose(shared, "formatPath", "routePathname");
+    let fallback = pick(
+        has_fallback,
+        "unmatched?new URL('http://x/'+segments.map(urlEncode).join('/')).pathname:",
+    );
     let path_expr = format!("{fallback}{formatter}(row,params)");
     let url_expr = if has_tab_contexts && !has_queries && spec.numbered_queries.is_empty() {
         format!("({path_expr})+(ctxUrl===undefined?'':'?_context='+urlEncode(ctxUrl))")
     } else if has_queries || has_tab_contexts {
-        let filter = if has_path_params {
-            ".filter(([n])=>!row.parts.includes(':'+n))"
-        } else {
-            ""
-        };
+        let filter = path(".filter(([n])=>!row.parts.includes(':'+n))");
         if has_tab_contexts {
             js.push_str(&format!(
                 "const qPairs={query_list}{filter}.slice();if(ctxUrl!==undefined){{qPairs.push(['_context',ctxUrl]);qPairs.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);}}const suffix=qPairs.map(([n,v])=>urlEncode(n)+'='+urlEncode(v)).join('&');"
@@ -820,11 +757,7 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
         (_, true) => ",fragment,redirected,status",
         _ => ",fragment",
     };
-    let ctx_extra = if has_tab_contexts {
-        ",ctx:ctxParsed"
-    } else {
-        ""
-    };
+    let ctx_extra = pick(has_tab_contexts, ",ctx:ctxParsed");
     js.push_str(&format!(
         "return {{row,params,url:{url_expr}{extra}{ctx_extra}}};}}"
     ));

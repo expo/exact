@@ -66,7 +66,6 @@ pub fn compile_app_entry(source: &str) -> Result<AppEntry, RuntimeFault> {
         }
     }
 
-    check_forbidden_globals(source)?;
     let opts = CompileOptions {
         filename: "app.ts".into(),
         is_typescript: true,
@@ -83,7 +82,11 @@ pub fn compile_app_entry(source: &str) -> Result<AppEntry, RuntimeFault> {
             exact_js_prelude::admit_standalone(source)?.append_to(&mut bytes);
             Ok(AppEntry::Standalone(bytes))
         }
-        (Err(_), Some(path)) => Ok(AppEntry::NeedsBundle(path)),
+        (Err(_), Some(path)) => {
+            // Standalone entries already get the full check in TypeScript mode.
+            check_forbidden_globals(source)?;
+            Ok(AppEntry::NeedsBundle(path))
+        }
         (Err(e), None) => Err(invalid_bytecode(format!(
             "ibex-compile failed for app.ts: {e}"
         ))),
@@ -107,6 +110,7 @@ fn esm(id: &str, source: &str) -> ResolvedModule {
 pub struct BundleInput<'a> {
     source: &'a str,
     range: Range<usize>,
+    http: bool,
 }
 
 impl<'a> BundleInput<'a> {
@@ -125,7 +129,17 @@ impl<'a> BundleInput<'a> {
         for (_, local) in bindings {
             check_forbidden_globals(local)?;
         }
-        Ok(Self { source, range })
+        Ok(Self {
+            source,
+            range,
+            http: false,
+        })
+    }
+
+    /// Resolve the external `exact:http` import retained by the bundler.
+    pub fn with_http(mut self) -> Self {
+        self.http = true;
+        self
     }
 }
 
@@ -144,6 +158,9 @@ pub fn compile_bundle(
     let expected_range = range.ok_or_else(missing_export_range)?;
     if expected_range != input.range {
         return Err(invalid_export_range());
+    }
+    if input.http {
+        return compile_http_bundle(module_name, input.source);
     }
     let opts = CompileOptions {
         is_typescript: false,
@@ -204,6 +221,52 @@ pub fn compile_module_graph(
     })
 }
 
+/// A bundle importing `exact:http` binds it as a virtual capability: the app may import
+/// that one capability and nothing else, and the carrier mints it under the app's
+/// `net.fetch` grants (LLP 1209.001 D1).
+fn compile_http_bundle(module_name: &str, source: &str) -> Result<CompiledModule, RuntimeFault> {
+    use ibex_compile::PackagePolicy;
+    use std::collections::{HashMap, HashSet};
+    struct Bundle<'a>(&'a str, &'a str);
+    impl ModuleResolver for Bundle<'_> {
+        fn resolve(&mut self, req: ResolveRequest<'_>) -> Result<ResolvedModule, ResolveError> {
+            match req.specifier {
+                "exact:http" => Ok(ResolvedModule {
+                    format: ModuleFormat::VirtualCap,
+                    side_effects: false,
+                    ..esm("exact:http", "")
+                }),
+                id if id == self.0 && req.importer_id.is_none() => Ok(esm(id, self.1)),
+                other => Err(ResolveError::new(format!(
+                    "unsupported app import {other:?}"
+                ))),
+            }
+        }
+    }
+    let opts = CompileOptions {
+        filename: module_name.to_string(),
+        return_module_namespace: true,
+        package_policy: Some(PackagePolicy {
+            allowed_imports: HashMap::new(),
+            allowed_capabilities: HashMap::from([(
+                "app".to_owned(),
+                HashSet::from(["exact:http".to_owned()]),
+            )]),
+            default_deny_imports: true,
+            default_deny_capabilities: true,
+            freeze_cjs_exports: true,
+        }),
+        ..CompileOptions::default()
+    };
+    let bytes = compile_with_resolver(module_name, &mut Bundle(module_name, source), &opts)
+        .map_err(|e| invalid_bytecode(format!("ibex-compile failed for {module_name}: {e}")))?;
+    Ok(CompiledModule {
+        name: module_name.to_string(),
+        format: BytecodeFormat::Ibex,
+        bytes,
+    })
+}
+
 fn invalid_export_range() -> RuntimeFault {
     invalid_bytecode("export range must name the parsed export clause; rebuild app.ts")
 }
@@ -248,14 +311,37 @@ mod tests {
 
     #[test]
     fn seeded_standalone_entry_checks_app_admission() {
-        for expr in [
-            "Date.now()",
-            "crypto.randomUUID()",
-            "Math.random()",
-            "a[key]",
+        for (expr, symbol) in [
+            ("Date.now()", "Date.now"),
+            ("crypto.randomUUID()", "crypto.randomUUID"),
+            ("Math.random()", "Math.random"),
+            ("a[key]", "[<dynamic>]"),
+            ("a[key as number]", "[<dynamic>]"),
+            ("a![key]", "[<dynamic>]"),
+            ("document.title", "document"),
         ] {
-            let src = format!("export function run(a: any, key: string) {{ return {expr}; }}");
-            assert!(compile_app_entry(&src).is_err(), "{expr}");
+            let src = format!("export function run(a: any, key: any) {{ return {expr}; }}");
+            let error = compile_app_entry(&src).expect_err(expr);
+            assert!(
+                matches!(&error, RuntimeFault::ForbiddenGlobal { name } if name.split_whitespace().next() == Some(symbol)),
+                "{expr}: {error}"
+            );
+        }
+        let typed = "export const run = () => Array<typeof document.title>(1);";
+        assert!(matches!(
+            compile_app_entry(typed),
+            Ok(AppEntry::Standalone(_))
+        ));
+        for body in [
+            "return a[a.length - 1];",
+            "for (let i = 0; i < a.length; i++) if (a[i]) return a[i];",
+            "const document = a; return document.title;",
+        ] {
+            let src = format!("export function run(a: any): string {{ {body} }}");
+            assert!(
+                matches!(compile_app_entry(&src), Ok(AppEntry::Standalone(_))),
+                "{body}"
+            );
         }
 
         let granted = r#"export const grants = `clock

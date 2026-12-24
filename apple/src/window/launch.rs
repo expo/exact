@@ -2,7 +2,7 @@ use super::{c_void, Viewport};
 
 #[derive(Clone)]
 pub struct AppHandle {
-    pub(super) app: alloc::sync::Arc<exact_core_engine::ExactApp>,
+    pub(super) product: alloc::sync::Arc<crate::core_product::WindowProduct>,
     #[cfg(exact_host_appkit)]
     pub(super) window_name: Option<String>,
 }
@@ -13,7 +13,23 @@ pub unsafe fn retain_app(raw: *mut c_void) -> Option<AppHandle> {
     raw.cast::<AppHandle>().as_ref().cloned()
 }
 
-/// Construct and register one window on its engine's owning thread.
+// Windows share the app's plan (LLP 1212.000 D1).
+pub(super) fn window(
+    handle: &AppHandle,
+    id: u64,
+    primary: bool,
+    rooted: bool,
+    viewport: Viewport,
+    platform: impl crate::core_product::Measurer,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Result<crate::CoreEngine, String> {
+    let mut engine = handle.product.window(id, platform, viewport)?;
+    engine.set_rooted(rooted);
+    engine.attach_app(handle.product.app.clone(), primary, wake);
+    Ok(engine)
+}
+
+/// Construct and register one styled window on its engine's owning thread.
 pub fn styled_window(
     handle: AppHandle,
     id: u64,
@@ -23,16 +39,8 @@ pub fn styled_window(
     platform: Box<dyn exact_engine_api::StyledPlatform>,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Result<crate::CoreEngine, String> {
-    let app = handle.app;
-    let mut engine = crate::exact_engine_selected::engine_styled_in_app(
-        app.clone(),
-        id,
-        platform,
-        viewport,
-        crate::exact_engine_selected::COLUMN,
-    )?;
-    engine.set_rooted(rooted);
-    engine.attach_app(app, primary, wake);
+    #[allow(unused_mut)]
+    let mut engine = window(&handle, id, primary, rooted, viewport, platform, wake)?;
     #[cfg(exact_host_appkit)]
     if let Some(name) = handle.window_name {
         engine.set_window_name(name);
@@ -58,4 +66,50 @@ pub unsafe extern "C" fn exact_app_for_window(
     };
     handle.window_name = Some(name.to_owned());
     Box::into_raw(Box::new(handle)).cast()
+}
+
+#[cfg(exact_host_appkit)]
+#[repr(C)]
+pub struct ExactWindowCandidate {
+    id: u64,
+    opening: *const core::ffi::c_char,
+}
+
+/// # Safety
+/// Supply a live app, readable URL bytes and front-to-back candidates. Each
+/// non-null opening URL is a C string valid for this call. On success write
+/// the chosen session or zero for a new window to `recipient`.
+#[cfg(exact_host_appkit)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_protocol_window(
+    raw: *mut c_void,
+    bytes: *const u8,
+    len: usize,
+    candidates: *const ExactWindowCandidate,
+    count: usize,
+    recipient: *mut u64,
+) -> bool {
+    let (Some(handle), Ok(url), Some(out)) = (
+        raw.cast::<AppHandle>().as_ref(),
+        super::read(bytes, len),
+        recipient.as_mut(),
+    ) else {
+        return false;
+    };
+    let rows = if count == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(candidates, count)
+    };
+    let windows = rows.iter().map(|row| {
+        let start = (!row.opening.is_null())
+            .then(|| core::ffi::CStr::from_ptr(row.opening).to_str().ok())
+            .flatten();
+        (row.id, start)
+    });
+    let Ok(id) = handle.product.app.inbound_window(url, windows) else {
+        return false;
+    };
+    *out = id.unwrap_or(0);
+    true
 }

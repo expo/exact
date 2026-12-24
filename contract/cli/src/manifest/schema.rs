@@ -50,8 +50,107 @@ fn resolve(pointer: &str) -> Option<&'static Value> {
     rules.get(&name)?.get().pointer(&path[key.len()..])
 }
 
+fn matches_pattern(pointer: &str, text: &str) -> bool {
+    let rule = resolve(pointer).unwrap();
+    pattern_regex(rule.as_str().unwrap())
+        .unwrap()
+        .is_match(text)
+}
+
+impl super::Manifest {
+    /// Build overrides use the same syntax as an authored app.version.
+    pub fn valid_version(text: &str) -> bool {
+        matches_pattern("/properties/app/properties/version/pattern", text)
+    }
+
+    /// The Android code rule also applies to CI overrides and the shared build number.
+    pub fn valid_android_build_number(text: &str) -> bool {
+        matches_pattern(
+            "/properties/host/properties/android/properties/buildNumber/pattern",
+            text,
+        )
+    }
+
+    /// JSON pointer to the Android minimum in an authored manifest.
+    pub const ANDROID_MINIMUM: &'static str = "/host/android/minSdkVersion";
+
+    /// The schema supplies the bounds. A local build can narrow them to the NDK it will use.
+    pub fn android_minimum(
+        config: &Value,
+        world: bool,
+        ndk_max: Option<u32>,
+    ) -> Result<u32, String> {
+        let requested = config.pointer(Self::ANDROID_MINIMUM);
+        let rule = resolve("/properties/host/properties/android/properties/minSdkVersion").unwrap();
+        let default = rule["minimum"].as_u64().unwrap() as u32;
+        let target = rule["maximum"].as_u64().unwrap() as u32;
+        let maximum = ndk_max.unwrap_or(target).min(target);
+        let minimum = if world {
+            resolve("/then/properties/host/properties/android/properties/minSdkVersion/const")
+                .and_then(Value::as_u64)
+                .unwrap() as u32
+        } else {
+            default
+        };
+        if maximum < minimum {
+            return Err(format!("The installed NDK supports up to API {maximum}. Install an NDK supporting API {minimum} through {target}."));
+        }
+        let Some(value) = requested else {
+            return Ok(minimum);
+        };
+        let selected = value.as_u64().and_then(|n| u32::try_from(n).ok());
+        if world && selected != Some(minimum) {
+            return Err(format!(
+                "Set host.android.minSdkVersion to the integer {minimum} for an embedded world."
+            ));
+        }
+        selected.filter(|n| (minimum..=maximum).contains(n)).ok_or_else(|| {
+            let reason = if maximum < target { " with the installed NDK" } else { "" };
+            format!("Set host.android.minSdkVersion to an integer from {minimum} to {maximum}{reason}. Omit the decimal point.")
+        })
+    }
+
+    /// Locate the authored JSON token even if the same text occurs elsewhere in the manifest.
+    pub fn android_minimum_span(bytes: &[u8]) -> Option<contract_syntax::Span> {
+        use serde_json::value::RawValue;
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut value = text;
+        for key in Self::ANDROID_MINIMUM.split('/').skip(1) {
+            let object: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
+            value = object.get(key)?.get();
+        }
+        let start = value.as_ptr() as usize - text.as_ptr() as usize;
+        let prefix = &text[..start];
+        let line = prefix.matches('\n').count() as u32 + 1;
+        let col = prefix.rsplit('\n').next()?.len() as u32 + 1;
+        Some(contract_syntax::Span::at(
+            line,
+            col,
+            col + value.len() as u32,
+            0,
+        ))
+    }
+}
+
 pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
     validate(value, &SCHEMA.root, "", issues);
+    for field in ["in_editors", "repeat"] {
+        if let Some(list) = value["web_shortcuts"][field].as_array() {
+            for (i, entry) in list.iter().enumerate() {
+                if let Some(chord) = entry.as_str() {
+                    if let Err(why) = contract_analyze::split_chord(chord, "Mod") {
+                        issues.add("manifest-value", format!("/web_shortcuts/{field}/{i}"), why);
+                    }
+                }
+            }
+        }
+    }
+    if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
+        let world = value.pointer("/worlds/world").is_some();
+        if let Err(why) = super::Manifest::android_minimum(value, world, None) {
+            issues.add("manifest-value", super::Manifest::ANDROID_MINIMUM, why);
+        }
+    }
 }
 
 fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
@@ -266,6 +365,10 @@ fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
         }
         for (key, member) in object {
             let pointer = format!("{at}/{}", segment(key));
+            // The minimum also depends on the top-level world declaration.
+            if pointer == super::Manifest::ANDROID_MINIMUM {
+                continue;
+            }
             if let Some(names) = node.get("propertyNames") {
                 validate(&Value::String(key.clone()), names, &pointer, issues);
             }

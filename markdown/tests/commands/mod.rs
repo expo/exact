@@ -46,6 +46,90 @@ fn inline_formats_leave_block_prefixes_outside_the_markers() {
 }
 
 #[test]
+fn inline_formats_join_a_format_the_selection_partly_covers() {
+    for (before, command, after) in [
+        ("|**bold** p|lain", Command::Bold, "**|bold p|**lain"),
+        ("one |**two** t|hree", Command::Bold, "one **|two t|**hree"),
+        ("**bo|ld** plain|", Command::Bold, "**|bold plain|**"),
+        ("**bold|** p|lain", Command::Bold, "**|bold p|**lain"),
+        ("🌊 **字|😀** café|", Command::Bold, "🌊 **|字😀 café|**"),
+        ("a **b|**c|**d** e", Command::Bold, "a **|bcd|** e"),
+        ("|**a**__b__ c|", Command::Bold, "**|ab c|**"),
+        ("|x *it* y|", Command::Italic, "*|x it y|*"),
+        (
+            "|- **one** two\n- three|",
+            Command::Bold,
+            "- **|one two**\n- **three|**",
+        ),
+        ("|~~a~~ b|", Command::Strike, "~~|a b|~~"),
+        ("|~~a~~**b** c|", Command::Strike, "~~|a**b** c|~~"),
+        ("__a__*x|* b|", Command::Italic, "__a__*|x b|*"),
+    ] {
+        assert_eq!(
+            run(before, command.clone()),
+            after,
+            "{before:?} {command:?}"
+        );
+    }
+    // `~~~~` at a line start would open a code fence and hide the line.
+    let source = "~~a~~ b";
+    let change = edit(source, Range::new(0, 7), Command::Strike);
+    let text = change.apply(source);
+    let selected = selection(&text, change.selection);
+    assert_eq!(
+        (selected.formats.as_str(), selected.mixed),
+        ("strike", false)
+    );
+    assert_eq!(plain(&text), "a b");
+    assert_eq!(
+        edit(&text, change.selection, Command::Strike).apply(&text),
+        "a b"
+    );
+}
+
+#[test]
+fn joining_keeps_soft_breaks_inside_the_original_format() {
+    for (before, command, after, unwrapped) in [
+        (
+            "**a `x\ny` |b** c|",
+            Command::Bold,
+            "**|a `x\ny` b c|**",
+            "|a `x\ny` b c|",
+        ),
+        (
+            "**a [x\ny](u) |b** c|",
+            Command::Bold,
+            "**|a [x\ny](u) b c|**",
+            "|a [x\ny](u) b c|",
+        ),
+        (
+            "~~a\n~~b~~ |c~~ d|",
+            Command::Strike,
+            "~~|a\nb c d|~~",
+            "|a\nb c d|",
+        ),
+    ] {
+        let joined = run(before, command.clone());
+        assert_eq!(joined, after);
+        assert_eq!(run(&joined, command), unwrapped);
+    }
+}
+
+#[test]
+fn joining_preserves_adjacent_delimiters_between_words() {
+    for (source, command, name) in [
+        ("__a__*x* b", Command::Italic, "italic"),
+        ("***a***b**c** d", Command::Italic, "italic"),
+        ("a ~~b **c**~~d", Command::Bold, "bold"),
+    ] {
+        let change = edit(source, Range::new(0, source.len() as u32), command);
+        let text = change.apply(source);
+        assert_eq!(plain(&text), plain(source), "{text}");
+        assert_eq!(selection(&text, change.selection).formats, name);
+    }
+}
+
+#[test]
 fn commands_take_the_whole_space_after_a_list_marker() {
     for (before, command, after) in [
         ("-   item|", Command::Newline, "-   item\n-   |"),
@@ -480,5 +564,70 @@ fn a_footnote_command_numbers_itself_and_opens_its_definition() {
         assert_eq!(notes.len(), 1, "{source:?}");
         assert_eq!(notes[0].references.len(), 1, "{source:?}");
         assert!(notes[0].definition.is_some(), "{source:?}");
+    }
+}
+
+#[test]
+fn block_moves_carry_the_utf16_selection_and_swap_whole_neighbors() {
+    for block in [
+        "a😀\ncontinuation",
+        "## hé",
+        "- first\n  1. nested\n\n- [x] last\n  continued",
+        "1. abc\n2. def",
+        "> heading\n>\n> - item\n>> nested",
+        ">\n> content\n>",
+        "> ",
+        "````rs\n# one\n\n```\n- two\n````",
+        "a | b\n---|---\nc | d",
+        "---",
+        "![caption](image.png)",
+    ] {
+        let first = "# 😀\n\n";
+        let before = format!("{first}{block}\n\nend\n");
+        let after = format!("{block}\n\n{first}end\n");
+        let len = block.encode_utf16().count() as u32;
+        for range in [Range::new(0, len), Range::caret(len - 1), Range::caret(len)] {
+            let from = Range::new(range.start + 6, range.end + 6);
+            let up = BlockMove::Up.edit(&before, from).unwrap();
+            assert_eq!(up.replacements.len(), 1);
+            assert_eq!(up.apply(&before), after);
+            assert_eq!(up.selection, range);
+            let down = BlockMove::Down.edit(&after, range).unwrap();
+            assert_eq!(down.apply(&after), before);
+            assert_eq!(down.selection, from);
+        }
+    }
+}
+
+#[test]
+fn block_moves_normalize_only_the_changed_joins() {
+    let source = "\n# A\n# B\n\n\nC\n---\n\n\nend\n";
+    let moved = BlockMove::Down.edit(source, Range::caret(5)).unwrap();
+    assert_eq!(moved.apply(source), "\n# A\n\nC\n\n# B\n\n---\n\n\nend\n");
+    assert_eq!(moved.selection, Range::caret(9));
+    let source = "intro\r\n\r\n> hi\r\n> there\r\n";
+    let moved = BlockMove::Up.edit(source, Range::new(11, 13)).unwrap();
+    assert_eq!(moved.apply(source), "> hi\r\n> there\r\n\r\nintro\r\n");
+    assert_eq!(moved.selection, Range::new(2, 4));
+    let source = "a\r\n# A\n# B\r\n\r\nC";
+    let moved = BlockMove::Up.edit(source, Range::caret(8)).unwrap();
+    assert_eq!(moved.apply(source), "a\r\n\r\n# B\n\n# A\r\n\r\nC");
+    assert_eq!(moved.selection, Range::caret(6));
+}
+
+#[test]
+fn blocked_moves_offer_no_edit() {
+    for (source, selection, direction) in [
+        ("one\n\ntwo", Range::caret(3), BlockMove::Up),
+        ("one\n\ntwo", Range::caret(5), BlockMove::Down),
+        ("one\n\ntwo", Range::new(2, 6), BlockMove::Up),
+        ("one\n\ntwo", Range::caret(4), BlockMove::Down),
+        ("one\n\ntwo", Range::caret(9), BlockMove::Up),
+        ("one\n\n😀", Range::caret(6), BlockMove::Up),
+        ("one\n\n```\ncode", Range::caret(1), BlockMove::Down),
+        ("one\n\n~~~", Range::caret(7), BlockMove::Up),
+        ("same\n\nsame", Range::caret(0), BlockMove::Down),
+    ] {
+        assert_eq!(direction.edit(source, selection), None, "{source:?}");
     }
 }

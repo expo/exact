@@ -96,83 +96,158 @@ fn unwrap_shape_json(shape_data: &str) -> Option<&str> {
     Some(json)
 }
 
-/// Close all host-global DOM/window leaks inside an emitted runtime script for `--embed`.
-fn sanitize_embed_body(raw_js: &str, shape_data: &str, history: HistoryMode) -> String {
-    let mut js = raw_js.to_owned();
-    // 1. Replace `document.currentScript` lookups with mount root `r` & inlined shape JSON.
-    js = js.replace("const r=document.currentScript.parentElement;", "");
-    js = js.replace("document.currentScript.remove();", "");
+/// A quoted API name and the JSON inserted for shape sites must both survive verbatim.
+fn sanitize_embed_body(
+    raw_js: &str,
+    shape_data: &str,
+    history: HistoryMode,
+) -> Result<String, String> {
+    // Longer forms precede their prefixes. Each replacement is final.
+    let mut rules = vec![
+        ("const r=document.currentScript.parentElement;", ""),
+        ("document.currentScript.remove();", ""),
+        ("document.currentScript.parentElement", "r"),
+        ("document.currentScript.previousElementSibling", "r.firstElementChild"),
+        ("document.currentScript.previousSibling", "r.firstChild"),
+        ("document.currentScript", "null"),
+        ("document.body.dataset.exactMode=", "r.dataset.exactMode="),
+        ("const r=document.body", "const _rb=r"),
+        ("document.documentElement.style.colorScheme=", "r.style.colorScheme="),
+        ("document.body.exactLaunchScript=", "r._exactLaunch="),
+        ("document.activeElement.", "__activeEl()?."),
+        ("document.activeElement", "__activeEl()"),
+        ("document.getElementById(", "__byId("),
+        ("document.querySelectorAll('[popover]:popover-open')", "r.querySelectorAll('[popover]:popover-open')"),
+        ("document.head.querySelector(", "r.querySelector("),
+        ("document.head.append(", "r.append("),
+        ("document.addEventListener('beforetoggle',", "__on(r,'beforetoggle',"),
+        ("document.addEventListener?.('visibilitychange',()=>{if(!document.hidden)routeFencePoll();})",
+         "__on(document,'visibilitychange',()=>{if(!document.hidden)routeFencePoll();})"),
+        ("document.addEventListener('", "__on(document,'"),
+        ("r.addEventListener('", "__on(r,'"),
+        ("routeSplitMedia.addEventListener('", "__on(routeSplitMedia,'"),
+        ("new ResizeObserver(", "new __RO("),
+        ("new MutationObserver(", "new __MO("),
+        ("new BroadcastChannel(", "new __BC("),
+    ];
+    let shape_sites;
     if let Some(json) = unwrap_shape_json(shape_data) {
-        js = js.replace(
+        shape_sites = format!("const shapeSites={json};");
+        rules.push((
             "const shapeData=document.currentScript.previousElementSibling,shapeSites=JSON.parse(shapeData.textContent);shapeData.remove();",
-            &format!("const shapeSites={json};"),
-        );
+            &shape_sites,
+        ));
     }
-    js = js.replace("document.currentScript.parentElement", "r");
-    js = js.replace(
-        "document.currentScript.previousElementSibling",
-        "r.firstElementChild",
-    );
-    js = js.replace("document.currentScript.previousSibling", "r.firstChild");
-    js = js.replace("document.currentScript", "null");
-
-    // 2. Route `document.body` and `document.documentElement` mutations into `r`.
-    js = js.replace("document.body.dataset.exactMode=", "r.dataset.exactMode=");
-    js = js.replace("const r=document.body", "const _rb=r");
-    js = js.replace(
-        "document.documentElement.style.colorScheme=",
-        "r.style.colorScheme=",
-    );
-    js = js.replace("document.body.exactLaunchScript=", "r._exactLaunch=");
-
-    // 3. Single closure-local `doc = r.getRootNode()` + `r.contains` focus/ID/popover isolation.
-    // An embed has no active field while focus is outside its root.
-    js = js.replace("document.activeElement.", "__activeEl()?.");
-    js = js.replace("document.activeElement", "__activeEl()");
-    js = js.replace("document.getElementById(", "__byId(");
-    js = js.replace(
-        "document.addEventListener('beforetoggle',",
-        "r.addEventListener('beforetoggle',",
-    );
-    js = js.replace(
-        "document.querySelectorAll('[popover]:popover-open')",
-        "r.querySelectorAll('[popover]:popover-open')",
-    );
-    js = js.replace("document.head.querySelector(", "r.querySelector(");
-    js = js.replace("document.head.append(", "r.append(");
-
-    // 4. Mode-specific isolation (`Memory` and `Hash`).
-    if history == HistoryMode::Memory {
-        js = js.replace("window.scrollTo(", "__noop(");
-        js = js.replace("scrollTo(", "__noop(");
-        js = js.replace("location.replace(", "__noop(");
-        js = js.replace("localStorage.setItem(routeAfKey,raw)", "void 0");
-        js = js.replace("localStorage.getItem(routeAfKey)", "null");
-    }
-    if history == HistoryMode::Hash {
-        // Suppress duplicate non-transactional `hashchange` listener from `routes.rs:883`.
-        js = js.replace(
+    match history {
+        HistoryMode::Memory => rules.extend([
+            ("window.scrollTo(", "__noop("),
+            ("scrollTo(", "__noop("),
+            // Here the window is an argument or one of two receivers.
+            ("place(window,", "__noop("),
+            ("window).scrollTo(", "{scrollTo:__noop}).scrollTo("),
+            // The host page never returns to a saved position, so do not wait for it.
+            ("scrollX!==left||scrollY!==top", "false"),
+            ("scrollX!==left||Math.abs(scrollY-top)>=1", "false"),
+            (
+                "scrollX!==saved.window[0]||scrollY!==saved.window[1]",
+                "false",
+            ),
+            ("location.replace(", "__noop("),
+            ("localStorage.setItem(routeAfKey,raw)", "void 0"),
+            ("localStorage.getItem(routeAfKey)", "null"),
+        ]),
+        HistoryMode::Hash => rules.push((
             "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});",
             "",
-        );
+        )),
+        HistoryMode::Document => {}
     }
 
-    // 5. Route global `addEventListener` / `ResizeObserver` / `MutationObserver` / `BroadcastChannel`
-    //    / timers through mount-scoped wrappers backed by `routeEmbedAc.signal` for zero-leak destroy().
-    js = js.replace(
-        "document.addEventListener?.('visibilitychange',()=>{if(!document.hidden)routeFencePoll();})",
-        "__on(document,'visibilitychange',()=>{if(!document.hidden)routeFencePoll();})",
-    );
-    js = js.replace("document.addEventListener('", "__on(document,'");
-    js = js.replace("r.addEventListener('", "__on(r,'");
-    js = js.replace(
-        "routeSplitMedia.addEventListener('",
-        "__on(routeSplitMedia,'",
-    );
-    js = js.replace("new ResizeObserver(", "new __RO(");
-    js = js.replace("new MutationObserver(", "new __MO(");
-    js = js.replace("new BroadcastChannel(", "new __BC(");
-    js
+    rewrite_code(raw_js, &rules)
+}
+
+/// Replace the first rule that starts at each code token. Strings and comments stay.
+fn rewrite_code(raw_js: &str, rules: &[(&str, &str)]) -> Result<String, String> {
+    use oxc_parser::{config::TokensParserConfig, Kind, ParseOptions, Parser};
+
+    let arena = oxc_allocator::Allocator::default();
+    let parsed = Parser::new(&arena, raw_js, oxc_span::SourceType::mjs())
+        .with_config(TokensParserConfig)
+        .with_options(ParseOptions {
+            allow_return_outside_function: true,
+            ..Default::default()
+        })
+        .parse();
+    if let Some(error) = parsed.diagnostics.first() {
+        return Err(format!("Cannot parse the embedded activation: {error:?}"));
+    }
+
+    let mut js = String::with_capacity(raw_js.len());
+    let mut copied = 0;
+    let mut member = false;
+    for token in &parsed.tokens {
+        let at = token.start() as usize;
+        // `node.scrollTo(` and `popup.location.replace(` belong to their receiver.
+        let of_receiver = std::mem::replace(
+            &mut member,
+            matches!(token.kind(), Kind::Dot | Kind::QuestionDot),
+        );
+        if at < copied
+            || of_receiver
+            || !matches!(token.kind(), Kind::Ident | Kind::Const | Kind::New)
+        {
+            continue;
+        }
+        if let Some(&(from, to)) = rules
+            .iter()
+            .find(|(from, _)| raw_js[at..].starts_with(from))
+        {
+            js.push_str(&raw_js[copied..at]);
+            js.push_str(to);
+            copied = at + from.len();
+        }
+    }
+    js.push_str(&raw_js[copied..]);
+    Ok(js)
+}
+
+// A script running inside a shadow tree has no document.currentScript.
+pub(crate) fn fragment_root(id: &str) -> String {
+    let host = crate::resource::quote(id);
+    format!("document.currentScript?.parentElement??document.getElementById({host}).shadowRoot")
+}
+
+pub(crate) fn script_root(fragment: Option<&str>) -> String {
+    fragment.map_or_else(
+        || crate::projection::props::SCRIPT_ROOT.into(),
+        fragment_root,
+    )
+}
+
+/// The document reports the shadow host while a field inside it has focus.
+/// Outside the fragment, keep the document's distinction between the body and another control.
+pub(crate) fn fragment_focus(html: &mut String) -> Result<(), String> {
+    const FOCUS: &str = "document.activeElement";
+    if !html.contains(FOCUS) {
+        return Ok(());
+    }
+    let Some((_, start, end, _)) = crate::tx_lazy::find_main_iife_span(html) else {
+        return Ok(());
+    };
+    let script = &html[start..end];
+    let body = rewrite_code(
+        script,
+        &[
+            ("document.activeElement.", "focusHere()?."),
+            (FOCUS, "focusHere()"),
+        ],
+    )?;
+    if body != script {
+        let helper =
+            "function focusHere(){return r.getRootNode().activeElement??document.activeElement;}";
+        html.replace_range(start..end, &format!("{helper}{body}"));
+    }
+    Ok(())
 }
 
 /// Format a `--fragment` HTML snippet with its scoped stylesheet.
@@ -201,7 +276,7 @@ pub(crate) fn bundle_module(
     root_css: &str,
     embed: &EmbedBuild,
     app_id: Option<&str>,
-) -> String {
+) -> Result<String, String> {
     let app_hash = crate::route_window::app_id_hash(plan, app_id);
     let shadow_sheet = shadow_css(root_css);
     let light_sheet = light_scope_css(&app_hash, root_css);
@@ -216,7 +291,21 @@ pub(crate) fn bundle_module(
     let app_hash_json = serde_json::to_string(&app_hash).unwrap_or_else(|_| "\"app\"".into());
 
     let raw_body = unwrap_script(&page.activation);
-    let sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history);
+    let mut sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history)?;
+    let (cancel, retire) = if plan.reads_split() {
+        // A refused initial URL returns before the platform subscription exists.
+        sanitized_body
+            .push_str("routeEmbedAc.signal.addEventListener('abort',platformRetire,{once:true});");
+        (
+            "if(signal?.aborted)return {url:initialUrl,navigate(){},destroy(){}};",
+            "",
+        )
+    } else {
+        (
+            "",
+            "if(typeof routeSplitCleanup==='function')routeSplitCleanup();",
+        )
+    };
 
     let mut adapter = match embed.history {
         HistoryMode::Document => {
@@ -227,11 +316,26 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         mode => embed_adapter(mode, "/"),
     };
 
+    if page.command_key {
+        adapter.push_str(&crate::shortcuts::init("r"));
+    }
+    if page.boot.widget_press {
+        adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
+    }
     if page.press_haptic {
         adapter.push(';');
-        adapter.push_str(&crate::press_haptic::install("r,routeEmbedAc.signal"));
+        adapter.push_str(&crate::press_haptic::install(
+            "r,routeEmbedAc.signal",
+            !plan.disabled_fieldsets().is_empty(),
+        ));
     }
 
+    let form_ref = if crate::control::submit::needed(plan) {
+        adapter.push_str(&crate::control::submit::install(true));
+        ",'form'"
+    } else {
+        ""
+    };
     let navigate_body = if plan.router.is_some() {
         "if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeURL==='function'&&typeof patch==='function'){const d=routeURL(String(url||'/'),true);nav=[0,d.row.name,d.url,'',[],d.fragment||''];patch(r,view());}"
     } else {
@@ -258,10 +362,10 @@ const __SHADOW_CSS={shadow_css_json};\n\
 const __LIGHT_CSS={light_css_json};\n\
 const __INITIAL_HTML={initial_html_json};\n\
 const __APP_HASH={app_hash_json};\n\
-const __IDREF_ATTRS=new Set(['aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for']);\n\
+const __IDREF_ATTRS=new Set(['aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
-  const routeEmbedInitUrl=String(initialUrl||'/');\n\
+  {cancel}const routeEmbedInitUrl=String(initialUrl||'/');\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
   const instPrefix=id=>shadow?id:(id?instId+'-'+id:id);\n\
@@ -333,7 +437,7 @@ export function mount(host,opts={{}}){{\n\
     __idMo.observe(r,{{childList:true,subtree:true,attributes:true,attributeFilter:['id',...__IDREF_ATTRS]}});\n\
   }}\n\
   const __baseDestroy=r.exactDestroy;\n\
-  routeEmbedAc.signal.addEventListener('abort',()=>{{for(const o of __obs)try{{o.disconnect();}}catch{{}}for(const c of __chans)try{{c.close();}}catch{{}}for(const id of __timers)try{{globalThis.clearTimeout(id);globalThis.clearInterval(id);}}catch{{}}__timers.clear();if(typeof routeSplitCleanup==='function')routeSplitCleanup();}},{{once:true}});\n\
+  routeEmbedAc.signal.addEventListener('abort',()=>{{for(const o of __obs)try{{o.disconnect();}}catch{{}}for(const c of __chans)try{{c.close();}}catch{{}}for(const id of __timers)try{{globalThis.clearTimeout(id);globalThis.clearInterval(id);}}catch{{}}__timers.clear();{retire}}},{{once:true}});\n\
   r.addEventListener('click',e=>{{\n\
     if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;\n\
     const path=typeof e.composedPath==='function'?e.composedPath():[e.target];\n\
@@ -367,5 +471,5 @@ export function mount(host,opts={{}}){{\n\
         ));
     }
 
-    out
+    Ok(out)
 }

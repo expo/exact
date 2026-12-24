@@ -22,6 +22,7 @@ struct Listener {
     ended: Vec<Ticket>,
     output: Vec<u8>,
     kept: bool,
+    live: bool,
     selections: Option<Vec<u8>>,
     #[cfg(test)]
     lookup_visits: usize,
@@ -184,19 +185,49 @@ impl Listener {
             v => Err(format!("target lookup: {v:?}; inspect the test id")),
         }
     }
-    fn act(&mut self, s: &mut Session, shown: Value, platform: bool) -> Result<Answered, String> {
+    /// Take the released work. The loader can deliver a cached response here.
+    fn take_work(&mut self, s: &mut Session) -> Result<(), String> {
         self.work.extend(s.engine()?.take_work());
         let cancelled = s.engine()?.take_cancelled();
         self.ended.extend(cancelled.iter().copied());
         self.cancelled.extend(cancelled);
+        Ok(())
+    }
+    fn act(&mut self, s: &mut Session, shown: Value, platform: bool) -> Result<Answered, String> {
         let record = self.record.take().ok_or("no record; begin one first")?;
+        // A live read answers at the revision on screen, before a cached response changes it.
+        let read_first = self.live && reads(&record);
+        if !read_first {
+            self.take_work(s)?;
+        }
+        let answer = self.answer(s, record, shown, platform);
+        if read_first {
+            self.take_work(s)?;
+        }
+        answer
+    }
+    fn answer(
+        &mut self,
+        s: &mut Session,
+        record: Record,
+        shown: Value,
+        platform: bool,
+    ) -> Result<Answered, String> {
         Ok(match record {
             Record::Build => {
                 return Err("the development host has no build record; ask its carrier".into())
             }
+            Record::StartFrames { .. } => Answered::Recording,
+            Record::StopFrames(_) => {
+                Answered::Frames(serde_json::from_value(shown).map_err(|e| e.to_string())?)
+            }
+            Record::OpenLive(url) => {
+                self.live = true;
+                Answered::Opened(s.engine()?.open(&url).map_err(Into::into))
+            }
             Record::Open(url) => {
                 let loaded = s.engine()?;
-                // Socket drives start at the Unix epoch in UTC, independent of device settings.
+                // Replay starts at the Unix epoch in UTC, independent of device settings.
                 #[cfg(not(exact_apple_canvas))]
                 loaded.engine.set_wall_clock(|_| Ok((0., 0.)));
                 Answered::Opened(loaded.open(&url).map_err(Into::into))
@@ -217,7 +248,7 @@ impl Listener {
                 Answered::Texts(serde_json::from_value(shown).map_err(|e| e.to_string())?)
             }
             Record::Url => Answered::Url(s.engine()?.url()),
-            Record::Requests => {
+            Record::Requests | Record::LiveRequests => {
                 let work = self
                     .work
                     .iter()
@@ -358,6 +389,11 @@ impl Listener {
                 Answered::Located(located)
             }
             Record::Mounted(sites) => Answered::Mounted(s.engine()?.engine.mounted(&sites)),
+            Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => {
+                return Err(
+                    "Run screenshot, tree and Enter browser steps with `exact test web`".into(),
+                )
+            }
             Record::Revisions => Answered::Revisions,
             Record::ReplayDrafts => {
                 Answered::ReplayDrafts(serde_json::from_value(shown).map_err(|e| e.to_string())?)
@@ -373,12 +409,15 @@ impl Listener {
             }
             Record::Relaunch => return Err("the carrier relaunches".into()),
             Record::SetStyle { .. } => Answered::StyleSet(Applied::Replayed),
-            // UIKit moved its scroll view and delivered the offset captured by its delegate.
-            Record::Scroll { .. } => Answered::Scrolled {
+            Record::Drag { .. } => {
+                let [from, to]: [[f64; 2]; 2] =
+                    serde_json::from_value(shown).map_err(|e| e.to_string())?;
+                Answered::DragPath { from, to }
+            }
+            Record::Scroll { .. } | Record::FinishDrag => Answered::Scrolled {
                 position: serde_json::from_value(shown).map_err(|e| e.to_string())?,
                 through: Through::Platform,
             },
-            // The development host's session clock is a seek clock: only this input moves it.
             Record::Clock { by_ms } => {
                 let e = s.engine()?;
                 if e.post(Event::Clock { by_ms }) != Verdict::Queued || e.run() != Verdict::Accepted
@@ -453,13 +492,23 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             }
         }
         let s = &mut *s;
-        let action = match &record {
+        let mut action = match &record {
+            Record::OpenLive(_) => json!({"liveOpen":true}),
+            Record::StartFrames { span, scroll } => {
+                let node = scroll.clone().map(|id| Listener::node(s, id)).transpose()?;
+                json!({"startFrames": span, "scrollId": scroll, "node": node})
+            }
+            Record::StopFrames(span) => json!({"stopFrames": span}),
             Record::Press(id) => json!({"press":Listener::node(s,id.clone())?, "inputTarget":id}),
             Record::Type { test_id, text } => {
                 json!({"type":Listener::node(s,test_id.clone())?,"text":text,"inputTarget":test_id})
             }
             Record::Texts(id) if id.is_empty() => json!({"screen":true}),
             Record::Texts(id) => json!({"texts":Listener::node(s,id.clone())?, "testId":id}),
+            Record::Drag { test_id, by, .. } => {
+                json!({"scroll":Listener::node(s,test_id.clone())?, "drag":by, "inputTarget":test_id})
+            }
+            Record::FinishDrag => json!({"finishDrag":true}),
             Record::Scroll { test_id, motion } => {
                 json!({"scroll":Listener::node(s,test_id.clone())?, "motion":motion, "inputTarget":test_id})
             }
@@ -483,10 +532,37 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             }
             _ => json!({}),
         };
+        if reads(&record) {
+            action["reads"] = true.into();
+        }
         l.record = Some(record);
         Ok(action)
     })();
     l.output(result.unwrap_or_else(|e| json!({"error":e})), count)
+}
+/// Whether the answer observes the app without giving it an event.
+/// Requests and cancellations first take the released work, which can change the app.
+fn reads(record: &Record) -> bool {
+    !matches!(
+        record,
+        Record::Open(_)
+            | Record::OpenLive(_)
+            | Record::Press(_)
+            | Record::Type { .. }
+            | Record::Back
+            | Record::Scroll { .. }
+            | Record::Drag { .. }
+            | Record::FinishDrag
+            | Record::Clock { .. }
+            | Record::Reply { .. }
+            | Record::Requests
+            | Record::LiveRequests
+            | Record::Cancelled
+            | Record::SetToken { .. }
+            | Record::SetStyle { .. }
+            | Record::Relaunch
+            | Record::Close
+    )
 }
 /// # Safety
 /// The listener is live and exclusive on main.
@@ -591,11 +667,7 @@ macro_rules! session_constructor {
                     slice::from_raw_parts(bytes, len),
                     id,
                     Box::new(exact_apple_session::$platform(measure)),
-                    exact_engine_api::Viewport {
-                        width,
-                        height,
-                        font,
-                    },
+                    exact_apple_session::host_viewport(width, height, font),
                 );
                 #[cfg(exact_native)]
                 let engine = engine.and_then(exact_apple_images::captured::select_dialog_carrier);

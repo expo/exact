@@ -7,6 +7,42 @@ fn links(entries: FieldEntries) -> (Vec<PathBuf>, String, String) {
 }
 
 #[test]
+fn only_a_submit_pad_with_a_possible_next_hint_needs_the_title() {
+    let numeric = r#"inputmode="numeric""#;
+    let next = r#"enterkeyhint="next" submit=advance"#;
+    let decimal = r#"inputmode="decimal""#;
+    let changing_hint = r#"enterkeyhint=(last ? "done" : "next") submit=advance"#;
+    let changing_code = r#"autocomplete=(last ? "off" : "one-time-code")"#;
+    let qualified_code = r#"autocomplete="section-pin ONE-TIME-CODE webauthn""#;
+    for (field, hints, autocomplete, expected) in [
+        (numeric, next, "", true),
+        (decimal, changing_hint, "", true),
+        (r#"type="number""#, next, "", true),
+        (numeric, r#"enterkeyhint="done" submit=advance"#, "", false),
+        (numeric, r#"enterkeyhint="next""#, "", false),
+        ("", next, "", false),
+        (numeric, next, r#"autocomplete="one-time-code""#, false),
+        (decimal, next, qualified_code, false),
+        (numeric, next, changing_code, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = false
+  action advance:
+    last = true
+  view:
+    column:
+      input aria-label="Quantity" {field} {hints} {autocomplete}
+      input aria-label="Total" inputmode="decimal" submit=advance
+"#
+        ))
+        .unwrap();
+        let selected = crate::selection::next_on_pad(&plan);
+        assert_eq!(selected, expected, "{field} {hints} {autocomplete}");
+    }
+}
+
+#[test]
 fn uikit_focus_commands_bind_only_the_core_turn_and_revision_drains() {
     for (action, attribute, expected) in [
         ("focus(\"search\")", "", true),
@@ -145,4 +181,42 @@ fn date_picker_in_a_scroll_without_handlers_needs_shown_input() {
     assert!(scroll && plan.handlers.is_empty());
     let captured = CapturedInputs::for_plan(&plan, false, scroll, false, false).unwrap();
     assert!(captured.shown);
+}
+
+#[test]
+fn only_bounded_splits_link_the_ipad_divider() {
+    for (limits, resize) in [("", false), (" minPane=390 maxPane=610", true)] {
+        let source = format!(
+            r#"routes nav:
+  library "/" split Library width=440{limits} empty=Empty:
+    article "/article" Article
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Library:
+  view:
+    link href="/article":
+      text "Article"
+component Empty:
+  view:
+    text "Choose an article"
+component Article:
+  view:
+    text "Reading"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut hooks = crate::build::swift_hooks::SwiftHooks {
+            owner: crate::build::swift_hooks::owner_policy(&plan),
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
+        let mut sources = Vec::new();
+        hooks.attach_window_sources(&mut sources);
+        hooks.select_editors(false, false, &mut sources);
+        for file in ["Inspector.swift", "SplitResize.swift"] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), resize, "{file}");
+        }
+    }
 }

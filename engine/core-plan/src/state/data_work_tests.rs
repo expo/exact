@@ -111,7 +111,7 @@ fn mutation_turns_visit_only_the_edited_mutation() {
         for i in 0..n {
             source.push_str(&format!("  mutation m{i} as shape number\n"));
         }
-        source.push_str("  action ask\n    send m0 = read(7)\n  action clear\n    m0 = none\n  view\n    column\n");
+        source.push_str("  action ask\n    send m0 = read(7)\n  action clear\n    m0 = none\n  action cancel\n    send m0 = read(7)\n    m0 = none\n  view\n    column\n");
         for i in 0..n {
             source.push_str(&format!("      text `${{pending(m{i})}} ${{match m{i} {{ case some(v) => v, case none => 0 }}}}`\n"));
         }
@@ -142,6 +142,12 @@ fn mutation_turns_visit_only_the_edited_mutation() {
             let counts = [ask - start, reply - ask, runs(&s) - reply];
             assert_eq!(admissions, 1);
             assert_eq!(counts, if seed { [n, n, 1] } else { [1, 1, 1] });
+            s.action(ActionsId(2), &[]).unwrap();
+            let [work] = s.take_calls().try_into().ok().expect("one cancelled call");
+            assert!(matches!(
+                s.work_state(work.capability),
+                exact_core_data::TicketState::Cancelled
+            ));
             println!(
                 "{n} mutations, seed={seed}: {counts:?} evaluations and {admissions} admission"
             );
@@ -337,4 +343,48 @@ fn request_context_reasks_without_changing_resource_identity() {
     ask(Some("reload"), 1., 1., true, Some(Value::Number(8.)));
     ask(Some("reload"), 1., 2., true, None);
     ask(Some("next"), 2., 2., false, Some(Value::Number(9.)));
+}
+
+#[test]
+fn two_searches_share_the_edited_visit_without_scanning_siblings() {
+    let mut session = members(
+        r#"routes nav:
+  search "/" ?q: string = "" Search
+component App:
+  action another:
+    nav = push(nav, path("search", q="second"))
+  view:
+    main:
+      button "Push" press=another testId="push"
+      outlet
+component Search:
+  props:
+    visitId: string
+    q: string
+  state query = ""
+  resource hits = lookup(query) when query != "" as shape string
+  resource hints = suggest(query) when query != "" as shape string
+  action edit:
+    query = "notes"
+  view:
+    button "Edit" press=edit testId=`edit-${visitId}`
+"#,
+    );
+    let push = session.target("push").unwrap();
+    session.dispatch(push, EventKind::Press, None).unwrap();
+    let revision = session.take_revision().unwrap();
+    session.acknowledge(revision.epoch).unwrap();
+    assert!(session.take_calls().is_empty());
+    assert!(session.target("edit-0").is_some());
+    let target = session.target("edit-1").unwrap();
+    session.state.as_mut().unwrap().visit_inputs = Some(|plan, rows, root, edits, bodies, run| {
+        assert!(
+            edits.unwrap().only.is_some(),
+            "scanned siblings for {:?}",
+            rows[0].resource
+        );
+        visits::frame(plan, rows, root, edits, bodies, run)
+    });
+    session.dispatch(target, EventKind::Press, None).unwrap();
+    assert_eq!(session.take_calls().len(), 2);
 }

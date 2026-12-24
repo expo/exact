@@ -127,7 +127,7 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
                 ("platforms/android-36/android.jar", b""),
                 (
                     "android/hybrid/build.sh",
-                    b"cat android-stderr >&2\nexit 1\n",
+                    b"command -v java >/dev/null || exit 1\ncat android-stderr >&2\nexit 1\n",
                 ),
             ]);
             let root = &scratch.0;
@@ -137,12 +137,6 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
                 .env("ANDROID_HOME", root);
             android::install(root, root);
             android::configure(&mut build, root);
-            #[cfg(windows)]
-            {
-                let path = std::env::var_os("PATH").unwrap_or_default();
-                let dirs = std::iter::once(root.join("bin")).chain(std::env::split_paths(&path));
-                build.env("PATH", std::env::join_paths(dirs).unwrap());
-            }
             #[cfg(unix)]
             {
                 for tool in ["sh", "cat"] {
@@ -159,6 +153,13 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
             std::fs::write(&file, format!("compiler log\nexact-android-tool: {report}")).unwrap();
             let long: Value = serde_json::from_slice(&build.output().unwrap().stdout).unwrap();
             assert_eq!(long["findings"][0]["message"], report.trim_end());
+            let error =
+                "error[E0599]: no variant named `Image`\n  --> android/hybrid/src/lib.rs:872:15";
+            let warning = "warning: unused dependency\n".repeat(30);
+            std::fs::write(&file, format!("{warning}{error}\n\n{warning}")).unwrap();
+            let failed: Value = serde_json::from_slice(&build.output().unwrap().stdout).unwrap();
+            let message = failed["findings"][0]["message"].as_str().unwrap();
+            assert!(message.ends_with(error), "{message}");
             std::fs::write(file, stderr).unwrap();
             (scratch, Verdict::Findings)
         } else {
@@ -226,8 +227,20 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
             entry.record
         ));
     }
+    // These commands share the diagnostic, but require different repairs
+    // from the attribute edit in the check.finding fixture.
+    let extra = (name == "check.finding").then(|| [
+        run("exact migrate --write", &[]),
+        run("exact module inspect ios", &[
+            ("app.json", br#"{"app":{"id":"com.example.probe","name":"Probe"},"packages":["local/probe"],"grants":["notifications.push"]}"#),
+            ("app.contract", b"use probe-view from \"local/probe\"\ncomponent App:\n  view:\n    probe-view(width=350, height=140)\n"),
+            ("modules/probe/module.contract", b"module:\n  requires notifications.push\n  view probe-view:\n    prop title: string = \"APNs\"\n"),
+            ("modules/probe/ios/Probe.swift", b""),
+        ]),
+    ]);
     for envelope in envelope
         .into_iter()
+        .chain(extra.into_iter().flatten())
         .chain(lines.map(|line| run(line, &files(entry.input))))
     {
         if envelope.findings.len() != 1 || envelope.findings[0].id != name {
@@ -274,16 +287,27 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
 fn every_cli_id_is_produced_by_its_fixture() {
     let mut failures = Vec::new();
     let mut emitted = BTreeSet::new();
-    for entry in ENTRIES.iter().filter(|e| e.layer == "cli") {
+    let supported = |name: &str| match name {
+        "build.android-refused" => !cfg!(windows), // Injects Unix shell builder stderr.
+        // Windows refuses an iOS build before stamping it.
+        "build.stamp-refused" => !cfg!(windows),
+        "build.entitlements-conflict" => cfg!(target_os = "macos"),
+        _ => true,
+    };
+    for entry in ENTRIES
+        .iter()
+        .filter(|e| e.layer == "cli" && supported(e.id.name))
+    {
         failures.extend(check_entry(entry, &mut emitted));
     }
     // The session's ids, `verify`'s among them, are produced through the built binary by the
     // session's tests.
     for op in exact_cli::table::OPERATIONS {
         for id in op.refusals.iter().filter(|id| {
-            !["session.", "studio.", "verify."]
-                .iter()
-                .any(|p| id.name.starts_with(p))
+            supported(id.name)
+                && !["session.", "studio.", "verify."]
+                    .iter()
+                    .any(|p| id.name.starts_with(p))
         }) {
             if !emitted.contains(&(op.verb.to_string(), id.name.to_string())) {
                 failures.push(format!(

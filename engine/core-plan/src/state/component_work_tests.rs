@@ -299,15 +299,21 @@ component Choice(id: string, choose: action):
         let one = live.target("one").unwrap();
         let two = live.target("two").unwrap();
         for (flags, expected) in [(9, "oneMS17.5/9/2"), (6, "oneCA17.5/9/2")] {
-            let record = mouse_record(flags, 17.5, 9., 2.);
-            live.dispatch(one, EventKind::Press, Some(record.clone()))
+            live.dispatch_press_at(one, None, &|| mouse_record(flags, 17.5, 9., 2., [0.; 2]))
                 .unwrap();
             assert_eq!(live.slot_by_name("chosen"), Some(&Value::str(expected)));
-            live.dispatch(two, EventKind::Press, Some(record)).unwrap();
+            live.dispatch_press_at(two, None, &|| panic!("plain action built a record"))
+                .unwrap();
             assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
         }
-        live.dispatch(one, EventKind::Press, None).unwrap();
-        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0/0")));
+        // A key activation must not inherit a click, even at the viewport origin.
+        let mut key_opens_chat = |payload| {
+            live.dispatch(one, EventKind::Press, payload).unwrap();
+            live.slot_by_name("chosen") == Some(&Value::str("one0/0/0"))
+        };
+        assert!(key_opens_chat(None));
+        let seeded_click = mouse_record(0, 0., 0., 1., [0.; 2]);
+        assert!(!key_opens_chat(Some(seeded_click)));
     }
 }
 
@@ -529,4 +535,105 @@ component Choice(id: string, choose: action()):
     live.dispatch(live.target("one").unwrap(), EventKind::Press, None)
         .unwrap();
     assert_eq!(live.slot_by_name("chosen"), Some(&Value::Number(73.)));
+}
+
+#[test]
+#[cfg(not(exact_core_no_std))]
+fn nested_action_props_preserve_each_writers_frame_and_source() {
+    let source = r#"component App:
+  state chosen = ""
+  action pick(id: string, value: number):
+    chosen = `${id}:${value}`
+  view:
+    column:
+      Panel(id="a", select=pick("one"))
+      Panel(id="b", select=pick("two"))
+      text chosen
+component Panel(id: string, select: action(number)):
+  state count = 0
+  action add(n: number):
+    count = n
+    select(id == "a" ? 0 / 0 : n)
+  view:
+    column:
+      text count.toString() testId=`${id}-count`
+      Key(id=id, hit=add)
+component Key(id: string, hit: action(number)):
+  state taps = 0
+  state seen = ""
+  action tap:
+    let next = taps + 1
+    taps = next
+    hit(next)
+    seen = id
+  view:
+    button "Tap" press=tap testId=id
+"#;
+    let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+    assert_eq!(plan.component_defs.len(), 2);
+    let mut live = boot_components(&plan);
+    let before = live.core().outcomes().len();
+    let refused = live.dispatch(live.target("a").unwrap(), EventKind::Press, None);
+    assert!(matches!(refused, Err(ActionError::Trap(_))));
+    assert_eq!(live.core().outcomes().len(), before + 1);
+    assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("")));
+    for expected in ["two:1", "two:2"] {
+        live.dispatch(live.target("b").unwrap(), EventKind::Press, None)
+            .unwrap();
+        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str(expected)));
+    }
+    let text = |id| {
+        live.reader()
+            .get(live.target(id).unwrap())
+            .unwrap()
+            .text
+            .clone()
+    };
+    assert_eq!(text("a-count"), "0");
+    assert_eq!(text("b-count"), "2");
+    for (i, action) in plan.actions.iter().enumerate() {
+        for op in exact_plan::bytecode::instructions_of(plan.code_at(action.body)).flatten() {
+            if op.op == Opcode::StoreSlot {
+                assert_eq!(
+                    live.last_write_pc(SlotsId(op.args[0] as u32)),
+                    Some(((i as u64) << 32) | op.pc as u64),
+                    "write in {}",
+                    plan.str(action.name)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn handlerless_rows_fire_in_mount_order() {
+    let plan = contract::compile(
+        r#"component App:
+  state names = ["z", "a"]
+  view:
+    column:
+      for name in names key=name:
+        Avatar(name=name)
+component Avatar(name: string):
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+  view:
+    text (late ? name : "-") testId=name
+"#,
+    )
+    .unwrap();
+    let mut live = boot_components(&plan);
+    live.advance(600.).unwrap();
+    live.run_due().unwrap();
+    let text = |id| {
+        live.reader()
+            .get(live.target(id).unwrap())
+            .unwrap()
+            .text
+            .to_owned()
+    };
+    assert_eq!([text("z"), text("a")], ["z", "-"]);
 }

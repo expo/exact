@@ -4,6 +4,8 @@
 //! [`super::GestureRuntime`] on committed `Up` release, eliminating per-host
 //! direction heuristics, velocity fallbacks, and multi-event coalescing drift.
 
+use core::fmt;
+
 /// Native scene wire ID for `NativeEvent::SwipeRight`.
 pub const COMMIT_WIRE_SWIPE_RIGHT: u32 = 9;
 /// Native scene wire ID for `NativeEvent::SwipeLeft`.
@@ -75,7 +77,12 @@ pub enum GestureCommitKind {
         vscale: f64,
     },
     /// Multi-tap recognizer commit (`dblclick` from `tap(taps=2)`).
-    DoubleTap,
+    DoubleTap {
+        /// Logical distance from the left edge of the handling box.
+        x: f64,
+        /// Logical distance from its top edge.
+        y: f64,
+    },
     /// Long-press recognizer commit (`longpress` from `long-press(...)`).
     LongPress,
     /// Standalone or sequenced pan recognizer release (`panrelease(vx, vy)`).
@@ -104,7 +111,7 @@ impl GestureCommit {
         self.kind.wire_id()
     }
 
-    /// Formats the canonical comma-separated UTF-8 payload for native event intake (`""` for swipe).
+    /// Formats the canonical UTF-8 payload for native event intake.
     pub fn format_payload(&self) -> String {
         self.kind.format_payload()
     }
@@ -124,7 +131,7 @@ impl GestureCommitKind {
             Self::DetentRelease { .. } => COMMIT_WIRE_DETENT_RELEASE,
             Self::HeightRelease { .. } => COMMIT_WIRE_HEIGHT_RELEASE,
             Self::TransformRelease { .. } => COMMIT_WIRE_TRANSFORM_RELEASE,
-            Self::DoubleTap => COMMIT_WIRE_DOUBLE_TAP,
+            Self::DoubleTap { .. } => COMMIT_WIRE_DOUBLE_TAP,
             Self::LongPress => COMMIT_WIRE_LONG_PRESS,
             Self::PanRelease { .. } => COMMIT_WIRE_PAN_RELEASE,
             Self::ReorderDrop(_) => COMMIT_WIRE_REORDER_DROP,
@@ -133,11 +140,25 @@ impl GestureCommitKind {
 
     /// Formats the canonical UTF-8 payload consumed by `runner::Event` / `exact_scene` parsers.
     pub fn format_payload(&self) -> String {
-        match self {
-            Self::SwipeRight | Self::SwipeLeft | Self::DoubleTap | Self::LongPress => String::new(),
-            Self::DetentRelease { target, velocity } => format!("{target},{velocity}"),
-            Self::HeightRelease { height, velocity } => format!("{height},{velocity}"),
-            Self::PanRelease { vx, vy } => format!("{vx},{vy}"),
+        if let Self::ReorderDrop(drop) = self {
+            return format_reorder_drop_payload(
+                &drop.item_key,
+                drop.before_key.as_deref(),
+                &drop.from_list_id,
+                &drop.to_list_id,
+            );
+        }
+        self.payload().to_string()
+    }
+
+    /// Lends the same wire representation to hosts with a bounded output buffer.
+    pub fn payload(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(move |out| match self {
+            Self::SwipeRight | Self::SwipeLeft | Self::LongPress => Ok(()),
+            Self::DoubleTap { x, y } => write!(out, "{x},{y}"),
+            Self::DetentRelease { target, velocity } => write!(out, "{target},{velocity}"),
+            Self::HeightRelease { height, velocity } => write!(out, "{height},{velocity}"),
+            Self::PanRelease { vx, vy } => write!(out, "{vx},{vy}"),
             Self::TransformRelease {
                 x,
                 y,
@@ -145,20 +166,22 @@ impl GestureCommitKind {
                 vx,
                 vy,
                 vscale,
-            } => format!("{x},{y},{scale},{vx},{vy},{vscale}"),
-            Self::ReorderDrop(drop) => format_reorder_drop_payload(
+            } => write!(out, "{x},{y},{scale},{vx},{vy},{vscale}"),
+            Self::ReorderDrop(drop) => write_reorder_drop_payload(
+                out,
                 &drop.item_key,
                 drop.before_key.as_deref(),
                 &drop.from_list_id,
                 &drop.to_list_id,
             ),
-        }
+        })
     }
 
     /// Returns `true` when all numeric values are finite and within domain (`height >= 0`, `scale > 0`).
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::SwipeRight | Self::SwipeLeft | Self::DoubleTap | Self::LongPress => true,
+            Self::SwipeRight | Self::SwipeLeft | Self::LongPress => true,
+            Self::DoubleTap { x, y } => (*x as f32).is_finite() && (*y as f32).is_finite(),
             Self::DetentRelease { target, velocity } => target.is_finite() && velocity.is_finite(),
             Self::PanRelease { vx, vy } => vx.is_finite() && vy.is_finite(),
             Self::HeightRelease { height, velocity } => {
@@ -215,19 +238,30 @@ pub fn format_reorder_drop_payload(
             + to_list_id.len()
             + 16,
     );
-    out.push('[');
-    push_json_string(&mut out, item_key);
-    out.push(',');
-    match before_key {
-        Some(before) => push_json_string(&mut out, before),
-        None => out.push_str("null"),
-    }
-    out.push(',');
-    push_json_string(&mut out, from_list_id);
-    out.push(',');
-    push_json_string(&mut out, to_list_id);
-    out.push(']');
+    write_reorder_drop_payload(&mut out, item_key, before_key, from_list_id, to_list_id)
+        .expect("writing to a String cannot fail");
     out
+}
+
+fn write_reorder_drop_payload(
+    out: &mut impl fmt::Write,
+    item_key: &str,
+    before_key: Option<&str>,
+    from_list_id: &str,
+    to_list_id: &str,
+) -> fmt::Result {
+    out.write_char('[')?;
+    write_json_string(out, item_key)?;
+    out.write_char(',')?;
+    match before_key {
+        Some(before) => write_json_string(out, before)?,
+        None => out.write_str("null")?,
+    }
+    out.write_char(',')?;
+    write_json_string(out, from_list_id)?;
+    out.write_char(',')?;
+    write_json_string(out, to_list_id)?;
+    out.write_char(']')
 }
 
 fn json_string_len(s: &str) -> usize {
@@ -254,25 +288,28 @@ fn reorder_drop_payload_len(
         + json_string_len(to_list_id)
 }
 
-fn push_json_string(out: &mut String, s: &str) {
-    use core::fmt::Write;
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0C}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
+fn write_json_string(out: &mut impl fmt::Write, s: &str) -> fmt::Result {
+    out.write_char('"')?;
+    let mut start = 0;
+    for (i, byte) in s.bytes().enumerate() {
+        if byte >= b' ' && byte != b'"' && byte != b'\\' {
+            continue;
         }
+        out.write_str(&s[start..i])?;
+        match byte {
+            b'"' => out.write_str("\\\""),
+            b'\\' => out.write_str("\\\\"),
+            8 => out.write_str("\\b"),
+            12 => out.write_str("\\f"),
+            b'\n' => out.write_str("\\n"),
+            b'\r' => out.write_str("\\r"),
+            b'\t' => out.write_str("\\t"),
+            _ => write!(out, "\\u{byte:04x}"),
+        }?;
+        start = i + 1;
     }
-    out.push('"');
+    out.write_str(&s[start..])?;
+    out.write_char('"')
 }
 
 /// Drives a standalone or compound recognizer clause (`tap(taps=2)`, `long-press`, `pan`,
@@ -316,10 +353,10 @@ pub(crate) fn apply_recognizer_event(
         }
     };
     match ev.payload {
-        GesturePayload::Tap { taps, .. } if ev.kind == GestureEventKind::Ended && taps >= 2 => {
+        GesturePayload::Tap { taps, x, y } if ev.kind == GestureEventKind::Ended && taps >= 2 => {
             out.push(GestureProgramEvent::Commit(GestureCommit {
                 node,
-                kind: GestureCommitKind::DoubleTap,
+                kind: GestureCommitKind::DoubleTap { x, y },
             }));
         }
         GesturePayload::LongPress { .. } if ev.kind == GestureEventKind::Began => {
@@ -387,13 +424,13 @@ pub(crate) fn apply_recognizer_event(
                         },
                         Some(crate::SpringConfig::default()),
                     );
+                    push_life(
+                        out,
+                        GestureEventKind::Ended,
+                        Some(Value::new(0.0, 0.0)),
+                        [vx, vy],
+                    );
                 }
-                push_life(
-                    out,
-                    GestureEventKind::Ended,
-                    Some(Value::new(0.0, 0.0)),
-                    [vx, vy],
-                );
                 out.push(GestureProgramEvent::Commit(GestureCommit {
                     node,
                     kind: GestureCommitKind::PanRelease { vx, vy },

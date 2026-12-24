@@ -122,18 +122,50 @@ pub(crate) fn scan_quotes(line: &str, mut marker: impl FnMut(B)) -> (u8, usize) 
 /// `#` to `######` and the spaces or tabs after, as (level, marker length).
 /// CommonMark 0.31.2 §4.2: up to three spaces of indent come first, inside the
 /// marker.
-pub(crate) fn heading(s: &str) -> Option<(u8, usize)> {
-    let indent = s.bytes().take(4).take_while(|&c| c == b' ').count();
-    let level = (indent <= 3).then(|| s[indent..].bytes().take_while(|&c| c == b'#').count())?;
-    if !(1..=6).contains(&level) {
+pub fn heading(s: &str) -> Option<(u8, usize)> {
+    heading_bytes(s.bytes())
+}
+
+/// Like [`heading`] over a line without its ending. Reads at most
+/// one byte past the marker, so the title can stay in the editor.
+pub fn heading_bytes(line: impl Iterator<Item = u8>) -> Option<(u8, usize)> {
+    let mut line = line.peekable();
+    let mut run = |byte, limit| {
+        let mut n = 0;
+        while line.next_if_eq(&byte).is_some() {
+            n += 1;
+            if n > limit {
+                return None;
+            }
+        }
+        Some(n)
+    };
+    let indent = run(b' ', 3)?;
+    let level = run(b'#', 6)?;
+    if level == 0 || !matches!(line.peek(), None | Some(b' ' | b'\t')) {
         return None;
     }
-    let rest = &s[indent + level..];
-    let spaces = rest
-        .bytes()
-        .take_while(|&c| matches!(c, b' ' | b'\t'))
-        .count();
-    (rest.is_empty() || spaces > 0).then_some((level as u8, indent + level + spaces))
+    let spaces = line.take_while(|&c| matches!(c, b' ' | b'\t')).count();
+    Some((level as u8, indent + level + spaces))
+}
+
+#[test]
+fn seeded_heading_reader_stops_before_the_rest_of_the_line() {
+    for (prefix, expected) in [
+        ("   ######\t x", Some((6, 11))),
+        ("#x", None),
+        ("#######", None),
+        ("    ", None),
+        ("x", None),
+    ] {
+        let line = prefix
+            .bytes()
+            .chain(std::iter::once_with(|| panic!("read past {prefix:?}")));
+        assert_eq!(heading_bytes(line), expected);
+    }
+    for (line, expected) in [("", None), ("#", Some((1, 1))), (" ##\t", Some((2, 4)))] {
+        assert_eq!(heading_bytes(line.bytes()), expected);
+    }
 }
 
 pub(crate) fn rule(s: &str) -> bool {
@@ -526,7 +558,18 @@ fn blocks(source: &str, lines: &[Line]) -> Vec<Block> {
             put_marker(&mut block.markers, item);
             block.content.push(base + marker..end);
             open = true;
-        } else if let Some(m) = maybe_marked.then(|| list_marker(rest, offset)).flatten() {
+        } else if let Some(m) = maybe_marked
+            .then(|| list_marker(rest, offset))
+            .flatten()
+            // On a paragraph's later line, a bare marker or a number other than
+            // 1 is text (CommonMark 0.31.2 §5.2). So is an empty item there, but
+            // a marker with a space after it is one that an editor is filling in.
+            .filter(|m| {
+                let paragraph = blocks.last().filter(|b| open && b.quote == quote);
+                !paragraph.is_some_and(|b| b.kind == BlockKind::Body)
+                    || m.number.is_none_or(|n| n == 1) && m.symbol.end < rest.len()
+            })
+        {
             block.depth = (m.columns / 2).min(u8::MAX as usize) as u8;
             match (&m.task, m.number) {
                 (Some((task, checked)), _) => {

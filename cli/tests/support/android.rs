@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 
 pub fn executable(path: &Path) -> PathBuf {
     #[cfg(windows)]
-    let path = &path.with_extension(match path.file_name().unwrap().to_str().unwrap() {
-        "d8" | "apksigner" => "bat",
-        "aarch64-linux-android31-clang" => "cmd",
-        _ => "exe",
-    });
+    let path = &match path.file_name().unwrap().to_str().unwrap() {
+        "d8" => path.with_file_name("lib/d8.jar"),
+        "apksigner" => path.with_file_name("lib/apksigner.jar"),
+        "aarch64-linux-android31-clang" => path.with_extension("cmd"),
+        _ => path.with_extension("exe"),
+    };
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     #[cfg(windows)]
     fs::write(path, "@echo invoked > \"%JAVA_HOME%\\invoked\"\nexit /b 82").unwrap();
@@ -21,8 +22,18 @@ pub fn executable(path: &Path) -> PathBuf {
     path.to_owned()
 }
 
-/// Return one tool from each package and the remedy for its absence.
-pub fn install(root: &Path, sdk: &Path) -> [(PathBuf, &'static str); 4] {
+/// A launcher without the executable bit, as Android Studio can install it.
+#[cfg(unix)]
+pub fn kotlin(root: &Path) -> PathBuf {
+    let launcher = executable(&root.join("kotlin/bin/kotlinc"));
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::create_dir_all(root.join("kotlin/lib")).unwrap();
+    fs::write(root.join("kotlin/lib/kotlin-stdlib.jar"), []).unwrap();
+    launcher
+}
+
+/// Pair each tool with the remedy for its absence.
+pub fn install(root: &Path, sdk: &Path) -> [(PathBuf, &'static str); 6] {
     let host = if cfg!(windows) {
         "windows-x86_64"
     } else if cfg!(target_os = "macos") {
@@ -44,17 +55,31 @@ pub fn install(root: &Path, sdk: &Path) -> [(PathBuf, &'static str); 4] {
     for name in ["llvm-ar", "llvm-strip", "llvm-nm"] {
         executable(&ndk.join(name));
     }
+    let readelf = executable(&ndk.join("llvm-readelf"));
     let javac = executable(&jdk.join("bin/javac"));
     for name in ["java", "keytool"] {
         executable(&jdk.join("bin").join(name));
     }
     fs::write(jdk.join("release"), "JAVA_VERSION=\"17.0.1\"\n").unwrap();
-    executable(&root.join("bin/zip"));
+    #[cfg(windows)]
+    let archiver = (
+        executable(&tools.join("aapt")),
+        "sdkmanager 'build-tools;37.0.0'",
+    );
+    #[cfg(unix)]
+    let archiver = (executable(&root.join("bin/zip")), "install zip");
+    #[cfg(unix)]
+    {
+        executable(&root.join("bin/python3"));
+        kotlin(root);
+    }
     [
         (aapt, "sdkmanager 'build-tools;37.0.0'"),
         (dex, "sdkmanager 'build-tools;37.0.0'"),
         (clang, "sdkmanager 'ndk;27.1.12297006'"),
+        (readelf, "sdkmanager 'ndk;27.1.12297006'"),
         (javac, "JAVA_HOME"),
+        archiver,
     ]
 }
 
@@ -62,5 +87,9 @@ pub fn configure(command: &mut std::process::Command, root: &Path) {
     command
         .env("JAVA_HOME", root.join("jdk"))
         .env("RUSTUP_HOME", root.join("rustup"))
+        // The home directory can also hold a Kotlin compiler.
+        .env("HOME", root)
+        .env("KOTLINC", root.join("kotlin/bin/kotlinc"))
+        .env_remove("KOTLIN_STDLIB")
         .env("PATH", root.join("bin"));
 }

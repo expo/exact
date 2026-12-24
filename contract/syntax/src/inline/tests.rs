@@ -10,6 +10,47 @@ use std::collections::BTreeMap;
 const NAMES: [&str; 4] = ["a", "b", "o", "p"];
 
 #[test]
+fn shared_bodies_inline_calls_outside_the_retained_context() {
+    use crate::Node;
+    let file = crate::parse(
+        r#"component App
+  view
+    Card()
+component Card
+  view
+    column
+      Label()
+      column popover="auto"
+        Label()
+component Label
+  view
+    text "Label"
+"#,
+    )
+    .unwrap();
+    let compiled = ["Card".into(), "Label".into()].into();
+    for retained in [None, Some(false), Some(true)] {
+        let keep = |name: &str, _, popover| name == "Card" || retained == Some(popover);
+        let (_, bodies, errors) = super::expand_selective_sites(
+            &file,
+            &compiled,
+            Some(&keep),
+            false,
+            &Default::default(),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let calls: Vec<_> = Node::walk(&bodies[1].view)
+            .filter_map(|node| match node {
+                Node::Use { name, .. } if name == "Label" => Some(true),
+                Node::Element { tag, .. } if tag == "text" => Some(false),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, [retained == Some(false), retained == Some(true)]);
+    }
+}
+
+#[test]
 fn a_repeated_computed_prop_is_evaluated_once_per_binding() {
     let evaluations = range_calls(
         r#"component App
@@ -98,6 +139,46 @@ component Counted
 "#,
     );
     assert_eq!(calls, 1, "the argument and its reads share one evaluation");
+}
+
+#[test]
+fn inject_default_fills_the_unprovided_call_and_preview() {
+    let mut file = crate::parse(
+        r#"component App:
+  view:
+    column:
+      Word()
+      CompactPane()
+component CompactPane:
+  provide:
+    compact = true
+  view:
+    Word()
+component Word:
+  inject:
+    compact: bool = false
+  view:
+    text "Word" padding=(compact ? 4 : 12)
+preview "Standalone":
+  Word()
+"#,
+    )
+    .unwrap();
+    let padding = |file: &crate::File| {
+        let view = super::inline(file).unwrap();
+        crate::Node::walk(&view)
+            .filter_map(|node| match node {
+                crate::Node::Element { attrs, .. } => attrs.iter().find(|a| a.name == "padding"),
+                _ => None,
+            })
+            .map(|a| run(&a.value, &BTreeMap::new(), &BTreeMap::new()).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(padding(&file), [V::Num(12.), V::Num(4.)]);
+    file.components[0].view = file.previews()[0].body.clone();
+    assert_eq!(padding(&file), [V::Num(12.)]);
+    file.components.drain(..2);
+    assert_eq!(padding(&file), [V::Num(12.)]);
 }
 
 #[test]
@@ -412,6 +493,7 @@ fn run(e: &Expr, env: &BTreeMap<String, V>, bodies: &BTreeMap<String, Expr>) -> 
     };
     Ok(match e {
         Expr::Number(n, _) => V::Num(*n),
+        Expr::Bool(b, _) => V::Num(*b as u8 as f64),
         Expr::Some(x, _) => V::Opt(Some(Box::new(run(x, env, bodies)?))),
         Expr::None(_) => V::Opt(None),
         Expr::Ident(n, _) => match env.get(n) {
@@ -643,8 +725,12 @@ component Label
         let plain = super::expand(&file).unwrap();
         let (typed, errors) = super::expand_typed(&file);
         assert!(errors.is_empty(), "{errors:?}");
+        let checked = super::Expanded {
+            decided_arms: true,
+            ..Default::default()
+        };
         let (app, bodies, errors) =
-            super::expand_selective(&file, &["Editor".into()].into(), false);
+            super::expand_selective_sites(&file, &["Editor".into()].into(), None, false, &checked);
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(app.root.name, "App");
         assert_eq!(app.root.states[0].name, "nav");
@@ -1127,5 +1213,108 @@ fn nested_calls_explain_the_exhausted_action_budget() {
     assert!(
         bindings.contains("257 calls to `put` add 4 argument bindings each"),
         "{bindings}"
+    );
+}
+
+/// The checker sees every arm. Lowering keeps an authored `if false`
+/// and prunes the spinner when a caller supplies `loading=false`.
+#[test]
+fn only_a_use_argument_drops_an_arm_and_only_for_lowering() {
+    let file = crate::parse(
+        r#"component App
+  state busy = false
+  view
+    column
+      if false:
+        Spinner()
+      Button(loading=false)
+      Button(loading=true)
+      Button(loading=busy)
+component Button
+  props
+    loading: bool
+  view
+    if loading:
+      Spinner()
+    else:
+      text "go"
+component Spinner
+  view
+    text "wait"
+"#,
+    )
+    .unwrap();
+    let spinners = |expanded: &super::Expanded| {
+        let all = expanded.instances.iter();
+        all.filter(|i| i.component == "Spinner").count()
+    };
+    let checked = super::expand(&file).unwrap();
+    assert!(checked.decided_arms);
+    assert_eq!(spinners(&checked), 4, "the checker sees every arm");
+    let (pruned, errors) = super::expand_pruned(&file, true);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        spinners(&pruned),
+        3,
+        "if false, loading=true and loading=busy"
+    );
+    let live = crate::Node::walk(&pruned.root.view)
+        .find_map(|n| match n {
+            crate::Node::When {
+                cond: Expr::Ident(name, _),
+                then,
+                otherwise,
+                ..
+            } if name == "busy" => Some((then.len(), otherwise.len())),
+            _ => None,
+        })
+        .expect("the live state's `if` is kept");
+    assert!(
+        live.0 > 0 && live.1 > 0,
+        "both arms kept for a live state: {live:?}"
+    );
+}
+
+#[test]
+fn selecting_the_only_arm_needs_no_second_expansion() {
+    let file = crate::parse(
+        r#"component App
+  view
+    Label(shown=true)
+component Label(shown: bool)
+  view
+    if shown:
+      text "Ready"
+"#,
+    )
+    .unwrap();
+    assert!(!super::expand(&file).unwrap().decided_arms);
+}
+
+#[test]
+fn a_refused_visit_request_keeps_no_partial_inputs() {
+    let file = crate::parse(
+        r#"routes nav:
+  search "/" Search
+component App:
+  view:
+    main:
+      outlet
+component Search:
+  state query = ""
+  resource first = read() as shape string
+  resource hits = lookup(query, first) as shape string
+  view:
+    text hits
+"#,
+    )
+    .unwrap();
+    let (expanded, errors) = super::expand_typed(&file);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].id, "syntax-child-request-state");
+    assert!(
+        expanded.visit_inputs.is_empty(),
+        "{:?}",
+        expanded.visit_inputs
     );
 }

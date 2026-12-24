@@ -1,8 +1,10 @@
 //! The region loaders a cold document opens its continuation by.
 use super::*;
+use crate::control_emission::{choose, pick};
+use crate::events::Template;
 
-pub(super) const LOADER: &str = include_str!("../region-loader.js");
-pub(super) const PRESS_LOADER: &str = include_str!("../region-press.js");
+pub(super) const LOADER: (&str, bool) = (include_str!("../region-loader.js"), false);
+pub(super) const PRESS_LOADER: (&str, bool) = (include_str!("../region-press.js"), true);
 pub(super) fn quote_rows(rows: &[[serde_json::Value; 3]]) -> String {
     crate::sanitize::escape_inline_script(&serde_json::to_string(rows).unwrap())
 }
@@ -31,11 +33,7 @@ pub(super) fn loader_from(
         ("/*region.redirects*/", hints),
         (
             "/*region.hints*/",
-            if hints.is_empty() {
-                ""
-            } else {
-                ",regionHints:hints"
-            },
+            choose(hints.is_empty(), "", ",regionHints:hints"),
         ),
     ];
     for (slot, value) in [
@@ -85,6 +83,9 @@ pub(super) fn loader(
     let source = loader_template(template, fallback, aliases, single, redirects, integrity);
     let source = crate::routes::select_template(&source, "literal", literal_build);
     let source = source.replace("/*external*/", &crate::routes::external_guard(plan, "a"));
+    // A guard can read the fragment of the page that a link opens.
+    let part = plan.facts.route_options.stack_hash && !plan.route_guards.is_empty();
+    let source = source.replace("/*region.part*/", pick(part, "+url.hash"));
     let source: String = source.lines().map(str::trim).collect();
     // The press loader is one module an app's documents share: each passes its root, its state
     // and its route's row. It, and the shared URL module that holds the verifying loader, open
@@ -97,10 +98,8 @@ pub(super) fn loader(
         true => CONTINUATION.to_owned(),
         false => resource::quote(kernel),
     };
-    if integrity {
-        js.push_str("if(!document.createElement('link').relList.supports('modulepreload'))return;const loadRegion=regionState.loadTemplate;");
-    }
-    js.extend(include_str!("../literal-door.js").lines().map(str::trim));
+    js.push_if(integrity, "if(!document.createElement('link').relList.supports('modulepreload'))return;const loadRegion=regionState.loadTemplate;");
+    js.push_script(include_str!("../literal-door.js"));
     js.push_str(capture);
     js.push_str(&loader_from(
         &source, &kernel, manifest, hints, source_row, redirects,
@@ -114,14 +113,24 @@ pub(super) fn loader(
 }
 
 pub(super) fn loader_template(
-    template: &str,
+    (template, press): (&str, bool),
     fallback: bool,
     aliases: bool,
     single: bool,
     redirects: bool,
     integrity: bool,
 ) -> String {
-    let source = crate::routes::select_template(template, "integrity", integrity);
+    let detach = match (press, redirects) {
+        (false, _) => "navigation.removeEventListener('navigate',regionDoor);",
+        (true, true) => "press('removeEventListener');rows=[];",
+        (true, false) => "press('removeEventListener');rows.length=0;",
+    };
+    let resume = include_str!("../region-resume.js")
+        .replace("/*region.event*/", choose(press, "e", "event"))
+        .replace("/*region.entry*/", choose(press, "x=>x.key", "e=>e.key"))
+        .replace("/*region.detach*/", detach);
+    let source = template.replace("/*region.resume*/", resume.trim_end());
+    let source = crate::routes::select_template(&source, "integrity", integrity);
     let source = crate::routes::select_template(&source, "fallback", fallback);
     let source = crate::routes::select_template(&source, "aliases", aliases);
     let source = crate::routes::select_template(&source, "single", single);

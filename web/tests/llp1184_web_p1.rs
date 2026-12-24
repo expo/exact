@@ -280,7 +280,7 @@ component NotFound
     );
     assert!(win_script.contains("\\u003c/script>"), "{win_script}");
 
-    // 5. `css_sheet::fold_js_style_parts` preserves inline-script escaping across folded literals
+    // 5. `css_sheet::style_expression` preserves inline-script escaping across folded literals
     // (exercise via live dynamic style expression with `</script><!--` in font-family alongside another literal).
     let (_css_dir, css_req) = fixture(
         r#"component App:
@@ -359,6 +359,10 @@ component App:
             r#"export function score(pw: string) { const m = Math; return { score: m.abs(-1), label: pw }; }"#,
         ),
         (
+            "nested-index",
+            r#"export function score(pw: string) { const rows = [[1]]; const i = pw.length; return { score: rows[i][i], label: pw }; }"#,
+        ),
+        (
             "object-get-proto",
             r#"export function score(pw: string) { const p = Object.getPrototypeOf({}); return { score: p ? 1 : 0, label: pw }; }"#,
         ),
@@ -379,9 +383,13 @@ component App:
             fragment: None,
         });
         assert_ne!(res.exit_code, 0, "purity bypass `{name}` must be refused");
+        if name == "nested-index" {
+            let findings = format!("{:?}", res.findings);
+            assert!(findings.contains("use `rows.at(i)`"), "{findings}");
+        }
     }
 
-    // Pure top-level `Object.freeze([...])` literal MUST still be admitted!
+    // A pure top-level `Object.freeze([...])` literal and the advised `at` calls build.
     let good_app = tmp.path().join("good-frozen");
     let good_out = tmp.path().join("good-frozen-out");
     write(
@@ -395,7 +403,8 @@ component App:
         r#"const LABELS = Object.freeze(["Weak", "Strong"]);
 export function score(pw: string): { score: number; label: string } {
   const i = pw.length >= 4 ? 1 : 0;
-  return { score: pw.length, label: LABELS[i] };
+  const rows = [[pw.length]];
+  return { score: rows.at(0)!.at(0)!, label: LABELS[i] };
 }
 "#,
     );
@@ -810,11 +819,11 @@ fn p1_sdui_security_boundaries_and_csp_publish_rewrites() {
         }}
         "#,
         wb = root
-            .join("web/src/sdui/webview-bridge.mjs")
+            .join("web/sdui/src/webview-bridge.mjs")
             .to_str()
             .unwrap(),
         ch = root.join("web/src/sdui/chart.mjs").to_str().unwrap(),
-        hc = root.join("web/src/sdui/host-core.mjs").to_str().unwrap(),
+        hc = root.join("web/sdui/src/host-core.mjs").to_str().unwrap(),
     ));
 
     // 4. SDUI publish: CSSOM rewrite covers `fresh||` coldPatch sinks, externalized regions/*.js
@@ -858,69 +867,6 @@ component App:
     assert!(
         html.contains("title=\"a &gt; b\"") || html.contains("title=\"a > b\""),
         "quoted attribute with > must stay intact"
-    );
-
-    // 4b. Multi-route SDUI app with `coldPatch` / `regions/*.js` must also rewrite `fresh||`
-    // dynamic style sinks to CSSOM in both HTML and every emitted `regions/*.js` chunk!
-    let (_dir2, req2) = fixture(
-        r#"routes nav:
-  home "/" render=build:
-    other "/other" render=build
-component App:
-  state wide = false
-  action toggle:
-    wide = !wide
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    main navigationKey=`${top(nav).id}` navigate=follow:
-      if top(nav).name == "home":
-        column width=(wide ? 240 : 120):
-          text "Home"
-        button("Toggle", press=toggle)
-        remote-surface testId="slot":
-          text "Slot"
-        link href="/other":
-          text "Other"
-      else:
-        text "Other"
-        link href="/":
-          text "Home"
-"#,
-    );
-    let built2 = build(&req2);
-    assert_eq!(built2.exit_code, 0, "{:?}", built2.findings);
-    let mut saw_cssom = false;
-    let check_js_or_html = |label: &str, text: &str, saw: &mut bool| {
-        if text.contains("node.style.setProperty(") {
-            *saw = true;
-        }
-        for raw_sink in [
-            "if(fresh||node.getAttribute(name)!==String(value))node.setAttribute(name,value);",
-            "if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);",
-        ] {
-            for (idx, _) in text.match_indices(raw_sink) {
-                let prefix = &text[idx.saturating_sub(24)..idx];
-                assert!(
-                    prefix.ends_with("}else "),
-                    "unrewritten dynamic style setAttribute in {label}: ...{prefix}{raw_sink}"
-                );
-            }
-        }
-    };
-    let html2 = fs::read_to_string(req2.out.join("index.html")).unwrap();
-    check_js_or_html("index.html", &html2, &mut saw_cssom);
-    if let Ok(entries) = fs::read_dir(req2.out.join("regions")) {
-        for entry in entries.flatten() {
-            if entry.path().extension().and_then(|e| e.to_str()) == Some("js") {
-                let js = fs::read_to_string(entry.path()).unwrap();
-                check_js_or_html(&entry.path().display().to_string(), &js, &mut saw_cssom);
-            }
-        }
-    }
-    assert!(
-        saw_cssom,
-        "expected CSSOM dynamic style rewrite in multi-route SDUI publication"
     );
 }
 

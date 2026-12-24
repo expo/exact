@@ -9,6 +9,7 @@ use super::{
 mod derives;
 
 use crate::calls::{Handlers, CAPTURE};
+pub(super) use contract_syntax::first_free;
 use contract_syntax::inline::calls::shown;
 use contract_syntax::{Binding, Component, Expanded, Expr, Node, Owner, Param, Span, Stmt};
 use std::{collections::BTreeMap, sync::Arc};
@@ -17,6 +18,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Default)]
 pub(crate) struct Expansion<'a> {
     pub(crate) owners: Option<&'a [Owner]>,
+    file: Option<&'a contract_syntax::File>,
     expanded: Option<&'a Expanded>,
     pub(crate) component_params: Vec<Option<&'a [Ty]>>,
 }
@@ -53,6 +55,7 @@ impl<'a> Expansion<'a> {
         };
         Self {
             owners: Some(&expanded.owners),
+            file: Some(file),
             expanded: Some(expanded),
             component_params,
         }
@@ -262,6 +265,7 @@ pub(crate) fn check_component_expanded(
         }
         ct.props.push(ty);
     }
+    crate::uses::check_binding_pair(c, &ct, sink);
     for p in &c.injects {
         let ty = match &p.ty {
             Some(t) => sink.keep(shapes.resolve(t)),
@@ -307,6 +311,17 @@ pub(crate) fn check_component_expanded(
                 // derives and resources it may read are
                 // (`infer_owned_state_initializers`).
                 Ty::Unknown
+            } else if let Some(span) = expansion
+                .file
+                .and_then(|file| crate::calls::split_read(file, shapes, &s.expr))
+            {
+                sink.push(TypeError::new(
+                    "type-initializer-scope",
+                    "Root state initializers run before `splitCollapsed` is available. Read it in the view or in a `derive` that no route guard uses.".into(),
+                    span,
+                ));
+                // Keep readers typed so the refusal does not cascade into a guard.
+                state_type(s, &scope, shapes).unwrap_or(Ty::Unknown)
             } else if let Some(e) = initializer_scope(c, i, &scope, shapes) {
                 sink.push(e);
                 Ty::Unknown
@@ -619,7 +634,7 @@ pub(crate) fn check_component_expanded(
     // section is checked with its uses (`check_root`), after expansion,
     // to preserve action invocation diagnostics (LLP 1006 §3).
     if owners.is_none() {
-        for b in &c.provides {
+        for b in c.provider_bindings() {
             sink.keep(infer(&b.expr, &scope, shapes));
         }
     }
@@ -693,7 +708,7 @@ fn hides_fn(c: &Component, p: &Param, ty: &Ty, kind: &str, shapes: &Shapes) -> O
 /// a node `for` or `match` still count.
 fn expression_call(c: &Component, name: &str) -> Option<Span> {
     fn in_expr(e: &Expr, name: &str) -> Option<Span> {
-        first_free(e, &|n| n == name, &mut |_| false).map(|(_, span)| span)
+        first_free(e, &|n, _| n == name, &mut |_| false).map(|(_, span)| span)
     }
     fn in_nodes(nodes: &[Node], name: &str) -> Option<Span> {
         Node::walk(nodes).find_map(|n| match n {
@@ -716,7 +731,7 @@ fn expression_call(c: &Component, name: &str) -> Option<Span> {
     c.derives
         .iter()
         .chain(&c.states)
-        .chain(&c.provides)
+        .chain(c.provider_bindings())
         .find_map(|b| in_expr(&b.expr, name))
         .or_else(|| in_nodes(&c.view, name))
 }
@@ -953,6 +968,7 @@ fn refine_element_handlers(
                     }
                     "change"
                     | "input"
+                    | "compositionend"
                     | "keydown"
                     | "key"
                     | "keycapture"
@@ -972,7 +988,12 @@ fn refine_element_handlers(
                     "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
                     _ => vec![],
                 };
-                if let Some(record) = crate::event_record(event) {
+                if matches!(event, "press" | "delete")
+                    && args.is_empty()
+                    && Ty::list_action(&ct.actions[ai])
+                {
+                    payload.push(ct.actions[ai][0].clone());
+                } else if let Some(record) = crate::event_record(event) {
                     let n = args.len() + payload.len() + 1;
                     let fits = ct.actions[ai].len() == n
                         && match &ct.actions[ai][n - 1] {
@@ -980,6 +1001,13 @@ fn refine_element_handlers(
                             Ty::Record(r) => r == record,
                             _ => false,
                         };
+                    if fits && event == "dblclick" && shapes.declared.contains(record) {
+                        return err(
+                            "type-handler-payload",
+                            "`dblclick` supplies the built-in `TapEvent`. Please rename the app's `TapEvent` type to read the position, or omit the event parameter.",
+                            a.span,
+                        );
+                    }
                     if fits {
                         payload.push(Ty::Record(record.into()));
                     }
@@ -1222,7 +1250,7 @@ fn handed_on<'b>(body: &'b [Stmt], capture: &str) -> Option<(&'b str, Span)> {
 /// The first name in `e` the component declares: state a placeholder's
 /// arguments may not read (LLP 1048.003 D6).
 fn reads_state(e: &Expr, scope: &Scope) -> Option<(String, Span)> {
-    first_free(e, &|_| false, &mut |name| scope.lookup(name).is_some())
+    first_free(e, &|_, _| false, &mut |name| scope.lookup(name).is_some())
 }
 
 fn state_scope(c: &Component, ct: &ComponentTypes) -> Scope {
@@ -1242,7 +1270,7 @@ fn state_scope(c: &Component, ct: &ComponentTypes) -> Scope {
 }
 
 /// An empty list or option can get its type from a write. Replay later
-/// initializers in declaration order so copies and calls see the new type.
+/// initializers in dependency order so copies and calls see the new type.
 fn revisit_initializers(
     c: &Component,
     ct: &mut ComponentTypes,
@@ -1308,11 +1336,9 @@ fn without_inferred_maxima(ty: Ty) -> Ty {
     }
 }
 
-/// @ref LLP 1088 D4 — a state's initializer runs before any resource
-/// answers and before any derive, so it reads only props, injects and the
-/// states declared above it. A name it reads that the component declares
-/// otherwise is refused as what it is; an unknown name keeps its
-/// near-name suggestion.
+/// Normalization puts dependencies before their readers. A state still
+/// following its reader belongs to the same cycle (LLP 1172.013 E2).
+/// Leave unknown names to inference for its near-name suggestion.
 pub(crate) fn initializer_scope(
     c: &Component,
     i: usize,
@@ -1331,37 +1357,73 @@ pub(crate) fn initializer_scope(
     // record's constructor and a file `fn` come before the component's
     // names, and of those only an action is callable; any other name a
     // call makes is the roster's (`state length = length("abc")`).
-    let calls = |name: &str| {
+    let calls = |name: &str, span: Span| {
         !contract_syntax::scope::STATUS_CALLS.contains(&name)
             && !crate::records::is_record_call(name, shapes)
             && !shapes.fns.contains_key(name)
             && c.actions.iter().any(|a| a.name == name)
+            && !shapes.unbound_calls.contains(&span)
             && scope.lookup(name).is_none()
     };
     let (name, span) = first_free(&c.states[i].expr, &calls, &mut |name| {
         scope.lookup(name).is_none() && declared(name)
     })?;
     let shown = name.split('#').next().unwrap_or_default();
-    let reads = "a state's initializer runs before any resource answers, and reads only props, injects and earlier states";
+    let reads = "State initializers run before resources answer and can read props, injects, static data and other states";
     let message = if c.resources.iter().any(|r| r.name == name) {
         let path = member_path(&c.states[i].expr, &name).unwrap_or_else(|| shown.to_string());
         format!(
-            "`{shown}` is a resource; {reads}. Derive it from `{shown}`, or keep per-row state in a component used inside `for … in {path}`"
+            "`{shown}` is a resource. {reads}. Derive it from `{shown}`, or keep per-row state in a component used inside `for … in {path}`"
         )
     } else if c.derives.iter().any(|d| d.name == name) {
         format!(
-            "`{shown}` is a derive; {reads}. Make `{state}` a derive too, or start it from a value and write it in an action"
+            "`{shown}` is a derive. {reads}. Make `{state}` a derive too, or start it from a value and write it in an action"
         )
     } else if c.mutations.iter().any(|m| m.name == name) {
-        format!("`{shown}` is a mutation; {reads}. Write its answer into `{state}` from the mutation's `then` action")
+        format!("`{shown}` is a mutation. {reads}. Write its answer into `{state}` from the mutation's `then` action")
     } else if c.actions.iter().any(|a| a.name == name) {
-        format!("`{shown}` is an action; {reads}")
+        format!("`{shown}` is an action. {reads}")
     } else if c.states[i].name == name {
-        format!("`{shown}` is the state this initializer starts; {reads}")
+        format!(
+            "`{shown}` cannot initialize itself. Start it from a value and write it in an action"
+        )
     } else {
-        format!("`{shown}` is declared after `{state}`; {reads}: declare `{shown}` above `{state}`")
+        format!("The initializers for `{state}` and `{shown}` depend on each other, directly or through other states. Start one from a value and write it in an action")
+    };
+    let message = if shapes.route_components.contains(&c.name)
+        && visit_request_reads(c, &c.states[i].name)
+    {
+        format!("{message}. For a visit request, initialize `{state}` from a route parameter or move the source to the root.")
+    } else {
+        message
     };
     Some(TypeError::new("type-initializer-scope", message, span))
+}
+
+fn visit_request_reads(c: &Component, state: &str) -> bool {
+    use contract_syntax::inline::{device_fact, routes::collect_expr_idents};
+    use std::collections::BTreeSet;
+    let mut pending: BTreeSet<_> = c
+        .resources
+        .iter()
+        .filter(|r| !device_fact(r))
+        .flat_map(|r| r.request_reads())
+        .collect();
+    let mut bindings: BTreeMap<_, _> = c
+        .derives
+        .iter()
+        .chain(&c.states)
+        .map(|b| (b.name.as_str(), &b.expr))
+        .collect();
+    while let Some(name) = pending.pop_first() {
+        if name == state {
+            return true;
+        }
+        if let Some(expr) = bindings.remove(name.as_str()) {
+            collect_expr_idents(expr, &mut BTreeSet::new(), &mut pending);
+        }
+    }
+    false
 }
 
 /// The longest member chain in `e` rooted at `name`, as written (`board.cols`).
@@ -1390,40 +1452,6 @@ fn member_path(e: &Expr, name: &str) -> Option<String> {
         }
     }
     best
-}
-
-/// The first free name in `e` (not bound by a `let`, a `match` or an arrow
-/// inside it) that `hit` accepts, or the first name a call is made by that
-/// `calls` accepts, with where.
-pub(super) fn first_free(
-    e: &Expr,
-    calls: &dyn Fn(&str) -> bool,
-    hit: &mut dyn FnMut(&str) -> bool,
-) -> Option<(String, Span)> {
-    fn walk(
-        e: &Expr,
-        calls: &dyn Fn(&str) -> bool,
-        hit: &mut dyn FnMut(&str) -> bool,
-        bound: &mut Vec<String>,
-    ) -> Option<(String, Span)> {
-        match e {
-            Expr::Ident(name, span) => {
-                return (!bound.contains(name) && hit(name)).then(|| (name.clone(), *span));
-            }
-            Expr::Call(name, _, span) if !bound.contains(name) && calls(name) => {
-                return Some((name.clone(), *span));
-            }
-            _ => {}
-        }
-        e.scoped_operands().find_map(|(x, binds)| {
-            let depth = bound.len();
-            bound.extend(binds.iter().map(String::from));
-            let found = walk(x, calls, hit, bound);
-            bound.truncate(depth);
-            found
-        })
-    }
-    walk(e, calls, hit, &mut Vec::new())
 }
 
 /// A curried action reference, `action(args)`: the leading parameters

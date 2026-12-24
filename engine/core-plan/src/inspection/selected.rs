@@ -2,6 +2,20 @@
 use super::*;
 use exact_core::layout_seam::eligibility::{BoxKind, BoxSummary};
 
+/// A dynamic mount cannot prove a fixed child count, even when its arm is empty.
+pub(super) const VARIABLE_CHILDREN: usize = usize::MAX;
+
+pub(super) fn child_counts(p: &Plan) -> Vec<usize> {
+    let mut counts = alloc::vec![0; p.nodes.len()];
+    for id in p.nodes.iter().filter_map(|n| n.parent) {
+        counts[id.0 as usize] += 1;
+    }
+    for id in crate::mount_parents(p) {
+        counts[id.0 as usize] = VARIABLE_CHILDREN;
+    }
+    counts
+}
+
 #[derive(Default, PartialEq)]
 pub(super) struct CheckedBinding {
     pub(super) rule_idx: u32,
@@ -9,6 +23,7 @@ pub(super) struct CheckedBinding {
     pub(super) computed: bool,
     pub(super) themed_display: bool,
     pub(super) block_choice: Option<bool>,
+    pub(super) reverse_scroll: bool,
     pub(super) check_press_target: bool,
     pub(super) percent_block_offset: bool,
     pub(super) border: u8,
@@ -87,7 +102,6 @@ impl BoxCache {
 }
 
 pub(super) fn needs_node_check<const SELECT: u32>(
-    p: &Plan,
     b: &exact_plan::BindingsRow,
     rule: Option<Lower>,
     computed: bool,
@@ -100,10 +114,10 @@ pub(super) fn needs_node_check<const SELECT: u32>(
         #[cfg(any(not(exact_core_product), exact_vectors))]
         Some(Transform) => rule.is_some(),
         Some(
-            ControlSize | ClipRule | FieldSizing | Resize | BackgroundImage | TransformOrigin
-            | SymbolRendering | SymbolPalette | Rotate | RotateAxis | LayoutTransition,
+            ControlSize | ClipRule | ScrollBehavior | FieldSizing | Resize | BackgroundImage
+            | TransformOrigin | SymbolRendering | SymbolPalette | Rotate | RotateAxis
+            | LayoutTransition,
         ) => true,
-        Some(FlexDirection) => sites::reverses_scroll(p, b),
         Some(OverflowX | GridTemplateColumns | Display) => SELECT & BOUND_STYLE != 0 && computed,
         _ => {
             (const { SELECT & support::PLAIN_TEXT_NONE != 0 }
@@ -112,4 +126,33 @@ pub(super) fn needs_node_check<const SELECT: u32>(
                 || (SELECT & HIDDEN_TEXT != 0 && visibility::declaration(b))
         }
     }
+}
+
+pub(super) fn style_refusal<const SELECT: u32>(
+    p: &Plan,
+    n: &exact_plan::NodesRow,
+    b: &exact_plan::BindingsRow,
+    supported: bool,
+) -> Option<&'static str> {
+    use crate::sites::BindingKey;
+    use vocab::{NodeType, StyleId};
+    if b.is_style(StyleId::ControlSize) && supported && !sites::control_sizing::<SELECT>(p, n, b) {
+        return Some("value.style.control_size");
+    }
+    if b.is_style(StyleId::ScrollBehavior)
+        && supported
+        && (n.node_type != NodeType::ScrollView as u8
+            || !matches!(b.direct_text(p), Some("auto" | "smooth")))
+    {
+        return Some("value.style.scroll_behavior");
+    }
+    if b.is_style(StyleId::ClipRule) {
+        let svg = n.node_type == NodeType::Svg as u8 || sites::svg_part(n);
+        let valid =
+            literal_value(p, b).is_some_and(|v| matches!(v.as_str(), Some("nonzero" | "evenodd")));
+        if !svg || !valid {
+            return Some("value.style.clip_rule");
+        }
+    }
+    None
 }

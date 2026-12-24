@@ -7,12 +7,23 @@ component App:
   state ids = ["a", "b"]
   state count = 0
   state last = ""
+  state paging = false
+  state offset = 25
+  action mark(vx: number, vy: number):
+    paging = true
+  action settle(x: number, y: number, s: number, vx: number, vy: number, vs: number):
+    last = `${paging ? "drag" : "pinch"} ${x}`
+    offset = paging ? 25 : 80
+    paging = false
   action flip:
     shown = !shown
   action swap:
     ids = ["b", "a"]
   action replaceRow:
     ids = ["c", "a"]
+  action position(id: string, e: TapEvent):
+    last = `${id} ${e.offsetX},${e.offsetY}`
+    count = count + 1
   action hit(id: string):
     last = id
     count = count + 1
@@ -23,7 +34,7 @@ component App:
       button "Replace" press=replaceRow
       text count.toString() testId="count"
       text last testId="last"
-      view gesture="tap(taps=2)" dblclick=hit("always") width=100 height=40 testId="always":
+      view gesture="tap(taps=2)" dblclick=position("always") width=100 height=40 testId="always":
         text "Always"
       if shown:
         view gesture="tap(taps=2)" dblclick=hit("later") width=100 height=40 testId="later":
@@ -33,3 +44,4 @@ component App:
           text item
       column gesture="swipe(right)" swiperight=hit("swipe") width=360 testId="swipe":
         button "Increment" press=hit("click") width=160 height=60
+      view width=280 height=100 testId="photo" translate=`${offset}px 0px` gesture="pan(x); photo-transform(cx=100,cy=50); pinch(min-delta=0); simultaneous(0,1); simultaneous(1,2); exclusive(2,0)" panrelease=mark transformrelease=settle

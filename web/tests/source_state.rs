@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, io::Write};
 
+#[path = "support/published.rs"]
+mod published;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -487,12 +490,11 @@ fn initializer_engine(source: &str, steps: &Value) -> Value {
     }
     json!(frames)
 }
-#[test]
-#[ignore = "hourly: initializer activation order retention and retirement match engine"]
-fn initializer_activation_order_retention_and_retirement_match_engine() {
-    let source = include_str!("../../apps/web-fixture/state-inputs/app.contract");
-    let steps = initializer_steps();
-    let expected = initializer_engine(source, &steps);
+
+const STATE_INPUTS: &str = include_str!("../../apps/web-fixture/state-inputs/app.contract");
+
+fn check_initializers(source: &str, steps: &Value) -> (String, Value) {
+    let expected = initializer_engine(source, steps);
     let (temp, result) = publication_source("constructors", source, false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
@@ -502,11 +504,26 @@ fn initializer_activation_order_retention_and_retirement_match_engine() {
         "initializer transitions must follow the runner"
     );
     assert_eq!(actual["requests"].as_array().unwrap().len(), 2);
+    (html, expected)
+}
+
+#[test]
+fn activation_initializer_reads_a_constant_local_in_the_same_row() {
+    let mixed = STATE_INPUTS.replace("state value = seed", "state value = \"initial\"");
+    assert_ne!(mixed, STATE_INPUTS);
+    check_initializers(&mixed, &initializer_steps());
+}
+
+#[test]
+#[ignore = "hourly: initializer activation order retention and retirement match engine"]
+fn initializer_activation_order_retention_and_retirement_match_engine() {
+    let steps = initializer_steps();
+    let (html, expected) = check_initializers(STATE_INPUTS, &steps);
     for (name, from, to) in [
         (
             "initializer loses its row input",
-            "{value:init?init():read()[slot]}",
-            "{value:read()[slot]}",
+            "{value:f?f():",
+            "{value:",
         ),
         (
             "retired row state is kept",
@@ -833,7 +850,7 @@ fn seeded_an_account_wrapped_gate_puts_the_stand_in_back_on_remount() {
         assert!(kept_the_old_answer(&found), "{development}: {found:?}");
     }
 }
-/// The login generation goes only to the page's own origin (LLP 1172.009 E5). The page
+/// The login generation goes only to the account origin (LLP 1172.009 E5). The page
 /// double's `fetch` refuses a request to another origin that carries it, so a seeded runtime
 /// that sends it everywhere never asks the other origin.
 #[test]
@@ -845,13 +862,13 @@ fn seeded_a_login_generation_sent_to_another_origin_is_refused() {
         let input = json!({"html":html,"steps":[session],"ids":MOUNTED_IDS});
         hostless(&input).unwrap()["requests"].clone()
     };
-    let guard = "if(url.origin!==location.origin)return send();";
+    let guard = "url.origin!==accountOrigin";
     for development in [false, true] {
         let html = mounted_html(&source, manifest, development);
         assert_eq!(html.matches(guard).count(), 1, "{development}");
         let own = "https://app.example/auth/session";
         assert_eq!(asked(&html), json!([own, "https://cards.example/a"]));
-        assert_eq!(asked(&html.replace(guard, "")), json!([own]));
+        assert_eq!(asked(&html.replace(guard, "false")), json!([own]));
     }
 }
 /// P9: a plan with no component-owned resource under a region arm has no
@@ -903,33 +920,16 @@ fn site_digest(source: &str, manifest: &str, development: bool) -> String {
     std::fs::write(app.join("app.json"), manifest).unwrap();
     let site = temp.path().join("site");
     let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app,
+        app: app.clone(),
         out: site.clone(),
         development,
         fragment: None,
     });
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let mut files = vec![];
-    let mut dirs = vec![site.clone()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            match path.is_dir() {
-                true => dirs.push(path),
-                false => files.push(path),
-            }
-        }
-    }
-    files.sort();
     let mut hash = Sha256::new();
-    for file in files {
-        let name = file
-            .strip_prefix(&site)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+    for (name, bytes) in published::files(&app, &site, &result) {
         hash.update(format!("{name}\0").as_bytes());
-        hash.update(std::fs::read(&file).unwrap());
+        hash.update(bytes);
     }
     format!("{:x}", hash.finalize())
 }
@@ -1016,6 +1016,46 @@ fn a_mounted_scalar_read_tracks_inputs_as_the_engine_does() {
     assert_eq!(hostless(&page).unwrap(), expected);
 }
 
+#[test]
+fn a_refused_read_only_reply_marks_failure_and_allows_retry() {
+    // Two calls keep the component shared, so the page uses the transaction runtime.
+    let source = r#"type Reply = { value: number }
+source load() -> Reply:
+  url "https://feed.example/value"
+component App:
+  resource item = load() as shape Reply else empty()
+  derive ratio = 10 / (item.value == 2 ? 0 : 1)
+  action retry:
+    refresh item
+  view:
+    column:
+      text (failed(item) ? "Failed" : pending(item) ? "Waiting" : "Ready") testId="status"
+      text ratio
+      text item.value testId="value"
+      button "Retry" press=retry testId="retry"
+      Flag(n=item.value)
+      Flag(n=1)
+
+component Flag(n: number):
+  view:
+    text n
+"#;
+    let html = mounted_html(source, MOUNTED_APP, false);
+    assert!(!html.contains("mutations["));
+    let steps =
+        json!([{"reply":0,"body":{"value":2}},{"press":"retry"},{"reply":1,"body":{"value":3}}]);
+    let page = json!({"html":html,"steps":steps,"ids":["status","value"]});
+    assert_eq!(
+        hostless(&page).unwrap()["frames"],
+        json!([
+            {"status":"Waiting","value":"0"},
+            {"status":"Failed","value":"0"},
+            {"status":"Waiting","value":"0"},
+            {"status":"Ready","value":"3"}
+        ])
+    );
+}
+
 fn failure_frames(source: &str, steps: Value) -> Value {
     let ids = ["why"];
     let want = journey(source, &steps, &ids);
@@ -1069,21 +1109,49 @@ component App:
 }
 
 #[test]
+fn declared_http_failure_reason_is_refused_on_an_event_stream() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        include_str!("fixtures/live-replies/app.json"),
+    )
+    .unwrap();
+    let source = include_str!("fixtures/live-replies/app.contract").replace(
+        "  url \"/changes\"",
+        "  url \"/changes\"\n  refusal \"error\"",
+    );
+    let path = app.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let Err(errors) = contract::compile_web_source(&path, None, true).0 else {
+        panic!("accepted stream refusal")
+    };
+    assert_eq!(errors[0].span.line, 5, "{errors:?}");
+    assert!(errors[0].message.contains("refusal none"), "{errors:?}");
+}
+
+const REFUSAL_READ: &str = r#"source read() -> string:
+  url "https://posts.example/posts"
+  refusal "error"
+  pointer "/data"
+
+component App:
+  resource post = read() as shape string
+  action again:
+    refresh post
+  view:
+    column:
+      button("Again", press=again, testId="again")
+      text(match failure(post) { case some(f) => `${f.code}|${f.reason}`, case none => post }, testId="why")
+"#;
+
+#[test]
 fn declared_http_failure_reason_skips_the_success_pointer() {
     use exact_data_seam::{
         decode_source_reply, failure::FailureCode, DataError, Outcome, Response,
     };
 
-    let source = r#"source read() -> string:
-  url "https://posts.example/posts"
-  pointer "/data"
-
-component App:
-  resource post = read() as shape string
-  view:
-    text(match failure(post) { case some(f) => `${f.code}|${f.reason}`, case none => "none" }, testId="why")
-"#;
-    let body = json!({"reason":"gone","data":"private"});
+    let source = REFUSAL_READ;
+    let body = json!({"error":"gone","data":{"reason":"private"}});
     let plan = contract::compile(source).unwrap();
     let reply = Outcome::Response(Response {
         status: 404,
@@ -1098,7 +1166,191 @@ component App:
             "gone".into()
         ))
     );
-    let steps = json!([{"reply":0,"status":404,"body":body}]);
+    let steps = json!([{"reply":0,"status":404,"body":body},
+        {"press":"again"},{"reply":1,"body":{"error":"ignored","data":1}},
+        {"press":"again"},{"reply":2,"body":{"error":"ignored","data":"accepted"}}]);
     let frames = failure_frames(source, steps);
     assert_eq!(frames[1]["why"], "gone|gone");
+    assert_eq!(frames[3]["why"], "shape|");
+    assert_eq!(frames[5]["why"], "accepted");
+}
+
+#[test]
+fn seeded_declared_http_failure_reason_uses_only_the_selected_string() {
+    let send = r#"api demo:
+  url "https://posts.example"
+  refusal "error"
+  source add() -> string:
+    post "/posts"
+    pointer "/data"
+  source edit() -> string:
+    patch "/posts"
+    refusal "code"
+  source remove() -> string:
+    delete "/posts"
+    refusal none
+
+component App:
+  mutation result as shape string
+  action add:
+    send result = demo.add()
+  action edit:
+    send result = demo.edit()
+  action remove:
+    send result = demo.remove()
+  view:
+    column:
+      button("Add", press=add, testId="add")
+      button("Edit", press=edit, testId="edit")
+      button("Remove", press=remove, testId="remove")
+      text(match failure(result) { case some(f) => `${f.code}|${f.reason}`, case none => "none" }, testId="why")
+"#;
+    let read = REFUSAL_READ.replace("  pointer \"/data\"\n", "");
+    let cases = [
+        (
+            r#"{"status":"error","error":"not_available"}"#,
+            "not_available",
+        ),
+        (r#"{"detail":"Not allowed."}"#, ""),
+        (r#"{"code":"not_available"}"#, ""),
+        (r#"{"reason":"not_available"}"#, "not_available"),
+        (
+            r#"{"status":"error","error":"Already there.","reason":"duplicate"}"#,
+            "duplicate",
+        ),
+        (r#"{"code":"unrelated","data":{"error":"nested"}}"#, ""),
+        (r#"{"reason":"","error":"closed"}"#, "closed"),
+        (r#"{"reason":42,"error":"busy"}"#, "busy"),
+        (r#"{"error":"closed","reason":"gone"}"#, "gone"),
+        (r#"{"error":"first","error":"last"}"#, "last"),
+        (
+            r#"{"reason":"first","error":"fallback","reason":null}"#,
+            "fallback",
+        ),
+        ("{}", ""),
+        ("", ""),
+        (r#"["x"]"#, ""),
+        (r#""x""#, ""),
+        (r#"{"error":23}"#, ""),
+        (r#"{"error":false}"#, ""),
+        (r#"{"error":{"reason":"nested"}}"#, ""),
+        (r#"{"error":["nested"]}"#, ""),
+        (r#"{"error":null}"#, ""),
+        (r#"{"error":""}"#, ""),
+        (r#"[{"error":"nested"}]"#, ""),
+        (r#"{"error":"invalid"}x"#, ""),
+    ];
+    let check = |source: &str, status: u16, field: &str| {
+        let configured = source.replace("refusal \"error\"", &format!("refusal \"{field}\""));
+        let plain = source
+            .lines()
+            .filter(|line| !line.trim().starts_with("refusal "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut steps = Vec::new();
+        let mut expected = Vec::new();
+        let mut renamed = Vec::new();
+        let mut ask = |button: &str, body: &str, reason: &str, key: &str| {
+            let reply = expected.len();
+            if reply > 0 || status == 409 {
+                steps.push(json!({"press":button}));
+                renamed.push(json!({"press":button}));
+            }
+            let answer = |raw: &str| json!({"reply":reply,"status":status,"rawBody":raw,"pollute":body=="{}"});
+            steps.push(answer(body));
+            let value = serde_json::from_str::<Value>(body).unwrap_or_default();
+            let builtin = value["reason"].as_str().is_some_and(|s| !s.is_empty());
+            renamed.push(if builtin || key.is_empty() {
+                answer(body)
+            } else {
+                let raw = body.replace(r#""reason":"#, r#""unused":"#);
+                answer(&raw.replace(&format!(r#""{key}":"#), r#""reason":"#))
+            });
+            let code = if reason.is_empty() { "error" } else { reason };
+            expected.push((steps.len(), format!("{code}|{reason}")));
+        };
+        let button = if status == 409 { "add" } else { "again" };
+        for (body, reason) in cases {
+            let named = body.replace(r#""error":"#, &format!(r#""{field}":"#));
+            ask(button, &named, reason, field);
+        }
+        if status == 409 {
+            for (body, _) in &cases[..5] {
+                let data: Value = serde_json::from_str(body).unwrap();
+                let reason = data["reason"].as_str();
+                let code = data["code"].as_str();
+                ask("edit", body, reason.or(code).unwrap_or(""), "code");
+                ask("remove", body, reason.unwrap_or(""), "");
+            }
+        }
+        let frames = failure_frames(&configured, json!(steps));
+        // Renamed answers are the same whatever the field was called, so one field compares them.
+        if field == "error" {
+            assert_eq!(frames, failure_frames(&plain, json!(renamed)), "{status}");
+        }
+        if status == 409 {
+            let html = mounted_html(&configured, MOUNTED_APP, true);
+            let inherited = r#"["demo__add"]:"\u0065\u0072\u0072\u006f\u0072""#;
+            for (from, to) in [
+                (
+                    "read('reason')||(field?read(field):'')",
+                    "(field?read(field):'')||read('reason')",
+                ),
+                ("Object.hasOwn(data,k)&&", ""),
+                ("JSON.parse(body)", "JSON.parse(body).data"),
+                ("typeof data[k]==='string'?data[k]", "true?String(data[k])"),
+                (inherited, r#"["demo__add"]:null"#),
+                (
+                    inherited,
+                    r#"["demo__add"]:"error",["demo__remove"]:"error""#,
+                ),
+            ] {
+                let page = json!({"html":html.replacen(from, to, 1), "steps":steps, "ids":["why"]});
+                assert_ne!(hostless(&page).unwrap()["frames"], frames, "{from} -> {to}");
+            }
+        }
+        for (index, want) in expected {
+            assert_eq!(frames[index]["why"], want, "{}", steps[index - 1]);
+        }
+    };
+    std::thread::scope(|scope| {
+        for field in ["error", "toString", "0", "échec"] {
+            let read = read.as_str();
+            scope.spawn(move || check(read, 404, field));
+        }
+        check(send, 409, "error");
+    });
+}
+
+#[test]
+fn refusal_named_like_a_route_launch_keeps_the_initial_inventory_request() {
+    let field = "data-exact-route-requests";
+    let source = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract")
+        .replacen("  url ", &format!("  refusal \"{field}\"\n  url "), 1)
+        .replace(r#"text "Mark""#, r#"text(match failure(loaded) { case some(f) => `${f.code}|${f.reason}`, case none => "none" }, testId="why")"#);
+    let steps = json!([{"reply":0,"status":404,"body":{(field):"x"}}]);
+    let native = journey(&source, &steps, &["why"]);
+    let url = "https://delivery.example/inventory";
+    assert_eq!(native["requests"], json!([url]));
+    assert_eq!(native["frames"][1]["why"], "x|x");
+}
+
+#[test]
+fn declared_http_failure_reason_preserves_template_hooks() {
+    for field in ["catch{kind='Shape'}", "function snapshot("] {
+        let read = REFUSAL_READ.replace("refusal \"error\"", &format!("refusal \"{field}\""));
+        let steps = json!([{"reply":0,"status":404,"body":{(field):"x"}}]);
+        let want = journey(&read, &steps, &["why"]);
+        assert_eq!(want["frames"][1]["why"], "x|x");
+        let transaction = read.replace(
+            "  resource post",
+            "  mutation added as shape string\n  resource post",
+        );
+        for (source, dev) in [(&read, false), (&read, true), (&transaction, false)] {
+            let html = mounted_html(source, MOUNTED_APP, dev);
+            let page = json!({"html":html,"steps":steps,"ids":["why"]});
+            assert_eq!(hostless(&page).unwrap(), want, "{field}");
+            assert!(!html.contains(&json!(field).to_string()));
+        }
+    }
 }

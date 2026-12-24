@@ -11,7 +11,7 @@ use crate::support::{DeclaredSupportStatus, HostSupportTable};
 use crate::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn all_targets(supported: &[Target]) -> Vec<TargetSupport> {
+pub(crate) fn all_targets(supported: &[Target]) -> Vec<TargetSupport> {
     Target::ALL
         .into_iter()
         .map(|t| {
@@ -160,6 +160,7 @@ fn sample_media_schema() -> ModuleSchema {
                 }],
                 durable: Some(RecoveryKind::Idempotent),
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Start an audio take.".into(),
@@ -187,6 +188,7 @@ fn sample_media_schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Adjust input gain inside or outside prepare callback.".into(),
@@ -208,6 +210,7 @@ fn sample_media_schema() -> ModuleSchema {
                 callbacks: vec![],
                 durable: None,
                 grants: vec![],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: true,
                 doc: "Capture a still photo.".into(),
@@ -222,6 +225,7 @@ fn sample_media_schema() -> ModuleSchema {
         streams: vec![StreamDecl {
             name: "audioLevel".into(),
             slice: "audio".into(),
+            args: vec![],
             item: TypeRef::Float {
                 min: Some(0.0),
                 max: Some(1.0),
@@ -843,6 +847,16 @@ fn seeded_unreached_and_foreign_types_in_a_slice_file_are_refused() {
         ]
     );
     println!("seed refused: {refused:?}");
+}
+
+#[test]
+fn swift_initializers_default_only_fields_the_schema_allows_callers_to_omit() {
+    let schema = two_slice_schema();
+    let swift =
+        codegen::generate_swift6_package(&schema, &["left", "right"], "ExactModules").unwrap();
+    let types = &swift[0].content;
+    assert!(types.contains("public init(items: [Inner], tag: LeftOnly? = nil)"));
+    assert!(types.contains("public init(mode: Shared?)"));
 }
 
 #[test]

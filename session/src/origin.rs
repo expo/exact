@@ -210,7 +210,7 @@ impl exact_origin_start::Collection for Opened {
 type Report = exact_partition_writer::Report<CollectionCapability>;
 
 pub(super) struct PreparedCollection {
-    compiled: contract::CompiledCollection,
+    compiled: Arc<contract::CompiledCollection>,
     authored: bool,
     pub(super) offline_images: bool,
     app_id: String,
@@ -220,20 +220,22 @@ pub(super) struct PreparedCollection {
 
 impl PreparedCollection {
     pub(super) fn compile(app: &Path, data: Option<PathBuf>) -> Result<Self, String> {
-        Self::compile_in(app, data, CompileMode::Development)
+        Self::compile_in(app, data, CompileMode::Development, None)
     }
 
     pub(super) fn compile_in(
         app: &Path,
         data: Option<PathBuf>,
         mode: CompileMode,
+        shared: Option<Arc<contract::CompiledCollection>>,
     ) -> Result<Self, String> {
         let entry = app.join("app.contract");
-        let compiled = match mode {
-            CompileMode::Development | CompileMode::Authored => {
-                contract::compile_path_collection_mapped(&entry).map_err(|why| why.to_string())?
-            }
-            CompileMode::Verification => {
+        let compiled = match (shared, mode) {
+            (Some(app), _) => app,
+            (None, CompileMode::Development | CompileMode::Authored) => Arc::new(
+                contract::compile_path_collection_mapped(&entry).map_err(|why| why.to_string())?,
+            ),
+            (None, CompileMode::Verification) => {
                 let ported = contract::PortCompiled::captured(
                     &entry,
                     contract_lower::CaptureSites::Verification,
@@ -242,7 +244,7 @@ impl PreparedCollection {
                 let contract::PortCompiled::Collection(compiled) = ported else {
                     return Err("the app declares no origin collection; reopen it".into());
                 };
-                compiled
+                Arc::new(compiled)
             }
         };
         let mut prepared = Self::validate(app, compiled, data)?;
@@ -252,7 +254,7 @@ impl PreparedCollection {
 
     pub(super) fn validate(
         app: &Path,
-        compiled: contract::CompiledCollection,
+        compiled: Arc<contract::CompiledCollection>,
         data: Option<PathBuf>,
     ) -> Result<Self, String> {
         let app_id = checked_app_id(app, &compiled)?.to_owned();
@@ -302,6 +304,10 @@ impl PreparedCollection {
         })
     }
 
+    pub(super) fn plan(&self) -> &exact_plan::Plan {
+        self.compiled.plan.plan()
+    }
+
     fn has_app_sources(&self) -> bool {
         exact_core_plan::has_app_sources(self.compiled.plan.plan())
     }
@@ -322,8 +328,12 @@ fn dangling_link(path: &Path) -> Result<Option<PathBuf>, String> {
     Ok(None)
 }
 
-pub(super) type PrepareLink =
-    fn(&Path, Option<PathBuf>, CompileMode) -> Result<PreparedCollection, String>;
+pub(super) type PrepareLink = fn(
+    &Path,
+    Option<PathBuf>,
+    CompileMode,
+    Option<Arc<contract::CompiledCollection>>,
+) -> Result<PreparedCollection, String>;
 
 pub(super) type ProcessLink =
     fn(&Begun, &Path, PreparedCollection, AppCarriers) -> Result<Live, String>;
@@ -358,6 +368,26 @@ pub(crate) fn start_with<D: Door + 'static>(
     begun.started(ready, live);
 }
 
+/// Each fork owns its writer and directory until the engine has closed the store.
+pub fn verification_collection(
+    app: &Path,
+    offline_images: bool,
+) -> Result<impl Carries + Resolved + Provenance, String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let (tell, inbox) = mpsc::channel();
+    let mut prepared = PreparedCollection::compile_in(
+        app,
+        Some(dir.path().join("data")),
+        CompileMode::Verification,
+        None,
+    )?;
+    prepared.authored = true;
+    prepared.offline_images = offline_images;
+    let mut engine = launch_prepared(tell, app, prepared, || Ok(()), std::convert::identity)?;
+    engine.walk = Some((dir, inbox));
+    Ok(engine)
+}
+
 fn collection<D: Door + 'static>(
     begun: &Begun,
     app: &Path,
@@ -368,11 +398,7 @@ fn collection<D: Door + 'static>(
     let carrier = if !prepared.has_app_sources() {
         None
     } else if let Some(module) = carriers.module {
-        Some(carried::module_carrier(
-            app,
-            prepared.compiled.plan.plan().encode(),
-            module,
-        )?)
+        Some(module(app, prepared.compiled.plan.plan())?)
     } else {
         let starts = (carriers.process)(app)?;
         Some(carried::Hostless::new(Ok(starts), CarrierStarts::default()))
@@ -398,6 +424,7 @@ pub(crate) struct Collected<D: Door = Worker<CollectionCapability>> {
     started: Started<Opened, Posts<D>>,
     /// How long the end waits for the writer: [`END`]; a check's door may shorten it.
     wait: Duration,
+    walk: Option<(tempfile::TempDir, mpsc::Receiver<Msg>)>,
 }
 
 impl<D: Door> std::ops::Deref for Collected<D> {
@@ -434,7 +461,7 @@ fn launch_in<D: Door>(
     prepare_session: impl FnOnce() -> Result<(), String>,
     door: impl FnOnce(Worker<CollectionCapability>) -> D,
 ) -> Result<Collected<D>, String> {
-    let prepared = PreparedCollection::compile_in(app, data, mode)?;
+    let prepared = PreparedCollection::compile_in(app, data, mode, None)?;
     launch_prepared(tell, app, prepared, prepare_session, door)
 }
 
@@ -514,6 +541,7 @@ pub(crate) fn launch_prepared<D: Door>(
             let _ = tell.send(Msg::Collected);
         }
     };
+    let test_account = authored && !default_path && compiled.plan.account_partition().is_some();
     let envelope = compiled.envelope.clone();
     let identity = identity(app);
     let collection = CollectionLinks::for_admitted_plan(&compiled.plan);
@@ -544,17 +572,39 @@ pub(crate) fn launch_prepared<D: Door>(
         exact_origin_start::ProductLinks { collection, writer }
     };
     // The development reader: a paged envelope keeps its paging in the plan.
-    let starting = exact_origin_start::start_reading(
-        exact_engine_origin::development_plan,
-        order_entries,
-        &envelope,
-        path.clone(),
-        directory,
-        D::schema,
-        LAUNCH,
-        wake,
-        open,
-    );
+    let starting = if test_account {
+        // One fixture identity per test directory, retained only across that test's reloads.
+        let account =
+            exact_origin_start::AccountDirectory::new(&path, &"0".repeat(64)).map_err(refused)?;
+        let plan = exact_engine_origin::development_plan(
+            &envelope,
+            exact_plan::collection::Admission::Open,
+        )
+        .map_err(|why| cannot_open(&why.to_string()))?;
+        let links = order_entries(plan.declaration());
+        exact_origin_start::start_account(
+            plan,
+            links,
+            account,
+            directory,
+            D::schema,
+            LAUNCH,
+            wake,
+            open,
+        )
+    } else {
+        exact_origin_start::start_reading(
+            exact_engine_origin::development_plan,
+            order_entries,
+            &envelope,
+            path.clone(),
+            directory,
+            D::schema,
+            LAUNCH,
+            wake,
+            open,
+        )
+    };
     let mut starting = starting.map_err(refused)?.joining();
     let started = loop {
         let left = starting
@@ -571,7 +621,11 @@ pub(crate) fn launch_prepared<D: Door>(
     };
     drop(inbox);
     let started = started.with_door(|writer| Posts(door(writer.into_worker())));
-    let mut engine = Collected { started, wait: END };
+    let mut engine = Collected {
+        started,
+        wait: END,
+        walk: None,
+    };
     #[cfg(test)]
     {
         engine.wait = engine.door().0.wait();
@@ -863,6 +917,19 @@ impl<D: Door> Carries for Collected<D> {
         admitted: impl FnOnce(&exact_engine_api::Reply),
     ) -> Result<Verdict, Verdict> {
         self.dispatch(|engine| engine.deliver_recorded(capability, reply, admitted))
+    }
+    fn settle_collection(&mut self) -> Result<(), String> {
+        let Some((_, inbox)) = &self.walk else {
+            return Ok(());
+        };
+        let deadline = Instant::now() + END;
+        while self.started.outstanding != 0 {
+            inbox
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|_| "the isolated collection writer did not settle")?;
+            self.started.pump();
+        }
+        Ok(())
     }
     fn collected(&mut self) {
         self.pump();

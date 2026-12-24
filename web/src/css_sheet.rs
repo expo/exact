@@ -1,9 +1,89 @@
 //! Build-time CSS normalization, shorthand collapsing, JS style literal folding,
 //! and publication-wide static CSS class deduplication.
+use crate::events::Template;
 use crate::{plan::Plan, projection::styles, viewport_pointer};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
+/// A shared body and each slot fill have their own root arm. Cross those
+/// roots at their callers, just as a region crosses at its parent.
+pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
+    plan.facts.fixed_ancestors.get_or_init(|| {
+        let mut ancestors = BTreeSet::new();
+        let mut pending: Vec<_> = plan
+            .view_nodes()
+            .filter_map(|(_, n)| {
+                crate::plan::bindings(plan, &n)
+                    .any(|b| exact_core_plan::fixed_position(plan, &b))
+                    .then_some((n.parent, n.arm, false))
+            })
+            .collect();
+        if pending.is_empty() {
+            return ancestors;
+        }
+        let mut callers = BTreeMap::new();
+        for call in plan
+            .component_uses
+            .iter()
+            .filter(|c| plan.baked_path(c.arm))
+        {
+            callers
+                .entry(plan.component_def(call.def).arm)
+                .or_insert_with(Vec::new)
+                .push((call.parent, call.arm, false));
+        }
+        let mut seen = BTreeSet::new();
+        while let Some((parent, arm, outlet)) = pending.pop() {
+            if let Some(id) = parent {
+                ancestors.insert(id);
+                if seen.insert((id.0, true, outlet)) {
+                    let n = plan.node(id);
+                    pending.push((n.parent, n.arm, outlet));
+                }
+            } else if let Some(id) = arm.filter(|id| seen.insert((id.0, false, outlet))) {
+                if let Some(call) = plan.fill_call(id) {
+                    // A fill belongs only to its caller. Include the path to each outlet,
+                    // also through the bodies that hand it on, but no other call of a body.
+                    pending.push((call.parent, call.arm, outlet));
+                    let outlets = plan.component_slots.iter().filter(|s| s.def == call.def);
+                    pending.extend(outlets.map(|s| (s.parent, s.arm, true)));
+                }
+                let region = plan.region(plan.arm(id).region);
+                pending.push((region.parent, region.arm, outlet));
+                if !outlet {
+                    pending.extend(callers.remove(&id).unwrap_or_default());
+                }
+            }
+        }
+        ancestors
+    })
+}
+
+pub(crate) fn fixed_context(plan: &Plan, site: NodesId) -> &'static str {
+    if fixed_ancestors(plan).contains(&site)
+        && exact_core_plan::fixed_boundary(plan, &plan.node(site))
+    {
+        "will-change:transform;"
+    } else {
+        ""
+    }
+}
+
+/// Whether a pane around a fixed box is presented on some visits only. Those visits
+/// carry an attribute, so a rule marks the pane there and leaves the others alone.
+pub(crate) fn fixed_in_presented(plan: &Plan) -> bool {
+    let property = exact_kernel_style::PropId::NavigationPresentation;
+    fixed_ancestors(plan).iter().any(|id| {
+        let site = id.0 as usize;
+        crate::routes::split::owns_modal_presentation(plan, site)
+            && crate::projection::props::literal(plan, site, property).is_none()
+    })
+}
 
 /// Format a CSS numeric value without `f32 -> f64` widening noise or `-0`.
 pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
@@ -19,34 +99,37 @@ pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
     }
 }
 
-/// Fold consecutive JSON-quoted string literals in a JS style expression vector.
-pub(crate) fn fold_js_style_parts(parts: Vec<String>) -> Vec<String> {
-    let mut out = Vec::with_capacity(parts.len());
-    let mut pending = String::new();
-    let mut has_pending = false;
+fn literal_css(parts: &[String]) -> Option<String> {
+    parts
+        .iter()
+        .map(|part| serde_json::from_str::<String>(part).ok())
+        .collect()
+}
+
+/// Quote adjacent literals together, including an explicit empty string.
+fn style_expression(parts: Vec<String>, mut pending: Option<String>) -> String {
+    let mut terms = Vec::new();
     for part in parts {
         if let Ok(lit) = serde_json::from_str::<String>(&part) {
-            pending.push_str(&lit);
-            has_pending = true;
+            pending.get_or_insert_default().push_str(&lit);
         } else {
-            if has_pending {
-                out.push(crate::resource::quote(&pending));
-                pending.clear();
-                has_pending = false;
+            if let Some(css) = pending.take() {
+                terms.push(crate::resource::quote(&css));
             }
-            out.push(part);
+            terms.push(part);
         }
     }
-    if has_pending {
-        out.push(crate::resource::quote(&pending));
+    if let Some(css) = pending {
+        terms.push(crate::resource::quote(&css));
     }
-    out
+    terms.join("+")
 }
 
 /// A split template can remount a row in a document without the original page's class rule.
 pub(crate) fn can_share_class(plan: &Plan, site: NodesId, census: &crate::census::Census) -> bool {
     census.css_sheet.enabled
-        && !(census.split_regions && crate::active::in_region(plan, plan.node(site)))
+        && census.inline_ground != Some(site)
+        && !(census.split_regions && plan.node(site).arm.is_some())
 }
 
 #[derive(PartialEq)]
@@ -85,9 +168,11 @@ pub(crate) fn class_split(
         let Some(style) = StyleId::from_bit(b.id.into()) else {
             continue;
         };
-        let separate = pointer.binding(id.0) || crate::resource::link_color(plan, &b, tag);
-        if !separate
-            && exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+        if pointer.binding(id.0) {
+            excluded.insert(style);
+            continue;
+        }
+        if exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
             && !follows_animation(plan, site, style)
         {
             continue;
@@ -96,61 +181,39 @@ pub(crate) fn class_split(
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             continue;
         }
-        if separate {
+        if !b.written && crate::resource::link_color(plan, &b, tag) {
             hoist = Hoist::None;
         } else if hoist == Hoist::Site {
             hoist = Hoist::Prefix;
         }
     }
-    if hoist == Hoist::Prefix
-        && (crate::mode::retained(plan) || exact_plan_kernel_helpers::bridge::tuples(plan) > 1)
-    {
-        hoist = Hoist::None;
-    }
     (excluded, hoist)
 }
 
 fn split_declarations(css: &str) -> Vec<(&str, &str)> {
-    let mut out = Vec::new();
-    let bytes = css.as_bytes();
-    let mut start = 0;
     let mut depth = 0u32;
-    let mut quote: Option<u8> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == q {
+    let mut quote = None;
+    let mut escaped = false;
+    css.split(|ch| {
+        if let Some(end) = quote {
+            if !escaped && ch == end {
                 quote = None;
             }
+            escaped = !escaped && ch == '\\';
         } else {
-            match b {
-                b'\'' | b'"' => quote = Some(b),
-                b'(' => depth += 1,
-                b')' => depth = depth.saturating_sub(1),
-                b';' if depth == 0 => {
-                    let decl = &css[start..i];
-                    if let Some((k, v)) = decl.split_once(':') {
-                        out.push((k.trim(), v.trim()));
-                    }
-                    start = i + 1;
-                }
+            match ch {
+                '\'' | '"' => quote = Some(ch),
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                ';' => return depth == 0,
                 _ => {}
             }
         }
-        i += 1;
-    }
-    if start < css.len() {
-        let decl = css[start..].trim();
-        if let Some((k, v)) = decl.split_once(':') {
-            out.push((k.trim(), v.trim()));
-        }
-    }
-    out
+        false
+    })
+    .filter_map(|decl| decl.split_once(':'))
+    .map(|(key, value)| (key.trim(), value.trim()))
+    .collect()
 }
 
 fn four_edge_short(t: &str, r: &str, b: &str, l: &str) -> String {
@@ -188,41 +251,36 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
     if body.is_empty() {
         return prefix.into();
     }
+    use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
     use exact_kernel_style::StyleId::*;
     use std::borrow::Cow;
 
-    type Edges = ([StyleId; 4], [&'static str; 4]);
-    const fn edges(ids: [StyleId; 4]) -> Edges {
-        let [a, b, c, d] = ids;
-        (
-            ids,
-            [
-                styles::css_name(a),
-                styles::css_name(b),
-                styles::css_name(c),
-                styles::css_name(d),
-            ],
-        )
-    }
-    const GROUPS: [(&str, Edges); 3] = [
-        (
-            "padding",
-            edges([PaddingTop, PaddingRight, PaddingBottom, PaddingLeft]),
-        ),
-        (
-            "margin",
-            edges([MarginTop, MarginRight, MarginBottom, MarginLeft]),
-        ),
-        (
-            "border-radius",
-            edges([
-                BorderRadiusTopLeft,
-                BorderRadiusTopRight,
-                BorderRadiusBottomRight,
-                BorderRadiusBottomLeft,
-            ]),
-        ),
-    ];
+    // Keep Contract's expansion order for each four-edge shorthand.
+    const GROUPS: [(&str, [StyleId; 4], [&str; 4]); 3] = {
+        let mut groups = [("", [Width; 4], [""; 4]); 3];
+        let mut names = STYLE_NAMES;
+        let mut n = 0;
+        while let [(name, _, target), rest @ ..] = names {
+            names = rest;
+            if !matches!(name.as_bytes(), b"padding" | b"margin" | b"border-radius") {
+                continue;
+            }
+            let AttrTarget::Styles([a, b, c, d]) = target else {
+                panic!("expected four edge styles")
+            };
+            let ids = [*a, *b, *c, *d];
+            let mut keys = [""; 4];
+            let mut edge = 0;
+            while edge < 4 {
+                keys[edge] = styles::css_name(ids[edge]);
+                edge += 1;
+            }
+            groups[n] = (name, ids, keys);
+            n += 1;
+        }
+        assert!(n == groups.len());
+        groups
+    };
 
     fn last<'a>(decls: &[(&str, &'a str)], key: &str) -> Option<&'a str> {
         decls.iter().rev().find(|(k, _)| *k == key).map(|&(_, v)| v)
@@ -232,7 +290,7 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
     let mut collapsed: Vec<(usize, &str, Cow<'_, str>)> = Vec::with_capacity(decls.len());
     // The last declaration wins for a collapsed longhand. Keep duplicates in
     // source order when a group stays expanded.
-    for (name, (ids, keys)) in GROUPS {
+    for (name, ids, keys) in GROUPS {
         if decls.len() < 4 {
             break;
         }
@@ -242,7 +300,12 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
         let [Some(t), Some(r), Some(b), Some(l)] = keys.map(|key| last(&decls, key)) else {
             continue;
         };
-        if name == "border-radius" && [t, r, b, l].iter().any(|v| v.contains('/')) {
+        // A CSS-wide keyword must be the shorthand's only value.
+        let edges = [t, r, b, l];
+        if edges != [t; 4] && edges.iter().any(|v| styles::CSS_WIDE_KEYWORDS.contains(v)) {
+            continue;
+        }
+        if name == "border-radius" && edges.iter().any(|v| v.contains('/')) {
             continue;
         }
         decls.retain(|(k, _)| !keys.contains(k));
@@ -273,26 +336,18 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
     out
 }
 
-fn base36_class(mut n: usize) -> String {
-    const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let mut rev = Vec::new();
-    loop {
-        rev.push(DIGITS[n % 36] as char);
-        n /= 36;
-        if n == 0 {
-            break;
-        }
-    }
-    let mut out = String::with_capacity(1 + rev.len());
-    out.push('e');
-    for ch in rev.into_iter().rev() {
-        out.push(ch);
-    }
-    out
+fn base36_class(n: usize) -> String {
+    let mut name = if n < 36 {
+        String::from("e")
+    } else {
+        base36_class(n / 36)
+    };
+    name.push(char::from_digit((n % 36) as u32, 36).unwrap());
+    name
 }
 
 struct Entry {
-    css: String,
+    css: Arc<str>,
     uses: usize,
     docs: BTreeSet<usize>,
     class_name: Option<String>,
@@ -302,19 +357,23 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct Sheet {
     pub(crate) enabled: bool,
-    mark: char,
+    pub(crate) inline_direction: bool,
+    mark: String,
     slot: String,
     finalized: bool,
+    named: bool,
     current_doc: usize,
-    index: BTreeMap<String, usize>,
+    index: BTreeMap<Arc<str>, usize>,
     entries: Vec<Entry>,
     /// Token ids from sheets projected on other threads (`merge`).
-    base: usize,
-    aliases: BTreeMap<usize, usize>,
+    workers: Arc<AtomicUsize>,
+    base: u128,
+    aliases: BTreeMap<u128, usize>,
 }
 
 impl Sheet {
-    // Non-whitespace ASCII controls keep every placeholder boundary one byte wide.
+    // HTML escapes the ampersand and JSON escapes the control, including
+    // in values such as snapshot replies that never enter the plan.
     const MARKS: &str = "\x1d\x1e\x1f\x1c\x01\x02\x03\x04";
 
     pub(crate) fn init_for_build(
@@ -341,8 +400,8 @@ impl Sheet {
             .find(|&c| !plan.strings.iter().any(|s| s.contains(c)))
         {
             self.enabled = true;
-            self.mark = mark;
-            self.slot = format!("{mark}S{mark}");
+            self.mark = format!("&{mark}");
+            self.slot = format!("{}S{}", self.mark, self.mark);
         }
     }
 
@@ -366,14 +425,16 @@ impl Sheet {
         self.current_doc += 1;
     }
 
-    /// Reserve four high bits for up to eight workers and the publication.
-    /// A vector of entries spans fewer than the remaining bits can address.
-    pub(crate) fn for_thread(&self, index: usize) -> Self {
+    /// A publication shares one counter across all levels of projection.
+    /// Leave a full word for the entry index, even on a 32-bit builder.
+    pub(crate) fn for_thread(&self) -> Self {
+        let worker = self.workers.fetch_add(1, Ordering::Relaxed) + 1;
         Self {
             enabled: self.enabled,
-            mark: self.mark,
+            mark: self.mark.clone(),
             slot: self.slot.clone(),
-            base: (index + 1) << (usize::BITS - 4),
+            workers: self.workers.clone(),
+            base: (worker as u128) << usize::BITS,
             ..Self::default()
         }
     }
@@ -381,148 +442,113 @@ impl Sheet {
     /// Adds the entries of a sheet projected on another thread, whose documents
     /// follow `doc_offset` documents, so its tokens resolve without rewriting.
     pub(crate) fn merge(&mut self, other: Self, doc_offset: usize) {
+        self.inline_direction |= other.inline_direction;
         self.enabled &= other.enabled;
         for (local, entry) in other.entries.into_iter().enumerate() {
-            let docs = entry.docs.iter().map(|doc| doc_offset + doc);
-            let id = match self.index.get(&entry.css) {
-                Some(&id) => {
-                    self.entries[id].uses += entry.uses;
-                    self.entries[id].docs.extend(docs);
-                    id
-                }
-                None => {
-                    self.index.insert(entry.css.clone(), self.entries.len());
-                    self.entries.push(Entry {
-                        docs: docs.collect(),
-                        ..entry
-                    });
-                    self.entries.len() - 1
-                }
-            };
-            self.aliases.insert(other.base + local, id);
+            let docs = entry.docs.into_iter().map(|doc| doc_offset + doc);
+            let id = self.record(&entry.css, entry.uses, docs);
+            self.aliases.insert(other.base + local as u128, id);
+        }
+        for (token, local_id) in other.aliases {
+            let id = self.aliases[&(other.base + local_id as u128)];
+            self.aliases.insert(token, id);
         }
         self.current_doc = self.current_doc.max(doc_offset + other.current_doc);
     }
 
-    fn entry_id(&self, token: usize) -> usize {
-        self.aliases.get(&token).copied().unwrap_or(token)
+    fn entry_id(&self, token: u128) -> usize {
+        usize::try_from(token).unwrap_or_else(|_| self.aliases[&token])
     }
 
-    fn intern(&mut self, css: &str) -> Option<usize> {
+    fn intern(&mut self, css: &str) -> Option<u128> {
         if !self.enabled
             || css.is_empty()
             || css.contains("revert-layer")
-            || css.contains(self.mark)
+            || css.contains(&self.mark)
         {
             return None;
         }
+        let id = self.record(css, 1, [self.current_doc]);
+        Some(self.base + id as u128)
+    }
+
+    fn record(&mut self, css: &str, uses: usize, docs: impl IntoIterator<Item = usize>) -> usize {
         if let Some(&id) = self.index.get(css) {
-            if !self.finalized {
-                self.entries[id].uses += 1;
-                self.entries[id].docs.insert(self.current_doc);
-            }
-            return Some(self.base + id);
-        }
-        if self.finalized {
-            return None;
+            self.entries[id].uses += uses;
+            self.entries[id].docs.extend(docs);
+            return id;
         }
         let id = self.entries.len();
-        let mut docs = BTreeSet::new();
-        docs.insert(self.current_doc);
+        let css = Arc::<str>::from(css);
+        self.index.insert(css.clone(), id);
         self.entries.push(Entry {
-            css: css.to_owned(),
-            uses: 1,
-            docs,
+            css,
+            uses,
+            docs: docs.into_iter().collect(),
             class_name: None,
         });
-        self.index.insert(css.to_owned(), id);
-        Some(self.base + id)
+        id
     }
 
     pub(crate) fn html_attr(&mut self, css: &str) -> String {
-        if css.is_empty() {
+        self.attr(b'H', css, None)
+    }
+
+    pub(crate) fn html_prefix_attr(&mut self, css: &str) -> String {
+        self.attr(b'P', css, None)
+    }
+
+    fn attr(&mut self, kind: u8, css: &str, used: Option<&mut BTreeSet<usize>>) -> String {
+        if kind == b'H' && css.is_empty() {
             return String::new();
         }
-        if self.finalized {
-            if let Some(&id) = self.index.get(css) {
-                if let Some(name) = &self.entries[id].class_name {
-                    return format!(" class=\"{name}\"");
+        let mut out = String::new();
+        let name = if self.finalized {
+            self.index.get(css).and_then(|&id| {
+                let name = self.entries[id].class_name.as_deref()?;
+                if let Some(used) = used {
+                    used.insert(id);
                 }
-            }
-            let escaped = styles::html_css(css, styles::HtmlCss::Attribute);
-            return format!(" style=\"{escaped}\"");
-        }
-        if let Some(id) = self.intern(css) {
-            format!("{}H{}{}", self.mark, id, self.mark)
+                Some(name)
+            })
+        } else if let Some(id) = self.intern(css) {
+            return format!("{}{}{id}{}", self.mark, char::from(kind), self.mark);
         } else {
-            let escaped = styles::html_css(css, styles::HtmlCss::Attribute);
-            format!(" style=\"{escaped}\"")
-        }
+            None
+        };
+        Self::write_attr(&mut out, kind, css, name);
+        out
     }
 
-    pub(crate) fn js_attr(&mut self, css: &str, used: Option<&mut BTreeSet<usize>>) -> String {
-        if self.finalized {
-            if let Some(&id) = self.index.get(css) {
-                if let Some(name) = &self.entries[id].class_name {
-                    if let Some(used) = used {
-                        used.insert(id);
-                    }
-                    return format!("class:'{name}'");
+    // Finalized templates and placeholders resolved in a document use the same spelling.
+    fn write_attr(out: &mut String, kind: u8, css: &str, name: Option<&str>) {
+        match (kind, name) {
+            (b'H' | b'P', Some(name)) => {
+                out.push_str(" class=\"");
+                out.push_str(name);
+                out.push('"');
+                out.push_if(kind == b'P', " style=\"");
+            }
+            (b'H' | b'P', None) => {
+                out.push_str(" style=\"");
+                out.push_str(&styles::html_css(css, styles::HtmlCss::Attribute));
+                if kind == b'H' {
+                    out.push('"');
                 }
             }
-            return format!("style:{}", crate::resource::quote(css));
-        }
-        if let Some(id) = self.intern(css) {
-            format!("{}J{}{}", self.mark, id, self.mark)
-        } else {
-            format!("style:{}", crate::resource::quote(css))
-        }
-    }
-
-    pub(crate) fn html_prefix_attr(&mut self, static_css: &str) -> String {
-        if static_css.is_empty() {
-            return " style=\"".into();
-        }
-        if self.finalized {
-            if let Some(&id) = self.index.get(static_css) {
-                if let Some(name) = &self.entries[id].class_name {
-                    return format!(" class=\"{name}\" style=\"");
+            (_, Some(name)) => {
+                out.push_str("class:'");
+                out.push_str(name);
+                out.push('\'');
+                out.push_if(kind == b'Q', ",style:");
+            }
+            (_, None) => {
+                out.push_str("style:");
+                out.push_str(&crate::resource::quote(css));
+                if kind == b'Q' {
+                    out.push('+');
                 }
             }
-            let escaped = styles::html_css(static_css, styles::HtmlCss::Attribute);
-            return format!(" style=\"{escaped}");
-        }
-        if let Some(id) = self.intern(static_css) {
-            format!("{}P{}{}", self.mark, id, self.mark)
-        } else {
-            let escaped = styles::html_css(static_css, styles::HtmlCss::Attribute);
-            format!(" style=\"{escaped}")
-        }
-    }
-
-    pub(crate) fn js_prefix_attr(
-        &mut self,
-        static_css: &str,
-        used: Option<&mut BTreeSet<usize>>,
-    ) -> String {
-        if static_css.is_empty() {
-            return "style:".into();
-        }
-        if self.finalized {
-            if let Some(&id) = self.index.get(static_css) {
-                if let Some(name) = &self.entries[id].class_name {
-                    if let Some(used) = used {
-                        used.insert(id);
-                    }
-                    return format!("class:'{name}',style:");
-                }
-            }
-            return format!("style:{}+", crate::resource::quote(static_css));
-        }
-        if let Some(id) = self.intern(static_css) {
-            format!("{}Q{}{}", self.mark, id, self.mark)
-        } else {
-            format!("style:{}+", crate::resource::quote(static_css))
         }
     }
 
@@ -534,76 +560,49 @@ impl Sheet {
         mut styles: Vec<String>,
         style_prefix_len: usize,
         live_styles: Vec<String>,
-        has_link_ink: bool,
         attrs: &mut Vec<String>,
     ) {
-        let mut prefix_str = String::new();
-        let mut prefix_all_lit = true;
-        for part in styles.iter().take(style_prefix_len) {
-            if let Ok(lit) = serde_json::from_str::<String>(part) {
-                prefix_str.push_str(&lit);
-            } else {
-                prefix_all_lit = false;
-            }
-        }
-        let body_parts = fold_js_style_parts(styles.split_off(style_prefix_len));
-        if !census.development
-            && prefix_all_lit
-            && !has_link_ink
-            && body_parts.len() <= 1
-            && body_parts
-                .first()
-                .is_none_or(|p| serde_json::from_str::<String>(p).is_ok())
-        {
-            let body_str = body_parts
-                .first()
-                .and_then(|p| serde_json::from_str::<String>(p).ok())
-                .unwrap_or_default();
+        let literals = || {
+            let (prefix, body) = styles.split_at(style_prefix_len);
+            Some((literal_css(prefix)?, literal_css(body)?))
+        };
+        let mut attribute = "style:".to_owned();
+        let mut pending = None;
+        if let Some((prefix, body)) = (!census.development).then(literals).flatten() {
             let (excluded, hoist) = class_split(plan, id, tag, &census.pointer);
-            let normalized = normalize_css(&prefix_str, &body_str, &excluded);
-            let share = can_share_class(plan, NodesId(id as u32), census);
-            if live_styles.is_empty() && share && hoist == Hoist::Site {
-                if !normalized.is_empty() {
-                    attrs.push(
-                        census
-                            .css_sheet
-                            .js_attr(&normalized, census.css_sheet_used.as_mut()),
-                    );
+            let normalized = normalize_css(&prefix, &body, &excluded);
+            styles.clear();
+            if !normalized.is_empty() {
+                let share = can_share_class(plan, NodesId(id as u32), census);
+                let mut attr = |kind| {
+                    census
+                        .css_sheet
+                        .attr(kind, &normalized, census.css_sheet_used.as_mut())
+                };
+                match (share, hoist, live_styles.is_empty()) {
+                    (true, Hoist::Site | Hoist::Prefix, true) => {
+                        attrs.push(attr(b'J'));
+                        return;
+                    }
+                    (true, Hoist::Prefix, false) => attribute = attr(b'Q'),
+                    _ => pending = Some(normalized),
                 }
-            } else if !live_styles.is_empty()
-                && !normalized.is_empty()
-                && share
-                && hoist == Hoist::Prefix
-            {
-                let live = fold_js_style_parts(live_styles);
-                let prefix_tok = census
-                    .css_sheet
-                    .js_prefix_attr(&normalized, census.css_sheet_used.as_mut());
-                attrs.push(format!("{prefix_tok}{}", live.join("+")));
-            } else {
-                let mut combined = Vec::new();
-                if !normalized.is_empty() {
-                    combined.push(crate::resource::quote(&normalized));
-                }
-                combined.extend(live_styles);
-                let combined = fold_js_style_parts(combined);
-                if !combined.is_empty() {
-                    attrs.push(format!("style:{}", combined.join("+")));
-                }
-            }
-        } else {
-            styles.extend(body_parts);
-            styles.extend(live_styles);
-            let styles = fold_js_style_parts(styles);
-            if !styles.is_empty() {
-                attrs.push(format!("style:{}", styles.join("+")));
             }
         }
+        styles.extend(live_styles);
+        if pending.is_some() || !styles.is_empty() {
+            attrs.push(attribute + &style_expression(styles, pending));
+        }
+    }
+
+    /// Lets documents projected again take the classes of the finalized table.
+    pub(crate) fn resume(&mut self) {
+        self.finalized = false;
     }
 
     pub(crate) fn finalize(&mut self) {
         self.finalized = true;
-        if !self.enabled {
+        if !self.enabled || std::mem::replace(&mut self.named, true) {
             return;
         }
         let mut candidates: Vec<(usize, usize)> = self
@@ -611,6 +610,10 @@ impl Sheet {
             .iter()
             .enumerate()
             .filter(|(_, e)| e.uses > e.docs.len())
+            .filter(|(_, e)| {
+                !self.inline_direction
+                    || !(e.css.starts_with("direction:") || e.css.contains(";direction:"))
+            })
             .map(|(id, e)| (id, (e.uses - e.docs.len()) * e.css.len()))
             .collect();
         candidates.sort_by(|(a_id, a_save), (b_id, b_save)| {
@@ -636,7 +639,7 @@ impl Sheet {
         &'a self,
         text: &'a str,
     ) -> impl Iterator<Item = (std::ops::Range<usize>, u8, usize)> + 'a {
-        let mut marks = text.match_indices(self.mark);
+        let mut marks = text.match_indices(&self.mark);
         std::iter::from_fn(move || {
             let (start, mark) = marks.next()?;
             let (end, _) = marks.next()?;
@@ -657,7 +660,7 @@ impl Sheet {
         self.entries.iter().map(|e| e.uses).collect()
     }
 
-    pub(crate) fn diff_uses(&self, prev: &[usize]) -> Vec<(usize, usize)> {
+    pub(crate) fn diff_uses(&self, prev: &[usize]) -> Vec<(Arc<str>, usize)> {
         if !self.enabled || self.finalized {
             return Vec::new();
         }
@@ -666,19 +669,30 @@ impl Sheet {
             .enumerate()
             .filter_map(|(id, e)| {
                 let before = prev.get(id).copied().unwrap_or(0);
-                (e.uses > before).then_some((id, e.uses - before))
+                (e.uses > before).then(|| (e.css.clone(), e.uses - before))
             })
             .collect()
     }
 
-    pub(crate) fn replay_uses(&mut self, deltas: &[(usize, usize)]) {
+    pub(crate) fn replay_uses(&mut self, deltas: &[(Arc<str>, usize)]) {
         if !self.enabled || self.finalized {
             return;
         }
-        for &(id, count) in deltas {
-            if let Some(entry) = self.entries.get_mut(id) {
-                entry.uses += count;
-                entry.docs.insert(self.current_doc);
+        for (css, count) in deltas {
+            if let Some(&id) = self.index.get(css.as_ref()) {
+                self.entries[id].uses += count;
+                self.entries[id].docs.insert(self.current_doc);
+            } else if *count > 0 {
+                let id = self.entries.len();
+                let mut docs = BTreeSet::new();
+                docs.insert(self.current_doc);
+                self.entries.push(Entry {
+                    css: css.clone(),
+                    uses: *count,
+                    docs,
+                    class_name: None,
+                });
+                self.index.insert(css.clone(), id);
             }
         }
     }
@@ -727,7 +741,7 @@ impl Sheet {
         used: &mut BTreeSet<usize>,
         record_offsets: bool,
     ) -> (String, Vec<(usize, usize)>) {
-        if !text.contains(self.mark) {
+        if !text.contains(&self.mark) {
             return (text.to_owned(), Vec::new());
         }
         let mut out = String::with_capacity(text.len());
@@ -740,43 +754,12 @@ impl Sheet {
             out.push_str(&text[pos..range.start]);
             let name = entry
                 .class_name
-                .as_ref()
+                .as_deref()
                 .filter(|_| self.enabled && allowed.contains(&id));
             if name.is_some() {
                 used.insert(id);
             }
-            match (kind, name) {
-                (b'H' | b'P', Some(name)) => {
-                    out.push_str(" class=\"");
-                    out.push_str(name);
-                    out.push('"');
-                    if kind == b'P' {
-                        out.push_str(" style=\"");
-                    }
-                }
-                (b'H' | b'P', None) => {
-                    out.push_str(" style=\"");
-                    out.push_str(&styles::html_css(&entry.css, styles::HtmlCss::Attribute));
-                    if kind == b'H' {
-                        out.push('"');
-                    }
-                }
-                (_, Some(name)) => {
-                    out.push_str("class:'");
-                    out.push_str(name);
-                    out.push('\'');
-                    if kind == b'Q' {
-                        out.push_str(",style:");
-                    }
-                }
-                (_, None) => {
-                    out.push_str("style:");
-                    out.push_str(&crate::resource::quote(&entry.css));
-                    if kind == b'Q' {
-                        out.push('+');
-                    }
-                }
-            }
+            Self::write_attr(&mut out, kind, &entry.css, name);
             pos = range.end;
             if record_offsets {
                 map.push((pos, out.len()));
@@ -808,7 +791,7 @@ impl Sheet {
             .iter()
             .filter_map(|&id| {
                 let e = self.entries.get(id)?;
-                Some((e.class_name.as_deref()?, e.css.as_str()))
+                Some((e.class_name.as_deref()?, e.css.as_ref()))
             })
             .collect();
         rows.sort_by_key(|(name, _)| (name.len(), *name));
@@ -844,12 +827,12 @@ impl Sheet {
         }
         self.finalize();
         // A later document can disable sharing after earlier documents emitted tokens.
-        let Some(first) = self.slot.as_bytes().first() else {
+        let Some(control) = self.mark.as_bytes().last() else {
             return;
         };
         for file in documents {
             let bytes = files.get_mut(file).expect("a published document exists");
-            if !bytes.contains(first) {
+            if !bytes.contains(control) {
                 continue;
             }
             let html = std::str::from_utf8(bytes).expect("generated document");
@@ -867,7 +850,7 @@ impl Sheet {
                 doc.remap_ranges(
                     |old| offset(&act_map, old),
                     |text| {
-                        if text.contains(self.mark) {
+                        if text.contains(&self.mark) {
                             *text = self.resolve(text, &allowed, &mut used);
                         }
                     },
@@ -1052,6 +1035,31 @@ mod tests {
         assert!(
             !live_html.contains(";\"+\""),
             "adjacent static JS style literals must be folded"
+        );
+    }
+
+    #[test]
+    fn nested_workers_preserve_tokens() {
+        let mut root = Sheet {
+            enabled: true,
+            mark: "&\x1d".into(),
+            ..Sheet::default()
+        };
+        root.intern("padding:12px;").unwrap();
+        let mut outer = root.for_thread();
+        let mut inner = outer.for_thread();
+        let inner_attr = inner.html_attr("flex-direction:column;display:flex;");
+        let outer_attr = outer.html_attr("padding:12px;");
+        outer.merge(inner, 0);
+        root.merge(outer, 0);
+        let attrs = root.resolve(
+            &(inner_attr + &outer_attr),
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
+        );
+        assert_eq!(
+            attrs,
+            r#" style="flex-direction:column;display:flex;" style="padding:12px;""#
         );
     }
 }

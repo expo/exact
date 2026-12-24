@@ -77,7 +77,9 @@ impl Answers for Process {
 
 #[derive(Default)]
 pub struct World {
-    pub(crate) unanswered: Option<String>,
+    /// Sources of calls left pending because nothing in this world answers them.
+    pub(crate) unanswered: BTreeSet<String>,
+    pub(crate) accounts: std::collections::HashMap<String, Reply>,
     answers: Option<Box<dyn Answers>>,
     kept: BTreeMap<(String, Vec<u8>), Reply>,
     #[cfg(test)]
@@ -206,17 +208,9 @@ impl<C> Released<C> {
 const ROUNDS: usize = 64;
 
 impl World {
-    /// A world whose calls `answers` answers; with none, a call is an error.
+    /// A world whose calls `answers` answers; with none, a call stays pending.
     pub fn new(answers: Option<Box<dyn Answers>>) -> World {
-        World {
-            answers,
-            unanswered: None,
-            kept: BTreeMap::new(),
-            #[cfg(test)]
-            seed_cache_stateful: false,
-            #[cfg(test)]
-            seed_omit_state_key: false,
-        }
+        World { answers, ..World::default() }
     }
 
     pub fn reset(&mut self) {
@@ -241,6 +235,7 @@ impl World {
         work: &mut Released<E::Capability>,
     ) -> Result<(), String> {
         for _ in 0..ROUNDS {
+            engine.settle_collection()?;
             for w in engine.take_work() {
                 let info = E::info(&w.capability);
                 work.release(info.ticket, w);
@@ -266,8 +261,7 @@ impl World {
                 if !work.calls.cancelled.contains(&ticket) {
                     if work.calls.stopped || work.calls.hold == Some(ticket) {
                         work.calls.held.insert(ticket);
-                    } else {
-                        let reply = self.answer(&call)?;
+                    } else if let Ok(reply) = self.answer(&call) {
                         engine.deliver(&call.capability, reply);
                         #[cfg(test)]
                         {
@@ -287,6 +281,9 @@ impl World {
         let cache_stateful = self.seed_cache_stateful;
         #[cfg(not(test))]
         let cache_stateful = false;
+        if let Some(reply) = self.accounts.get(&call.source) {
+            return Ok(reply.clone());
+        }
         if !cache_stateful && self.answers.as_deref().is_some_and(|a| a.stateful(&call.source)) {
             return Ok(self.answers.as_mut().unwrap().answer(&call.source, &call.args));
         }
@@ -295,7 +292,7 @@ impl World {
             return Ok(kept.clone());
         }
         let answers = self.answers.as_mut().ok_or_else(|| {
-            self.unanswered = Some(call.source.clone());
+            self.unanswered.insert(call.source.clone());
             format!("the app called `{}`, and this world answers no call", call.source)
         })?;
         let reply = answers.answer(&call.source, &call.args);

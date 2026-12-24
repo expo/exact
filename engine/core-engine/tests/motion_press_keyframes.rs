@@ -193,6 +193,7 @@ component App
     }
     for (label, css) in [
         ("scale overflow", "from{scale:1}to{scale:1e40}"),
+        ("nonuniform native scale", "from{scale:1}to{scale:0.4 0.55}"),
         (
             "translate overflow",
             "from{translate:0 0}to{translate:1e40px 0}",
@@ -362,6 +363,35 @@ mod native_projection {
         }
 
         #[test]
+        fn carousel_pan_publishes_one_translation_and_angle_per_sample() {
+            use exact_scene::{NativeEvent, Target, Transform};
+            let (mut engine, mut scene) = open_ios(include_str!(
+                "../../../apps/apple-gestures/carousel.contract"
+            ));
+            let track = find_by_test_id(&mut engine, "carousel");
+            let card = find_by_test_id(&mut engine, "photo");
+            let generation = scene.item(track).unwrap().node.generation;
+            for (delta, x, angle) in [
+                (-100, -100., -12.5),
+                (70, -30., -3.75),
+                (30, 0., 0.),
+                (100, 100., 12.5),
+            ] {
+                let event = Event::Native {
+                    target: Target::new(scene.header.revision, track, generation),
+                    kind: NativeEvent::named("pan").unwrap(),
+                    request: 0,
+                    value: format!("{delta},0"),
+                };
+                assert_eq!(engine.post(event), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                apply_next(&mut engine, &mut scene);
+                let pose = scene.row::<Transform>(card).map(|(r, _)| (r.tx, r.angle));
+                assert_eq!(pose.unwrap_or_default(), (x, angle));
+            }
+        }
+
+        #[test]
         fn uikit_rotation_uses_the_selected_native_presenter() {
             let source = "component App:\n  view:\n    text \"Arrow\" rotate=\"45deg\"\n";
             let (_, scene) = open_ios(source);
@@ -522,6 +552,57 @@ component Panel:
                 scene.row::<exact_scene::Gesture>(pan).unwrap().0.rotate,
                 -30.
             );
+        }
+
+        #[test]
+        fn uikit_rotation_follows_direct_and_derived_viewport_comparisons() {
+            let (mut engine, mut scene) = open_ios(
+                r#"type Screen = { width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  derive wide = screen.width >= 600
+  view:
+    column:
+      text("A", testId="direct", rotate=screen.width >= 600 ? "-90deg" : "90deg")
+      text("B", testId="derived", rotate=wide ? "-90deg" : "90deg")
+"#,
+            );
+            let labels = ["direct", "derived"].map(|id| find_by_test_id(&mut engine, id));
+            let poses = |scene: &Snapshot| labels.map(|node| rotation(scene, node));
+            let z = [0., 0., 1.];
+            assert_eq!(poses(&scene), [Some((z, 90.)); 2]);
+            for (width, angle) in [(600., -90.), (599., 90.)] {
+                let viewport = Viewport {
+                    width,
+                    ..exact_engine_api::DEFAULT_VIEWPORT
+                };
+                assert_eq!(engine.resize(viewport), Verdict::Accepted);
+                apply_next(&mut engine, &mut scene);
+                assert_eq!(poses(&scene), [Some((z, angle)); 2]);
+            }
+        }
+
+        #[test]
+        fn uikit_rotation_follows_a_trimmed_query_and_clears_both_fields() {
+            let (mut engine, mut scene) = open_ios(
+                r#"component App:
+  state query = " "
+  action change:
+    query = query == "North" ? "" : "North"
+  view:
+    column:
+      button "Change" press=change testId="change"
+      text "Next" testId="arrow" rotate=(query.trim().isEmpty() ? "none" : "y 90deg")
+"#,
+            );
+            let [change, arrow] = ["change", "arrow"].map(|id| find_by_test_id(&mut engine, id));
+            assert_eq!(rotation(&scene, arrow), None);
+            for pose in [Some(([0., 1., 0.], 90.)), None] {
+                assert_eq!(engine.post(Event::Press { node: change }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                apply_next(&mut engine, &mut scene);
+                assert_eq!(rotation(&scene, arrow), pose);
+            }
         }
 
         #[test]
@@ -835,12 +916,15 @@ component Disclosure(label: string, expanded: bool):
         fn uikit_rotation_preserves_the_current_choice_during_design_replacement() {
             let source = r#"component App:
   state turned = false
+  state distance = 0
   action toggle:
     turned = !turned
+    distance = distance + 0.75
   view:
     column:
       button "Turn" press=toggle testId="turn"
       text "Arrow" rotate=(turned ? "90deg" : "none") testId="label"
+      text "Photo" testId="photo" translate=`${distance * 40}px 0px` rotate=(distance * 5)
       view height="17px" testId="marker"
 "#;
             let mut plan = compile(source);
@@ -860,12 +944,18 @@ component Disclosure(label: string, expanded: bool):
             apply_next(&mut engine, &mut scene);
             let marker = find_by_test_id(&mut engine, "marker");
             assert_eq!(scene.item(marker).unwrap().node.height, 17.);
+            let photo = find_by_test_id(&mut engine, "photo");
+            let pose = |scene: &Snapshot| {
+                let (row, _) = scene.row::<exact_scene::Transform>(photo).unwrap();
+                (row.tx, row.angle, row.axis_z)
+            };
             let turn = find_by_test_id(&mut engine, "turn");
             let label = find_by_test_id(&mut engine, "label");
             assert_eq!(engine.post(Event::Press { node: turn }), Verdict::Queued);
             assert_eq!(engine.run(), Verdict::Accepted);
             apply_next(&mut engine, &mut scene);
             assert_eq!(rotation(&scene, label), Some(([0., 0., 1.], 90.)));
+            assert_eq!(pose(&scene), (30., 3.75, 1.));
             plan.strings
                 .set(plan.theme[token.0 as usize].value.0 as usize, "29px");
             engine.replace_design_plan(&plan.encode()).unwrap();
@@ -873,10 +963,12 @@ component Disclosure(label: string, expanded: bool):
             assert_eq!(scene.item(marker).unwrap().node.height, 29.);
             assert_eq!(find_by_test_id(&mut engine, "label"), label);
             assert_eq!(rotation(&scene, label), Some(([0., 0., 1.], 90.)));
+            assert_eq!(pose(&scene), (30., 3.75, 1.));
             assert_eq!(engine.post(Event::Press { node: turn }), Verdict::Queued);
             assert_eq!(engine.run(), Verdict::Accepted);
             apply_next(&mut engine, &mut scene);
             assert_eq!(rotation(&scene, label), None);
+            assert_eq!(pose(&scene), (60., 7.5, 1.));
         }
 
         #[test]

@@ -41,6 +41,8 @@ use exact_session::Carrying;
 use facts::{Route, PARAMETER, UNMATCHED};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use world::World;
 
 /// The walk's bound and how it counts states.
@@ -62,9 +64,20 @@ pub struct Options {
     pub strict_lowering: bool,
     /// Qualified E12 protocol doubles for native module packages (`package_id -> (version, binding)`).
     pub modeled_protocols: BTreeMap<String, (String, exact_module_door::Binding)>,
+    /// Set by another thread to end the walk without a receipt.
+    pub cancelled: Arc<AtomicBool>,
     /// A seeded failure, for the checks that must refuse it; none outside them.
     #[doc(hidden)]
     pub seed: Option<Seed>,
+}
+
+impl Options {
+    fn wanted(&self) -> Result<(), String> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err("the walk was cancelled".into());
+        }
+        Ok(())
+    }
 }
 
 impl Default for Options {
@@ -78,6 +91,7 @@ impl Default for Options {
             offline_images: false,
             strict_lowering: false,
             modeled_protocols: BTreeMap::new(),
+            cancelled: Arc::default(),
             seed: None,
         }
     }
@@ -96,6 +110,10 @@ pub enum Built {
 /// The blocking verify's bound: what fits in seconds on the four apps.
 pub const DEPTH: u32 = 6;
 pub const BUDGET: u64 = 400;
+
+/// The portable preview cannot run the replay commands for this model.
+pub const UIKIT_MODEL: &str =
+    "hostless UIKit model at 390 x 844 with monospace text. The walk omits text selection. The portable preview refused this plan";
 
 /// Each seeded failure the checks refuse (LLP 1177.010 W1).
 #[doc(hidden)]
@@ -169,10 +187,10 @@ pub enum Seed {
 /// Why no receipt was made.
 #[derive(Debug)]
 pub enum Refusal {
-    /// The app's source does not compile.
+    /// The app's source or manifest prevents verification.
     NoApp(String),
-    /// An operation reached by the walk needs a provider outside its world.
-    Unanswered(String),
+    /// Neither hostless model admits the plan.
+    Unsupported(String),
     /// The walk or the receipt failed.
     Failed(String),
 }
@@ -191,26 +209,36 @@ pub fn verify(
     carrying: Carrying,
     answers: Option<Box<dyn Answers>>,
 ) -> Result<Receipt, Refusal> {
-    let (plan, map) = contract::compile_path_for_verification(&app.join("app.contract")).map_err(|error| {
-        if error.id == "lower-collection-port" {
-            Refusal::NoApp(format!("{error}: `exact verify` walks only apps without an origin collection; run this app's tests with `exact test`, whose sessions start its writer"))
-        } else {
-            Refusal::NoApp(error.to_string())
+    options.wanted()?;
+    let entry = app.join("app.contract");
+    let (plan, map, collection) = match contract::compile_path_for_verification(&entry) {
+        Ok((plan, map)) => (plan, map, false),
+        Err(error) if error.id == "lower-collection-port" => {
+            if matches!(options.built, Built::Host(_)) {
+                return Err(Refusal::NoApp(
+                    "Select hostless verification for an origin collection.".into(),
+                ));
+            }
+            let origin = contract::compile_path_collection_mapped(&entry)
+                .map_err(|why| Refusal::NoApp(why.to_string()))?;
+            (origin.plan.plan().clone(), origin.map, true)
         }
-    })?;
+        Err(error) => return Err(Refusal::NoApp(error.to_string())),
+    };
     let compiled = Compiled::mapped(
         plan,
         &map,
         app.canonicalize().map_err(|e| Refusal::NoApp(e.to_string()))?,
     )
     .map_err(Refusal::NoApp)?;
+    compiled.clipboard_writer().map_err(Refusal::NoApp)?;
     let host = match options.built {
         Built::Host(build) => Some(build),
         Built::Development => None,
     };
     let suite = SuitePlan::verification(compiled.plan(), map, options.build, host)
         .with_offline_images(options.offline_images);
-    walked(app, &compiled, options, carrying, answers, &suite)
+    walked(app, &compiled, options, carrying, answers, &suite, collection)
 }
 
 /// The capability identity of the walk's engines: none of them meets another session's work.
@@ -224,6 +252,7 @@ fn walked(
     carrying: Carrying,
     answers: Option<Box<dyn Answers>>,
     suite: &SuitePlan,
+    collection: bool,
 ) -> Result<Receipt, Refusal> {
     let tests = authored::read(app).map_err(Refusal::NoApp)?;
     let plan = compiled.plan();
@@ -269,6 +298,7 @@ fn walked(
     }
     let journal = child::Journal::from_env()?;
     let supplied = answers.is_some();
+    options.wanted()?;
     let mut world = match (calls, answers) {
         (false, _) => World::new(None),
         (true, Some(answers)) => World::new(Some(answers)),
@@ -276,9 +306,16 @@ fn walked(
             Some(worker) => World::new(Some(Box::new(move |source: &str, args: &[u8]| {
                 worker(source.to_owned(), args.to_vec())
             }))),
-            None => World::new(Some(Box::new(Process::start(carrying(app)?())?))),
+            None => {
+                let starts = carrying(app).map_err(Refusal::NoApp)?;
+                World::new(Some(Box::new(Process::start(starts())?)))
+            }
         },
     };
+    if collection {
+        world.accounts =
+            exact_session::test_driver::offline_account(plan).map_err(Refusal::NoApp)?;
+    }
     let program = verification_program(app);
     let sidecar_props = properties::read_sidecar(app)?;
     let mut context = walk::Context::new(&router, &journal, &url_projection, plan);
@@ -297,27 +334,32 @@ fn walked(
             .filter(|k| matches!(k, PropertyKind::After(_) | PropertyKind::Clock))
             .collect();
     }
+    let development = || CoreEngine::compiled_for_verification(compiled, SESSION);
     let walk = match (calls, options.seed, options.built) {
+        _ if collection => {
+            let make =
+                || exact_session::test_driver::verification_collection(app, options.offline_images);
+            walk::walk(&make, &mut world, &roots, &context, options)
+        }
         (_, _, Built::Host(build)) => {
             let bytes = plan.encode();
             let make = || build(&bytes, SESSION);
             walk::walk(&make, &mut world, &roots, &context, options)
         }
         (false, Some(Seed::RestoresPanic), _) => {
-            let make = || CoreEngine::compiled(compiled, SESSION).map(seed::Panics);
+            let make = || development().map(seed::Panics);
             walk::walk(&make, &mut world, &roots, &context, options)
         }
-        _ => {
-            let make = || CoreEngine::compiled(compiled, SESSION);
-            walk::walk(&make, &mut world, &roots, &context, options)
-        }
+        _ => walk::walk(&development, &mut world, &roots, &context, options),
     }
-    .map_err(|error| match world.unanswered {
-        Some(source) => Refusal::Unanswered(source),
-        None => Refusal::Failed(error),
+    .map_err(|error| match compiled.verification_refused() {
+        true => Refusal::Unsupported(error),
+        false => Refusal::Failed(error),
     })?;
-    let sessions = TestApp { suite: Some(suite), ..TestApp::new(app, &carrying) };
+    let sessions =
+        TestApp { suite: (!collection).then_some(suite), ..TestApp::new(app, &carrying) };
     let replay = |path: &[walk::Input], panics| {
+        options.wanted()?;
         replay::replay(sessions, (path, panics), &context, options.seed, |_| Ok(()))
     };
     let urls = walk.urls.claim(&walk.walked, &replay, sessions, plan);
@@ -326,9 +368,23 @@ fn walked(
     let mut claims =
         facts::claims(&walk, &routes, &replay, options, [urls, requests, single_results]);
     claims.push(facts::termination(termination, app, options.seed));
-    let mut props: Vec<Claim<String>> =
-        tests.iter().map(|t| authored::check(t, sessions, supplied && calls, &journal)).collect();
+    let mut props: Vec<Claim<String>> = vec![];
+    for test in &tests {
+        options.wanted()?;
+        props.push(authored::check(test, sessions, supplied && calls, &journal));
+    }
+    if !world.unanswered.is_empty() {
+        let sources = Vec::from_iter(world.unanswered).join(", ");
+        props.push(Claim::authored(
+            "native-calls".into(),
+            Outcome::Unknown {
+                obligation: format!("a build for the target platform that runs {sources}"),
+            },
+            "the walk left these calls waiting for an answer. Tests cover their replies with `answer call`".into(),
+        ));
+    }
     let engine = match options.built {
+        Built::Development if compiled.preview_refused() => UIKIT_MODEL,
         Built::Development => "the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace",
         Built::Host(_) => "a host's engine, built from the delivered plan with the links its registry selects, at a 390 x 844 viewport, text measured by the host's platform",
     };
@@ -342,6 +398,9 @@ fn walked(
         },
         scene_checks::HOSTLESS_SCENE_SCOPE.into(),
     ];
+    if collection {
+        world.push("Every replay opens a new isolated collection. The walk starts signed out and cancels sign-in. Authored tests can supply account answers.".into());
+    }
     if calls {
         world.push("each app call is answered by the app's carrier once per source and arguments, and that answer is kept".into());
         world.push("the app-call failure world withholds carrier replies from the selected release batch onward and delivers one protocol failure".into());
@@ -453,6 +512,7 @@ fn walked(
         props.push(claim);
     }
 
+    options.wanted()?;
     let name = app.canonicalize().map_err(|e| e.to_string())?;
     let name = name.file_name().map(|n| n.to_string_lossy().to_string());
     Receipt::with_properties(name.unwrap_or_default(), world, claims, props)

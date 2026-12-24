@@ -2,6 +2,41 @@ use super::{list, s, stored};
 use serde_json::Value;
 use std::fmt::Write;
 
+pub(super) fn select_keyboard_text(table: &mut Value) {
+    if std::env::var_os("CARGO_CFG_EXACT_MAC_TYPE_SELECT").is_some() {
+        for row in table["tables"].as_array_mut().unwrap() {
+            if let Value::Array(fields) = row["type_select_fields"].take() {
+                row["fields"].as_array_mut().unwrap().extend(fields);
+            }
+        }
+    }
+}
+
+pub(super) fn optional_record(c: &mut String, table: &Value, r: &Value, extra: &[Value]) -> bool {
+    let (flag, fields) = if let Some(fields) = r["geometry_fields"].as_array() {
+        ("EXACT_GEOMETRY_OBSERVERS", fields)
+    } else if let Some(fields) = r["type_select_fields"].as_array() {
+        ("EXACT_MAC_TYPE_SELECT", fields)
+    } else if let Some(fields) = r["popover_side_fields"].as_array() {
+        ("EXACT_POPOVER_SIDE", fields)
+    } else if let Some(fields) = r["interest_fields"].as_array() {
+        ("EXACT_INTEREST", fields)
+    } else {
+        return false;
+    };
+    w!(c, "#ifdef {flag}\n");
+    let expanded = [extra, fields.as_slice()].concat();
+    super::record(&mut String::new(), c, s(r), list(&r["fields"]), &expanded, &[]);
+    if flag == "EXACT_GEOMETRY_OBSERVERS" {
+        for event in list(&table["geometry_events"]) {
+            let name = s(&event[0]).to_uppercase();
+            w!(c, "#define EXACT_GEOMETRY_{name} {}U\n", event[1]);
+        }
+    }
+    w!(c, "#else\n");
+    true
+}
+
 pub(super) struct Field<'a> {
     pub name: String,
     pub ty: &'a str,
@@ -178,7 +213,7 @@ pub(super) fn image_projection(rust: &mut String, table: &Value, layouts: &[Layo
         let record = convert(layouts, s(row), "row");
         w!(
             sides,
-            "for (key, (row, text)) in core.sides.{field} {{
+            "for (key, (row, text)) in $crate::project_image_tables!(@rows core.sides.{field} $(, $mode)?) {{
             sides.{field}.insert(key, ({record}, text));
         }}\n"
         );
@@ -188,19 +223,30 @@ pub(super) fn image_projection(rust: &mut String, table: &Value, layouts: &[Layo
         "#[doc(hidden)]
         #[macro_export]
         macro_rules! project_image_tables {{
-            ($source:expr, $images:ident) => {{{{
-                let core: $crate::Tables = $source;
+            (@item $value:expr, $images:ident) => {{{{
+                let item = $value;
+                let mut node = {node};
+                node.kind = match $crate::Kind::of(node.kind) {{
+                    {kinds}
+                    None => node.kind,
+                }};
+                $images::Item {{ node, children: item.children }}
+            }}}};
+            (@rows $rows:expr) => {{ $rows }};
+            (@rows $rows:expr, borrow) => {{ $rows.iter().map(|(&key, (row, text))| (key, (row, text.clone()))) }};
+            (@items $items:expr) => {{ $items.into_iter() }};
+            (@items $items:expr, borrow) => {{ $items.iter().cloned() }};
+            (@roots $roots:expr) => {{ $roots }};
+            (@roots $roots:expr, borrow) => {{ $roots.clone() }};
+            ($source:expr, $images:ident $(, $mode:ident)?) => {{{{
+                let core = $source;
                 let mut sides = $images::Sides::default();
                 {sides}
-                let items = core.items.into_iter().map(|item| {{
-                    let mut node = {node};
-                    node.kind = match $crate::Kind::of(node.kind) {{
-                        {kinds}
-                        None => node.kind,
-                    }};
-                    $images::Item {{ node, children: item.children }}
+                let items = $crate::project_image_tables!(@items core.items $(, $mode)?).map(|item| {{
+                    $crate::project_image_tables!(@item item, $images)
                 }}).collect();
-                $images::Tables {{ roots: core.roots, items, sides }}
+                let roots = $crate::project_image_tables!(@roots core.roots $(, $mode)?);
+                $images::Tables {{ roots, items, sides }}
             }}}};
         }}\n"
     );

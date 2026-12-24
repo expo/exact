@@ -1,49 +1,50 @@
 use exact_diag::{Applicability, Class, Diagnostic, Fix, Id, Severity};
+use exact_js_ts_build::BuildError;
 use std::borrow::Cow;
 
 // These rows await admission to the shared diagnostic catalogue (LLP 1172.025 A5).
-pub(crate) const STATIC: Id = Id {
-    name: "web.static-required",
-    class: Class::Finding,
-    severity: Severity::Error,
-    title: "The route needs an active region",
-};
-pub(crate) const REGION_FALLBACK: Id = Id {
-    name: "web.region-fallback",
-    class: Class::Finding,
-    severity: Severity::Warning,
-    title: "The full route session is published",
-};
-pub(crate) const SHARE_TARGET: Id = Id {
-    name: "web.share-target-get",
-    class: Class::Finding,
-    severity: Severity::Warning,
-    title: "The web share target accepts text fields over GET",
-};
-pub(crate) const REPEATED: Id = Id {
-    name: "web.repeated-active-site",
-    class: Class::Finding,
-    severity: Severity::Error,
-    title: "An active plan site needs separate instances",
-};
-pub(crate) const CREDENTIAL_ADDRESS: Id = Id {
-    name: "web.credential-in-address",
-    class: Class::Finding,
-    severity: Severity::Error,
-    title: "A credential value can reach an address",
-};
-pub(crate) const INPUT: Id = Id {
-    name: "web.input-invalid",
-    class: Class::Finding,
-    severity: Severity::Error,
-    title: "The static build input is invalid",
-};
-pub(crate) const URL_CONTINUITY: Id = Id {
-    name: "web.url-continuity",
-    class: Class::Finding,
-    severity: Severity::Error,
-    title: "A previously published static URL was removed without a redirect",
-};
+const fn error(name: &'static str, title: &'static str) -> Id {
+    Id {
+        name,
+        title,
+        class: Class::Finding,
+        severity: Severity::Error,
+    }
+}
+
+const fn warning(name: &'static str, title: &'static str) -> Id {
+    Id {
+        severity: Severity::Warning,
+        ..error(name, title)
+    }
+}
+
+pub(crate) const STATIC: Id = error("web.static-required", "The route needs an active region");
+pub(crate) const NOT_SEPARATE: Id = error(
+    "web.route-not-separate",
+    "A route the app requires to load separately does not",
+);
+pub(crate) const REGION_FALLBACK: Id =
+    warning("web.region-fallback", "The full route session is published");
+pub(crate) const SHARE_TARGET: Id = warning(
+    "web.share-target-get",
+    "The web share target accepts text fields over GET",
+);
+pub(crate) const MOTION_IGNORED: Id =
+    warning("web.motion-ignored", "Web motion playback is unavailable");
+pub(crate) const REPEATED: Id = error(
+    "web.repeated-active-site",
+    "An active plan site needs separate instances",
+);
+pub(crate) const CREDENTIAL_ADDRESS: Id = error(
+    "web.credential-in-address",
+    "A credential value can reach an address",
+);
+pub(crate) const INPUT: Id = error("web.input-invalid", "The static build input is invalid");
+pub(crate) const URL_CONTINUITY: Id = error(
+    "web.url-continuity",
+    "A previously published static URL was removed without a redirect",
+);
 pub(crate) const IO: Id = Id {
     name: "web.environment",
     class: Class::Environment,
@@ -57,6 +58,14 @@ pub(crate) const USAGE: Id = Id {
     title: "The static operation needs different arguments",
 };
 
+pub(crate) fn reject_if(invalid: bool, reason: &'static str) -> Result<(), String> {
+    if invalid {
+        Err(reason.into())
+    } else {
+        Ok(())
+    }
+}
+
 pub(crate) fn refusal(id: Id, message: impl Into<String>, fix: impl Into<String>) -> Diagnostic {
     let mut d = Diagnostic::new(id, message)
         .lost("No site is published.")
@@ -69,8 +78,83 @@ pub(crate) fn refusal(id: Id, message: impl Into<String>, fix: impl Into<String>
             Applicability::None,
             ["exact", "--static-web", "build", "APP", "--out", "DIRECTORY"],
         ));
-    d.doc = "web/README.md#refusals".into();
+    d.doc = "web/REFERENCE.md#refusals".into();
     d
+}
+
+pub(crate) fn invalid(message: impl Into<String>, fix: &str) -> Box<Diagnostic> {
+    refusal(INPUT, message, fix).into()
+}
+
+pub(crate) fn unsupported(message: impl Into<String>, fix: &str) -> Box<Diagnostic> {
+    refusal(STATIC, message, fix).into()
+}
+
+pub(crate) fn input_error(fix: &str) -> impl FnOnce(String) -> Box<Diagnostic> + '_ {
+    move |why| invalid(why, fix)
+}
+
+/// Why the app's modules were refused. Tools that this machine cannot install or
+/// start are no fault of the app, whichever module needed them first.
+#[derive(Debug)]
+pub(crate) enum Refused {
+    App(String),
+    Tools(BuildError),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Self::App(why)
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Self {
+        Self::App(why.into())
+    }
+}
+
+impl From<BuildError> for Refused {
+    fn from(error: BuildError) -> Self {
+        Self::build(error, |error| error.to_string())
+    }
+}
+
+impl Refused {
+    pub(crate) fn build(error: BuildError, app: impl FnOnce(BuildError) -> String) -> Self {
+        if error.code.starts_with("toolchain.") {
+            Self::Tools(error)
+        } else {
+            Self::App(app(error))
+        }
+    }
+
+    pub(crate) fn report(self, app: impl FnOnce(String) -> Box<Diagnostic>) -> Box<Diagnostic> {
+        match self {
+            Self::App(why) => app(why),
+            Self::Tools(error) => tools_unavailable(error),
+        }
+    }
+}
+
+pub(crate) fn tools_unavailable(error: BuildError) -> Box<Diagnostic> {
+    let remedy = if error.code == "toolchain.execute" {
+        "Allow this computer to run the tool that the message names, then run again"
+    } else {
+        "Make the toolchain origin reachable and run again. Remove a damaged part from the toolchain cache first"
+    };
+    let id = Id {
+        name: error.code,
+        title: "The TypeScript tools are unavailable",
+        ..IO
+    };
+    let mut refused = Diagnostic::new(id, error.message).lost("The app's modules were not built.");
+    refused.doc = "web/REFERENCE.md#refusals".into();
+    Box::new(refused.fix(Fix::command(
+        remedy,
+        Applicability::None,
+        ["exact", "check", "web", "APP/app.contract"],
+    )))
 }
 
 pub(crate) fn compiler_refusal(
@@ -137,13 +221,39 @@ pub(crate) fn compiler_refusal(
 }
 
 pub fn usage(message: impl Into<String>) -> exact_op::Envelope {
-    exact_op::Envelope::new(
-        None,
-        exact_op::Outcome::refused(vec![refusal(
+    build_usage(message, false)
+}
+
+pub fn build_usage(message: impl Into<String>, maps: bool) -> exact_op::Envelope {
+    let diagnostic = if maps {
+        let mut diagnostic = Diagnostic::new(USAGE, message)
+            .lost("No site is published.")
+            .fix(Fix::command(
+                "Keep the JSON report with source maps outside the published directory",
+                Applicability::None,
+                [
+                    "exact",
+                    "--static-web",
+                    "build",
+                    "APP",
+                    "--out",
+                    "DIRECTORY",
+                    "--map",
+                    "--json",
+                ],
+            ));
+        diagnostic.doc = "web/REFERENCE.md#private-typescript-source-maps".into();
+        diagnostic
+    } else {
+        refusal(
             USAGE,
             message,
-            "Use build APP --out NEW_DIRECTORY [--dev] [--fragment ID] [--previous DIRECTORY] [--agent-manifest] [--json]",
-        )]),
+            "Use build APP --out NEW_DIRECTORY [--dev] [--fragment ID] [--previous DIRECTORY] [--agent-manifest] [--json [--map]]",
+        )
+    };
+    exact_op::Envelope::new(
+        None,
+        exact_op::Outcome::refused(vec![diagnostic]),
         exact_op::Receipt {
             tool: "exact-static-web".into(),
             version: env!("CARGO_PKG_VERSION").into(),

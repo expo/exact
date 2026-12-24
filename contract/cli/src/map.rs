@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::Path;
 
+#[path = "admission_sites.rs"]
+mod admission_sites;
 #[path = "component_costs.rs"]
 mod component_costs;
 #[path = "component_locations.rs"]
@@ -21,6 +23,8 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
+pub(crate) use admission_sites::check_saved_host_support;
+pub use admission_sites::{binding_declarations, cache_only_image, resting_animations};
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
@@ -38,6 +42,7 @@ pub fn paint_row(a: &contract_syntax::Attr) -> bool {
 pub struct SourceMap {
     // A compile carries space for the optional map even when it captures no sites.
     sites: std::sync::Arc<Sites>,
+    unpruned: Option<std::sync::Arc<(exact_plan::Plan, SourceMap)>>,
     sources: std::sync::Arc<Sources>,
     snapshot_input: Option<std::sync::Arc<(std::path::PathBuf, contract_syntax::File)>>,
     graph_base: std::sync::Arc<crate::sources::GraphBase>,
@@ -183,25 +188,21 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 }
 
 impl SourceMap {
-    pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
-        let (id, span, message) = match (self.sites.backdrop, self.sites.mouse_detail) {
-            (Some(span), _) if target != "web" => (
-                "lower-attr-tag", span,
-                format!("`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."),
-            ),
-            (_, Some(span)) if !matches!(target, "web" | "macos") => (
-                "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
-            ),
-            _ => return Ok(()),
-        };
-        Err(vec![self.sources.resolve(
-            contract_lower::LowerError { id, message, span }.into(),
-        )])
-    }
-
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
         (&self.sites, &self.sources)
+    }
+
+    /// The full plan and its locations for target checks, when a literal
+    /// argument let the compiler omit an arm from the published plan.
+    pub fn unpruned(&self) -> Option<&(exact_plan::Plan, SourceMap)> {
+        self.unpruned.as_deref()
+    }
+
+    pub(crate) fn into_admission(self, plan: exact_plan::Plan) -> (exact_plan::Plan, Self) {
+        match self.unpruned {
+            Some(full) => std::sync::Arc::unwrap_or_clone(full),
+            None => (plan, self),
+        }
     }
 
     pub(crate) fn new(
@@ -218,7 +219,12 @@ impl SourceMap {
                     .is_some_and(|rows| rows.as_array().is_none_or(|rows| !rows.is_empty()))
             })
         });
-        if let Some(calls) = &mut sites.commands {
+        let mut unpruned = sites.unpruned.take();
+        let full = unpruned.as_deref_mut().map(|(_, sites)| sites);
+        for table in std::iter::once(&mut sites).chain(full) {
+            let Some(calls) = &mut table.commands else {
+                continue;
+            };
             for span in calls.values_mut() {
                 if let Some(source) = file.names.sources.get(span) {
                     *span = *source;
@@ -232,8 +238,9 @@ impl SourceMap {
                 calls: file.names.sources.values().copied().collect(),
             })
         });
-        Self {
+        let mut map = Self {
             collection,
+            unpruned: None,
             sites: sites.into(),
             event_streams: sources.manifest.as_ref().map_or_else(
                 || Ok(Vec::new()),
@@ -243,7 +250,16 @@ impl SourceMap {
             wrote_notfound: contract_syntax::implicit_notfound(&file),
             graph_base: std::sync::Arc::new(graph_base),
             snapshot_input: has_entries.then(|| std::sync::Arc::new((root.to_path_buf(), file))),
+        };
+        if let Some(full) = unpruned {
+            let (plan, sites) = *full;
+            let full_map = Self {
+                sites: sites.into(),
+                ..map.clone()
+            };
+            map.unpruned = Some((plan, full_map).into());
         }
+        map
     }
 
     /// The app directory the compiler used for the manifest and local resources.
@@ -253,10 +269,12 @@ impl SourceMap {
 
     /// Literal SVG image sources relative to the app, including missing files.
     pub fn bundled_svg_images(&self) -> impl Iterator<Item = &Path> {
-        self.graph_base.images.iter().map(|path| {
-            path.strip_prefix(self.compiled_app_root())
-                .expect("the source graph joins image paths to the app root")
-        })
+        self.graph_base.images.paths(self.compiled_app_root())
+    }
+
+    /// A direct image source requires a drawable file when present.
+    pub fn is_direct_svg_image(&self, path: &Path) -> bool {
+        self.graph_base.images.direct(path)
     }
 
     /// Resolve the source graph from this compilation's already-loaded sources and design
@@ -327,6 +345,14 @@ impl SourceMap {
         self.event_streams.as_deref().map_err(String::as_str)
     }
 
+    /// A hostless runner cannot retain a TypeScript realm between calls.
+    pub fn admit_hostless_calls(&self) -> Result<(), String> {
+        if let Some((manifest, _)) = self.admitted_manifest() {
+            manifest.admit_data_actor(false, true)?;
+        }
+        Ok(())
+    }
+
     /// The manifest selected for this compilation and its input bytes.
     pub fn admitted_manifest(&self) -> Option<(&crate::Manifest, &[u8])> {
         self.sources
@@ -344,14 +370,6 @@ impl SourceMap {
     fn source_at(&self, span: Span) -> Option<(&Path, &str, Span)> {
         let text = self.sources.texts.get(span.source_id as usize)?;
         Some((self.sources.path(span), text, span))
-    }
-
-    /// The `detents` fields of modal routes in the admission map.
-    pub fn modal_detents(&self) -> impl Iterator<Item = (&Path, &str, Span)> {
-        self.sites
-            .modal_detents
-            .iter()
-            .filter_map(|&span| self.source_at(span))
     }
 
     /// The declaration that selected the collection port, in its original source.
@@ -669,6 +687,56 @@ impl SourceMap {
             .events
             .get(&(node as u32, event as u32))?;
         Some((self.sources.path(span), span))
+    }
+
+    /// Resolve one admission site, falling back to the declaring node when
+    /// the attribute span is absent. Callers expand shared bindings and calls.
+    pub fn admission_source(
+        &self,
+        plan: &exact_plan::Plan,
+        site: exact_core_plan::AdmissionSite,
+    ) -> Option<(&Path, Span)> {
+        use exact_core_plan::AdmissionSite::*;
+        let (node, source) = match site {
+            NodeBinding(node, id) => {
+                let b = plan.binding(id);
+                (node, self.binding_source(node.0 as usize, b.kind, b.id))
+            }
+            Handler(node, id) => (
+                node,
+                self.handler_source(node.0 as usize, plan.handler(id).event),
+            ),
+            Node(node) => (node, None),
+            Resource(id) => return self.resource_source(id),
+            Binding(_) | ModuleSource(_) | Send(_) => return None,
+        };
+        source.or_else(|| {
+            self.node(node.0 as usize)
+                .map(|(file, (start, _))| (file, start))
+        })
+    }
+
+    /// Calls of a node's enclosing components, including uses of a shared body.
+    pub fn node_calls<'a>(
+        &'a self,
+        plan: &'a exact_plan::Plan,
+        node: usize,
+    ) -> impl Iterator<Item = (&'a Path, Span)> {
+        let mut site = self.sites.nodes.get(node).map(|n| n.instance);
+        let inline = std::iter::from_fn(move || {
+            let instance = &self.sites.instances[site? as usize];
+            site = instance.parent;
+            instance.span
+        });
+        let shared = self.node_component(node).into_iter().flat_map(move |def| {
+            self.sites
+                .component_uses
+                .iter()
+                .filter_map(move |&(span, id)| (plan.component_use(id).def == def).then_some(span))
+        });
+        inline
+            .chain(shared)
+            .map(|span| (self.sources.path(span), span))
     }
 
     /// The shared definition holding the plan node, when its component was compiled once.

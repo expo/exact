@@ -58,8 +58,11 @@ impl Lowerer<'_> {
     /// Root tasks in declaration order, followed by one row per child use.
     pub(crate) fn timers(&mut self, file: &File, scope: &Scope) -> Result<(), Vec<LowerError>> {
         let tasks = &self.root.tasks;
-        // Check durations as written. Substituting a literal prop can hide
+        // Check durations as written. Substituting a literal input can hide
         // an invalid interval. Only a refused declaration needs a use lookup.
+        for t in &file.components[0].tasks {
+            check_duration(t)?;
+        }
         let own = file.components[0].tasks.len();
         if tasks.len() > own {
             for t in file.components.iter().skip(1).flat_map(|c| &c.tasks) {
@@ -72,6 +75,35 @@ impl Lowerer<'_> {
             }
         }
         for t in tasks {
+            self.task(t, scope)?;
+        }
+        Ok(())
+    }
+
+    /// A framed def's own tasks, under its name tables: one row each, run once per
+    /// mounted instance in its frame (`component_def_timers`).
+    pub(crate) fn def_timers(
+        &mut self,
+        def: exact_plan::ComponentDefsId,
+        tasks: &[Task],
+        scope: &Scope,
+    ) -> Result<(), Vec<LowerError>> {
+        for t in tasks {
+            check_duration(t)?;
+        }
+        let start = self.b.plan().timers.len() as u32;
+        for t in tasks {
+            self.task(t, scope)?;
+        }
+        let len = self.b.plan().timers.len() as u32 - start;
+        self.b
+            .component_def_timers(def, exact_plan::TimersRange { start, len });
+        Ok(())
+    }
+
+    /// One task's timer row, its action named in the current name tables.
+    fn task(&mut self, t: &Task, scope: &Scope) -> Result<(), Vec<LowerError>> {
+        {
             let action = self.actions[self.action_names[t.timer.1.as_str()]];
             let id = if t.kind == TaskKind::Change {
                 if t.key.is_none() || !t.options.is_empty() {
@@ -90,6 +122,7 @@ impl Lowerer<'_> {
             } else {
                 check_duration(t)?;
                 let delay = self.expr_code(&t.timer.0, scope, 0).map_err(|e| vec![e])?;
+                self.cx.delays.push(t.clone());
                 self.b.computed_after(delay, action)
             };
             let mut wait = 0;

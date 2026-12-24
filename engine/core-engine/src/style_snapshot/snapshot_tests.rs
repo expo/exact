@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn viewport_gates_read_opening_state_before_late_slots_capture_the_answer() {
+    let plan = contract::compile(
+        r#"type Size = { width: number }
+component App:
+  state enabled = false
+  resource size = exactViewport() when enabled as shape Size
+  resource measured = exactViewport() when size.width > 0 as shape Size
+  view:
+    Capture(width=measured.width)
+component Capture:
+  props:
+    width: number
+  state initial = width
+  view:
+    text "Captured" testId=`initial-${initial}`
+"#,
+    )
+    .unwrap();
+    let closed = project_static_snapshot(&plan, &[]).unwrap();
+    assert!(closed.resource_is_placeholder("measured"));
+    assert!(closed.find_by_test_id("initial-0").is_some());
+    let open = project_static_snapshot(&plan, &[("enabled", Value::Bool(true))]).unwrap();
+    assert!(!open.resource_is_placeholder("measured"));
+    assert!(open.find_by_test_id("initial-390").is_some());
+}
+
+#[test]
 fn literal_values_match_the_evaluator_byte_for_byte() {
     let plan = contract::compile("component App:\n  view:\n    text \"literal\"\n").unwrap();
     let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
@@ -47,6 +74,7 @@ fn standalone_loads_match_tracked_evaluation_in_nested_frames() {
         item: Value::str("item"),
         index: 9,
         key: "row".into(),
+        ordinal: 0,
         key_value: Value::str("row"),
     });
     let mut bound = DevFrame::new(FrameKind::Bound {
@@ -131,6 +159,39 @@ component App:
 }
 
 #[test]
+fn only_virtualized_lists_limit_their_snapshot_rows() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      list listStyle="none" virtualized=true height=120:
+        for i in range(64) key=i:
+          text `${i}`
+      list listStyle="none" virtualized=false:
+        for i in range(64) key=i:
+          text `${i}`
+      list listStyle="none":
+        for i in range(64) key=i:
+          text `${i}`
+        text "64"
+"#,
+    )
+    .unwrap();
+    let view = project_static_snapshot(&plan, &[]).unwrap();
+    let lists = view.view_node(view.roots()[0]).unwrap().children();
+    let [window, eager, plain] = lists.try_into().unwrap();
+    let collection = view.collection(window).unwrap();
+    assert_eq!((collection.count, collection.rows.len()), (64, 32));
+    for (id, count) in [(window, 32), (eager, 64), (plain, 65)] {
+        let rows = view.view_node(id).unwrap().child_nodes();
+        assert_eq!(rows.len(), count);
+        for (i, row) in rows.enumerate() {
+            assert_eq!(row.props.str(PropId::Text).unwrap(), i.to_string());
+        }
+    }
+}
+
+#[test]
 fn packed_plan_index_keeps_compact_child_layout_and_list_parity() {
     let source = r#"component App:
   state shown = true
@@ -157,7 +218,7 @@ component Row:
     let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
     let index = Rc::new(PlanIndex::new(Arc::new(plan)));
     assert_eq!(std::mem::size_of_val(&index.root_children[0]), 4);
-    assert_eq!(index.each_by_parent.len(), 1);
+    assert_eq!(index.window_regions.len(), 1);
     let view = project_static_snapshot_indexed(&index, "/", None, &[]).unwrap();
     let unique = |name: &str| {
         let ids = view.find_views_by_test_id(name);
@@ -176,4 +237,42 @@ component Row:
     for (index, root) in rows.into_iter().enumerate() {
         assert_eq!(collection.rows[index], SsrCollectionRow { index, root });
     }
+}
+
+#[test]
+fn children_report_the_steps_to_the_row_that_shows_them() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Rows(names=["a", "b"]):
+        text "shown" testId="shown"
+      Rows(names=["c"]):
+        text "other"
+component Rows(names: string[]):
+  slot
+  view:
+    column:
+      for name in names key=name:
+        children
+"#,
+    )
+    .unwrap();
+    let snapshot = project_static_snapshot(&plan, &[]).unwrap();
+    let mut rows = Vec::new();
+    for (view, ..) in snapshot.view_sites_all() {
+        let node = snapshot.view_node(view).unwrap();
+        if node.props.str(PropId::TestId) != Some("shown") {
+            continue;
+        }
+        let steps: Vec<_> = snapshot.view_occurrences(view).collect();
+        let [SsrOccurrence::Fill(_, shown)] = &steps[..] else {
+            panic!("children have one step in their caller");
+        };
+        let [SsrOccurrence::Component(_), SsrOccurrence::Row(_, key, 0)] = &shown[..] else {
+            panic!("the step leads through the component to its row");
+        };
+        rows.push(key.as_str().unwrap().to_owned());
+    }
+    assert_eq!(rows, ["a", "b"]);
 }

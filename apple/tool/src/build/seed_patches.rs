@@ -1,4 +1,4 @@
-//! Out-of-band W1 fault-seed patches for `apple/swift/*.swift` (LLP 1210.000 D4).
+//! Out-of-band W1 fault-seed patches relative to `apple/swift` (LLP 1210.000 D4).
 //!
 //! Production Swift files stay free of runtime `seeded(...)` / `seed ==` / `var seed`
 //! branches. Development and simulator test builds stage patched copies into their
@@ -58,36 +58,21 @@ impl SeedRegistry {
         selection: SeedSelection<'_>,
     ) -> Result<String> {
         if let SeedSelection::Only(seed) = selection {
-            if !self.contains_seed(seed) {
-                return Err(format!("unknown W1 Apple Swift seed {seed:?}").into());
-            }
-        }
-        let matching: Vec<&SeedPatch> = self
-            .patches
-            .iter()
-            .filter(|patch| {
-                patch.file == file_name
-                    && match selection {
-                        SeedSelection::All => true,
-                        SeedSelection::Only(seed) => {
-                            patch.infrastructure || patch.seeds.iter().any(|s| s == seed)
-                        }
-                    }
-            })
-            .collect();
-        if matching.is_empty() {
-            return Ok(source.to_owned());
+            reject_if!(!self.contains_seed(seed) => "unknown W1 Apple Swift seed {seed:?}");
         }
         let mut out = source.to_owned();
-        for patch in matching {
+        for patch in self.patches.iter().filter(|patch| {
+            patch.file == file_name
+                && match selection {
+                    SeedSelection::All => true,
+                    SeedSelection::Only(seed) => {
+                        patch.infrastructure || patch.seeds.iter().any(|s| s == seed)
+                    }
+                }
+        }) {
             let count = out.matches(&patch.find).count();
-            if count != 1 {
-                return Err(format!(
-                    "W1 seed patch for {file_name} (seeds {:?}) expected 1 anchor match, found {count}",
-                    patch.seeds
-                )
-                .into());
-            }
+            reject_if!(count != 1 =>
+                "W1 seed patch for {file_name} (seeds {:?}) expected 1 anchor match, found {count}", patch.seeds);
             out = out.replacen(&patch.find, &patch.replace, 1);
         }
         Ok(out)
@@ -107,26 +92,33 @@ pub fn stage_file(source: &Path, out_dir: &Path, selection: SeedSelection<'_>) -
     stage_file_with(&reg, source, out_dir, selection)
 }
 
+/// The folder directly in this toolchain's `apple/` that holds a host source. An app's own module
+/// can have a file of the same name. Patch files are named relative to `apple/swift`.
+fn host_folder(source: &Path) -> Option<&str> {
+    let folder = source.parent()?;
+    let host = folder.parent()? == crate::root().join("apple");
+    host.then(|| folder.file_name()?.to_str())?
+}
+
 fn stage_file_with(
     reg: &SeedRegistry,
     source: &Path,
     out_dir: &Path,
     selection: SeedSelection<'_>,
 ) -> Result<PathBuf> {
-    let Some(file_name) = source.file_name().and_then(|n| n.to_str()) else {
-        return Ok(source.to_path_buf());
+    let_or_return!(Some(file_name) = source.file_name().and_then(|n| n.to_str()) =>
+        Ok(source.to_path_buf()));
+    let key = match host_folder(source) {
+        Some(folder) if folder != "swift" => format!("../{folder}/{file_name}"),
+        _ => file_name.to_owned(),
     };
-    if !reg.patches.iter().any(|p| p.file == file_name) {
-        return Ok(source.to_path_buf());
-    }
-    let clean = fs::read_to_string(source).map_err(|e| e.to_string())?;
-    let patched = reg.apply_to_source(file_name, &clean, selection)?;
-    if patched == clean {
-        return Ok(source.to_path_buf());
-    }
-    fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    return_if!(!reg.patches.iter().any(|p| p.file == key) => Ok(source.to_path_buf()));
+    let clean = fs::read_to_string(source)?;
+    let patched = reg.apply_to_source(&key, &clean, selection)?;
+    return_if!(patched == clean => Ok(source.to_path_buf()));
+    fs::create_dir_all(out_dir)?;
     let staged = out_dir.join(file_name);
-    fs::write(&staged, patched).map_err(|e| e.to_string())?;
+    fs::write(&staged, patched)?;
     Ok(staged)
 }
 
@@ -137,16 +129,7 @@ pub fn stage_sources(
 ) -> Result<()> {
     let reg = registry();
     for path in sources.iter_mut() {
-        let is_apple_swift = path
-            .parent()
-            .and_then(|p| p.file_name())
-            .is_some_and(|dir| dir == "swift")
-            && path
-                .parent()
-                .and_then(|p| p.parent())
-                .and_then(|p| p.file_name())
-                .is_some_and(|dir| dir == "apple");
-        if is_apple_swift {
+        if host_folder(path).is_some() {
             *path = stage_file_with(&reg, path, out_dir, selection)?;
         }
     }
@@ -158,16 +141,12 @@ pub fn stage_development_sources(
     sources: &mut [PathBuf],
     out: &Path,
 ) -> Result<()> {
-    if !development {
-        return Ok(());
-    }
+    return_if!(!development => Ok(()));
     stage_sources(sources, &out.join("seeded_swift"), SeedSelection::All)
 }
 
 pub(super) fn emit_release_session_stubs(out: &mut String, emit: bool) {
-    if !emit {
-        return;
-    }
+    return_if!(!emit);
     out.push_str(
         "  @inline(__always) func seeded(_ name: String) -> Bool { false }\n\
          \x20 @inline(__always) var seed: String { \"\" }\n\
@@ -176,9 +155,7 @@ pub(super) fn emit_release_session_stubs(out: &mut String, emit: bool) {
 }
 
 pub(super) fn emit_release_image_stub(out: &mut String, emit: bool) {
-    if !emit {
-        return;
-    }
+    return_if!(!emit);
     out.push_str(
         "  @inline(__always) func configure(source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String, loader: ImageLoader, seed: String, initialSize: CGSize? = nil, onNatural: ((CGSize?) -> Void)? = nil) { configure(source: source, kind: kind, fit: fit, tint: tint, label: label, loader: loader, initialSize: initialSize, onNatural: onNatural) }\n",
     );

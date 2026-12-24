@@ -57,13 +57,23 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
     }
     let catalogue = vector::decode(&app)?;
     let mut options = Options::collection(commands, plan.plan(), dev);
-    #[cfg(all(feature = "wayland-desktop", not(feature = "commands")))]
-    if !commands && provider == api::Provider::Origin {
-        options.direct = direct::supports(plan.plan());
+    #[cfg(feature = "wayland-desktop")]
+    if !commands && provider == api::Provider::Origin && direct::forced() {
+        options.prepare_direct(plan.plan(), &app.id);
     }
     options.entry = entry;
     window(app.name.clone(), options, move |font, channels| {
-        run(data_dir(&app)?, app, plan, catalogue, font, channels, dev)
+        run(
+            data_dir(&app)?,
+            app,
+            plan,
+            catalogue,
+            font,
+            channels,
+            dev,
+            #[cfg(feature = "notifications")]
+            None,
+        )
     })
 }
 
@@ -119,6 +129,31 @@ impl Collection for Local {
     }
 }
 
+pub(super) fn open_collecting(
+    selection: exact_engine_origin::SelectedCollection,
+    font: &text::Font,
+    size: (u32, u32),
+    links: exact_core_plan::Links,
+    launch: exact_origin_start::Launched,
+    #[cfg(test)] inspect: impl FnOnce(&text::Measurer),
+) -> Result<Collecting, String> {
+    let measure = font.for_plan(selection.plan().plan());
+    #[cfg(test)]
+    inspect(&measure);
+    Collecting::from_styled_selection(
+        selection,
+        1,
+        Box::new(measure),
+        viewport(size),
+        links,
+        Origin {
+            app_id: launch.app_id,
+            epoch: launch.epoch,
+            draws: Draws::Live(Box::new(draw)),
+        },
+    )
+}
+
 pub(super) fn draw() -> [u8; 16] {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).expect("system randomness for a new collection key");
@@ -142,6 +177,7 @@ pub(super) fn run(
     font: text::Font,
     channels: worker::Channels,
     dev: bool,
+    #[cfg(feature = "notifications")] services: Option<crate::providers::Services>,
 ) -> Result<(), String> {
     let Ok(Action::Size(w, h)) = channels.events.recv() else {
         return Ok(());
@@ -153,8 +189,14 @@ pub(super) fn run(
     let Some(mut session) = startup.connect(&app, envelope, path, font, dev)? else {
         return Ok(());
     };
-    #[cfg(feature = "script")]
+    #[cfg(any(feature = "script", feature = "notifications"))]
     let calls = match app.payload {
+        #[cfg(feature = "notifications")]
+        Some(api::Payload::Providers(_)) => Some(script::CollectionCalls::linked(
+            services.ok_or("Missing Linux collection providers")?,
+            channels.input.clone(),
+        )),
+        #[cfg(feature = "script")]
         Some(api::Payload::DeviceScript(_, module)) => Some(script::CollectionCalls::open(
             session.engine.0.engine().plan(),
             module,
@@ -166,13 +208,16 @@ pub(super) fn run(
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
     let engine = &mut session.engine.0;
-    launching_with(wall.launch(), || engine.open(channels.entry.url()))
+    let launch = wall.posix_launch(engine.engine().plan().locale.is_some(), |key| {
+        std::env::var(key).ok()
+    });
+    launching_with(launch, || engine.open(channels.entry.url()))
         .map_err(|e| format!("could not open the collection: {e:?}"))?;
     let timed = clock(engine, zero)?;
     engine.resize(viewport(size));
     let mut host = Device {
         wall: timed.then_some(wall),
-        #[cfg(feature = "script")]
+        #[cfg(any(feature = "script", feature = "notifications"))]
         calls,
         session,
         input: channels.input.clone(),
@@ -228,7 +273,7 @@ pub(super) struct Display {
 
 struct Device {
     wall: Option<WallPoll>,
-    #[cfg(feature = "script")]
+    #[cfg(any(feature = "script", feature = "notifications"))]
     calls: Option<script::CollectionCalls<exact_engine_origin::Capability>>,
     session: Started<Local>,
     input: Sender<Action>,
@@ -265,7 +310,7 @@ impl Backend for Device {
         self.settle()
     }
     fn settle(&mut self) -> Result<(), String> {
-        #[cfg(feature = "script")]
+        #[cfg(any(feature = "script", feature = "notifications"))]
         if let Some(calls) = &mut self.calls {
             calls.drain(|capability, reply| {
                 self.session.engine.0.deliver(&capability, reply);
@@ -274,7 +319,7 @@ impl Backend for Device {
         self.session.pump();
         while self.session.engine.0.run() != Verdict::Idle {}
         self.session.post_released();
-        #[cfg(feature = "script")]
+        #[cfg(any(feature = "script", feature = "notifications"))]
         if let Some(calls) = &mut self.calls {
             use exact_engine_api::Calls;
             calls.dispatch(self.session.engine.0.take_calls());
@@ -320,7 +365,7 @@ impl Backend for Device {
         events: &Receiver<Action>,
         #[cfg(feature = "commands")] _: &super::windows::Ticket,
     ) -> Result<(), String> {
-        #[cfg(feature = "script")]
+        #[cfg(any(feature = "script", feature = "notifications"))]
         drop(self.calls);
         let notify = self.input;
         let closing = self.session.begin_close(move || {
@@ -364,13 +409,24 @@ impl Display {
         Surface {
             #[cfg(feature = "commands")]
             collection_modal: Some(self.modal_serial),
+            sampling: Default::default(),
             view: View {
                 snapshot: &self.scene,
                 companion: &self.companion,
                 menus: None,
                 scroll: &self.scroll,
+                #[cfg(feature = "pointing")]
+                across: None,
                 typed: &self.typed,
+                #[cfg(feature = "slider")]
+                slider: None,
                 pictures: &self.pictures,
+                #[cfg(feature = "artwork")]
+                artwork: None,
+                #[cfg(feature = "dialogs")]
+                actions: None,
+                #[cfg(feature = "places")]
+                places: false,
                 focus: None,
                 caret: None,
                 size,
@@ -420,8 +476,7 @@ impl Display {
                     *media = engine.engine().image_and_vector_rows()?;
                 }
                 let core = engine.engine();
-                let selected = core.selected_tab_orders();
-                let nav = Navigation::read(&self.scene, &companion, selected, Default::default());
+                let nav = Navigation::read(&self.scene, &companion, Default::default());
                 let previous = std::mem::replace(&mut self.nav, nav);
                 if let Some(visit) = core.back_top_visit() {
                     // The app can read top(nav) without mounting a scene entry for that visit.
@@ -522,14 +577,12 @@ impl Display {
             command: button.map(|(_, action)| action.into()),
             top: self.companion.open_modals.last().cloned(),
         };
-        self.shown(
-            engine,
-            stamp,
-            Event::Field {
-                node,
-                action: FieldAction::Dialog(Box::new(input)),
-            },
-        )
+        let target = Target {
+            visit: 0,
+            node,
+            generation: stamp,
+        };
+        self.shown_field(engine, target, FieldAction::Dialog(Box::new(input)))
     }
 
     fn field(
@@ -538,11 +591,26 @@ impl Display {
         target: Target,
         action: FieldAction,
     ) -> Result<(), String> {
-        let node = target.node;
-        if !engine.engine().terminal_handles_field(node, &action) {
+        if !engine.engine().terminal_handles_field(target.node, &action) {
             return Ok(());
         }
-        self.shown(engine, target.generation, Event::Field { node, action })
+        self.shown_field(engine, target, action)
+    }
+
+    fn shown_field(
+        &self,
+        engine: &mut Collecting,
+        target: Target,
+        action: FieldAction,
+    ) -> Result<(), String> {
+        self.shown(
+            engine,
+            target.generation,
+            Event::Field {
+                node: target.node,
+                action,
+            },
+        )
     }
 
     fn shown(&self, engine: &mut Collecting, generation: u32, event: Event) -> Result<(), String> {
@@ -572,14 +640,7 @@ impl Display {
             wire: wire.to_owned(),
         };
         let before = engine.next_turn_index();
-        self.shown(
-            engine,
-            target.generation,
-            Event::Field {
-                node: target.node,
-                action: FieldAction::Files(Box::new(selection)),
-            },
-        )?;
+        self.shown_field(engine, target, FieldAction::Files(Box::new(selection)))?;
         // run() can return an unrelated timer refusal. Only this input's
         // recorded disposition permits the worker to publish the copies.
         engine.run();
@@ -615,6 +676,11 @@ impl Display {
                 *size = worker::dimensions(w, h)?;
                 engine.resize(viewport(*size));
                 self.dirty = true;
+                return Ok(());
+            }
+            #[cfg(feature = "notifications")]
+            Action::Reminder(url) => {
+                reminders::open(engine, &url);
                 return Ok(());
             }
             Action::Back(_) => {
@@ -679,25 +745,11 @@ impl Display {
             }
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
-                return self.shown(
-                    engine,
-                    t.generation,
-                    Event::Field {
-                        node: t.node,
-                        action: FieldAction::Control(edit),
-                    },
-                );
+                return self.shown_field(engine, t, FieldAction::Control(edit));
             }
             #[cfg(feature = "commands")]
             Action::Choose(t, _, choice) => {
-                return self.shown(
-                    engine,
-                    t.generation,
-                    Event::Field {
-                        node: t.node,
-                        action: FieldAction::Choose(choice),
-                    },
-                );
+                return self.shown_field(engine, t, FieldAction::Choose(choice));
             }
             #[cfg(feature = "commands")]
             Action::Pick(t, _, text) => {

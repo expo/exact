@@ -6,14 +6,18 @@
 //! colour arithmetic, so host libm rounding cannot change Forma's IR or digests.
 //! Cubes use explicit multiplication rather than `powi`'s unspecified precision.
 
+pub mod calc;
+mod derived;
 mod legacy;
 mod mix;
 mod srgb_lut;
+use calc::Kind;
+pub use derived::parse_canvas_derived;
 use exact_num::css_f64 as number;
-pub use legacy::Rgba8;
 use legacy::{
     alpha_arg, alpha_value, args, component, hsl, hwb, trim, trim_start, words, Arg, SPACE,
 };
+pub use legacy::{angle_unit, Rgba8};
 use libm::round;
 pub use mix::{hue_arc, mix, HueMethod, Interpolation, MixSpace};
 use srgb_lut::{SRGB8_ENCODE_STEPS, SRGB8_TO_LINEAR};
@@ -39,10 +43,11 @@ pub enum Space {
     Rec2100Hlg,
     Rec2100Linear,
     /// An `hsl()` colour as written: hue in degrees, saturation and
-    /// lightness in percent. Only [`Parsed::Legacy`] holds one.
+    /// lightness in percent. [`Parsed::Legacy`] holds one, or a
+    /// [`Parsed::Wide`] from [`parse_canvas_derived`] with a missing component.
     Hsl,
     /// An `hwb()` colour as written: hue in degrees, whiteness and blackness
-    /// in percent, unclamped above. Only [`Parsed::Legacy`] holds one.
+    /// in percent, unclamped above. Held where an `hsl()` colour is.
     Hwb,
 }
 
@@ -147,13 +152,59 @@ pub enum Parsed {
 
 /// Parse a CSS colour, or `None` when it is not one.
 pub fn parse(input: &str) -> Option<Parsed> {
+    parse_inner(input, component, false)
+}
+
+/// Parse for Canvas 2D, which computes math functions, then bounds and wraps
+/// polar hues before storing them.
+pub fn parse_canvas(input: &str) -> Option<Parsed> {
+    parse_inner(input, canvas_hue, false)
+        .or_else(|| parse_inner(&computed(input)?, canvas_hue, true))
+}
+
+/// Replace each math function in a colour with its value and canonical unit.
+fn computed(input: &str) -> Option<String> {
+    let (prefix, rest) = input.split_at(input.find('(')? + 1);
+    if !rest.contains('(') {
+        return None;
+    }
+    computed_args(prefix, rest)
+}
+
+fn computed_args(prefix: &str, mut rest: &str) -> Option<String> {
+    let mut out = String::with_capacity(prefix.len() + rest.len());
+    out.push_str(prefix);
+    while let Some(open) = rest.find('(') {
+        let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+        let start = rest.as_bytes()[..open]
+            .iter()
+            .rposition(|&b| !ident(b))
+            .map_or(0, |i| i + 1);
+        let ((value, kind), len) = calc::math(&rest[start..], calc::color_literal)?;
+        // A function ends the word before it and starts a new one after it.
+        out.push_str(&rest[..start]);
+        out.push(' ');
+        exact_num::push_js(value, &mut out);
+        out.push_str(match kind {
+            Kind::NUMBER => " ",
+            Kind::PERCENT => "% ",
+            Kind::ANGLE => "deg ",
+            _ => return None,
+        });
+        rest = &rest[start + len..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+fn parse_inner(input: &str, polar_hue: fn(&str) -> Option<Arg>, computed: bool) -> Option<Parsed> {
     let s = trim(input);
     let b = s.as_bytes();
     if b.is_empty() {
         return None;
     }
     if b[0] == b'#' {
-        return legacy::hex_color(&s[1..]).map(bytes);
+        return legacy::hex_color(&s[1..]).map(from_bytes);
     }
     if b[b.len() - 1] == b')' {
         let (name, body) = s[..b.len() - 1].split_once('(')?;
@@ -167,10 +218,10 @@ pub fn parse(input: &str) -> Option<Parsed> {
                 let body = trim_start(body);
                 let end = body.find(SPACE)?;
                 let space = Space::from_color_ident(&body[..end])?;
-                return wide_space(space, &body[end..]).map(Parsed::Wide);
+                return wide_space(space, &body[end..], polar_hue).map(Parsed::Wide);
             }
             key => {
-                let (rgba, c, missing, space) = legacy::function_key(key, body)?;
+                let (rgba, c, missing, space) = legacy::function_key(key, body, computed)?;
                 let space = match space {
                     legacy::LegacySpace::Srgb => Space::Srgb,
                     legacy::LegacySpace::Hsl => Space::Hsl,
@@ -187,22 +238,22 @@ pub fn parse(input: &str) -> Option<Parsed> {
                 ));
             }
         };
-        return wide_space(space, body).map(Parsed::Wide);
+        return wide_space(space, body, polar_hue).map(Parsed::Wide);
     }
     if b.len() == 12 && s.eq_ignore_ascii_case("currentcolor") {
         return Some(Parsed::Current);
     }
-    legacy::simple(s).map(bytes)
+    legacy::simple(s).map(from_bytes)
 }
 
 /// A colour written as its bytes (hex, named, `transparent`).
-fn bytes(c: Rgba8) -> Parsed {
-    let w = Wide::new(
-        Space::Srgb,
-        [c.r, c.g, c.b].map(|v| f64::from(v) / 255.0),
-        c.a,
-    );
-    Parsed::Legacy(c, w)
+fn from_bytes(c: Rgba8) -> Parsed {
+    Parsed::Legacy(c, bytes(c))
+}
+
+fn bytes(c: Rgba8) -> Wide {
+    let c3 = [c.r, c.g, c.b].map(|v| f64::from(v) / 255.0);
+    Wide::new(Space::Srgb, c3, c.a)
 }
 
 /// The CSS rule a colour function [`parse`] refuses breaks, for a
@@ -335,18 +386,37 @@ pub fn refusal(input: &str) -> Option<&'static str> {
     None
 }
 
-fn wide_space(space: Space, body: &str) -> Option<Wide> {
+fn canvas_hue(t: &str) -> Option<Arg> {
+    if t.eq_ignore_ascii_case("none") {
+        return Some(Arg::None);
+    }
+    let (value, scale) = angle_unit(t).unwrap_or((t, 1.0));
+    if !exact_num::is_css_number(value) {
+        return None;
+    }
+    let n = exact_num::parse_f64(value).ok()?;
+    let degrees = n.clamp(f32::MIN.into(), f32::MAX.into()) * scale;
+    // Chrome adds a turn even to positive hues before wide_space wraps them.
+    // Near zero this changes the digits that survive rounding.
+    Some(Arg::Angle(degrees % 360.0 + 360.0))
+}
+
+fn wide_space(space: Space, body: &str, polar_hue: fn(&str) -> Option<Arg>) -> Option<Wide> {
     if body.as_bytes().contains(&b',') {
         return None;
     }
     let (parts, a) = args(body)?;
+    let polar = matches!(space, Space::Lch | Space::Oklch);
     let c = [
         component(parts[0])?,
         component(parts[1])?,
-        component(parts[2])?,
+        if polar {
+            polar_hue(parts[2])?
+        } else {
+            component(parts[2])?
+        },
     ];
     let pct = space.percent();
-    let polar = matches!(space, Space::Lch | Space::Oklch);
     let mut v = [0.0; 3];
     for i in 0..3 {
         let hue = polar && i == 2;
@@ -396,6 +466,11 @@ impl Wide {
     /// CSS's serialisation: `oklch(0.7 0.1 200 / 0.5)`, a missing
     /// component as `none`.
     pub fn css(&self) -> String {
+        self.css_with(exact_num::push_js)
+    }
+
+    /// [`css`](Self::css), each number written by `number`.
+    pub fn css_with(&self, number: impl Fn(f64, &mut String)) -> String {
         let mut text = String::with_capacity(48);
         if self.space.is_function() {
             text.push_str(self.space.name());
@@ -405,7 +480,10 @@ impl Wide {
             text.push_str(self.space.name());
             text.push(' ');
         }
-        let pct_tail = matches!(self.space, Space::Hsl | Space::Hwb);
+        // A literal percentage over 100% would be capped when `hsl()` is read back; a
+        // number is not.
+        let pct_tail = self.space == Space::Hwb
+            || self.space == Space::Hsl && self.c[1].max(self.c[2]) <= 100.0;
         for i in 0..3 {
             if i > 0 {
                 text.push(' ');
@@ -413,7 +491,7 @@ impl Wide {
             if self.missing[i] {
                 text.push_str("none");
             } else {
-                exact_num::push_js(self.c[i], &mut text);
+                number(self.c[i], &mut text);
                 if pct_tail && i > 0 {
                     text.push('%');
                 }
@@ -424,7 +502,7 @@ impl Wide {
             if self.missing[3] {
                 text.push_str("none");
             } else {
-                exact_num::push_js(self.alpha, &mut text);
+                number(self.alpha, &mut text);
             }
         }
         text.push(')');

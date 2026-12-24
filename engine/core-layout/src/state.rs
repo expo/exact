@@ -27,6 +27,7 @@ impl CoreLayoutDriver {
             txn_active,
             rollback_count: _,
             releafed,
+            root_specs: _, // Empty between flushes.
             undo,
             meta_saved,
             text_saved,
@@ -36,6 +37,7 @@ impl CoreLayoutDriver {
             default_viewport: _,
             intrinsic,
             reservations,
+            names_titles: _,
             viewport_space,
             viewport_space_before,
             safe_area: _,
@@ -45,6 +47,7 @@ impl CoreLayoutDriver {
             covered: _,
             math,
             math_slot: _,
+            inset_changes: _,
             observations: _,
             observations_before: _,
             tables,

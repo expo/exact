@@ -1,5 +1,5 @@
 use super::*;
-use exact_scene::text::{Paragraph, TextRun};
+use exact_scene::text::{OverflowWrap, Paragraph, TextRun};
 
 #[derive(Default)]
 struct Calls(Cell<usize>);
@@ -337,8 +337,12 @@ fn measurement_header_packs_the_line_limit_without_aliasing_text_or_flags() {
         }
     }
     let mut headers = std::collections::HashSet::new();
-    for text in ["", "A\0", "文🌱"] {
-        for max_lines in [0, 1, 2, line_limit(WhiteSpace::Normal as u32, u32::MAX)] {
+    let mut limits = vec![0, 1, 2, line_limit(WhiteSpace::Normal as u32, u32::MAX)];
+    if cfg!(any(exact_text_box, not(exact_native))) {
+        limits.extend([ALPHABETIC_END, ALPHABETIC_END | 2]);
+    }
+    for text in ["", "A", "A\0", "文🌱"] {
+        for &max_lines in &limits {
             for (italic, tabular) in [(false, false), (true, false), (false, true), (true, true)] {
                 let key = MeasureKey {
                     text: Cow::Borrowed(text),
@@ -465,5 +469,72 @@ fn material_titles_and_captions_reach_measurement_before_wrapping() {
         assert_eq!(size(title), dp[7]);
         assert!((style.line_height - dp[9]).abs() < 0.00001);
         assert_eq!(size(cap), dp[7].min(32.));
+    }
+}
+
+#[test]
+fn an_editor_keeps_the_line_without_the_font_gap() {
+    struct Lines;
+    impl AndroidMeasure for Lines {
+        fn measure(&self, _: &str, _: f32, _: u16, line: f32, _: bool, _: f32) -> Metrics {
+            Metrics {
+                height: line,
+                ..Metrics::default()
+            }
+        }
+    }
+    let cache = CachedMeasure::new(Lines);
+    let mut style = ResolvedStyle::initial();
+    for (line_height, label, editor) in [(None, 0., -1.), (Some(24.), 24., 24.)] {
+        style.line_height = line_height;
+        let request = Measurement {
+            runs: &[TextRun::new("one", style)],
+            paragraph: Paragraph::initial(style),
+            width: AxisOffer::MaxContent,
+            height: AxisOffer::MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        };
+        assert_eq!(cache.measure(&request).height, label);
+        assert_eq!(cache.measure_field(&request).height, editor);
+        assert_eq!(cache.measure_single_line_field(&request).height, editor);
+    }
+}
+
+#[test]
+fn min_content_asks_for_the_longest_word_unless_a_line_can_break_anywhere() {
+    struct Offer;
+    impl AndroidMeasure for Offer {
+        fn measure(&self, _: &str, _: f32, _: u16, _: f32, _: bool, width: f32) -> Metrics {
+            Metrics::new(width, 0., 0.)
+        }
+    }
+    let cache = CachedMeasure::new(Offer);
+    let style = ResolvedStyle::initial();
+    let runs = [TextRun::new("Several words", style)];
+    let offer = |overflow_wrap, white_space| {
+        let paragraph = Paragraph {
+            overflow_wrap,
+            white_space,
+            ..Paragraph::initial(style)
+        };
+        let metrics = cache.measure(&Measurement {
+            runs: &runs,
+            paragraph,
+            width: AxisOffer::MinContent,
+            height: AxisOffer::MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        });
+        metrics.width.to_bits()
+    };
+    use OverflowWrap::{Anywhere, BreakWord, Normal};
+    let word = (-0f32).to_bits();
+    assert_eq!(offer(Normal, WhiteSpace::Normal), word);
+    assert_eq!(offer(BreakWord, WhiteSpace::PreWrap), word);
+    assert_eq!(offer(Anywhere, WhiteSpace::Normal), 0f32.to_bits());
+    // Only a forced break ends a line here, so the widest line is the answer.
+    for unwrapped in [WhiteSpace::Nowrap, WhiteSpace::Pre] {
+        assert_eq!(offer(Anywhere, unwrapped), f32::INFINITY.to_bits());
     }
 }

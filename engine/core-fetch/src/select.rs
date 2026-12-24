@@ -79,15 +79,12 @@ pub(crate) fn select<P: Numbers + Default>(
     select_with(body, selection, P::default())
 }
 
-pub(crate) fn select_listed<P: Numbers + Default>(
-    body: &[u8],
-    selection: &Selection<'_>,
-) -> (Option<Value>, bool) {
+pub(crate) fn select_listed(body: &[u8], selection: &Selection<'_>) -> (Option<Value>, bool) {
     let mut shifted = false;
     let (value, _) = select_with_failure(
         body,
         selection,
-        P::default(),
+        Converted,
         &mut None,
         Some(&mut shifted),
         Whole,
@@ -100,7 +97,7 @@ pub(crate) fn select_with<P: Numbers>(
     selection: &Selection<'_>,
     policy: P,
 ) -> (Option<Value>, Counts) {
-    select_with_failure(body, selection, policy, &mut None, None, Whole)
+    select_with_by(body, selection, policy, Whole)
 }
 
 pub(crate) fn select_with_by<P: Numbers>(
@@ -110,14 +107,6 @@ pub(crate) fn select_with_by<P: Numbers>(
     doc: impl Document,
 ) -> (Option<Value>, Counts) {
     select_with_failure(body, selection, policy, &mut None, None, doc)
-}
-
-pub(crate) fn select_spelled(
-    body: &[u8],
-    selection: &Selection<'_>,
-    failure: &mut Option<MappedFieldFailure>,
-) -> (Option<Value>, Counts) {
-    select_spelled_by(body, selection, failure, Whole)
 }
 
 pub(crate) fn select_spelled_by(
@@ -159,48 +148,33 @@ fn select_with_failure<P: Numbers>(
     selection: &Selection<'_>,
     policy: P,
     failure: &mut Option<MappedFieldFailure>,
-    mut shifted_out: Option<&mut bool>,
+    shifted_out: Option<&mut bool>,
     doc: impl Document,
 ) -> (Option<Value>, Counts) {
     let mut counts = Counts::default();
     // A root that is both projected and checked for errors is read twice.
     let twice = selection.errors && selection.pointer.first().is_none_or(|t| t == "errors");
+    let projected = read(body, &mut counts, policy, |reader| {
+        let selected = Selection {
+            errors: selection.errors && !twice,
+            ..*selection
+        };
+        let result = doc.read(reader, &selected);
+        if P::FLAT_FAILURE {
+            *failure = reader.failed_row;
+        }
+        if let Some(shifted) = shifted_out {
+            *shifted |= reader.shifted;
+        }
+        result
+    });
     let result = if twice {
-        let projected = read(body, &mut counts, policy, |reader| {
-            let result = doc.read(
-                reader,
-                &Selection {
-                    pointer: selection.pointer,
-                    shape: selection.shape,
-                    errors: false,
-                    held: selection.held,
-                    #[cfg(test)]
-                    repeat: false,
-                },
-            );
-            if P::FLAT_FAILURE {
-                *failure = reader.failed_row;
-            }
-            if let Some(s) = shifted_out.as_deref_mut() {
-                *s |= reader.shifted;
-            }
-            result
-        });
         let errors = read(body, &mut counts, P::Errors::default(), |reader| {
             reader.errors_only()
         });
         projected.map(|value| value.filter(|_| errors == Ok(false)))
     } else {
-        read(body, &mut counts, policy, |reader| {
-            let result = doc.read(reader, selection);
-            if P::FLAT_FAILURE {
-                *failure = reader.failed_row;
-            }
-            if let Some(s) = shifted_out.as_deref_mut() {
-                *s |= reader.shifted;
-            }
-            result
-        })
+        projected
     };
     #[cfg(test)]
     let result = if selection.repeat {
@@ -400,6 +374,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
         depth: usize,
         held: Option<&Value>,
     ) -> Result<Got, CoreFault> {
+        let shape = shape.without_default();
         self.json.space();
         let next = self.json.peek().ok_or(Bad)?;
         if let (Shape::Option(inner), false) = (shape, next == b'n') {
@@ -607,6 +582,10 @@ impl<'b, P: Numbers> Reader<'b, P> {
                         match (f, shape) {
                             (Some(Ok(v)), _) => identical(v, k),
                             (None, Shape::Option(_)) => identical(&Value::NONE, k),
+                            (None, _) if shape.has_default() => self
+                                .numbers
+                                .omitted(shape)
+                                .is_ok_and(|v| deep_identical(&v, k)),
                             _ => false,
                         }
                     })
@@ -619,6 +598,9 @@ impl<'b, P: Numbers> Reader<'b, P> {
                     for (found, (_, shape)) in found.iter_mut().zip(fields) {
                         match (found.take(), shape) {
                             (Some(Ok(v)), _) => values.push(v),
+                            (None, _) if shape.has_default() => {
+                                values.push(self.numbers.omitted(shape)?);
+                            }
                             (None, Shape::Option(_)) => values.push(Value::NONE),
                             (value, shape) => {
                                 if P::FLAT_FAILURE {
@@ -827,17 +809,7 @@ impl<'b, P: Numbers> Reader<'b, P> {
 pub(crate) fn identical(a: &Value, b: &Value) -> bool {
     #[cfg(test)]
     crate::listed::tests::compared();
-    match (a, b) {
-        (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => {
-            exact_plan::Items::ptr_eq(a, b)
-        }
-        (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
-        (Value::Bool(a), Value::Bool(b)) => a == b,
-        (Value::Unit, Value::Unit) => true,
-        (Value::Option(None), Value::Option(None)) => true,
-        (Value::Option(Some(a)), Value::Option(Some(b))) => std::rc::Rc::ptr_eq(a, b),
-        _ => Value::same_str(a, b),
-    }
+    exact_core_data::same(a, b)
 }
 
 /// Sign-preserving structural equality used to resync a shifted list element to a held
@@ -858,7 +830,7 @@ fn deep_identical(a: &Value, b: &Value) -> bool {
 pub(super) use exact_js_value::declared::array_index;
 
 fn scalar_kind(shape: &Shape) -> &'static str {
-    let scalar = match shape {
+    let scalar = match shape.without_default() {
         Shape::Option(inner) => inner,
         shape => shape,
     };

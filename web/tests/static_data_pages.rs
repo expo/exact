@@ -2,7 +2,7 @@
 //! (data-driven static route prerendering, closed-domain parity, settled Markdown,
 //! mixed-site 0-JS delivery, and `--previous` URL continuity).
 
-use exact_static_web::{build, build_record::Recording, build_recorded, Build};
+use exact_static_web::{build_record::Recording, build_recorded, build_unmeasured as build, Build};
 use std::fs;
 use std::path::Path;
 
@@ -243,6 +243,7 @@ component App:
     let rec1 = Recording {
         toolchain: "test-toolchain-1",
         previous: None,
+        app_source_maps: false,
     };
     let res1 = build_recorded(
         &Build {
@@ -260,6 +261,7 @@ component App:
     let rec2 = Recording {
         toolchain: "test-toolchain-1",
         previous: Some(&v1_out),
+        app_source_maps: false,
     };
     let res2 = build_recorded(
         &Build {

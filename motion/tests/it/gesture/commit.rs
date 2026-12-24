@@ -469,13 +469,14 @@ fn seeded_compound_recognizer_commits_doubletap_longpress_and_sequence_pan() {
     .unwrap();
     let two_tap = commits(
         &rt.step(
-            PointerSample::new(2, PointerPhase::Up, 51.0, 50.0, 1.16),
+            PointerSample::new(2, PointerPhase::Up, 52.5, 49.0, 1.16),
             &mut engine,
         )
         .unwrap(),
     );
     assert_eq!(two_tap.len(), 1);
-    assert_eq!(two_tap[0].kind, GestureCommitKind::DoubleTap);
+    assert_eq!(two_tap[0].node, 5);
+    assert_eq!(two_tap[0].format_payload(), "52.5,49");
 
     // 2. sequence(long-press(duration=0.35), pan) -> early release emits 0 commits;
     //    holding 0.36s emits LongPress + Medium haptic; dragging + Up emits PanRelease(vx, vy).
@@ -546,4 +547,258 @@ fn seeded_compound_recognizer_commits_doubletap_longpress_and_sequence_pan() {
         "{:?}",
         rel[0].kind
     );
+}
+
+#[test]
+fn photo_paging_only_commits_a_one_finger_pan() {
+    use exact_motion::gesture::PlatformFeel;
+    use GestureCommitKind::{PanRelease, TransformRelease};
+    use PointerPhase::{Cancel, Down, LostCapture, Move, Up};
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Touch {
+        Drag,
+        Brief,
+        Coincident,
+        Pinch,
+        FirstUp,
+        Replace(PointerPhase),
+        Interrupt(PointerPhase),
+        OffAxis(PointerPhase),
+    }
+    use Touch::*;
+    for feel in [
+        PlatformFeel::ios(),
+        PlatformFeel::android(),
+        PlatformFeel::web(),
+    ] {
+        for pan in ["pan(x)", "pan(x,pointers=1..2)"] {
+            let mut engine = Engine::new();
+            let mut rt = GestureRuntime::new();
+            rt.set_platform_feel(feel);
+            let ids = rt
+                .register_dsl(
+                    1,
+                    &format!(
+                        "{pan}; photo-transform(cx=100,cy=50); pinch(min-delta=0);
+                 simultaneous(0,1); simultaneous(1,2); exclusive(2,0)"
+                    ),
+                )
+                .unwrap();
+            // A clean drag after every case checks that the same runtime rearms.
+            for (index, touch) in [
+                Brief,
+                Coincident,
+                Pinch,
+                FirstUp,
+                Interrupt(Cancel),
+                Interrupt(LostCapture),
+                OffAxis(Cancel),
+                OffAxis(LostCapture),
+                Replace(Up),
+                Replace(Cancel),
+                Replace(LostCapture),
+            ]
+            .into_iter()
+            .flat_map(|touch| [touch, Drag])
+            .enumerate()
+            {
+                seed_all(&mut engine, 1, None);
+                engine
+                    .observe(Change {
+                        node: 1,
+                        property: Property::Translate,
+                        value: Value::new(25., 0.),
+                        velocity: None,
+                    })
+                    .unwrap();
+                engine.frame();
+                let mut releases = Vec::new();
+                let mut step = |id, phase, x, t: f64| {
+                    // An initial vertical move fails the horizontal pan before the pinch begins.
+                    let y = if matches!(touch, OffAxis(_)) && t == 0. {
+                        14.
+                    } else {
+                        50.
+                    };
+                    let sample = PointerSample::new(id, phase, x, y, t + index as f64 * 2.);
+                    let events = if phase == Down {
+                        rt.step_down(sample, &[1], &mut engine)
+                    } else {
+                        rt.step(sample, &mut engine)
+                    }
+                    .unwrap();
+                    // A competing write can be invisible in the final release value.
+                    for event in &events {
+                        if let GestureProgramEvent::Present {
+                            program_id,
+                            property: Property::Translate,
+                            ..
+                        } = event
+                        {
+                            assert_eq!(*program_id, ids[1]);
+                        }
+                    }
+                    releases.extend(commits(&events).into_iter().map(|c| c.kind));
+                    engine.value(1, Property::Scale).unwrap().x
+                };
+                step(1, Down, 156., 0.);
+                if touch == Brief {
+                    step(2, Down, 236., 0.002);
+                    step(2, Up, 236., 0.004);
+                }
+                // Cross every platform's threshold, then drag another 96 points.
+                step(1, Move, 144., 0.01);
+                step(1, Move, 48., 0.1);
+                if !matches!(touch, Drag | Brief) {
+                    let start = if touch == Coincident { 48. } else { 128. };
+                    step(2, Down, start, 0.2);
+                    if touch != Coincident {
+                        assert!(step(2, Move, 224., 0.3) > 2.);
+                        step(2, Move, 128., 0.4);
+                    }
+                    if let Replace(end) | Interrupt(end) | OffAxis(end) = touch {
+                        step(1, end, 48., 0.5);
+                        step(3, Down, 224., 0.6);
+                        step(3, Move, 120., 0.7);
+                        if matches!(touch, Interrupt(_) | OffAxis(_)) {
+                            step(3, Up, 120., 0.8);
+                            step(2, Up, start, 0.9);
+                            assert!(releases.is_empty(), "{pan} {touch:?} {releases:?}");
+                            continue;
+                        }
+                        // Both originals leave while their replacements overlap.
+                        step(2, Up, start, 0.8);
+                        step(4, Down, 224., 0.9);
+                        step(4, Move, 210., 1.);
+                        step(4, Move, 120., 1.1);
+                        step(4, Up, 120., 1.2);
+                        step(3, Up, 120., 1.3);
+                        assert!(
+                            matches!(releases.as_slice(), [TransformRelease { .. }]),
+                            "{pan} {touch:?} {releases:?}"
+                        );
+                        continue;
+                    }
+                    if touch == FirstUp {
+                        step(1, Up, 48., 0.5);
+                    } else {
+                        step(2, Up, start, 0.5);
+                    }
+                }
+                if touch == FirstUp {
+                    step(2, Up, 128., 0.7);
+                } else {
+                    step(1, Up, 48., 0.7);
+                }
+                let Some(TransformRelease { x, scale, .. }) = releases.pop() else {
+                    panic!("{pan} {touch:?} expected transform release")
+                };
+                assert!(
+                    (x + 71.).abs() < 1e-6 && (scale - 1.).abs() < 1e-6,
+                    "{pan} {touch:?} {x} {scale}"
+                );
+                if touch == Drag {
+                    assert!(
+                        matches!(releases.as_slice(), [PanRelease { .. }]),
+                        "{pan} {releases:?}"
+                    );
+                } else {
+                    assert!(releases.is_empty(), "{pan} {touch:?} {releases:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_photo_tap_keeps_the_final_local_point_until_recognition() {
+    use PointerPhase::{Cancel, Down, LostCapture, Up};
+    let paging = "pan(x); photo-transform(cx=100,cy=50); pinch(min-delta=0); tap(taps=2);
+        simultaneous(0,1); simultaneous(1,2); exclusive(2,0); simultaneous(1,3)";
+    let delayed = "tap(taps=2); tap(taps=3); require-failure(0,1)";
+    for (dsl, x) in [(paging, 100_f64), (delayed, 300.)] {
+        for (phase, replace) in [
+            (Cancel, false),
+            (LostCapture, false),
+            (Up, true),
+            (Up, false),
+        ] {
+            let mut engine = Engine::new();
+            let mut rt = GestureRuntime::new();
+            seed_all(&mut engine, 5, None);
+            rt.register_dsl(5, dsl).unwrap();
+            let mut got = Vec::new();
+            for (id, end, time, local) in [(1, Up, 0., x - 1.), (2, phase, 0.1, x)] {
+                if id == 2 && replace {
+                    rt.detach_node(5, &mut engine);
+                    rt.register_dsl(5, dsl).unwrap();
+                }
+                let down = PointerSample::new(id, Down, -30., 2., time);
+                let up = PointerSample::new(id, end, -29., 2., time + 0.03);
+                let positions = [7, 0, 0, 5, local.to_bits(), 42.5_f64.to_bits()];
+                got.extend(commits(&rt.step_down(down, &[7, 5], &mut engine).unwrap()));
+                got.extend(commits(&rt.step_host(up, &positions, &mut engine).unwrap()));
+                if id == 1 || dsl == delayed {
+                    assert!(got.is_empty());
+                }
+            }
+            got.extend(commits(&rt.advance(1., &mut engine).unwrap()));
+            if phase == Up && !replace {
+                assert_eq!(
+                    got,
+                    [GestureCommit {
+                        node: 5,
+                        kind: GestureCommitKind::DoubleTap { x, y: 42.5 }
+                    }]
+                );
+            } else {
+                assert!(got.is_empty(), "{phase:?} replace={replace}");
+            }
+        }
+    }
+}
+
+#[test]
+fn pending_double_tap_ignores_a_third_lift_while_waiting_for_four() {
+    use PointerPhase::{Down, Up};
+    let mut engine = Engine::new();
+    let mut rt = GestureRuntime::new();
+    rt.register_dsl(5, "tap(taps=2); tap(taps=4); require-failure(0,1)")
+        .unwrap();
+    for i in 0..3 {
+        let x = 100. + i as f64;
+        let time = i as f64 * 0.1;
+        let down = PointerSample::new(1, Down, x, 20., time);
+        let up = PointerSample::new(1, Up, x, 20., time + 0.03);
+        assert!(commits(&rt.step_down(down, &[5], &mut engine).unwrap()).is_empty());
+        assert!(commits(&rt.step(up, &mut engine).unwrap()).is_empty());
+    }
+    assert_eq!(
+        commits(&rt.advance(1., &mut engine).unwrap()),
+        [GestureCommit {
+            node: 5,
+            kind: GestureCommitKind::DoubleTap { x: 101., y: 20. }
+        }]
+    );
+}
+
+#[test]
+fn mobile_double_tap_still_recognizes_without_lift_rows() {
+    use PointerPhase::{Down, Up};
+    let mut engine = Engine::new();
+    let mut rt = GestureRuntime::new();
+    rt.register_dsl(5, "tap(taps=2)").unwrap();
+    for (time, count) in [(0., 0), (0.1, 1)] {
+        rt.step_down(
+            PointerSample::new(1, Down, 10., 20., time),
+            &[5],
+            &mut engine,
+        )
+        .unwrap();
+        let up = PointerSample::new(1, Up, 10., 20., time + 0.03);
+        assert_eq!(
+            commits(&rt.step_host(up, &[], &mut engine).unwrap()).len(),
+            count
+        );
+    }
 }

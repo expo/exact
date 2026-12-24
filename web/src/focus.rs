@@ -1,8 +1,9 @@
 //! Focus uses the same site and row identities as the DOM projection.
+use crate::control_emission::choose;
+use crate::events::Template;
 use crate::{expr, plan::Plan, projection::props};
 use exact_kernel_style::PropId;
-use exact_plan::bytecode::{instructions, MAX_LIST_STEPS};
-use exact_plan::{Opcode, RegionKind, RegionsId, Stdlib, Value};
+use exact_plan::{RegionKind, RegionsId, Value};
 
 pub(crate) fn reachable(plan: &Plan, site: usize) -> bool {
     let node = plan.node(exact_plan::NodesId(site as u32));
@@ -25,7 +26,7 @@ fn enclosing<'a>(
 
 fn arm_value(plan: &Plan, id: RegionsId) -> Option<Value> {
     let region = plan.region(id);
-    let scope = props::site_scope(plan, region.parent, region.arm);
+    let scope = crate::expr::Scope::at_arm(plan, region.arm);
     expr::constant(plan, region.subject, &scope)
 }
 
@@ -41,20 +42,9 @@ fn row_count(plan: &Plan, id: RegionsId) -> Option<usize> {
         return Some(items.len());
     }
     // A literal range gives its cardinality without materializing its rows.
-    let region = plan.region(id);
-    let mut ops = instructions(plan.code(region.subject));
-    let (count, range, end) = (ops.next()?.ok()?, ops.next()?.ok()?, ops.next()?.ok()?);
-    if count.op != Opcode::Number
-        || range.op != Opcode::Call
-        || range.args[0] != Stdlib::Range as u64
-        || end.op != Opcode::Return
-        || ops.next().is_some()
-    {
-        return None;
-    }
-    let count = count.number;
-    ((0.0..=f64::from(MAX_LIST_STEPS)).contains(&count) && count.fract() == 0.0)
-        .then_some(count as usize)
+    crate::list_hint::literal_range(plan, plan.region(id).subject)
+        .filter(|&n| n >= 0.0)
+        .map(|n| n as usize)
 }
 
 fn row_sites(plan: &Plan, site: usize) -> Vec<RegionsId> {
@@ -123,7 +113,7 @@ pub(crate) fn row(plan: &Plan, site: usize) -> String {
         return String::new();
     }
     let node = plan.node(exact_plan::NodesId(site as u32));
-    if !crate::admission::repeated(plan, node.parent, node.arm) {
+    if !plan.repeated(node.arm) {
         return String::new();
     }
     let alias = props::idref::repeated_id(plan, site)
@@ -142,20 +132,62 @@ pub(crate) fn wire_rows(plan: &Plan, hooks: &mut crate::control_emission::RowHoo
     }
 }
 
+/// The selectors of the pages of a plan that keeps covered pages in the document. A covered page
+/// has its own copy of each id. After its turn opens a page, `commandTargets` takes the copy in
+/// that page. `commandVisit` is the visit that was on top when the turn began. Any other command
+/// reaches its own page and what no other page covers, and a covered page does not reach the page
+/// on top. The box around all pages also matches `page`, but its element has no key of its own.
+pub(crate) struct Pages {
+    /// Any page.
+    page: &'static str,
+    /// A page below the one on top. The list of a wide split stays visible there.
+    under: &'static str,
+    /// A page below another that is inert.
+    covered: &'static str,
+}
+pub(crate) fn pages(plan: &Plan) -> Option<Pages> {
+    let split = crate::routes::split::selected(plan);
+    let paged = split
+        || crate::resource::outlet_key(plan).is_some()
+        || crate::plan::has_prop(
+            plan.bindings.iter(),
+            exact_kernel_style::PropId::NavigationKey,
+        );
+    let pick = |plain, all| if split { all } else { plain };
+    let covered = r#"[data-route-pane=""][inert]"#;
+    (crate::routes::joined(plan) && paged).then(|| Pages {
+        page: pick("[data-route-pane]", "[data-route-pane],[data-route-top]"),
+        under: pick(
+            covered,
+            r#"[data-route-pane=""][inert],[data-route-top="false"]"#,
+        ),
+        covered: pick(
+            covered,
+            r#":is([data-route-pane=""],[data-route-top="false"])[inert]"#,
+        ),
+    })
+}
+
 pub(crate) fn runtime(
     development: bool,
     select_text: bool,
     reveal: bool,
     geometry: bool,
     target_action: bool,
-    mounted: bool,
+    pages: Option<Pages>,
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
-    let targets = if mounted {
-        "liveTargets(group.nodes)"
-    } else {
-        "group.nodes"
-    };
+    let covers = pages.is_some();
+    let targets = choose(
+        covers,
+        "commandTargets(group,key)",
+        "focusRowTargets(group.rows,key)||group.nodes",
+    );
+    let ambiguous = choose(
+        covers,
+        "return warnFocus(id,nodes.size?'ambiguous':'inert');",
+        "return warnFocus(id,'ambiguous');",
+    );
     let (args, check_aria, action) = match (geometry, select_text || reveal || target_action) {
         (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
         (_, true) => (",apply", "", APPLY),
@@ -163,18 +195,23 @@ pub(crate) fn runtime(
     };
     let refusal = |warning| if development { warning } else { "return;" };
     let missing = "const outside=r.ownerDocument.getElementById(id);return warnFocus(id,outside&&!r.contains(outside)?'outside the mount':'missing');";
+    let mut target =
+        crate::routes::select_template(include_str!("focus-target.js"), "covered", covers);
+    if let Some(pages) = pages {
+        target = target
+            .replace("COVERED", pages.covered)
+            .replace("UNDER", pages.under)
+            .replace("PAGE", pages.page);
+    }
     let mut script = crate::control_emission::parts(
-        include_str!("focus-target.js"),
+        target,
         &[
             ("targets", targets),
             ("target-arg", args),
             ("check-aria", check_aria),
             ("target-action", action),
             ("focus-missing", refusal(missing)),
-            (
-                "focus-ambiguous",
-                refusal("return warnFocus(id,'ambiguous');"),
-            ),
+            ("focus-ambiguous", refusal(ambiguous)),
             ("focus-inert", refusal("return warnFocus(id,'inert');")),
             (
                 "focus-hidden",
@@ -182,19 +219,12 @@ pub(crate) fn runtime(
             ),
         ],
     )?;
-    if geometry {
-        script.push_str(include_str!("geometry.js"));
-    }
-    if reveal {
-        script.push_str("function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n");
-    }
-    if select_text {
-        script.push_str(
-            "function selectTextById(id,key){focusById(id,key,node=>{node.select?.();});}\n",
-        );
-    }
-    if development {
-        script.push_str("function warnFocus(id,reason){console.warn('Focus target '+id+' is '+reason+'. Use a visible, unique id inside the mount.');}\n");
-    }
+    script.push_if(geometry, include_str!("geometry.js"));
+    script.push_if(reveal, "function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n");
+    script.push_if(
+        select_text,
+        "function selectTextById(id,key){focusById(id,key,node=>{node.select?.();});}\n",
+    );
+    script.push_if(development, "function warnFocus(id,reason){console.warn('Focus target '+id+' is '+reason+'. Use a visible, unique id inside the mount.');}\n");
     Ok(script)
 }

@@ -35,6 +35,12 @@ func cssCanTraverse(_ view: UIView) -> Bool {
   let effect: ExactSceneEffect? = s.row(id, .effect)
   return effect?.interactive == 0 && !s.inert(id) && node.flags & SceneFlag.disabled == 0
 }
+/// UIKit disables a pointer-events="none" ancestor, but an enabled editor inside it takes hits.
+func admitsFocus(_ view: UIView) -> Bool {
+  if view.isUserInteractionEnabled { return !view.isHidden }
+  guard let (host, id) = cssPolicy(view), host.views[id] === view else { return false }
+  return cssCanTraverse(view) && !(view is UITextInput)
+}
 func cssCanReceive(_ view: UIView) -> Bool {
   guard let (host, id) = cssPolicy(view), let s = host.snapshot else { return true }
   guard let node = s.node(id) else { return false }
@@ -49,13 +55,6 @@ func cssCanReceive(_ view: UIView) -> Bool {
 extension SessionView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
     for id in touched.union(gates) { applyNativeAppearance(id, gated: gates.contains(id)) }
-  }
-
-  private func syncLayerOpacity(_ id: UInt32, _ alpha: CGFloat) {
-    if let layer = layers[id], layer.opacity != Float(alpha) { layer.opacity = Float(alpha) }
-    for shadow in outerShadowLayers(self, id) where shadow.opacity != Float(alpha) {
-      shadow.opacity = Float(alpha)
-    }
   }
 
   func applyNativeAppearance(_ id: UInt32, gated: Bool = false) {
@@ -78,27 +77,14 @@ extension SessionView {
         if view.isUserInteractionEnabled != enabled { view.isUserInteractionEnabled = enabled }
         applyTextAreaGate(self, view, enabled: enabled, node: n)
       }
-      #if BUTTON
-        if let button = view as? SceneButton, button.configuration == nil,
-          button.plainDisabled
-            == (r?.disabled_styled == 1 ? (true, button.plainFace?.ink) : (false, nil))
-        {
-          syncLayerOpacity(id, alpha)
-          return
-        }
-        if let button = view as? SceneButton, button.configuration == nil {
-          let styled = r?.disabled_styled == 1
-          (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (
-            !styled, styled ? .normal : .automatic
-          )
-          button.setTitleColor(
-            styled ? button.titleColor(for: .normal) ?? button.tintColor : nil, for: .disabled)
-          button.plainDisabled = styled ? (true, button.plainFace?.ink) : (false, nil)
-          invalidateHatchFace(self, id)
-        }
-      #endif
     }
-    syncLayerOpacity(id, alpha)
+    if let layer = layers[id], layer.opacity != Float(alpha), !groupedPaint(self, id) {
+      layer.opacity = Float(alpha)
+    }
+    for shadow in outerShadowLayers(self, id) where shadow.opacity != Float(alpha) {
+      shadow.opacity = Float(alpha)
+    }
   }
 }
-@MainActor @inline(__always) private func invalidateHatchFace<T: UIView>(_: T, _: UInt32) {}
+
+@_transparent private func groupedPaint<T>(_: T, _: UInt32) -> Bool { false }

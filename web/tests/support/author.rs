@@ -125,6 +125,11 @@ fn admission() -> String {
                 }
                 _ if *id == StyleId::PressHaptic => "Requests vibration on primary pointer-down on an enabled control when the browser supports it".into(),
                 _ if *id == StyleId::Mode => "Forma mode selection".into(),
+                _ if matches!(id, StyleId::Translate | StyleId::TranslatePercent | StyleId::TranslateZ) => {
+                    "CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset".into()
+                }
+                styles::Disposition::RemovalOrLayout if *id == StyleId::ExitAnimation => "Plays two-factor scale exits on plain boxes leaving an `if` branch".into(),
+                styles::Disposition::RemovalOrLayout => "Accepted on ordinary elements. Layout changes are immediate".into(),
                 styles::Disposition::MergedInto(owner) => format!("`{}`", styles::css_name(owner)),
                 styles::Disposition::Print(_) => format!("`{}`", styles::css_name(*id)),
                 styles::Disposition::Behaviour(why) | styles::Disposition::NotYet(why) => {
@@ -154,18 +159,32 @@ fn admission() -> String {
                 .push(format!("`{}`", id.name()));
         }
     }
-    let mut table = String::from("\n| Contract element | Web projection |\n|---|---|\n");
+    let mut table =
+        String::from("\n## Elements\n\n| Contract element | Web projection |\n|---|---|\n");
     rows(&mut table, elements);
-    table.push_str("\n| Contract style | Web projection |\n|---|---|\n");
+    table.push_str("\n## Styles\n\n| Contract style | Web projection |\n|---|---|\n");
     rows(&mut table, attributes);
     table
+}
+
+fn within_guide_budget(text: &str) -> bool {
+    text.lines().count() <= 202
+}
+
+#[test]
+fn seeded_author_guide_over_budget() {
+    assert!(within_guide_budget(&"line\n".repeat(202)));
+    assert!(!within_guide_budget(&"line\n".repeat(203)));
 }
 
 #[test]
 fn author_admission_is_current() {
     let guide = guide();
-    let lines = guide.lines().count();
-    assert!(lines <= 202, "Website guide takes {lines} lines");
+    assert!(
+        within_guide_budget(&guide),
+        "Website guide takes {} lines. Move details to a linked reference to stay within 202.",
+        guide.lines().count()
+    );
     assert!(guide.contains(&format!("]({REFERENCE})")));
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE);
     let reference = fs::read_to_string(&path).unwrap();
@@ -356,18 +375,37 @@ fn author_examples_publish() {
 }
 
 #[test]
-fn author_inline_link_example_publishes() {
+fn author_static_translate_requires_a_zero_z_offset() {
+    let markdown = guide();
+    let manifest = blocks(&markdown, "json")[0];
+    let source = r#"component App:
+  view:
+    text "Moved" translate="5% 3px 0px"
+"#;
+    let work = checked_site(manifest, source, false).unwrap();
+    let site = work.path().join("site");
+    contains(&site, "index.html", &["translate:5% 3px;"]).unwrap();
+    let refusal = checked_site(manifest, &source.replace("0px", "1px"), false).unwrap_err();
+    assert!(refusal
+        .iter()
+        .any(|d| d.id == "web.static-required" && d.message.contains("translate_z")));
+}
+
+#[test]
+fn element_reference_examples_publish() {
     let reference =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE)).unwrap();
-    let [example] = blocks(&reference, "contract")
+    let [link, label] = blocks(&reference, "contract")
         .try_into()
-        .expect("inline-link example in the element reference");
+        .expect("the link and label examples in the element reference");
+    let markdown = guide();
+    let manifest = blocks(&markdown, "json")[0];
+    checked_site(manifest, label, false).unwrap();
     let mut source = String::from("component App:\n  view:\n    main:\n");
-    for line in example.lines() {
+    for line in link.lines() {
         source.push_str(&format!("      {line}\n"));
     }
-    let markdown = guide();
-    let work = checked_site(blocks(&markdown, "json")[0], &source, false).unwrap();
+    let work = checked_site(manifest, &source, false).unwrap();
     let html = fs::read_to_string(work.path().join("site/index.html")).unwrap();
     let (_, anchor) = html
         .split_once(r#"See </span><a href="https://example.org/details""#)

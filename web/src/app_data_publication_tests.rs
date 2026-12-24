@@ -578,7 +578,8 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
         let (result, paths) = session.build_observed(&options);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         assert_eq!(session.bundle_builds(), builds);
-        let index = fs::read_to_string(options.out.join("exact-app-modules/index.mjs")).unwrap();
+        let index = crate::tests::addressed(&options.out, "exact-app-modules/*/index.mjs");
+        let index = fs::read_to_string(index.unwrap()).unwrap();
         (paths, index)
     };
     let (paths, index) = rebuild("out", 1);
@@ -589,7 +590,9 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
             "missing watch for {input}"
         );
     }
-    let modules = temp.path().join("out/exact-app-modules");
+    let entry_file =
+        crate::tests::addressed(&temp.path().join("out"), "exact-app-modules/*/index.mjs");
+    let modules = entry_file.unwrap().parent().unwrap().to_owned();
     assert!(index.contains("countLetters") && index.contains("import("));
     let mut chunks = 0;
     for file in fs::read_dir(&modules).unwrap() {
@@ -742,13 +745,27 @@ fn seeded_app_sources_reject_unchecked_inputs_before_publication() {
     // An explicit web entry wins even when app.ts cannot be compiled.
     let dir = app.join("modules/web");
     fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("index.js"), "export function pickFiles() {}").unwrap();
+    fs::copy(fixture().join("app.ts"), app.join("app.ts")).unwrap();
+    let result = publish(&app, &out, false);
+    refused(&result, "web.static-required", "modules/web", &out);
+    let fix = &result.findings[0].fixes[0].title;
+    for step in [
+        "implementation()",
+        "modules/web/index.mjs",
+        "move",
+        "app.ts",
+    ] {
+        assert!(fix.contains(step), "{fix}");
+    }
     let entry = "export function implementation() { return { countLetters() { return 1 } } }";
     fs::write(dir.join("index.mjs"), entry).unwrap();
     fs::write(app.join("app.ts"), "invalid TypeScript").unwrap();
     let result = publish(&app, &out, false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     assert_eq!(
-        fs::read_to_string(out.join("exact-app-modules/index.mjs")).unwrap(),
+        fs::read_to_string(crate::tests::addressed(&out, "exact-app-modules/*/index.mjs").unwrap())
+            .unwrap(),
         entry
     );
 }

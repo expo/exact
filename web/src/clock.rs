@@ -1,4 +1,6 @@
 //! Deadlines use the runner's gate/key transition (LLP 1172.011 E10).
+use crate::control_emission::{choose, optional, pick};
+use crate::events::Template;
 use crate::{expr::Scope, plan::Plan, resource};
 use exact_plan::{Opcode, Stdlib};
 
@@ -29,10 +31,18 @@ pub(crate) fn requirement(plan: &Plan, snapshot: bool) -> Option<&'static str> {
     })
 }
 
-fn reads(plan: &Plan, body: exact_plan::Code) -> bool {
-    crate::active::walk(plan, vec![body])
-        .iter()
-        .any(|op| op.op == Opcode::Call && op.args[0] == Stdlib::PerformanceNow as u64)
+pub(crate) fn reads(plan: &Plan, body: exact_plan::Code) -> bool {
+    plan.any_instruction(vec![body], |op| {
+        op.op == Opcode::Call && op.args[0] == Stdlib::PerformanceNow as u64
+    })
+}
+
+pub(crate) fn action_sample(reads_clock: bool, frame: bool) -> &'static str {
+    if reads_clock && frame {
+        "const $clockAt=frameNow-$clockOrigin;"
+    } else {
+        pick(reads_clock, "const $clockAt=c.now()-$clockOrigin;")
+    }
 }
 
 pub(crate) fn action_clock(plan: &Plan) -> bool {
@@ -45,20 +55,21 @@ pub(crate) fn action_clock(plan: &Plan) -> bool {
         }
         plan.view_handlers()
             .map(|h| h.action)
-            .chain(plan.mutations.iter().filter_map(|m| m.then))
+            .chain(plan.mutation_actions())
             .any(|id| reads(plan, plan.action(id).body))
     })
 }
 
 pub(crate) fn cold_origin(plan: &Plan, timers: &[usize]) -> String {
     let reads = |timer: &exact_plan::TimersRow| reads(plan, plan.action(timer.action).body);
-    if plan.timers.iter().any(reads) && !timers.iter().any(|&i| reads(&plan.timers[i])) {
-        format!(
+    optional(
+        plan.timers.iter().any(reads) && !timers.iter().any(|&i| reads(&plan.timers[i])),
+        || {
+            format!(
             "{{function startClock(){{if(r._exactClockOrigin===undefined)r._exactClockOrigin=globalThis.exactClock?.now()??performance.now();}}{START}}}"
         )
-    } else {
-        String::new()
-    }
+        },
+    )
 }
 
 pub(crate) fn handoff(indices: &[usize]) -> String {
@@ -93,9 +104,17 @@ pub(crate) fn wire(
     }
     let mut rows = Vec::new();
     let mut keys = Vec::new();
-    let mut reads_clock = false;
+    // Keep every timer visible to dependency and command analysis. Only root
+    // rows are installed here. A component factory supplies its own closures.
+    let root = plan.root_timers();
+    let instances = !plan.component_def_timers.is_empty();
+    let mut reads_clock = plan
+        .timers
+        .iter()
+        .skip(root)
+        .any(|t| reads(plan, plan.action(t.action).body));
     let frames = plan.timers.iter().any(|t| t.frame);
-    for t in plan.timers.iter() {
+    for t in plan.timers.iter().take(root) {
         let body = plan.action(t.action).body;
         let timer_clock = reads(plan, body);
         reads_clock |= timer_clock;
@@ -116,13 +135,7 @@ pub(crate) fn wire(
                 "repeat:true,"
             },
             crate::window_mode::argument(plan),
-            if timer_clock && t.frame {
-                "const $clockAt=frameNow-$clockOrigin;"
-            } else if timer_clock {
-                "const $clockAt=c.now()-$clockOrigin;"
-            } else {
-                ""
-            },
+            action_sample(timer_clock, t.frame),
             crate::expr::lower(plan, body, &scope)?
         ));
         let gate = resource::expr(plan, t.gate)?;
@@ -142,7 +155,7 @@ pub(crate) fn wire(
     // Prepare from candidate state. Do not change a live timer until the turn accepts.
     let mut prepare = format!("const timing={timing};");
     let mut release = String::new();
-    for i in plan.timers.indices() {
+    for i in plan.timers.indices().take(root) {
         let Some(code) = plan.delay_code(i) else {
             continue;
         };
@@ -163,12 +176,16 @@ pub(crate) fn wire(
         ));
         release.push_str(&format!("if({slot}!==null)T[{i}].d={slot};"));
     }
-    let computed = !release.is_empty();
-    release.push_str(if reads_clock {
-        "armClock(timing);"
-    } else {
-        "tick(timing);"
-    });
+    let computed = !release.is_empty()
+        || plan
+            .timers
+            .iter()
+            .skip(root)
+            .any(|t| t.interval_ms == 0 && !t.frame && !t.change);
+    if instances {
+        release.insert_str(0, "clockApply(clockStaged);clockStaged=null;");
+    }
+    release.push_str(choose(reads_clock, "armClock(timing);", "tick(timing);"));
     // A field can put back the same router after the browser has already moved.
     if after_history {
         prepare.insert_str(0, "const beforeRoute=routeRevision;");
@@ -178,21 +195,53 @@ pub(crate) fn wire(
         .replace(HOOKS[2], &release)
         .replace(HOOKS[3], retire(frames))
         .replace(HOOKS[1], &prepare);
-    let mut helper = if plan.timers.iter().any(|t| !t.once && !t.change && !t.frame) {
-        interval(include_str!("clock.js"))?
-    } else {
-        include_str!("clock.js").into()
-    };
-    if computed {
-        helper.push_str(include_str!("clock-delay.js"));
+    let mut helper = String::from(include_str!("clock.js"));
+    if instances {
+        helper.before("const t=T.reduce", "if(clockRunning)return;")?;
+        helper.patch(
+            "t.at=Infinity;turn(t.f);",
+            "clockRun(t,t=>{t.at=Infinity;turn(t.f);});",
+        )?;
+        helper.push_str(&format!(
+            "const clockFireLimit={};",
+            exact_plan_analysis::TIMER_FIRE_LIMIT
+        ));
     }
+    if plan.timers.iter().any(|t| !t.once && !t.change && !t.frame) {
+        helper = interval(&helper)?;
+    }
+    helper.push_if(computed, include_str!("clock-delay.js"));
     if frames {
-        let replace = crate::active::events::replace_once;
-        helper = replace(&helper, "t.k=k;", "if(t.frame)t.epoch++;t.k=k;")?;
-        helper = replace(&helper, "const t=T.reduce", "syncFrames();const t=T.reduce")?;
-        helper.push_str(include_str!("clock-frame.js"));
+        helper.before("t.k=k;", "if(t.frame)t.epoch++;")?;
+        helper.before("const t=T.reduce", "syncFrames();")?;
+        let mut frame = String::from(include_str!("clock-frame.js"));
+        if plan.timers.iter().skip(root).any(|t| t.frame) {
+            frame.before("for (const [task, epoch] of due)", "let fired = 0;")?;
+            frame.patch("turn(task.f);", "{clockLimit(task,fired++);turn(task.f);}")?;
+            // Instances arm and drop their frame rows, so read them from T at each frame.
+            frame.patch(
+                "const frameTasks = T.filter(task => task.frame);",
+                "const frameTasks = {some: f => T.some(t => t.frame && f(t)), filter: f => T.filter(t => t.frame && f(t))};",
+            )?;
+        }
+        helper.push_str(&frame);
     }
-    let origin = if reads_clock {
+    if instances {
+        let mut rows = String::from(include_str!("clock-instances.js"));
+        let own = || plan.timers.iter().skip(root);
+        if own().any(|t| t.keyed) {
+            rows.patch("JSON.stringify(k)", "clockKey(k)")?;
+            rows.push_str("function clockKey(k){if(typeof k[0]==='number'&&!Number.isFinite(k[0]))throw Error('NonFiniteKey: use a finite number for the key of a task');return JSON.stringify(k);}");
+        }
+        // The root's change tasks run first. Give the changes of one commit the same time.
+        if own().any(|t| t.change) && plan.timers.iter().take(root).any(|t| t.change) {
+            rows.patch("const n = c.now();", "const n = clockAt = c.now();")?;
+            helper.patch("const n=c.now();", "const n=clockAt??c.now();clockAt=null;")?;
+            rows.push_str("let clockAt;");
+        }
+        helper.push_str(&rows);
+    }
+    let origin = optional(reads_clock, || {
         format!(
             concat!(
                 "let $clockOrigin,prerenderTiming;",
@@ -204,14 +253,8 @@ pub(crate) fn wire(
             ),
             START
         )
-    } else {
-        String::new()
-    };
-    let bridge = if handoff {
-        format!("const clockKeys=()=>{keys};")
-    } else {
-        String::new()
-    };
+    });
+    let bridge = optional(handoff, || format!("const clockKeys=()=>{keys};"));
     Ok(format!(
         "const T=[{}];{helper}{origin}{bridge}{runtime}",
         rows.join(",")
@@ -222,7 +265,7 @@ fn elapsed_runtime(plan: &Plan, mut runtime: String) -> Result<String, String> {
     let action = action_clock(plan);
     const ENTRY: &str = "/*clock.entry*/";
     if action {
-        runtime = crate::active::events::replace_once(&runtime, ENTRY, "$turnElapsed=undefined;")?;
+        runtime.patch(ENTRY, "$turnElapsed=undefined;")?;
         runtime.push_str(
             "let $turnElapsed;function actionElapsed(){return $turnElapsed??=sessionElapsed();}\n",
         );
@@ -242,11 +285,7 @@ fn elapsed_runtime(plan: &Plan, mut runtime: String) -> Result<String, String> {
 }
 
 pub(crate) fn retire(frames: bool) -> &'static str {
-    if frames {
-        "c.clear(h);retireFrames();"
-    } else {
-        "c.clear(h);"
-    }
+    choose(frames, "c.clear(h);retireFrames();", "c.clear(h);")
 }
 
 fn interval(source: &str) -> Result<String, String> {

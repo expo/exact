@@ -358,6 +358,10 @@ impl Pass<'_> {
                     if callback_end > end {
                         return None;
                     }
+                    let indexed = ins.op == Opcode::Filter
+                        && callback_end < end
+                        && exact_plan::bytecode::membership_count(reader.clone(), callback_end)
+                            .is_some_and(|(_, local)| usize::from(local) == work.locals.len());
                     if depth >= 64 {
                         self.analysis_limit = Some(Input::AnalysisCallbackLimit);
                         return None;
@@ -381,9 +385,17 @@ impl Pass<'_> {
                         depth + 1,
                         reads_scope,
                     )?;
-                    let per_item = self.graph.pair(Op::Sum, ONE, inner.steps);
                     let length = self.graph.charge(subject.size, Remedy::List);
-                    let charge = self.callback_steps(length, per_item);
+                    let charge = if indexed {
+                        // Only a nonempty filter can read the selection. Text
+                        // includes has no list charge, so its bound is unchanged.
+                        let reads = self.graph.pair(Op::Minimum, ONE, length);
+                        let scan = self.graph.pair(Op::Product, reads, inner.steps);
+                        self.graph.pair(Op::Sum, length, scan)
+                    } else {
+                        let per_item = self.graph.pair(Op::Sum, ONE, inner.steps);
+                        self.callback_steps(length, per_item)
+                    };
                     work.steps = self.graph.pair(Op::Sum, work.steps, charge);
                     let output = if ins.op == Opcode::Map {
                         inner.value
@@ -502,7 +514,8 @@ impl Pass<'_> {
                     self.record_write(SlotsId(a), v);
                     continue;
                 }
-                Opcode::Command | Opcode::Send => {
+                // The pass visits a bound action at its declaration.
+                Opcode::Command | Opcode::Send | Opcode::CallActionProp => {
                     work.discard(if ins.op == Opcode::Send {
                         c as usize
                     } else {
@@ -537,6 +550,22 @@ impl Pass<'_> {
                     self.opaque(Input::Reply(ResourcesId(a)))
                 }
                 Opcode::FailureMutation => self.opaque(Input::Mutation(exact_plan::MutationsId(a))),
+                // A compiled-once body is read at its call, its arguments as its locals,
+                // as if it were written there.
+                Opcode::CallFn => {
+                    let row = self.plan.functions.get(a as usize)?;
+                    self.visit_expression(super::Kind::Function, u64::from(a));
+                    let locals = work.take(usize::from(row.arity))?;
+                    let mut body = Reader::new(self.plan.code(row.body));
+                    let called = State {
+                        locals,
+                        ..State::default()
+                    };
+                    let len = row.body.len as usize;
+                    let at = self.block(&mut body, len, scope, called, 0, reads_scope)?;
+                    work.steps = self.graph.pair(Op::Sum, work.steps, at.steps);
+                    at.value
+                }
             };
             work.stack.push(value);
         }
@@ -803,7 +832,7 @@ impl Pass<'_> {
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
             | ElementFromPoint => self.opaque(Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),
-            Map | Filter | CalendarDiff | ParseNumber => {
+            Map | Filter | CalendarDiff | CalendarAdd | UtcOffsetAt | ParseNumber => {
                 self.unknown_call(Form::Unknown, args, input)
             }
         };

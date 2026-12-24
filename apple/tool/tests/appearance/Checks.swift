@@ -1,5 +1,12 @@
 import UIKit
 
+#if SNAP
+  private final class NarrowRail: SnapScroll {
+    var coasting = false
+    override var isDecelerating: Bool { coasting }
+  }
+#endif
+
 final class ReferenceSnap: NSObject, UIScrollViewDelegate {
   var mode = 0
   func scrollViewWillEndDragging(
@@ -74,6 +81,99 @@ final class AppearanceChecks {
     guard c.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
     return [r, g, b, a]
   }
+  private var observation: NSKeyValueObservation?
+  private func readSelection(_ host: SessionView) {
+    let readers = host.views.values.compactMap { $0 as? UITextView }
+    let token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    let words = "word verylongunbrokentoken"
+    let mixed = "😀Wide and thin iiiWWW"
+    let labels = [words, "https://example.org/very/long/path", token, words, mixed]
+    check(readers.compactMap(\.text).sorted() == labels.sorted(), "changed selectable text")
+    var samples: [String] = []
+    var wordBreaks: [Int]?
+    for reader in readers {
+      guard let manager = reader.textLayoutManager, let delegate = manager.delegate else {
+        check(false, "missing measured breaks")
+        continue
+      }
+      if reader.text == words {
+        let breaks = (0..<reader.textStorage.length).filter { offset in
+          let location = manager.location(manager.documentRange.location, offsetBy: offset)!
+          return delegate.textLayoutManager?(
+            manager, shouldBreakLineBefore: location, hyphenating: false) == true
+        }
+        samples.append("word breaks \(breaks)")
+        check(breaks.first == 5, "first break at \(breaks)")
+        if let wordBreaks { check(wordBreaks == breaks, "whitespace shifted later breaks") }
+        wordBreaks = breaks
+      }
+      if reader.text == mixed {
+        let font = reader.textStorage.attribute(.font, at: 2, effectiveRange: nil) as? UIFont
+        samples.append("Latin font \(font?.fontName ?? "")")
+        check(
+          font?.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == true,
+          "lost monospace after emoji")
+      }
+      if reader.text == token {
+        let board = UIPasteboard.general
+        let before = board.changeCount
+        reader.selectedRange = NSRange(location: 0, length: reader.textStorage.length)
+        reader.copy(nil)
+        check(board.changeCount != before && board.string == token, "Copy changed the token")
+        reader.selectedRange = NSRange()
+      }
+      reader.layoutIfNeeded()
+      let size = reader.sizeThatFits(
+        CGSize(width: reader.bounds.width, height: .greatestFiniteMagnitude))
+      let end = reader.endOfDocument
+      guard let start = reader.position(from: end, offset: -1),
+        let last = reader.textRange(from: start, to: end)
+      else {
+        check(false, "missing final character")
+        continue
+      }
+      let rect = reader.firstRect(for: last)
+      samples.append("\(reader.text!) \(reader.bounds) \(size) \(rect)")
+      check(abs(size.height - reader.bounds.height) < 1, "rendered line count differs from layout")
+      check(
+        !rect.isEmpty && rect.maxY <= reader.bounds.height + 1
+          && rect.maxX <= reader.bounds.width + 1, "clipped final glyph")
+    }
+    guard let advance = button("Advance"),
+      let strip = host.views.values.compactMap({ $0 as? UIScrollView }).first(where: {
+        $0.contentSize.width >= 600
+      })
+    else {
+      check(false, "date strip missing")
+      finish()
+      return
+    }
+    check(strip.contentOffset.x == 0, "initial date")
+    var offsets: [CGFloat] = []
+    observation = strip.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
+      guard let self else { return }
+      let x = scroll.contentOffset.x
+      offsets.append(x)
+      if x == 300 {
+        self.observation = nil
+        let short = readers.first { $0.text == "Short" }
+        let wide = readers.first { $0.text == mixed }
+        self.check(
+          short != nil && short?.textLayoutManager?.delegate == nil, "old breaks on replacement")
+        self.check(
+          wide?.bounds.width == 310 && wide?.textLayoutManager?.delegate == nil,
+          "old breaks after widening")
+        let moved = offsets.contains { $0 > 0 && $0 < 300 }
+        self.check(moved != UIAccessibility.isReduceMotionEnabled, "date strip motion")
+        self.writePaint([
+          "refusal": self.host?.failure?.text ?? "", "failures": self.failures, "samples": samples,
+          "offsets": offsets, "reduced": UIAccessibility.isReduceMotionEnabled,
+        ])
+      }
+    }
+    advance.sendActions(for: .touchUpInside)
+  }
+
   func next() {
     guard let host = host else { return }
     if host.snapshot == nil || host.acknowledgement != nil {
@@ -87,6 +187,10 @@ final class AppearanceChecks {
       return
     }
     ticks = 0
+    if CommandLine.arguments.contains("--reader") {
+      readSelection(host)
+      return
+    }
     if CommandLine.arguments.contains("--paint-shadow-owners")
       || CommandLine.arguments.contains("--paint-shadow-route")
     {
@@ -183,13 +287,17 @@ final class AppearanceChecks {
       if native == nil && disabled && host.seeded("css-disabled-dims") { actual.alpha *= 0.5 }
       check(actual.isEnabled == expected.isEnabled, "disabled state")
       check(abs(actual.alpha - expected.alpha) < 0.000001, "disabled alpha")
-      let a = colour(native?.currentTitleColor ?? label?.textColor, host.traitCollection)
+      let a = colour(
+        native?.titleLabel?.textColor ?? native?.currentTitleColor ?? label?.textColor,
+        host.traitCollection)
       let b = colour(expected.currentTitleColor, host.traitCollection)
       check(
         a != nil && b != nil && zip(a!, b!).allSatisfy { abs($0 - $1) < 0.000001 },
         "authored disabled ink")
       if let native {
-        check(!native.adjustsImageWhenDisabled, "automatic image dimming")
+        check(
+          native.configuration != nil || !native.adjustsImageWhenDisabled, "automatic image dimming"
+        )
       } else {
         check(
           actual.accessibilityTraits.contains(.notEnabled) == !expected.isEnabled,
@@ -216,6 +324,9 @@ final class AppearanceChecks {
           check(
             page.x == expected && pages.snapDragOrigin == nil,
             "page at \(page.x) expected \(expected)")
+          if stage == 0 {
+            checkNarrowRail(host, pages, reverse: reverse)
+          }
         }
       } else {
         check(false, "pager missing")
@@ -276,6 +387,30 @@ final class AppearanceChecks {
       finish()
     }
   }
+  #if SNAP
+    private func checkNarrowRail(_ host: SessionView, _ pages: UIScrollView, reverse: Bool) {
+      // Use the same five 100-point cards in a port wide enough to disable native paging.
+      let rail = NarrowRail(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+      rail.tag = pages.tag
+      rail.contentSize = pages.contentSize
+      func x(_ offset: CGFloat) -> CGFloat { reverse ? 300 - offset : offset }
+      func flick(_ start: CGFloat, interrupting: Bool = false) -> CGFloat {
+        rail.contentOffset.x = x(start)
+        rail.coasting = interrupting
+        MainActor.assumeIsolated { beginSnapDrag(host, rail) }
+        rail.contentOffset.x = x(start + 20)
+        var target = CGPoint(x: x(300), y: 0)
+        host.scrollViewWillEndDragging(
+          rail, withVelocity: CGPoint(x: reverse ? -1 : 1, y: 0), targetContentOffset: &target)
+        return target.x
+      }
+      check(flick(0) == x(100), "first narrow stop")
+      check(flick(60) == x(100), "a fresh drag starts at the current offset")
+      check(flick(90, interrupting: true) == x(200), "interrupted flick advances past \(x(100))")
+      check(flick(200) == x(300), "a drag at the stop advances once")
+    }
+  #endif
+
   func checkGroupedLines(_ host: SessionView, _ snapshot: Snapshot) {
     let labels = host.views.values.compactMap { $0 as? UILabel }
     guard let label = labels.first(where: { $0.text == "Atlas" }),
@@ -372,6 +507,20 @@ final class AppearanceChecks {
       return
     }
     let start = middleSection.minY + middleSlot.minY
+    if pins {
+      let inset = scroll.contentInset
+      scroll.contentInset.top += start - bottom + 8
+      for from in [bottom + 5, middleSection.maxY + 90] {
+        scroll.contentOffset.y = from - scroll.adjustedContentInset.top
+        sample(start + 1, bottom, "outgoing header under the bar")
+        check(scroll.bounds.minY < bottom, "outgoing header outside the clip")
+        let pinned = box.convert(box.bounds, to: scroll).minY
+        check(abs(pinned - start - 1) < 0.5, "incoming header missed the edge")
+        host.refreshAppearance()
+        sample(start + 1, bottom, "outgoing header after refresh")
+      }
+      scroll.contentInset = inset
+    }
     let hover = box.gestureRecognizers?.contains { $0 is UIHoverGestureRecognizer && $0.isEnabled }
     check(hover == true, "native header hover")
     scroll.contentOffset.y = start + 60 - scroll.adjustedContentInset.top
@@ -504,7 +653,7 @@ final class AppearanceChecks {
           "nested link ink at \(offset)")
       }
       let guide = host.views.values.first { $0.accessibilityIdentifier == "guide" }
-      let title = (guide as? LinkTextControl)?.label.attributedText
+      let title = (guide as? TextControl)?.label.attributedText
       let base =
         title?.string == "Park guide"
         ? title?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor : nil
@@ -918,6 +1067,10 @@ final class AppearanceChecks {
           }
         }
       }
+      for id in host.views.keys where host.layers[id] == nil {
+        guard let layer = host.directBoxPaint(id), layer.superlayer != nil else { continue }
+        read(snapshot.name(id), layer.backgroundColor)
+      }
       samples[stage] = reads
     }
     window.overrideUserInterfaceStyle = .light
@@ -1025,7 +1178,9 @@ final class AppearanceChecks {
     #endif
     for id in snapshot.all {
       let name = snapshot.name(id)
-      let mounted = name == "Clipped content" ? host.views[id]?.layer : host.layers[id]
+      let mounted =
+        name == "Clipped content"
+        ? host.views[id]?.layer : host.layers[id] ?? host.directBoxPaint(id)
       if let layer = mounted,
         !name.isEmpty, layer.superlayer != nil
       {
@@ -1075,6 +1230,10 @@ final class AppearanceChecks {
         let previous = mountedPaintLayers()
         let started = CACurrentMediaTime()
         for id in repeated.prefix(count) {
+          // Exercise layer reuse on repaint even when the style inputs are identical.
+          if let layer = host.layers[id] {
+            host.paintCache.removeValue(forKey: ObjectIdentifier(layer))
+          }
           host.style(id)
           if host.seeded("replaces-mounted-paint-root"), let original = host.layers[id],
             let parent = original.superlayer
@@ -1137,6 +1296,11 @@ final class AppearanceChecks {
 
 #if APPEARANCE
   extension SessionView {
+    func directBoxPaint(_ id: UInt32) -> CALayer? {
+      guard let box = views[id] as? SceneBox, box.layer.backgroundColor != nil else { return nil }
+      return box.layer
+    }
+
     #if DEVELOPMENT
       func paintLayers(_ roots: [CALayer]) -> [CALayer] {
         var pending = roots
@@ -1152,7 +1316,8 @@ final class AppearanceChecks {
       }
 
       func paintCensus(_ roots: [CALayer]) -> [String: Int] {
-        let painted = Set(layers.values.map(ObjectIdentifier.init))
+        var painted = Set(layers.values.map(ObjectIdentifier.init))
+        painted.formUnion(views.keys.compactMap(directBoxPaint).map(ObjectIdentifier.init))
         let clipped = Set(
           views.compactMap { (id, view) -> ObjectIdentifier? in
             let clip: ExactSceneClipRect? = snapshot?.row(id, .cliprect)

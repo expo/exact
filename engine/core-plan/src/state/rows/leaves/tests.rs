@@ -4,13 +4,20 @@ use crate::state::work_tests::allocation_work;
 
 #[test]
 fn projected_numeric_updates_share_storage_across_rows() {
-    fn sample(n: usize, seed: bool) -> (usize, usize) {
+    fn sample(n: usize, seed: bool, prepared: bool) -> (usize, usize) {
         let items = (1..=n)
-            .map(|i| i.to_string())
+            .map(|i| format!("Row(id={i}, size={i})"))
             .collect::<Vec<_>>()
             .join(", ");
+        let (left, top, expected) = if prepared {
+            ("shift(t, r.size)", "shift(t, r.id) * 2", (4, 8))
+        } else {
+            ("r.id + t", "r.id - t", (2, -2))
+        };
         let source = format!(
-            r#"component App:
+            r#"type Row = {{ id: number, size: number }}
+fn shift(clock: number, size: number) -> number = clock > 2 ? 0.5 : floor((clock + size) * 2)
+component App:
   state t = 0
   task animate mount:
     every(8, advance)
@@ -19,8 +26,8 @@ fn projected_numeric_updates_share_storage_across_rows() {
   derive data = [{items}]
   view:
     column(width=800, height=600, position="relative", overflow="hidden"):
-      for i in data key=i:
-        box(position="absolute", left=i + t, top=i - t, width=i, height=14)
+      for r in data key=r.id:
+        box(position="absolute", left={left}, top={top}, width=r.id, height=14)
 "#
         );
         let plan = Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap();
@@ -36,17 +43,51 @@ fn projected_numeric_updates_share_storage_across_rows() {
             let (revision, offsets) = s.presentation_offsets().unwrap();
             assert_eq!(revision, 2);
             assert_eq!(offsets.len(), n);
-            assert!(offsets.iter().all(|&(_, x, y)| (x, y) == (2, -2)));
+            assert!(offsets.iter().all(|&(_, x, y)| (x, y) == expected));
         }
         work
     }
-    for seed in [false, true] {
-        let small = sample(8, seed);
-        let large = sample(256, seed);
-        eprintln!("seed={seed} allocations and bytes {small:?} {large:?}");
-        assert_eq!(large.0 <= small.0 + 4, !seed);
-        assert_eq!(large.1 <= small.1 + 32 * 248, !seed);
+    for (prepared, bytes) in [(false, 32), (true, size_of::<Position>())] {
+        for seed in [false, true] {
+            let small = sample(8, seed, prepared);
+            let large = sample(256, seed, prepared);
+            eprintln!("prepared={prepared} seed={seed} allocations and bytes {small:?} {large:?}");
+            assert_eq!(large.0 <= small.0 + 4, !seed);
+            assert_eq!(large.1 <= small.1 + bytes * 248, !seed);
+        }
     }
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn projected_work_stops_at_the_first_nonnumeric_position() {
+    let count = |left, top| {
+        let source = format!(
+            r#"type Row = {{ id: number, end: string }}
+component App:
+  state t = 0
+  task animate mount:
+    every(8, advance)
+  action advance():
+    t = t + 1
+  derive data = [Row(id=1, end="auto")]
+  view:
+    column(width=160, height=100, position="relative", overflow="hidden"):
+      for r in data key=r.id:
+        box(position="absolute", left={left}, top={top}, width=2, height=2)
+"#
+        );
+        let plan = Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap();
+        let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+        s.project_positions(|id| Some(id.slot)).unwrap();
+        let before = s.core().table_work().read();
+        s.action(ActionsId(0), &[]).unwrap();
+        assert!(s.presentation_offsets().is_none());
+        s.core().table_work().read().bindings_run - before.bindings_run
+    };
+    let mixed = "(t == 0 ? floor((r.id + 1) * 2 + 2 + r.id) : r.end)";
+    let numeric = "(t == 0 ? floor((r.id + 1) * 2 + 2 + r.id) : r.id)";
+    assert_eq!(count(mixed, numeric) + 1, count(numeric, mixed));
 }
 
 #[test]
@@ -469,8 +510,15 @@ fn sibling_nested_keyed_groups_preserve_field_caches_and_reset_every_box() {
 }
 
 #[test]
-fn near_limit_translation_overflow_reports_same_binding_as_ordinary_render() {
-    let source = r#"component App
+fn late_field_overflow_reports_same_binding_as_ordinary_render() {
+    for leaf in ["box width=12 height=12 translate=t", "text t height=12"] {
+        check_late_overflow(leaf);
+    }
+}
+
+fn check_late_overflow(leaf: &str) {
+    let source = format!(
+        r#"component App
   state t = "1px 2px"
   state items = [0]
   action grow(v: string)
@@ -481,13 +529,13 @@ fn near_limit_translation_overflow_reports_same_binding_as_ordinary_render() {
   view
     column
       for i in items key=i
-        box width=12 height=12 translate=t testId="overflow-sentinel-tag"
-"#;
-    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+        {leaf} testId="overflow-sentinel-tag"
+"#
+    );
+    let plan = Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap();
     let mut incremental = crate::boot(&plan, 1, Default::default()).unwrap();
     let mut ordinary = crate::boot(&plan, 2, Default::default()).unwrap();
-    // Occurrence budget before bindings is 18 bytes; `translate=t` fits under MAX_STRING
-    // and the trailing literal `testId` (21 bytes) crosses it.
+    // With 18 bytes of path, the value fits until the trailing name is charged.
     let near = Value::str(&" ".repeat(exact_plan::strings::MAX_STRING - 25));
     let before = rows_charge(&mut incremental).0;
     #[cfg(debug_assertions)]
@@ -963,6 +1011,211 @@ fn keyed_label_updates_validate_the_batch_and_keep_duplicate_order() {
         assert_eq!(
             rows.row(id).unwrap().fields()[1],
             Scalar::Utf8(expected.into())
+        );
+    }
+}
+
+#[test]
+fn fixed_label_styles_keep_their_fields_across_changed_reads_and_refusal() {
+    let source = r#"component App
+  state choose = false
+  state left = 1
+  state right = 1
+  action flip
+    choose = !choose
+  action grow
+    right = 100
+  action bump
+    left = 2
+  view
+    column
+      for i in [1, 3, 2] key=(i % 2)
+        text ((choose ? right : left) + i).toString() height=28 font-size=16
+"#;
+    let p = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut links = crate::DYNAMIC;
+    links.theme = None;
+    let mut session = crate::boot_selected(&p, 1, Default::default(), "/", 0., links).unwrap();
+    let before = installed_rows(&session).1.clone();
+    let ids = [1, 2, 3].map(|n| session.reader().node_at(n).unwrap().id);
+    let initial = rows_charge(&mut session).0;
+    let assert_labels = |s: &Session, labels: [&str; 3]| {
+        for (id, label) in ids.into_iter().zip(labels) {
+            assert_eq!(s.reader().get(id).unwrap().text, label);
+            assert_eq!(s.row_fields(id).len(), 2);
+            assert!(core::ptr::eq(s.row_fields(id), before.fields(id)));
+        }
+    };
+    #[cfg(debug_assertions)]
+    let evaluated = session.core().table_work().read().bindings_run;
+    session.action(ActionsId(0), &[]).unwrap();
+    assert_labels(&session, ["2", "4", "3"]);
+    #[cfg(debug_assertions)]
+    assert_eq!(
+        session.core().table_work().read().bindings_run - evaluated,
+        3
+    );
+    *rows_charge(&mut session).1 = initial + 5;
+    #[cfg(debug_assertions)]
+    let prior = session.retained();
+    assert!(session.action(ActionsId(1), &[]).is_err());
+    assert_eq!(rows_charge(&mut session).0, initial);
+    #[cfg(debug_assertions)]
+    assert_eq!(session.retained(), prior);
+    assert_labels(&session, ["2", "4", "3"]);
+    *rows_charge(&mut session).1 = initial + 6;
+    session.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(rows_charge(&mut session).0, initial + 6);
+    assert_labels(&session, ["101", "103", "102"]);
+    session.action(ActionsId(2), &[]).unwrap();
+    assert_labels(&session, ["101", "103", "102"]);
+    session.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(rows_charge(&mut session).0, initial);
+    assert_labels(&session, ["3", "5", "4"]);
+}
+
+#[test]
+fn fixed_label_styles_leave_the_identifier_binding_live() {
+    use exact_core::keyed::Scalar;
+    let source = r#"component App
+  state tick = 7
+  action bump
+    tick = tick + 1
+  view
+    column
+      for i in [1, 2] key=i
+        text tick.toString() height=28 font-size=16 testId=(tick + i).toString()
+"#;
+    let p = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut links = crate::DYNAMIC;
+    links.theme = None;
+    let mut s = crate::boot_selected(&p, 1, Default::default(), "/", 0., links).unwrap();
+    let parent = s.reader().node_at(0).unwrap().id;
+    for tick in [8, 9] {
+        s.action(ActionsId(0), &[]).unwrap();
+        let rows = s.core().collection(parent).unwrap();
+        for i in [1, 2] {
+            let node = s.reader().node_at(i).unwrap();
+            assert_eq!(node.text, tick.to_string().as_str());
+            let fields = rows.row(node.id).unwrap().fields();
+            assert_eq!(fields[3], Scalar::Utf8((tick + i).to_string()));
+        }
+    }
+}
+
+#[test]
+fn label_receipts_validate_the_whole_batch_before_using_keys() {
+    use exact_core::keyed::{tree::update_labels, Scalar};
+    let source = r#"component App
+  view
+    column
+      for i in range(2) key=i
+        text "old"
+"#;
+    let p = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut s = crate::boot(&p, 1, Default::default()).unwrap();
+    let parent = s.reader().node_at(0).unwrap().id;
+    let rows = s.core.collection(parent).unwrap();
+    let base = rows.base();
+    let id = rows.iter().next().unwrap();
+    let Some(Scalar::Utf8(key)) = rows.row(id).unwrap().key(0).cloned() else {
+        panic!("row key");
+    };
+    let declaration = s.core.declaration(id).unwrap();
+    for (last, rollback) in [
+        ("other", false),
+        (key.as_str(), true),
+        (key.as_str(), false),
+    ] {
+        let stale = last != key;
+        let result = s.core.turn(|turn| {
+            let mut edits = [
+                (id, key.clone(), Some(Value::from("a"))),
+                (id, last.into(), Some(Value::from("b"))),
+            ];
+            let accepted = update_labels(turn, parent, declaration, &mut edits, Value::text)?;
+            assert_eq!(accepted, !stale);
+            if stale {
+                assert_eq!(turn.collection(parent).unwrap().base(), base);
+                assert_eq!(edits[0].1, key, "fallback lost the first key");
+            }
+            if rollback {
+                return Err(CoreFault::InvalidPlan);
+            }
+            Ok(())
+        });
+        assert_eq!(result.is_err(), rollback);
+        let changed = !stale && !rollback;
+        assert_eq!(
+            s.reader().node_at(1).unwrap().text,
+            if changed { "b" } else { "old" }
+        );
+        assert_eq!(
+            s.core.collection(parent).unwrap().base().version,
+            base.version + u64::from(changed)
+        );
+    }
+}
+
+#[test]
+fn live_labels_keep_item_fields_and_charge_only_the_text_difference() {
+    let source = r#"component App
+  state price = "9"
+  state seen = ""
+  action quote(value: string)
+    seen = `${seen}${price}`
+    price = value
+  view
+    column
+      for size in [14, 16, 20] key=size
+        text price font-size=size height=(size + 8) aria-label=`Size ${size}`
+"#;
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+    let before = installed_rows(&s).1.clone();
+    let charge = rows_charge(&mut s).0;
+    for (price, seen) in [("10", "9"), ("", "910"), ("三", "910"), ("7", "910三")] {
+        let start = s.core().table_work().read();
+        s.action(ActionsId(0), &[Value::str(price)]).unwrap();
+        assert_eq!(s.slot(SlotsId(1)).unwrap().text(), seen);
+        assert_eq!(rows_charge(&mut s).0, charge - 3 + 3 * price.len());
+        for i in 1..=3 {
+            let node = s.reader().node_at(i).unwrap();
+            assert_eq!(node.text, price);
+            let held = before.fields(node.id);
+            assert!(!held.is_empty());
+            assert!(core::ptr::eq(held, s.row_fields(node.id)));
+        }
+        let end = s.core().table_work().read();
+        assert_eq!(end.rows_rendered, start.rows_rendered);
+        if cfg!(debug_assertions) {
+            assert_eq!(end.bindings_run - start.bindings_run, 3);
+        }
+    }
+}
+
+#[test]
+fn a_refused_label_keeps_the_row_name_and_recovers() {
+    let source = r#"component App
+  state caption = "one"
+  action change(value: string)
+    caption = value
+  view
+    column
+      for i in [3] key=i
+        text `#${caption}` testId=`item-${i}`
+"#;
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+    let parent = s.reader().node_at(0).unwrap().id;
+    let id = s.reader().node_at(1).unwrap().id;
+    let full = "x".repeat(exact_plan::strings::MAX_STRING);
+    for (input, expected) in [("two", "#two"), (full.as_str(), ""), ("last", "#last")] {
+        s.action(ActionsId(0), &[Value::str(input)]).unwrap();
+        assert_eq!(s.reader().get(id).unwrap().text, expected);
+        assert_eq!(
+            exact_core::keyed::text::role(s.core(), parent, id),
+            Some((!expected.is_empty(), Some("item-3")))
         );
     }
 }

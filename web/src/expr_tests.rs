@@ -1,11 +1,8 @@
-//! Every expression operation and standard function against the runner. The
-//! cases come from the table (`expr.rs`): each lowered row has fixture
-//! expressions over the rows of `apps/web-fixture/expr/rows.json`, whose
-//! operands carry the edges the runner defines (empty lists and strings,
-//! negative zero, negative and fractional indices, text that does not parse,
-//! astral characters, results that are not finite). The fixture is generated
-//! here and checked in as `apps/web-fixture/expr/app.contract`. Day labels use
-//! the same rows on a separate page so their bytes are measured independently.
+//! Compare every lowered operation and standard function with the runner.
+//! The table in `expr.rs` drives `apps/web-fixture/expr/app.contract` over
+//! rows with empty lists and strings, negative zero, fractional and negative
+//! indices, invalid numbers, astral characters and nonfinite results.
+//! Day labels use the same rows on a separate page to measure their bytes.
 //! Bun and Chrome run the published scripts and compare the displayed texts
 //! with the hostless engine's. `web/tests/expr-browser.test.mjs` records the
 //! original page's hash and texts in `web/tests/expr-chrome.json`.
@@ -747,8 +744,7 @@ fn the_fixture_is_generated_from_the_table() {
     );
 }
 
-fn reached(source: &str) -> Vec<exact_plan::bytecode::Instruction> {
-    let plan = contract::compile(source).unwrap_or_else(|e| panic!("the fixture compiles: {e:?}"));
+fn reached(plan: exact_plan::Plan) -> Vec<exact_plan::bytecode::Instruction> {
     let plan = crate::plan::Plan::new(&plan);
     crate::active::walk(
         &plan,
@@ -765,10 +761,16 @@ fn reached(source: &str) -> Vec<exact_plan::bytecode::Instruction> {
 fn every_lowered_row_presents_what_the_runner_presents() {
     let source = source();
     let mut failures = vec![];
-    let mut instructions = reached(&source);
-    instructions.extend(reached(&days::source()));
-    instructions.extend(reached(days::TIMESTAMP_BUTTON));
-    instructions.extend(reached(crate::regressions_tests::DECIMAL_COUNTER));
+    let texts = repository().join("apps/web-fixture/texts/app.contract");
+    let mut instructions = reached(contract::compile_path(&texts).unwrap());
+    let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
+    add(&source);
+    add(&days::calendar().0);
+    add(days::CALENDAR_ADD);
+    add(&days::source());
+    add(days::TIMESTAMP_BUTTON);
+    add(&days::offsets());
+    add(crate::regressions_tests::DECIMAL_COUNTER);
     let ops: Vec<_> = Opcode::ALL
         .iter()
         .map(|o| O(*o))
@@ -901,24 +903,11 @@ fn seeded_wrong_lowerings_and_an_unused_helper_are_refused() {
     );
 }
 
-fn helper_rows() -> [(&'static str, &'static str); 13] {
-    use super::expr::Helper::*;
-    [
-        ("equal", Equal),
-        ("$slice", Slice),
-        ("$num", Number),
-        ("$parsed", Parsed),
-        ("$fixed", Fixed),
-        ("$decimal", Decimal),
-        ("$styled", Styled),
-        ("$range", Range),
-        ("$time", Time),
-        ("$date", Date),
-        ("$day", Day),
-        ("$sort", Sort),
-        ("$escapeHtml", EscapeHtml),
-    ]
-    .map(|(name, helper)| (name, helper.source()))
+fn helper_rows() -> Vec<(&'static str, &'static str)> {
+    super::expr::Helper::ALL
+        .iter()
+        .filter_map(|h| h.example().map(|(name, _)| (name, h.source())))
+        .collect()
 }
 
 /// The helpers a page defines and never calls outside their definitions.
@@ -982,6 +971,7 @@ fn expr_cases_for_the_browser() {
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
+        "offsets": days::offset_pages(),
         "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},
     });
     std::fs::write(std::env::var("EXACT_EXPR_CASES").unwrap(), out.to_string()).unwrap();
@@ -989,7 +979,7 @@ fn expr_cases_for_the_browser() {
 
 /// The fixture page's bytes against its row in `web/ratchets/`: growth
 /// fails, so a lowering or helper that grows every page that reaches it is seen.
-fn bytes(fixture: &str, html: &str) -> Vec<String> {
+pub(crate) fn bytes(fixture: &str, html: &str) -> Vec<String> {
     use std::io::Write;
     let script: String = html
         .split("<script>")
@@ -1179,9 +1169,9 @@ fn only_state_access_needs_the_page_slot_numbers() {
     let label = texts.next().unwrap().expr;
     let value = texts.next().unwrap().expr;
     assert_eq!(crate::expr::expr(&plan, label).unwrap(), r#""Counter""#);
-    assert!(plan.facts.slots.get().is_none());
+    assert!(plan.facts.reached.get().is_none());
     assert!(crate::expr::expr(&plan, value).unwrap().contains("s0"));
-    assert_eq!(plan.facts.slots.get().unwrap(), &[0]);
+    assert_eq!(plan.facts.reached.get().unwrap().slots, [0]);
 }
 
 #[test]
@@ -1206,7 +1196,7 @@ fn slot_numbers_follow_shared_initializers_and_skip_unread_state() {
     builder.derive("total", number, body);
     let compiled = builder.finish().unwrap();
     let plan = crate::plan::Plan::new(&compiled);
-    assert_eq!(crate::active::reached(&plan), [seed.0, left.0, right.0]);
+    assert_eq!(crate::resource::slots(&plan), [seed.0, left.0, right.0]);
 }
 
 #[test]
@@ -1425,7 +1415,7 @@ if (visits.join() !== '0,1,2,3') throw Error('order');
 const $rangeLimit={limit},$range={helper}}};
 function sheet(p0) {{
     let s0;
-    const write=(id,v)=>{{if(id!==0)throw Error('slot');s0=v;}},finite=v=>v;
+    const write=(id,v)=>{{if(id!==0)throw Error('slot');s0=v;}},finite=v=>v,$finite=finite;
     {rows}
     return s0;
 }}

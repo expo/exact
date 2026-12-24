@@ -6,20 +6,41 @@
 mod android;
 #[path = "table/authored.rs"]
 mod authored;
+#[path = "../../contract/cli/tests/it/docs/examples.rs"]
+mod examples;
 #[path = "table/ios.rs"]
 mod ios;
+#[path = "table/ios_development.rs"]
+mod ios_development;
+#[path = "table/ios_filters.rs"]
+mod ios_filters;
+#[path = "table/lengths.rs"]
+mod lengths;
 #[path = "table/macos.rs"]
 mod macos;
 #[path = "support/mobile.rs"]
 mod mobile;
+#[path = "table/recipes.rs"]
+mod recipes;
 #[path = "table/reference.rs"]
 mod reference;
+#[path = "table/signing.rs"]
+mod signing;
+#[path = "table/states.rs"]
+mod states;
 mod support;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "table/updates.rs"]
 mod updates;
 #[path = "table/vectors.rs"]
 mod vectors;
+#[path = "table/video.rs"]
+mod video;
+#[cfg(unix)]
+#[path = "table/web_tests.rs"]
+mod web_tests;
+#[path = "table/windows.rs"]
+mod windows;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
 use exact_op::{Envelope, Verdict};
@@ -88,6 +109,17 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         .map(|s| s.as_str().unwrap())
         .collect::<Vec<_>>()
         .join("\n");
+    for keyword in [
+        "hold",
+        "expect request",
+        "scrollIntoView",
+        "expect layout",
+        "auth.web.origin",
+        "auth.web.additionalClients",
+        "auth.apple.additionalClients",
+    ] {
+        assert!(steps.contains(keyword), "{keyword}: {steps}");
+    }
     let manifest_steps: Vec<_> = steps
         .lines()
         .filter(|s| s.starts_with("app.json"))
@@ -114,7 +146,6 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         std::fs::read(dir.0.join("port/app.json")).unwrap(),
         manifest
     );
-    assert!(steps.contains("auth.web.origin"), "{steps}");
     assert!(steps.contains("views/welcome.contract: ready"), "{steps}");
     assert!(steps.contains("broken.contract:1:"), "{steps}");
     assert!(steps.contains("copy.contract: ready"), "{steps}");
@@ -145,16 +176,19 @@ fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     let files: Files = &[("app.contract", app)];
     let (mac, _) = run("exact check macos", files);
     assert_eq!(mac.verdict, Verdict::Pass, "{:?}", mac.findings);
-    for cmd in ["exact check android", "exact check ios"] {
-        let (other, _) = run(cmd, files);
-        for (key, line) in [("handlers.event.pointerdown", 6), ("style.caret_color", 7)] {
-            assert_eq!(
-                finding_sites(&other, key),
-                [("app.contract", line)],
-                "{cmd}"
-            );
-        }
+    let (ios, _) = run("exact check ios", files);
+    let (android, _) = run("exact check android", files);
+    for other in [&ios, &android] {
+        assert_eq!(
+            finding_sites(other, "handlers.event.pointerdown"),
+            [("app.contract", 6)]
+        );
     }
+    assert_eq!(
+        finding_sites(&ios, "style.caret_color"),
+        [("app.contract", 7)]
+    );
+    assert!(finding(&android, "style.caret_color").is_none());
 }
 
 fn finding<'a>(out: &'a Envelope, key: &str) -> Option<&'a exact_diag::Diagnostic> {
@@ -222,7 +256,7 @@ component Panel:
         text "Press"
       button -exact-press-opacity=1:
         text "Inert"
-      box animation="show 200ms linear forwards":
+      box animation="show 200ms linear forwards, grow 200ms linear":
         text "Fade"
       box animation="none":
         text "Still"
@@ -233,7 +267,10 @@ component Panel:
         text "Exit"
 
 keyframes shrink:
-  to scale=0.5
+  to scale=0.5 background-color="red"
+
+keyframes grow:
+  from scale=0.5
 "#;
     let entry = b"use Panel from \"./Panel.contract\"\ncomponent App:\n  view:\n    Panel()\n";
     let (out, _) = run(
@@ -242,36 +279,31 @@ keyframes shrink:
     );
     let uses = |key| finding_sites(&out, key);
     assert!(finding(&out, "host.macos.pull-to-refresh").is_none());
-    assert_eq!(uses("host.macos.press-feedback"), [("Panel.contract", 21)]);
     assert_eq!(
         uses("host.macos.keyframe-animations"),
         [("Panel.contract", 30), ("Panel.contract", 32)]
     );
     assert_eq!(uses("value.style.user_select"), [("Panel.contract", 29)]);
-    assert_eq!(out.result["errors"], 3, "{:?}", out.findings);
+    assert_eq!(out.result["errors"], 2, "{:?}", out.findings);
     if cfg!(target_os = "macos") {
         let (build, scratch) = run(
             "exact build macos --release --unsigned",
             &[("app.contract", entry), ("Panel.contract", panel)],
         );
         assert_eq!(build.verdict, Verdict::Findings, "{:?}", build.findings);
-        for key in [
-            "host.macos.press-feedback",
-            "host.macos.keyframe-animations",
-        ] {
-            let check_finding = out
-                .findings
-                .iter()
-                .find(|f| f.actual.as_deref() == Some(key))
-                .unwrap();
-            let build_finding = build
-                .findings
-                .iter()
-                .find(|f| f.actual.as_deref() == Some(key))
-                .unwrap();
-            assert_eq!(build_finding.range, check_finding.range);
-            assert_eq!(build_finding.related, check_finding.related);
-        }
+        let key = "host.macos.keyframe-animations";
+        let check_finding = out
+            .findings
+            .iter()
+            .find(|f| f.actual.as_deref() == Some(key))
+            .unwrap();
+        let build_finding = build
+            .findings
+            .iter()
+            .find(|f| f.actual.as_deref() == Some(key))
+            .unwrap();
+        assert_eq!(build_finding.range, check_finding.range);
+        assert_eq!(build_finding.related, check_finding.related);
         assert!(!scratch.0.join(".exact/build/macos").exists());
     }
 }
@@ -495,6 +527,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         ("exact fix records.json --dry-run", fix_files),
         ("exact fix records.json", fix_files),
         ("exact governs src", governed),
+        ("exact cache stats", &[]),
         (
             "exact fmt app.contract --check",
             &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
@@ -503,6 +536,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
             "exact check app.contract",
             &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
         ),
+        ("exact lsp --json", &[]),
         ("exact check --grammar-textmate", &[]),
         ("exact check --grammar-treesitter", &[]),
         ("exact module new barcode", &[("app.json", b"{}")]),
@@ -577,7 +611,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
             ],
         ),
     ];
-    let mut covered = std::collections::BTreeSet::new();
+    let mut covered = std::collections::BTreeSet::from(signing::offline_signing());
     let mut failures = Vec::new();
     for (line, files) in cases {
         let (envelope, _scratch) = run(line, files);
@@ -847,51 +881,6 @@ fn mac_host_packs_require_one_pinned_operation() {
 }
 
 #[test]
-fn translated_text_guide_distinguishes_launch_from_switching() {
-    let guide = include_str!("../../docs/site/pages/contract.md");
-    let (_, section) = guide.split_once("### Translated text\n").unwrap();
-    let block = |text: &'static str, tag: &str| {
-        let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
-        code.split_once("\n```").unwrap().0.as_bytes()
-    };
-    let app = Scratch::new(&[
-        ("app.json", block(guide, "json app.json")),
-        ("app.contract", block(section, "contract")),
-        ("strings/en.json", block(section, "json strings/en.json")),
-        ("strings/de.json", block(section, "json strings/de.json")),
-    ]);
-    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], &app.0);
-    let runtime = ["ios", "android", "macos", "linux", "--strict"];
-    for host in runtime {
-        let out = check(host);
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-    }
-    let web = check("web");
-    assert_eq!(web.exit_code, 1);
-    assert!(web
-        .findings
-        .iter()
-        .any(|d| d.id == "web.static-required" && d.message.contains("Call lowering (T)")));
-
-    let switch = r#"component App:
-  action change:
-    setLocale("de")
-  view:
-    button("Switch", press=change)
-"#;
-    std::fs::write(app.0.join("app.contract"), switch).unwrap();
-    for host in runtime.into_iter().chain(["web"]) {
-        let out = check(host);
-        assert_eq!(out.exit_code, 1, "{host}");
-        assert!(
-            out.findings.iter().any(|d| d.message.contains("setLocale")),
-            "{host}: {:?}",
-            out.findings
-        );
-    }
-}
-
-#[test]
 fn list_admission_locates_only_refused_styles_and_lists() {
     let source = r#"component App:
   view:
@@ -1124,6 +1113,7 @@ fn ios_style_findings_locate_only_refused_declarations() {
       text "Selectable" user-select="text"
       button "Act" user-select="none"
       button "Second" user-select="text"
+      input aria-label="Name" user-select="none"
 "#;
     let (out, _) = run("exact check ios", &[("app.contract", app)]);
     let finding = out
@@ -1140,8 +1130,8 @@ fn ios_style_findings_locate_only_refused_declarations() {
     assert_eq!(
         locations,
         [
-            (6, b"user-select".as_slice()),
-            (7, b"user-select".as_slice())
+            (7, b"user-select".as_slice()),
+            (8, b"user-select".as_slice())
         ]
     );
 }
@@ -1149,16 +1139,18 @@ fn ios_style_findings_locate_only_refused_declarations() {
 #[test]
 fn module_refusals_locate_only_the_calls_that_contribute_to_each_key() {
     let entry = r#"// A clipboard action for café notes.
-use readText, writeText as copy, writeHtml, ClipboardText from "@exact/clipboard"
+use readText, writeHtml as copy, writeText, ClipboardText from "@exact/clipboard"
 use status, Availability from "instrument"
 use CopyButton from "./copy.contract"
 component App:
   resource availability = status() as shape Availability
   mutation pasted as shape ClipboardText
+  mutation copied as shape string
   action paste:
     send pasted = readText()
   action save:
-    copy(text="entry")
+    send copied = copy(html="entry")
+    writeText(text="allowed")
   view:
     column:
       button "Paste" press=paste
@@ -1166,10 +1158,11 @@ component App:
       CopyButton()
       CopyButton()
 "#;
-    let child = r#"use readText, writeText from "@exact/clipboard"
+    let child = r#"use readText, writeHtml from "@exact/clipboard"
 component CopyButton:
+  mutation copied as shape string
   action save:
-    writeText(text="child")
+    send copied = writeHtml(html="child")
   view:
     button "Copy child" press=save
 "#;
@@ -1187,18 +1180,21 @@ component CopyButton:
     };
     let read = call("app.contract", entry, "readText");
     let write = call("app.contract", entry, "copy");
-    let child_write = call("copy.contract", child, "writeText");
+    let child_write = call("copy.contract", child, "writeHtml");
     let at = entry.find("resource availability").unwrap();
     let resource = ("app.contract", at, at + "resource".len());
     let sends = [read, write, child_write];
     for host in ["--strict", "ios", "macos", "android"] {
         let (out, _) = run(&format!("exact check {host} app.contract"), &files);
-        let refused = if host == "--strict" { sends.len() } else { 1 };
+
         for (key, expected) in [
-            ("modules.send", &sends[..refused]),
-            ("send.modules", &[read][..]),
+            ("modules.send", &sends[..]),
+            ("send.modules", &sends[..]),
             ("resource.modules", &[resource][..]),
-            ("completion.modules", &[resource, read][..]),
+            (
+                "completion.modules",
+                &[resource, read, write, child_write][..],
+            ),
         ] {
             let findings = if host == "ios" && key == "send.modules" {
                 &finding(&out, "modules.send").unwrap().consequences

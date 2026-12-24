@@ -263,7 +263,7 @@ pub(crate) fn geometry(
             continue;
         }
         let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
-        for row in v.chunks_exact(36) {
+        for row in v.as_chunks::<36>().0 {
             for j in 0..3 {
                 let f = f32::from_le_bytes(row[j * 4..j * 4 + 4].try_into().expect("vertex"));
                 bounds[0][j] = bounds[0][j].min(f);
@@ -401,12 +401,11 @@ fn picture_path(path: &str, uri: &str) -> Result<String> {
     let mut bytes = uri.as_bytes().iter().copied();
     while let Some(b) = bytes.next() {
         if b == b'%' {
-            let hex = [
-                bytes.next().ok_or("truncated URI escape")?,
-                bytes.next().ok_or("truncated URI escape")?,
-            ];
-            let hex = std::str::from_utf8(&hex).map_err(|_| "invalid URI escape")?;
-            decoded.push(u8::from_str_radix(hex, 16).map_err(|_| "invalid URI escape")?);
+            let mut digit = || {
+                let digit = bytes.next().ok_or("truncated URI escape")?;
+                char::from(digit).to_digit(16).ok_or("invalid URI escape")
+            };
+            decoded.push((digit()? << 4 | digit()?) as u8);
         } else {
             decoded.push(b);
         }

@@ -2,14 +2,14 @@
 //! first-class typed AST, zero-silent-drop styles/@media/list/grid/chrome/a11y,
 //! shared view `let`, `out` retirement, hygienic `Outcome`, and zero-opcode exhaustive `match`.
 
-use crate::exact_runner::Kernel;
-use crate::exact_runner::{Event, FailureKind, Outcome, Response, Runner};
-use crate::{boot, text_of, view_id, EmptySource};
+use super::exact_runner::Kernel;
+use super::exact_runner::{Event, FailureKind, Outcome, Response, Runner};
+use super::{boot, text_of, view_id, EmptySource};
 use exact_kernel_style::{Display, PositionType, PropId, StyleId};
 use exact_plan::Plan;
 use std::path::{Path, PathBuf};
 
-fn temp_dir(name: &str) -> PathBuf {
+pub(super) fn temp_dir(name: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -323,6 +323,32 @@ component App:
 "#;
     let err = contract::compile(bad_with_style).unwrap_err();
     assert_eq!(err.id, "syntax-with-style-non-inherited", "{err}");
+}
+
+#[test]
+fn conditional_styles_keep_the_class_value_on_either_side() {
+    use exact_kernel_style::BoxSizing::{BorderBox, ContentBox};
+    let source = r#"
+style Base:
+  box-sizing="border-box"
+style Other:
+  box-sizing="content-box"
+style Pad:
+  min-height=40 padding="7px 0"
+component App:
+  state on = false
+  view:
+    column:
+      button("Select", class=Base, style=[on ? Base : Pad], testId="same")
+      column(class=Base, style=[!on ? Pad : Other], testId="omitted")
+      column(class=Base, style=[on ? Pad : Other], testId="override")
+"#;
+    let (_, r) = boot(source, EmptySource);
+    let sizing = |id| r.kernel().node(view_id(&r, id)).unwrap().style.box_sizing;
+    assert_eq!(
+        [sizing("same"), sizing("omitted"), sizing("override")],
+        [BorderBox, BorderBox, ContentBox]
+    );
 }
 
 /// `style=[cond ? A : B]` admits a host look both styles write alike, and refuses one they
@@ -1247,7 +1273,8 @@ component App:
         .expect("a width block reads the viewport");
     let fields: Vec<&str> = shape.fields.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(fields, ["width"], "only the width is read");
-    let (_plan, mut r) = boot(src, EmptySource);
+    let (plan, mut r) = boot(src, EmptySource);
+    exact_core_link::emit(&plan).expect("native links accept the synthesized viewport");
     for (width, card, narrow) in [
         (599.0, 0.2, 0.5),
         (600.0, 0.6, 1.0),
@@ -1362,18 +1389,37 @@ style Card:
     opacity=1
 component App:
   view:
-    text("card", class=Card, testId="card")
+    column:
+      text("card", class=Card, testId="card")
+      Badge(label="a")
+      Badge(label="b")
+component Badge(label: string):
+  view:
+    text(label, class=Card, testId=label)
 "#;
     let (plan, mut r) = boot(src, EmptySource);
     assert_eq!(plan.resources.len(), 1);
-    r.set_viewport(600.0, 800.0).unwrap();
-    for (reduced_motion, expected) in [(false, 0.6), (true, 1.0), (false, 0.6)] {
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 2);
+    for (width, reduced_motion, expected) in [
+        (599.0, false, 0.2),
+        (600.0, false, 0.6),
+        (600.0, true, 1.0),
+        (600.0, false, 0.6),
+    ] {
+        r.set_viewport(width, 800.0).unwrap();
         r.set_preferences(exact_plan_analysis::viewport::Preferences {
             reduced_motion,
             ..Default::default()
         })
         .unwrap();
-        assert_eq!(opacity(&r, "card"), expected);
+        for id in ["card", "a", "b"] {
+            assert_eq!(
+                opacity(&r, id),
+                expected,
+                "{id} at {width}, reduce={reduced_motion}"
+            );
+        }
     }
 }
 

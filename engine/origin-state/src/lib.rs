@@ -107,7 +107,8 @@ pub const RECOVERY: &str = "collection-recovery";
 #[derive(Clone, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub struct PortRefusal {
-    pub code: &'static str,
+    /// A domain refusal uses its reason as the code.
+    pub code: Option<&'static str>,
     pub message: String,
     pub reason: String,
 }
@@ -1166,7 +1167,7 @@ fn failure_value(code: &str, message: &str, reason: &str) -> Value {
 
 #[inline]
 fn refusal_value(why: &PortRefusal) -> Value {
-    failure_value(why.code, &why.message, &why.reason)
+    failure_value(why.code.unwrap_or(&why.reason), &why.message, &why.reason)
 }
 
 #[cfg(test)]
@@ -1215,7 +1216,7 @@ mod seeded_tests {
             pending: SlotsId(1),
             current: SlotsId(2),
             failure: SlotsId(3),
-            sites: vec![],
+            sites: Default::default(),
             entities: vec![],
             served: None,
         };

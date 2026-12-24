@@ -61,9 +61,11 @@ pub(crate) fn load_admitted(
 }
 
 fn has_manifest_refusal(diagnostics: &[PreflightDiagnostic]) -> bool {
-    diagnostics
-        .iter()
-        .any(|issue| !issue.pointer.is_empty() || issue.code.starts_with("manifest-"))
+    diagnostics.iter().any(|issue| {
+        !issue.pointer.is_empty()
+            || issue.code.starts_with("manifest-")
+            || issue.source_span().is_some()
+    })
 }
 
 fn finish_admission(mut loader: Loader<'_, '_>, path: &Path, refused: &mut Refused) -> Loaded {
@@ -345,6 +347,44 @@ impl Loader<'_, '_> {
                 ),
             );
         }
+        if let Err(reason) =
+            manifest.admit_data_actor(matches!(target, None | Some("ios" | "macos")), true)
+        {
+            issues.add("contract-module-target-unsupported", "/dataActor", reason);
+        }
+        if let Some(host) =
+            target.filter(|h| *h != "ios" && manifest.json.get("controls").is_some())
+        {
+            issues.add(
+                "contract-module-target-unsupported",
+                "/controls",
+                format!("Remove controls for {host}. Recording controls require a standalone iOS development build."),
+            );
+        }
+        if let Some(host) = target.filter(|host| *host != "ios") {
+            if manifest.json["alternate_icons"]
+                .as_array()
+                .is_some_and(|sets| !sets.is_empty())
+            {
+                issues.add(
+                    "contract-module-target-unsupported",
+                    "/alternate_icons",
+                    format!("Remove alternate_icons for {host} or build for iOS."),
+                );
+            }
+        }
+        if let Some(host) = target.filter(|_| manifest.frame_health_core()) {
+            let minimum = manifest.json["host"]["ios"]["minimumOS"]
+                .as_str()
+                .and_then(|version| version.split('.').next()?.parse::<u32>().ok());
+            if host != "ios" || minimum.is_none_or(|major| major < 18) {
+                issues.add(
+                    "contract-module-target-unsupported",
+                    "/frame_health/mode",
+                    format!("Cannot collect frame_health on {host} with this manifest. Set frame_health.mode to \"off\" or build for iOS with host.ios.minimumOS of 18.0 or later."),
+                );
+            }
+        }
         if let (Some("ios"), Some(parts)) = (target, manifest.json["launch"].as_array()) {
             for (index, part) in parts.iter().enumerate() {
                 let Some(name) = part.as_str() else { continue };
@@ -532,6 +572,24 @@ impl Loader<'_, '_> {
         }
         self.check_local_tags(&manifest);
         let own = self.packages(&calls);
+        // A collection selects its own engine before the native call providers bind.
+        use exact_module_schema::local::browser;
+        if let Some(host @ ("ios" | "macos" | "android")) = target {
+            if let Some((_, reader)) = own.iter().find(|(_, p)| p.name == browser::PACKAGE_ID) {
+                let world = host != "android"
+                    && manifest.json["worlds"]
+                        .as_object()
+                        .is_some_and(|w| !w.is_empty());
+                let collection = self.units.iter().any(|u| !u.file.collections().is_empty());
+                if (world || collection) && reader.operations.contains_key(browser::OPEN) {
+                    let feature = if collection { "collections" } else { "worlds" };
+                    issues.named(
+                        "contract-module-target-unsupported", "/packages", reader.name,
+                        format!("Use openBrowser from {} on {host} in a standalone app without {feature}.", reader.name),
+                    );
+                }
+            }
+        }
         // Each loaded interface's web provider is selected once: admission
         // checks its requirements and the package record keeps the same one.
         let own_providers = crate::module_targets::source_web_providers(
@@ -612,6 +670,7 @@ impl Loader<'_, '_> {
             }
         }
         check_packages(
+            app_root,
             &mut issues,
             &manifest,
             target,
@@ -677,7 +736,7 @@ impl Loader<'_, '_> {
             }
         }
         if let Some(module) = data_module.filter(|_| primary) {
-            if let Err(errors) = self.load_data_packages(module) {
+            if let Err(errors) = self.load_data_packages(module, target) {
                 self.edge_errors.extend(errors);
             }
         }

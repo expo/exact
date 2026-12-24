@@ -1,6 +1,9 @@
+//! The Hello linker and its Cargo wrapper require Unix. Windows builds the reference APK separately.
+#![cfg(unix)]
+
 // Share the private build and verification paths with the library.
 include!("../src/tool.rs");
-#[path = "../src/delivery_fixture.rs"]
+#[path = "fixtures/delivery.rs"]
 mod delivery_fixture;
 #[path = "fixtures/modules.rs"]
 mod modules_fixture;
@@ -559,7 +562,7 @@ fn hourly_builds_an_opted_in_hello_against_its_delivery_row() {
     let bootstrap = delivery.as_ref().unwrap().bootstrap.len() as u64;
     let inputs = build::Inputs {
         app: &source,
-        ceiling: ledger.delivery_ceiling(),
+        ceiling: ledger.hello_delivery.ceiling,
         delivery,
         modules: Vec::new(),
     };
@@ -567,12 +570,12 @@ fn hourly_builds_an_opted_in_hello_against_its_delivery_row() {
         Product::Hello,
         scratch.path(),
         inputs,
-        |workspace, sdk, plan| build::link_hello_with(workspace, sdk, plan, true),
+        |workspace, sdk, plan| build::link_hello(workspace, sdk, plan, true),
     )
     .unwrap();
     println!("opted-in Hello {sizes:?}, bootstrap {bootstrap} B");
-    check_measured(sizes, ledger.delivery_measured()).unwrap();
-    assert!(sizes.check(ledger.ceiling(Product::Hello)).is_err());
+    check_measured(sizes, ledger.hello_delivery.measured).unwrap();
+    assert!(sizes.check(ledger.row(Product::Hello).ceiling).is_err());
     assert!(
         sizes.plan > bootstrap,
         "the bootstrap is counted with the plan"
@@ -705,13 +708,13 @@ fn hourly_builds_and_verifies_both_apks() {
                 "the forced-table Cargo setting changed the signed plan"
             );
         }
-        let sizes =
-            verify::verify_apk(&sdk, &artifact, product, ledger.ceiling(product), false).unwrap();
+        let row = ledger.row(product);
+        let sizes = verify::verify_apk(&sdk, &artifact, product, row.ceiling, false).unwrap();
         assert!(
             output.trim_end().ends_with(&format!("{sizes:?}")),
             "{output}"
         );
-        check_measured(sizes, ledger.measured(product)).unwrap();
+        check_measured(sizes, row.measured).unwrap();
         if matches!(product, Product::Hello) {
             fs::remove_file(&messages).unwrap();
             cargo_plan_setting(&cargo_home, &wrong_plan, false);
@@ -749,7 +752,7 @@ fn hourly_builds_and_verifies_both_apks() {
                 zip_overhead: sizes.zip_overhead + 592,
                 ..sizes
             };
-            shifted.check(ledger.ceiling(product)).unwrap();
+            shifted.check(row.ceiling).unwrap();
             let refusal = check_measured(sizes, shifted).unwrap_err();
             assert!(
                 refusal.starts_with("library:") && refusal.contains(", zip_overhead:"),
@@ -775,7 +778,7 @@ fn hourly_builds_and_verifies_both_apks() {
             start.elapsed().as_secs_f64()
         );
         if matches!(product, Product::Reference) {
-            let ceiling = ledger.ceiling(product);
+            let ceiling = row.ceiling;
             let mut bytes = fs::read(&artifact).unwrap();
             let dex: Vec<_> = bytes
                 .windows(4)
@@ -798,7 +801,7 @@ fn hourly_builds_and_verifies_both_apks() {
     let verified = fs::read(&hello).unwrap();
     let shipped = || build::Inputs {
         app: Path::new("apps/hello/app.contract"),
-        ceiling: ledger.ceiling(Product::Hello),
+        ceiling: ledger.row(Product::Hello).ceiling,
         delivery: None,
         modules: Vec::new(),
     };
@@ -816,7 +819,7 @@ fn hourly_builds_and_verifies_both_apks() {
         Product::Hello,
         scratch.path(),
         shipped(),
-        |workspace, sdk, _| build::link_hello(workspace, sdk, &wrong_plan),
+        |workspace, sdk, _| build::link_hello(workspace, sdk, &wrong_plan, false),
     )
     .unwrap_err();
     assert!(
@@ -844,7 +847,7 @@ fn hourly_builds_and_verifies_both_apks() {
         Product::Hello,
         scratch.path(),
         shipped(),
-        |workspace, sdk, _| build::link_hello(workspace, sdk, &routed),
+        |workspace, sdk, _| build::link_hello(workspace, sdk, &routed, false),
     )
     .unwrap_err();
     assert!(
@@ -854,7 +857,7 @@ fn hourly_builds_and_verifies_both_apks() {
     );
     assert_eq!(fs::read(&hello).unwrap(), verified);
     // Seed: a check against the plan handed to the link accepts the routed library.
-    let (_, messages) = build::link_hello(&workspace, &sdk, &routed).unwrap();
+    let (_, messages) = build::link_hello(&workspace, &sdk, &routed, false).unwrap();
     let routed_digest = {
         use sha2::{Digest, Sha256};
         format!("{:x}", Sha256::digest(fs::read(&routed).unwrap()))
@@ -897,6 +900,13 @@ fn hourly_builds_and_verifies_both_apks() {
         "the routed plan must link the checked router"
     );
     hello_symbols(&build::linked_symbols(&sdk, &core_library).unwrap()).unwrap();
+    let library = fs::read(&core_library).unwrap();
+    assert!(
+        !library
+            .windows(b"table.field_defaults".len())
+            .any(|s| s == b"table.field_defaults"),
+        "Hello linked the field default reader"
+    );
 
     let (library, fresh, _) = link_test_plan(&workspace, &sdk, &cache, &core);
     assert!(!fresh, "switching to the watched plan path must rebuild");
@@ -942,7 +952,7 @@ fn hourly_builds_and_verifies_both_apks() {
         &sdk,
         &cache,
         scratch.path(),
-        ledger.ceiling(Product::Hello),
+        ledger.row(Product::Hello).ceiling,
     );
     assert!(
         fs::read(hello).unwrap() == verified,
@@ -1058,4 +1068,70 @@ fn refuses_checkout_output_before_sdk_lookup_or_creation() {
         );
     }
     assert!(!link.join("new-output").exists());
+}
+
+#[test]
+fn viewport_scheme_selection_matches_the_plan_and_the_packaged_bridge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(app.join("app.json"), "{}").unwrap();
+    for (field, ty, reads) in [
+        ("safeAreaTop", "number", false),
+        ("prefersColorScheme", "string", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "type Media = {{ {field}: {ty} }}\ncomponent App:\n  resource vp = exactViewport() as shape Media\n  view:\n    text `${{vp.{field}}}`\n"
+        )).unwrap();
+        fs::write(app.join("app.plan"), plan.encode()).unwrap();
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
+            .current_dir(app)
+            .args(["stage-native-views", "app.plan", ".", "providers"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let flag = format!("viewport_scheme={}", u8::from(reads));
+        assert!(String::from_utf8(result.stdout)
+            .unwrap()
+            .lines()
+            .any(|s| s == flag));
+        let host = windows_host::Features::for_plan(&plan);
+        let kotlin =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid/app/src/main/java/exact/android");
+        let sources = host.kotlin_sources(&kotlin, app).unwrap();
+        assert_eq!(
+            sources.contains(&kotlin.join("scheme/WindowScheme.kt")),
+            reads
+        );
+        assert_eq!(
+            sources.contains(&kotlin.join("WindowSchemeStub.kt")),
+            !reads
+        );
+        assert_eq!(host.jni_map().contains("WindowScheme_setDark"), reads);
+        for mask in 0..8 {
+            let reload = mask & 4 != 0;
+            let mut exports = String::new();
+            if reload {
+                exports.push_str("EXACT_RELOADABLE R\n");
+            }
+            if mask & 2 != 0 {
+                exports.push_str("Java_exact_android_WindowScheme_setDark T\n");
+            }
+            let dex = (mask & 1 != 0)
+                .then(|| "exact.android.WindowScheme".to_string())
+                .into_iter()
+                .collect();
+            let expected = if reads || reload { 3 } else { 0 };
+            assert_eq!(
+                plan::check_scene_wire(&plan, &dex, &exports).is_ok(),
+                mask & 3 == expected,
+                "{field} {mask}"
+            );
+        }
+        let stub = ["exact.android.WindowSchemeStubKt".to_owned()].into();
+        assert!(plan::check_scene_wire(&plan, &stub, "").is_err());
+    }
 }

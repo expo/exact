@@ -32,10 +32,19 @@ fn both_scene_archives_key_the_shared_generator() {
 }
 
 #[test]
-fn core_plan_keys_the_clipboard_identity_it_compiles() {
-    assert!(
-        declared_sources("exact-core-plan").contains(&"modules/packages/clipboard/src/identity.rs")
-    );
+fn archives_key_shared_modules_outside_their_source_directories() {
+    for (package, source) in [
+        (
+            "exact-core-plan",
+            "modules/packages/clipboard/src/identity.rs",
+        ),
+        ("exact-apple-session", "apple/inset_readers.rs"),
+    ] {
+        assert!(
+            declared_sources(package).contains(&source),
+            "{package}: {source}"
+        );
+    }
 }
 
 #[test]
@@ -68,15 +77,24 @@ fn dispatched_test_loader_prefix_leaves_explicit_overrides_keyed() {
 }
 
 #[test]
-fn release_metadata_refuses_resolution_overrides() {
+fn catalogue_refuses_resolution_overrides_in_cargo_files() {
     let release = include_str!("../../../../toolchain/device/release.toml");
-    let tool_roots = [Path::new(""), Path::new("")];
-    assert_eq!(config_bypass(release.as_bytes(), tool_roots, true), None);
+    let roots = [Path::new(""); 2];
+    assert_eq!(config_bypass(release.as_bytes(), roots, true, None), None);
     let seed = format!("paths = [\"alternate\"]\n{release}");
     assert_eq!(
-        config_bypass(seed.as_bytes(), tool_roots, true),
+        config_bypass(seed.as_bytes(), roots, true, None),
         Some("release configuration may change Cargo metadata")
     );
+
+    let config = b"[resolver]\nlockfile-path = '/app/Cargo.lock'";
+    let inherited = |lock| config_bypass(config, roots, false, lock);
+    assert_eq!(
+        inherited(Some(Path::new("/other/Cargo.lock"))),
+        Some("external Cargo lockfile")
+    );
+    assert_eq!(inherited(Some(Path::new("/app/Cargo.lock"))), None);
+    assert_eq!(inherited(None), None);
 }
 
 #[test]
@@ -102,6 +120,71 @@ fn root_manifest_input_excludes_only_workspace_member_lists() {
         if resolver == "3" { "2" } else { "3" }.into(),
     );
     assert_ne!(project(&edited), baseline);
+}
+
+#[test]
+fn simulator_metadata_respects_an_empty_offline_cache() {
+    const CHILD: &str = "EXACT_TEST_EMPTY_CARGO_HOME";
+    if std::env::var_os(CHILD).is_none() {
+        let cache = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("CARGO_HOME", cache.path())
+            .env("CARGO_NET_OFFLINE", "true")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    let catalogue = cargo_metadata(&[], &compiler_loader()).err().unwrap();
+    let resident = prebuilt::key().unwrap_err();
+    for error in [catalogue, resident] {
+        let Failure::Environment(message) = error else {
+            panic!("{error:?}");
+        };
+        let command = message.lines().next().unwrap();
+        assert!(command.starts_with("cargo metadata --locked "), "{message}");
+        assert!(
+            !command.contains("--offline") && !command.contains("--frozen"),
+            "{message}"
+        );
+        assert!(message.contains("cargo fetch --locked"), "{message}");
+    }
+}
+
+#[test]
+fn broken_lockfile_is_not_a_cache_miss() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    fs::write(dir.path().join("lib.rs"), "").unwrap();
+    fs::write(
+        &manifest,
+        "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\n[lib]\npath='lib.rs'\n",
+    )
+    .unwrap();
+    let recipe = super::super::tests::fixture_manifest(&manifest);
+    for (lock, reason) in [
+        ("[bad lock", "failed to parse lock file"),
+        ("version = 4", "cannot update the lock file"),
+    ] {
+        fs::write(dir.path().join("Cargo.lock"), lock).unwrap();
+        let error = cargo_metadata(&recipe, &compiler_loader()).err().unwrap();
+        let Failure::Internal(message) = error else {
+            panic!("{error:?}");
+        };
+        assert!(message.contains(reason), "{message}");
+        assert!(!message.contains("cargo fetch"), "{message}");
+    }
 }
 
 fn lock_fixture(manifest: &Path) -> Vec<String> {
@@ -152,7 +235,7 @@ fn metadata_follows_recipe_override_and_classifies_its_local_source() {
     )
     .unwrap();
     assert_eq!(
-        config_bypass(&fs::read(&config).unwrap(), [Path::new(""); 2], false),
+        config_bypass(&fs::read(&config).unwrap(), [Path::new(""); 2], false, None),
         Some("Cargo configuration overrides dependency paths")
     );
     let mut recipe = lock_fixture(&manifest);

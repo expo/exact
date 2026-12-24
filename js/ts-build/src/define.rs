@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Explicit public configuration embedded in the bundle. Never supply secrets.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct PublicEnv {
     process: BTreeMap<String, String>,
     settings: BTreeMap<String, Option<String>>,
@@ -26,6 +26,16 @@ impl PublicEnv {
             contract_reads: contract_reads.into_iter().collect(),
             ..Self::default()
         }
+    }
+
+    /// Count settings used by a second entry without bundling it into this one.
+    pub fn include_reads(&mut self, app: &std::path::Path, entry: &str) -> Result<(), BuildError> {
+        if !self.settings.is_empty() && app.join(entry).is_file() {
+            let mut roots = crate::snapshot::PackageRoots::default();
+            let other = crate::snapshot::stage(app, entry, None, Some(&mut roots), None)?;
+            self.contract_reads.extend(other.work.env_reads);
+        }
+        Ok(())
     }
 
     pub(super) fn declarations<'a>(

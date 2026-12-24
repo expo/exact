@@ -9,6 +9,7 @@ description = "Static Contract routes as documents and scoped fragments"
 packed-toolchain = ["dep:exact-toolchain"]
 
 [dependencies]
+exact-web-sdui = { path = "sdui" }
 exact-toolchain = { path = "../toolchain", optional = true }
 exact-filesystem = { path = "../filesystem" }
 exact-style = { path = "../engine/style" }
@@ -42,6 +43,7 @@ exact-plan-analysis = { path = "../plan/analysis" }
 exact-plan-kernel-helpers = { path = "../plan/kernel-helpers" }
 exact-plan-observe = { path = "../plan/observe" }
 exact-route = { path = "../route" }
+exact-scene = { path = "../scene" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -81,7 +83,6 @@ path = "tests/support/wprops-test.rs"
 
 [dev-dependencies]
 exact-canvas = { path = "../canvas" }
-exact-scene = { path = "../scene" }
 exact-core-engine = { path = "../engine/core-engine", features = ["development"] }
 exact-core-link = { path = "../engine/core-link" }
 brotli = "9"

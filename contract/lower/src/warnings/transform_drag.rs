@@ -32,33 +32,6 @@ impl Element<'_> {
     }
 }
 
-fn rows(tag: &str, attrs: &[Attr], styles: &[StyleDecl]) -> Option<Vec<Attr>> {
-    let unwritten: Vec<_> = crate::tags::tag(tag)?
-        .fixed_styles
-        .iter()
-        .map(|(id, value)| (*id, Expr::Str((*value).into(), Span::default())))
-        .collect();
-    let class = crate::class::rows(
-        attrs,
-        &|name| {
-            styles
-                .iter()
-                .find(|s| s.name == name)
-                .map(|s| s.attrs.as_slice())
-        },
-        &unwritten,
-    )
-    .ok()?
-    .map(|(_, rows)| rows)
-    .unwrap_or_default();
-    Some(
-        class
-            .into_iter()
-            .chain(attrs.iter().filter(|a| a.name != "class").cloned())
-            .collect(),
-    )
-}
-
 fn walk<'a>(
     view: &'a [Node],
     styles: &'a [StyleDecl],
@@ -76,7 +49,7 @@ fn walk<'a>(
                 span,
                 ..
             } => {
-                let rows = rows(tag, attrs, styles);
+                let rows = super::styled_attrs(tag, attrs, styles);
                 path.push(Element {
                     tag,
                     rows,
@@ -347,13 +320,21 @@ impl StaticStyle {
             }
             for (ids, auto, name) in [
                 (
-                    [MarginTop, MarginRight, MarginBottom, MarginLeft],
+                    [
+                        MarginTop,
+                        MarginRight,
+                        MarginBottom,
+                        MarginLeft,
+                        MarginInlineStart,
+                        MarginInlineEnd,
+                    ]
+                    .as_slice(),
                     false,
                     "margin",
                 ),
-                ([Top, Right, Bottom, Left], true, "inset"),
+                ([Top, Right, Bottom, Left].as_slice(), true, "inset"),
             ] {
-                if ids.into_iter().any(|id| {
+                if ids.iter().any(|&id| {
                     self.dimension(id).is_some_and(|d| {
                         !matches!(d, Dimension::Points(0.0) | Dimension::Percent(0.0))
                             && !(auto && d == Dimension::Auto)
@@ -372,15 +353,21 @@ impl StaticStyle {
                 }
             }
         }
-        if [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft]
-            .into_iter()
-            .any(|id| {
-                // A negative padding lays out as zero, as `zero_insets` admits.
-                self.dimension(id).is_some_and(
-                    |d| !matches!(d, Dimension::Points(v) | Dimension::Percent(v) if v <= 0.0),
-                )
-            })
-        {
+        if [
+            PaddingTop,
+            PaddingRight,
+            PaddingBottom,
+            PaddingLeft,
+            PaddingInlineStart,
+            PaddingInlineEnd,
+        ]
+        .into_iter()
+        .any(|id| {
+            // A negative padding lays out as zero, as `zero_insets` admits.
+            self.dimension(id).is_some_and(
+                |d| !matches!(d, Dimension::Points(v) | Dimension::Percent(v) if v <= 0.0),
+            )
+        }) {
             out.push("needs zero effective padding; write `padding=0`".into());
         }
         for ((width, style), effective) in [

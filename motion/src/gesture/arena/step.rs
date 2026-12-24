@@ -31,7 +31,7 @@ impl GestureArena {
                 phase: PointerPhase::Cancel,
                 ..sample
             };
-            out.extend(self.step_existing(cancel)?);
+            out.extend(self.step_existing(cancel, &|_| None)?);
         }
 
         if self.contacts.len() >= MAX_CONTACTS {
@@ -92,6 +92,9 @@ impl GestureArena {
                 continue;
             };
             if rec.state.is_terminal() || rec.retired.contains(&key) {
+                if rec.retire_replacements && !rec.retired.is_empty() {
+                    rec.retired.insert(key);
+                }
                 continue;
             }
             let mut fail = false;
@@ -101,6 +104,9 @@ impl GestureArena {
                 GestureSpec::Tap {
                     max_tap_distance, ..
                 } => {
+                    if rec.state == RecState::PendingRecognition {
+                        continue;
+                    }
                     if rec.bound.is_empty() {
                         let too_far = match &rec.spec_state {
                             SpecState::Tap {
@@ -220,7 +226,7 @@ impl GestureArena {
                         }
                     }
                 }
-                GestureSpec::Pinch { .. } => {
+                GestureSpec::Pinch { min_scale_delta } => {
                     if rec.bound.len() < 2 {
                         rec.bound.insert(key);
                         if let Some(pair) =
@@ -242,10 +248,11 @@ impl GestureArena {
                                     *focal = f;
                                     if span >= MIN_PINCH_SPAN {
                                         *anchor = Some((span, f));
-                                        if rec.photo_handle {
-                                            newly_qualified.push(id);
-                                        }
                                     }
+                                }
+                                if *min_scale_delta == 0. || (rec.photo_handle && anchor.is_some())
+                                {
+                                    newly_qualified.push(id);
                                 }
                                 tracker.reset();
                                 tracker.push(sample.time_s, Value::scalar(1.0));
@@ -310,6 +317,14 @@ impl GestureArena {
 
     /// Processes a `Move`, `Up`, `Cancel`, or `LostCapture` sample (`D1`).
     pub fn step(&mut self, sample: PointerSample) -> Result<Vec<GestureEvent>, GestureError> {
+        self.step_at(sample, &|_| Some([sample.x, sample.y]))
+    }
+
+    pub(in crate::gesture) fn step_at(
+        &mut self,
+        sample: PointerSample,
+        local: &dyn Fn(u64) -> Option<[f64; 2]>,
+    ) -> Result<Vec<GestureEvent>, GestureError> {
         if sample.phase == PointerPhase::Down {
             return Err(GestureError::InvalidSample(
                 "use step_down(sample, hit_chain) for PointerPhase::Down",
@@ -321,10 +336,14 @@ impl GestureArena {
             self.last_time_s = sample.time_s;
             return Ok(Vec::new());
         }
-        self.step_existing(sample)
+        self.step_existing(sample, local)
     }
 
-    fn step_existing(&mut self, sample: PointerSample) -> Result<Vec<GestureEvent>, GestureError> {
+    fn step_existing(
+        &mut self,
+        sample: PointerSample,
+        local: &dyn Fn(u64) -> Option<[f64; 2]>,
+    ) -> Result<Vec<GestureEvent>, GestureError> {
         let mut out = Vec::new();
         if self.next_deadline().is_some_and(|dl| sample.time_s >= dl) {
             out.extend(self.advance(sample.time_s)?);
@@ -347,16 +366,11 @@ impl GestureArena {
                     contact.candidates = candidates;
                 }
             }
-            PointerPhase::Up => {
-                if moved {
+            PointerPhase::Up | PointerPhase::Cancel | PointerPhase::LostCapture => {
+                if sample.phase == PointerPhase::Up && moved {
                     self.handle_move(key, sample, &candidates, &mut out);
                 }
-                self.handle_end(key, sample, &candidates, false, &mut out);
-                self.contacts.remove(&sample.pointer_id);
-                self.prune_retired_contact(key, &candidates);
-            }
-            PointerPhase::Cancel | PointerPhase::LostCapture => {
-                self.handle_end(key, sample, &candidates, true, &mut out);
+                self.handle_end(key, sample, &candidates, local, &mut out);
                 self.contacts.remove(&sample.pointer_id);
                 self.prune_retired_contact(key, &candidates);
             }
@@ -585,7 +599,7 @@ impl GestureArena {
         key: ContactKey,
         sample: PointerSample,
         candidates: &[GestureId],
-        cancelled: bool,
+        local: &dyn Fn(u64) -> Option<[f64; 2]>,
         out: &mut Vec<GestureEvent>,
     ) {
         let mut newly_failed = Vec::new();
@@ -598,7 +612,7 @@ impl GestureArena {
             if rec.state.is_terminal() || rec.retired.contains(&key) || !rec.bound.contains(&key) {
                 continue;
             }
-            if cancelled {
+            if sample.phase != PointerPhase::Up {
                 self.cancel_or_fail_recognizer(id, sample.time_s, out);
                 newly_failed.push(id);
                 continue;
@@ -634,12 +648,16 @@ impl GestureArena {
                                 *last_up_pos = Some([sample.x, sample.y]);
                                 *last_up_time_s = Some(sample.time_s);
                                 if *taps_completed >= required_taps {
-                                    *pending_payload = Some(GesturePayload::Tap {
-                                        x: sample.x,
-                                        y: sample.y,
-                                        taps: *taps_completed,
-                                    });
-                                    (true, true)
+                                    // Slop stays in contact space. A waiter must keep the local
+                                    // point even if the box moves before its rival fails.
+                                    *pending_payload = local(rec.node)
+                                        .filter(|p| p.iter().all(|v| (*v as f32).is_finite()))
+                                        .map(|[x, y]| GesturePayload::Tap {
+                                            x,
+                                            y,
+                                            taps: *taps_completed,
+                                        });
+                                    (pending_payload.is_some(), true)
                                 } else {
                                     (true, false)
                                 }
@@ -805,9 +823,9 @@ impl GestureArena {
         let competitors: Vec<GestureId> = self
             .recognizers
             .values()
-            .filter(|other| other.id != id && !other.state.is_terminal())
+            .filter(|other| other.id != id)
             .filter(|other| {
-                other.bound.iter().any(|k| bound.contains(k))
+                (!other.state.is_terminal() && other.bound.iter().any(|k| bound.contains(k)))
                     || self.exclusive.contains(&(id, other.id))
             })
             .map(|other| other.id)
@@ -829,12 +847,17 @@ impl GestureArena {
 
         // Preempt losers BEFORE emitting winner::Began.
         let mut newly_failed = Vec::new();
+        let guard = self.recognizers[&id].spec
+            == GestureSpec::Pinch {
+                min_scale_delta: 0.,
+            };
         for other in competitors {
             if self.can_coexist(id, other) {
                 continue;
             }
             let other_state = self.recognizers[&other].state;
-            if other_state.is_active() && self.exclusive.contains(&(id, other)) {
+            let preempts = self.exclusive.contains(&(id, other));
+            if other_state.is_active() && preempts {
                 self.cancel_or_fail_recognizer(other, now_s, out);
                 newly_failed.push(other);
             } else if matches!(
@@ -843,6 +866,18 @@ impl GestureArena {
             ) && !self.exclusive.contains(&(other, id))
             {
                 self.fail_recognizer(other, &mut newly_failed);
+            }
+            if guard && preempts {
+                let node = self.recognizers[&id].node;
+                let pan = self.recognizers.get_mut(&other).unwrap();
+                if pan.node == node && matches!(pan.spec, GestureSpec::Pan { .. }) {
+                    // A pan may have failed its axis check before the second
+                    // contact arrived. Even then it must wait for both fingers.
+                    pan.retire_replacements = true;
+                    for &contact in bound.as_slice() {
+                        pan.retired.insert(contact);
+                    }
+                }
             }
         }
 

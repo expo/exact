@@ -18,9 +18,9 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   weak var host: SessionView?
   private let names: Set<String>
   private var bindings: [String: UInt32] = [:], initialWidths: [String: CGFloat] = [:]
-  private let split = MacDividers()
-  private var table: MacDataTable?
-  private let preferences: UserDefaults?
+  private let split = MacWorkspaceDividers()
+  fileprivate var table: MacDataTable?
+  private let preferences: MacWorkspacePreferences
   private var layout: MacWorkspaceLayout
   private var lastWidths: [CGFloat] = [], paneFrames: [NSRect] = []
   var showingTable: Bool { layout.table }
@@ -29,13 +29,14 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   private var projecting = false
   var waitingForReview = false
 
-  init?(host: SessionView, preferences: UserDefaults? = .standard) {
+  init?(host: SessionView, name: String, preferences: UserDefaults? = .standard) {
     guard let json = Bundle.main.object(forInfoDictionaryKey: "ExactWorkspace") as? String,
       let options = try? JSONDecoder().decode(Options.self, from: Data(json.utf8))
     else { return nil }
     self.host = host
-    self.preferences = host.isPrimaryWindow ? preferences : nil
-    self.layout = MacWorkspaceLayout.load(from: preferences)
+    self.preferences = MacWorkspacePreferences(
+      defaults: preferences, primary: host.isPrimaryWindow, name: name)
+    self.layout = self.preferences.load()
     self.options = options
     var names = Set(
       options.panes + options.dividers + [
@@ -89,7 +90,7 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
       let dirty = resolve(indicator, in: host).flatMap { snapshot.node($0) } != nil
       if window.isDocumentEdited != dirty { window.isDocumentEdited = dirty }
     }
-    let panes = options.panes.compactMap { resolve($0, in: host) }.compactMap { host.views[$0] }
+    let panes = options.panes.compactMap { resolve($0, in: host).flatMap { host.views[$0] } }
     if panes.count == options.panes.count, let first = panes.first, let last = panes.last,
       first.window != nil, first.window === last.window
     {
@@ -116,14 +117,15 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
       split.isHidden = true
     }
     guard showingTable else { return }
-    guard let root = resolve(options.rows, in: host), let scroll = host.views[root],
+    guard let root = resolve(options.rows, in: host), let port = macTableScroll(root, snapshot),
+      let scroll = host.views[port],
       let parent = scroll.superview
     else {
       table?.detach()
       return
     }
     if table == nil {
-      table = MacDataTable(host: host, autosaveName: preferences == nil ? nil : options.rows)
+      table = MacDataTable(host: host, autosaveName: preferences.tableName(options.rows))
     }
     table?.sync(
       scroll: scroll, parent: parent, snapshot: snapshot, root: root,
@@ -150,7 +152,7 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
       for (index, name) in options.dividers.enumerated() where current[index] != lastWidths[index] {
         layout.widths[name] = current[index]
       }
-      layout.persist(to: preferences)
+      preferences.save(layout)
     }
     lastWidths = current
     let limits = ranges.map { CGFloat($0.slider.minValue)...CGFloat($0.slider.maxValue) }
@@ -183,14 +185,14 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   func resetPanes() {
     guard let host else { return }
     layout.widths = initialWidths
-    layout.persist(to: preferences)
+    preferences.save(layout)
     fitPanes(in: host, total: host.bounds.width)
   }
 
   func toggleTable() {
     guard let host, let snapshot = host.snapshot else { return }
     layout.table.toggle()
-    layout.persist(to: preferences)
+    preferences.save(layout)
     if showingTable {
       sync(snapshot, whole: true, changed: [], removed: [])
       if let table, table.container.window != nil {
@@ -246,7 +248,7 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   }
 
   func finishResize() {
-    layout.persist(to: preferences)
+    preferences.save(layout)
     commitResize()
     paneFrames = []
     if let snapshot = host?.snapshot { sync(snapshot, whole: false, changed: [], removed: []) }
@@ -258,14 +260,8 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   }
 }
 
-private final class MacDividers: NSSplitView {
+private final class MacWorkspaceDividers: MacDividers {
   private(set) var dragging = false
-
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    guard !isHidden, frame.contains(point), let superview else { return nil }
-    let local = convert(point, from: superview)
-    return arrangedSubviews.dropLast().contains { abs($0.frame.maxX - local.x) <= 3 } ? self : nil
-  }
 
   override func mouseDown(with event: NSEvent) {
     dragging = true
@@ -275,39 +271,12 @@ private final class MacDividers: NSSplitView {
   }
 }
 
-/// A vibrant header may be composited over a dark sidebar or a plain scroll background.
-/// Resolve both surfaces using the view's current appearance on each AppKit draw.
-private final class MacTableHeading: NSTableHeaderCell {
-  override func draw(withFrame frame: NSRect, in controlView: NSView) {
-    controlView.effectiveAppearance.performAsCurrentDrawingAppearance {
-      NSColor.windowBackgroundColor.setFill()
-      frame.fill()
-      NSColor.separatorColor.setFill()
-      NSRect(x: frame.maxX - 1, y: frame.minY, width: 1, height: frame.height).fill()
-      NSRect(x: frame.minX, y: frame.maxY - 1, width: frame.width, height: 1).fill()
-      let label = NSAttributedString(
-        string: stringValue,
-        attributes: [
-          .foregroundColor: NSColor.labelColor,
-          .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium),
-        ])
-      label.draw(at: NSPoint(x: frame.minX + 9, y: frame.midY - label.size().height / 2))
-    }
-  }
-}
-
 struct MacTableWork { var pageReads = 0, rowReads = 0, reloads = 0, patches = 0, selections = 0 }
 
 /// Only the current page is projected. AppKit owns column geometry and keyboard selection.
 /// The row action is always sent to its current scene identity.
 @MainActor
 private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-  struct Row: Equatable {
-    let id, generation: UInt32
-    let title, detail: String
-    var selected: Bool
-  }
-
   let container = NSScrollView(), table = NSTableView()
   private weak var host: SessionView?, replaced: NSView?
   private(set) var work = MacTableWork()
@@ -317,7 +286,7 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
   init(host: SessionView, autosaveName: String?) {
     self.host = host
     super.init()
-    for title in ["Title", "Details"] {
+    for title in macTableIDs {
       let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
       column.headerCell = MacTableHeading(textCell: title)
       (column.width, column.minWidth) = (title == "Title" ? 148 : 112, 70)
@@ -329,6 +298,7 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
     (table.allowsColumnReordering, table.allowsColumnResizing) = (true, true)
     (table.usesAlternatingRowBackgroundColors, table.allowsMultipleSelection) = (true, false)
     (table.dataSource, table.delegate) = (self, self)
+    installActivation()
     table.setAccessibilityLabel("Items")
     if let autosaveName {
       table.autosaveName = "ExactWorkspace.Columns." + autosaveName
@@ -375,13 +345,14 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
       container.frame = scroll.frame
       table.sizeToFit()
     }
+    guard let body = page(root, snapshot, force ? nil : changed) else { return detach() }
     if force || childLists.isEmpty || removed.contains(where: { childLists[$0] != nil }) {
-      rebuild(snapshot, root: root)
+      rebuild(snapshot, root: body)
       return
     }
     guard let revision else { return }
     if revision.nodes.contains(where: { structureChanged($0, snapshot) }) {
-      rebuild(snapshot, root: root)
+      rebuild(snapshot, root: body)
       return
     }
     guard changed.contains(where: { childLists[$0] != nil }) else { return }
@@ -398,7 +369,7 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
       let parent = snapshot.parent(id)
       return parent >= 0 && childLists[UInt32(parent)] != nil
     }
-    if let index = indices[id] {
+    if let index = indices[id], rows[index].owner != id {
       if !visibleRow(node) || rows[index].generation != node.generation { return true }
     } else if visibleRow(node) {
       return true
@@ -412,17 +383,6 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
     return (authored?.state ?? 0) & macTableSelectionMask != 0
   }
 
-  private func content(_ id: UInt32, _ generation: UInt32, _ snapshot: Snapshot) -> Row {
-    work.rowReads += 1
-    let parts = snapshot.subtree([id]).map { snapshot.text($0) }.filter { !$0.isEmpty }
-    let name = snapshot.name(id)
-    let title = name.isEmpty ? parts.first ?? "" : name
-    return Row(
-      id: id, generation: generation, title: title,
-      detail: parts.filter { $0 != title }.joined(separator: "  "),
-      selected: isSelected(id, snapshot))
-  }
-
   private func rebuild(_ snapshot: Snapshot, root: UInt32) {
     work.pageReads += 1
     childLists.removeAll(keepingCapacity: true)
@@ -434,6 +394,7 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
       guard let node = snapshot.node(id), visibleRow(node) else { continue }
       let row = content(id, node.generation, snapshot)
       indices[id] = next.count
+      if let owner = row.owner { indices[owner] = next.count }
       if row.selected { selected.insert(next.count) }
       next.append(row)
     }
@@ -451,7 +412,6 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
     var contentIndices = IndexSet()
     var stateIndices = IndexSet()
     func markText(_ id: UInt32) {
-      guard childLists[id] != nil else { return }
       var current = Int64(id)
       while current >= 0 && childLists[UInt32(current)] != nil {
         if let index = indices[UInt32(current)] { contentIndices.insert(index) }
@@ -511,18 +471,24 @@ private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDe
     -> Any?
   {
     guard rows.indices.contains(index) else { return nil }
-    return column?.identifier.rawValue == "Title" ? rows[index].title : rows[index].detail
+    return rows[index][column?.identifier.rawValue]
   }
   func tableView(_ tableView: NSTableView, shouldSelectRow index: Int) -> Bool {
     guard rows.indices.contains(index), let snapshot = host?.snapshot else { return false }
     let row = rows[index]
     if applying { return row.selected }
-    return snapshot.acceptsTarget(row.id, generation: row.generation) && !snapshot.inert(row.id)
-      && snapshot.node(row.id).map { $0.flags & SceneFlag.disabled == 0 } == true
+    return snapshot.acceptsWorkspaceRow(row.id, generation: row.generation)
   }
   func tableViewSelectionDidChange(_ notification: Notification) {
     let index = table.selectedRow
     guard !applying, tableView(table, shouldSelectRow: index) else { return }
     _ = host?.performAccessiblePress(rows[index].id)
+  }
+}
+
+extension Snapshot {
+  fileprivate func acceptsWorkspaceRow(_ id: UInt32, generation: UInt32) -> Bool {
+    acceptsTarget(id, generation: generation) && !inert(id)
+      && node(id).map { $0.flags & SceneFlag.disabled == 0 } == true
   }
 }
