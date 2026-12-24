@@ -1304,7 +1304,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Paste,
                 );
-            crate::carried::keyboard_hints(carried_ref, paste, node, sides);
+            crate::carried::keyboard_hints(carried_ref, paste, node, sides).map_err(fault)?;
         }
         #[cfg(exact_native)]
         if let Some(carried) = carried_ref {
