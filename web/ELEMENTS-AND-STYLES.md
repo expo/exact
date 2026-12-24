@@ -164,7 +164,8 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `scroll-padding-right`, `scroll-padding-top`, `scroll-snap-align`, `scroll-snap-stop`, `scroll-snap-type`, `scroll-timeline-axis`, `scroll-timeline-name`, `scrollbar-width`, `shape-margin`, `stop-color`, `stop-opacity`, `stroke-dasharray` | CSS property of the same name |
 | `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `stroke`, `text-align`, `text-anchor`, `text-box-edge`, `text-box-trim`, `text-decoration-line` | CSS property of the same name |
 | `text-indent`, `text-overflow`, `text-shadow`, `text-transform`, `text-wrap-style`, `timeline-scope`, `top`, `touch-action`, `transform-box`, `transform-origin`, `transform`, `transition` | CSS property of the same name |
-| `user-select`, `vector-effect`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`, `visibility`, `white-space`, `widows`, `width`, `x`, `y`, `z-index` | CSS property of the same name |
+| `user-select`, `vector-effect`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`, `visibility`, `white-space`, `widows`, `width`, `writing-mode`, `x`, `y` | CSS property of the same name |
+| `z-index` | CSS property of the same name |
 | `-webkit-text-stroke`, `border-bottom`, `border-color`, `border-left`, `border-radius`, `border-right`, `border-style`, `border-top`, `border-width`, `border`, `column-rule`, `columns` | Expands to CSS longhands |
 | `flex`, `font`, `gap`, `inset`, `margin-block`, `margin-inline`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding-block`, `padding-inline` | Expands to CSS longhands |
 | `padding`, `scroll-margin`, `scroll-padding`, `scroll-timeline`, `text-box`, `view-timeline` | Expands to CSS longhands |

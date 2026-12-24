@@ -598,7 +598,19 @@ fn generate(schema: &Schema, digest: u64) -> String {
     )
     .unwrap();
     writeln!(w, "    pub fn from_bit(bit: u32) -> Option<Self> {{").unwrap();
-    writeln!(w, "        if (bit as usize) < Self::COUNT {{ Some(Self::ALL[bit as usize]) }} else {{ None }}").unwrap();
+    // A dense match compiles to a range check without shipping the ALL table.
+    writeln!(w, "        match bit {{").unwrap();
+    for row in &schema.styles {
+        writeln!(
+            w,
+            "            {} => Some(Self::{}),",
+            row.bit,
+            pascal(&row.field)
+        )
+        .unwrap();
+    }
+    writeln!(w, "            _ => None,").unwrap();
+    writeln!(w, "        }}").unwrap();
     writeln!(w, "    }}").unwrap();
     writeln!(w, "    /// The field name.").unwrap();
     let rows: Vec<(u64, &str)> = schema
@@ -619,7 +631,7 @@ fn generate(schema: &Schema, digest: u64) -> String {
     writeln!(w, "    pub fn from_name(name: &str) -> Option<Self> {{").unwrap();
     writeln!(
         w,
-        "        packed_find(Self::NAMES, Self::ENDS, name).map(|i| Self::ALL[i])"
+        "        packed_find(Self::NAMES, Self::ENDS, name).and_then(|i| Self::from_bit(i as u32))"
     )
     .unwrap();
     writeln!(w, "    }}").unwrap();

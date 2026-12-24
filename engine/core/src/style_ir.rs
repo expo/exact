@@ -113,18 +113,19 @@ impl StylePropId {
     pub const FIELD_SIZING: Self = Self(87);
     pub const SCROLL_SNAP_STOP: Self = Self(90);
     pub const FIXED_CONTAINER: Self = Self(92);
-    pub const PAD_INLINE_START: Self = Self(93);
-    pub const PAD_INLINE_END: Self = Self(94);
-    pub const MARGIN_INLINE_START: Self = Self(95);
-    pub const MARGIN_INLINE_END: Self = Self(96);
-    pub const INSET_INLINE_START: Self = Self(97);
-    pub const INSET_INLINE_END: Self = Self(98);
+    pub const WRITING_MODE: Self = Self(93);
+    pub const PAD_INLINE_START: Self = Self(94);
+    pub const PAD_INLINE_END: Self = Self(95);
+    pub const MARGIN_INLINE_START: Self = Self(96);
+    pub const MARGIN_INLINE_END: Self = Self(97);
+    pub const INSET_INLINE_START: Self = Self(98);
+    pub const INSET_INLINE_END: Self = Self(99);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
     const LAST: Self = if cfg!(exact_inline_sides) {
         Self::INSET_INLINE_END
     } else {
-        Self::FIXED_CONTAINER
+        Self::WRITING_MODE
     };
 
     /// The two sides share a value grammar. Only the cascade needs the actual direction.
@@ -306,7 +307,9 @@ impl StylePropId {
             Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
             Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=5)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
-            Self::TEXT_WRAP_STYLE | Self::FIELD_SIZING => matches!(v, Keyword(0..=1)),
+            Self::TEXT_WRAP_STYLE | Self::WRITING_MODE | Self::FIELD_SIZING => {
+                matches!(v, Keyword(0..=1))
+            }
             Self::TEXT_TRANSFORM | Self::TEXT_BOX_TRIM => matches!(v, Keyword(0..=3)),
             Self::TEXT_BOX_EDGE => matches!(v, Keyword(0..=6)),
             Self::ASPECT_RATIO => match v {
@@ -1188,6 +1191,7 @@ impl ComputedStyle {
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
+                | P::WRITING_MODE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
                 | P::FIXED_CONTAINER

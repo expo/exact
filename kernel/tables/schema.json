@@ -2529,6 +2529,13 @@
       ],
       "default": "normal"
     },
+    "WritingMode": {
+      "values": [
+        "horizontal-tb",
+        "vertical-rl"
+      ],
+      "default": "horizontal-tb"
+    },
     "TextWrapStyle": {
       "_comment": "@ref LLP 1001 §6: CSS text-wrap-style, auto or balance; balance is bounded to six lines by the native breakers.",
       "values": [
@@ -5211,6 +5218,16 @@
     },
     {
       "bit": 256,
+      "field": "writing_mode",
+      "codec": "enum:WritingMode",
+      "cold": true,
+      "inherited": true,
+      "text": true,
+      "layout": true,
+      "_comment": "LLP 1186.000 S11. The writing mode of a text block and its runs."
+    },
+    {
+      "bit": 257,
       "field": "padding_inline_start",
       "snapshot": "admit",
       "watch": "admit",
@@ -5222,7 +5239,7 @@
       "default": 0
     },
     {
-      "bit": 257,
+      "bit": 258,
       "field": "padding_inline_end",
       "snapshot": "admit",
       "watch": "admit",
@@ -5234,7 +5251,7 @@
       "default": 0
     },
     {
-      "bit": 258,
+      "bit": 259,
       "field": "margin_inline_start",
       "snapshot": "admit",
       "watch": "admit",
@@ -5246,7 +5263,7 @@
       "default": 0
     },
     {
-      "bit": 259,
+      "bit": 260,
       "field": "margin_inline_end",
       "snapshot": "admit",
       "watch": "admit",

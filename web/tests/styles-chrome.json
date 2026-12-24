@@ -7020,6 +7020,24 @@
    "absent": true,
    "inherited": false
   },
+  "writing_mode=\"horizontal-tb\"": {
+   "generated": "position:relative;writing-mode:horizontal-tb;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "writing_mode=\"vertical-rl\"": {
+   "generated": "position:relative;writing-mode:vertical-rl;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "writing_mode=<absent>": {
+   "generated": "position:relative;",
+   "same": true,
+   "absent": true,
+   "inherited": true
+  },
   "padding_inline_start=12": {
    "generated": "position:relative;display:flex;padding-inline-start:12px;",
    "same": true,

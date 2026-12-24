@@ -172,8 +172,8 @@ fn validate(schema: &Schema) {
         }
     }
     assert!(
-        schema.styles.len() <= usize::from(u16::MAX) + 1,
-        "schema: style ids must fit plan bindings"
+        schema.styles.len() <= 1 << 16,
+        "schema: style ids must fit the plan binding"
     );
     for row in &schema.styles {
         match parse_codec(&row.codec) {
