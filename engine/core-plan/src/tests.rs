@@ -611,6 +611,14 @@ component App:
         if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
         }
+        if host == AdmissionHost::UIKit
+            && cfg!(any(
+                not(exact_core_product),
+                all(exact_native, exact_video_policy)
+            ))
+        {
+            expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
+        }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
         if host == AdmissionHost::AndroidCanvas && cfg!(any(not(exact_core_product), exact_vectors))
         {

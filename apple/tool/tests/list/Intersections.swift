@@ -4,6 +4,7 @@ final class Observe: XCTestCase {
   @MainActor func testIntersections() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = ["--url", "exact3:///"]
     app.launch()
     defer { app.terminate() }
     func expect(_ label: String) {
