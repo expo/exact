@@ -157,6 +157,14 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
+pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
+        "route-sizing",
+        format!("`{target}` cannot set a form sheet’s preferred width. Omit `width` to use the platform size."),
+        span,
+    ))
+}
+
 pub(crate) fn list_action_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-handler-type", span,
@@ -176,12 +184,26 @@ pub(crate) fn can_read_split(target: &str) -> bool {
     matches!(target, "ios" | "macos" | "linux" | "windows")
 }
 
+pub(crate) fn package_usage<'a>(package: &str, names: impl Iterator<Item = &'a str>) -> String {
+    let calls = names.collect::<Vec<_>>();
+    if calls.is_empty() {
+        format!("`{package}`")
+    } else {
+        format!("`{package}` ({})", calls.join(", "))
+    }
+}
+
 pub(crate) fn check_target(
     plan: &Plan,
     target: &str,
     sources: Option<&Sources>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if !plan.route_form_widths.is_empty() {
+        if let Some(error) = form_width_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     if !can_read_split(target) && plan.reads_split() {
         return Err(vec![name_error(
             "route-split-target",
@@ -224,7 +246,11 @@ fn check_target_with(
                     if !reported.insert((pkg, digest)) {
                         continue;
                     }
-                    ("contract-module-target-unsupported", format!("`{pkg}` is not supported on `{target}`: {why}"))
+                    let names = reached(plan)
+                        .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
+                        .map(|(_, name, _, _)| name);
+                    let usage = package_usage(pkg, names);
+                    ("contract-module-target-unsupported", format!("{usage} is not supported on `{target}`: {why}"))
                 } else if let Some(why) = decl["slices"][slice]["targetRefusals"][target].as_str() {
                     ("contract-module-target-unsupported", format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}"))
                 } else {

@@ -17,12 +17,16 @@ pub use collections::{
     CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp, CollectionPartition,
     CollectionWrite, ServedFrom, SourceForm, SourceProfile, SourceWord, COMPOSITE_KEY,
 };
+mod expr;
 #[cfg(test)]
 mod extent_tests;
-mod expr;
 pub use expr::{BinOp, Expr, TemplatePart, UnOp};
 mod spelling;
 pub use spelling::{edit_distance, one_spelling_edit, suggestion};
+/// Internal call encoding one row key as a segment of a private target path.
+pub const LOCAL_ID_KEY: &str = "local id key";
+/// Implicit component argument carrying the path to a private focus target.
+pub const LOCAL_ID_PATH: &str = "@mount";
 /// Authored source ranges beside the AST's diagnostic spans.
 /// Compiler tooling consumes these; they never enter an executable plan.
 #[derive(Debug, Clone, PartialEq, Default)]
