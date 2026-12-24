@@ -678,6 +678,7 @@ final class SessionView: UIView {
       }
     #endif
     flushHatchAppearanceRefresh(self)
+    moveIntersections(self, nil)
     _ = resize(frame)
   }
   func resize(_ frame: CGRect) -> Bool {
@@ -1143,3 +1144,5 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
 {
   (.preferredFont(forTextStyle: .body).withSize(CGFloat(size)), nil)
 }
+
+private func moveIntersections(_: some UIView, _: UInt32?) {}

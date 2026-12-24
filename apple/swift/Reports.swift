@@ -160,6 +160,7 @@ extension SessionView: UIScrollViewDelegate {
   }
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
+    moveIntersections(self, id)
     // A resting touch has no drag-end callback.
     let active = scroll.isDragging || scroll.isDecelerating
     if active { setRowRasterScrollerActive(self, id, true) }
@@ -421,3 +422,5 @@ private func listGestureHook(_: some UIView, _: UInt32, _: UInt32) -> Bool { fal
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}
+
+private func moveIntersections(_: some UIView, _: UInt32?) {}

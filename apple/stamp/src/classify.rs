@@ -679,6 +679,13 @@ pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static st
     ))
 }
 
+pub fn unlinked_intersect(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.handlers.iter().any(|h| h.event == exact_plan::EventKind::Intersect).then_some((
+        "handlers.event.intersect",
+        "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
+    ))
+}
+
 pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::native_tables::uses_audio(plan).then_some((
         "node.Audio",
@@ -772,6 +779,7 @@ fn classify_plan(
     }
     for (kind, check) in [
         ("delivery_check_unlinked", unlinked_delivery(plan)),
+        ("intersect_unlinked", unlinked_intersect(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),

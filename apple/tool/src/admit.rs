@@ -350,6 +350,7 @@ pub fn check_ios_plan(
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
     }
     if !standalone {
+        check(exact_apple_stamp::classify::unlinked_intersect(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
     }
@@ -471,7 +472,9 @@ pub fn check_ios_plan(
         || link::plan_uses_set_scheme(plan);
     // Preflight discards the generated tables. The shared selector covers
     // every presenter that the linker requires on UIKit.
-    let native_hints = scene_admission || selection::native_hints(plan);
+    let native_hints = scene_admission
+        || selection::native_hints(plan)
+        || exact_apple_stamp::classify::unlinked_intersect(plan).is_some();
 
     let mut paint_gaps = link::ProductGaps::default();
     if let Err(raw) = link::emit_apple_with_sites(

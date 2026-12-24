@@ -546,3 +546,57 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
     assert!(!omits(&|plan| plan.development = true));
     assert!(!omits(&|plan| plan.appkit_host = true));
 }
+
+#[test]
+fn seeded_intersection_follows_the_standalone_uikit_plan() {
+    let source = r#"component App:
+  state last = -1
+  action seen(i: number, e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      last = i
+  view:
+    scroll height=200:
+      for i in range(40) key=i:
+        column height=44 intersect=seen(i):
+          text `Row ${i}`
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    for (binding, listens) in [(" intersect=seen(i)", true), ("", false)] {
+        let plan = contract::compile(&source.replace(" intersect=seen(i)", binding)).unwrap();
+        crate::admit::admit_ios_plan(&plan, dir.path(), false).unwrap();
+        let origin = crate::admit::admit_ios_plan(&plan, dir.path(), true);
+        assert_eq!(origin.is_err(), listens);
+        if let Err(errors) = origin {
+            assert!(errors.iter().any(|error| error.key.as_deref()
+                == Some("handlers.event.intersect")
+                && error.message.contains("standalone UIKit")));
+        }
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(selected.config.geometry_observers, listens);
+        assert_eq!(crate::selection::reports(&plan), listens);
+        let inputs = CapturedInputs::for_plan(&plan, false, true, false, false).unwrap();
+        assert_eq!(inputs.shown, listens);
+        let mut swift = String::new();
+        selected.link_intersections(&mut swift, false);
+        assert_eq!(swift.contains("final class GeometryObservers"), listens);
+        assert_eq!(swift.contains("EXACT_GEOMETRY_INTERSECT"), listens);
+        let archive =
+            selected.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter()
+                .any(|arg| arg.contains("exact_geometry_observers")),
+            listens
+        );
+        let mut shared = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+        assert_eq!(
+            shared
+                .select_app_providers(&plan, &serde_json::Value::Null, true)
+                .is_err(),
+            listens
+        );
+    }
+}

@@ -51,6 +51,7 @@ impl CapturedInputs {
                             | EventKind::Key
                             | EventKind::Keycapture
                             | EventKind::Hover
+                            | EventKind::Intersect
                             | EventKind::Scrolldragstart
                             | EventKind::Load
                             | EventKind::Error

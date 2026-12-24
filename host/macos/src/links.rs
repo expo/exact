@@ -190,7 +190,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift_sources!(swift; selected.worker_engine && !selected.origin => ["func geometryCanDefer(_ scene: Snapshot) -> Bool { scene.authority != nil }\n"]
             else "func geometryCanDefer(_ scene: Snapshot) -> Bool { false }\n");
     }
-    swift_sources!(swift; observers => [include_str!("../swift/GeometryObservers.swift")]
+    swift_sources!(swift; observers => [include_str!("../swift/GeometryObservers.swift"), include_str!("../../../apple/scene/GeometryObservers.swift")]
         else r#"
 typealias SessionViewBase = NSView
 extension SessionView {

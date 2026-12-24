@@ -330,13 +330,22 @@ fn inspect(
     }
     let command = sharing::command_refusal(plan, !canvas.drawers.is_empty(), false);
     let placement = exact_apple_stamp::classify::unlinked_list_placement(plan);
+    let intersect = exact_apple_stamp::classify::unlinked_intersect(plan);
     let wake = exact_apple_stamp::classify::unlinked_wakelock(plan);
     let audio = exact_apple_stamp::classify::unlinked_audio(plan);
     let orientation = exact_apple_stamp::classify::unlinked_orientationlock(plan);
     let delivery = exact_apple_stamp::classify::unlinked_delivery(plan);
-    for (_, message) in [command, placement, wake, orientation, audio, delivery]
-        .into_iter()
-        .flatten()
+    for (_, message) in [
+        command,
+        placement,
+        intersect,
+        wake,
+        orientation,
+        audio,
+        delivery,
+    ]
+    .into_iter()
+    .flatten()
     {
         admission.push(message.into(), message.into());
     }

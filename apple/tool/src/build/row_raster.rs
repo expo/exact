@@ -54,7 +54,10 @@ impl SwiftHooks {
         simulator: bool,
     ) -> bool {
         let animated = self.uses_transform && self.clock;
-        let unsupported_hints = self.native_hints && !self.uses_transform && !button_metrics;
+        let unsupported_hints = self.native_hints
+            && !self.geometry_observers
+            && !self.uses_transform
+            && !button_metrics;
         core && self.text_styles
             && (self.row_recycle || button_metrics || animated)
             && !self.window_host

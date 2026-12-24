@@ -115,7 +115,7 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
     let source = account_filter()
         .replace(
             "column:",
-            r#"column id="status" intersect=signIn:
+            r#"column id="status" resize=signIn:
       input id="query" value=query input=typeTitle aria-label="Colors" caret-color="AccentColor""#,
         )
         .replace(
@@ -150,7 +150,7 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
             ("command.setSelectionRange.direction", "setSelectionRange"),
             ("style-binding.computed", "filter"),
             ("style.caret_color", "caret-color"),
-            ("handlers.event.intersect", "intersect"),
+            ("handlers.event.resize", "resize"),
         ] {
             let found = findings
                 .iter()
@@ -522,7 +522,7 @@ fn two_finger_world_refusal_points_to_the_undeclared_entry() {
 }
 
 #[test]
-fn intersect_refusal_points_to_an_admitted_list_edge() {
+fn ios_accepts_intersection_list_edges_and_offsets() {
     let source = r#"component App:
   state count = 10
   action loadMore:
@@ -544,14 +544,7 @@ fn intersect_refusal_points_to_an_admitted_list_edge() {
     );
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
     let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
-    let key = "handlers.event.intersect";
-    assert_eq!(ios.exit_code, 1);
-    assert_eq!(finding_sites(&ios, key), [("app.contract", 8)]);
-    let error = finding(&ios, key).unwrap();
-    let hint = error.expected.as_deref().expect("intersect repair");
-    for term in ["`reachend=`", "`list virtualized=true`", "`scroll=`"] {
-        assert!(hint.contains(term), "{error:?}");
-    }
+    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
     let fixed = source
         .replace(" intersect=loadMore", "")
         .replace("list virtualized", "list reachend=loadMore virtualized");

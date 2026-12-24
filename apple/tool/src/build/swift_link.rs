@@ -593,6 +593,10 @@ pub(super) fn compile_and_link(
     let per_app = ordinary_resident.is_none();
     if per_app {
         for (enabled, flag) in [
+            (
+                ctx.own.config.geometry_observers,
+                &["-Xcc", "-DEXACT_GEOMETRY_OBSERVERS"][..],
+            ),
             (hooks.images, SWIFT_IMAGES),
             (hooks.vectors, SWIFT_VECTORS),
             (hooks.native_hints, SWIFT_NATIVE_HINTS),

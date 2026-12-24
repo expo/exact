@@ -41,7 +41,7 @@ fn geometry_retries_the_second_listener_after_publication_between_posts() {
             let target = Target::new(revision, node.node, node.generation);
             let shown = (*raw.cast::<WorkerSession>()).shown().unwrap();
             let mut queued = false;
-            let ok = mac::exact_worker_native(
+            let ok = exact_worker_native(
                 raw,
                 &target,
                 &shown,

@@ -741,7 +741,8 @@ fn build_at(
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
         let buttons = shortcuts || own.config.button_hints;
-        native_hints |= main_thread_host
+        native_hints |= own.config.geometry_observers
+            || main_thread_host
             || selection::native_hints(&plan)
             || markdown
             || reloadable
@@ -884,6 +885,7 @@ fn build_at(
             owner,
             text_styles,
             native_hints,
+            geometry_observers: own.config.geometry_observers,
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
@@ -976,7 +978,7 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
-                    native: native_hints && !worker_engine,
+                    native: native_hints && (!worker_engine || own.config.geometry_observers),
                     reports,
                     development,
                     inspect: simulator,
@@ -1293,6 +1295,7 @@ fn build_at(
         if own.config.clipboard_writer {
             clipboard::link(prefix, &mut header, &mut registry, &mut sources);
         }
+        own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(

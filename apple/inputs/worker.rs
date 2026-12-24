@@ -1206,6 +1206,49 @@ worker_ffi! {
         worker.open(stripped).is_ok()
     }
 
+    /// # Safety
+    /// The session and shown target are live. The value is readable and queued is writable.
+    #[cfg(all(exact_native, any(exact_host_appkit, exact_geometry_observers, test)))]
+    unsafe fn exact_worker_native(
+        &mut s,
+        target: *const Target,
+        identity: *const ShownIdentity,
+        kind: u32,
+        request: u64,
+        value: *const u8,
+        len: usize,
+        queued: *mut bool,
+    ) -> bool {
+        *queued = false;
+        #[cfg(not(any(exact_host_appkit, test)))]
+        let bound = None;
+        #[cfg(any(exact_host_appkit, test))]
+        let (bound, _shown_rev) = {
+            let meta = s.meta.0.lock().unwrap();
+            (
+                meta.appkit.bound,
+                meta.appkit.visible.as_ref().map(|frame| frame.revision),
+            )
+        };
+        match exact_apple_session::captured_session::native_input(
+            *target, kind, request, value, len, bound,
+        ) {
+            #[cfg(exact_mac_selection)]
+            // A shared field editor can detach while a newer scene is being applied.
+            Ok(Event::Native {
+                target,
+                kind:
+                    exact_scene::NativeEvent::SelectionChange | exact_scene::NativeEvent::RangeReplacement,
+                ..
+            }) if _shown_rev != Some(target.revision) => false,
+            Ok(input) => s.queue_input(*target, identity, input, queued),
+            Err(error) => {
+                s.error = error;
+                false
+            }
+        }
+    }
+
     unsafe fn exact_worker_resize(&mut s, width: f32, height: f32, font: f32) -> bool {
         s.viewport_height = f64::from(height).max(200.0);
         let_or_return!(Some(ref worker) = s.worker => false);
@@ -1224,17 +1267,6 @@ pub unsafe extern "C" fn exact_worker_run_shown(_raw: *mut c_void, ran: *mut boo
         *ran = false;
     }
     true
-}
-
-#[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
-fn geometry_observation(input: &Event) -> bool {
-    matches!(
-        input,
-        Event::Native {
-            kind: exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect,
-            ..
-        }
-    )
 }
 
 impl WorkerSession {
@@ -1275,8 +1307,14 @@ impl WorkerSession {
             } => true,
             _ => false,
         };
-        #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
-        let geometry = geometry_observation(&input);
+        #[cfg(all(exact_native, exact_geometry_observers))]
+        let geometry = matches!(
+            input,
+            Event::Native {
+                kind: exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect,
+                ..
+            }
+        );
         let event = Event::Shown {
             revision: target.revision,
             generation: target.generation,
@@ -1285,7 +1323,7 @@ impl WorkerSession {
         // Keep each shown identity and its edit sequence paired with the queued input.
         let mut meta = self.meta.0.lock().unwrap();
         let post = || {
-            #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
+            #[cfg(all(exact_native, exact_geometry_observers))]
             if geometry {
                 return worker.post_before_revision(event).map(|seq| (seq, false));
             }
@@ -1317,7 +1355,7 @@ impl WorkerSession {
                 true
             }
             // The observer keeps the unposted reading and reports it on a later pass.
-            #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
+            #[cfg(all(exact_native, exact_geometry_observers))]
             Err(Verdict::QueueFull | Verdict::Dropped) if geometry => false,
             Err(v) => {
                 self.error = format!("worker input {v:?}");
