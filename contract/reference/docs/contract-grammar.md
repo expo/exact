@@ -157,6 +157,14 @@ So 5,000 rows filtered and then sorted take 10,000 of the 65,536 steps, and
 the sort of 30,000 is about 450,000 comparisons on every evaluation that reads
 it, which a `derive` makes once per change of what it reads.
 
+To count the selected rows on a page, keep the selected IDs in list state and
+write `derive count = visible.filter(id => selected.includes(id)).length`.
+Contract indexes the selection once per evaluation. Two `number[256]` lists
+take at most 512 list steps, even on disjoint pages. Each matching row in
+`visible` counts once. Repeating an ID in `selected` leaves the count unchanged.
+This also works for strings and booleans. Looking up the row index or a
+computed key instead of the item uses the usual scan per row.
+
 Compiler intrinsics and special forms additionally include:
 
 | Form | Meaning | Example |
