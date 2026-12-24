@@ -15,20 +15,24 @@ internal object CompositionNative {
     ): Boolean
 }
 
+internal class FieldCompletion(val value: String, val data: String, val submit: Boolean, val flush: Boolean)
+
 internal open class CompositionHost : FieldCommandHost() {
-    var onCompletion: ((Long, Int, Int, String, String, Boolean) -> Unit)? = null
+    var onCompletion: FieldDispatch<FieldCompletion>? = null
 }
 
 internal fun ExactFieldHost.bindCompletions(
-    post: (Runnable) -> Boolean, session: () -> Long, now: () -> Long, drain: () -> Unit,
+    post: (Runnable) -> Boolean, session: () -> Long, now: () -> Long,
+    settle: (Long, Long, Int, Int, Boolean, FieldSettlement) -> Unit,
 ) {
-    onCompletion = { revision, id, generation, value, data, secure ->
+    onCompletion = FieldDispatch { id, rev, gen, end, secure, onSettled ->
         post(Runnable {
             val h = session()
-            if (h != 0L) {
-                CompositionNative.finish(h, revision, id, generation, value, data, secure, now())
-                drain()
-            }
+            val ready = h != 0L &&
+                (!end.flush || Native.text(h, rev, id, gen, end.value, secure, now()))
+            val completed = ready && CompositionNative.finish(h, rev, id, gen, end.value, end.data, secure, now())
+            val accepted = completed && (!end.submit || Native.submit(h, rev, id, gen, now()))
+            settle(h, rev, id, gen, accepted, onSettled)
         })
     }
 }
@@ -38,12 +42,14 @@ internal open class CompositionBinding : CaretBinding() {
     var suffix = 0
     var segment: String? = null
     var secureMark = false
+    var submitAfterBatch = false
     val hasMark get() = prefix >= 0
 
     fun resetComposition() {
         prefix = -1
         segment = null
         secureMark = false
+        submitAfterBatch = false
     }
 }
 
@@ -65,15 +71,21 @@ internal fun ExactFieldHost.FieldBinding.sampleComposition() {
     }
 }
 
-internal fun ExactFieldHost.finishComposition(binding: ExactFieldHost.FieldBinding) {
-    val data = binding.segment ?: return
+internal fun ExactFieldHost.finishComposition(
+    binding: ExactFieldHost.FieldBinding, submit: Boolean = false, flush: String? = null,
+): Boolean {
+    val data = binding.segment ?: return false
     val secure = binding.isSecure || binding.secureMark
     binding.resetComposition()
-    val target = scene.nodes[binding.id] ?: return
+    val target = scene.nodes[binding.id] ?: return false
     if (target.generation != binding.generation || target.inert || target.isDisabled ||
         target.isReadonlyField || binding.fieldHints and COMPLETION_BIT == 0
-    ) return
-    onCompletion?.invoke(scene.revision, binding.id, binding.generation, binding.view.text.toString(), data, secure)
+    ) return false
+    val deliver = onCompletion ?: return false
+    val end = FieldCompletion(flush ?: binding.view.text.toString(), data, submit, flush != null)
+    binding.pendingTextPosts++
+    deliver(binding.id, scene.revision, binding.generation, end, secure, binding)
+    return true
 }
 
 // Android forwards these overloads directly to the target, bypassing

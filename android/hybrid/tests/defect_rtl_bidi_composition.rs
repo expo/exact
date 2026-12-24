@@ -23,10 +23,21 @@ component App:
   state firstEdit = ""
   state ends = 0
   state settled = ""
+  state saved = "かな"
+  state order = ""
+  action hold:
+    saved = "server"
+  action onBlur:
+    order = "blur " + settled
+  action submitWord:
+    order = order + "submit"
   action finish(value: string, e: CompositionEvent):
     ends = ends + 1
     settled = value + "|" + e.data
+    if e.data == "終":
+      order = order + "end "
   action onEdit(v: string):
+    order = "input "
     if edits == 0:
       firstEdit = v
     draft = v
@@ -36,11 +47,14 @@ component App:
   view:
     column width="100%" height="100%" background-color="#f8fafc" padding=24 gap=16:
       text "BiDi Probe" role="heading" aria-level=1 font-size=22 testId="bidi-hdr"
-      input value=draft input=onEdit compositionend=finish autocapitalize="none" placeholder="BiDi" aria-label="BiDi field" width=300 height=56 background-color="#ffffff" testId="bidi-field"
+      input value=draft input=onEdit compositionend=finish submit=submitWord autocapitalize="none" placeholder="BiDi" aria-label="BiDi field" width=300 height=56 background-color="#ffffff" testId="bidi-field"
       button press=serverUpdate width=240 height=52 background-color="#e2e8f0" testId="btn-update":
         text "Server Update"
       text `State | v=${draft} | n=${edits} | first=${firstEdit}` font-size=16 testId="bidi-state"
       text `${ends}|${settled}` testId="completion"
+      text order testId="order"
+      input value=saved compositionend=finish blur=onBlur aria-label="Word" width=300 height=48
+      button "Hold" press=hold testId="hold"
 "##;
 
 const INSTRUMENTATION_KT: &str = r##"
@@ -77,7 +91,11 @@ class BidiProbeInstrumentation : Instrumentation() {
             }
             val activity = startActivitySync(intent) as ExactActivity
             val canvas = awaitView<ExactCanvasView>(activity)
-            val edit = awaitView<ExactFieldHost.ExactEditText>(activity)
+            val fields = await({
+                onUi { descendants(activity.window.decorView).filterIsInstance<ExactFieldHost.ExactEditText>().toList() }
+            }) { it.size == 2 }
+            val word = onUi { fields.single { it.text.toString() == "かな" } }
+            val edit = fields.single { it !== word }
             if (onUi { edit.textDirection } != View.TEXT_DIRECTION_FIRST_STRONG) {
                 errors.add("EditText did not use TEXT_DIRECTION_FIRST_STRONG")
             }
@@ -296,6 +314,52 @@ class BidiProbeInstrumentation : Instrumentation() {
             }
             expectEnd(8, converted, "かな")
             val finalState = expectEdit(converted, 9, "cancellation or unchanged region repeated input")
+            onUi {
+                check(keyboard().setComposingText("終", 1))
+                edit.onEditorAction(EditorInfo.IME_ACTION_DONE)
+            }
+            fun order() = onUi { node(canvas, "order")?.second?.text?.toString() }
+            val sequence = await(::order) { it?.endsWith("submit") == true }
+            if (sequence != "input end submit") errors.add("submit order: $sequence")
+            expectEnd(9, converted + "終", "終")
+            expectEdit(converted + "終", 10, "submission must flush once")
+
+            val connection = onUi {
+                check(word.requestFocus())
+                val conn = checkNotNull(word.onCreateInputConnection(EditorInfo()))
+                check(conn.setComposingRegion(0, 2))
+                val button = checkNotNull(node(canvas, "hold")).first
+                check(canvas.accessibilityNodeProvider.performAction(button, AccessibilityNodeInfo.ACTION_CLICK, null))
+                conn
+            }
+            check(await({ onUi { word.binding?.pendingEngineText } }) { it == "server" } == "server")
+            onUi {
+                check(connection.finishComposingText())
+                if (word.text.toString() != "かな") errors.add("early held write: ${word.text}")
+            }
+            expectEnd(10, "かな", "かな")
+            check(await({ onUi { word.text.toString() } }) { it == "server" } == "server")
+            onUi {
+                check(connection.setComposingRegion(0, 3))
+                check(edit.requestFocus())
+            }
+            expectEnd(11, "server", "ser")
+            val blur = await(::order) { it?.startsWith("blur ") == true }
+            if (blur != "blur server|ser") errors.add("blur saw: $blur")
+
+            onUi {
+                val conn = keyboard()
+                edit.setSelection(edit.length())
+                check(conn.beginBatchEdit())
+                check(conn.setComposingText("終", 1))
+                edit.onEditorAction(EditorInfo.IME_ACTION_DONE)
+                check(conn.commitText("!", 1))
+                conn.endBatchEdit()
+            }
+            expectEdit(converted + "終終!", 11, "batched submission must flush once")
+            expectEnd(12, converted + "終終!", "終")
+            val batchOrder = await(::order) { it?.endsWith("submit") == true }
+            if (batchOrder != "input end submit") errors.add("batched submit order: $batchOrder")
             if (errors.isNotEmpty()) return reportErrors()
             results.putString("final_state", finalState)
             results.putString("status", "ok")

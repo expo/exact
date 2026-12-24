@@ -565,7 +565,10 @@ class ExactActivity : MotionActivity() {
                 targetCanvas == canvasView && ::dialogHost.isInitialized && dialogHost.hasDesiredOpenDialog()
             },
         ).also {
-            if (FIELD_COMPOSITION) it.bindCompletions(owner::post, { sessionHandle }, ::nowMs) { drainOwner() }
+            if (FIELD_COMPOSITION) it.bindCompletions({ task ->
+                checkInputFrame()
+                owner.post(task)
+            }, { sessionHandle }, ::nowMs, ::settleField)
         }
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {

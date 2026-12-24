@@ -693,11 +693,20 @@ internal class ExactFieldHost(
         val id = binding.id
         val edit = binding.view
         edit.binding = binding
-        edit.onCompositionChanged = {
+        edit.onCompositionChanged = changed@{
             if (!isComposing(edit)) {
                 binding.deferredInputTypeHints?.let { deferred ->
                     binding.deferredInputTypeHints = null
                     applyInputType(binding, deferred)
+                }
+                if (FIELD_COMPOSITION && binding.submitAfterBatch) {
+                    val target = scene.nodes[id]
+                    if (target != null && target.generation == binding.generation && target.acceptsSubmit &&
+                        !target.inert && !target.isDisabled && !target.isReadonlyField
+                    ) {
+                        commitAndSubmit(id, binding, target)
+                        return@changed
+                    }
                 }
                 if (!binding.changeOnlyMode) {
                     val value = edit.text ?: ""
@@ -723,6 +732,12 @@ internal class ExactFieldHost(
                     if (live != binding.lastDispatchedText) {
                         dispatchLiveTextEdit(id, binding, target, live)
                     }
+                }
+                // The input method can finish the old connection after the blur handler runs.
+                if (FIELD_COMPOSITION && binding.hasMark) {
+                    edit.clearComposingText()
+                    binding.sampleComposition()
+                    finishComposition(binding)
                 }
                 maybeReleaseHeldEngineText(binding)
             } else {
@@ -841,7 +856,10 @@ internal class ExactFieldHost(
         edit.clearComposingText()
         if (FIELD_COMPOSITION && binding.hasMark) {
             binding.sampleComposition()
-            if (!isComposing(edit)) finishComposition(binding)
+            if (edit.inImeBatchEdit) {
+                binding.submitAfterBatch = true
+                return
+            }
         }
         val live = edit.text?.toString() ?: ""
         val needsFlush = if (binding.changeOnlyMode) {
@@ -857,8 +875,9 @@ internal class ExactFieldHost(
             binding.lastDispatchedText = flushText
             binding.changeDraftOriginal = flushText
             binding.changeDraftDirty = false
-            binding.pendingTextPosts += 1
         }
+        if (FIELD_COMPOSITION && binding.hasMark && finishComposition(binding, submit = true, flush = flushText)) return
+        if (flushText != null) binding.pendingTextPosts += 1
         onDispatchSubmit(id, rev, gen, flushText, secureAtCapture) { settledGen, _, queued ->
             if (binding.generation == settledGen) {
                 if (flushText != null) {
