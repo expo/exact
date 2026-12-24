@@ -2392,9 +2392,13 @@ names, navigation of an existing window and sign-out on both engine paths.
 For a window with a custom title bar, set `host.macos.window.hiddenTitle` to
 true. The main and named windows open with a hidden title and an empty unified
 toolbar so the window buttons keep their position when the scene appears.
+Restore the requested content size after attaching the toolbar. AppKit can
+otherwise add the old title bar's height to the content.
 Set `host.macos.window.background` to a pair of `light` and `dark` colors in
 `#rrggbb` form to match the page before the first scene. The default is the
-system window background. Both choices follow changes in appearance.
+system window background. Both choices follow changes in appearance. Select
+the two options independently at build time. The shared development host
+reads both from the installed bundle.
 
 Set `host.macos.window.compactToolbar` to true for AppKit’s unified compact toolbar. Document windows use the system style by default. Route sheets keep their own style.
 

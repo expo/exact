@@ -4,6 +4,8 @@ import Foundation
 
 // Exercises the launch order in `App.swift`.
 let macAccessory = false
+let macosHasHiddenTitle = false
+let macosHasWindowBackground = false
 let macosUsesOrigin = false
 let macosHasMultiWindow = false
 let macOpensStore = false
@@ -13,7 +15,19 @@ let readsNativeChain = false
 let readsAuxiliary = false
 let macosHasScroll = false
 let macosHasTypography = false
-let macLaunchParts: [ExactLaunchPart.Type] = []
+
+private enum FirstSave: ExactQuitDelay {
+  static func launch() -> () -> Void { {} }
+  static func quitDelay() -> TimeInterval { Double(CommandLine.arguments[2])! }
+}
+
+private enum SecondSave: ExactQuitDelay {
+  static func launch() -> () -> Void { {} }
+  static func quitDelay() -> TimeInterval { Double(CommandLine.arguments[3])! }
+}
+
+let macLaunchParts: [ExactLaunchPart.Type] =
+  CommandLine.arguments.contains("--delays") ? [FirstSave.self, SecondSave.self] : []
 
 struct ExactSafeAreaInsets: Equatable { let top, right, bottom, left: Float }
 struct ExactWindowRect { let x, y, width, height: Float }
@@ -205,6 +219,15 @@ final class SessionView: NSView {
 extension ExactMacAppDelegate {
   @MainActor func runLaunchChecks() {
     let args = ProcessInfo.processInfo.arguments
+    if args.contains("--delays") {
+      var parts = MacLaunchParts()
+      precondition(parts.quitDelay == 0)
+      precondition(parts.start())
+      precondition(parts.quitDelay == Double(args[4])!)
+      parts.stop()
+      precondition(parts.quitDelay == 0)
+      exit(0)
+    }
     let waits = args.contains("--waits")
 
     applicationWillFinishLaunching(

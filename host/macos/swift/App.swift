@@ -61,13 +61,15 @@ extension ExactWindow {
   convenience init(title: String, contentRect: NSRect, style: StyleMask, named: Bool) {
     self.init(contentRect: contentRect, styleMask: style, backing: .buffered, defer: true)
     self.title = title
-    backgroundColor = Self.openingBackground
-    if named, Self.options["hiddenTitle"] as? Bool == true {
+    backgroundColor = macosHasWindowBackground ? Self.openingBackground : .windowBackgroundColor
+    if macosHasHiddenTitle, named, Self.options["hiddenTitle"] as? Bool == true {
       titleVisibility = .hidden
       titlebarAppearsTransparent = true
       titlebarSeparatorStyle = .none
       toolbarStyle = Self.options["compactToolbar"] as? Bool == true ? .unifiedCompact : .unified
       toolbar = NSToolbar(identifier: "exact.opening")
+      // Attaching a toolbar can add the old title bar's height to the content.
+      setContentSize(contentRect.size)
     }
     if named { contentMinSize = Self.minimumContentSize }
     if let macLaunchAppearance { appearance = macLaunchAppearance }

@@ -477,8 +477,10 @@ fn bundle_plan_keeps_source_and_delivery_digests_distinct() {
 #[test]
 fn delivery_records_the_host_features_a_plan_selects() {
     let mut config = super::MacosAppConfig::defaults_for("linked");
-    // Menu titles come from the installed bundle, whatever plan it runs.
+    // Menu titles and window appearance belong to the installed bundle.
     config.lang = "ja".to_owned();
+    config.window.hidden_title = true;
+    config.window.background = Some([0xf8fafc, 0x0f172a]);
     let features = |source: &str, config: &super::MacosAppConfig| {
         let plan = contract::compile(source).unwrap();
         let selected = crate::select::select_for_plan(&plan, config, true);
@@ -491,7 +493,9 @@ fn delivery_records_the_host_features_a_plan_selects() {
         &config,
     );
     assert!(has(&tooltip, "tooltips") && !has(&text, "tooltips"));
-    assert!(!has(&text, "menu_titles"));
+    for setting in ["menu_titles", "hidden_title", "window_background"] {
+        assert!(!has(&text, setting), "{setting}");
+    }
     let button = features("component App:\n  view:\n    button \"Go\"\n", &config);
     assert!(!has(&button, "first_click"));
     for build in ["core.development", "core.debug_info", "styled_measure"] {
