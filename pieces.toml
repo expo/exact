@@ -417,6 +417,7 @@ grow = [
   [30, "Split web pages remember the focused control while the router loads so Back restores the right link even when static rows share a key or another link interrupts navigation."],
   [28, "Draw live routes and areas below tappable prices on the web. Install a local MapLibre view with an app-supplied style."],
   [169, "Run `on failed` handlers of mutations on the web once for each accepted failure, and keep the error with its send so that a retry cannot replace it."],
+  [1, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
 ]
 
 [[piece]]
@@ -562,6 +563,7 @@ grow = [
   [14, "The command that creates or installs a local module checks the app's manifest through the handle that locks it and replaces it by a rename, which is what lets app authors use it on Windows."],
   [7, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [49, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [2, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
 ]
 
 [[piece]]
@@ -693,6 +695,7 @@ grow = [
   [30, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
   [1, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
   [1, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [7, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
 ]
 
 [[piece]]
@@ -1533,6 +1536,7 @@ grow = [
   [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [38, "An iOS editor can pull the keyboard down from inside a short or scrolling textarea and reverse the drag without losing the caret."],
   [46, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [139, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
 ]
 
 [[piece]]
@@ -2407,6 +2411,7 @@ grow = [
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
   [130, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
 ]
 
 [[piece]]
