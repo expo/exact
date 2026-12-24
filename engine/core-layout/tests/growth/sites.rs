@@ -325,15 +325,13 @@ fn the_call_that_ends_a_revalidation_frees_its_answers_a_page_a_step_at_65_536_b
 
 /// `text/engine/src/itemize.rs`, a paragraph cancelled while its open brackets are
 /// at their most: the frame holds them in parts of 256, and the release that takes
-/// the frame frees every part, 4,096 of them at 1,048,576 open brackets. That is one
-/// call, and it is under the bound, 105,563 instructions: a part freed is some tens
+/// the frame frees every part, 4,096 of them at 1,048,575 open brackets. That is one
+/// call, and it is under the bound, 127,662 instructions: a part freed is some tens
 /// of them. The stack is seen full and not supposed so: the blocks of a part's size
 /// that one release frees are counted (`resident::waiting`), each 2,048 polls across the
-/// layout, and from the fullest of those the last poll before the itemizer's pass ends
-/// is searched for, after which a release frees none of them. The cancellation read is
-/// the one there, whose release frees every part the paragraph's brackets fill. The
-/// parts are not handed to the arena, which would add the hand-off to every paragraph
-/// for a call that is a tenth of the bound at the envelope's edge.
+/// layout, and the poll with the most of them is searched for around the fullest of
+/// those. The parts are not handed to the arena, which would add the hand-off to every
+/// paragraph for a call that is an eighth of the bound at the envelope's edge.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn a_paragraph_cancelled_with_its_brackets_open_is_released_under_the_bound() {
