@@ -178,6 +178,9 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
         let swift = selected.config.playback.swift();
         assert!(swift.contains(&format!("background = {background}")));
         assert!(swift.contains(&format!("mix = {mix}")));
+        if background {
+            assert!(swift.contains("videoPolicy = true"), "{swift}");
+        }
         let mut opts = PlistOptions::minimal("org.exact.clip", "Clip");
         selected.apply_plist(&mut opts);
         let plist = render_info_plist(&opts);
@@ -227,4 +230,61 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
             );
         }
     }
+}
+
+#[test]
+fn foreground_video_keeps_mixing_with_other_apps() {
+    let foreground = serde_json::json!({"audio_session":"playback"});
+    for leaf in [
+        "video \"clip.mp4\"",
+        "audio \"song.mp3\"\n      video \"clip.mp4\"",
+        r#"video "clip.mp4" audiovisualBackgroundPlaybackPolicy="pauses""#,
+        r#"video "clip.mp4" audiovisualBackgroundPlaybackPolicy="automatic""#,
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    column:\n      {leaf}\n"
+        ))
+        .unwrap();
+        let playback = crate::admit::playback(&plan, &foreground, true).unwrap();
+        assert!(
+            !playback.background && !playback.exclusive,
+            "{leaf}: {playback:?}"
+        );
+    }
+}
+
+#[test]
+fn only_a_fixed_unselected_arm_can_omit_the_background_mode() {
+    let plan = contract::compile(
+        r#"component App:
+  state shown = false
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      if shown:
+        video "clip.mp4" audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
+      button "Show" press=toggle
+"#,
+    )
+    .unwrap();
+    let check =
+        |plan: &exact_plan::Plan| crate::admit::playback(plan, &serde_json::Value::Null, true);
+    assert!(check(&plan).is_err());
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let ty = builder.primitive(exact_plan::TypeKind::Bool);
+    let body = builder.constant(&exact_plan::Value::Bool(false));
+    let guard = builder.derive("#app-data-guard-false", ty, body);
+    let mut asm = exact_plan::asm::Asm::new();
+    asm.load_derive(guard);
+    let code = builder.code(asm);
+    let mut fixed = builder.finish().unwrap();
+    fixed.regions[0].subject = code;
+    fixed.validate().unwrap();
+    assert!(fixed
+        .nodes
+        .iter()
+        .enumerate()
+        .any(|(i, _)| crate::admit::inactive_site(&fixed, exact_plan::NodesId(i as u32))));
+    assert!(!check(&fixed).unwrap().background);
 }

@@ -7,8 +7,10 @@ use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
 impl crate::admit::Playback {
     pub fn swift(self) -> String {
+        // AVPlayer's automatic policy can continue an audio-only file in a video element.
+        let video_policy = self.video_policy || self.background;
         format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n}}\n",
-            self.background, !self.exclusive, self.video_policy)
+            self.background, !self.exclusive, video_policy)
     }
 }
 

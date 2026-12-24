@@ -273,9 +273,11 @@ pub(crate) fn playback(
         .as_array()
         .is_some_and(|modes| modes.iter().any(|mode| mode == "audio"));
     let continues = policy.is_some()
-        && plan.bindings.iter().any(|b| {
-            b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy)
-                && !all_closed_words(plan, &b, |word| matches!(word, "automatic" | "pauses"))
+        && plan.nodes.iter().enumerate().any(|(i, node)| {
+            last_prop(plan, &node, PropId::AudiovisualBackgroundPlaybackPolicy).is_some_and(|b| {
+                !all_closed_words(plan, &b, |word| matches!(word, "automatic" | "pauses"))
+                    && !inactive_site(plan, NodesId(i as u32))
+            })
         });
     let session = manifest["audio_session"].as_str();
     let background = continues || (audio.is_some() && mode);
@@ -286,7 +288,7 @@ pub(crate) fn playback(
         audio: audio.is_some(),
         video_policy: policy.is_some(),
         background,
-        exclusive: session == Some("playback"),
+        exclusive: mode && session == Some("playback"),
     })
 }
 
