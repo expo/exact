@@ -526,6 +526,12 @@ pub(crate) fn specialize(
     runtime(plan, dom)?;
     page.boot.rows = plan.facts.live_rows.take();
     page.row_helpers = page.boot.rows.helpers(plan, LiveRows::default(), false);
+    // A split page can first mount a symbol in a deferred region.
+    if (page.boot.rows.has_artwork() || plan.facts.tx_split)
+        && crate::assets::icon_files(plan).next().is_some()
+    {
+        dom.push_str(include_str!("retry-masks.js"));
+    }
     Ok(())
 }
 

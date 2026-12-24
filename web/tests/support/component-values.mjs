@@ -216,17 +216,28 @@ icons
   "assets/icons/moon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M12 2L22 22H2Z\"/></svg>\n"
   });
   expect(result.exitCode, result.stdout.toString()).toBe(0);
+  const icon = /\/assets\/icons\/mark\.[a-f0-9]{12}\.svg$/;
   await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+    await page.route(icon, route => route.abort('internetdisconnected'));
     await page.goto(url.href);
     expect(await page.getByRole('img', {name:'Sunrise'}).count()).toBe(1);
     const mark = page.getByRole('img', {name:'Mark'});
-    const {data, width} = decodePng(await mark.screenshot());
-    const pixel = (x, y) => {
-      const i = 4 * (y * width + x);
-      return Array.from(data.subarray(i, i + 3));
+    const stroke = async () => {
+      const {data, width} = decodePng(await mark.screenshot());
+      const pixel = x => {
+        const offset = 4 * (12 * width + x);
+        return Array.from(data.subarray(offset, offset + 3));
+      };
+      return [pixel(2), pixel(6)];
     };
-    expect(pixel(2, 12)).toEqual([18, 52, 86]);
-    expect(pixel(6, 12)).toEqual([255, 255, 255]);
+    const white = [255, 255, 255];
+    expect(await stroke()).toEqual([white, white]);
+    await page.unroute(icon);
+    await page.context().setOffline(true);
+    const retry = page.waitForResponse(icon, {timeout:3000});
+    await page.context().setOffline(false);
+    await retry;
+    expect(await stroke()).toEqual([[18, 52, 86], white]);
     const path = page.getByTestId('bar').locator('path');
     expect(await path.getAttribute('d')).toBe('M2 2H22V22H2Z');
     const alias = page.getByTestId('alias').locator('path');
@@ -258,7 +269,7 @@ icons
     await page.getByRole('textbox').fill('#000000;display:none');
     expect(await color()).toBe('rgb(171, 205, 239)');
   }, path => {
-    if (/^\/assets\/icons\/mark\.[a-f0-9]{12}\.svg$/.test(path)) {
+    if (icon.test(path)) {
       return new Response(readFileSync(join(out, path)), {headers:{'content-type':'image/svg+xml'}});
     }
   });
