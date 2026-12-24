@@ -37,8 +37,8 @@ pub use native::{
     emit, emit_android, emit_appkit, emit_appkit_development, emit_apple_with_sites, emit_images,
     emit_images_tier2, emit_module_development, emit_native, emit_native_with_colours, emit_tier2,
     emit_uikit, emit_uikit_development, enable_plan_updates, length_refusals, paint_refusal,
-    refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, PaintGap,
-    PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal, ProductGaps, COMPUTED,
+    refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, IosArchive,
+    PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal, ProductGaps, COMPUTED,
     FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};

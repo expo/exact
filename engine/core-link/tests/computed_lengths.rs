@@ -487,16 +487,18 @@ fn a_numeric_reader_cannot_cover_a_boolean_or_a_second_input() {
     column:
       view width=`calc(50% - ${n}px)`
       view width=`calc(50% - ${n == 0}px)`
+      view width=`min(${n}px, 20px)`
+      view width=`min(${n}px, ${n}px)`
       view width=`calc(${n}% - ${n}px)` height=`calc(${n}% - ${n}px)`
 "#;
     let messages = refusals(&contract::compile(source).unwrap());
-    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert_eq!(messages.len(), 4, "{messages:?}");
     assert_eq!(
         messages
             .iter()
             .filter(|m| m.ends_with("for width."))
             .count(),
-        2
+        3
     );
     assert!(messages.iter().any(|m| m.ends_with("for height.")));
 }

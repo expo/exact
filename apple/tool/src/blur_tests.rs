@@ -108,7 +108,13 @@ fn a_shared_refusal_survives_an_open_filter_and_a_missing_owner() {
     let mut gaps = exact_core_link::ProductGaps::default();
     for owners in [2, 1, 0] {
         let decoded = Plan::decode(&plan.encode()).unwrap();
-        exact_core_link::admit_ios_with_sites(&decoded, false, true, &mut gaps).unwrap_err();
+        exact_core_link::admit_ios_with_sites(
+            &decoded,
+            false,
+            link::IosArchive::Account,
+            &mut gaps,
+        )
+        .unwrap_err();
         assert_eq!(gaps.paint.len(), 1);
         let key = "value.style.background_image".to_owned();
         let expected = if owners == 0 {
@@ -169,7 +175,7 @@ fn partial_source_maps_keep_each_rejected_paint() {
     let entry = app.path().join("app.contract");
     let (_, map) = contract::compile_path_source_mapped(&entry, partial).unwrap();
     let mut gaps = link::ProductGaps::default();
-    link::admit_ios_with_sites(&plan, false, false, &mut gaps).unwrap_err();
+    link::admit_ios_with_sites(&plan, false, link::IosArchive::Standalone, &mut gaps).unwrap_err();
     let Some(crate::Failure::Admission(findings)) = paint_failure(&plan, &map, &gaps) else {
         panic!("expected paint refusals");
     };

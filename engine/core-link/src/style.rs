@@ -1129,7 +1129,9 @@ pub(super) fn open_lengths<'a>(
                 }
                 (prefix, Missing::Template(suffix))
             }
-            Source::Partial(head, tail) => (plan.str(head), Missing::Partial(plan.str(tail))),
+            // The rest of a shared numeric reader's template must be fixed.
+            Source::Partial(head, _, true) if live => (plan.str(head), Missing::Invalid),
+            Source::Partial(head, tail, _) => (plan.str(head), Missing::Partial(plan.str(tail))),
             Source::Invalid(head) => (plan.str(head), Missing::Invalid),
             Source::Part(id) => {
                 let text = plan.str(id);

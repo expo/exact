@@ -191,3 +191,41 @@ fn closed_length_choices_keep_literal_validation() {
         assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
     }
 }
+
+#[test]
+fn native_checks_locate_one_length_error_per_authored_property() {
+    let source = r#"component App:
+  state n = 2
+  state size = "min(8px, 0)"
+  action resize:
+    size = `${n}px`
+  view:
+    column padding=`min(${n}px, 0)`:
+      view width=size
+      view width=(size == "min(8px, 0)" ? "8px" : size)
+      view width=`calc(${n}% - ${n}px)` height=`calc(${n}% - ${n}px)`
+"#;
+    for command in [
+        "exact check ios",
+        "exact check android",
+        "exact check macos",
+        "exact build ios --release --plan",
+        "exact build android --release --plan",
+    ] {
+        let (out, _) = run(command, &[("app.contract", source.as_bytes())]);
+        let sites: Vec<_> = out
+            .findings
+            .iter()
+            .map(|f| {
+                assert!(f.expected.as_deref().unwrap().contains("0px"));
+                let r = f.range.as_ref().unwrap();
+                (r.line, &source[r.start..r.end])
+            })
+            .collect();
+        assert_eq!(
+            sites,
+            [(7, "padding"), (8, "width"), (10, "width"), (10, "height")],
+            "{command}"
+        );
+    }
+}

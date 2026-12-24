@@ -16,6 +16,13 @@ enum Scope {
     Action(usize),
 }
 
+fn binding_arm(plan: &Plan, index: usize) -> Option<ArmsId> {
+    plan.nodes
+        .iter()
+        .find(|n| n.bindings.iter().any(|b| b.0 as usize == index))?
+        .arm
+}
+
 impl Scope {
     fn read(self, plan: &Plan, index: usize, step: Instruction, depth: usize) -> Option<Input> {
         let load = |op, id: u32| {
@@ -31,12 +38,7 @@ impl Scope {
             Op::LoadItem | Op::LoadBound => {
                 let arm = match self {
                     Self::Arm(arm) => arm,
-                    Self::Binding => {
-                        plan.nodes
-                            .iter()
-                            .find(|n| n.bindings.iter().any(|b| b.0 as usize == index))?
-                            .arm
-                    }
+                    Self::Binding => binding_arm(plan, index),
                     Self::Action(_) => return None,
                 };
                 let region =
@@ -85,7 +87,7 @@ pub(super) enum Source {
     Join(Detail, Detail),
     Template(StrId, StrId),
     Part(StrId),
-    Partial(StrId, StrId),
+    Partial(StrId, StrId, bool),
     Other,
 }
 
@@ -143,6 +145,7 @@ pub(super) fn open_results(
         }
         let mut visited = BTreeSet::new();
         let mut joined = BTreeSet::new();
+        let mut before_number = BTreeSet::new();
         while let Some(((kind, detail), whole)) = results.pop() {
             if kind == TypeKind::Option {
                 results.extend(types.element(plan, detail).map(|v| (v, whole)));
@@ -192,10 +195,11 @@ pub(super) fn open_results(
                 }
                 Load(Op::LoadSlot, id) => {
                     let row = plan.slot(exact_plan::SlotsId(id));
-                    bodies.push((row.init, None, Scope::Arm(row.owner), whole, true));
+                    let guarded = kept || branches || binding_arm(plan, index).is_some();
+                    bodies.push((row.init, None, Scope::Arm(row.owner), whole, guarded));
                     for (at, action) in plan.actions.iter().enumerate() {
                         if action.writes.iter().any(|i| plan.write(i).slot.0 == id) {
-                            bodies.push((action.body, Some(id), Scope::Action(at), whole, true));
+                            bodies.push((action.body, Some(id), Scope::Action(at), whole, guarded));
                         }
                     }
                 }
@@ -220,6 +224,9 @@ pub(super) fn open_results(
                 }
                 Join(left, right) => {
                     let from = |d| source(d, &origins);
+                    if let (Detail::Source(pc), Digits | Boolean) = (left, from(right)) {
+                        before_number.insert(pc);
+                    }
                     let template = || {
                         let (Join(head, input), Literal(tail)) = (from(left), from(right)) else {
                             return None;
@@ -231,7 +238,10 @@ pub(super) fn open_results(
                         match from(input) {
                             _ if font && whole => Some(Template(head, tail)),
                             Digits if whole => Some(Template(head, tail)),
-                            Digits => Some(Partial(head, tail)),
+                            Digits => {
+                                let another = matches!(detail, Detail::Source(pc) if before_number.contains(&pc));
+                                Some(Partial(head, tail, another))
+                            }
                             Boolean => Some(Invalid(head)),
                             _ => None,
                         }

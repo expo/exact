@@ -340,31 +340,48 @@ pub(super) fn app_manifest(path: &std::path::Path) -> Result<serde_json::Value, 
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum IosArchive {
+    Origin,
+    Account,
+    Standalone,
+}
+
 /// Use the archive's iOS column and literal colours even on macOS (P13).
 pub fn admit_ios(plan: &Plan, with_images: bool) -> Result<Admission, String> {
-    admit_ios_with_sites(plan, with_images, false, &mut ProductGaps::default())
+    admit_ios_with_sites(
+        plan,
+        with_images,
+        IosArchive::Origin,
+        &mut ProductGaps::default(),
+    )
 }
 
 /// The account archive opens its engine with the account door's sources (LLP 1172.026.006 §8).
 pub fn admit_ios_account(plan: &Plan) -> Result<Admission, String> {
     let images = super::plan_uses_images(plan);
-    admit_ios_with_sites(plan, images, true, &mut ProductGaps::default())
+    admit_ios_with_sites(
+        plan,
+        images,
+        IosArchive::Account,
+        &mut ProductGaps::default(),
+    )
 }
 
 pub fn admit_ios_with_sites(
     plan: &Plan,
     with_images: bool,
-    account: bool,
+    archive: IosArchive,
     sites: &mut ProductGaps,
 ) -> Result<Admission, String> {
     let links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
-    let links = super::split_readers(links, account);
+    let links = super::split_readers(links, archive == IosArchive::Account);
     admit_product(
         plan,
         AdmissionHost::UIKit,
         links,
         with_images,
-        account,
+        archive != IosArchive::Origin,
         sites,
     )
     .map(|(admission, _)| admission)
@@ -608,7 +625,6 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
     }
     let mut refused = Vec::new();
     for (index, node) in (0..).zip(p.nodes.iter()) {
-        let mut gaps = BTreeSet::new();
         for id in node.bindings.iter() {
             let Some(&name) = unread.get(&id) else {
                 continue;
@@ -618,18 +634,18 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 continue;
             };
             let mut names = property.name().replace('_', "-");
-            // The two longhands of gap share the authored span.
-            if matches!(property, StyleId::RowGap | StyleId::ColumnGap) {
-                if !gaps.insert((b.expr.offset, b.expr.len)) {
-                    continue;
-                }
-                if node.bindings.iter().any(|other| {
+            // A shorthand expands to one binding per side at the same site.
+            if let Some((group, count)) = shorthand(property) {
+                let mut sides = node.bindings.iter().filter(|&other| {
                     let row = p.binding(other);
-                    other != id
-                        && row.expr == b.expr
-                        && matches!(row.style_id(), Some(StyleId::RowGap | StyleId::ColumnGap))
-                }) {
-                    names = "column-gap, row-gap".into();
+                    row.expr == b.expr && row.style_id().and_then(shorthand) == Some((group, count))
+                });
+                let first = sides.next();
+                if sides.count() + 1 == count {
+                    if first != Some(id) {
+                        continue;
+                    }
+                    names = group.into();
                 }
             }
             let live = super::style_operand(property).is_some_and(|p| p.accepts_math_input());
@@ -650,6 +666,20 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
         }
     }
     refused.into_iter()
+}
+
+fn shorthand(id: StyleId) -> Option<(&'static str, usize)> {
+    if matches!(id, StyleId::RowGap | StyleId::ColumnGap) {
+        return Some(("column-gap, row-gap", 2));
+    }
+    let field = super::style_operand(id)?;
+    if field.padding_side().is_some() {
+        Some(("padding", 4))
+    } else if field.margin_side().is_some() {
+        Some(("margin", 4))
+    } else {
+        None
+    }
 }
 
 pub fn uikit_paint_repair(binding: &BindingsRow) -> &'static str {
