@@ -51,7 +51,7 @@ pub use style::app_accent;
 mod terminal;
 pub mod tier2;
 
-pub use development::development;
+pub use development::{development, dynamic_window, split_readers};
 pub use fonts::*;
 pub use predicates::*;
 pub use style::paint_values::*;
@@ -136,7 +136,8 @@ pub const DYNAMIC: Links = Links {
         exact_plan::code_pool::PAGING_AVAILABLE,
         true,
     )
-    .with_refusals(),
+    .with_refusals()
+    .with_field_defaults(),
     product: None,
     clipboard: Some(exact_core_plan::admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -425,7 +426,11 @@ fn link_product<const EMIT: bool>(
     };
     let mut base_links = style_links.in_column(column);
     let public_account = host == AdmissionHost::AndroidCanvas && p.account_call().is_some();
-    if public_account {
+    if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) {
+        base_links = split_readers(base_links, false);
+    } else if p.reads_split() {
+        return Err(Plan::SPLIT_REMEDY.into());
+    } else if public_account {
         base_links = android_accounts(base_links, p);
     }
     let (admission, providers) = native::admit_product(p, target, base_links, with_images, sites)?;
@@ -594,7 +599,7 @@ fn link_product<const EMIT: bool>(
         if !p.mutation_failures.is_empty() {
             selectors.push_str(".with_failures()");
         }
-        development::layout_readers(&mut selectors, &admission);
+        development::layout_readers(&mut selectors, p, &admission);
         if terminal_surface && has("resource.exactSurface") {
             selectors.push_str(".with_terminal_surface()");
         }
@@ -722,6 +727,9 @@ fn link_product<const EMIT: bool>(
     } else {
         format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
     };
+    if !p.declared_defaults().is_empty() {
+        decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
+    }
     if !p.refusals.is_empty() {
         decoder.push_str(".with_refusals()");
     }
