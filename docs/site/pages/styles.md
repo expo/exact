@@ -62,7 +62,7 @@ component App:
   view:
     column:
       box width=200 --slider-progress=`${progress}%`:
-        box id="fill" height=4 background-color="#007aff"
+        box id="fill" height=4 background-color="AccentColor"
       button "Advance" press=advance
 ```
 

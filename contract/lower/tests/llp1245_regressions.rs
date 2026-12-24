@@ -432,7 +432,25 @@ fn measurement_declarations_accept_host_insets() {
         --map-right="var(--exact-safe-area-inset-right, 0px)"
         --other="12px"
 "#;
-    lower_all_with_design(source, None).unwrap();
+    let options = contract_lower::LowerOptions {
+        web_target: true,
+        ..Default::default()
+    };
+    let plan = lower_with_options(source, options).unwrap();
+    for name in [
+        "--window-top",
+        "--map-top",
+        "--map-left",
+        "--map-bottom",
+        "--map-right",
+        "--other",
+    ] {
+        assert!(plan.strings.iter().any(|s| s == name), "{name}");
+    }
+    assert!(plan
+        .strings
+        .iter()
+        .any(|s| s == "var(--exact-safe-area-inset-top, 0px)"));
 }
 
 #[test]
@@ -603,11 +621,18 @@ fn tone_value(ty: &str, expr: &str) -> Vec<LowerError> {
 }
 
 fn package_view(source: &str, view: contract_lower::DeclaredView) -> Result<Plan, Vec<LowerError>> {
+    let mut options = contract_lower::LowerOptions::default();
+    options.declared_views.insert("audio-panel".into(), view);
+    lower_with_options(source, options)
+}
+
+fn lower_with_options(
+    source: &str,
+    options: contract_lower::LowerOptions,
+) -> Result<Plan, Vec<LowerError>> {
     let file = contract_syntax::parse(source).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
-    let mut options = contract_lower::LowerOptions::default();
-    options.declared_views.insert("audio-panel".into(), view);
     contract_lower::lower_all_with_options(
         &checked,
         &analysis,

@@ -607,10 +607,14 @@ for (const development of modes) test(`custom properties reach a linked styleshe
   expect((await read(await open(true, '?unchecked')))[3]).toBe('fixed');
   const evaluate = await open(false);
   expect(await read(evaluate)).toEqual(start);
-  await evaluate("document.querySelector('[data-testid=slider]').style.setProperty('--external','keep')");
+  await evaluate(`{
+    const style = document.querySelector('[data-testid=slider]').style;
+    style.setProperty('--external','keep');
+    style.setProperty('--ratio','2');
+  }`);
   await evaluate("document.querySelector('button').click()");
-  expect(await read(evaluate)).toEqual(['75%', 150, 'blue', '', '1.25', '75']);
+  expect(await read(evaluate)).toEqual(['75%', 150, 'blue', '', '2', '75']);
   await evaluate("document.querySelectorAll('button')[1].click()");
-  expect(await read(evaluate)).toEqual(['', 20, '', '', '1.25', '0']);
+  expect(await read(evaluate)).toEqual(['', 20, '', '', '2', '0']);
   expect(await evaluate("document.querySelector('[data-testid=slider]').style.getPropertyValue('--external')")).toBe('keep');
 });
