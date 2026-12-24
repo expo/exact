@@ -468,15 +468,17 @@ fn prepare_inner(
         .as_str()
         .filter(|v| !v.is_empty())
         .unwrap_or(&admitted.name);
-    let lang = match manifest.get("lang") {
-        None => "en",
-        Some(value) => value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-            refusal(
+    census.lang = match manifest.get("lang") {
+        None => None,
+        Some(serde_json::Value::String(tag)) if !tag.is_empty() => Some(tag.clone()),
+        Some(_) => {
+            return Err(refusal(
                 INPUT,
                 "Manifest lang must be a nonempty string",
                 "Set lang to the document language",
             )
-        })?,
+            .into());
+        }
     };
     census.title = title.into();
     finish_edit(
@@ -727,7 +729,7 @@ fn prepare_inner(
     inputs.extend(external_inputs);
     let literal_mode =
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
-    let style_candidate = resource::has_live_style(&plan);
+    let turn_candidate = resource::has_live_style(&plan) || standalone && head::changing(&plan);
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
     let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
     admission::admit(
@@ -736,7 +738,7 @@ fn prepare_inner(
         map,
         app,
         snapshot.is_some(),
-        style_candidate || drag,
+        turn_candidate || drag,
         census,
     )?;
     let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
@@ -1017,7 +1019,6 @@ fn prepare_inner(
         app_head: &collected.head,
         fonts: &fonts,
         title,
-        lang,
         pointer_local_insets,
         edit_measure,
         client_shell,
@@ -1026,7 +1027,7 @@ fn prepare_inner(
         drag,
         literal_mode,
         base_live,
-        style_candidate,
+        turn_candidate,
         development_view,
         snapshot_data,
         tx_split,
@@ -1152,7 +1153,8 @@ fn prepare_inner(
         files.entry("404.html".into()).or_insert_with(|| {
             let mut page = projection::Page::default();
             page.html.push_str("<h1>Not found</h1>");
-            (output::open_document("Not found", lang, &page, ("", "", ""), "", false)
+            let lang = census.lang.as_deref().unwrap_or("en");
+            (output::open_document("Not found", (lang, false), &page, ("", "", ""), "", false)
                 + output::DOCUMENT_END)
                 .into_bytes()
         });
@@ -1172,15 +1174,16 @@ fn prepare_inner(
                 .map_err(|e| refusal(diagnostic::IO, e.to_string(), "Rebuild the site"))?,
         );
     }
-    if style_candidate && snapshot.is_none() && !base_live && !census.live_style {
+    if turn_candidate && snapshot.is_none() && !base_live && !census.local_turn {
         admission::admit_static(&plan, map, app, census)?;
+        head::settle_hidden(&plan, census);
     }
     admission::images(&plan, map, app, census);
     if standalone && !census.unmapped_images.is_empty() {
         assets::image_paths::check(&plan, routed, &files, census);
     }
     if census.refusals.is_empty() {
-        census.finish(&plan, base_live || census.live_style)?;
+        census.finish(&plan, base_live || census.local_turn)?;
     }
     let mut ranges = provenance::NodeRanges::new(map);
     let mut warnings = collected.warnings;
