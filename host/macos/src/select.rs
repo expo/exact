@@ -210,6 +210,7 @@ selection_flags! {
         date_picker: true from selection::date_picker(plan, false, false),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
+        live_options: false,
         switch_control: false,
         grouped_rows: false,
         localized: false from plan.locale.is_some(),
