@@ -9,6 +9,14 @@ mod paint_field;
 #[path = "../../plan/build/product.rs"]
 mod product;
 
+fn properties() -> impl Iterator<Item = PropId> {
+    let interest = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+        || env::var_os("CARGO_CFG_EXACT_INTEREST").is_some();
+    PropId::ALL
+        .into_iter()
+        .filter(move |&id| interest || id != PropId::Interestfor)
+}
+
 macro_rules! admission {
     (
         lowered { $($prop:ident => $rule:expr,)* }
@@ -40,7 +48,7 @@ macro_rules! admission {
             // kind for it: its ordinal and kind, in ordinal order.
             let mut carried = std::collections::BTreeMap::new();
             let no_std = env::var_os("CARGO_CFG_EXACT_CORE_NO_STD").is_some();
-            for prop in PropId::ALL {
+            for prop in properties() {
                 if prop == PropId::ImageSource && !image_nodes {continue;}
                 let rule = match prop {
                     $(PropId::$prop => stringify!($rule),)*
@@ -99,7 +107,8 @@ macro_rules! admission {
             }
             if field_events { $(emit($field, "Metadata");)* }
             out.push_str("];\n");
-            binding_index(&mut out, &keys, "prop", &PropId::ALL.map(|v| (v as u16, v.name())));
+            let props: Vec<_> = properties().map(|v| (v as u16, v.name())).collect();
+            binding_index(&mut out, &keys, "prop", &props);
             binding_index(&mut out, &keys, "style", &StyleId::ALL.map(|v| (v as u16, v.name())));
             binding_index(&mut out, &keys, "node", &NodeType::ALL.map(|v| (v as u16, v.name())));
             writeln!(out, "pub(crate) const VISIBILITY_ID: u16 = {};\npub(crate) const VISIBILITY_KEY: &str = \"style.{}\";",
@@ -170,12 +179,14 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() {
         println!("cargo:rustc-cfg=exact_localized");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
     {
@@ -212,6 +223,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
@@ -281,39 +293,29 @@ fn main() {
         PropId::AccessibilityValueMax as u16,
     )
     .unwrap();
-    names(&mut out, "PROPS", PropId::ALL.map(|v| (v as u16, v.name())));
+    names(
+        &mut out,
+        "PROPS",
+        properties().map(|v| (v as u16, v.name())),
+    );
     names(
         &mut out,
         "STYLES",
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, field_defaults) = product::selected("../../plan");
+    let (_, _, _, field_defaults) = product::selected("../../plan");
     if !field_defaults {
         tables.retain(|t| t["default_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);
     }
-    writeln!(
-        out,
-        "pub fn section_counts(p: &Plan) -> [(&'static str, usize); {}] {{ [",
-        tables.len() + 3
-    )
-    .unwrap();
-    let mut page_tables = Vec::new();
-    for row in tables.iter() {
-        let name = row["name"].as_str().unwrap();
-        let key = format!("table.{name}");
-        writeln!(out, "({key:?}, p.{name}.len()),").unwrap();
-        if row["paginated_extension"] == true {
-            page_tables.push(key);
-        }
-    }
-    for key in ["strings", "code", "data"] {
-        writeln!(out, "(\"pool.{key}\", p.{key}.len()),").unwrap();
-    }
-    out.push_str("] }\n");
+    let page_tables: Vec<_> = tables
+        .iter()
+        .filter(|row| row["paginated_extension"] == true)
+        .map(|row| format!("table.{}", row["name"].as_str().unwrap()))
+        .collect();
     writeln!(out, "pub const PAGE_TABLES: &[&str] = &{page_tables:?};").unwrap();
     out.push_str("pub fn header(p: &Plan, visit: &mut dyn FnMut(&str)) {\n");
     for field in rows(&format["header"]) {
