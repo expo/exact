@@ -583,7 +583,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
         build_modal_seed("modal-reorder-seed", &modal_path, &modal_reorder_seed_src)?;
 
     // W1 seed 3c: bypassing retiring-modal controller deferral MUST fail compact_to_regular_resize
-    // with empty presenting sheet / premature rip.
+    // when the main stack takes the sheet’s page before dismissal.
     let modal_resize_seed_src = modal_src.replacen(
         "  func holdsRetiringController(_ controller: UIViewController) -> Bool {\n    retiring.contains { nav in\n      nav.presentingViewController != nil && nav.viewControllers.contains { $0 === controller }\n    }\n  }",
         "  func holdsRetiringController(_ controller: UIViewController) -> Bool { false }",
@@ -1305,8 +1305,8 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
         );
         assert!(
             f3c.iter()
-                .any(|f| f.contains("left empty presenting sheet")),
-            "W1 compact-to-regular resize seed must fail empty presenting sheet check, got: {f3c:?}"
+                .any(|f| f.contains("transferred visit 2 before dismissal settled")),
+            "W1 compact-to-regular resize seed must fail the page ownership check, got: {f3c:?}"
         );
         assert!(
             f3d.iter()

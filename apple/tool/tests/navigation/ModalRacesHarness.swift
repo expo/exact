@@ -699,14 +699,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         rootVC.dismissCalledDuringPresent == 0,
         "compact-to-regular resize called dismiss() while modalNav.isBeingPresented == true"
       )
-      check(
-        modalNav.viewControllers == [visit2VC],
-        "compact-to-regular resize mid-presentation left empty presenting sheet (count=\(modalNav.viewControllers.count))"
-      )
-      check(
-        mainNav.viewControllers == [homeVC],
-        "compact-to-regular resize mid-presentation ripped visit 2 into mainNav before dismissal settled"
-      )
+      // A shared navigation item would crash UIKit at the next layout pass.
+      guard modalNav.viewControllers == [visit2VC], mainNav.viewControllers == [homeVC],
+        visit2VC.parent === modalNav
+      else {
+        failures.append("compact-to-regular resize transferred visit 2 before dismissal settled")
+        writeReport(failures: failures)
+        exit(1)
+      }
 
       let settled = await waitUntil(timeoutMs: 3000) {
         modalNav.presentingViewController == nil && modalNav.viewControllers.isEmpty
