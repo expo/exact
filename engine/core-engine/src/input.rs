@@ -305,6 +305,10 @@ where
             if finish.is_some() {
                 return true;
             }
+            #[cfg(exact_mac_focus)]
+            if self.recorded_blur(target, kind).is_some() {
+                return true;
+            }
             let field_event = matches!(
                 kind,
                 E::Focus | E::Blur | E::Key | E::RequestClose | E::MarkedInput | E::CompositionEnd
@@ -711,11 +715,20 @@ where
             }
             NativeEvent::Focus | NativeEvent::Blur => {
                 let check = kind == NativeEvent::Focus;
-                let Some(id) = self.live_native_slot(target, check) else {
+                let id = self.live_native_slot(target, check);
+                #[cfg(exact_mac_focus)]
+                let id = id.or_else(|| self.recorded_blur(target, kind));
+                let Some(id) = id else {
                     return Verdict::Dropped;
                 };
                 #[cfg(exact_selection_events)]
                 self.session.as_mut().unwrap().forget_selection_frame();
+                #[cfg(exact_mac_focus)]
+                if self.view.sites.focus_bubbles {
+                    if let Err(verdict) = self.observe_focus(id, check) {
+                        return verdict;
+                    }
+                }
                 self.dispatch_focus(id, check, writes, Verdict::Accepted)
             }
             NativeEvent::LocalDrop

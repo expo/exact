@@ -648,7 +648,7 @@ pub(crate) fn script(
     };
     let split = routed && !plan.route_splits.is_empty();
     let finite = pick(
-        crate::resource::guarded(plan, None),
+        crate::resource::guarded(plan, None) || plan.facts.expr_finite.get(),
         include_str!("finite.js"),
     );
     let pairs = [
