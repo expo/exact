@@ -99,7 +99,6 @@ pub(crate) fn script(
     crate::bindings::share_graph(cap_plan, plan);
     let instances = selection::instances(plan, cap_plan, authored);
     let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
-    let paths = instances.then(|| instance_slots.paths(plan, development));
     let flat = selection::flat(plan, census, cold);
     plan.facts.flat_view.set(flat);
     let reached = slots(plan);
@@ -449,6 +448,7 @@ pub(crate) fn script(
         && (no_requests || crate::resource::sources::subscription_only(plan))
         && crate::resource::range_rows::root_cache(plan);
     let instances = instances && !root_only;
+    let paths = instances.then(|| instance_slots.paths(plan, development));
     // A nested blur can replace mounted owners even on a route with no covered regions.
     let journal = plan.facts.covered_regions.get()
         || route_blur && instances && plan.facts.binding_graph.get();
