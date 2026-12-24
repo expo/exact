@@ -66,6 +66,7 @@ struct MacWritingSettings: Equatable {
       scroll.borderType = border
       scroll.drawsBackground = !bare
     }
+    scroll.textArea.growsWithContent = growing
     scroll.textArea.applyContentBox(edges, in: scroll)
   } else {
     return
@@ -358,6 +359,7 @@ class SceneTextAreaView: NSTextView {
   weak var host: SessionView?
   let editorUndo = UndoManager()
   var formatting: (any SceneAreaFormatting)?
+  var growsWithContent = false
   // NSTextView can report the font and color of a hidden Markdown delimiter.
   var authoredStyle: (font: NSFont, color: NSColor)?
   var writingValue = false
@@ -420,6 +422,19 @@ class SceneTextAreaView: NSTextView {
     maxSize.height = container.size.height
     isHorizontallyResizable = false
     autoresizingMask = [.width]
+  }
+
+  // TextKit rounds the document up to a point. Keep a growing editor
+  // from scrolling through that remainder when the last line fits.
+  override func setFrameSize(_ newSize: NSSize) {
+    var size = newSize
+    if growsWithContent, let clip = enclosingScrollView?.contentView {
+      let height = clip.bounds.height - clip.contentInsets.top - clip.contentInsets.bottom
+      if height > 0, size.height > height, size.height - height <= 1 {
+        size.height = height
+      }
+    }
+    super.setFrameSize(size)
   }
 
   func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool) {

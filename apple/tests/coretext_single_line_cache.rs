@@ -282,6 +282,33 @@ assert(macLabelCalls == 1, "a fitting title should reuse the default worker meas
 assert(measureTitle(10).width == 10 && macLabelCalls == 2)
 assert(bitsEq(title, measureTitle(320)) && macLabelCalls == 2)
 
+let content = Array("One\nTwo\nThree".utf8)
+var fixed = ExactSceneMeasureParagraph()
+fixed.whitespace = SceneKernelWhiteSpace.prewrap.rawValue
+fixed.strut.line_height_set = 1
+fixed.strut.line_height = 22.75
+fixed.strut.size = 13
+var first = ExactSceneMeasureRun()
+first.style = fixed.strut
+first.text_count = 4
+var rest = first
+rest.text_offset = 4
+rest.text_count = UInt32(content.count) - 4
+rest.style.weight = 700
+for clamp: UInt32 in [0, 1, 2] {
+  fixed.clamp = clamp
+  let expected = Float(clamp == 0 ? 3 : clamp) * 22.75
+  [first, rest].withUnsafeBufferPointer { runs in
+    content.withUnsafeBufferPointer { bytes in
+      let worker = cached.measure(runs, fixed, bytes, 320)
+      var direct = ExactSceneMetrics()
+      measureStyledTextMac(runs.baseAddress, 2, &fixed, bytes.baseAddress, bytes.count, 320, &direct)
+      precondition(worker.height == expected && direct.height == expected,
+        "clamp \(clamp): worker \(worker.height), direct \(direct.height), expected \(expected)")
+    }
+  }
+}
+
 func measureRange(_ offset: UInt32, _ count: UInt32) -> ExactSceneMetrics {
   var run = ExactSceneMeasureRun()
   run.style.size = 14

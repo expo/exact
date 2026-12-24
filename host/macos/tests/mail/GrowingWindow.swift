@@ -74,6 +74,19 @@ extension ExactMacAppDelegate {
       fatalError(
         "opening a saved draft: \(String(describing: host.views[find("message")!]?.frame))")
     }
+    guard let richID = find("rich"),
+      let rich = (host.views[richID] as? SceneTextAreaScroll)?.textArea,
+      let storage = rich.textStorage, rich.formatting != nil
+    else { fatalError("missing Markdown draft") }
+    until("strong emphasis") {
+      let face = storage.attribute(.font, at: 2, effectiveRange: nil) as? NSFont
+      return face?.fontDescriptor.symbolicTraits.contains(.bold) == true
+    }
+    let style = storage.attribute(.paragraphStyle, at: 2, effectiveRange: nil) as? NSParagraphStyle
+    precondition(style?.minimumLineHeight == 22.75 && style?.maximumLineHeight == 0)
+    precondition(rich.typingAttributes[.paragraphStyle] as? NSParagraphStyle == style)
+    precondition(host.snapshot?.node(richID)?.height == 68.25)
+    precondition(rich.frame.height == rich.enclosingScrollView?.contentSize.height)
     check(50)
     guard let prompt = area.subviews.compactMap({ $0 as? NSTextField }).first,
       !prompt.isHidden, prompt.frame.origin == area.textContainerOrigin,

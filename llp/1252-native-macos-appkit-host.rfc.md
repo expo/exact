@@ -3505,10 +3505,14 @@ breaks keeps its intrinsic advance up to the available width. If it
 overflows, use the full offer. A word break can fall short of the
 room AppKit needs to tighten the title and place the ellipsis.
 
-Measure height and baseline from the visible lines. A fallback font in
-the first line can change both, while one beyond the clamp must change
-neither. Publish the baseline on the whole point where AppKit and Core
-Text draw the line: round the ascent and descent, then center them in
+Measure height and baseline from the visible lines. A fallback font on
+the first line can change its natural height and baseline. Keep the
+fractional part of an explicit line height through measurement on
+both the worker and the direct path (LLP 1245.001 D2). A fallback
+font beyond the clamp changes neither height nor baseline.
+
+Publish the baseline on the whole point where AppKit and Core Text
+draw the line. Round the ascent and descent, then center them in
 the line height with a half point upwards. For one-line titles, try a frame first if the first 64 UTF-8
 bytes contain non-ASCII text. This bounds the cost of choosing which
 measurement to try. On the line path reuse an overflowing line only

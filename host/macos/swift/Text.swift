@@ -487,7 +487,7 @@ func measureMacLabel(
       // Check the actual runs for later characters and gaps in a custom face.
       let fitsUnwrapped = width.isInfinite || advance <= width
       if fitsUnwrapped || (title && CFArrayGetCount(CTLineGetGlyphRuns(line)) == 1) {
-        let h = Float(ceil(height))
+        let h = Float(height)
         return (
           ExactSceneMetrics(
             width: Float(min(width, advance)), height: h, baseline: clampBaseline(base, height: h)),
@@ -506,7 +506,7 @@ func measureMacLabel(
 
 private func emptyMacMetrics(_ font: CTFont, _ lineHeight: CGFloat?) -> ExactSceneMetrics {
   let asc = CTFontGetAscent(font)
-  let h = Float(ceil(lineHeight ?? (asc + CTFontGetDescent(font) + CTFontGetLeading(font))))
+  let h = Float(lineHeight ?? ceil(asc + CTFontGetDescent(font) + CTFontGetLeading(font)))
   let baseline = macLineBaseline(asc, CTFontGetDescent(font), lineHeight)
   return ExactSceneMetrics(width: 0, height: h, baseline: clampBaseline(baseline, height: h))
 }
@@ -537,7 +537,7 @@ private func measureMacLines(
     (maxLineW, totalH) = (max(maxLineW, metrics.width), totalH + metrics.height)
     if i == 0 { firstBaseline = metrics.baseline }
   }
-  let h = Float(ceil(totalH))
+  let h = Float(totalH)
   return ExactSceneMetrics(
     width: Float(min(maxW, maxLineW)), height: h, baseline: clampBaseline(firstBaseline, height: h))
 }

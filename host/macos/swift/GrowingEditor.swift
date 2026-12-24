@@ -2,12 +2,13 @@ extension SceneTextAreaView {
   // Layout already owns the frame. TextKit owns the document and scrolls
   // inside it when the author limits the available height.
   func applyGrowingEditor(_ style: ExactSceneTextStyle?) {
-    guard !hasMarkedText(), formatting == nil else { return }
+    guard !hasMarkedText() else { return }
     defer { selectionWatch.refresh() }
     let height = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) } ?? 0
     let paragraph = NSMutableParagraphStyle()
     paragraph.minimumLineHeight = height
-    paragraph.maximumLineHeight = height
+    // A Markdown heading can be taller than a body line.
+    if formatting == nil { paragraph.maximumLineHeight = height }
     paragraph.alignment = alignment
     if defaultParagraphStyle != paragraph {
       defaultParagraphStyle = paragraph
