@@ -503,6 +503,7 @@ fn build_preview_file(
     let root = Component {
         name: "__PreviewRoot".to_string(),
         props: Vec::new(),
+        binding: None,
         injects: Vec::new(),
         provides,
         exposes: Vec::new(),

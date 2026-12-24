@@ -92,6 +92,11 @@ impl LineHeights {
         open: None,
         prepare: StyleUnit::prepare_height::<false, false, true>,
     };
+    /// Live lengths without any action fragments to verify at admission.
+    pub const PLAIN_NO_WRITERS: Self = Self {
+        prepare: StyleUnit::prepare_height::<false, false, true>,
+        ..Self::PLAIN
+    };
     pub const PLAIN: Self = Self {
         open: Some(|_, _, v| open_line_height(v)),
         prepare: StyleUnit::prepare_height::<true, false, true>,
@@ -196,7 +201,7 @@ impl StyleUnit {
         (self.line_height?.prepare)(self, p, b, column, true)
     }
 
-    fn prepare_height<const OPEN: bool, const THEMED: bool, const LINKED: bool>(
+    fn prepare_height<const WRITERS: bool, const THEMED: bool, const LINKED: bool>(
         &self,
         p: &Plan,
         b: &BindingsRow,
@@ -204,7 +209,7 @@ impl StyleUnit {
         regional: bool,
     ) -> Option<Binding> {
         let parse = self.reader(column);
-        let (known, closed) = LineHeights::known(p, b)?;
+        let (known, closed) = LineHeights::choices::<WRITERS>(p, b)?;
         let mut forms = Alternatives::default();
         for (v, initial) in known {
             let Some(d) = parse(p, b, &v).or_else(|| (self.line_height?.open?)(p, b, &v)) else {
@@ -230,7 +235,7 @@ impl StyleUnit {
         if closed {
             return Some(Box::new(forms));
         }
-        if !OPEN
+        if self.line_height?.open.is_none()
             || (!THEMED && LineHeights::needs_theme(p))
             || (self.named.is_none() && may_return_unit(p, b, "rem"))
         {
@@ -512,12 +517,11 @@ pub(crate) fn parse_translate_parts_open(text: &str) -> Option<([f32; 2], [f32; 
 }
 
 /// Read one px term between the exact delimiters linked for this declaration.
-pub fn math_px(value: &Value, prefix: &str, suffix: &str, subtract: bool) -> Option<[u8; 8]> {
+pub fn math_px(value: &Value, prefix: &str, suffix: &str) -> Option<[u8; 8]> {
     let word = value.as_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?;
     let px = parse_css_number_open(word)?;
-    let offset = if subtract { -px } else { px };
     // Both spellings of zero must compare equal in the retained style.
-    Some((offset + 0.).to_le_bytes())
+    Some((px + 0.).to_le_bytes())
 }
 
 // Keep the kernel and the wide-colour machinery out of generated products.
