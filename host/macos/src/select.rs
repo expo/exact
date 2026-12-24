@@ -167,6 +167,7 @@ selection_flags! {
         mac_reader: false,
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
         mac_table: false,
+        mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         selection_events: true,
         composition: false,
         field_length: false,
@@ -323,6 +324,7 @@ selection_flags! {
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
+        header_subtitle: true from selection::header_subtitle(plan),
         header_search: true derived(base.nav_chrome && base.field && selection::header_search(plan)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
         drag_links: true from selection::drag_links(plan),
@@ -331,6 +333,7 @@ selection_flags! {
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
+        button_accent: true derived(base.button_face && uses_accent_button(plan)),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
@@ -358,6 +361,7 @@ selection_flags! {
         worlds: false,
         origin: false => "macosUsesOrigin",
         workspace: true from config.workspace.is_some(),
+        workspace_activation: false [shown],
         styled_measure: true,
         tier2: false from selection::needs_tier2_text(plan),
     }
@@ -451,6 +455,20 @@ fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
 }
 
+fn uses_accent_button(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .filter(|b| b.is_prop(PropId::ButtonStyle))
+        .any(|b| {
+            let mut accent = false;
+            let closed = exact_core_plan::closed_words(plan, &b, |name| {
+                accent |= exact_schema::button_style(name)
+                    .is_some_and(|style| style.macos.trim_start_matches('~') == "push-accent");
+            });
+            accent || !closed
+        })
+}
+
 pub(crate) fn select_with_modules(
     plan: &Plan,
     config: &MacosAppConfig,
@@ -500,6 +518,9 @@ pub(crate) fn select_with_modules(
     s.document_selection = s.text_selection
         && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
     let selection_input = s.field_selection || s.document_selection;
+    s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
+    s.archive_plan.mac_table = !s.workspace_columns.is_empty();
+    s.workspace_activation = s.archive_plan.mac_table && handles(plan, &[Dblclick]);
     let needs = s.requirements();
     let shown = selection_input || needs.shown || needs.input;
     s.native_events = shown;
@@ -509,6 +530,8 @@ pub(crate) fn select_with_modules(
         || s.image_events.any()
         || selection::shared_native_hints(plan)
         || node_has(plan, NodeType::TextInput, PropId::Type);
+    // The minimal engine leaves the header in the page.
+    s.header_subtitle &= s.native_hints;
 
     s.captured =
         CapturedInputs::for_plan(plan, s.clock || s.dialog_commands, s.scroll, false, shown);
@@ -579,8 +602,6 @@ pub(crate) fn select_with_modules(
                     matches!(name, "focus" | "blur" | "setRangeText")
                 })));
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
-    s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
-    s.archive_plan.mac_table = !s.workspace_columns.is_empty();
     s.archive_plan.mac_reader = s.worker_engine && s.webview;
 
     s.opening_cover = s.worker_engine
