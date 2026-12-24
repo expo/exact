@@ -165,17 +165,17 @@ fn foreground_audio_agrees_at_check_and_build() {
         "play=finish",
         "pause=finish",
         "ended=finish",
-        "error=finish",
+        "error=failed",
         "timeupdate=tick",
         "durationchange=tick",
     ] {
         let plan = contract::compile(&format!(
-            "component App\n  state off = false\n  action finish\n    off = true\n  action tick(t: number)\n    off = t > 0\n  view\n    video \"assets/clip.mp4\" {event}\n"
+            "component App\n  state off = false\n  action finish\n    off = true\n  action tick(t: number)\n    off = t > 0\n  action failed(message: string)\n    off = message != \"\"\n  view\n    video \"assets/clip.mp4\" {event}\n"
         ))
         .unwrap();
         let refusals = crate::admit_ios_plan(&plan, dir.path(), false).unwrap_err();
         let named = (refusals.iter()).any(|r| r.key.as_deref() == Some("handlers.player-target"));
-        assert!(named || event == "error=finish", "{event}: {refusals:?}");
+        assert!(named || event == "error=failed", "{event}: {refusals:?}");
     }
     let plan =
         contract::compile("component App\n  view\n    audio \"app:/assets/song.mp3\"\n").unwrap();
