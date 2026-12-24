@@ -45,6 +45,12 @@ fn logins<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, usize> {
     })
 }
 
+/// Whether a generated form owns this field.
+pub(crate) fn owns(plan: &Plan, site: usize) -> bool {
+    let node = plan.node(exact_plan::NodesId(site as u32));
+    events::form(plan, &node) || logins(plan).contains_key(&site)
+}
+
 fn owner(plan: &Plan, site: usize, fragment: Option<&str>) -> Option<(String, bool)> {
     let password = logins(plan).get(&site)?;
     let prefix = fragment.unwrap_or_default();
