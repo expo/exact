@@ -355,6 +355,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
+                | P::WRITING_MODE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
         )
@@ -833,8 +834,7 @@ fn parse_scalar(
             return None;
         }
         let percent = parse_css_number_open(number)?;
-        let signed = property.margin_side().is_some()
-            || matches!(property, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT);
+        let signed = property.margin_side().is_some() || property.offset();
         if percent < 0. && !signed {
             return None;
         }

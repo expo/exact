@@ -284,6 +284,9 @@ pub(crate) struct ViewIndex {
     keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
     pub(crate) every_page_lists: OnceLock<bool>,
+    session_fieldset: OnceLock<bool>,
+    /// Whether the window scrolls a page of the app, and whether one has a header.
+    pub(crate) page_scroll: OnceLock<(bool, bool)>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
@@ -292,6 +295,7 @@ pub(crate) struct ViewIndex {
 
 #[derive(Default)]
 pub(crate) struct Facts {
+    pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
     pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
     pub(crate) drawings: crate::drawing::Drawings,
@@ -299,6 +303,7 @@ pub(crate) struct Facts {
     pub(crate) tooltips: contract::TooltipSettings,
     pub(crate) mounted_refs: bool,
     pub(crate) shortcuts: Option<crate::shortcuts::Policy>,
+    pub(crate) command_key: Cell<bool>,
     pub(crate) modules: crate::modules::Modules,
     pub(crate) app_module: crate::app_data::esm::AppModule,
     pub(crate) motion: crate::motion::Motion,
@@ -339,6 +344,7 @@ pub(crate) struct Facts {
     pub(crate) view_each: Cell<bool>,
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
+    pub(crate) indexed_lists: OnceCell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -410,7 +416,7 @@ pub(crate) struct Facts {
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
-    pub(crate) login_forms: OnceCell<BTreeMap<usize, usize>>,
+    pub(crate) login_forms: OnceCell<crate::control::submit::Logins>,
     pub(crate) scalar_fallback: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
@@ -428,6 +434,7 @@ pub(crate) struct Facts {
     pub(crate) live_length: bool,
     pub(crate) dead_length_arms: Rc<OnceCell<BTreeSet<exact_plan::ArmsId>>>,
     pub(crate) height_drag: OnceCell<crate::height_drag::Checked>,
+    disabled_fieldsets: OnceCell<BTreeSet<u32>>,
     pub(crate) has_press_haptic: OnceCell<bool>,
     pub(crate) emitted_press_haptic: Cell<bool>,
     pub(crate) transition_css: Cell<bool>,
@@ -438,6 +445,7 @@ pub(crate) struct Facts {
     pub(crate) transactional: OnceCell<bool>,
     pub(crate) keyed_resources: OnceCell<bool>,
     pub(crate) bound_split: OnceCell<bool>,
+    pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
@@ -559,6 +567,7 @@ impl Facts {
         target.route_arms = self.route_arms.clone();
         target.authored_tab_keys = self.authored_tab_keys.clone();
         target.cold_region = self.cold_region.clone();
+        target.split_navigation = self.split_navigation;
         target.tx_split = self.tx_split;
         target.variable_address = self.variable_address;
         target.release_single_session = self.release_single_session;
@@ -790,6 +799,36 @@ impl<'p> Plan<'p> {
         let mut plan = self.route_selection(false);
         plan.timers.selected = Some(ids);
         plan
+    }
+
+    /// A split session keeps the opening document's listeners when it mounts another route.
+    pub(crate) fn session_fieldset(&self, census: &crate::census::Census) -> bool {
+        if self.facts.tx_split || census.split_regions {
+            *self
+                .facts
+                .view
+                .session_fieldset
+                .get_or_init(|| !self.selection().disabled_fieldsets().is_empty())
+        } else {
+            !self.disabled_fieldsets().is_empty()
+        }
+    }
+
+    pub(crate) fn disabled_fieldsets(&self) -> &BTreeSet<u32> {
+        self.facts.disabled_fieldsets.get_or_init(|| {
+            use crate::projection::props;
+            self.view_nodes()
+                .filter(|(id, node)| {
+                    node.node_type == exact_kernel_style::NodeType::View as u8
+                        && props::direct(self, *id, PropId::SemanticTag) == Some("fieldset")
+                        && props::binding(self, *id, PropId::Disabled).is_some_and(|b| {
+                            scalar_literal(self, b.expr) != Some(Value::Bool(false))
+                        })
+                        && crate::regions::emitted_node(self, node)
+                })
+                .map(|(id, _)| id as u32)
+                .collect()
+        })
     }
 
     pub(crate) fn takes_mouse_record(&self) -> bool {
@@ -1054,6 +1093,14 @@ impl<'p> Plan<'p> {
     pub(crate) fn caller_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
         site.arm
             .or_else(|| site.parent.and_then(|id| self.node(id).arm))
+    }
+
+    /// The caller's arm for a fill that shows once. The state of a fill that shows more often
+    /// belongs to each place, not to the caller's visit.
+    pub(crate) fn single_fill_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
+        (!self.keyed_fills().contains(&site.def))
+            .then(|| self.caller_arm(site))
+            .flatten()
     }
 
     // Plan validation requires a node or region to share its parent's arm.

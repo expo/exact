@@ -146,6 +146,7 @@ macro_rules! admission {
             readers(&mut out);
             $($(writeln!(out, "{} if metadata => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
             out.push_str("_ => 0, } }\n");
+            writeln!(out, "pub const WEB_POSITION: &str = {WEB_POSITION:?};").unwrap();
             writeln!(out, "pub const DELIVERY_CHECK: &str = {DELIVERY_CHECK:?};\npub const DELIVERY_CHECK_KEY: &str = \"command.{DELIVERY_CHECK}\";").unwrap();
             writeln!(out, "pub(crate) const LIST_SELECTION: &str = {LIST_SELECTION:?};").unwrap();
             writeln!(out, "pub const PAGE_ZOOM_COMMAND: &str = {PAGE_ZOOM_COMMAND:?};").unwrap();
@@ -185,9 +186,19 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
     let missing = keys.len();
     let len = rows.iter().map(|r| usize::from(r.0) + 1).max().unwrap_or(0);
     let mut index = vec![missing; len];
+    let mut unlinked = String::new();
     for &(id, name) in rows {
         let key = format!("{kind}.{name}");
-        index[id as usize] = keys.iter().position(|k| k == &key).unwrap_or(missing);
+        if let Some(rule) = keys.iter().position(|k| k == &key) {
+            index[id as usize] = rule;
+        } else if kind == "style" {
+            index[id as usize] = missing + unlinked.len();
+            unlinked.push_str(name);
+            unlinked.push('\0');
+        }
+    }
+    if kind == "style" {
+        writeln!(out, "const UNLINKED_STYLES: &str = {unlinked:?};").unwrap();
     }
     let table = kind.to_uppercase();
     writeln!(out, "const {table}_RULES: &[u16] = &{index:?};").unwrap();
@@ -203,6 +214,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
@@ -235,6 +247,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_delivery_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
+    println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
@@ -318,20 +331,22 @@ fn main() {
         "PROPS",
         properties().map(|v| (v as u16, v.name())),
     );
+    // Tests compare the product's admission keys with every schema row.
+    out.push_str("#[cfg(test)]\n");
     names(
         &mut out,
         "STYLES",
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults, functions, live) = product::selected("../../plan");
-    if !functions {
+    let selected = product::selected("../../plan");
+    if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);
     }
-    if !field_defaults {
+    if !selected.field_defaults {
         tables.retain(|t| t["default_extension"] != true);
     }
-    if !live {
+    if !selected.live {
         tables.retain(|t| t["live_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {

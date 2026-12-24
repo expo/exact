@@ -322,13 +322,6 @@ fn spent(
     };
     let reschedule = pick(queued(plan), "scan(false);schedule();");
     let on_refusal = format!("{restore}{reschedule}verdict=");
-    let lists = crate::viewport_list::enabled(plan);
-    // A drawing turn closes the journal in its finally block.
-    let end = choose(
-        lists && !plan.facts.drawings.enabled(),
-        "}viewportEnd();return verdict;",
-        "}return verdict;",
-    );
     let normal_release = format!("{clock}release();scan(true);verdict='Accepted';");
     let family = keyed(plan);
     let (call, mark) = if family {
@@ -344,7 +337,7 @@ fn spent(
     runtime.patch_all(&[
         (normal_release.as_str(), release.as_str()),
         ("forced.clear();scan(false);verdict=", on_refusal.as_str()),
-        ("}schedule();return verdict;", end),
+        ("}schedule();return verdict;", "}return verdict;"),
         (
             "turn(apply({failure:['error',turn.error.message,'']}))",
             call,
@@ -354,6 +347,10 @@ fn spent(
     runtime.push_str(mark);
     runtime.push_if(reuse || family, APPLY_FAILURE);
     runtime.push_if(family, "familyRows(resources[row?.family]);");
+    let lists = crate::viewport_list::enabled(plan);
+    if lists {
+        crate::viewport_list::journal(plan, &mut runtime)?;
+    }
     let viewport = lists && !recovery && !plan.fetches.is_empty();
     runtime.push_if(viewport, "viewportBegin();try{");
     let sync = pick(reuse && !plan.mutations.is_empty(), "sync();");
@@ -1202,8 +1199,22 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
             if !row.each.is_empty() {
                 return true;
             }
-            if plan.router.is_some() || !plan.resource_pages.is_empty() || row.args.is_empty() {
+            if !plan.resource_pages.is_empty() || row.args.is_empty() {
                 return false;
+            }
+            let local = plan
+                .module_named(plan.str(row.source))
+                .is_some_and(|m| plan.str(m.package).starts_with("local/"));
+            // A routed session already compares each request. A router that emits no
+            // session leaves a local read to its own argument signature.
+            if plan.router.is_some() && (!local || crate::routes::enabled(plan)) {
+                return false;
+            }
+            if local {
+                return row
+                    .args
+                    .iter()
+                    .any(|arg| !crate::bindings::settled(plan, plan.arg(arg).expr, None));
             }
             let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
                 return false;
@@ -1285,7 +1296,17 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         "[[\"\",undefined]]".into()
     };
     let initial = resource(plan, &member)?;
-    let (args, carrier, input, origin) = if crate::app_data::esm::resource(plan, row) {
+    let (args, carrier, input, origin) = if crate::modules::resource(plan, row) {
+        (
+            arguments(plan, row)?,
+            format!(
+                "request:args=>{}",
+                crate::modules::local::request(plan, row, true)?
+            ),
+            "v".to_owned(),
+            ",origin:'module'".to_owned(),
+        )
+    } else if crate::app_data::esm::resource(plan, row) {
         (
             crate::app_data::esm::arguments(plan, row)?,
             "appMember:true".to_owned(),
