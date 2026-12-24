@@ -778,7 +778,12 @@ fn invalid_live_height_refuses_only_when_published() {
     .unwrap();
     let space = exact_core::layout_seam::Constraints::new(320 * 64, 640 * 64);
     let generated = boot_linked::<{ LINKS.data.is_some() }, { LINKS.selection() }>(
-        &plan, 1, space, "/", 0., LINKS,
+        &plan,
+        1,
+        space,
+        "/",
+        0.,
+        LINKS.in_column(StyleColumn::Ios),
     )
     .unwrap();
     verify(&plan, generated);
@@ -804,6 +809,7 @@ fn invalid_live_height_refuses_only_when_published() {
                 message.contains("line-height") && message.contains(target),
                 "{message}"
             );
+            assert!(!message.contains("33554432") && !message.contains("40.px"));
             assert_eq!(session.reader().epoch(), initial);
         }
     }
