@@ -260,27 +260,19 @@ pub const VIEW: &str = "Browser";
 pub(super) fn provider(plan: &exact_plan::Plan, target: Target) -> Result<ModuleSchema, String> {
     use super::{view_tag, BROWSER_PROVIDER};
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(include_bytes!(
-        "../../../registry/declarations/webview.json"
-    ));
-    let expected = format!("schema:{BROWSER}:{digest:x}");
+    let declaration = include_bytes!("../../../registry/declarations/webview.json");
+    let expected = format!("schema:{BROWSER}:{:x}", Sha256::digest(declaration));
     let linked = |id| plan.str(id) == BROWSER_PROVIDER;
     let mut views = plan.views.iter().filter(|v| linked(v.package));
+    let mut calls = plan.modules.iter().filter(|m| linked(m.package));
     if target != Target::Macos
         || views.next().is_none_or(|v| {
             plan.str(v.extension) != expected || plan.str(v.tag) != view_tag(BROWSER_PROVIDER, VIEW)
         })
         || views.next().is_some()
-        || plan
-            .modules
-            .iter()
-            .filter(|m| linked(m.package))
-            .any(|m| plan.str(m.request) != expected || !m.send || m.live)
+        || calls.any(|m| plan.str(m.request) != expected || !m.send || m.live)
     {
-        return Err(
-            "Recompile the browser panel for macOS with the installed @exact/webview schema."
-                .into(),
-        );
+        return Err("Recompile for macOS with the installed @exact/webview schema.".into());
     }
     Ok(browser_schema(&[target]))
 }
