@@ -677,6 +677,8 @@ fn seeded_signed_apk_must_match_the_requested_version_and_android_build() {
     let code = Some("23");
     let name = Some(r#""1.2.3" (Raw: "1.2.3")"#);
     verify(code, name, None).unwrap();
+    verify(Some("0x00000017"), name, None).unwrap();
+    assert!(verify(Some("0x00000018"), name, None).is_err());
     for (code, name, major) in [
         (Some("5"), name, None),
         (code, Some(r#""1.2.30""#), None),

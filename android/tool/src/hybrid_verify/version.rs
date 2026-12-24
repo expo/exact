@@ -61,6 +61,15 @@ impl HybridVerifyOptions {
     }
 }
 
+// AAPT2 preserves a linked integer's hexadecimal notation in the XML tree.
+fn same_integer(value: &str, expected: &str) -> bool {
+    value == expected
+        || value
+            .strip_prefix("0x")
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .is_some_and(|code| code.to_string() == expected)
+}
+
 impl ApkVersion<'_> {
     pub(super) fn verify(&self, tree: &str) -> Result<()> {
         let values = |key| verify::attribute(tree, "  E: manifest ", key);
@@ -69,15 +78,19 @@ impl ApkVersion<'_> {
             (Some(name), Some([value])) => verify::quoted(value) == Some(name),
             _ => false,
         };
+        let code_matches = match (self.code, values("versionCode(0x0101021b)").as_deref()) {
+            (None, Some([])) => true,
+            (Some(code), Some([value])) => same_integer(value, code),
+            _ => false,
+        };
         // Badging omits the high word of Android's installed longVersionCode.
         let major = values("versionCodeMajor(0x01010576)");
         let major_matches = match major.as_deref() {
             Some([]) => true,
-            Some(["0"]) => self.code.is_some(),
+            Some([value]) => self.code.is_some() && same_integer(value, "0"),
             _ => false,
         };
-        reject_if!(!name_matches || !major_matches
-            || values("versionCode(0x0101021b)").as_deref() != Some(self.code.as_slice()) =>
+        reject_if!(!name_matches || !code_matches || !major_matches =>
             "Signed APK version mismatch. Expected versionCode {} and versionName {}. Relink Android resources for this build.",
             self.code.unwrap_or("absent"), self.name.unwrap_or("absent"));
         Ok(())
