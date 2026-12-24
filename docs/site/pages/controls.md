@@ -12,7 +12,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Not yet | Yes | Yes |
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Not yet | Yes | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Not yet | Refused | Refused |
-| Picker (`select`) | Yes | Yes | Yes | Not yet | Yes | Yes |
+| Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes | Yes |
 | Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused | Refused |
@@ -26,7 +26,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date or time), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, and a canvas for buttons, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, and a canvas for buttons, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
@@ -64,6 +64,30 @@ On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four gl
 On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption. To use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
 
 The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+
+## Edit a record field
+
+Use `bind=draft.front` on an input to edit one field of a record in the current component's state. For a reusable control, declare which prop supplies its value and which action accepts an edit. Both inputs below update the same draft.
+
+```contract
+type Draft = { front: string, back: string }
+
+component App:
+  state draft = Draft(front="cat", back="猫")
+  view:
+    column:
+      WordField(bind=draft.front)
+      input bind=draft.back aria-label="Back"
+
+component WordField(value: string, edit: action(string)):
+  bind value = edit
+  view:
+    input value=value input=edit aria-label="Front"
+```
+
+`bind value = edit` pairs a prop of type `T` with an `action(T)`. The caller owns the state. Editing the front runs the equivalent of `draft = draft with { front: s }` in the caller, so an earlier edit to the back survives.
+
+A component can declare one pair. To validate an edit or handle an optional record, pass the value and setter explicitly, as in `WordField(value=draft.front, edit=editFront)`.
 
 ## Switches, pickers and radio buttons
 
