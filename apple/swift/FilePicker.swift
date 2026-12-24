@@ -107,6 +107,7 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
           Task.detached { [dir = files.directory] in try? FileManager.default.removeItem(at: dir) }
           return
         }
+        registerPickedFiles(self, files, urls.count)
       }
     }
   }

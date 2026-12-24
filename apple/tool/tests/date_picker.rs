@@ -56,6 +56,14 @@ fn date_picker_release_links_only_for_date_inputs() {
         let nm = Command::new("xcrun").arg("nm").arg(&obj).output().unwrap();
         assert!(nm.status.success());
         let symbols = String::from_utf8(nm.stdout).unwrap();
+        for unused in [
+            "ExactPickedFiles",
+            "ExactAppFiles",
+            "registerPickedFiles",
+            "fclonefileat",
+        ] {
+            assert!(!symbols.contains(unused), "{name} links {unused}");
+        }
         for symbol in ["UIDocumentPickerViewController", "SceneFilePicker"] {
             assert_eq!(
                 symbols.contains(symbol),
@@ -242,4 +250,49 @@ fn empty_day_is_unselected_until_chosen() {
         let log = log.unwrap();
         assert!(log.lines().any(|line| line.trim() == expected), "{log}");
     }
+}
+
+#[test]
+fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = exact_apple_tool::root();
+    let sdk = root.join("modules/apple-runtime");
+    let modules = dir.path().join("ExactModules.o");
+    let program = dir.path().join("picked");
+    let swift = || {
+        let mut cmd = Command::new("xcrun");
+        cmd.current_dir(dir.path())
+            .args(["swiftc", "-swift-version", "6"]);
+        cmd
+    };
+    assert!(swift()
+        .args([
+            "-parse-as-library",
+            "-emit-module",
+            "-emit-object",
+            "-module-name",
+            "ExactModules"
+        ])
+        .arg(sdk.join("ExactModules.swift"))
+        .arg("-o")
+        .arg(&modules)
+        .status()
+        .unwrap()
+        .success());
+    assert!(swift()
+        .args(["-I", "."])
+        .arg(modules)
+        .arg(sdk.join("ExactAppModules.swift"))
+        .arg(sdk.join("ExactSDK.swift"))
+        .arg(sdk.join("ExactTemporaryFiles.swift"))
+        .arg(sdk.join("ExactPickedFiles.swift"))
+        .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
+        .arg(root.join("apple/scene/PickedFiles.swift"))
+        .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
+        .arg("-o")
+        .arg(&program)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(program).status().unwrap().success());
 }
