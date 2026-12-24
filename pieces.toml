@@ -2437,6 +2437,7 @@ grow = [
   [2, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
   [4, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
   [37, "UIKit keeps the editor’s selection and composition intact when its container flattens, and Core identifies which dialog must wait for the requested blur."],
+  [405, "Generated apps retain named and calculated line heights assembled from optional values and shared action writes, including in rows that appear after an action."],
 ]
 
 [[piece]]
