@@ -70,10 +70,18 @@ extension ExactMacAppDelegate {
     settle()
     check("a disabled control", three, "Cloze", "Cloze 2")
     press("Turn")
+    final class CancelledMenu: NSMenu {
+      var cancelled = false
+      override func cancelTracking() { cancelled = true }
+    }
+    let previous = CancelledMenu()
+    previous.delegate = menu.delegate
+    popup.menu = previous
     open()
     control.resetForRecycle(newId: id)
     control.updateChoices(host.snapshot!)
     check("a view used again", three, "Cloze", "Cloze 2")
+    precondition(previous.cancelled, "the menu of the previous control stayed open")
     open()
     close(choosing: 1)
     settle()
