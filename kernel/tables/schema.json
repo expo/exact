@@ -2062,6 +2062,11 @@
     },
     {
       "id": 348,
+      "name": "interestfor",
+      "kind": "str"
+    },
+    {
+      "id": 349,
       "name": "audiovisualBackgroundPlaybackPolicy",
       "kind": "str",
       "_comment": "LLP 1172.023.000 R4. A video can request continued playback of its sound in the background."
