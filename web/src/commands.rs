@@ -213,6 +213,12 @@ pub(crate) fn reaches_command(plan: &Plan, name: &str) -> bool {
     reached(plan, command_roots(plan)).any(|op| op == name)
 }
 
+/// The frame that places a page undoes an earlier reveal. The root keeps the reveals of that
+/// visit, and the frame repeats them after the placement.
+pub(crate) fn reveals_placed(plan: &Plan) -> bool {
+    selected(plan).reveal && !crate::route_scroll::scroll_kinds(plan).is_empty()
+}
+
 pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
     plan.facts.commands.get_or_init(|| {
         let roots = command_roots(plan);
@@ -689,12 +695,6 @@ impl Selection {
         self.field_dialog && plan.facts.route_blur.get()
     }
 
-    /// The frame that places a page undoes an earlier reveal. The root keeps the reveals of
-    /// that visit, and the frame repeats them after the placement.
-    pub(crate) fn reveals_placed(&self, plan: &Plan) -> bool {
-        self.reveal && !crate::route_scroll::scroll_kinds(plan).is_empty()
-    }
-
     pub(crate) fn queues_window(&self, plan: &Plan, data_module: bool) -> bool {
         self.replayed_window && (plan.facts.route_blur.get() || crate::regions::redirects(plan))
             || self.open_window
@@ -932,7 +932,7 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
-        let reveals = crate::routes::activated(plan, development) && selection.reveals_placed(plan);
+        let reveals = crate::routes::activated(plan, development) && reveals_placed(plan);
         let turn = crate::routes::select_template(&turn, "seek", selection.seek);
         let turn = crate::routes::select_template(&turn, "reveals", reveals);
         script.push_str(&crate::routes::select_template(

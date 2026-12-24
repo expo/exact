@@ -468,8 +468,7 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let shared = shared_paths(plan, kinds);
     let indexed = retained && (split || kinds.len() > 1) || shared;
     let source = select_template(&source, "scroll-peers", kinds.len() > 1 || shared);
-    let reveals = crate::commands::selected(plan).reveals_placed(plan);
-    let source = select_template(&source, "reveals", reveals);
+    let source = select_template(&source, "reveals", crate::commands::reveals_placed(plan));
     Ok(select_template(&source, "scroll-index", indexed))
 }
 
