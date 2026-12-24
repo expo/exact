@@ -19,7 +19,8 @@ On **iOS, Android, macOS and Linux**, Contract can call
   audio and read the level with [`@exact/media`](#exactmedia).
   On iOS this requires an app without Canvas drawers or `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
-  can also call `scheduleLocal`, `subscribePush` and `unsubscribePush`
+  can also record video with sound through [`@exact/media`](#exactmedia)
+  and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - Standalone macOS apps without collections can also call `scheduleLocal`.
 
@@ -49,7 +50,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
-| [`@exact/media`](#exactmedia) | Record audio and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
+| [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
@@ -353,16 +354,37 @@ them from each settled region, then set them to the starting values.
 
 ### `@exact/media`
 
-Records audio from the microphone and takes photos with the camera. The
-web runs all three operations. Standalone iOS, Android and macOS apps
-can use the two audio operations [where packages run](#where-packages-run).
-All four hosts support the [`audioLevel` stream](#show-a-live-recording-level).
+Records audio from the microphone, takes photos with the camera and
+records video with sound. The web records audio and takes photos.
+Standalone iOS, Android and macOS apps can use the two audio operations
+[where packages run](#where-packages-run). The same iOS apps can use the
+three video operations. All four hosts support the
+[`audioLevel` stream](#show-a-live-recording-level).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
+| `startVideoRecording` | none | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | `muted: bool` | none | `media.camera`, `media.microphone` |
+| `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
+
+On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
+under `apple.permissions` for video. Call `startVideoRecording()` from a button
+press to record the front camera at 640 × 480 and the microphone together.
+The first video frame starts the file. On iOS 16, video follows the app
+window’s orientation at the start of the take and defaults to portrait
+when the orientation is unknown.
+Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
+restore sound. Finish with `send stopped = stopVideoRecording()`, where
+`stopped` is a mutation of shape `RecordingOutput`. The result points to one
+MP4 with H.264 video and AAC audio.
+
+Stop before ten minutes and keep the app in the foreground. An interruption,
+a clock failure or reaching the limit discards the take. You can start
+again immediately. Muting or stopping a discarded take reports
+`NotRecording`. Only one recording can run at a time.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string? }`.
 On iOS and the web, match `result.path` and pass the string in `some(path)` to a
@@ -400,7 +422,8 @@ on Android. Start recording from a foreground button press.
 
 `audioLevel()` reads the recorder's linear peak amplitude every 60 ms.
 Silence is 0 and full scale is 1. A slow view gets the latest peak.
-Subscribing never opens the microphone. Stopping returns the level to 0.
+Subscribing never opens the microphone. Stopping returns the level to 0,
+and it stays 0 while a video records.
 Cancelling the resource stops observation and leaves the recording alone.
 If the browser blocks Web Audio, the level resource fails and the recorder
 can still finish the clip.
