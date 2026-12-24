@@ -372,12 +372,12 @@ impl WorkerCore {
                                     ..
                                 }
                         );
+                    #[cfg(any(exact_mac_selection, exact_mac_replacements, exact_composition))]
+                    {
+                        self.requests.input_through = Some(_sequence);
+                    }
                 }
                 drop(meta);
-                #[cfg(any(exact_mac_selection, exact_mac_replacements))]
-                {
-                    self.requests.input_through = Some(_sequence);
-                }
                 #[cfg(exact_mac_reader)]
                 return_if!(!self.reader_event_current(&input) => Verdict::Dropped);
                 return self
@@ -1275,6 +1275,11 @@ impl WorkerSession {
         #[cfg(any(exact_host_appkit, test))]
         let editing = match input {
             Event::Text { .. } => true,
+            #[cfg(all(exact_native, exact_composition))]
+            Event::Native {
+                kind: exact_scene::NativeEvent::CompositionEnd,
+                ..
+            } => true,
             #[cfg(all(exact_native, exact_mac_replacements))]
             Event::Native {
                 kind: exact_scene::NativeEvent::RangeReplacement,
@@ -1386,6 +1391,14 @@ worker_ffi! {
             meta.appkit.probe_backs += 1;
         }
         posted
+    }
+
+    #[cfg(any(exact_native, target_os = "ios"))]
+    unsafe fn exact_worker_traverse(
+        &mut s, shown: Acknowledgement, outlet: u32, source: u64, destination: u64,
+    ) -> bool {
+        let event = Event::Traverse { shown, outlet, source, destination };
+        s.worker.as_ref().is_some_and(|w| w.post_reserving_slot(event).is_ok())
     }
 
     unsafe fn exact_worker_dismiss_modal(&mut s, modal_root_visit: u64, _count: u32) -> bool {
