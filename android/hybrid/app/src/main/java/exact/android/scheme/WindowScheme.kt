@@ -8,10 +8,10 @@ open class WindowScheme {
     // The UI compares system samples. The displayed scene can still be one frame behind.
     private var observed = false
 
-    internal fun observeScheme(dark: Boolean): Boolean {
-        if (observed == dark) return false
+    internal inline fun sampleScheme(dark: Boolean, paletteChanged: Boolean, post: (Boolean) -> Unit) {
+        if (observed == dark && !paletteChanged) return
         observed = dark
-        return true
+        post(dark)
     }
 
     // After boot only the owner reads or changes these fields.
@@ -33,15 +33,12 @@ open class WindowScheme {
         return paletteChanged || pending
     }
 
-    internal fun commitScheme(handle: Long, nowMs: Long) {
-        commitScheme { setDark(handle, it, nowMs) }
-    }
-
-    internal inline fun commitScheme(accept: (Boolean) -> Boolean) {
+    internal inline fun <T> drainScheme(accept: (Boolean) -> Boolean, take: () -> T): T {
         if (pending && accept(requested)) {
             applied = requested
             queued = applied
         }
+        return take()
     }
 
     // A whole scene follows any older flight and its command-only updates.

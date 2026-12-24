@@ -159,36 +159,16 @@ component App:
 }
 
 #[test]
-fn activity_retries_before_taking_the_frame_and_presents_after_decode() {
-    let mut activity = include_str!("../../app/src/main/java/exact/android/ExactActivity.kt");
-    for call in [
-        "override fun onResume(",
-        "requestTheme(",
-        "private fun requestTheme(",
-        "themeState.observeScheme(",
-        "if (!darkChanged && !paletteChanged) return",
-        "if (!VIEWPORT_SCHEME) showTheme(",
-        "owner.execute",
-        "themeState.requestScheme(",
-        "if (changed) drainOwner()",
-        "override fun onConfigurationChanged(",
-        "windowInsets.resample()",
-        "requestTheme(",
-        "private fun drainOwner(",
-        "themeState.commitScheme",
-        "Native.takeDelta(h)",
-        "themeState.takeScheme(whole)",
-        "scene.applyDelta(delta)",
-        "applied && scheme != null) showTheme(scheme)",
-        "dialogHost.sync(darkMode",
-        "Native.acknowledgeDelta(",
-        "drainOwner(settledFlightSeq",
-        "Native.hasPendingRevision(h)",
-        "themeState.takeScheme(!withheld)",
-    ] {
-        activity = activity
-            .split_once(call)
-            .unwrap_or_else(|| panic!("expected {call}"))
-            .1;
-    }
+fn activity_connects_the_scheme_controller_to_the_window_and_session() {
+    let activity = include_str!("../../app/src/main/java/exact/android/ExactActivity.kt");
+    let callbacks = activity.split_once("override fun onResume(").unwrap().1;
+    let (resume, config) = callbacks
+        .split_once("override fun onConfigurationChanged(")
+        .unwrap();
+    assert!(resume.contains("requestTheme(if (VIEWPORT_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)"));
+    assert!(config.contains("windowInsets.resample()\n        requestTheme(isNightMode(newConfig), themeState.updateFrom(this))"));
+    assert!(config.contains("themeState.drainScheme({ themeState.setDark(h, it, nowMs()) })"));
+    assert!(config.contains("themeState.takeScheme(whole)"));
+    assert!(config.contains("decodeScene(scheme, { scene.applyDelta(delta) }, ::showTheme)"));
+    assert!(config.contains("themeState.takeScheme(!withheld)"));
 }

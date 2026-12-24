@@ -1050,7 +1050,7 @@ session_jni!(Java_exact_android_Native_setDark(
     u8::from(session.set_dark(dark != 0))
 });
 
-#[cfg(not(exact_core_product))]
+#[cfg(all(target_os = "android", not(exact_core_product)))]
 #[no_mangle]
 pub static EXACT_RELOADABLE: u8 = 1;
 

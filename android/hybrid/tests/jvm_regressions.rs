@@ -653,7 +653,7 @@ object PlainStubParityTest {
         assert!(!activity.contains("ExactPageStubKt."));
         assert!(!activity.contains("MotionPreferenceStubKt."));
         assert!(!activity.contains("WindowSchemeStubKt."));
-        assert_eq!(activity.contains(".commitScheme"), selected);
+        assert_eq!(activity.contains(".setDark:(JZJ)Z"), selected);
         assert_eq!(activity.contains("Native.setDark:(JZ)Z"), !selected);
         assert!(!activity.contains("java.lang.Object page;"));
         // Both hosts select the stub. No instruction may read or write its field.

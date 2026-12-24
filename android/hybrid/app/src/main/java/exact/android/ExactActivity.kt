@@ -895,20 +895,24 @@ class ExactActivity : MotionActivity() {
         (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     private fun requestTheme(nextDark: Boolean, paletteChanged: Boolean) {
-        val darkChanged = if (VIEWPORT_SCHEME) themeState.observeScheme(nextDark) else nextDark != darkMode
-        if (!darkChanged && !paletteChanged) return
-        if (!VIEWPORT_SCHEME) showTheme(nextDark)
-        owner.execute {
-            val h = sessionHandle
-            if (h == 0L) return@execute
-            val palette = paletteChanged && themeState.applyToSession(h)
-            val changed = if (VIEWPORT_SCHEME) themeState.requestScheme(nextDark, palette)
-                else (darkChanged && Native.setDark(h, nextDark)) || palette
-            if (changed) drainOwner()
+        val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
+        if (!VIEWPORT_SCHEME) {
+            if (!darkChanged && !paletteChanged) return
+            showTheme(nextDark, syncingDialogs = false)
+        }
+        themeState.sampleScheme(nextDark, paletteChanged) { dark ->
+            owner.execute {
+                val h = sessionHandle
+                if (h == 0L) return@execute
+                val palette = paletteChanged && themeState.applyToSession(h)
+                val changed = if (VIEWPORT_SCHEME) themeState.requestScheme(dark, palette)
+                    else (darkChanged && Native.setDark(h, dark)) || palette
+                if (changed) drainOwner()
+            }
         }
     }
 
-    private fun showTheme(nextDark: Boolean) {
+    private fun showTheme(nextDark: Boolean, syncingDialogs: Boolean) {
         val darkChanged = nextDark != darkMode
         darkMode = nextDark
         if (::canvasView.isInitialized) {
@@ -919,7 +923,7 @@ class ExactActivity : MotionActivity() {
             window.decorView.setBackgroundColor(themeState.surfaceArgb(nextDark))
         }
         if (::dialogHost.isInitialized) {
-            dialogHost.onThemeChanged(nextDark)
+            dialogHost.onThemeChanged(nextDark, syncingDialogs)
         }
         if (darkChanged) window.applySystemBarAppearance(nextDark)
         windowInsets.padded?.let(::padSafeArea)
@@ -1046,8 +1050,9 @@ class ExactActivity : MotionActivity() {
     private fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
-        if (VIEWPORT_SCHEME && themeState.pending) themeState.commitScheme(h, nowMs())
-        val delta = if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
+        val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
+            if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
+        }
         val flightSeq = if (delta != null) Native.inFlightSeq(h) else 0L
         if (flightSeq > lastIssuedFlightSeq) lastIssuedFlightSeq = flightSeq
         val err = Native.lastError(h)
@@ -1129,9 +1134,7 @@ class ExactActivity : MotionActivity() {
                 if (::dialogHost.isInitialized) dialogHost.syncAccessibilityTrackingBeforeDelta()
                 val nvHost = if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost else null
                 var applied = true
-                val commands = try {
-                    scene.applyDelta(delta)
-                } catch (e: Throwable) {
+                val commands = decodeScene(scheme, { scene.applyDelta(delta) }, ::showTheme) { e ->
                     android.util.Log.e("Exact", "scene applyDelta failed seq=$flightSeq rev=$rev gen=$gen whole=$whole", e)
                     if (e is PositionsRefused) {
                         // Nothing changed, so local scroll offsets stay while whole recovery runs.
@@ -1159,7 +1162,6 @@ class ExactActivity : MotionActivity() {
                         null
                     }
                 }
-                if (VIEWPORT_SCHEME && applied && scheme != null) showTheme(scheme)
                 // Fields, videos and native views ask what covers them, so the controls go first.
                 if (NATIVE_CONTROLS && applied) scene.controls?.sync()
                 if (applied && nvHost != null) {
@@ -1280,7 +1282,7 @@ class ExactActivity : MotionActivity() {
         }
         val withheld = Native.hasPendingRevision(h)
         if (VIEWPORT_SCHEME) themeState.takeScheme(!withheld)?.let { scheme ->
-            postOwnerResult { if (!activityDestroyed) showTheme(scheme) }
+            postOwnerResult { if (!activityDestroyed) showTheme(scheme, syncingDialogs = false) }
         }
         if (!withheld && settledFlightSeq > 0L) {
             val releaseSeq = settledFlightSeq + 1L
