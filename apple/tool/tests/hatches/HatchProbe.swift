@@ -35,7 +35,23 @@ private enum ProbeAbort: Error { case fail }
 @MainActor var reentrantInnerInstance: ExactModule?
 @MainActor var loserDestroyDetachOwner: AnyObject?
 
+struct ShownTarget {
+  var target: ExactSceneTarget
+  struct Authority { let raw: OpaquePointer }
+  let authority: Authority
+}
+
+func exact_session_press(
+  _: UnsafeMutableRawPointer, _: inout ExactSceneTarget, _: OpaquePointer, _: inout Bool
+) -> Bool { false }
+
+func exact_session_run_shown(_: UnsafeMutableRawPointer, _ publish: inout Bool) -> Bool {
+  publish = false
+  return true
+}
+
 final class Snapshot {
+  func shown(_: ExactSceneTarget) -> ShownTarget? { nil }
   private struct Key: Hashable {
     let table: UInt32
     let node: UInt64
@@ -170,10 +186,8 @@ final class SessionView: UIView {
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var acknowledgement: CFRunLoopObserver?
-  var takeSequence: UInt64 = 0
-  var unappliedFrame = false
+  var publication = (sequence: UInt64(0), unapplied: false, failure: String?.none)
   var failure: UILabel?
-  var projectionFailure: String?
   var takeError = ""
   var fieldSettlements = 0
   var views: [UInt32: UIView] = [:]
@@ -188,6 +202,9 @@ final class SessionView: UIView {
   var needsAppearanceRefresh = false
   var applyingFieldRevision = false
   var postedRuns = 0
+  let dirtyFields = Set<UInt32>()
+  func listPostsClose() -> Bool { false }
+  func recordListCloseWake() {}
   var onApplyRevision: ((Revision) throws -> [UInt32])?
   var onCompleteCommands: ((Bool) -> Void)?
 
@@ -282,6 +299,8 @@ final class SessionView: UIView {
   func resetPooledLayerScope(_ layer: CALayer) {}
 
   func refuse(_ message: String) {
+    failure = UILabel()
+    failure?.text = message
     events.append("refuse:\(message)")
   }
 

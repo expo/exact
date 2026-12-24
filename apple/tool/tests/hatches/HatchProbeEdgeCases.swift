@@ -385,6 +385,23 @@ func runTestIdentifierCursorProbes() {
     identifierPendingDeltas = []
   }
 
+  // An idle shown turn must leave commands for the repair, even if the diagnostic changed.
+  do {
+    let s = SessionView(frame: .zero)
+    s.session = UnsafeMutableRawPointer(bitPattern: 0x6021)
+    s.takeError = "bad projection"
+    s.take()
+    s.refuse("unrelated refusal")
+    _ = HatchProbeMain.takeEvents()
+    s.runPosted(shown: true, immediately: true)
+    check(!HatchProbeMain.takeEvents().contains("world:drain"), "idle input drained a failed frame")
+    s.take()
+    check(HatchProbeMain.takeEvents().contains("world:drain"), "repair held world commands")
+    check(s.failure?.text == "unrelated refusal", "empty repair erased another refusal")
+    s.runPosted(shown: true, immediately: true)
+    check(HatchProbeMain.takeEvents().contains("world:drain"), "idle input held a repaired frame")
+  }
+
   // A synchronous command transfers the opening to its own take.
   enum Nested { case empty, refused, revision }
   for nested in [Nested.empty, .refused, .revision] {
@@ -465,7 +482,7 @@ func runTestIdentifierCursorProbes() {
         "refusal left its diagnostic for a later take")
     }
     check(
-      s.unappliedFrame == !accepted && outcomes == (accepted ? [false, true] : [false])
+      s.publication.unapplied == !accepted && outcomes == (accepted ? [false, true] : [false])
         && ev.contains("world:drain") == accepted,
       "refusal accepted=\(accepted) left incorrect retry state: \(outcomes) \(ev)")
   }

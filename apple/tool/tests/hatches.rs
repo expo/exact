@@ -292,6 +292,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
                 "-D",
                 "FIELD",
                 "-D",
+                "CAPTURED_SHOWN",
+                "-D",
                 "RESIDENT",
                 "-D",
                 "ACCESSIBILITY",
@@ -482,19 +484,19 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
     for (tag, needle, replacement, expected_err) in [
         (
             "take_superseded",
-            "      guard sequence == takeSequence else { return }\n",
+            "      guard sequence == publication.sequence else { return }\n",
             "",
             "superseded empty take drained commands or settled stale edits",
         ),
         (
             "take_blocked_error",
-            "if taken == nil && unappliedFrame {",
-            "if taken == nil && unappliedFrame && error.isEmpty {",
+            "if taken == nil && publication.unapplied {",
+            "if taken == nil && publication.unapplied && error.isEmpty {",
             "blocked take consumed the outer commands",
         ),
         (
             "take_stale_refusal",
-            "      unappliedFrame = !accepted\n",
+            "      publication.unapplied = !accepted\n",
             "",
             "refusal accepted=true left incorrect retry state",
         ),
@@ -506,14 +508,14 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         ),
         (
             "take_empty_cmd_guard",
-            "      if sequence == takeSequence { completeModuleCommands(self, error.isEmpty) }\n      guard hatchSessionAlive(self, session) else { return }\n",
-            "      if sequence == takeSequence { completeModuleCommands(self, error.isEmpty) }\n",
+            "      if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }\n      guard hatchSessionAlive(self, session) else { return }\n",
+            "      if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }\n",
             "empty take disposal in completeModuleCommands must skip syncTestIdentifiers",
         ),
         (
             "take_empty_id_guard",
-            "        syncTestIdentifiers(session)\n        guard hatchSessionAlive(self, session), sequence == takeSequence else { return }\n",
-            "        syncTestIdentifiers(session)\n        guard sequence == takeSequence else { return }\n",
+            "        syncTestIdentifiers(session)\n        guard hatchSessionAlive(self, session), sequence == publication.sequence else { return }\n",
+            "        syncTestIdentifiers(session)\n        guard sequence == publication.sequence else { return }\n",
             "empty take disposal in syncTestIdentifiers must skip drainWorldCommands",
         ),
         (

@@ -241,13 +241,8 @@ private func checkShown(
       {
         failures.append("refused menu returned \(titles) at revision \(failed.revision)")
       }
-      if transform {
-        host.refuse("unrelated refusal")
-        host.runPosted(shown: true, immediately: true)
-        if host.projectionFailure == nil {
-          failures.append("an unrelated refusal released the failed projection")
-        }
-      }
+      let other = transform ? "unrelated refusal" : nil
+      if let other { host.refuse(other) }
       guard let arm = host.wake.arm else {
         throw NSError(domain: "menu recovery did not arm", code: 1)
       }
@@ -255,7 +250,7 @@ private func checkShown(
       try await settle(host)
       let repaired = try state(host)
       if repaired.revision != failed.revision + (transform ? 1 : 0)
-        || repaired.turns != failed.turns + 1 || host.failure != nil
+        || repaired.turns != failed.turns + 1 || host.failure?.text != other
       {
         failures.append(
           "menu repair at revision \(repaired.revision) left \(host.failure?.text ?? "unexpected work"), transform \(transform)"
@@ -264,7 +259,7 @@ private func checkShown(
       try await open()
       let recovered = try state(host)
       if titles != [[], ["After"]] || recovered.turns != repaired.turns + 1
-        || recovered.revision != repaired.revision || host.failure != nil
+        || recovered.revision != repaired.revision || host.failure?.text != other
       {
         failures.append("repaired menu returned \(titles)")
       }
