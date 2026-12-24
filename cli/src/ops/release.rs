@@ -440,8 +440,9 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
             format!("{prefix}: native binary required ({count} blocker(s))")
         };
         for reason in &classification.native_reasons {
-            if (reason.kind == "svg_bake_refused"
-                && reason.detail.contains(exact_vector::lower::SERIES_HINT))
+            if reason.kind == "video_setting_unsupported"
+                || (reason.kind == "svg_bake_refused"
+                    && reason.detail.contains(exact_vector::lower::SERIES_HINT))
                 || (matches!(
                     reason.kind.as_str(),
                     "core_engine_unsupported" | "uikit_style_unsupported"
@@ -1063,9 +1064,22 @@ fn macos_build_refusal(cwd: &Path, failure: exact_macos::build::PresentationFail
     };
     let mut out = Outcome::default();
     for r in failure.refusals {
-        let ranges = admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites);
-        let finding = admit::host_finding(r.message, r.key, r.guidance, ranges);
-        out.findings.push(finding.fix(check_source_fix("macos")));
+        if let Some(gaps) = r.gaps {
+            admit::push_admission_missing(
+                &ctx,
+                &gaps.missing,
+                &gaps.sites,
+                |key, _, _| exact_macos::format_refusal_guidance(key).1,
+                &mut out.findings,
+            );
+        } else {
+            let ranges = admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites);
+            out.findings
+                .push(admit::host_finding(r.message, r.key, r.guidance, ranges));
+        }
+    }
+    for finding in &mut out.findings {
+        finding.fixes.push(check_source_fix("macos"));
     }
     out
 }
@@ -1080,7 +1094,16 @@ fn build_macos(
     use exact_macos::build::{self, BuildError};
 
     let plan_only = request.flag("plan");
-    let unsigned = request.flag("unsigned");
+    let options = exact_macos::MacosBuildOptions {
+        profile: Some(profile),
+        release,
+        unsigned: request.flag("unsigned"),
+        out_dir: request.string("out").map(|p| request.cwd.join(p)),
+        bundle_id_override: request.string("bundle-id").map(str::to_owned),
+        version_override: request.string("version").map(str::to_owned),
+        build_number_override: request.string("build-number").map(str::to_owned),
+        signing_identity: sign_identity.map(str::to_owned),
+    };
     let notary_profile = request.string("notary-profile").map(str::trim);
     let host_pack = request.string("host-pack").map(|dir| request.cwd.join(dir));
     let export_host_pack = request.flag("export-host-pack");
@@ -1095,7 +1118,7 @@ fn build_macos(
     if request.flag("allow-unpinned-host-pack") || (host_pack.is_some() && export_host_pack) {
         return malformed("choose either --export-host-pack or a matching --host-pack for macOS");
     }
-    if (sign_identity.is_some() && unsigned)
+    if (sign_identity.is_some() && options.unsigned)
         || (request.string("sign-identity").is_some() && matches!(sign_identity, None | Some("-")))
     {
         return malformed("specify a signing identity without --unsigned, or omit --sign-identity for ad hoc signing");
@@ -1146,11 +1169,11 @@ fn build_macos(
             return Outcome::refused(findings);
         }
         let mut blockers = builder.err().into_iter().collect::<Vec<_>>();
-        let plan = build::record_signing_plan(&mut result, &request.cwd, unsigned, &mut blockers);
-        let instruction = match plan {
-            Ok(step) => step,
-            Err(reason) => return source_finding("macos", reason),
-        };
+        let instruction =
+            match build::record_signing_plan(&mut result, &request.cwd, &options, &mut blockers) {
+                Ok(step) => step,
+                Err(reason) => return source_finding("macos", reason),
+            };
         let state = if blockers.is_empty() {
             "prepared"
         } else {
@@ -1165,18 +1188,9 @@ fn build_macos(
         }
         return Outcome::new(result, message);
     }
-    if !unsigned && !cfg!(target_os = "macos") {
+    if !options.unsigned && !cfg!(target_os = "macos") {
         return Outcome::refused(vec![signing_unavailable(current_target().tag())]);
     }
-    let options = exact_macos::MacosBuildOptions {
-        release,
-        unsigned,
-        out_dir: request.string("out").map(|p| request.cwd.join(p)),
-        bundle_id_override: request.string("bundle-id").map(str::to_owned),
-        version_override: request.string("version").map(str::to_owned),
-        build_number_override: request.string("build-number").map(str::to_owned),
-        signing_identity: sign_identity.map(str::to_owned),
-    };
     let host_pack = match builder {
         Ok(pack) => pack,
         Err(message) => {
