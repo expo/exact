@@ -42,6 +42,7 @@ fn key_lists_require_a_locale_provider() {
         r#"const methods = ["toLocaleDateString", "toLocaleTimeString"]; new Date(ms)[methods[i]]("fr-FR")"#,
         r#"var methods = ["toString", "toLocaleDateString"]; new Date(ms)[methods[i]]("fr-FR")"#,
         r#"n[["toString", "toLocaleString"][i]]()"#,
+        r#"const key = ["toString", "toLocaleString"][i]; key + "=" + n[key]()"#,
     ] {
         let bundle = Bundle::confined_stateless(src).unwrap();
         assert!(bundle
@@ -53,5 +54,36 @@ fn key_lists_require_a_locale_provider() {
         let finding = bundle.intl().1.expect(src);
         assert!(finding.symbol.starts_with("toLocale"), "{finding:?}");
         assert!(finding.reason.contains("formatDate"));
+    }
+}
+
+#[test]
+fn uncertain_method_lists_need_a_provider() {
+    let read = r#"const m = ["toLocaleString"]; n[m[i]]"#;
+    assert_eq!(
+        Bundle::confined_stateless(read).unwrap().intl(),
+        (true, None)
+    );
+    for src in [
+        r#"const m = []; m.push("toLocaleDateString"); d[m[i]]()"#,
+        r#"let m = ["toString"]; m = ["toLocaleTimeString"]; d[m[i]]()"#,
+        r#"const m = ["toString"]; m[i] = name; const key = m[i]; d[key]()"#,
+        r#"const m = ["toString"]; function f(m) { return d[m[i]]() }"#,
+        r#"const m = [name]; d[m[i]]()"#,
+        r#"const Symbol = custom; const key = Symbol.for("x"); d[key]()"#,
+    ] {
+        let bundle = Bundle::confined_stateless(src).unwrap();
+        bundle
+            .admit_segment(0..src.len(), NodeModules, Default::default())
+            .unwrap();
+        assert!(bundle.intl().1.expect(src).reason.contains("formatDate"));
+    }
+    for src in [
+        r#"const m = ["toString", "valueOf"]; const key = m[i]; d[key]()"#,
+        r#"var key = Symbol.for("x"); d[key]()"#,
+        r#"const m = [name]; d[m[i]]"#,
+    ] {
+        let bundle = Bundle::confined_stateless(src).unwrap();
+        assert_eq!(bundle.intl(), (false, None), "{src}");
     }
 }

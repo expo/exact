@@ -145,8 +145,12 @@ Native app builds check the emitted module for uses of `Intl` (LLP 1172.005 E14)
 The stateless app carrier has no locale catalogue. Before emitting app bytecode,
 reject reads of the global and direct calls to `toLocaleString`, `toLocaleDateString`
 and `toLocaleTimeString`. Check constant string concatenations too. For a finite choice of literal keys proved under
-LLP 1192.000 D1, check each alternative. In a confined package, check
-literal lists used to choose a formatter too. Parentheses, optional chaining and
+LLP 1192.000 D1, check each alternative. For a direct computed call
+in a confined package, require the provider if the key could name a
+formatter. Follow a local key to its initializer and inspect every
+element of a literal list. A reassignment, another use of the list or
+an unknown key leaves the provider required. A symbol returned by
+the global `Symbol.for` cannot name a formatter. Parentheses, optional chaining and
 erased TypeScript assertions preserve a direct call such as `n[k]!()`.
 Name the use and point to Contract's `formatNumber` and `formatDate`.
 Apply the same rule to standalone test entries. A local binding

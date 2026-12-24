@@ -259,7 +259,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
             .names
             .insert((span.start as usize, span.end as usize));
     }
-    if might_use_intl(src) {
+    if !locals.runtime_members.is_empty() || might_use_intl(src) {
         intl_usage(
             src,
             &built.semantic,
@@ -328,6 +328,7 @@ const FORMATTERS: [&str; 3] = ["toLocaleString", "toLocaleDateString", "toLocale
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum IntlUse {
     Formatter(u8),
+    PossibleFormatter,
     Manifest,
     Global,
     None,
@@ -362,40 +363,66 @@ fn joined_name(src: &str, expression: &Expression<'_>) -> Option<IntlUse> {
     (end == tokens.len()).then(|| intl_property(&key))
 }
 
-// A list can establish a provider requirement even when the selected
-// index is unknown. It never proves that an arbitrary lookup is safe.
-fn list_usage(
-    src: &str,
-    sem: &Semantic<'_>,
-    known: &[Option<Fact>],
-    key: &Expression<'_>,
-) -> Option<IntlUse> {
-    let Expression::ComputedMemberExpression(item) = key.get_inner_expression() else {
+// A local can hold the key or the whole list. A second use of the list
+// can mutate it or pass it to code that does, even for a const binding.
+fn initializer<'a>(
+    sem: &Semantic<'a>,
+    expr: &'a Expression<'a>,
+    list: bool,
+) -> Option<&'a Expression<'a>> {
+    let expr = expr.get_inner_expression();
+    let Some(symbol) = binding(sem, expr) else {
+        return Some(expr);
+    };
+    let scopes = sem.scoping();
+    let AstKind::VariableDeclarator(var) = sem.nodes().kind(scopes.symbol_declaration(symbol))
+    else {
         return None;
     };
-    let mut list = item.object.get_inner_expression();
-    if let Some(symbol) = binding(sem, list) {
-        let AstKind::VariableDeclarator(var) =
-            sem.nodes().kind(sem.scoping().symbol_declaration(symbol))
-        else {
-            return None;
-        };
-        list = var.init.as_ref()?.get_inner_expression();
+    if !matches!(var.id, BindingPattern::BindingIdentifier(_))
+        || !scopes.symbol_redeclarations(symbol).is_empty()
+        || scopes.symbol_is_mutated(symbol)
+        || list && scopes.get_resolved_reference_ids(symbol).len() != 1
+    {
+        return None;
     }
-    let Expression::ArrayExpression(array) = list else {
-        return None;
+    Some(var.init.as_ref()?.get_inner_expression())
+}
+
+fn runtime_key_usage<'a>(
+    src: &str,
+    sem: &Semantic<'a>,
+    known: &[Option<Fact>],
+    key: &'a Expression<'a>,
+) -> Option<IntlUse> {
+    let key = initializer(sem, key, false)?;
+    let usage = |name: &Expression<'_>| match classify(name, known, 0) {
+        Some(Fact::Name(usage)) => Some(usage),
+        Some(Fact::Index) => Some(IntlUse::None),
+        _ => joined_name(src, name),
     };
-    array
-        .elements
-        .iter()
-        .filter_map(|element| {
-            let name = element.as_expression()?;
-            match classify(name, known, 0) {
-                Some(Fact::Name(usage)) => Some(usage),
-                _ => joined_name(src, name),
-            }
-        })
-        .min()
+    match key {
+        Expression::ComputedMemberExpression(item) => {
+            let Expression::ArrayExpression(array) = initializer(sem, &item.object, true)? else {
+                return None;
+            };
+            array
+                .elements
+                .iter()
+                .try_fold(IntlUse::None, |acc, element| {
+                    Some(acc.min(usage(element.as_expression()?)?))
+                })
+        }
+        Expression::CallExpression(call) => {
+            let Expression::StaticMemberExpression(method) = &call.callee else {
+                return None;
+            };
+            (call.callee.is_specific_member_access("Symbol", "for")
+                && sem.is_unresolved_reference(method.object.node_id()))
+            .then_some(IntlUse::None)
+        }
+        _ => usage(key),
+    }
 }
 
 fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
@@ -459,9 +486,8 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                         match classify(&m.expression, known, 0) {
                             Some(Fact::Name(usage)) => usage,
                             _ if locals.runtime_members.contains(&(m.span.end as usize)) => {
-                                list_usage(src, semantic, known, &m.expression)
-                                    .or_else(|| joined_name(src, &m.expression))
-                                    .unwrap_or(IntlUse::None)
+                                runtime_key_usage(src, semantic, known, &m.expression)
+                                    .unwrap_or(IntlUse::PossibleFormatter)
                             }
                             _ => joined_name(src, &m.expression).unwrap_or(IntlUse::None),
                         }
@@ -475,6 +501,13 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                             continue;
                         }
                         FORMATTERS[i as usize].to_owned()
+                    }
+                    IntlUse::PossibleFormatter => {
+                        if !directly_called(semantic, node.id()) {
+                            continue;
+                        }
+                        locals.uses_intl = true;
+                        "possible locale formatter".to_owned()
                     }
                     IntlUse::Global if !member.object().is_specific_id("globalThis") => continue,
                     IntlUse::Global | IntlUse::Manifest => {
