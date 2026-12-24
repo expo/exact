@@ -490,6 +490,7 @@ grow = [
   [21, "A background read from a record or a state shows every colour the app writes there, and the check refuses a string that is not one."],
   [4, "A new publication of a web app keeps the values that people saved in it."],
   [7, "params(nav, name) lists a path parameter over the navigation stack on the web, as on the native hosts."],
+  [569, "A web page can be scrolled by the window itself, so Page Down works from the first moment, a phone's browser hides its toolbar, and a header stays in place."],
 ]
 
 [[piece]]
