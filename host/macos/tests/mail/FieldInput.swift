@@ -299,7 +299,8 @@ for method in ["unmark", "cancel", "blur"] {
   fatalError("no text")
 }
 for (field, side) in [
-  (secure, .right), (secure, .left), (plain, .right), (plain, .center), (plain, .left),
+  (token, .left), (secure, .right), (secure, .left), (plain, .right), (plain, .center),
+  (plain, .left),
 ] as [(NSTextField, NSTextAlignment)] {
   window.contentView!.addSubview(field)
   field.frame = frame
@@ -320,7 +321,7 @@ for (field, side) in [
   precondition(window.makeFirstResponder(field))
   field.layoutSubtreeIfNeeded()
   let editor = field.currentEditor() as! NSTextView
-  editor.setSelectedRange(NSRange(location: 5, length: 0))
+  editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
   let origin = editor.convert(editor.textContainerOrigin, to: field)
   precondition(origin.y == cell.contentRect(field.bounds).minY)
   precondition(abs(firstInk(field) - still) < 1, "the text moved on focus")
