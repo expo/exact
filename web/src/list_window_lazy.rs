@@ -90,7 +90,6 @@ pub(super) fn parts(
     selection: Selection,
     keep_baked: bool,
     mixed_items: bool,
-    mixed_recycle: bool,
     retained: bool,
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
 ) -> Result<(String, String), String> {
@@ -99,13 +98,11 @@ pub(super) fn parts(
     let lazy = when(selection.lazy);
     let recycle = when(selection.recycle);
     let discover = when(!development && selection.lazy);
+    let mixed_recycle = selection.recycle && selection.no_recycle;
     let recycle_guard = if mixed_recycle { "state.recycle&&" } else { "" };
     let lazy_scoped = when(selection.lazy && scoped);
     let slot_scope_drop = lazy_scoped(
         "if(slot._windowScope){scopeRetire(slot._windowScope,null);slot._windowScope=null;}",
-    );
-    let drop_node_scope = lazy_scoped(
-        "if(node._windowScope){scopeRetire(node._windowScope,null);node._windowScope=null;}",
     );
     let close_scopes = format!(
         "{}{}",
@@ -268,7 +265,6 @@ pub(super) fn parts(
                 "pool-drain",
                 recycle("while(state.pool.length>6)patch(state.pool.pop(),[]);"),
             ),
-            ("drop-node-scope", drop_node_scope),
             ("item-runtime", &patch_runtime),
             ("slot-item", &slot_item),
         ],

@@ -451,24 +451,9 @@ fn reached(
     regions
 }
 
-pub(crate) fn owns_intersection(plan: &Plan, node: &NodesRow) -> bool {
-    contains(plan, node, true) || first_prop(plan, node, PropId::IntersectMargin).is_some()
-}
-
 pub(crate) fn contains_node(plan: &Plan, node: &NodesRow) -> bool {
-    contains(plan, node, false)
-}
-
-fn contains(plan: &Plan, node: &NodesRow, stop_at_list: bool) -> bool {
-    for site in crate::mode::ancestry(plan, crate::mode::parent(plan, node)) {
-        if NodeType::from_wire(plan.node(site).node_type) == Some(NodeType::List) {
-            let window = pitch(plan, site).is_some();
-            if window || stop_at_list {
-                return window;
-            }
-        }
-    }
-    false
+    crate::mode::ancestry(plan, crate::mode::parent(plan, node))
+        .any(|site| pitch(plan, site).is_some())
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -716,6 +701,18 @@ pub(crate) fn runtime(
     intersection: bool,
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
 ) -> Result<String, String> {
+    let observer = pick(intersection, include_str!("list-window-intersection.js"));
+    let retire = crate::control_emission::parts(
+        &select_template(include_str!("list-window-retire.js"), "lists", selection.enabled()),
+        &[
+            // The observer belongs to the retained row, even after its opening script retires.
+            ("disconnect-intersection", &optional(intersection, || format!("{}node._windowIntersection?.disconnect();", pick(adoption.cold, "if(!hidden)")))),
+("drop-node-scope",pick(selection.lazy && scoped,"if(node._windowScope){scopeRetire(node._windowScope,null);node._windowScope=null;}")),
+        ],
+    )?;
+    if !selection.enabled() {
+        return Ok(retire + observer);
+    }
     let kept = keep_heights && selection.estimated;
     let fresh = kept && selection.measured_reach;
     let save_height = selection.reach || selection.measured_element;
@@ -742,7 +739,6 @@ pub(crate) fn runtime(
     let mixed_pins = selection.pins && selection.unpinned;
     let mixed_margin = selection.edge_margin && selection.no_edge_margin;
     let mixed_items = selection.patch_items && selection.literal_items;
-    let mixed_recycle = selection.recycle && selection.no_recycle;
     let images = selection.images && selection.lazy;
     let mixed_images = images && selection.no_images;
     let mixed_rows = selection.image_rows && selection.no_image_rows;
@@ -751,7 +747,6 @@ pub(crate) fn runtime(
         selection,
         staged || continued,
         mixed_items,
-        mixed_recycle,
         retained,
         (scoped, qualified_keys, scoped_ids),
     )?;
@@ -965,8 +960,6 @@ pub(crate) fn runtime(
                 },
             ),
             ("report-scroll", pick(selection.scroll, "if(state.scrollPending){state.scrollPending=false;state.reportScroll?.(windowScrollEvent(state));}")),
-            // The observer belongs to the retained row, even after its opening script retires.
-            ("disconnect-intersection", &optional(intersection, || format!("{}node._windowIntersection?.disconnect();", pick(adoption.cold, "if(!hidden)")))),
             (
                 "mark-keys",
                 &format!("{rearm}{}", if mixed_extent {
@@ -1116,6 +1109,7 @@ pub(crate) fn runtime(
             ("work-publish", counter("windowWork.positions+=wanted.length;windowWork.patches+=wanted.length;")),
         ],
     )?;
+    source.push_str(&retire);
     // A slot that the first script made or adopted has a key. Its published item can be stale.
     if baked {
         let slots = include_str!("list-window-baked.js");
@@ -1126,7 +1120,7 @@ pub(crate) fn runtime(
     source.push_if(keyed, include_str!("list-window-item.js"));
     source.push_if(selection.scroll, include_str!("list-window-scroll.js"));
     source.push_if(selection.keep, include_str!("list-window-keep.js"));
-    source.push_if(intersection, include_str!("list-window-intersection.js"));
+    source.push_str(observer);
     source.push_str(&lazy_runtime);
     if record_scroll {
         let anchor = select_template(include_str!("list-window-anchor.js"), "window-kept", kept);

@@ -174,15 +174,13 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
 pub(crate) fn admit(kind: EventKind) -> Result<Lowered, String> {
     admit_for(kind, false)
 }
-pub(crate) fn admit_for(kind: EventKind, window: bool) -> Result<Lowered, String> {
-    if !window {
+pub(crate) fn admit_for(kind: EventKind, can_observe: bool) -> Result<Lowered, String> {
+    if !can_observe {
         match kind {
             EventKind::Reachstart => {
                 return Err("reachstart needs an admitted windowed list with keyed rows".into())
             }
-            EventKind::Intersect => {
-                return Err("intersect needs a row inside an admitted windowed list".into())
-            }
+            EventKind::Intersect => return Err("intersect needs the script with turns".into()),
             _ => {}
         }
     }

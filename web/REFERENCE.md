@@ -252,6 +252,12 @@ passes the original value to the runner.
 
 ## Lists and regions
 
+### Load an icon when its row comes into view
+
+In a plain scroller or a virtual list, put `intersect=seen(i)` on the row.
+In `seen(i: number, e: IntersectionObserverEntry)`, check `e.isIntersecting`
+before you request the icon. To load it 48 px early, set `intersect-margin="48px"`.
+
 ### Grouped lists
 
 Contract's grouped sheet supplies the section and action layout. Publication

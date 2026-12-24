@@ -1069,6 +1069,53 @@ test('a file drop reaches only the nearest mounted receiver when the picker load
   });
 }, 30000);
 
+test('an ordinary scroller reports each visible row and stops watching on removal', () =>
+  withApp(async ({app, open}) => {
+    copyFileSync('apps/hello/app.json', join(app, 'app.json'));
+    writeFileSync(join(app, 'app.contract'), `component App:
+  state names = ["Anya", "Ben", "Cy", "Dee"]
+  state visits = ""
+  action seen(name: string, e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      visits = \`\${visits} \${name}\`
+  action clear:
+    names = []
+  view:
+    column:
+      text visits testId="visits"
+      button "Clear" press=clear
+      scroll height=80 overflow-y="auto" testId="list":
+        for name in names key=name:
+          column min-height=100 intersect=seen(name):
+            text name
+`);
+    const page = await open({init: () => {
+      const live = new Map();
+      window.watching = () => [...live.values()].flatMap(rows => [...rows])
+        .map(el => el.textContent).sort();
+      window.IntersectionObserver = class extends IntersectionObserver {
+        observe(el) {
+          super.observe(el);
+          if (!el.closest('[data-testid=list]')) return;
+          if (!live.has(this)) live.set(this, new Set());
+          live.get(this).add(el);
+        }
+        disconnect() { super.disconnect(); live.delete(this); }
+        unobserve(el) { super.unobserve(el); live.get(this)?.delete(el); }
+      };
+    }});
+    const visited = text => page.waitForFunction(value =>
+      document.querySelector('[data-testid=visits]')?.textContent.trim() === value, text);
+    await visited('Anya');
+    expect(await page.evaluate(() => window.watching())).toEqual(['Anya', 'Ben', 'Cy', 'Dee']);
+    await page.getByTestId('list').hover();
+    await page.mouse.wheel(0, 1000);
+    await visited('Anya Dee');
+    await page.getByRole('button', {name: 'Clear'}).click();
+    await page.getByText('Ben').waitFor({state:'detached'});
+    await page.waitForFunction(() => !window.watching().length);
+  }), 30000);
+
 test('a padded virtual list pins requested keys and observes its outer lane', () =>
   withApp(async ({app, open}) => {
     mkdirSync(join(app, 'modules/web'), { recursive: true });

@@ -873,11 +873,6 @@ impl<'a> NodeContext<'a> {
                 && !crate::control::gesture_values::slots(plan).is_empty();
             let (mut body, captures_row) =
                 crate::commands::handler_body(plan, census, &action_scope, id, node_id, &site);
-            let in_window = match h.event {
-                EventKind::Reachstart => window.is_some(),
-                EventKind::Intersect => crate::list_window::owns_intersection(plan, &node),
-                _ => false,
-            };
             let routed_input =
                 scope.instances && plan.facts.route_inputs.contains(&(id.0 as usize));
             // A lowered input runs as a press. Its action still takes the control's value.
@@ -886,7 +881,10 @@ impl<'a> NodeContext<'a> {
             } else {
                 h.event
             };
-            let event = match crate::active::events::admit_for(delivered, in_window) {
+            // The turns runtime observes intersections in any scroll container.
+            // Only reachstart needs a windowed list.
+            let can_observe = window.is_some() || delivered == EventKind::Intersect;
+            let event = match crate::active::events::admit_for(delivered, can_observe) {
                 Ok(mut event)
                     if node.node_type == NodeType::Image as u8 && h.event == EventKind::Error =>
                 {

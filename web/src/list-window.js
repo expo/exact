@@ -169,9 +169,3 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
   /*control.fetch-images*//*control.save-pins*/
   if(/*control.fragment-write*/offset!==actual)/*control.scroll-owner*/
 }
-function windowDropTree(node){/*control.disconnect-intersection*//*control.drop-node-scope*/
-  const state=windowLists.get(node);
-  if(state){state.close();windowLists.delete(node);}
-  for(const child of node.children??node._slots?.values()??[])windowDropTree(child);
-}
-r.addEventListener('exact-retire',()=>windowDropTree(r));

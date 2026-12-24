@@ -879,9 +879,13 @@ pub(crate) fn script(
         plan.multiple_handlers()
     };
     let drawing = plan.facts.drawings.enabled();
+    let intersect = kinds.contains(&E::Intersect);
     let remove_tree = format!(
         "{}{}{}{}",
-        pick(census.list_windows.enabled(), "windowDropTree(node);"),
+        pick(
+            census.list_windows.enabled() || intersect,
+            "windowDropTree(node);"
+        ),
         pick(window_pins, "dropPins(node);"),
         pick(retire, "retireEvents(node);"),
         crate::media::retire_surface_hooks(plan),
@@ -1129,7 +1133,7 @@ pub(crate) fn script(
     crate::projection::nodes::specialize(plan, page, &mut dom)?;
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
-    if census.list_windows.enabled() {
+    if census.list_windows.enabled() || intersect {
         js.push_str(&crate::list_window::runtime(
             development,
             // Kept heights serve a restore. A page with only `manual` boxes has none.
@@ -1149,15 +1153,13 @@ pub(crate) fn script(
                 artwork: (cold || continued) && page.boot.rows.has_artwork(),
             },
             viewport_lists,
-            kinds.contains(&E::Intersect),
+            intersect,
             (
                 crate::bindings::scoped(plan),
                 crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
                 crate::projection::nodes::scoped_ids(plan),
             ),
         )?);
-    } else if kinds.contains(&E::Intersect) {
-        js.push_str(include_str!("list-window-intersection.js"));
     }
     js = crate::leaf_updates::wire(plan, js)?;
     if census.mode_children {
