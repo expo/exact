@@ -233,6 +233,10 @@ impl Selected {
             reject_if!(!standalone => message.into());
             self.config.wakelock = true;
         }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_field_decorations(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.field_decorations = true;
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_orientationlock(plan) {
             reject_if!(!per_app => message.into());
             self.config.orientationlock = true;
@@ -250,6 +254,7 @@ impl Selected {
             && !self.config.playback.video_policy
             && self.config.data_actor.is_none()
             && !local
+            && !self.config.field_decorations
             && !hatches
             && !(standalone && self.config.clipboard_writer)
             && !self.config.geometry_observers
@@ -495,6 +500,7 @@ impl Selected {
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.key_routes = crate::selection::window_keys(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
+            self.config.localized = plan.locale.is_some();
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.root_settings = plan.root_settings_required();
             let mut gaps = exact_core_link::ProductGaps::default();
@@ -560,6 +566,14 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
         if self.config.wall_clock || self.is_dynamic_core() || archive.is_some_and(|a| a.wall_clock)
         {
             link_wall_clock(header, registry, worker, false);
+            let localized = self.config.localized
+                || self.is_dynamic_core()
+                || archive.is_some_and(|a| a.localized);
+            *registry += "@MainActor private var wallClockNotifications: [Notification.Name] { [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange";
+            if localized {
+                *registry += ", NSLocale.currentLocaleDidChangeNotification";
+            }
+            *registry += "] }\n";
             *registry += include_str!("../../../swift/WallClock.swift");
         }
     }
@@ -835,6 +849,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
             (plan.field_length, "exact_field_length"),
+            (plan.field_decorations, "exact_field_decorations"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
             (plan.playback.video_policy, "exact_video_policy"),
@@ -876,6 +891,7 @@ fn dynamic_recipe(
         (true, "exact_date_input"),
         (true, "exact_field_length"),
         (true, "exact_wall_clock"),
+        (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
         (ios, "exact_modal_blur"),
@@ -1001,6 +1017,7 @@ pub struct CoreArchivePlan {
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
     pub wakelock: bool,
+    pub field_decorations: bool,
     pub orientationlock: bool,
     pub playback: crate::admit::Playback,
     pub bar_menus: bool,
@@ -1124,8 +1141,8 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.orientationlock;
-    reject_if!(links_path.is_none() && (plan.playback.audio || plan.playback.video_policy || plan.hatches || screen || plan.shortcut_rows) =>
-        "Generate per-app links for media playback, hatches, shortcuts, wakelock or orientationlock.".into());
+    reject_if!(links_path.is_none() && (plan.playback.audio || plan.playback.video_policy || plan.hatches || screen || plan.shortcut_rows || plan.field_decorations) =>
+        "Generate per-app links for media playback, hatches, shortcuts, field decorations, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[

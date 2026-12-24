@@ -22,7 +22,7 @@ fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
     clicks = event.detail
   view:
     column:
-      button "Count" press=count
+      button "Count" press=count backgroundMaterial="glass"
       dialog:
         ::backdrop:
           background-color="red"
@@ -39,7 +39,7 @@ fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
     assert_eq!(diagnostic_sites(&out, "::backdrop"), [("app.contract", 10)]);
     assert_eq!(
         diagnostic_sites(&out, "MouseEvent.detail"),
-        [("app.contract", 4)]
+        [("app.contract", 7)]
     );
 }
 
@@ -1119,8 +1119,18 @@ export const grants = "net.fetch https://api.example.test";"#;
     ] {
         let (out, _) = run(cmd, files);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
-        assert_eq!(out.findings.len(), 1, "{cmd}: {:?}", out.findings);
-        assert_eq!(out.findings[0].id, "check.warning");
+        let skipped = cmd == "exact check ios" && exact_js_ts_build::Tools::resolve().is_err();
+        assert_eq!(
+            finding(&out, "contract-ts-tools-missing").is_some(),
+            skipped
+        );
+        assert_eq!(
+            out.findings.len(),
+            1 + usize::from(skipped),
+            "{cmd}: {:?}",
+            out.findings
+        );
+        assert!(out.findings.iter().all(|d| d.id == "check.warning"));
         assert_eq!(
             finding_sites(&out, "[grant-stateless-fetch]"),
             [("app.ts", 2)]
@@ -1430,4 +1440,36 @@ fn markdown_format_keeps_other_linux_refusals() {
     let range = finding(&out, key).unwrap().range.as_ref().unwrap();
     assert_eq!(&origin[range.start..range.end], "format");
     assert_eq!(out.findings.len(), 1);
+}
+
+#[test]
+fn ios_check_compiles_app_ts_for_named_sources() {
+    let contract = b"component App:\n  resource answer = pick(1) as shape string else empty()\n  view:\n    text answer\n";
+    let check = |cmd, entry: &[u8]| run(cmd, &[("app.contract", contract), ("app.ts", entry)]).0;
+    let bad =
+        b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows[n]!; }\n";
+    for cmd in ["exact check android", "exact check --strict"] {
+        let out = check(cmd, bad);
+        assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
+        assert!(out.findings.is_empty(), "{cmd}: {:?}", out.findings);
+    }
+    let refused = check("exact check ios", bad);
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert_eq!(refused.exit_code, 0, "{:?}", refused.findings);
+        assert!(finding(&refused, "contract-ts-tools-missing").is_some());
+        return;
+    }
+    assert_eq!(refused.exit_code, 1, "{:?}", refused.findings);
+    let [error] = refused.findings.as_slice() else {
+        panic!("{:?}", refused.findings);
+    };
+    assert!(
+        error.message.contains("contract-ts-admission") && error.message.contains("app.ts:2:"),
+        "{error:?}"
+    );
+    let good =
+        b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows.at(n)!; }\n";
+    let admitted = check("exact check ios", good);
+    assert_eq!(admitted.exit_code, 0, "{:?}", admitted.findings);
+    assert!(admitted.findings.is_empty(), "{:?}", admitted.findings);
 }
