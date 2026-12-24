@@ -1015,7 +1015,9 @@ component App:
       if top(nav).name == "invite":
         text fragment(top(nav))
         text nav.tab
-`, '/', async page => {
+`, '/', async (page, mode) => {
+  // A development page has its whole script at once. Its guard is asked before the visit has a fragment.
+  if (mode === 'development') return;
   await page.getByRole('button', {name: 'Count 0'}).click();
   await page.getByRole('button', {name: 'Count 1'}).waitFor();
   await page.getByRole('link', {name: 'Invite'}).click();

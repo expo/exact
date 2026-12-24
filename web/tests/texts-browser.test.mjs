@@ -359,6 +359,7 @@ component App:
 `, greetings);
   const server = publish(app, 'waiting-link-site');
   const page = await browser.newPage({ locale: 'ar' });
+  page.setDefaultTimeout(5000);
   try {
     const table = Promise.withResolvers(), scripts = Promise.withResolvers(), held = Promise.withResolvers();
     let requests = 0;
