@@ -524,6 +524,7 @@ grow = [
   [65, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
   [18, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
   [86, "Give a covered web page no room beside the page on top. An `outlet` draws the pages of a stack one after another."],
+  [4, "The reserved data- words have a file of their own, with its header and imports."],
 ]
 
 [[piece]]
@@ -2757,6 +2758,7 @@ grow = [
   [13, "Accept hover and focus looks on hosts that show the resting style, and still name a resting row that such a host refuses (LLP 1258.003)."],
   [85, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
   [54, "`exact test` runs an app that uses styles only a host paints, and names the ones that change the layout."],
+  [63, "The plan queries stand one a line, so two features that add one do not conflict."],
 ]
 
 [[piece]]
@@ -5510,6 +5512,7 @@ grow = [
   [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
   [120, "Keeps the line a person is reading in place when a list changes width."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
+  [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
 ]
 
 [[piece]]
