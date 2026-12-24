@@ -16,7 +16,9 @@ abstract class Service : Context() {
         promotions++
         manager.notify(id, value)
     }
-    fun stopSelf(id: Int = 0) { stopped = true }
+    /** The last start that the app asked for. */
+    var requested = 0
+    fun stopSelf(id: Int) { if (id >= requested) stopped = true }
     abstract fun onBind(intent: Intent?): Any?
     abstract fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int
     open fun onDestroy() {}

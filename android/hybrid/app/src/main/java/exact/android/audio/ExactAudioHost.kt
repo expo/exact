@@ -207,7 +207,7 @@ internal class ExactAudioHost(
     /** Asks for the system controls and the audio focus, unless a player that plays has them. */
     private fun take(sound: Sound, player: MediaPlayer): Boolean {
         if (!BACKGROUND_PLAYBACK || !sound.audible || stories.playing) return true
-        if (stories.claim(context, player, { control(sound, it) }, pauses = false)) return true
+        if (stories.claim(context, player, pauses = false) { control(sound, it) }) return true
         sound.userPaused = true
         return false
     }

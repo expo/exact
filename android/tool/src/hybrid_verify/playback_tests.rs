@@ -18,7 +18,8 @@ fn verify(playback: bool, permissions: &str, service: &str) -> Result<()> {
     } else {
         "pauses"
     };
-    let video = format!(r#"video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy="{policy}""#);
+    let video =
+        format!(r#"video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy="{policy}""#);
     verify_media(&video, playback, permissions, service)
 }
 

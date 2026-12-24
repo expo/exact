@@ -190,8 +190,10 @@ internal object VideoPlaybackTest {
         val stale = service.notification.action.press.intent
         val next = MediaPlayer()
         val requests = mutableListOf<Boolean>()
-        check(clip.host.claim(clip.context, next, requests::add))
+        service.requested = 2
+        check(clip.host.claim(clip.context, next, transport = requests::add))
         check(first.take().endsWith("start pause"))
+        check(!service.stopped) { "the service stopped before the start for the next player" }
         clip.host.publish(clip.context, next, "next", 1f, true)
         service.onStartCommand(clip.context.serviceIntent, 0, 2)
         oldFocus.change(-1)

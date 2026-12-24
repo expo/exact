@@ -1078,7 +1078,10 @@ component App:
     video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
 "#;
     let plan = contract::compile(source).unwrap();
-    assert_eq!(android_background_playback(&plan, Some("playback")), Ok(true));
+    assert_eq!(
+        android_background_playback(&plan, Some("playback")),
+        Ok(true)
+    );
     for session in [None, Some("ambient"), Some("playback-mix")] {
         let error = android_background_playback(&plan, session).unwrap_err();
         assert!(

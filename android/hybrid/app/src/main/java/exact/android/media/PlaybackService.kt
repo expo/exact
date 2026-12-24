@@ -37,7 +37,7 @@ internal open class StoryHost {
 
     /** `pauses` tells whether the player stops when another one takes the transport. */
     fun claim(
-        context: Context, player: MediaPlayer, transport: (Boolean) -> Unit, pauses: Boolean = true,
+        context: Context, player: MediaPlayer, pauses: Boolean = true, transport: (Boolean) -> Unit,
     ): Boolean {
         if (!owns(player)) {
             pauseOwner?.invoke()
@@ -62,7 +62,6 @@ internal open class StoryHost {
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
-            .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener { change ->
                 if (change < 0 && session === media) {
                     focusLost?.invoke()
@@ -123,12 +122,14 @@ class PlaybackService : Service() {
     private var observer: MediaController.Callback? = null
     private var wasPlaying = true
     private var shown: Any? = null
+    private var lastStart = 0
     private val expire = Runnable { controller?.transportControls?.stop() }
 
     override fun onBind(intent: Intent?) = null
 
     @Suppress("DEPRECATION")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         val token = intent?.getParcelableExtra<MediaSession.Token>("session")
         if (token == null) {
             stopSelf(startId)
@@ -146,7 +147,12 @@ class PlaybackService : Service() {
         val next = MediaController(this, token)
         controller = next
         val callback = object : MediaController.Callback() {
-            override fun onSessionDestroyed() { if (controller === next) stopSelf() }
+            override fun onSessionDestroyed() {
+                if (controller !== next) return
+                detach()
+                // Another player may have asked for a start by now. Android ends an app whose service stops before it.
+                stopSelf(lastStart)
+            }
             override fun onPlaybackStateChanged(state: PlaybackState?) = show(next)
             override fun onMetadataChanged(metadata: MediaMetadata?) = show(next)
         }

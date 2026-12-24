@@ -26,7 +26,6 @@ class AudioFocusRequest(val change: (Int) -> Unit) {
     class Builder(gain: Int) {
         private lateinit var listener: (Int) -> Unit
         fun setAudioAttributes(attributes: AudioAttributes) = this
-        fun setWillPauseWhenDucked(value: Boolean) = this
         fun setOnAudioFocusChangeListener(value: (Int) -> Unit) = apply { listener = value }
         fun build() = AudioFocusRequest(listener)
     }

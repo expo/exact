@@ -12,7 +12,7 @@ internal open class StoryHost {
         get() = null
         set(_) {}
     fun claim(
-        context: Context, player: MediaPlayer, transport: (Boolean) -> Unit, pauses: Boolean = true,
+        context: Context, player: MediaPlayer, pauses: Boolean = true, transport: (Boolean) -> Unit,
     ) = false
     fun publish(context: Context, player: MediaPlayer, payload: String, rate: Float, playing: Boolean) {}
     fun releaseStory(player: MediaPlayer?) {}
