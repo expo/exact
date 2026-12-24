@@ -186,7 +186,11 @@ fn an_app_keeps_its_ios_file_when_it_builds_for_android() {
     let (facts, warning) = staged_for(r#"{"target": "ios-arm64"}"#, "");
     assert_eq!(facts, "");
     assert!(warning.contains("it is for ios-arm64"), "{warning}");
-    for own in [r#"{"target": "android-arm64"}"#, "not JSON"] {
+    for own in [
+        r#"{"target": "android-arm64"}"#,
+        r#"{"target": 1}"#,
+        "not JSON",
+    ] {
         let (facts, warning) = staged_for(own, "");
         assert!(!facts.is_empty() && warning.is_empty(), "{own}: {warning}");
     }

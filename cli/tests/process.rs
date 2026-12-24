@@ -923,7 +923,7 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     #[cfg(unix)]
     assert!(direct_build_warnings(scratch.path()).is_empty());
 
-    android_updates::left_out(scratch.path(), &prepared);
+    android_updates::left_out(scratch.path(), &command, &prepared);
 }
 
 #[cfg(unix)]

@@ -1,8 +1,13 @@
 //! When an Android build leaves out the app's `delivery.json`, and what it says.
 use super::*;
 
-/// `app` builds for Android, and `prepared` plans that from the source checkout.
-pub fn left_out(app: &std::path::Path, prepared: &dyn Fn() -> serde_json::Value) {
+/// `app` builds for Android. `command` runs the CLI in it with that SDK, and `prepared` plans the
+/// build from the source checkout.
+pub fn left_out(
+    app: &std::path::Path,
+    command: &dyn Fn(&[&str]) -> Command,
+    prepared: &dyn Fn() -> serde_json::Value,
+) {
     // A source checkout on Unix builds the update library. An installed toolchain has none.
     let delivery = app.join("delivery.json");
     std::fs::write(&delivery, r#"{"target": "ios-arm64"}"#).unwrap();
