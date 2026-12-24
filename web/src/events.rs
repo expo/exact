@@ -487,10 +487,11 @@ pub(crate) fn direct_form_runtime() -> String {
     )
 }
 pub(crate) fn runtime_for_plan(
-    plan: &crate::plan::Plan,
+    plan: &Plan,
     multi: bool,
     input: bool,
     early: String,
+    press_keys: bool,
 ) -> String {
     runtime_for(
         &kinds(plan),
@@ -502,7 +503,7 @@ pub(crate) fn runtime_for_plan(
             retired_events: hover(plan),
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
-            press_keys: crate::press_keys::selected(plan),
+            press_keys,
             layout_pan: layout_pan(plan),
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
@@ -893,13 +894,14 @@ pub(crate) fn retirement_turn(
 
 /// Keep press/input output byte-identical when a plan reaches no new mechanism.
 pub(crate) fn wire(
-    plan: &crate::plan::Plan,
+    plan: &Plan,
     multi: bool,
     runtime: &str,
     anchor: &str,
     early: String,
+    press_keys: bool,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(plan, multi, true, early);
+    let helper = runtime_for_plan(plan, multi, true, early, press_keys);
     if helper.is_empty() {
         return Ok(runtime.into());
     }

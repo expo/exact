@@ -603,6 +603,7 @@ impl Active {
                 plan.multiple_handlers(),
                 false,
                 cold.sent(),
+                crate::press_keys::selected(plan),
             ));
         }
         let mut attribute_writer = "";

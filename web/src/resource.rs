@@ -1467,6 +1467,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         &runtime,
         "node.onclick=row.press||null;",
         page.cold.sent(),
+        crate::press_keys::selected(plan),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     if plan
