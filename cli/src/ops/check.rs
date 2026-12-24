@@ -209,13 +209,20 @@ pub(super) fn browser_refusal(
     }
     let target = "app.contract";
     let path = request.cwd.join(target);
-    let report = contract::check_path(&path);
-    // Only target admission should precede host-pack and signing requirements.
-    // Apple plans have no signing prerequisite and still report source errors.
-    if !report.ok && (request.host == Some("android") || !request.flag("plan")) {
+    let mut report = contract::check_path(&path);
+    let checked = check_report(request, target, path, None, &mut report);
+    // Target compilation also checks for unused packages. Only a target refusal
+    // takes precedence over a missing host or signing prerequisite.
+    let apple_plan = request.host != Some("android") && request.flag("plan");
+    if !apple_plan
+        && !report.ok
+        && !report
+            .diagnostics
+            .iter()
+            .any(|d| d.error.id == "contract-module-target-unsupported")
+    {
         return None;
     }
-    let checked = check_report(request, target, path, None, report);
     (exact_op::Verdict::of(&checked.findings, request.flag("strict")) != exact_op::Verdict::Pass)
         .then(|| Outcome::refused(checked.findings))
 }
@@ -274,7 +281,7 @@ pub(super) fn check_source(
     let mut session = overlays;
     let path = request.cwd.join(target);
 
-    let report = if let Some(session) = session.as_mut() {
+    let mut report = if let Some(session) = session.as_mut() {
         let source = session
             .contract_overlay(&path)
             .map(str::to_owned)
@@ -293,7 +300,7 @@ pub(super) fn check_source(
         contract::check_path(&path)
     };
 
-    check_report(request, target, path, session, report)
+    check_report(request, target, path, session, &mut report)
 }
 
 fn check_report(
@@ -301,7 +308,7 @@ fn check_report(
     target: &str,
     path: std::path::PathBuf,
     mut session: Option<contract::CompileSession>,
-    mut report: contract::CheckReport,
+    report: &mut contract::CheckReport,
 ) -> Outcome {
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut target_findings = Vec::new();
