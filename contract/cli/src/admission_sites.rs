@@ -91,6 +91,12 @@ impl SourceMap {
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        if let Some(error) = sites
+            .form_width
+            .and_then(|span| crate::module_targets::form_width_refusal(target, span))
+        {
+            errors.push(error);
+        }
         let split = sites.split_read;
         if let Some(span) = split.filter(|_| !crate::module_targets::can_read_split(target)) {
             errors.push(refusal(
