@@ -24,10 +24,9 @@ fn check_standalone(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<(), String> {
-    let Some((manifest, _)) = map
-        .admitted_manifest()
-        .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
-    else {
+    let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
+        m.data_actor().is_some() || m.frame_health_core() || m.json.get("share_target").is_some()
+    }) else {
         return Ok(());
     };
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
@@ -39,6 +38,14 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = arg("profile").unwrap_or("direct") == "direct";
+    if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
+        if host != "ios" {
+            return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
+        }
+        if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
+            return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
+        }
+    }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
         host == "ios" && standalone && direct && arg("sign-identity").is_none(),
@@ -367,6 +374,19 @@ pub(super) fn check_source(
         });
         lookup(span)
     };
+    if let (Some(host), Some(text)) = (request.host, report.files.get(&report.file)) {
+        for span in unsupported_bursts(text, target, host) {
+            let why = exact_session::test_driver::burst_refusal(host);
+            let mut diag = Diagnostic::new(ids::CHECK_FINDING, why);
+            diag.range = locate(&path, text, span);
+            findings.push(diag);
+        }
+        if !findings.is_empty() {
+            report
+                .diagnostics
+                .retain(|d| d.error.id != "analyze-no-component");
+        }
+    }
     let mut source_range = |file, span| {
         let text = report.files.get(Path::to_string_lossy(file).as_ref())?;
         locate(file, text.as_str(), span)
@@ -595,6 +615,10 @@ pub(super) fn check_source(
                         }
                         regions = app.regions;
                     }
+                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
+                        let hint = "Omit the player and its controls from the Linux entry.".into();
+                        refuse(message, Some("node.video".into()), Some(hint), [].into());
+                    }
                     Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
                     Err(message) => refuse(message, None, None, Default::default()),
                 }
@@ -747,6 +771,35 @@ pub(super) fn check_source(
 
 /// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
 const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
+
+// An app can include hostless tests. Only check the selected test file
+// or a case that explicitly asks for this host.
+fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_syntax::Span> {
+    if !text.contains("burst") {
+        return Vec::new();
+    }
+    let Some(file) = contract_syntax::parse_source_partial(text, 0)
+        .map_or_else(|partial| partial.file.map(|file| *file), Some)
+    else {
+        return Vec::new();
+    };
+    let tests_only = file.components.is_empty() || target.ends_with(".test.contract");
+    file.tests
+        .iter()
+        .filter(|t| {
+            if t.hosts.is_empty() {
+                tests_only
+            } else {
+                t.hosts.iter().any(|h| h == host)
+            }
+        })
+        .flat_map(|t| &t.steps)
+        .filter_map(|s| match s {
+            contract_syntax::Step::Burst { span, .. } => Some(*span),
+            _ => None,
+        })
+        .collect()
+}
 
 fn check_stdin() -> Result<String, Outcome> {
     read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {

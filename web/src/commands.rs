@@ -44,6 +44,7 @@ pub(crate) struct Selection {
     range: bool,
     popover: bool,
     pub(crate) context: bool,
+    pub(crate) picture: bool,
     element_command: bool,
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
@@ -74,7 +75,7 @@ pub(crate) fn browser(plan: &Plan) -> bool {
 }
 /// Whether a synchronous handler reaches an activation-requiring browser command
 /// (`openWindow` / `focus`). `showModal` requires no transient user activation under the
-/// HTML Living Standard and async reply turns (`mutation.then`) run without user activation.
+/// HTML Living Standard and mutation completion turns run without user activation.
 pub(crate) fn requires_sync_activation(plan: &Plan) -> bool {
     selected(plan).activation_gated_handler
 }
@@ -126,7 +127,7 @@ fn command_roots(plan: &Plan) -> Vec<Code> {
         return crate::regions::codes(plan);
     }
     let mut roots = crate::active::handler_roots(plan, |_| true);
-    let replies = plan.mutations.iter().filter_map(|m| m.then);
+    let replies = plan.mutation_actions();
     let timers = plan.timers.iter().map(|t| t.action);
     let actions = replies.chain(timers).chain(plan.facts.replies.actions());
     roots.extend(actions.map(|id| plan.action(id).body));
@@ -188,6 +189,9 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.module_command |= name == "saveFile";
                     seen.element_command |=
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
+                    seen.picture |=
+                        matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
+                    seen.focus |= name == "requestPictureInPicture";
                     seen.outbound |= matches!(name, "openURL" | "share");
                     seen.fields |= matches!(name, "format" | "setRangeText");
                     seen.dialog |=
@@ -429,6 +433,27 @@ pub(crate) fn lower(
         )
     };
     match (name, args) {
+        ("requestPictureInPicture", [id]) => {
+            crate::media::picture_target(plan, handler.map(|site| site.node), id)?;
+            return Ok(format!(
+                "browserCommands.push([requestPicture,{id},{key}]);"
+            ));
+        }
+        ("requestPictureInPicture", _) => {
+            return Err(
+                "Use requestPictureInPicture(id) for video. Remove the image window options."
+                    .into(),
+            )
+        }
+        ("exitPictureInPicture", []) => {
+            if !plan
+                .view_nodes()
+                .any(|(site, node)| crate::media::url_video(plan, site, &node))
+            {
+                return Err("Use exitPictureInPicture() on a page with a video.".into());
+            }
+            return Ok("browserCommands.push([exitCurrentPicture]);".into());
+        }
         ("openURL", [url]) => {
             return Ok(format!(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
@@ -601,6 +626,7 @@ impl Selection {
     fn ordered(&self) -> bool {
         self.focus
             || self.blur
+            || self.picture
             || self.exit_fullscreen
             || self.outbound
             || self.event_commands
@@ -750,16 +776,20 @@ pub(crate) fn wire(
             selection.geometry,
             selection.popover
                 || selection.context
+                || selection.picture
                 || selection.element_command
                 || selection.request_fullscreen
                 || selection.range
                 || selection.fields,
             plan.facts.mounted_refs,
         )?);
-        script.push_if(
-            plan.facts.mounted_refs,
-            include_str!("mounted-references.js"),
-        );
+        if plan.facts.mounted_refs {
+            script.push_str(&crate::routes::select_template(
+                include_str!("mounted-references.js"),
+                "interest",
+                crate::tooltip::has_interest(plan),
+            ));
+        }
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
