@@ -5,7 +5,10 @@ use crate::{plan::Plan, projection::styles, viewport_pointer};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 
 /// Format a CSS numeric value without `f32 -> f64` widening noise or `-0`.
 pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
@@ -90,11 +93,11 @@ pub(crate) fn class_split(
         let Some(style) = StyleId::from_bit(b.id.into()) else {
             continue;
         };
-        let pointer_owned = pointer.binding(id.0);
-        let link_color = crate::resource::link_color(plan, &b, tag);
-        if !pointer_owned
-            && !link_color
-            && exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+        if pointer.binding(id.0) {
+            excluded.insert(style);
+            continue;
+        }
+        if exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
             && !follows_animation(plan, site, style)
         {
             continue;
@@ -103,9 +106,9 @@ pub(crate) fn class_split(
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             continue;
         }
-        if link_color && !b.written {
+        if !b.written && crate::resource::link_color(plan, &b, tag) {
             hoist = Hoist::None;
-        } else if !pointer_owned && hoist == Hoist::Site {
+        } else if hoist == Hoist::Site {
             hoist = Hoist::Prefix;
         }
     }
@@ -282,8 +285,9 @@ pub(crate) struct Sheet {
     index: BTreeMap<Arc<str>, usize>,
     entries: Vec<Entry>,
     /// Token ids from sheets projected on other threads (`merge`).
-    base: usize,
-    aliases: BTreeMap<usize, usize>,
+    workers: Arc<AtomicUsize>,
+    base: u128,
+    aliases: BTreeMap<u128, usize>,
 }
 
 impl Sheet {
@@ -340,21 +344,16 @@ impl Sheet {
         self.current_doc += 1;
     }
 
-    /// Reserve high bits with a globally unique non-zero worker tag so nested parallel workers
-    /// never collide on token IDs.
-    pub(crate) fn for_thread(&self, _index: usize) -> Self {
-        static NEXT_TAG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
-        let shift = usize::BITS / 2;
-        let mask = (1usize << (usize::BITS - shift)) - 1;
-        let mut tag = NEXT_TAG.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & mask;
-        if tag == 0 {
-            tag = 1;
-        }
+    /// A publication shares one counter across all levels of projection.
+    /// Leave a full word for the entry index, even on a 32-bit builder.
+    pub(crate) fn for_thread(&self) -> Self {
+        let worker = self.workers.fetch_add(1, Ordering::Relaxed) + 1;
         Self {
             enabled: self.enabled,
             mark: self.mark.clone(),
             slot: self.slot.clone(),
-            base: tag << shift,
+            workers: self.workers.clone(),
+            base: (worker as u128) << usize::BITS,
             ..Self::default()
         }
     }
@@ -363,42 +362,35 @@ impl Sheet {
     /// follow `doc_offset` documents, so its tokens resolve without rewriting.
     pub(crate) fn merge(&mut self, other: Self, doc_offset: usize) {
         self.enabled &= other.enabled;
-        let mut remap = Vec::with_capacity(other.entries.len());
         for (local, entry) in other.entries.into_iter().enumerate() {
             let docs = entry.docs.into_iter().map(|doc| doc_offset + doc);
             let id = self.record(&entry.css, entry.uses, docs);
-            remap.push(id);
-            self.aliases.insert(other.base + local, id);
+            self.aliases.insert(other.base + local as u128, id);
         }
         for (token, local_id) in other.aliases {
-            if let Some(&mapped) = remap.get(local_id) {
-                self.aliases.insert(token, mapped);
-            }
+            let id = self.aliases[&(other.base + local_id as u128)];
+            self.aliases.insert(token, id);
         }
         self.current_doc = self.current_doc.max(doc_offset + other.current_doc);
     }
 
-    fn entry_id(&self, token: usize) -> usize {
-        self.aliases.get(&token).copied().unwrap_or(token)
+    fn entry_id(&self, token: u128) -> usize {
+        usize::try_from(token).unwrap_or_else(|_| self.aliases[&token])
     }
 
-    /// True when `css` declares the `direction:` property (not `flex-direction:`).
-    /// Needed so `inline_insets`'s `[style*='direction:...']` selector still matches.
-    fn has_direction_prop(css: &str) -> bool {
-        css.starts_with("direction:") || css.contains(";direction:")
-    }
-
-    fn intern(&mut self, css: &str) -> Option<usize> {
+    fn intern(&mut self, css: &str) -> Option<u128> {
         if !self.enabled
             || css.is_empty()
             || css.contains("revert-layer")
-            || Self::has_direction_prop(css)
+            // Logical inset selectors read direction from the style attribute.
+            || css.starts_with("direction:")
+            || css.contains(";direction:")
             || css.contains(&self.mark)
         {
             return None;
         }
         let id = self.record(css, 1, [self.current_doc]);
-        Some(self.base + id)
+        Some(self.base + id as u128)
     }
 
     fn record(&mut self, css: &str, uses: usize, docs: impl IntoIterator<Item = usize>) -> usize {
@@ -953,27 +945,59 @@ mod tests {
     }
 
     #[test]
-    fn direction_guard_allows_flex_direction_and_nested_worker_merge_remaps_aliases() {
-        assert!(Sheet::has_direction_prop("direction:rtl;"));
-        assert!(Sheet::has_direction_prop("display:flex;direction:ltr;"));
-        assert!(!Sheet::has_direction_prop("flex-direction:column;display:flex;"));
+    fn responsive_ink_and_live_links_share_their_padding() {
+        let mut source = String::from(
+            r#"type Window = { pointer: string }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state active = false
+  action toggle:
+    active = !active
+  view:
+    column:
+      button "Toggle" press=toggle
+"#,
+        );
+        source.push_str(
+            &r#"      text "Ink" padding=12 color=(viewport.pointer == "coarse" ? "red" : "blue")
+      link href="https://example.com" padding=12 color=(active ? "red" : "blue"):
+        text "Link"
+"#
+            .repeat(8),
+        );
+        let (_temp, mut request) = fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.matches("padding:12px;").count(), 1, "{html}");
+        assert!(!html.contains("style=\"\""));
+        assert!(html.contains("style=\"color:"));
+    }
 
+    #[test]
+    fn nested_workers_preserve_tokens_and_inline_direction() {
         let mut root = Sheet {
             enabled: true,
-            mark: "&".into(),
-            slot: "&S&".into(),
+            mark: "&\x1d".into(),
             ..Sheet::default()
         };
-        let mut outer = root.for_thread(0);
-        let mut inner = outer.for_thread(0);
-        let inner_tok = inner.intern("flex-direction:column;display:flex;").unwrap();
-        let outer_tok = outer.intern("padding:12px;").unwrap();
+        assert!(root.intern("direction:rtl;").is_none());
+        assert!(root.intern("display:flex;direction:ltr;").is_none());
+        root.intern("padding:12px;").unwrap();
+        let mut outer = root.for_thread();
+        let mut inner = outer.for_thread();
+        let inner_attr = inner.html_attr("flex-direction:column;display:flex;");
+        let outer_attr = outer.html_attr("padding:12px;");
         outer.merge(inner, 0);
         root.merge(outer, 0);
-        assert_eq!(
-            root.entries[root.entry_id(inner_tok)].css.as_ref(),
-            "flex-direction:column;display:flex;"
+        let attrs = root.resolve(
+            &(inner_attr + &outer_attr),
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
         );
-        assert_eq!(root.entries[root.entry_id(outer_tok)].css.as_ref(), "padding:12px;");
+        assert_eq!(
+            attrs,
+            r#" style="flex-direction:column;display:flex;" style="padding:12px;""#
+        );
     }
 }

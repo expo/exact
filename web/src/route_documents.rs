@@ -815,8 +815,7 @@ pub(crate) fn project_parallel(
         let handles = shared
             .routes
             .chunks(chunk)
-            .enumerate()
-            .map(|(thread, docs)| {
+            .map(|docs| {
                 let (routing, checked_locations) = (&routing, &checked_locations);
                 let worker = std::thread::Builder::new().stack_size(stack);
                 let run = move || {
@@ -833,7 +832,7 @@ pub(crate) fn project_parallel(
                     plan.facts.snapshot_index = routing.index();
                     let locations = routes::CheckedLocations::checked(checked_locations.clone());
                     plan.locations = Some(&locations);
-                    let mut census = worker_census(thread);
+                    let mut census = worker_census();
                     #[cfg(test)]
                     {
                         census.publication_work = plan.facts.publication_work.clone();

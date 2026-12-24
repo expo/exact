@@ -246,7 +246,7 @@ impl Census {
         self.keep_omitted_style_reader || self.has_omitted_styles()
     }
 
-    pub(crate) fn worker(&self) -> impl Fn(usize) -> Self + Copy + Send + '_ {
+    pub(crate) fn worker(&self) -> impl Fn() -> Self + Copy + Send + '_ {
         let inputs = crate::route_documents::worker_inputs!(
             self,
             agent_manifest,
@@ -284,9 +284,9 @@ impl Census {
         );
         let sheet = &self.css_sheet;
         let cache = self.activation_cache.is_some();
-        move |thread| {
+        move || {
             let mut local = inputs();
-            local.css_sheet = sheet.for_thread(thread);
+            local.css_sheet = sheet.for_thread();
             local.activation_cache = cache.then(Default::default);
             local
         }

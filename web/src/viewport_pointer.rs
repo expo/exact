@@ -27,7 +27,8 @@ fn field(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) -> Option<usiz
 pub(crate) struct Sheet {
     nodes: BTreeMap<u32, &'static str>,
     bindings: BTreeSet<u32>,
-    styles: BTreeSet<(u32, StyleId)>,
+    // True when the media sheet also supplies the initial declaration.
+    styles: BTreeMap<(u32, StyleId), bool>,
     pub css: String,
     size_start: Option<usize>,
 }
@@ -52,12 +53,11 @@ impl Sheet {
     }
 
     pub fn style(&self, site: u32, id: StyleId) -> bool {
-        self.styles.contains(&(site, id))
+        self.styles.contains_key(&(site, id))
     }
 
     pub fn supplies_default(&self, site: u32, style: StyleId) -> bool {
-        (style != StyleId::Display || self.marker(site) == Some("data-exact-size"))
-            && self.style(site, style)
+        self.styles.get(&(site, style)).copied().unwrap_or(false)
     }
 
     fn style_rules(&mut self, site: u32, binding: u32, style: StyleId, values: [String; 3]) {
@@ -65,7 +65,7 @@ impl Sheet {
         self.nodes.insert(site, "data-exact-pointer");
         let selector = format!("[data-exact-pointer=\"{site}\"]");
         let values = values.map(|value| value.replace('<', "\\3c "));
-        self.styles.insert((site, style));
+        self.styles.insert((site, style), style != StyleId::Display);
         // Keep the box's literal display in its normal layout rule. It can share
         // that rule with other boxes until a media query overrides it.
         if self.supplies_default(site, style) {
@@ -129,11 +129,12 @@ fn declaration(
     (!text.contains(';')).then(|| text.to_owned())
 }
 
-// A size choice can live in the stylesheet when neither arm reads any
-// other value. Keep the resource declaration for activation and request
-// lifetime. Only executable reads need a resize subscription.
 impl Sheet {
-    pub fn lower_sizes(&mut self, plan: &mut exact_plan::Plan) {
+    /// CSS selects the initial styles even if another expression needs the
+    /// viewport at activation. Only a presentation-only plan retires the reads.
+    pub fn lower_media_styles(&mut self, plan: &mut exact_plan::Plan) {
+        use std::fmt::Write;
+
         if !plan
             .resources
             .iter()
@@ -142,180 +143,123 @@ impl Sheet {
             return;
         }
         let view = Plan::new(plan);
+        let theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(plan);
         let mut replacements = Vec::new();
         for (index, node) in plan.nodes.iter().enumerate() {
             let site = index as u32;
-            if node.node_type != NodeType::View as u8 || node.arm.is_some() || self.marks(site) {
-                continue;
-            }
             for id in node.bindings.iter() {
                 let binding = plan.binding(id);
                 if binding.kind != BindingKind::Style || !binding.written {
                     continue;
                 }
-                let Some(style @ (StyleId::Width | StyleId::Height)) =
-                    StyleId::from_bit(binding.id as u32)
+                let Some(style) = StyleId::from_bit(binding.id.into()) else {
+                    continue;
+                };
+                let size = matches!(style, StyleId::Width | StyleId::Height);
+                if exact_plan::bytecode::is_literal(plan, plan.code(binding.expr))
+                    || style == StyleId::Direction
+                    || (style == StyleId::TextColor && !plan.axes.is_empty())
+                    || !styles::STYLES.iter().any(|(id, ..)| *id == style)
+                    || size && (node.node_type != NodeType::View as u8 || node.arm.is_some())
+                {
+                    continue;
+                }
+                let Some((base, branches)) = media_style_choices(plan, binding.expr, size) else {
+                    continue;
+                };
+                let grid = style == StyleId::Display && crate::preview::pointer_grid(&view, &node);
+                let render = |value: &Value| {
+                    declaration(&view, &binding, style, value, grid)
+                        .map(|s| s.replace('<', "\\3c "))
+                };
+                let Some(off) = render(&base) else { continue };
+                let Some(rules) = branches
+                    .into_iter()
+                    .map(|(query, value)| Some((query, render(&value)?)))
+                    .collect::<Option<Vec<_>>>()
                 else {
                     continue;
                 };
-                let Some((query, yes, no)) = size_choice(plan, binding.expr) else {
-                    continue;
-                };
-                let render = |value: &Value| declaration(&view, &binding, style, value, false);
-                let (Some(on), Some(off)) = (render(&yes), render(&no)) else {
-                    continue;
-                };
-                replacements.push((site, style, id, no, on, off, query));
+                replacements.push((site, style, id, base, off, rules));
             }
         }
+        drop(theme_tables);
         if replacements.is_empty() {
             return;
         }
-        // A change to both structure and presentation must still be one
-        // accepted turn. Prove the remaining plan has no executable size read.
         let mut projected = plan.clone();
         for (_, _, id, value, ..) in &replacements {
             let expr = literal(&mut projected, value);
             projected.bindings.to_mut()[id.0 as usize].expr = expr;
         }
         let reads = Reads::of(&projected);
-        if reads.reads("width") || reads.reads("height") {
-            return;
+        let live = reads.reads("width") || reads.reads("height");
+        if !live {
+            *plan = projected;
         }
-        *plan = projected;
-        for (site, style, id, _, on, off, query) in replacements {
-            if on == off {
+        for (site, style, id, _, off, rules) in replacements {
+            if rules.iter().all(|(_, on)| *on == off) {
                 continue;
             }
-            use std::fmt::Write;
-            self.size_start.get_or_insert(self.css.len());
-            let selector = format!("[data-exact-size=\"{site}\"]");
-            write!(
-                self.css,
-                "{selector}{{{off}!important}}@media {query}{{{selector}{{{on}!important}}}}"
-            )
-            .unwrap();
-            self.nodes.insert(site, "data-exact-size");
-            self.bindings.insert(id.0);
-            self.styles.insert((site, style));
-        }
-    }
-
-    /// Lower pure `@media (max-width / min-width)` style ternaries (including chained/nested
-    /// `@media` blocks) into CSS `@media` rules so initial HTML paints the right responsive
-    /// layout on first load before hydration.
-    pub fn lower_media_styles(&mut self, plan: &exact_plan::Plan) {
-        if !plan
-            .resources
-            .iter()
-            .any(|r| plan.str(r.source) == exact_plan_analysis::viewport::SOURCE)
-        {
-            return;
-        }
-        let view = Plan::new(plan);
-        let mut per_site: BTreeMap<u32, Vec<(StyleId, u32, String, Vec<(String, String)>)>> =
-            BTreeMap::new();
-        for (index, node) in plan.nodes.iter().enumerate() {
-            let site = index as u32;
-            if self.marks(site) {
+            // A live resize must commit the pane size and its content together.
+            if live && matches!(style, StyleId::Width | StyleId::Height) {
                 continue;
             }
-            for id in node.bindings.iter() {
-                let binding = plan.binding(id);
-                if binding.kind != BindingKind::Style || !binding.written {
-                    continue;
-                }
-                let Some(style) = StyleId::from_bit(binding.id as u32) else {
-                    continue;
-                };
-                if !styles::STYLES.iter().any(|(id, ..)| *id == style)
-                    || (style == StyleId::TextColor && !plan.axes.is_empty())
-                {
-                    continue;
-                }
-                let Some((base_val, branches)) = media_style_choices(plan, binding.expr) else {
-                    continue;
-                };
-                let render = |value: &Value| {
-                    declaration(&view, &binding, style, value, false).map(|s| s.replace('<', "\\3c "))
-                };
-                let Some(off) = render(&base_val) else {
-                    continue;
-                };
-                let mut rules = Vec::with_capacity(branches.len());
-                let mut ok = true;
-                for (query, val) in branches {
-                    let Some(on) = render(&val) else {
-                        ok = false;
-                        break;
-                    };
-                    rules.push((query, on));
-                }
-                if !ok || !rules.iter().any(|(_, on)| on != &off) {
-                    continue;
-                }
-                per_site
-                    .entry(site)
-                    .or_default()
-                    .push((style, id.0, off, rules));
-            }
-        }
-        for (site, items) in per_site {
-            use std::fmt::Write;
             self.size_start.get_or_insert(self.css.len());
-            let selector = format!("[data-exact-size=\"{site}\"]");
-            self.nodes.insert(site, "data-exact-size");
-            for (style, binding_id, off, rules) in items {
-                write!(self.css, "{selector}{{{off}!important}}").unwrap();
-                // Rules are ordered earliest-authored first so later @media blocks win on cascade.
-                for (query, on) in rules {
-                    write!(self.css, "@media {query}{{{selector}{{{on}!important}}}}").unwrap();
-                }
-                self.bindings.insert(binding_id);
-                self.styles.insert((site, style));
+            let marker = self.nodes.entry(site).or_insert("data-exact-size");
+            let selector = format!("[{marker}=\"{site}\"]");
+            // The live template writes inline styles on the first turn, including
+            // a rollback. They must win over the initial document's media rules.
+            let priority = if live {
+                ""
+            } else {
+                self.bindings.insert(id.0);
+                "!important"
+            };
+            write!(self.css, "{selector}{{{off}{priority}}}").unwrap();
+            for (query, on) in rules {
+                write!(self.css, "@media {query}{{{selector}{{{on}{priority}}}}}").unwrap();
             }
+            self.styles.insert((site, style), true);
         }
     }
 }
 
-/// Match a pure width/height media ternary chain (`c_n ? v_n : ... c_1 ? v_1 : base`)
-/// whose arms are literal numbers or strings (including Contract's folded `@media` blocks).
-/// Returns `(base, [(query_1, v_1), ..., (query_n, v_n)])` in authored cascade order.
 fn media_style_choices(
     plan: &exact_plan::Plan,
     code: Code,
+    size: bool,
 ) -> Option<(Value, Vec<(String, Value)>)> {
     let ops = crate::plan::decode(plan, code).ok()?;
-    let end = ops.last()?;
-    if end.op != Op::Return {
+    let [choices @ .., base, end] = ops.as_slice() else {
+        return None;
+    };
+    if end.op != Op::Return || choices.is_empty() || choices.len() % 7 != 0 {
         return None;
     }
-    let lit = |op: &exact_plan::bytecode::Instruction| -> Option<Value> {
-        match op.op {
-            Op::Number if op.number.is_finite() => Some(Value::Number(op.number)),
-            Op::Str => Some(Value::str(plan.strings.get(op.args[0] as usize)?)),
-            _ => None,
+    let lit = |op: &exact_plan::bytecode::Instruction| match op.op {
+        Op::Number if op.number.is_finite() && (!size || op.number >= 0.) => {
+            Some(Value::Number(op.number))
         }
+        Op::Str if !size => Some(Value::str(plan.strings.get(op.args[0] as usize)?)),
+        _ => None,
     };
-    // Walk chained `[LoadResource, Field, Number, Cmp, JumpIfFalse(next), Lit(yes), Jump(end)]`
-    // segments ending in `[Lit(base), Return]`.
+    // Each later media block wraps the previous expression in its false arm.
+    // Walk from the base out so overlapping queries keep their source order.
+    let mut next = base.pc;
     let mut branches = Vec::new();
-    let mut i = 0usize;
-    while i + 2 < ops.len() {
-        if i + 7 >= ops.len() {
-            return None;
-        }
-        let [resource, field, bound, compare, branch, yes, jump] = &ops[i..i + 7] else {
+    for choice in choices.rchunks_exact(7) {
+        let [resource, field, bound, compare, branch, yes, jump] = choice else {
             return None;
         };
-        let next = &ops[i + 7];
         if !(resource.op == Op::LoadResource
             && field.op == Op::Field
             && bound.op == Op::Number
             && bound.number.is_finite()
+            && (!size || bound.number.fract() == 0.)
             && matches!(compare.op, Op::Ge | Op::Gt | Op::Lt | Op::Le)
             && branch.op == Op::JumpIfFalse
-            && branch.args[0] == next.pc as u64
+            && branch.args[0] == next as u64
             && jump.op == Op::Jump
             && jump.args[0] == end.pc as u64)
         {
@@ -325,66 +269,21 @@ fn media_style_choices(
         if !row.gate.is_empty() || crate::resource::sources::viewport_placeholder(row) {
             return None;
         }
-        if plan.str(row.source) != exact_plan_analysis::viewport::SOURCE {
-            return None;
-        }
-        let ty = plan.type_(row.ty);
-        let field_id = ty.fields.iter().nth(field.args[0] as usize)?;
-        let fact = plan.str(plan.field(field_id).name);
-        if !matches!(fact, "width" | "height") {
-            return None;
-        }
-        let op_str = match compare.op {
-            Op::Lt => "<",
-            Op::Le => "<=",
-            Op::Gt => ">",
-            Op::Ge => ">=",
-            _ => return None,
+        let condition = Code {
+            offset: code.offset + resource.pc as u32,
+            len: (branch.pc - resource.pc) as u32,
         };
-        let query = format!("({fact} {op_str} {}px)", bound.number);
-        branches.push((query, lit(yes)?));
-        i += 7;
+        let media = Reads::of_codes(plan, &[condition], &[]).media()?;
+        let [test] = media.as_slice() else {
+            return None;
+        };
+        if !matches!(test.fact, "width" | "height") {
+            return None;
+        }
+        branches.push((test.query.clone(), lit(yes)?));
+        next = resource.pc;
     }
-    if branches.is_empty() || i + 2 != ops.len() {
-        return None;
-    }
-    let base = lit(&ops[i])?;
-    // `fold_media_rows` wraps later `@media` blocks around earlier ones (outermost = last authored),
-    // so reversing yields earliest-authored first -> CSS cascade matches ternary evaluation order.
-    branches.reverse();
-    Some((base, branches))
-}
-
-fn size_choice(plan: &exact_plan::Plan, code: Code) -> Option<(String, Value, Value)> {
-    let ops = crate::plan::decode(plan, code).ok()?;
-    let [resource, field, bound, compare, branch, yes, jump, no, end] = ops.as_array()?;
-    let size = |op: &exact_plan::bytecode::Instruction| {
-        op.op == Op::Number && op.number.is_finite() && op.number >= 0.
-    };
-    (resource.op == Op::LoadResource
-        && field.op == Op::Field
-        && bound.op == Op::Number
-        && bound.number.fract() == 0.
-        && matches!(compare.op, Op::Ge | Op::Gt | Op::Lt | Op::Le)
-        && branch.op == Op::JumpIfFalse
-        && branch.args[0] == no.pc as u64
-        && jump.op == Op::Jump
-        && jump.args[0] == end.pc as u64
-        && end.op == Op::Return
-        && size(yes)
-        && size(no))
-    .then_some(())?;
-    let row = plan.resources.get(resource.args[0] as usize)?;
-    (row.gate.is_empty() && !crate::resource::sources::viewport_placeholder(row)).then_some(())?;
-    let media = Reads::of_codes(plan, &[code], &[]).media()?;
-    let [test] = media.as_array()?;
-    matches!(test.fact, "width" | "height").then(|| {
-        (
-            test.query.clone(),
-            Value::Number(yes.number),
-            Value::Number(no.number),
-        )
-    })
+    Some((lit(base)?, branches))
 }
 
 struct Inputs<'a> {
@@ -763,7 +662,7 @@ mod sizes {
     fn sheet(source: &str) -> Sheet {
         let mut plan = contract::compile(source).unwrap();
         let mut sheet = Sheet::default();
-        sheet.lower_sizes(&mut plan);
+        sheet.lower_media_styles(&mut plan);
         sheet
     }
 
@@ -810,9 +709,12 @@ component App:
       box display=(viewport.width >= 1024 ? "flex" : viewport.width >= 768 ? "grid" : "none"):
         text "Responsive"
 "#;
-        let plan = contract::compile(source).unwrap();
-        let mut sheet = Sheet::default();
-        sheet.lower_media_styles(&plan);
+        let sheet = sheet(source);
+        assert!(
+            sheet.bindings.is_empty(),
+            "live styles must follow the accepted viewport"
+        );
+        assert!(!sheet.css.contains("!important"));
         let (_, size_css) = sheet.sheets();
         let idx_768 = size_css
             .find("@media (width >= 768px)")
@@ -821,8 +723,36 @@ component App:
             .find("@media (width >= 1024px)")
             .expect("missing 1024px @media rule");
         assert!(idx_768 < idx_1024, "cascade order wrong: {size_css}");
-        assert!(size_css.contains("display:none!important"), "{size_css}");
-        assert!(size_css.contains("display:grid!important"), "{size_css}");
-        assert!(size_css.contains("display:flex!important"), "{size_css}");
+        assert!(size_css.contains("display:none"), "{size_css}");
+        assert!(size_css.contains("display:grid"), "{size_css}");
+        assert!(size_css.contains("display:flex"), "{size_css}");
+    }
+
+    #[test]
+    fn authored_media_blocks_drop_the_resize_subscription() {
+        let source = r#"
+style Card:
+  display="none"
+  @media (min-width: 768px):
+    display="grid"
+  @media (min-width: 1024px):
+    display="flex"
+component App:
+  view:
+    column:
+      box(class=Card):
+        text "Responsive"
+      text("Hello", opacity=1):
+        @media (max-width: 767px):
+          opacity=0.5
+"#;
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("@media (width <= 767px)"), "{html}");
+        assert!(html.contains("display:grid!important"));
+        assert!(html.contains("display:flex!important"));
+        assert!(!html.contains("<script"), "{html}");
     }
 }
