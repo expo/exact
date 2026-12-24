@@ -129,6 +129,12 @@ pub(crate) fn compile_in(
     )?;
     let map = map.expect("a mapped compile has a map");
     if let Some(target) = target {
+        let plan = match &lowered {
+            contract_lower::LoweredPlan::Ordinary(p) => p,
+            contract_lower::LoweredPlan::Collection(p, _) => p.plan(),
+        };
+        let (plan, map) = map.unpruned().map_or((plan, &map), |(p, m)| (p, m));
+        SourceMap::check_image_target(plan, target, Some(map))?;
         map.check_host_support(target)?;
     }
     Ok(match lowered {

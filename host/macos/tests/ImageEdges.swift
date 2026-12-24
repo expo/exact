@@ -631,6 +631,20 @@ extension MacImageLoader {
       _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
     }
     precondition(reports == [2], "Only the current generation owns the pending result")
+    for (url, hit) in [(source, true), (dir.appendingPathComponent("absent.png"), false)] {
+      var finished = false
+      view.configure(
+        source: url.absoluteString, kind: 3, fit: 2, tint: nil,
+        label: "Card", hintSize: CGSize(width: 128, height: 128), scale: 1, loader: self
+      ) { size in
+        precondition((size != nil) == hit)
+        finished = true
+      }
+      while !finished && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: deadline)
+      }
+      precondition(finished && !hasPendingLoads && (view.currentImage != nil) == hit)
+    }
     expectNoNetwork()
   }
 

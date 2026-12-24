@@ -389,7 +389,14 @@ fn image_extension_links_data_only_for_inline_rasters() {
         .unwrap();
         let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
         assert_eq!(swift.contains("Data(base64Encoded:"), enabled);
+        assert!(swift.contains("cacheOnlyImage(_ kind: UInt32) -> Bool { false }"));
     }
+    let plan = contract::compile(include_str!(
+        "../../../apple/tool/tests/images/offline.contract"
+    ))
+    .unwrap();
+    let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
+    assert!(swift.contains("cacheOnlyImage(_ kind: UInt32) -> Bool { kind == 3 }"));
 }
 
 #[test]
@@ -416,7 +423,7 @@ fn image_extension_links_only_for_authored_edges() {
 #[cfg(target_os = "macos")]
 #[test]
 fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
-    let mut source = exact_apple_tool::build::image_data_swift(true);
+    let mut source = exact_apple_tool::build::image_loader_swift(true, true);
     source.push_str(concat!(
         include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../apple/image-pipeline/ImagePixels.swift"),

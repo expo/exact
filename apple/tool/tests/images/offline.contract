@@ -1,0 +1,8 @@
+component App:
+  state review = true
+  action library:
+    review = false
+  view:
+    column:
+      image "https://cards.example/cover.png" loading=(review ? "only-if-cached" : "eager") width=80 height=80 alt="Deck cover" testId="card" background-color="#eee"
+      button "Open library" press=library testId="open"

@@ -181,6 +181,10 @@ pub(super) fn check(device: &mut Simulator, out: &Path) -> Result<()> {
         assert_eq!(rows["disk"]["storedKiB"]["4096"], true);
         {
             let counts = server.counts.lock().unwrap();
+            for (path, expected) in [("fresh", 0), ("stale", 0), ("validate", 0), ("missing", 1)] {
+                let key = format!("{prefix}/offline/{path}");
+                assert_eq!(counts.get(&key).copied().unwrap_or(0), expected, "{key}");
+            }
             assert_eq!(counts[&format!("{prefix}/corrupt")], 2);
             assert_eq!(counts[&format!("{prefix}/abort")], 3);
             assert_eq!(counts[&format!("{prefix}/visible/abort")], 2);

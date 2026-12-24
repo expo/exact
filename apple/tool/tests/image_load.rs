@@ -1007,7 +1007,7 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
 
     let tmp = tempfile::tempdir().unwrap();
     let stubs_path = tmp.path().join("Stubs.swift");
-    let unused = exact_apple_tool::build::image_data_swift(false);
+    let unused = exact_apple_tool::build::image_loader_swift(false, false);
     let raster = include_str!("../../row-raster/RowRasterImages.swift");
     fs::write(
         &stubs_path,
@@ -1065,6 +1065,7 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         String::from_utf8_lossy(&nm_all.stdout)
     );
     for forbidden in [
+        "loadCachedRemote",
         "ImageLoadHost",
         "notifyImageLoadedHook",
         "notifyImageFailedHook",

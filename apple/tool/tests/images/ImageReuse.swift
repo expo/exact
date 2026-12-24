@@ -76,6 +76,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
             try await fixture.checkRefusal(args[1])
             try await fixture.checkAbort(args[1], priority: .nearby)
             try await fixture.checkAbort(args[1] + "/visible", priority: .visible)
+            try await fixture.cacheOnly(args[1] + "/offline")
             report["disk"] = try await fixture.disk(args[1] + "/cache-probe")
           }
         }
@@ -185,6 +186,42 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       ]
     }
     return report
+  }
+
+  func cacheOnly(_ base: String) async throws {
+    let photo = SceneImageView(frame: CGRect(x: 0, y: 0, width: 40, height: 20))
+    let reader = ImageLoader()
+    func show(_ path: String, kind: UInt32 = 3, hit: Bool) async throws {
+      let size: CGSize? = await withCheckedContinuation { reply in
+        photo.configure(
+          source: base + path, kind: kind, fit: 2, tint: nil, label: "Card", loader: reader
+        ) { reply.resume(returning: $0) }
+      }
+      guard (size != nil) == hit, (photo.image != nil) == hit else {
+        throw NSError(domain: "unexpected image result for \(path)", code: Int(kind))
+      }
+    }
+    let png = try Data(contentsOf: Bundle.main.bundleURL.appendingPathComponent("sample.png"))
+    for (path, policy, hit) in [
+      ("/fresh", "max-age=300", true), ("/stale", "max-age=0, stale-while-revalidate=300", true),
+      ("/validate", "max-age=0, must-revalidate", false),
+    ] {
+      let url = URL(string: base + path)!
+      let response = HTTPURLResponse(
+        url: url, statusCode: 200, httpVersion: nil,
+        headerFields: ["Cache-Control": policy, "ETag": "card"])
+      reader.diskCache.store(url, response: response, data: png)
+      try await show(path, hit: hit)
+    }
+    try await show("/missing", hit: false)
+    let tasks: [URLSessionTask] = await withCheckedContinuation { reply in
+      reader.session.getAllTasks { reply.resume(returning: $0) }
+    }
+    guard tasks.isEmpty, reader.flights.isEmpty else { throw URLError(.badServerResponse) }
+    try await show("/missing", kind: 0, hit: true)
+    let fetched = photo.image
+    try await show("/missing", hit: true)
+    guard photo.image === fetched else { throw URLError(.cannotDecodeContentData) }
   }
 
   func sameTurn(_ prefix: String) async throws -> [String: Any] {

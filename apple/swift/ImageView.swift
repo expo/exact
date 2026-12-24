@@ -222,7 +222,8 @@ final class SceneImageView: UIImageView {
     if changed {
       let previous = displayedImage
       let previousSize = natural
-      let retain = !wasRenewed && !source.isEmpty && self.kind != 2 && kind != 2
+      let retain =
+        !wasRenewed && !source.isEmpty && self.kind != 2 && kind != 2 && !cacheOnlyImage(kind)
       cancelImage()
       self.source = source
       self.kind = kind
@@ -332,6 +333,12 @@ final class SceneImageView: UIImageView {
         guard (error as? URLError)?.code != .cancelled,
           (error as NSError).code != NSURLErrorCancelled
         else { return }
+        if cacheOnlyImage(self.kind) {
+          self.displayedImage = nil
+          self.natural = .zero
+          self.onNatural?(nil)
+          return
+        }
         self.onNatural?(nil)
         #if DEVELOPMENT
           self.loadFailure = error.localizedDescription
@@ -348,6 +355,14 @@ final class SceneImageView: UIImageView {
       loader.load(
         url, pixels: size, fit: fit, scale: scale, priority: loadPriority, ticket: expected,
         done: finish)
+    } else if cacheOnlyImage(kind) {
+      if let (key, ticket) = assetInterest { loader.cancelAsset(key, ticket) }
+      guard let url = URL(string: source) else {
+        return finish(.failure(URLError(.badURL)))
+      }
+      let read = loader.loadCachedRemote(
+        url, pixels: size, fit: fit, scale: scale, priority: loadPriority, done: finish)
+      if identity == expected { assetInterest = read }
     } else if kind == 1 {
       if let (key, ticket) = assetInterest { loader.cancelAsset(key, ticket) }
       assetInterest = loader.loadAsset(source, pixels: size, priority: loadPriority, done: finish)

@@ -779,6 +779,7 @@ fn saved_requirements(
         })
         .collect();
     if role == "app" {
+        SourceMap::check_image_target(plan, "web", None)?;
         check_target_with(plan, "web", None, input, |pkg, digest| {
             selected.iter().find_map(|(row, declaration)| {
                 let declaration = declaration.as_ref()?;

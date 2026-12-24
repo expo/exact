@@ -23,7 +23,7 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
-pub use admission_sites::binding_declarations;
+pub use admission_sites::{binding_declarations, cache_only_image};
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`

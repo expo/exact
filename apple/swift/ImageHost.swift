@@ -176,7 +176,8 @@ extension SessionView {
     #if !CANVAS
       let revision = snapshot.header.revision
     #endif
-    let frame = row?.kind == 0 ? snapshot.pixelRect(n.frame, in: snapshot.parent(id)) : n.frame
+    let remote = row?.kind == 0 || cacheOnlyImage(row?.kind ?? 0)
+    let frame = remote ? snapshot.pixelRect(n.frame, in: snapshot.parent(id)) : n.frame
     let initialSize =
       (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))
       ? frame.size : nil

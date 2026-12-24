@@ -106,7 +106,7 @@ pub use core_product::{
 pub mod dev_host;
 pub(crate) mod images;
 pub mod module_pack;
-pub use images::{image_data_swift, plan_uses_image_load, uses_image_data, ImageEvents};
+pub use images::{image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents};
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
 mod list_placement;
@@ -1238,6 +1238,7 @@ fn build_at(
             images,
             image_companion: companion,
             image_data: images && (reloadable || uses_image_data(&plan)),
+            image_cache_only: images && (reloadable || contract::cache_only_image(&plan).is_some()),
             image_edges: images && (reloadable || images::uses_edges(&plan)),
             symbol_paint: images && (reloadable || images::uses_symbol_paint(&plan)),
             image_events,

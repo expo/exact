@@ -139,9 +139,10 @@ pub use manifest::{
     TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
-    binding_declarations, compile_path_mapped_inline, compile_path_mapped_with_omissions,
-    compile_path_mapped_with_omissions_and_warnings, contract_revision, contract_revision_label,
-    paint_row, plan_digest, ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
+    binding_declarations, cache_only_image, compile_path_mapped_inline,
+    compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
+    contract_revision, contract_revision_label, paint_row, plan_digest, ComponentLocations,
+    DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;
@@ -1397,6 +1398,7 @@ pub fn check_plan_target(
             return Err(vec![refusal]);
         }
     }
+    SourceMap::check_image_target(plan, target, map)?;
     if let Some(map) = map {
         map.check_host_support(target)?;
     }

@@ -39,7 +39,47 @@ pub fn binding_declarations(
     uses
 }
 
+/// The first image that can request a cache-only read, including an inactive choice.
+pub fn cache_only_image(plan: &Plan) -> Option<usize> {
+    use exact_core_plan::{closed_string_words, node_bindings, BindingKey};
+    plan.nodes.iter().position(|node| {
+        node.node_type == NodeType::Image as u8
+            && node_bindings(plan, &node).any(|b| {
+                if !b.is_prop(PropId::Loading) {
+                    return false;
+                }
+                let mut found = false;
+                !closed_string_words(plan, &b, |v| {
+                    found |= v.eq_ignore_ascii_case("only-if-cached")
+                }) || found
+            })
+    })
+}
+
 impl SourceMap {
+    pub(crate) fn check_image_target(
+        plan: &Plan,
+        target: &str,
+        map: Option<&SourceMap>,
+    ) -> Result<(), Vec<CompileError>> {
+        if matches!(target, "ios" | "macos") {
+            return Ok(());
+        }
+        let Some(node) = cache_only_image(plan) else {
+            return Ok(());
+        };
+        let at = map.and_then(|m| m.named_binding_source(node, "loading"));
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(
+                r#"`{target}` cannot read an image with `loading="only-if-cached"`. Target iOS or macOS, or omit `loading` to allow a download."#
+            ),
+            span: at.map_or_else(Span::default, |(_, span)| span),
+        });
+        error.file = at.map(|(file, _)| file.into());
+        Err(vec![error])
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
         let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);

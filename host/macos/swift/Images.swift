@@ -421,6 +421,36 @@ final class MacImageLoader {
     }
   }
 
+  private static func diskHit(_ file: URL, _ url: URL) -> Data? {
+    guard let raw = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+    return decodeFreshExic(
+      raw, expectedURL: url.absoluteString, nowWallMs: Int64(Date().timeIntervalSince1970 * 1000))
+  }
+
+  func loadCachedRemote(
+    _ rawURL: URL, pixels: CGSize, fit: UInt32,
+    done: @escaping (Result<MacLoadedImage, Error>) -> Void
+  ) {
+    let url = rewriteURL(rawURL)
+    let key = CacheKey(url.absoluteString, pixels, fit)
+    if let cached = cachedImage(key) { return done(.success(cached)) }
+    assetWaiters[key, default: []].append(done)
+    guard assetWaiters[key]?.count == 1 else { return }
+    diskQueue.async { [weak self] in
+      guard let self else { return }
+      let bytes = Self.diskHit(self.diskFile(for: url), url)
+      self.decodeQueue.async {
+        let result = Result {
+          guard let bytes else { throw URLError(.resourceUnavailable) }
+          return try Self.decodeCGImage(ImagePixels.source(bytes), pixels: pixels, fit: fit)
+        }
+        DispatchQueue.main.async {
+          for waiter in self.assetWaiters.removeValue(forKey: key) ?? [] { waiter(result) }
+        }
+      }
+    }
+  }
+
   @discardableResult
   func loadRemote(
     _ rawURL: URL, pixels: CGSize, fit: UInt32,
@@ -447,10 +477,7 @@ final class MacImageLoader {
     diskQueue.async { [weak self, weak flight] in
       guard let self, let flight else { return }
       let file = self.diskFile(for: url)
-      let nowWallMs = Int64(Date().timeIntervalSince1970 * 1000)
-      if let raw = try? Data(contentsOf: file, options: .mappedIfSafe),
-        let bytes = Self.decodeFreshExic(raw, expectedURL: url.absoluteString, nowWallMs: nowWallMs)
-      {
+      if let bytes = Self.diskHit(file, url) {
         return self.decodeAndFinish(url: url, flight: flight, data: bytes)
       }
       var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -822,6 +849,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       if incarnation == expected && loadingRaster && rasterTarget == target {
         interest = (url, ticket)
       }
+    } else if cacheOnlyImage(kind), let url = URL(string: source) {
+      loader.loadCachedRemote(url, pixels: target.pixels, fit: target.fit, done: finish)
     } else if kind == 1 {
       loader.loadBundledAsset(source, pixels: target.pixels, fit: target.fit, done: finish)
     } else {

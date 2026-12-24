@@ -27,7 +27,15 @@ pub fn uses_image_data(plan: &exact_plan::Plan) -> bool {
 }
 
 /// Generate both Apple loaders from the same headers as Contract admission.
-pub fn image_data_swift(enabled: bool) -> String {
+pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
+    let test = if cache_only { "kind == 3" } else { "false" };
+    format!(
+        "@inline(__always) func cacheOnlyImage(_ kind: UInt32) -> Bool {{ {test} }}\n{}",
+        image_data_swift(data)
+    )
+}
+
+fn image_data_swift(enabled: bool) -> String {
     if !enabled {
         return "import ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int) throws -> CGImageSource? { nil }\n".into();
     }

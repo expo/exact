@@ -73,3 +73,40 @@ fn image_catalogue_owns_refusals_and_a_successful_turn_clears_them() {
         exact_images_free(raw);
     }
 }
+
+#[test]
+fn cache_only_images_require_an_apple_reader_even_in_a_choice() {
+    let path = root().join("apple/tool/tests/images/offline.contract");
+    let (plan, map) = contract::compile_path_mapped(&path).unwrap();
+    let mut session = contract::CompileSession::new();
+    for host in contract::MODULE_TARGETS {
+        let mapped = session
+            .check_target(&path, Some(host), &mut Default::default())
+            .map(drop);
+        let saved = contract::check_plan_target(&plan, host, None, &path);
+        let checked = contract::check_plan_target(&plan, host, Some(&map), &path);
+        for (result, located) in [(mapped, true), (saved, false), (checked, true)] {
+            if matches!(*host, "ios" | "macos") {
+                result.unwrap();
+                continue;
+            }
+            let errors = result.unwrap_err();
+            let e = &errors[0];
+            assert!(
+                e.message.contains("only-if-cached")
+                    && e.message.contains("omit")
+                    && e.message.contains(host),
+                "{errors:?}"
+            );
+            if located {
+                assert_eq!(e.span.line, 7, "{errors:?}");
+            }
+        }
+    }
+    for value in ["lazy", "eager"] {
+        let source = include_str!("offline.contract").replace("only-if-cached", value);
+        let normal = contract::compile(&source).unwrap();
+        assert_eq!(contract::cache_only_image(&normal), None);
+        contract::check_plan_target(&normal, "web", None, &path).unwrap();
+    }
+}

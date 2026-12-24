@@ -129,7 +129,7 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
             "func coordinateImageDecodedBudget(_ view: SessionView, limitBytes: Int) { view.imageLoader.setDecodedLimit(limitBytes) }\n\
              func trimImageDecodedCache(_ view: SessionView, to targetBytes: Int) { view.imageLoader.trimDecodedCache(to: targetBytes) }\n\
              func rowRasterCachedAsset(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ generation: UInt32, _ rect: CGRect, _ scale: CGFloat) -> (CGImage, RowRasterImageContentMode, CGFloat, CGSize?)? {\n\
-             \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 0 || src.kind == 1 else { return nil }\n\
+             \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 0 || src.kind == 1 || cacheOnlyImage(src.kind) else { return nil }\n\
              \x20 let name = stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }\n\
              \x20 guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return nil }\n\
              \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n\
@@ -158,7 +158,7 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              \x20 view.reportNaturalImageSize(id: id, generation: generation, kind: src.kind, source: name, size: natural)\n\
              }\n\
              func rowRasterPendingAsset(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ generation: UInt32, _ rect: CGRect, _ scale: CGFloat) -> RowRasterPendingAsset? {\n\
-             \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 0 || src.kind == 1 else { return nil }\n\
+             \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 0 || src.kind == 1 || cacheOnlyImage(src.kind) else { return nil }\n\
              \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n\
              \x20 guard (style?.tint ?? 0) == 0 else { return nil }\n\
              \x20 let fit = style?.fit ?? 0\n\
@@ -166,7 +166,7 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              \x20 guard rect.width > 0, rect.height > 0 else { return nil }\n\
              \x20 let name = stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }\n\
              \x20 guard !name.isEmpty else { return nil }\n\
-             \x20 if src.kind == 0 {\n\
+             \x20 if src.kind == 0 || cacheOnlyImage(src.kind) {\n\
              \x20   guard let url = URL(string: name), let scheme = url.scheme?.lowercased(), scheme == \"http\" || scheme == \"https\" else { return nil }\n\
              \x20 }\n\
              \x20 let pixels = CGSize(width: max(1, ceil(rect.width * scale)), height: max(1, ceil(rect.height * scale)))\n\
@@ -186,9 +186,12 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              \x20     let cancelled = (error as? URLError)?.code == .cancelled || (error as NSError).code == NSURLErrorCancelled\n\
              \x20     if !cancelled {\n\
              \x20       view?.reportImageFailure(id: asset.nodeId, generation: asset.nodeGeneration, kind: asset.kind, source: asset.name)\n\
-             \x20       NSLog(\"Exact refused image: %@; check the source and response\", error.localizedDescription)\n\
+             \x20       if !cacheOnlyImage(asset.kind) { NSLog(\"Exact refused image: %@; check the source and response\", error.localizedDescription) }\n\
              \x20     }\n\
              \x20   }\n\
+             \x20 }\n\
+             \x20 if cacheOnlyImage(asset.kind), let url = URL(string: asset.name) {\n\
+             \x20   return view.imageLoader.loadCachedRemote(url, pixels: asset.pixels, fit: asset.fit, scale: asset.scale, priority: priority, done: finish)\n\
              \x20 }\n\
              \x20 if asset.kind == 0, let url = URL(string: asset.name) {\n\
              \x20   return view.imageLoader.loadRemoteForRaster(url, pixels: asset.pixels, fit: asset.fit, scale: asset.scale, priority: priority, done: finish)\n\

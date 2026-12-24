@@ -319,6 +319,52 @@ final class ImageLoader {
     delivered.add(url as NSURL)
     self.delivered = delivered
   }
+  // Share the decoded key, but keep local reads separate from network subscribers.
+  func loadCachedRemote(
+    _ url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat, priority: ImagePriority,
+    done: @escaping (Result<LoadedImage, Error>) -> Void
+  ) -> (NSString, UUID)? {
+    dispatchPrecondition(condition: .onQueue(.main))
+    let key = remoteCacheKey(url, pixels, fit, scale)
+    if let cached = lookupDecoded(key) {
+      done(.success(cached))
+      return nil
+    }
+    let ticket = UUID()
+    if assetFlights[key] != nil {
+      assetFlights[key]?.waiters[ticket] = done
+      return (key, ticket)
+    }
+    assetFlights[key] = (ticket, [ticket: done])
+    let inSession = delivered?.contains(url as NSURL) == true
+    let finish: (Result<LoadedImage, Error>) -> Void = { [weak self] result in
+      guard let self, self.assetFlights[key]?.jobId == ticket,
+        let entry = self.assetFlights.removeValue(forKey: key)
+      else { return }
+      for waiter in entry.waiters.values { waiter(result) }
+    }
+    diskCache.lookupAsync(url) { [weak self] disk in
+      guard let self else { return }
+      let hit = disk.flatMap { entry -> Data? in
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        switch self.diskCache.freshness(entry.meta, nowWallMs: now, inSessionDelivered: inSession) {
+        case .fresh, .staleWhileRevalidate: return entry.data
+        case .revalidate, .expired: return nil
+        }
+      }
+      DispatchQueue.main.async {
+        guard self.assetFlights[key]?.jobId == ticket else { return }
+        guard let hit else { return finish(.failure(URLError(.resourceUnavailable))) }
+        self.scheduler.enqueue(id: ticket, priority: priority) {
+          let result = Result {
+            try ImageDiskCache.decodeRemote(hit, pixels: pixels, fit: fit, scale: scale)
+          }
+          DispatchQueue.main.async { finish(result) }
+        }
+      }
+    }
+    return (key, ticket)
+  }
   // UIKit permits off-main named asset lookup on iOS 9 and later. Immutable images are safe on any thread.
   // https://developer.apple.com/documentation/uikit/uiimage/init(named:)
   @discardableResult func loadAsset(

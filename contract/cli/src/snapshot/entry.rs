@@ -133,6 +133,7 @@ pub fn compile_entries_for_build(
                     {
                         return Err(vec![refusal]);
                     }
+                    crate::SourceMap::check_image_target(&entry.plan, target, None)?;
                     crate::module_targets::check_target(
                         &entry.plan,
                         target,
