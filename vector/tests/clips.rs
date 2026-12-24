@@ -105,3 +105,22 @@ fn mask_paint_must_be_equivalent_to_a_silhouette() {
     }
     assert_ne!(baked(&src.replace("fill-rule", "clip-rule")).unwrap(), mask);
 }
+
+#[test]
+fn each_reference_counts_toward_the_expanded_segment_limit() {
+    let source = format!(
+        r##"component App:
+  view:
+    svg width=24 height=24:
+      clipPath id="half":
+        path d="M0 0{}"
+      rect width=24 height=24 clip-path="url(#half)"
+"##,
+        "l1 0".repeat(32_767)
+    );
+    let second = "      circle r=10 clip-path=\"url(#half)\"\n";
+    let bake = |text: &str| exact_vector::bake_uikit(&contract::compile(text).unwrap());
+    assert!(bake(&source).is_ok());
+    let err = bake(&(source + second)).unwrap_err();
+    assert!(err.contains("expansion exceeds 65,535"), "{err}");
+}
