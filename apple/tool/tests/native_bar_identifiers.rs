@@ -961,6 +961,8 @@ extension SessionView {
     UIButton(primaryAction: choice).sendActions(for: .primaryActionTriggered)
     check(host.presses == [5], "an updated choice did nothing")
     host.presses = []
+    check(refresh { button.isEnabled = false }, "an open menu kept the choices of a disabled button")
+    check(refresh { button.isEnabled = true }, "an open menu lost its choices")
     check(refresh { scene.hidden = [5] }, "an open menu kept a hidden choice")
     (scene.hidden, scene.checked, scene.detail, scene.label, scene.symbol) = ([], false, nil, "Lake", "star")
   }
@@ -1313,6 +1315,12 @@ extension SessionView {
                 anchor: ".\\(symbol ?? \"\")",
                 replacement: ".\\($active ? \"\" : symbol ?? \"\")",
                 failure: "an open menu kept its old symbol",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "valid(snapshot) && snapshot.acceptsTarget",
+                replacement: "($active || valid(snapshot)) && snapshot.acceptsTarget",
+                failure: "an open menu kept the choices of a disabled button",
             },
             Mutation {
                 file: "ButtonMenu.swift",

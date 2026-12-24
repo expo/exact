@@ -117,32 +117,43 @@ fn a_page_button_with_its_own_face_opens_a_menu() {
 }
 
 #[test]
-fn a_navigation_bar_keeps_its_menu_buttons_native() {
-    let page = r#"component App:
+fn a_native_bar_refuses_a_menu_button_with_its_own_face() {
+    let page = r#"routes nav:
+  home "/"
+component App:
   state picked = false
   action pick:
     picked = true
   view:
-    match path:
-      case "/":
-        column navigationKey="/"BAR:
-          header:
-            h1 "Trips"
-            button "Add"FACE popovertarget="picker"
-            column id="picker" popover="auto" role="menu":
-              button "Photo" press=pick popovertarget="picker" popovertargetaction="hide"
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`BAR:
           text "Lake"
+          OUTER:
+            INNER:
+              h1 "Trips"
+              button "Add" appearance="none" popovertarget="picker"
+              column id="picker" popover="auto" role="menu":
+                button "Photo" press=pick popovertarget="picker" popovertargetaction="hide"
 "#;
     let inspect = inspect_app(SdkTarget::Simulator);
-    for (bar, face, stampable) in [
-        ("", "", true),
-        ("", " appearance=\"none\"", false),
-        (" navigationBar=\"none\"", " appearance=\"none\"", true),
+    let hidden = " navigationBar=\"none\"";
+    let toolbar = "row role=\"toolbar\" toolbarPlacement=\"bottom\"";
+    for (bar, outer, inner, stampable) in [
+        ("", "header", "row", false),
+        (hidden, "header", "row", true),
+        ("", "header appearance=\"none\"", "row", true),
+        ("", "column", "header", true),
+        ("", toolbar, "row", false),
     ] {
-        let found = inspect(&page.replace("BAR", bar).replace("FACE", face));
+        let page = page
+            .replace("BAR", bar)
+            .replace("OUTER", outer)
+            .replace("INNER", inner);
+        let found = inspect(&page);
         assert_eq!(
             found.stampable, stampable,
-            "{bar}{face} {:?}",
+            "{page} {:?}",
             found.native_reasons
         );
     }

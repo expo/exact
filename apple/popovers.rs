@@ -540,16 +540,24 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && standalone(plan, &n)
             && word(id, AccessibilityRole).as_deref() == Some("button")
     };
-    // The engine moves the buttons of a page's header into the navigation bar, which has
-    // native items only.
+    // The engine moves the buttons of a page's own header and bottom toolbar into native bars,
+    // which have native items only.
     let in_bar = |id| {
-        let hidden = |route| {
-            prop(route, NavigationBar).is_some_and(|b| all_closed_words(plan, &b, |s| s == "none"))
+        let none = |b: BindingsRow| all_closed_words(plan, &b, |s| s == "none");
+        let drawn = |p| {
+            node_styles(plan, &plan.node(p)).any(|b| b.id == StyleId::Appearance as u16 && none(b))
         };
-        route_of(id).is_some_and(|route| !hidden(route))
-            && mounts.ancestors(&plan.node(id)).iter().any(|&p| {
-                prop(p, SemanticTag).is_some_and(|b| !all_closed_words(plan, &b, |s| s != "header"))
+        route_of(id).is_some_and(|route| {
+            let bar = !prop(route, NavigationBar).is_some_and(none);
+            mounts.ancestors(&plan.node(id)).iter().any(|&p| {
+                child_ids(route).contains(&p)
+                    && !drawn(p)
+                    && (has(p, ToolbarPlacement)
+                        || bar
+                            && prop(p, SemanticTag)
+                                .is_some_and(|b| !all_closed_words(plan, &b, |s| s != "header")))
             })
+        })
     };
     let opener = |id, root| {
         (button(id) || bare_button(id) && !in_bar(id))

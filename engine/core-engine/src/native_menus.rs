@@ -202,7 +202,14 @@ impl Dialogs {
                 .ok_or(POPOVER_ERR)?;
             for &id in &item_at(parent.number)?.children {
                 let kind = item_at(id)?.node.kind;
-                if opens(id) && (kind == Kind::Button as u32 || kind == Kind::Pressable as u32) {
+                let bare = || {
+                    kind == Kind::Pressable as u32
+                        && self.parts[&id]
+                            .0
+                            .string(StringProperty::RoleTokens)
+                            .is_some_and(|role| role == "button")
+                };
+                if opens(id) && (kind == Kind::Button as u32 || bare()) {
                     if found || result.openers.insert(id, node).is_some() {
                         return Err(POPOVER_ERR.into());
                     }

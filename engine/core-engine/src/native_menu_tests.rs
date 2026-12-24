@@ -494,6 +494,10 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
         ),
         source.replace("        column id=", "      row:\n        column id="),
         source.replace("action=\"hide\"", "action=\"show\""),
+        source.replace(
+            "testId=\"open\"",
+            "appearance=\"none\" role=\"menuitem\" testId=\"open\"",
+        ),
     ] {
         let plan = contract::compile(&invalid).unwrap();
         let mut h = Host::new(&plan);

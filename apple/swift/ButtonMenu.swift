@@ -198,7 +198,8 @@ func menuElements(
     else { continue }
     let enabled =
       row.flags & SceneFlag.disabled == 0 && (row.flags | menu.flags) & SceneFlag.authoredInert == 0
-      && (pop != nil || snapshot.acceptsTarget(child, generation: row.generation))
+      && (pop != nil
+        || valid(snapshot) && snapshot.acceptsTarget(child, generation: row.generation))
     let (title, subtitle, name) = menuItemLabels(snapshot, child)
     let (symbol, image) = menuSymbol(host, snapshot, child, render: true)
     let current: @MainActor (Snapshot) -> Bool = { [weak host] live in
