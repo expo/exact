@@ -133,10 +133,12 @@ where
         let session = self.session.as_ref().unwrap();
         let follows_router = session.handler(id, EventKind::Navigate).is_some()
             || tables.sides.entries.values().any(|(e, _)| e.outlet != 0);
+        // A new guard can offer Back before the host acknowledges its mounts.
+        // Gesture begin and release still require the acknowledged pair.
         if follows_router
             && allowed & BACK != 0
             && history.stack.len() > 1
-            && matches!(self.find_active_back_guard(), Some(BackGuard::Disabled))
+            && matches!(self.resolve_back_guard(false), Some(BackGuard::Disabled))
         {
             allowed &= !BACK;
         }

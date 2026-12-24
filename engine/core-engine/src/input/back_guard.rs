@@ -47,7 +47,7 @@ where
     }
 
     #[cfg(all(exact_native, exact_invokers))]
-    fn back_invocation(&self, slot: exact_core::SlotId) -> Option<BackGuard> {
+    fn back_invocation(&self, slot: exact_core::SlotId, dispatch: bool) -> Option<BackGuard> {
         if !self.view.sites.modal_back {
             return None;
         }
@@ -61,13 +61,13 @@ where
         };
         let shown = self.view.scene.snapshot();
         let current = self.with_input_scene(resolve).flatten();
-        if resolve(shown) != current {
+        if dispatch && resolve(shown) != current {
             return Some(BackGuard::Disabled);
         }
         let (source, target) = current?;
         if !self.view.dialogs.selected
             || self.view.status.in_flight()
-            || shown.header.revision != self.view.scene.acknowledged_revision()
+            || (dispatch && shown.header.revision != self.view.scene.acknowledged_revision())
             || self
                 .shown_node(node, source.1)
                 .is_none_or(|(_, id)| id != slot)
@@ -79,6 +79,10 @@ where
     }
 
     pub(crate) fn find_active_back_guard(&self) -> Option<BackGuard> {
+        self.resolve_back_guard(true)
+    }
+
+    pub(super) fn resolve_back_guard(&self, _dispatch: bool) -> Option<BackGuard> {
         if !ROUTES {
             return None;
         }
@@ -156,7 +160,7 @@ where
                         .handler(slot, exact_plan::EventKind::Press)
                         .map(|_| BackGuard::Press(slot));
                     #[cfg(all(exact_native, exact_invokers))]
-                    let guard = guard.or_else(|| self.back_invocation(slot));
+                    let guard = guard.or_else(|| self.back_invocation(slot, _dispatch));
                     if let Some(guard) = guard {
                         return Some(if row.properties.flag(disabled) == Some(true) {
                             BackGuard::Disabled

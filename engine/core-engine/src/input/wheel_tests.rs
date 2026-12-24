@@ -566,6 +566,11 @@ fn swipe_back_opens_the_named_dialog_instead_of_navigating() {
         let writes = send_swipe(&mut host, "back");
         assert_eq!(host.engine.url(), url);
         assert_eq!(writes.len(), 1);
+        if url == "/page#details" {
+            // The fragment changes no rows. Only a stray prompt would publish.
+            assert!(host.engine.take_revision().unwrap().is_none());
+            continue;
+        }
         assert!(host.apply(&Op::Take).starts_with("taken"));
         let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
         if report == "count = 1" {
