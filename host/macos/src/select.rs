@@ -246,6 +246,7 @@ selection_flags! {
         caret_color: true derived(base.field && has_style(plan, StyleId::CaretColor)),
         appearance: true from selection::appearance(plan),
         visual_effects: true [hint] => "macosHasVisualEffects" from selection::visual_effects(plan),
+        swipe_actions: true [hint] from presentation::has_swipe_groups(plan),
         snap: true [hint] => "macosHasSnap" from selection::snap(plan),
         scroll_indicators: true => "macosHasScrollIndicators" from selection::scroll_indicators(plan),
         scroll_policy: true [hint] from selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES),
