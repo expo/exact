@@ -51,7 +51,7 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
         (
             "menu",
             "button \"Open\"\n      button \"Save\"",
-            Some(Keys::Roving),
+            Some(Keys::Menu),
         ),
         ("group", r#"button "One" disabled=gone tabindex=0"#, None),
     ];
@@ -74,6 +74,38 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
             "{role} {children}"
         );
     }
+}
+
+#[test]
+fn only_a_page_with_a_menu_ships_home_and_end() {
+    for (keys, ends) in [
+        (Keys::Tabs, false),
+        (Keys::Guarded, false),
+        (Keys::Roving, false),
+        (Keys::Menu, true),
+    ] {
+        let keys = Some(keys);
+        for fragment in [false, true] {
+            let script = install(Script { keys, menu: false }, fragment);
+            assert_eq!(script.contains("Home"), ends, "{keys:?}");
+            assert_eq!(script.contains("scrollIntoView"), ends, "{keys:?}");
+            assert!(!script.contains("/*"), "{keys:?}");
+        }
+    }
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      row role="menu":
+        button "Open"
+        button "Save"
+      row role="radiogroup":
+        button "One" role="radio"
+"#,
+    )
+    .unwrap();
+    let script = select(&Plan::new(&compiled)).script;
+    assert_eq!(script.and_then(|s| s.keys), Some(Keys::Menu));
 }
 
 #[test]

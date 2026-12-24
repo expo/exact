@@ -3,7 +3,6 @@ const groups=Object.keys(rules).map(r=>'[role='+r+']').join(',');
 const group=n=>n.closest?.(groups);
 const mount=root.nodeType===1?root:null;
 function takes(p,i){
-    if(i<0)return p.role==='menu';
     const {axis,orient}=rules[p.role];
     return axis&&(axis==='both'||!(i%2)===(axis==='vertical'||orient&&p.ariaOrientation==='vertical'));
 }

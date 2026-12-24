@@ -15,6 +15,14 @@ pub(crate) enum Keys {
     Tabs,
     Guarded,
     Roving,
+    /// Roving with Home and End, for a page that has a menu.
+    Menu,
+}
+
+impl Keys {
+    fn roving(self) -> bool {
+        matches!(self, Self::Roving | Self::Menu)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,8 +150,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             continue;
         }
         if roving.contains(&id) {
-            keys = Some(Keys::Roving);
-        } else if groups.contains("tablist") && keys != Some(Keys::Roving) {
+            let menu = groups.contains("menu") || keys == Some(Keys::Menu);
+            keys = Some(if menu { Keys::Menu } else { Keys::Roving });
+        } else if groups.contains("tablist") && !keys.is_some_and(Keys::roving) {
             keys = Some(if authored.is_empty() {
                 Keys::Tabs
             } else {
@@ -212,7 +221,7 @@ fn install(script: Script, fragment: bool) -> String {
     let Some(selected) = script.keys else {
         return out;
     };
-    let roving = selected == Keys::Roving;
+    let roving = selected.roving();
     if roving {
         out.push_str(&format!("(()=>{{const root={root},rules={};", rules()));
         out.extend(include_str!("tab-recovery.js").lines().map(str::trim));
@@ -222,6 +231,7 @@ fn install(script: Script, fragment: bool) -> String {
         ("fragment", fragment),
         ("guarded", selected != Keys::Tabs),
         ("roving", roving),
+        ("ends", selected == Keys::Menu),
     ] {
         keys = crate::routes::select_template(&keys, part, selected);
     }
