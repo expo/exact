@@ -2,6 +2,12 @@
 use super::{CoreEngine, DataPath, EventKind};
 use exact_scene::{state, Authored};
 
+fn hidden(scene: &exact_scene::Snapshot, node: u32) -> bool {
+    std::iter::successors(Some(node), |&n| scene.parent(n))
+        .filter_map(|n| scene.row::<Authored>(n))
+        .any(|(role, _)| role.state & state::HIDDEN != 0)
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
@@ -10,10 +16,7 @@ where
     /// Read the scene's name even when a control is disabled or has no press action.
     pub fn control_name(&self, node: u32) -> Result<Option<String>, String> {
         let (session, scene) = self.read_scene()?;
-        let hidden = std::iter::successors(Some(node), |&n| scene.parent(n))
-            .filter_map(|n| scene.row::<Authored>(n))
-            .any(|(role, _)| role.state & state::HIDDEN != 0);
-        if hidden || scene.inert(node) {
+        if hidden(&scene, node) || scene.inert(node) {
             return Ok(None);
         }
         let reader = session.reader();
@@ -52,7 +55,7 @@ where
             let label = self
                 .view_name(id, &scene, node)
                 .or_else(|| scene.name(node))?;
-            if label != name {
+            if label != name || hidden(&scene, node) {
                 return None;
             }
             let flags = scene.item(node)?.node.flags;

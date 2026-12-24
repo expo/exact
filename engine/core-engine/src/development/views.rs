@@ -153,19 +153,25 @@ where
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
         let binding = self.view_binding(id, kind)?;
-        if self.view_handler(id, &binding.event).is_none() {
+        let Some(action) = self.view_handler(id, &binding.event) else {
             self.log.refused.push((
                 self.log.next_index(),
                 refusal::Reason::Named("Bind the declared view event to a typed action."),
             ));
             return Some(Verdict::CommitRefused);
-        }
+        };
         let mut wire = serde_json::json!({"exact:event": binding.event, "args": binding.args});
         if let Some(point) = offset {
             coordinates(&mut wire["args"], point);
         }
         let payload = Value::str(&wire.to_string());
-        Some(self.deliver_action(id, EventKind::Message, Some(payload), writes))
+        let kind = EventKind::Message;
+        let sample = self.prepare_input();
+        let result = self
+            .session
+            .as_mut()?
+            .dispatch_at(id, kind, Some(payload), sample);
+        Some(self.finish_input(id, kind, Some(action), result, writes))
     }
 }
 
