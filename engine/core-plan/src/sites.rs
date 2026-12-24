@@ -692,14 +692,23 @@ pub fn needs_button_metrics(p: &Plan) -> bool {
 /// Whether layout has to place the boxes of a column by what they are. A plan holds the word
 /// only for a gap: the compiler writes the system's padding as a number.
 pub fn needs_system_spacing(p: &Plan) -> bool {
+    // A computed gap can be any string of the plan.
+    system_gaps(
+        p,
+        p.strings.iter().any(|s| s == exact_schema::spacing::NAME),
+    )
+}
+
+/// Whether a gap has the word among the values that it is written with.
+pub fn writes_system_spacing(p: &Plan) -> bool {
+    system_gaps(p, false)
+}
+
+fn system_gaps(p: &Plan, computed: bool) -> bool {
     let word = exact_plan::Value::str(exact_schema::spacing::NAME);
     p.bindings.iter().any(|b| {
         matches!(b.style_id(), Some(StyleId::RowGap | StyleId::ColumnGap))
-            && crate::code::literal_values(p, &b).map_or_else(
-                // A computed gap can be any string of the plan.
-                || p.strings.iter().any(|s| s == exact_schema::spacing::NAME),
-                |values| values.contains(&word),
-            )
+            && crate::code::literal_values(p, &b).map_or(computed, |values| values.contains(&word))
     })
 }
 

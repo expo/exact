@@ -87,6 +87,7 @@ fn main() {
         out,
         "{weights:?};
 const IOS_COLUMN: usize = {ios};
+#[cfg(all(target_vendor = \"apple\", not(exact_no_system_spacing)))]
 const MAC_COLUMN: usize = {mac};
 pub(crate) const BUTTON_SIZE: [i32; 2] = {button:?};
 pub(crate) const CONTROL_SIZES: [[i32; 2]; 8] = {controls:?};

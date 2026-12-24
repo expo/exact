@@ -50,13 +50,13 @@ fn compare(printed: &str, face: Face, column: Column) -> (usize, Vec<String>) {
                 Edge::Text {
                     size,
                     line,
-                    given: true,
+                    laid: line,
                 }
             }
             None => Edge::Text {
                 size: name.parse().unwrap(),
                 line: None,
-                given: false,
+                laid: None,
             },
         };
         let exact = match *name {
@@ -64,13 +64,11 @@ fn compare(printed: &str, face: Face, column: Column) -> (usize, Vec<String>) {
             "padding" => [PADDING as f32, 0., 0., 0.],
             name => {
                 let text = edge(name);
-                // Layout needs the height only where a text style gives the line height.
+                // On macOS a text style never gives the line box of another size.
                 let height = match text {
-                    Edge::Text {
-                        size,
-                        line: Some(_),
-                        ..
-                    } => face.text_height(size, scale),
+                    Edge::Text { size, line, .. } if line.is_some() || column == Column::Ios => {
+                        face.text_height(size, scale)
+                    }
                     _ => swiftui[3].parse().unwrap(),
                 };
                 [
@@ -132,8 +130,8 @@ fn an_ios_app_stands_its_boxes_apart_as_swiftui_does() -> exact_apple_tool::Resu
   view:
     column gap="-exact-system" padding="-exact-system" align-items="start":
       view width=96 height=96
-      text "Headline" font="-exact-headline"
-      text "Caption" font="-exact-caption1"
+      text "Headline" font-size="-exact-headline"
+      text "Caption" font-size="-exact-caption1"
       view width=96 height=30
 "#,
     )

@@ -402,19 +402,8 @@ impl FontStart {
             LeadingKind::Number => Some(value * font),
             LeadingKind::Points => Some(value),
             LeadingKind::Normal => None,
-            // A negative one is not the line's: see `system_line_height`.
-            _ => (self.leading as i32 > 0).then_some(value * font),
+            _ => (self.leading != 0).then_some(value * font),
         }
-    }
-    /// The line height in points that the system gives the text style of the size, and whether
-    /// the text has it. `start` keeps one that the text does not have as a negative number.
-    pub fn system_line_height(self, font: f32) -> Option<(f32, bool)> {
-        let named = matches!(
-            self.leading_kind,
-            LeadingKind::Fallback | LeadingKind::Shorthand
-        );
-        let value = f32::from_bits(self.leading);
-        (named && value != 0.).then(|| (value.abs() * font, value > 0.))
     }
     pub(crate) fn leading_flags(self) -> u8 {
         match self.leading_kind {
@@ -436,6 +425,31 @@ impl FontStart {
         Ok(())
     }
 }
+/// The line height in points that the system gives the text style that sets the size, as bits.
+/// Zero without a text style. A column can leave the line to the font, so `FontStart` has no
+/// line height then. Only `-exact-system` reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SystemLine(#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))] u32);
+
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+impl ComputedStyle {
+    /// The line height that the system gives the text style of the text, and the one that a text
+    /// style gives its line box. An inherited one stays with a size that is no text style's. A
+    /// `line-height` of its own leaves neither.
+    pub fn system_lines(&self) -> [Option<f32>; 2] {
+        let start = self.text.start;
+        if !matches!(
+            start.leading_kind,
+            LeadingKind::Fallback | LeadingKind::Shorthand
+        ) {
+            return [None; 2];
+        }
+        let line = f32::from_bits(self.system_line.0);
+        let size = self.text.size(self.font_size);
+        [(line != 0.).then_some(line), start.line_height(size)]
+    }
+}
+
 #[cfg(any(test, exact_material_type))]
 impl BodyFont {
     /// Android reports each distinct Material size and line height in dp with the window.
@@ -471,6 +485,15 @@ fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
     let measured: Option<(f32, f32)> = None;
     let size = measured.map_or_else(|| ramp(&row.sizes, body.points()), |(size, _)| size);
     style.set_font_points(size.min(cap))?;
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    {
+        let ratio = if cfg!(exact_host_appkit) {
+            f32::from_bits(row.leading[MAC_COLUMN])
+        } else {
+            ramp(&row.ios_pitches, body.points()) / size
+        };
+        style.system_line = SystemLine((ratio * size.min(cap)).to_bits());
+    }
     style.inherits &= !2;
     if shorthand {
         style.inherits &= !(32 | 64);
@@ -489,14 +512,6 @@ fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
             (pitch / size).to_bits()
         } else if index == IOS_COLUMN {
             (ramp(&row.ios_pitches, body.points()) / size).to_bits()
-        } else if super::SYSTEM_SPACING && row.leading[index] == 0 {
-            // The column leaves the line to the font. `-exact-system` still needs the system's.
-            let ratio = if cfg!(exact_host_appkit) {
-                f32::from_bits(row.leading[MAC_COLUMN])
-            } else {
-                ramp(&row.ios_pitches, body.points()) / size
-            };
-            (-ratio).to_bits()
         } else {
             row.leading[index]
         };

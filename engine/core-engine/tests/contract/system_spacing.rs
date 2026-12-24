@@ -112,6 +112,28 @@ fn text_with_its_fonts_own_line_has_the_same_distances() {
     near(shown.apart("caption", "button"), 7.532, 0.);
 }
 
+/// A size of the author's is no text style, and the line height that it inherits is not its own.
+#[test]
+fn text_with_a_size_of_its_own_stands_directly_below_other_text() {
+    let mut shown = Shown::open(
+        r#"component App:
+  view:
+    column gap="-exact-system" font="-exact-body" width=300:
+      text "Body" testId="body"
+      text "Larger" font-size=18 testId="larger"
+      view height=20 testId="image"
+"#,
+    );
+    let ratio = 22. / 17.;
+    let [body, larger] = [(22. - 20.333) / 2., (18. * ratio - 21.667) / 2.];
+    near(shown.apart("body", "larger"), 0., body + larger);
+    near(
+        shown.apart("larger", "image"),
+        4.342 + 2.333 + 4.456,
+        larger,
+    );
+}
+
 /// A gap is only between boxes, and it adds to what they have: padding inside a button, margins.
 #[test]
 fn a_column_adds_its_distances_to_margins_and_leaves_padding_alone() {

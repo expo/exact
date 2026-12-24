@@ -58,6 +58,7 @@ impl StyleSite {
             style.text.presence &= !8;
             style.direction = p.direction;
             style.font_size = p.font_size;
+            style.system_line = p.system_line;
         }
         let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
         let metadata = kind == crate::layout_seam::LayoutKind::Metadata;

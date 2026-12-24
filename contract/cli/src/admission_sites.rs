@@ -154,7 +154,7 @@ pub(crate) fn check_saved_host_support(
         errors.push(alert_checkbox_refusal(target, Span::default()));
     }
     // A plan without its sources holds a padding as the number.
-    if exact_core_plan::needs_system_spacing(plan) {
+    if exact_core_plan::writes_system_spacing(plan) {
         errors.extend(system_spacing_error(target, Span::default()));
     }
     if let Err(other) = target_result {

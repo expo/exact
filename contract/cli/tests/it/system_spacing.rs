@@ -112,6 +112,16 @@ fn only_apple_hosts_have_the_systems_distances() {
         let checked = contract::check_plan_target(&saved, target, None, path);
         assert_eq!(checked.is_ok(), fits, "{target}: {checked:?}");
     }
+    // The word somewhere else in the plan refuses no gap that is computed.
+    let counted = r#"component App:
+  state size = 4
+  view:
+    column gap=size:
+      button "-exact-system" press=set(size, size + 1)
+"#;
+    let saved = compile(counted).unwrap_or_else(|e| panic!("{e}"));
+    assert!(exact_core_plan::needs_system_spacing(&saved));
+    contract::check_plan_target(&saved, "web", None, path).unwrap();
     let boxes = r#"column gap=(picked == "-exact-system" ? 8 : 4)"#;
     let path = files.write("compared.contract", &app(boxes));
     compile_path_ported_for_target(&path, "web").unwrap_or_else(|e| panic!("{e:?}"));

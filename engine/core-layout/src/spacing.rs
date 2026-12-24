@@ -27,7 +27,9 @@ pub(crate) fn gaps(gap: [StyleValue; 2]) -> [StyleValue; 2] {
 
 /// `margin` and `points` more, unless it is `auto` or a calculation of the host's.
 fn longer(margin: StyleValue, points: f32) -> Option<StyleValue> {
-    let units = |length: i32| length.checked_add((points * 64.).round_ties_even() as i32);
+    // `f32::round` is not in `core`.
+    let half = if points < 0. { -0.5 } else { 0.5 };
+    let units = |length: i32| length.checked_add((points * 64. + half) as i32);
     Some(match margin {
         StyleValue::Length(length) => StyleValue::Points((length as f32 / 64. + points).to_bits()),
         StyleValue::Points(bits) => StyleValue::Points((f32::from_bits(bits) + points).to_bits()),
@@ -64,9 +66,8 @@ fn edges(meta: &NodeMeta) -> [Edge; 2] {
             return Edge::Box;
         }
         let size = style.text.size(style.font_size);
-        let line = style.text.start.system_line_height(size);
-        let (line, given) = line.map_or((None, false), |(line, given)| (Some(line), given));
-        Edge::Text { size, line, given }
+        let [line, laid] = style.system_lines();
+        Edge::Text { size, line, laid }
     })
 }
 
