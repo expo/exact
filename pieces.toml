@@ -411,6 +411,7 @@ grow = [
   [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [219, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [137, "A site split by routes loads the reader for a page's data with the first page that needs it, and pages that only show text publish without it, so a person who opens such a page downloads about a fifth of the script."],
+  [128, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
 ]
 
 [[piece]]
@@ -2395,6 +2396,7 @@ grow = [
   [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
   [46, "Android apps include the localized link label only when a control can be a link, even when its role and destination depend on the same state."],
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [18, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
 ]
 
 [[piece]]
