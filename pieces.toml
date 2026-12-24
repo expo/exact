@@ -499,6 +499,7 @@ grow = [
   [1, "Stop windows with a refused tab from resetting each other for ever. A guard that refuses the first page of a tab resets the session, and every reset tells the other windows."],
   [123, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
   [12, "Keep the records that `each` joins into a list. A page that caches its lists keeps an equal record of a new answer, so that the caches find the same objects."],
+  [123, "Web pages resolve the reader’s command key for buttons, links and shortcut hints and apply the same chords in text editors and on held keys."],
 ]
 
 [[piece]]
@@ -3915,6 +3916,7 @@ grow = [
   [206, "The optional audio provider lets apps schedule overlapping samples on one playback clock and read the current take on standalone iOS, Android and web."],
   [59, "The generator writes the Windows interface of a module from the same declaration as the Linux one, and refuses what Windows cannot run yet."],
   [151, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
+  [21, "A capture can hand its result to a callback, so that an app answers its page without waiting for the worker."],
 ]
 
 [[piece]]
@@ -4589,6 +4591,7 @@ grow = [
   [4, "Leave hidden text out of names and button captions. On Windows, a list row takes its name from the text inside it when it has no label."],
   [7, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [10, "The Windows host passes an app's calls to native modules, and cancels one that the page no longer waits for."],
+  [132, "Koma takes one consented still of every display from a global shortcut or a button, keeps the picture in its session, and checks its own question on a private desktop."],
 ]
 
 [[piece]]
