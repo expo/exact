@@ -205,7 +205,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(0, capped.selectedIndex, "wrap to the next distinct height")
 
     // 6. EXDG dialog tail decode round-trip and fail-closed validation.
-    fun encodeExdg(grabber: Int, title: String, detents: String, closedby: Int = 2, group: Int = 0): ByteBuffer {
+    fun encodeExdg(grabber: Int, title: String, detents: String, closedby: Int = 2, root: Int = 0): ByteBuffer {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         fun putStr(s: String) {
             val raw = s.toByteArray(Charsets.UTF_8)
@@ -221,7 +221,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
         buf.put(closedby.toByte())
         buf.put(1.toByte()) // open
         buf.put(grabber.toByte())
-        buf.putInt(group)
+        buf.putInt(root)
         putStr(title)
         putStr(detents)
         putStr("") // message
@@ -263,7 +263,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
 
     // A route lists its stops in any order. It opens at the first and the window sorts them.
     val routed = SheetDetentState()
-    ExactDialogHost.decodeTail(encodeExdg(GRABBER_AUTO, "", "50% 300 large", group = 9))!!.first.single().syncSheet(routed)
+    ExactDialogHost.decodeTail(encodeExdg(GRABBER_AUTO, "", "50% 300 large", root = 9))!!.first.single().syncSheet(routed)
     routed.arrange(0f, 800, 2f)
     requireHybridEquals(listOf(400, 600, 800), routed.resolveStopsPx(0f, 800, 2f).toList(), "stops by height")
     requireHybridEquals(400, routed.currentHeightPx(0f, 800, 2f), "opens at the first declared stop")

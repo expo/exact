@@ -1292,32 +1292,43 @@ component App
 #[cfg(not(exact_dialogs))]
 #[test]
 fn unlinked_dialog_plan_fails_closed_without_exact_dialogs_cfg() {
-    let plan = contract::compile(
-        r#"component App
+    let dialog = r#"component App
   view
     column width="100%" height="100%"
       button commandfor="d" command="show-modal"
         text "Open"
       dialog id="d" closedby="any"
         text "Sheet"
-"#,
-    )
-    .unwrap();
-    assert!(exact_core_link::plan_uses_dialogs(&plan));
-    let err = exact_android::Session::boot(
-        &plan.encode(),
-        1,
-        exact_engine_api::Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        },
-        exact_engine_api::SafeAreaInsets::default(),
-        exact_android::FixedMeasure,
-    )
-    .err()
-    .expect("dialog plan must fail closed without --cfg exact_dialogs (P13)");
-    assert!(err.contains("exact_dialogs"), "{err}");
+"#;
+    let route = r#"routes nav
+  home "/"
+    sheet "/sheet" modal detents="medium"
+
+component App
+  view
+    main
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}`
+          text e.name
+"#;
+    for source in [dialog, route] {
+        let plan = contract::compile(source).unwrap();
+        assert_eq!(exact_core_link::plan_uses_dialogs(&plan), source == dialog);
+        let err = exact_android::Session::boot(
+            &plan.encode(),
+            1,
+            exact_engine_api::Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 16.0,
+            },
+            exact_engine_api::SafeAreaInsets::default(),
+            exact_android::FixedMeasure,
+        )
+        .err()
+        .expect("a plan with dialogs or route sheets must fail closed without --cfg exact_dialogs (P13)");
+        assert!(err.contains("exact_dialogs"), "{err}");
+    }
 }
 
 #[test]
@@ -1359,7 +1370,7 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
         "onCreateSheetFieldHost",
         "installOutsideTouchInterceptor",
         "hasEditableDescendant",
-        "resolveSheetAvailableHeightPx",
+        "resolveSheetAvailSize",
         "addOnLayoutChangeListener",
         "cancelHeightAnimator",
     ] {
@@ -1370,6 +1381,8 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     }
     assert!(build_sh.contains("--has-dialogs"));
     assert!(build_sh.contains("--has-popovers"));
+    assert!(build_sh.contains("--has-route-sheets"));
+    assert!(build_sh.contains("--cfg exact_route_sheets"));
     assert!(build_sh.contains("--cfg exact_popovers"));
     assert!(build_sh.contains("--cfg exact_dialogs"));
     assert!(build_sh.contains("Java_exact_android_DialogNative_*;"));

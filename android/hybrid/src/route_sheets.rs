@@ -4,78 +4,107 @@
 
 use crate::dialogs::{DialogHostState, DialogTailRow};
 use exact_engine_api::Verdict;
-use exact_scene::{Covered, Entry, Presentation, Snapshot};
+use exact_scene::{Covered, Entry, Presentation, Revision, Snapshot, VideoMedia};
 use std::collections::BTreeSet;
 
 /// Only a plan with such a route links the rest.
 const ENABLED: bool = cfg!(any(exact_route_sheets, not(exact_core_product)));
 
-/// One modal group in its own window.
+/// One modal group, and the window that shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RouteSheet {
     /// The visit that opened the group.
     visit: u64,
-    /// The group outlives a push, which changes only the page that the window shows.
     group: u32,
+    /// The first page of the group. It outlives a push, which changes only the page shown.
+    root: u32,
     page: u32,
     generation: u32,
+    /// The declared heights, or nothing for a group that fills the main window.
     stops: String,
 }
 
-/// The sheets from the lowest to the topmost. A modal group without heights fills the main
-/// window, so the sheets under it are not shown until it is dismissed.
+/// Everything around a video. Its surface lies behind the canvas of the main window, so a sheet
+/// would leave it blank.
+fn around_videos(snapshot: &Snapshot) -> BTreeSet<u32> {
+    let mut around = BTreeSet::new();
+    if cfg!(exact_video) {
+        for &video in snapshot.rows::<VideoMedia>().keys() {
+            let mut node = video as u32;
+            while node != 0 && around.insert(node) {
+                node = snapshot.parent(node).unwrap_or(0);
+            }
+        }
+    }
+    around
+}
+
+/// The sheets from the lowest to the topmost. A group that fills the main window hides the sheets
+/// under it until it is dismissed.
 fn sheets(plan: &exact_plan::Plan, snapshot: &Snapshot) -> Vec<RouteSheet> {
     let rows = snapshot.entries();
     let tabbed = rows.iter().any(|(e, _)| e.stack().is_some());
     let mut stack: Vec<&Entry> = rows
         .iter()
         .map(|(e, _)| e)
-        .filter(|e| e.node != 0 && e.modal_group != 0 && (!tabbed || e.stack().is_some()))
+        .filter(|e| e.node != 0 && (!tabbed || e.stack().is_some()))
         .collect();
-    stack.sort_unstable_by_key(|e| (e.stack_order(), e.visit));
+    // The order of a tab's entries starts again in each group.
+    stack.sort_unstable_by_key(|e| (e.modal_group, e.stack_order(), e.visit));
+    let videos = around_videos(snapshot);
     let mut sheets: Vec<RouteSheet> = Vec::new();
-    let mut group = 0;
-    for entry in stack {
+    for (depth, entry) in stack.into_iter().enumerate() {
         let Some(item) = snapshot.item(entry.node) else {
             continue;
         };
-        if entry.modal_group != group {
-            group = entry.modal_group;
+        if entry.modal_group == 0 {
+            continue;
+        }
+        if sheets.last().is_none_or(|s| s.group != entry.modal_group) {
             let route = entry.route.checked_sub(1);
             let stops = route
                 .and_then(|i| plan.routes.get(i as usize))
-                .filter(|_| entry.presentation == Presentation::Sheet as u32)
-                .map(|route| plan.sheet_stops(route).collect::<Vec<_>>().join(" "))
-                .unwrap_or_default();
-            if stops.is_empty() {
-                sheets.clear();
-                continue;
-            }
+                // The first page of a window has nothing behind it.
+                .filter(|_| depth > 0 && entry.presentation == Presentation::Sheet as u32)
+                .map(|route| plan.sheet_stops(route).collect::<Vec<_>>().join(" "));
             sheets.push(RouteSheet {
                 visit: entry.visit,
-                group,
-                page: entry.node,
-                generation: item.node.generation,
-                stops,
+                group: entry.modal_group,
+                root: entry.node,
+                page: 0,
+                generation: 0,
+                stops: stops.unwrap_or_default(),
             });
-        } else if let Some(sheet) = sheets.last_mut().filter(|s| s.group == group) {
+        }
+        if let Some(sheet) = sheets.last_mut() {
             sheet.page = entry.node;
             sheet.generation = item.node.generation;
+            if videos.contains(&entry.node) {
+                sheet.stops.clear();
+            }
         }
     }
+    let full = sheets.iter().rposition(|s| s.stops.is_empty());
+    sheets.drain(..full.map_or(0, |i| i + 1));
     sheets
 }
 
 impl DialogHostState {
-    /// Follow the entries of `snapshot` and return the pages whose window changed.
-    pub(crate) fn update_route_sheets(
+    /// Whether a route's sheet shows or hides `page`.
+    pub(crate) fn in_route_sheet(&self, page: u32) -> bool {
+        ENABLED && self.route_pages.contains(&page)
+    }
+
+    pub(crate) fn has_route_sheets(&self) -> bool {
+        ENABLED && !self.routes.is_empty()
+    }
+
+    fn update_route_sheets(
         &mut self,
         plan: &exact_plan::Plan,
         snapshot: &Snapshot,
-    ) -> Vec<u32> {
-        if !ENABLED {
-            return Vec::new();
-        }
+        moved: &mut Vec<u32>,
+    ) {
         let next = sheets(plan, snapshot);
         let pages: BTreeSet<u32> = snapshot
             .entries()
@@ -85,19 +114,17 @@ impl DialogHostState {
             .collect();
         self.projection_dirty |= next != self.routes;
         self.routes = next;
-        let moved = pages.symmetric_difference(&self.route_pages).copied();
-        let moved = moved.collect();
+        moved.extend(pages.symmetric_difference(&self.route_pages));
         self.route_pages = pages;
-        moved
     }
 
     /// A sheet leaves the page under it in view, and shows only the last page of its own group.
-    pub(crate) fn uncover_presenters(&self, snapshot: &Snapshot, covered: &mut BTreeSet<u32>) {
-        if !ENABLED || self.routes.is_empty() {
+    fn uncover_presenters(&self, snapshot: &Snapshot, covered: &mut BTreeSet<u32>) {
+        if self.routes.is_empty() {
             return;
         }
         let entries = snapshot.entries();
-        let below = entries.iter().map(|&(e, _)| e);
+        let below = entries.iter().map(|&&(entry, _)| entry);
         let below =
             Snapshot::covered_entry_roots(below.filter(|e| !self.route_pages.contains(&e.node)));
         for (entry, _) in entries {
@@ -128,7 +155,8 @@ impl DialogHostState {
                 #[cfg(any(exact_popovers, not(exact_core_product)))]
                 popover: false,
                 grabber: 0,
-                group: sheet.group,
+                #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+                root: sheet.root,
                 title: String::new(),
                 detents: sheet.stops.clone(),
                 message: String::new(),
@@ -139,6 +167,23 @@ impl DialogHostState {
 }
 
 impl crate::Session {
+    /// Follow the dialogs and the route sheets of the scene. Return the nodes whose window changed,
+    /// and take the pages that stay in view out of `covered`.
+    pub(crate) fn follow_windows(
+        &mut self,
+        rev: Option<&Revision>,
+        whole: bool,
+        covered: &mut BTreeSet<u32>,
+    ) -> Vec<u32> {
+        let (dialogs, snapshot) = (&mut self.dialogs, &self.snapshot);
+        let mut moved = dialogs.update_hidden_roots(snapshot, rev, whole);
+        if ENABLED {
+            dialogs.update_route_sheets(self.engine.plan(), snapshot, &mut moved);
+            dialogs.uncover_presenters(snapshot, covered);
+        }
+        moved
+    }
+
     fn route_sheet(&self, page: u32, generation: u32) -> Option<&RouteSheet> {
         if !ENABLED {
             return None;
@@ -173,9 +218,9 @@ impl crate::Session {
         if self.dialogs.routes.last().is_none_or(|s| s.page != page) || !self.no_open_dialogs() {
             return Some(false);
         }
-        let mut entries = self.snapshot.entries().iter();
-        let guarded = self.engine().back_top_is_guarded()
-            || entries.any(|(e, _)| e.modal_group == group && e.back_guarded());
+        let entries = self.snapshot.entries();
+        let mut pages = entries.iter().filter(|(e, _)| e.modal_group == group);
+        let guarded = self.engine().back_top_is_guarded() || pages.any(|(e, _)| e.back_guarded());
         if !whole || guarded {
             return Some(self.back(now_ms));
         }

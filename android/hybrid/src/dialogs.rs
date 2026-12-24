@@ -91,8 +91,9 @@ pub struct DialogTailRow {
     #[cfg(any(exact_popovers, not(exact_core_product)))]
     pub popover: bool,
     pub grabber: u8,
-    /// The modal group of a route, or zero for a dialog.
-    pub group: u32,
+    /// The first page of a modal route's group, or zero for a dialog.
+    #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+    pub root: u32,
     pub title: String,
     pub detents: String,
     pub message: String,
@@ -119,7 +120,7 @@ impl DialogHostState {
 
     /// Whether the page leaves `node` to a dialog or a route's sheet.
     pub(crate) fn has_own_window(&self, node: u32) -> bool {
-        self.hidden_roots.contains(&node) || self.route_pages.contains(&node)
+        self.hidden_roots.contains(&node) || self.in_route_sheet(node)
     }
 
     pub fn open_ids(&self) -> Vec<u32> {
@@ -436,7 +437,8 @@ fn build_dialog_tail(
             #[cfg(any(exact_popovers, not(exact_core_product)))]
             popover: state.popovers.contains(&id),
             grabber: dlg.grabber.min(2) as u8,
-            group: 0,
+            #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+            root: 0,
             title,
             detents,
             message,
@@ -467,7 +469,7 @@ pub(crate) fn encode_dialog_tail(
     let force_emit = std::mem::take(&mut state.pending_tail_sync) || whole;
     if state.hidden_roots.is_empty()
         && state.open.is_empty()
-        && state.routes.is_empty()
+        && !state.has_route_sheets()
         && state.last_tail.is_none()
     {
         state.projection_dirty = false;
@@ -496,7 +498,8 @@ pub(crate) fn encode_dialog_tail(
         let presentation = if row.popover { 2 } else { presentation };
         buf.push(presentation);
         buf.push(row.grabber);
-        buf.extend_from_slice(&row.group.to_le_bytes());
+        #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+        buf.extend_from_slice(&row.root.to_le_bytes());
         push_str(buf, &row.title);
         push_str(buf, &row.detents);
         push_str(buf, &row.message);
@@ -533,7 +536,7 @@ pub fn decode_dialog_tail(slice: &[u8]) -> Option<DialogTail> {
 /// the exact byte count consumed so callers can parse trailing blocks after `EXDG`.
 pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
     let mut reader = crate::wire::tagged(slice, DIALOG_TAIL_MAGIC)?;
-    let dialogs = crate::wire::rows(&mut reader, 33, 256, |row| {
+    let dialogs = crate::wire::rows(&mut reader, 29, 256, |row| {
         let node = row.u32().ok()?;
         let generation = row.u32().ok()?;
         let kind = row.u8().ok()?;
@@ -550,7 +553,8 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
             #[cfg(any(exact_popovers, not(exact_core_product)))]
             popover: presentation == 2,
             grabber: row.u8().ok().filter(|&value| value <= 2)?,
-            group: row.u32().ok()?,
+            #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+            root: row.u32().ok()?,
             title: crate::wire::string(row)?,
             detents: crate::wire::string(row)?,
             message: crate::wire::string(row)?,

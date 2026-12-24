@@ -243,7 +243,7 @@ impl Session {
         if self.dialogs.pending_tail_sync
             || self.dialogs.projection_dirty
             || !self.dialogs.open.is_empty()
-            || !self.dialogs.routes.is_empty()
+            || self.dialogs.has_route_sheets()
             || !self.dialogs.deferred_invokers.is_empty()
         {
             return false;
