@@ -9,7 +9,7 @@
 
 Three agents from different model families each build one app with Exact for twelve hours. Each app is an ordinary product with one or two features that push Exact hard. Each runs on three platforms and uses Snapback 7 on Cloudflare as its backend. The agents keep diaries. Afterwards, other agents fix the problems the diaries record in Exact, Snapback 7 and Ibex, and the apps are rebuilt on the fixed versions.
 
-The run produces three apps worth trying and a set of landed fixes. It does not compare the models, because each gets a different app and different platforms.
+The main aim is to learn what makes authoring with Exact slow or rough, and to make it smoother and faster. The run produces three apps worth trying and a set of landed fixes. It does not compare the models, because each gets a different app and different platforms.
 
 ## 1. Get ready
 
@@ -67,7 +67,20 @@ Everything else waits until the builders finish:
 
 Fixing stops when the list is empty or its money is spent. What remains goes to the owner in priority order.
 
-## 5. Decisions
+## 5. Authoring
+
+The diaries say what annoyed a builder. These numbers, taken from each builder's session log, say what cost it time:
+
+- Time from an empty directory to the first journey on each platform.
+- Time from an edit to seeing it, on each platform.
+- Failed checks and builds, and how many tries each took to clear.
+- Questions the guides did not answer, found by the builder reading Exact's source.
+
+After the run, the three logs are read together for patterns no single diary shows: the same mistake made by two builders, the same code written in two apps, the same detour around a missing feature. For each, prefer in this order: make the mistake impossible, make the error name the exact fix, add the missing piece to Exact, then improve the guide.
+
+Rebuilding the apps on the fixed versions shows whether the numbers moved. To check that an improvement helps someone new, a fresh agent that has seen none of this builds one small journey before the fixes and another agent builds the same one after.
+
+## 6. Decisions
 
 An agent with a hard question asks the panel, reads the answers and decides. If the panel splits, the agent still decides and writes down why. It does not wait for the owner.
 
@@ -75,7 +88,7 @@ Approving this document authorizes the fixes above, deployments of the run's own
 
 The owner waives `rules/DEFERRED.md` for features the three apps need on the platforms in the pool. The commit that builds one says so and names the app.
 
-## 6. Limits
+## 7. Limits
 
 | Use | Limit |
 |---|---|
@@ -92,6 +105,6 @@ The owner waives `rules/DEFERRED.md` for features the three apps need on the pla
 - **Secrets.** Keys stay out of the apps, the diaries and every repository.
 - **Where the apps live.** Each app has its own private repository. Only fixes and their tests enter this one.
 
-## 7. Done
+## 8. Done
 
-The run is done when each app has been rebuilt and delivered on the fixed versions, its main journey works on its three platforms, and every diary entry has an outcome. A short report gives each hard feature's number or where it broke, the fixes, the open problems and the cost.
+The run is done when each app has been rebuilt and delivered on the fixed versions, its main journey works on its three platforms, and every diary entry has an outcome. A short report gives each hard feature's number or where it broke, the authoring numbers before and after, the fixes, the open problems and the cost.
