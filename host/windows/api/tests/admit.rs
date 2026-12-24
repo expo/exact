@@ -51,6 +51,11 @@ fn a_text_app_with_a_translation_uses_the_standard_program() {
     assert_eq!(runner(), Runner::Plain);
     write("strings/de.json", r#"{"greeting":"Hallo, {name}"}"#);
     assert_eq!(runner(), Runner::Standard);
+    write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    assert_eq!(runner(), Runner::Plain);
 }
 
 #[test]
