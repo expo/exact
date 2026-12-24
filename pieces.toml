@@ -461,6 +461,7 @@ grow = [
   [46, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [25, "Each built page keeps values written only on other pages in its HTML and chooses a script that can update its own labels after a press."],
   [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
+  [15, "Web pages keep the components of a column current and draw those of a pointer condition in their place."],
 ]
 
 [[piece]]
