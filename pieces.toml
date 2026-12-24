@@ -3843,6 +3843,7 @@ grow = [
   [45, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
   [95, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
   [1, "Android text fields use their local colour scheme for the cursor and selection while apps without scoped fields omit the editor tint code."],
+  [21, "Apps that speak text can discover Android speech engines without granting visibility to unrelated services."],
 ]
 
 [[piece]]
