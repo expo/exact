@@ -523,3 +523,60 @@ fn foreground_blur_reaches_the_core_text_renderer() -> Result<()> {
     }
     device.delete()
 }
+
+#[test]
+#[ignore = "checks the presented alpha of a label and a filtered subtree on an iOS simulator"]
+fn alpha_shadows_follow_glyphs_and_filtered_children() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"fn counter(hits: number) -> string = hits > 99 ? "99+" : `${hits}`
+component App:
+  state hits = 88
+  view:
+    column height="100%" justify-content="center" align-items="center" gap=80 background-color="#ffffff":
+      column width=120 height=60 filter="drop-shadow(36px 0 red) drop-shadow(0 36px blue)":
+        view width=20 height=20 background-color="#000000"
+      text (counter(hits)) font-size=40 color="#ffffff" background-color="#ffffff" text-shadow="0 4px #00ff00"
+"##,
+    )?;
+    let product = build::build_app_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "alpha-shadows",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alpha-shadows-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let path = source.with_extension("png");
+    let mut counts = [0usize; 3];
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+        let image = Pixels::read(&path)?;
+        counts.fill(0);
+        for y in (image.height / 4..image.height * 3 / 4).step_by(3) {
+            for x in (image.width / 4..image.width * 3 / 4).step_by(3) {
+                let rgb = image.rgb(x, y);
+                for i in 0..3 {
+                    if rgb[i] > 200 && rgb[(i + 1) % 3] < 100 && rgb[(i + 2) % 3] < 100 {
+                        counts[i] += 1;
+                    }
+                }
+            }
+        }
+        // The second filter casts both the child and its red shadow.
+        if (100..600).contains(&counts[0]) && counts[1] > 40 && counts[2] > counts[0] * 3 / 2 {
+            eprintln!("Red, green and blue pixel samples {counts:?}");
+            device.stop(pid)?;
+            return device.delete();
+        }
+    }
+    Err(
+        format!("expected one red child, green glyphs and two blue children, got {counts:?}")
+            .into(),
+    )
+}

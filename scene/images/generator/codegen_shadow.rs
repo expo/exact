@@ -44,7 +44,15 @@ fn parse_spec(table: &Value) -> ShadowSpec {
     let layer_bytes = table["layer"]["bytes"].as_u64().unwrap() as usize;
     assert_eq!(sum_fields(&table["header"]), header_bytes);
     assert_eq!(sum_fields(&table["layer"]), layer_bytes);
-    ShadowSpec { magic_bytes, version, max_layers, flag_inset, flag_drop, header_bytes, layer_bytes }
+    ShadowSpec {
+        magic_bytes,
+        version,
+        max_layers,
+        flag_inset,
+        flag_drop,
+        header_bytes,
+        layer_bytes,
+    }
 }
 
 pub(super) fn generate(table: &Value) -> (String, String, String) {
@@ -63,6 +71,7 @@ use alloc::{{string::String, vec::Vec}};
 pub const SHADOW_MAGIC: [u8; 4] = [{m0}, {m1}, {m2}, {m3}];
 pub const SHADOW_VERSION: u8 = {ver};
 pub const SHADOW_MAX_LAYERS: usize = {max_layers};
+const MAX_DROPS: usize = SHADOW_MAX_LAYERS + 1;
 pub const SHADOW_FLAG_INSET: u8 = {flag_inset};
 pub const SHADOW_FLAG_DROP: u8 = {flag_drop};
 pub const SHADOW_HEADER_BYTES: usize = {header_bytes};
@@ -153,8 +162,12 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, &'static str> {{
 }}
 
 pub fn encode_bytes(layers: &[ShadowLayer]) -> Result<Vec<u8>, &'static str> {{
-    if layers.is_empty() || layers.len() > SHADOW_MAX_LAYERS {{
-        return Err("shadow layer count must be in 1..=8");
+    if layers.is_empty() || layers.len() > SHADOW_MAX_LAYERS + MAX_DROPS {{
+        return Err("invalid shadow layer count");
+    }}
+    let drops = layers.iter().filter(|l| l.drop).count();
+    if drops > MAX_DROPS || layers.len() - drops > SHADOW_MAX_LAYERS || layers.iter().any(|l| l.drop && l.inset) {{
+        return Err("invalid shadow layers");
     }}
     let mut out = Vec::with_capacity(SHADOW_HEADER_BYTES + layers.len() * SHADOW_LAYER_BYTES);
     out.extend_from_slice(&SHADOW_MAGIC);
@@ -192,7 +205,7 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Vec<ShadowLayer>, &'static str> {{
         return Err("unsupported shadow version");
     }}
     let count = bytes[5] as usize;
-    if count == 0 || count > SHADOW_MAX_LAYERS {{
+    if count == 0 || count > SHADOW_MAX_LAYERS + MAX_DROPS {{
         return Err("invalid shadow layer count");
     }}
     let expected = SHADOW_HEADER_BYTES + count * SHADOW_LAYER_BYTES;
@@ -203,7 +216,7 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Vec<ShadowLayer>, &'static str> {{
     let mut off = SHADOW_HEADER_BYTES;
     for _ in 0..count {{
         let flags = bytes[off];
-        if flags & !(SHADOW_FLAG_INSET | SHADOW_FLAG_DROP) != 0 {{
+        if !matches!(flags, 0 | SHADOW_FLAG_INSET | SHADOW_FLAG_DROP) {{
             return Err("unknown shadow layer flags");
         }}
         let offset_x = f32::from_le_bytes(bytes[off + 1..off + 5].try_into().unwrap());
@@ -226,6 +239,10 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Vec<ShadowLayer>, &'static str> {{
             dark_rgba,
         }});
         off += SHADOW_LAYER_BYTES;
+    }}
+    let drops = out.iter().filter(|l| l.drop).count();
+    if drops > MAX_DROPS || count - drops > SHADOW_MAX_LAYERS {{
+        return Err("invalid shadow layers");
     }}
     Ok(out)
 }}
@@ -286,7 +303,7 @@ enum ShadowWire {{
     guard bytes[0] == magic[0], bytes[1] == magic[1], bytes[2] == magic[2], bytes[3] == magic[3] else {{ return nil }}
     guard bytes[4] == version else {{ return nil }}
     let count = Int(bytes[5])
-    guard count >= 1 && count <= maxLayers else {{ return nil }}
+    guard count >= 1 && count <= maxLayers * 2 + 1 else {{ return nil }}
     guard bytes.count == headerBytes + count * layerBytes else {{ return nil }}
 
     func readU32(_ off: Int) -> UInt32 {{
@@ -295,10 +312,11 @@ enum ShadowWire {{
 
     var out: [ShadowLayer] = []
     out.reserveCapacity(count)
+    var drops = 0
     var off = headerBytes
     for _ in 0..<count {{
       let flags = bytes[off]
-      if (flags & ~(flagInset | flagDrop)) != 0 {{ return nil }}
+      if flags == flagDrop {{ drops += 1 }} else if flags != 0 && flags != flagInset {{ return nil }}
       let offsetX = Float(bitPattern: readU32(off + 1))
       let offsetY = Float(bitPattern: readU32(off + 5))
       let blur = Float(bitPattern: readU32(off + 9))
@@ -320,6 +338,7 @@ enum ShadowWire {{
       ))
       off += layerBytes
     }}
+    guard drops <= maxLayers + 1, count - drops <= maxLayers else {{ return nil }}
     return out
   }}
 }}"#,
@@ -380,14 +399,15 @@ object ShadowWire {{
         if (bytes[0] != MAGIC[0] || bytes[1] != MAGIC[1] || bytes[2] != MAGIC[2] || bytes[3] != MAGIC[3]) return null
         if ((bytes[4].toInt() and 0xff) != VERSION) return null
         val count = bytes[5].toInt() and 0xff
-        if (count !in 1..MAX_LAYERS) return null
+        if (count !in 1..(MAX_LAYERS * 2 + 1)) return null
         if (bytes.size != HEADER_BYTES + count * LAYER_BYTES) return null
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val out = ArrayList<ShadowLayer>(count)
+        var drops = 0
         var off = HEADER_BYTES
         repeat(count) {{
             val flags = bytes[off].toInt() and 0xff
-            if ((flags and (FLAG_INSET or FLAG_DROP).inv()) != 0) return null
+            if (flags == FLAG_DROP) drops++ else if (flags != 0 && flags != FLAG_INSET) return null
             val offsetX = buf.getFloat(off + 1)
             val offsetY = buf.getFloat(off + 5)
             val blur = buf.getFloat(off + 9)
@@ -409,6 +429,7 @@ object ShadowWire {{
             ))
             off += LAYER_BYTES
         }}
+        if (drops > MAX_LAYERS + 1 || count - drops > MAX_LAYERS) return null
         return out
     }}
 }}"#,

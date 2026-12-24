@@ -16,6 +16,8 @@ impl crate::Links {
                 name,
                 "value-unlinked"
                     | "outline_style"
+                    | "text_shadow"
+                    | "filter"
                     | "rotate"
                     | "rotate_axis"
                     | "user_select"
@@ -34,6 +36,7 @@ impl crate::Links {
                 "style.scroll_behavior"
                 | "style.visibility"
                 | "style.filter"
+                | "style.text_shadow"
                 | "style.layout_transition"
                 | "style.press_haptic"
                 | "style.rotate"

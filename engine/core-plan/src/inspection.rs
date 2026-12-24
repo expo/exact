@@ -1061,64 +1061,27 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 sig.push((page * PAGE + usize::from(row)) as u32);
             }
             let rule = rules.by_index(checked.rule_idx).1;
-            let is_drop_shadow_filter = matches!(rule, Some(Lower::Paint(fid)) if fid == StyleId::Filter as u16)
-                && {
-                    let b = p.binding(id);
-                    let is_drop_or_none = |v: Value| -> Option<()> {
-                        if matches!(v, Value::Option(None)) {
-                            return Some(());
-                        }
-                        let mut rest = v.as_str()?.trim();
-                        if rest.is_empty()
-                            || rest.eq_ignore_ascii_case("none")
-                            || rest.eq_ignore_ascii_case("unset")
-                        {
-                            return Some(());
-                        }
-                        let mut saw_drop = false;
-                        while !rest.is_empty() {
-                            let open = rest.find('(')?;
-                            if !rest[..open].trim().eq_ignore_ascii_case("drop-shadow") {
-                                return None;
-                            }
-                            let mut depth = 0usize;
-                            let mut end = None;
-                            for (idx, ch) in rest[open..].char_indices() {
-                                match ch {
-                                    '(' => depth += 1,
-                                    ')' => {
-                                        depth -= 1;
-                                        if depth == 0 {
-                                            end = Some(open + idx + 1);
-                                            break;
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            rest = rest[end?..].trim_start();
-                            saw_drop = true;
-                        }
-                        saw_drop.then_some(())
-                    };
-                    crate::binding_closed_values(p, &b, is_drop_or_none).is_some()
-                        && crate::literal_value(p, &b)
-                            .and_then(|v| v.as_str().map(|s| s.trim().to_ascii_lowercase()))
-                            .is_none_or(|s| !matches!(s.as_str(), "" | "none" | "unset"))
-                };
-            if let Some(check) = filters.filter(|_| {
-                matches!(rule, Some(Lower::Paint(id)) if id == StyleId::Filter as u16)
-                    && !is_drop_shadow_filter
-            }) {
+            if matches!(rule, Some(Lower::Paint(fid)) if fid == StyleId::TextShadow as u16)
+                && (!text || !is_leaf(i))
+            {
+                site(NodeBinding(node_id, id), "value.style.text_shadow");
+                a.count_str("value.style.text_shadow", 1, true);
+            }
+            if let Some(check) = filters
+                .filter(|_| matches!(rule, Some(Lower::Paint(id)) if id == StyleId::Filter as u16))
+            {
                 let linked = |id, b: &_| {
                     rules
                         .by_index(binding(id).rule_idx)
                         .1
                         .and_then(|_| opt_out(b))
                 };
-                if !is_leaf(i)
-                    || (n.node_type != NodeType::Image as u8
-                        && !(check.label)(p, index.as_ref(), n, &linked))
+                let drop = styles
+                    .is_some_and(|s| sites::drop_filter::<SELECT>(p, &p.binding(id), s.parse));
+                if !drop
+                    && (!is_leaf(i)
+                        || (n.node_type != NodeType::Image as u8
+                            && !(check.label)(p, index.as_ref(), n, &linked)))
                 {
                     site(NodeBinding(node_id, id), "value.style.filter");
                     a.count_str("value.style.filter", 1, true);

@@ -591,11 +591,11 @@ pub(super) fn button_face_row(
     Some(face)
 }
 
-/// All visible outer & `inset` `box-shadow` layers (1..=8) encoded via schema-generated `EXSH`
-/// wire payload (`Table::BoxShadow`, `LLP 1258.003` D2, `P11`).
+/// The glyph shadow contributes to the alpha seen by the first filter (LLP 1258.003 D2).
 #[cfg(exact_native)]
 pub(super) fn box_shadow_row(
     node: u32,
+    row: &exact_core::scene_delta::TextNode,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
 ) -> Option<(exact_scene::BoxShadow, String)> {
     let paint = paint?;
@@ -604,10 +604,14 @@ pub(super) fn box_shadow_row(
     for layer in paint
         .shadows
         .iter()
+        .chain(paint.text_shadow)
         .chain(paint.drop_shadows.iter())
-        .take(exact_scene::shadow::SHADOW_MAX_LAYERS)
     {
         let [light_rgba, dark_rgba] = match layer.colour {
+            exact_core_plan::paint::ShadowColour::Current => row
+                .layout
+                .filter(|l| l.text.colour() && !l.text.role_ink())
+                .map_or([0x000000ff, 0xffffffff], |l| l.text.ink(l.color, l.dark)),
             exact_core_plan::paint::ShadowColour::Fixed(c) => [c, c],
             exact_core_plan::paint::ShadowColour::Pair(pair) => pair,
         };

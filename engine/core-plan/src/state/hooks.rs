@@ -552,6 +552,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .then(|| crate::baked::mount_operands(&plan, links, stateful));
         let styles = next_styles.as_ref().and_then(Option::as_deref);
         let next_paint = styles.and_then(|s| s.paint());
+        #[cfg(not(exact_core_product))]
+        if let (Some(next), Some(previous)) =
+            (next_paint, self.styles.as_ref().and_then(|s| s.paint()))
+        {
+            next.inherit_filters(previous);
+        }
         // Stateless boots do not keep a Sites table. Their static slot numbers
         // follow the same order as the declaration lookup used by paint.
         let paint_link = next_paint.and_then(|p| p.link_body.map(|link| (p, link)));

@@ -88,6 +88,7 @@ fn apple_host_hot_path_parity_and_edge_cases() {
             .arg(root.join("scroll-edge/ScrollEdgeHost.swift"))
             .arg(root.join("border/BorderPatterns.swift"))
             .arg(root.join("shadow/BoxShadowHost.swift"))
+            .arg(root.join("shadow/AlphaShadows.swift"))
             .arg(root.join("motion/ShadowKeyframes.swift"))
             .arg(root.join("vectors/Host.swift"))
             .arg(&harness_path)
@@ -124,7 +125,7 @@ struct SnapshotHeader {
   let revision: UInt64 = 1
 }
 
-@MainActor func exact_snapshot_side_text(
+func exact_snapshot_side_text(
   _ raw: UnsafeMutableRawPointer?, _ table: UInt32, _ key: UInt64,
   _ outLen: UnsafeMutablePointer<UInt32>?
 ) -> UnsafePointer<UInt8>? {
@@ -135,7 +136,7 @@ struct SnapshotHeader {
   return data.bytes.assumingMemoryBound(to: UInt8.self)
 }
 
-@MainActor func stringBytes(
+func stringBytes(
   _ fetch: (UnsafeMutablePointer<UInt32>) -> UnsafePointer<UInt8>?
 ) -> String {
   var len: UInt32 = 0
@@ -263,14 +264,14 @@ func require(_ cond: Bool, _ msg: String) {
 func makeShadowWire(
   _ specs: [(
     inset: Bool, ox: Float, oy: Float, blur: Float, spread: Float, light: UInt32, dark: UInt32
-  )]
+  )], drop: Bool = false
 ) -> NSData {
   var w = WireWriter()
   w.bytes.append(contentsOf: ShadowWire.magic)
   w.u8(ShadowWire.version)
   w.u8(UInt8(specs.count))
   for s in specs {
-    w.u8(s.inset ? ShadowWire.flagInset : 0)
+    w.u8(drop ? ShadowWire.flagDrop : (s.inset ? ShadowWire.flagInset : 0))
     w.f(s.ox)
     w.f(s.oy)
     w.f(s.blur)
@@ -623,54 +624,29 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
     joined[1].animation(forKey: "exact.keyframe.0.backgroundColor") == nil,
     "a shadow must not animate the background")
 
-  // Drop-shadow (filter: drop-shadow(...) / text-shadow) paints alpha-channel shadow directly on the view layer.
-  var dropWriter = WireWriter()
-  dropWriter.bytes.append(contentsOf: ShadowWire.magic)
-  dropWriter.u8(ShadowWire.version)
-  dropWriter.u8(2)
-  for (oy, blur, rgba): (Float, Float, UInt32) in [(1, 2, 0x0000_008c), (0, 2, 0x0000_0073)] {
-    dropWriter.u8(ShadowWire.flagDrop)
-    dropWriter.f(0)
-    dropWriter.f(oy)
-    dropWriter.f(blur)
-    dropWriter.f(0)
-    dropWriter.u32(rgba)
-    dropWriter.u32(rgba)
-  }
-  let dropWire = Data(dropWriter.bytes).base64EncodedData() as NSData
-  v.layer.masksToBounds = true
+  let dropWire = makeShadowWire([
+    (false, 1, 0, 2, 0, 0xff00_0080, 0xff00_0080),
+    (false, 2, 4, 6, 0, 0x0000_ff80, 0x0000_ff80),
+  ], drop: true)
   snap.boxShadows[7]?.wire_count = UInt32(dropWire.length)
   snap.sideTexts[7] = dropWire
   host.syncBoxShadow(7)
-  require(shadowHost.outerLayers(for: 7).isEmpty, "drop-shadow must not mount rectangular outer layers")
-  require(v.layer.shadowPath == nil, "drop-shadow must use alpha-channel shadow, not rectangular shadowPath")
-  require(!v.layer.masksToBounds, "drop-shadow must clear masksToBounds so halo is not clipped")
-  require(v.layer.shadowOpacity > 0.7 && v.layer.shadowRadius == 1 && v.layer.shadowOffset == CGSize(width: 0, height: 1), "drop-shadow must combine stacked opacity and apply offset/radius")
-  var mixedDrop = WireWriter()
-  mixedDrop.bytes.append(contentsOf: ShadowWire.magic)
-  mixedDrop.u8(ShadowWire.version)
-  mixedDrop.u8(2)
-  for (ox, oy, blur, rgba): (Float, Float, Float, UInt32) in [(0, 0, 2, 0xff00_0080), (2, 4, 6, 0x0000_ff80)] {
-    mixedDrop.u8(ShadowWire.flagDrop)
-    mixedDrop.f(ox)
-    mixedDrop.f(oy)
-    mixedDrop.f(blur)
-    mixedDrop.f(0)
-    mixedDrop.u32(rgba)
-    mixedDrop.u32(rgba)
-  }
-  let mixedWire = Data(mixedDrop.bytes).base64EncodedData() as NSData
-  snap.boxShadows[7]?.wire_count = UInt32(mixedWire.length)
-  snap.sideTexts[7] = mixedWire
+  require(shadowHost.outerLayers(for: 7).isEmpty, "drop shadow mounted rectangular layers")
+  require(v.layer.shadowPath == nil && v.layer.shadowOffset == CGSize(width: 1, height: 0)
+    && v.layer.shadowRadius == 2, "first filter lost its offset or standard deviation")
+  let group = shadowMount(v)
+  require(group !== v && group.superview === host && group.layer.shadowRadius == 6
+    && group.layer.shadowOffset == CGSize(width: 2, height: 4), "second filter missed the first")
+  v.layer.masksToBounds = true
   host.syncBoxShadow(7)
-  require(v.layer.shadowOffset == CGSize(width: 2, height: 4) && v.layer.shadowRadius == 3, "stacked drop-shadow must preserve non-zero offset from subsequent layers and max blur")
-  let blendedComps = v.layer.shadowColor?.components ?? []
-  require(blendedComps.count >= 3 && blendedComps[0] > 0.5 && blendedComps[2] > 0.2, "stacked drop-shadow must blend RGB across layers")
+  require(v.layer.masksToBounds && v.layer.shadowOpacity == 0 && v.superview?.layer.shadowRadius == 2,
+    "a clip belongs inside the shadow")
+  require(v.superview?.superview === shadowMount(v), "lost a filter after clipping")
 
   snap.boxShadows[7] = nil
   host.refreshBoxShadowAppearance()
   require(outer0.superlayer == nil, "removed shadow row stayed mounted")
-  require(v.layer.shadowOpacity == 0, "retiring drop-shadow must clear view layer shadowOpacity")
+  require(v.superview === host && host.subviews.count == 1, "retired shadow kept a wrapper")
   host.detachBoxShadowHost()
   require(BoxShadowHost.attached(to: host) == nil, "detachBoxShadowHost must clear host")
 }

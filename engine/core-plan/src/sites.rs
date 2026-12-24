@@ -216,6 +216,27 @@ fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
     count == 0 || count == 4
 }
 
+/// Only a chain of alpha shadows can cover children. A blur needs its own drawing surface.
+pub(super) fn drop_filter<const SELECT: u32>(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: crate::StyleLink,
+) -> bool {
+    use crate::Declaration::*;
+    let mut drop = false;
+    crate::binding_closed_values_with::<SELECT>(p, b, true, |v| {
+        match parse(p, b, &v)? {
+            Shadows(_) => drop = true,
+            Clear | EmptyShadow => {}
+            Paint(op) if op.value == crate::paint::PaintValue::Points(0) => {}
+            _ => return None,
+        }
+        Some(())
+    })
+    .is_some()
+        && drop
+}
+
 pub(crate) struct FilterChecks {
     pub inputs: Option<fn(&Plan, &BindingsRow) -> Option<bool>>,
     pub label: for<'p> fn(

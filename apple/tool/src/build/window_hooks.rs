@@ -1175,6 +1175,10 @@ pub(crate) fn attach_effect_hosts(
     hooks.transform = !canvas && (reloadable || hooks.uses_transform);
     hooks.scroll_edge = enabled(exact_core_link::plan_uses_scroll_edge);
     sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
+    sources.swift(
+        enabled(exact_core_link::plan_uses_alpha_shadow),
+        "shadow/AlphaShadows",
+    );
     sources.swift(hooks.transform, "transform/TransformHost");
     sources.swift(hooks.transform, "transform/TransitionTiming");
     sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");

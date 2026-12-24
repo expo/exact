@@ -12,7 +12,7 @@ const _: () = {
     assert!(exact_motion::MAX_KEYFRAMES == exact_scene::motion::MAX_STOPS);
 };
 
-fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
+pub(super) fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
     match filters.0.as_slice() {
         [] => Some(0.),
         [FilterFn::Blur(radius)] if (0. ..=64.).contains(radius) => Some(*radius),
@@ -107,21 +107,22 @@ pub(super) fn gradient(
     ))
 }
 
-pub(super) fn is_drop_shadow_only(filters: &FilterList) -> bool {
-    !filters.0.is_empty() && filters.0.iter().all(|f| matches!(f, FilterFn::DropShadow(..)))
-}
-
-pub fn plan_uses_foreground_blur(plan: &Plan) -> bool {
-    let clear = |value: Value| {
+fn uses_filter(plan: &Plan, draw: impl Fn(&FilterList) -> bool) -> bool {
+    let inactive = |value: Value| {
         if matches!(value, Value::Option(None)) || super::unsets(StyleId::Filter as u16, &value) {
             return Some(());
         }
-        let filters = FilterList::parse(value.as_str()?)?;
-        (foreground_blur_radius(&filters) == Some(0.) || is_drop_shadow_only(&filters)).then_some(())
+        (!draw(&FilterList::parse(value.as_str()?)?)).then_some(())
     };
     plan.bindings.iter().any(|b| {
         b.is_style(StyleId::Filter)
-            && binding_closed_values_with::<GUARD_CALLS>(plan, &b, true, clear).is_none()
+            && binding_closed_values_with::<GUARD_CALLS>(plan, &b, true, inactive).is_none()
+    })
+}
+
+pub fn plan_uses_foreground_blur(plan: &Plan) -> bool {
+    uses_filter(plan, |filters| {
+        foreground_blur_radius(filters).is_some_and(|r| r > 0.)
     })
 }
 
@@ -159,25 +160,19 @@ fn active_bindings<'a>(
     })
 }
 
-/// Whether a box shadow, text shadow, or drop-shadow filter can draw a layer, including after a binding changes.
+/// Whether any declaration needs the native shadow wire.
 pub fn plan_uses_box_shadow(p: &Plan) -> bool {
-    if active_bindings(p, &[StyleId::BoxShadow, StyleId::TextShadow])
-        .next()
-        .is_some()
-    {
-        return true;
-    }
-    let no_drop = |value: Value| {
-        if matches!(value, Value::Option(None)) || super::unsets(StyleId::Filter as u16, &value) {
-            return Some(());
-        }
-        let filters = FilterList::parse(value.as_str()?)?;
-        (!is_drop_shadow_only(&filters)).then_some(())
-    };
-    p.bindings.iter().any(|b| {
-        b.is_style(StyleId::Filter)
-            && binding_closed_values_with::<GUARD_CALLS>(p, &b, true, no_drop).is_none()
-    })
+    active_bindings(p, &[StyleId::BoxShadow]).next().is_some() || plan_uses_alpha_shadow(p)
+}
+
+pub fn plan_uses_alpha_shadow(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::TextShadow]).next().is_some()
+        || uses_filter(p, |filters| {
+            filters
+                .0
+                .iter()
+                .any(|f| matches!(f, FilterFn::DropShadow(..)))
+        })
 }
 
 pub fn plan_uses_gradient(p: &Plan) -> bool {
@@ -493,10 +488,6 @@ fn parse_row(
     use exact_kernel_style::style::roles;
     use PaintField as F;
     match (f, patch.get(k)) {
-        (F::ForegroundBlur, RowValue::Filter(filters)) => {
-            let radius = foreground_blur_radius(filters)?;
-            Some(PaintOp::foreground_blur(radius.to_bits()))
-        }
         #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
         (F::PositionArea, RowValue::Enum(word)) => {
             let side = match word.split_ascii_whitespace().next()? {

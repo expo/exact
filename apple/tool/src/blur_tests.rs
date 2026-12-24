@@ -47,6 +47,20 @@ fn a_clear_filter_leaves_presenter_selection_to_its_sibling() {
     }
 }
 
+#[test]
+fn alpha_shadows_select_the_native_row_without_the_blur_presenter() {
+    for body in [
+        r#"text "7" text-shadow="0 1px red""#,
+        r#"view filter="drop-shadow(0 1px red)""#,
+    ] {
+        let (app, plan) = compile_ios_plan(&format!("component App:\n  view:\n    {body}\n"));
+        assert!(selection::native_hints(&plan));
+        assert!(link::plan_uses_alpha_shadow(&plan));
+        assert!(!link::plan_uses_foreground_blur(&plan));
+        check_ios_plan(&plan, app.path(), false, true).unwrap();
+    }
+}
+
 fn refused_release(path: &Path) -> Vec<exact_diag::Diagnostic> {
     let options = build::Options {
         simulator: true,

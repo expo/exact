@@ -3,29 +3,27 @@ import UIKit
 
 private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
 
+@MainActor protocol AlphaShadows: AnyObject {
+  func clear()
+  func place(_ view: UIView?, _ frame: CGRect) -> Bool
+  func paint(_ apply: (CALayer, ShadowLayer) -> Void)
+}
+
+private func shadowMount(_ view: some UIView) -> UIView { view }
+private func alphaShadows<T>(_: T) -> AlphaShadows? { nil }
+
 /// Session-owned outer and inset shadows (LLP 1258.003 D2).
 @MainActor final class BoxShadowHost {
   private struct Carriers {
     var outer = [CALayer](), inset = [CALayer]()
     weak var owner: UIView?
-    weak var dropLayer: CALayer?
+    var alpha: AlphaShadows?
     var unregister: (() -> Void)?
     var dynamic = false, dark = false
     var wire: String?
     var outerSpecs = [ShadowLayer](), insetSpecs = [ShadowLayer]()
-    var dropSpec: ShadowLayer?
     var size = CGSize(width: -1, height: -1)
     var baseCorner: CGFloat = -1
-
-    @MainActor mutating func clearDrop() {
-      if let layer = dropLayer {
-        layer.shadowOpacity = 0
-        layer.shadowColor = nil
-        layer.shadowRadius = 0
-        layer.shadowOffset = .zero
-      }
-      dropLayer = nil
-    }
 
     @MainActor mutating func paint(for view: UIView, wireChanged: Bool = false) {
       let isDark = view.traitCollection.userInterfaceStyle == .dark
@@ -39,15 +37,12 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
         layer.shadowOpacity = Float(rgba & 255) / 255
         if wireChanged {
           layer.shadowOffset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
-          layer.shadowRadius = CGFloat(max(0, spec.blur)) * 0.5
+          layer.shadowRadius = CGFloat(spec.blur) * (spec.drop ? 1 : 0.5)
         }
       }
       for (layer, spec) in zip(outer, outerSpecs.reversed()) { apply(layer, spec) }
       for (layer, spec) in zip(inset, insetSpecs) { apply(layer, spec) }
-      if let layer = dropLayer, let spec = dropSpec {
-        if layer.shadowPath != nil { layer.shadowPath = nil }
-        apply(layer, spec)
-      }
+      alpha?.paint(apply)
     }
   }
 
@@ -84,55 +79,9 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       entry.wire = wire
       entry.dynamic = parsed.contains { $0.lightRgba != $0.darkRgba }
       entry.outerSpecs = parsed.filter { !$0.inset && !$0.drop }
-      entry.insetSpecs = parsed.filter { $0.inset && !$0.drop }
-      let dropSpecs = parsed.filter(\.drop)
-      if let first = dropSpecs.first {
-        if dropSpecs.count == 1 {
-          entry.dropSpec = first
-        } else {
-          // CALayer supports one alpha-channel shadow; combine stacked drop-shadows using premultiplied
-          // alpha-over colour blending, alpha-weighted offsets, and strongest blur.
-          func blendRgba(_ top: UInt32, _ bottom: UInt32) -> UInt32 {
-            let at = Float(top & 255) / 255.0
-            let ab = Float(bottom & 255) / 255.0
-            let ao = min(1.0, at + ab * (1.0 - at))
-            guard ao > 0 else { return 0 }
-            func ch(_ shift: UInt32) -> UInt32 {
-              let ct = Float((top >> shift) & 255) / 255.0
-              let cb = Float((bottom >> shift) & 255) / 255.0
-              let co = (ct * at + cb * ab * (1.0 - at)) / ao
-              return UInt32((min(1.0, max(0.0, co)) * 255.0).rounded()) << shift
-            }
-            return ch(24) | ch(16) | ch(8) | UInt32((ao * 255.0).rounded())
-          }
-          var light = first.lightRgba
-          var dark = first.darkRgba
-          var blur = first.blur
-          var oxSum: Float = 0, oySum: Float = 0, wSum: Float = 0
-          for spec in dropSpecs {
-            let w = max(Float(spec.lightRgba & 255), Float(spec.darkRgba & 255)) / 255.0
-            let mag = abs(spec.offsetX) + abs(spec.offsetY)
-            if mag > 0 && w > 0 {
-              oxSum += spec.offsetX * w
-              oySum += spec.offsetY * w
-              wSum += w
-            }
-          }
-          for extra in dropSpecs.dropFirst() {
-            light = blendRgba(light, extra.lightRgba)
-            dark = blendRgba(dark, extra.darkRgba)
-            blur = max(blur, extra.blur)
-          }
-          let ox = wSum > 0 ? oxSum / wSum : first.offsetX
-          let oy = wSum > 0 ? oySum / wSum : first.offsetY
-          entry.dropSpec = ShadowLayer(
-            inset: false, drop: true, offsetX: ox, offsetY: oy,
-            blur: blur, spread: 0, lightRgba: light, darkRgba: dark)
-        }
-      } else {
-        entry.dropSpec = nil
-        entry.clearDrop()
-      }
+      entry.insetSpecs = parsed.filter(\.inset)
+      entry.alpha?.clear()
+      entry.alpha = alphaShadows(parsed)
       func resize(_ layers: inout [CALayer], count: Int, inset: Bool) {
         while layers.count > count { layers.removeLast().removeFromSuperlayer() }
         while layers.count < count {
@@ -158,17 +107,7 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
     let placement = session.placement(id)
     let frame = placement?.1 ?? node.frame
     let owner = targetView ?? placement?.0 ?? session
-    let nextDropLayer = entry.dropSpec != nil ? (targetView?.layer ?? paintLayer) : nil
-    let dropChanged = entry.dropLayer !== nextDropLayer
-    if dropChanged {
-      entry.clearDrop()
-      entry.dropLayer = nextDropLayer
-    }
-    if let layer = entry.dropLayer, layer.masksToBounds,
-      targetView is UILabel ? layer.cornerRadius == 0 : (snapshot.row(id, .cliprect) as ExactSceneClipRect? == nil)
-    {
-      layer.masksToBounds = false
-    }
+    let dropChanged = entry.alpha?.place(targetView, frame) == true
     entry.paint(for: owner, wireChanged: wireChanged || dropChanged)
     // UIKit can deliver an inherited scheme after the scene and scope walks have finished.
     let observed = entry.dynamic ? owner : nil
@@ -185,7 +124,8 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
     let sizeChanged = wireChanged || entry.size != frame.size
     let geometryChanged = sizeChanged || entry.baseCorner != baseCorner
     let (z, transform) = (targetHostLayer?.zPosition ?? 0, targetHostLayer?.transform)
-    let anchor = paintLayer?.superlayer == nil ? targetView?.layer : paintLayer
+    let anchor =
+      paintLayer?.superlayer == nil ? targetView.map { shadowMount($0).layer } : paintLayer
 
     // Render outer layers in reverse authored order so layer 0 paints topmost behind the box.
     for (layer, spec) in zip(entry.outer, entry.outerSpecs.reversed()) {
@@ -247,9 +187,9 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
 
   func outerLayers(for id: UInt32) -> [CALayer] { entries[id]?.outer ?? [] }
   func retire(_ id: UInt32) {
-    guard !entries.isEmpty, var entry = entries.removeValue(forKey: id) else { return }
+    guard !entries.isEmpty, let entry = entries.removeValue(forKey: id) else { return }
     entry.unregister?()
-    entry.clearDrop()
+    entry.alpha?.clear()
     for l in entry.outer { l.removeFromSuperlayer() }
     for l in entry.inset { l.removeFromSuperlayer() }
   }

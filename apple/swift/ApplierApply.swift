@@ -1194,7 +1194,7 @@ extension SessionView {
           orderKeeps[key] = []
           return []
         }
-        let layer = view?.layer ?? layers[id]
+        let layer = view.map { shadowMount($0).layer } ?? layers[id]
       #else
         let layer = view?.layer
       #endif
@@ -1272,35 +1272,35 @@ extension SessionView {
       #else
         let held = false
       #endif
+      let mounted = shadowMount(object)
       if !held && ordering && !tail && !fixedTextRoot(self) {
         let (prev, prevL) = (previousView(lastView[key], in: target), lastLayer[key])
-        let keeps = object.superview === target && orderIndex != nil ? keeping(target) : []
-        if !keeps.contains(ObjectIdentifier(object.layer))
-          && (!keeps.isEmpty || object.superview !== target
-            || behind(object, prev, in: target, target.subviews)
+        let keeps = mounted.superview === target && orderIndex != nil ? keeping(target) : []
+        if !keeps.contains(ObjectIdentifier(mounted.layer))
+          && (!keeps.isEmpty || mounted.superview !== target
+            || behind(mounted, prev, in: target, target.subviews)
             || (prevL != nil
-              && behind(object.layer, prevL, in: target.layer, target.layer.sublayers ?? [])))
+              && behind(mounted.layer, prevL, in: target.layer, target.layer.sublayers ?? [])))
         {
           worked("parented", id)
           if let prev {
-            target.insertSubview(object, aboveSubview: prev)
+            target.insertSubview(mounted, aboveSubview: prev)
           } else {
-            target.insertSubview(object, at: 0)
+            target.insertSubview(mounted, at: 0)
             refreshGradient(target)
           }
           if let prevL, prevL !== prev?.layer, prevL.superlayer === target.layer {
-            target.layer.insertSublayer(object.layer, above: prevL)
+            target.layer.insertSublayer(mounted.layer, above: prevL)
           }
-          reordered(target)
           moved = true
         }
-        (lastView[key], lastLayer[key]) = (object, object.layer)
-      } else if !held && (tail || object.superview !== target) {
+        (lastView[key], lastLayer[key]) = (mounted, mounted.layer)
+      } else if !held && (tail || mounted.superview !== target) {
         worked("parented", id)
-        target.addSubview(object)
-        reordered(target)
+        target.addSubview(mounted)
         moved = true
       }
+      if moved { reordered(target) }
       if framing { worked("framed", id) }
       if framing && !placed {
         var backing = labelFrame(self, id, object, frame)
@@ -1338,7 +1338,7 @@ extension SessionView {
     #if APPEARANCE
       if let layer = layers[id], !groupedPaint(self, id) {
         stackLayer(
-          layer, for: view, in: target, ordering: ordering, tail: tail,
+          layer, for: view.map(shadowMount), in: target, ordering: ordering, tail: tail,
           previous: &lastLayer[key], moved: &moved)
         frameLayer(layer, frame)
       }
@@ -1413,6 +1413,7 @@ private func labelFrame(_: some UIView, _: UInt32, _: UIView, _ f: CGRect) -> CG
 private func addTextBoxFrames(_: some UIView, _: SceneRevision, _: inout [UInt32]) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func retireBoxShadowHook(_: some UIView, _: UInt32) {}
+private func shadowMount(_ view: some UIView) -> UIView { view }
 private func mountBoxShadowHook(_: some UIView, _: UInt32) {}
 private func hasControlLabel<T>(_: T, _: ExactSceneNode) -> Bool { false }
 private func selectedViewType<T>(_: T, _: ExactSceneNode) -> UIView.Type? { nil }

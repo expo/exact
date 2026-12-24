@@ -659,7 +659,8 @@ extension SessionView {
       let solidDirect = true
     #endif
     if solidDirect, let view = views[id], view is SceneBox || view is UILabel,
-      !separateTextPaint(self, view), view.layer.mask == nil,
+      !separateTextPaint(self, view), !(view is UILabel && shadowNeedsView(snapshot, id)),
+      view.layer.mask == nil,
       p.top == 0 && p.right == 0 && p.bottom == 0 && p.left == 0
         && p.top_left_x == p.top_left_y && p.top_left_x == p.top_right_x
         && p.top_left_x == p.top_right_y && p.top_left_x == p.bottom_right_x
@@ -705,7 +706,7 @@ extension SessionView {
     if layer.contentsScale != scale { layer.contentsScale = scale }
     if !grouped {
       if layer.zPosition != z { layer.zPosition = z }
-      if let view = views[id], let parent = view.layer.superlayer {
+      if let view = views[id].map(shadowMount), let parent = view.layer.superlayer {
         placeLayer(layer, below: view.layer, in: parent)
       }
     }
@@ -1022,6 +1023,8 @@ private func detachBackgroundPaint(_: some UIView, _: UInt32) {}
 private func applySelectableParagraph(_: some UIView, _: UInt32, _: UIView) {}
 private func refreshGradientForTraits(_: some UIView) {}
 private func syncGradient(_: some UIView, _: UInt32, _: Snapshot) {}
+private func shadowNeedsView<T>(_: T, _: UInt32) -> Bool { false }
+private func shadowMount(_ view: some UIView) -> UIView { view }
 private func separateTextPaint(_: some UIView, _: UIView) -> Bool { false }
 private func clipsTextInk(_: some UIView, _: UInt32) -> Bool { false }
 

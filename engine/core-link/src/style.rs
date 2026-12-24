@@ -398,94 +398,85 @@ fn set(
         ColorValue::Platform(id) if !allow_roles => Some(roles::platform(id)?.fallback),
         c => Some(c),
     };
-    if matches!(id, K::BackgroundImage | K::BoxShadow | K::TextShadow | K::Filter) {
+    if matches!(
+        id,
+        K::BackgroundImage | K::BoxShadow | K::TextShadow | K::Filter
+    ) {
         use super::paint::{ShadowColour, ShadowLayer, ShadowList};
-        if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
+        use exact_kernel_style::svg::filter::FilterFn;
+        if matches!(value, Value::Option(None)) || id == K::Filter && unsets(binding.id, value) {
             return Some(Declaration::Clear);
         }
         let mut patch = StyleProps::default();
-        if set_binding_style(&mut patch, binding, value, plan).is_err() {
-            if id != K::Filter {
-                return None;
-            }
-        }
+        set_binding_style(&mut patch, binding, value, plan).ok()?;
         if id == K::BackgroundImage {
             return paint_values::gradient(&patch.background_image).map(Declaration::Gradient);
         }
-        let resolve_shadow_colour = |colour: ColorValue| -> Option<ShadowColour> {
-            match colour {
-                ColorValue::Role(id) if !allow_roles => {
-                    Some(ShadowColour::Pair(resolve_role_pair(plan, id)?))
-                }
-                c => fixed_or_pair(
-                    platform_fallback(c)?,
-                    ShadowColour::Fixed,
-                    ShadowColour::Pair,
-                ),
-            }
-        };
-        if id == K::Filter {
-            if patch.mask.has(id) && paint_values::is_drop_shadow_only(&patch.filter) {
-                use exact_kernel_style::svg::filter::FilterFn;
-                let layers = patch
-                    .filter
-                    .0
-                    .iter()
-                    .map(|f| match *f {
-                        FilterFn::DropShadow(x, y, blur, color) => {
-                            let colour = match color {
-                                Some(c) => resolve_shadow_colour(c)?,
-                                None => ShadowColour::Fixed(0x0000_00ff),
-                            };
-                            Some(ShadowLayer {
-                                colour,
-                                geometry: [x, y, blur, 0.0f32].map(f32::to_bits),
-                                inset: false,
-                                drop: true,
-                            })
-                        }
-                        _ => None,
-                    })
-                    .collect::<Option<Box<[_]>>>()?;
-                return Some(Declaration::Shadows(ShadowList::new(layers)));
-            }
-            // Fall through to ForegroundBlur parsing for blur(...) / none / unset.
-        } else if !patch.mask.has(id) {
+        if !patch.mask.has(id) {
             return None;
-        } else if id == K::TextShadow {
-            let Some(s) = patch.text_shadow.shadow() else {
-                return Some(Declaration::EmptyShadow);
-            };
-            let colour = match s.color {
-                Some(c) => resolve_shadow_colour(c)?,
-                None => ShadowColour::Fixed(0x0000_00ff),
-            };
-            let layers = vec![ShadowLayer {
-                colour,
-                geometry: [s.offset.x, s.offset.y, s.blur, 0.0f32].map(f32::to_bits),
+        }
+        let colour = |colour| match colour {
+            None => Some(ShadowColour::Current),
+            Some(ColorValue::Role(id)) if !allow_roles => {
+                Some(ShadowColour::Pair(resolve_role_pair(plan, id)?))
+            }
+            Some(c) => fixed_or_pair(
+                platform_fallback(c)?,
+                ShadowColour::Fixed,
+                ShadowColour::Pair,
+            ),
+        };
+        let alpha = |x, y, blur, ink| {
+            Some(ShadowLayer {
+                colour: colour(ink)?,
+                geometry: [x, y, blur, 0.].map(f32::to_bits),
                 inset: false,
                 drop: true,
-            }]
-            .into_boxed_slice();
-            return Some(Declaration::Shadows(ShadowList::new(layers)));
-        } else {
-            let layers = patch.box_shadow.shadows();
-            if layers.is_empty() {
-                return Some(Declaration::EmptyShadow);
+            })
+        };
+        if id == K::Filter {
+            if let Some(radius) = paint_values::foreground_blur_radius(&patch.filter) {
+                return Some(Declaration::Paint(super::paint::PaintOp::foreground_blur(
+                    radius.to_bits(),
+                )));
             }
-            let layers = layers
+            if patch.filter.0.len() > exact_scene::shadow::SHADOW_MAX_LAYERS {
+                return None;
+            }
+            let layers = patch
+                .filter
+                .0
                 .iter()
-                .map(|s| {
-                    Some(ShadowLayer {
-                        colour: resolve_shadow_colour(s.color)?,
-                        geometry: [s.offset.x, s.offset.y, s.blur, s.spread].map(f32::to_bits),
-                        inset: s.inset,
-                        drop: false,
-                    })
+                .map(|f| match *f {
+                    FilterFn::DropShadow(x, y, blur, ink) => alpha(x, y, blur, ink),
+                    _ => None,
                 })
                 .collect::<Option<Box<[_]>>>()?;
             return Some(Declaration::Shadows(ShadowList::new(layers)));
         }
+        if id == K::TextShadow {
+            let Some(s) = patch.text_shadow.shadow() else {
+                return Some(Declaration::EmptyShadow);
+            };
+            let layer = alpha(s.offset.x, s.offset.y, s.blur * 0.5, s.color)?;
+            return Some(Declaration::Shadows(ShadowList::text(Box::new([layer]))));
+        }
+        let layers = patch.box_shadow.shadows();
+        if layers.is_empty() {
+            return Some(Declaration::EmptyShadow);
+        }
+        let layers = layers
+            .iter()
+            .map(|s| {
+                Some(ShadowLayer {
+                    colour: colour(Some(s.color))?,
+                    geometry: [s.offset.x, s.offset.y, s.blur, s.spread].map(f32::to_bits),
+                    inset: s.inset,
+                    drop: false,
+                })
+            })
+            .collect::<Option<Box<[_]>>>()?;
+        return Some(Declaration::Shadows(ShadowList::new(layers)));
     }
     if matches!(id, K::Animation | K::ExitAnimation) {
         return paint_values::parse_keyframe_anim(plan, id, value);

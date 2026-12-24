@@ -228,11 +228,14 @@ fn filter_drop_shadow_and_text_shadow_lower_to_drop_shadows() {
     match ios_literal(
         &plan,
         &bind(StyleId::Filter),
-        &Value::str("drop-shadow(0 1px 2px rgb(0 0 0 / 0.55)) drop-shadow(0 0 2px rgb(0 0 0 / 0.45))"),
+        &Value::str(
+            "drop-shadow(0 1px 2px rgb(0 0 0 / 0.55)) drop-shadow(0 0 2px rgb(0 0 0 / 0.45))",
+        ),
     ) {
         Some(Declaration::Shadows(list)) => {
             assert_eq!(list.layers().len(), 2);
             assert!(list.layers().iter().all(|l| l.drop && !l.inset));
+            assert_eq!(f32::from_bits(list.layers()[0].geometry[2]), 2.);
         }
         other => panic!("filter drop-shadow must lower to drop Shadows, got {other:?}"),
     }
@@ -244,6 +247,7 @@ fn filter_drop_shadow_and_text_shadow_lower_to_drop_shadows() {
         Some(Declaration::Shadows(list)) => {
             assert_eq!(list.layers().len(), 1);
             assert!(list.layers()[0].drop && !list.layers()[0].inset);
+            assert_eq!(f32::from_bits(list.layers()[0].geometry[2]), 1.5);
         }
         other => panic!("text-shadow must lower to drop Shadows, got {other:?}"),
     }

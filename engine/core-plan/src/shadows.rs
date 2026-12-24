@@ -5,6 +5,7 @@ use alloc::boxed::Box;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShadowColour {
+    Current,
     Fixed(u32),
     Pair([u32; 2]),
 }
@@ -32,6 +33,12 @@ impl ShadowList {
         Self {
             layers,
             read: shadow_layers,
+        }
+    }
+    pub fn text(layers: Box<[ShadowLayer]>) -> Self {
+        Self {
+            layers,
+            read: |list, out| out.text_shadow = list.layers.first(),
         }
     }
     pub fn layers(&self) -> &[ShadowLayer] {

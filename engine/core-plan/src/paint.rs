@@ -137,6 +137,7 @@ pub type Gradient = alloc::sync::Arc<LinearFill>;
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
     pub drop_shadows: &'a [ShadowLayer],
+    pub text_shadow: Option<&'a ShadowLayer>,
     pub background: [u32; 2],
     pub gradient: Option<Gradient>,
     /// One plus the schema colour role of the background and each physical side.
@@ -534,10 +535,13 @@ enum Source {
     Translate(u16, PaintField),
 }
 
-// Only preview can mount an open filter. A design edit rebuilds the paint
-// table, so its indices cannot identify a radius across two frames.
-fn preview_filter(ordinal: u16) -> bool {
-    cfg!(not(exact_core_product)) && ordinal == crate::vocab::StyleId::Filter as u16
+// A design edit preserves mounted filter choices, including choices in rows
+// that can no longer replay their item or caller scope.
+#[cfg(not(exact_core_product))]
+#[derive(Default)]
+struct PreviewFilters {
+    choices: RefCell<BTreeMap<Box<str>, u32>>,
+    ops: OpSlab,
 }
 
 pub(super) fn translate_kind(ordinal: u16) -> Option<PaintField> {
@@ -721,6 +725,8 @@ pub struct PaintRows {
     dynamic: bool,
     ops: OpSlab,
     dynamic_ops: OpSlab,
+    #[cfg(not(exact_core_product))]
+    filters: OnceCell<alloc::rc::Rc<PreviewFilters>>,
     cache: RefCell<PaintCache>,
     prepare_node: fn(&PaintRows, &Plan, &mut PaintCache, u32) -> u64,
     reads_body_cold: fn(&PaintRows, &Plan, u32, &mut BodyReads) -> bool,
@@ -923,23 +929,17 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
                     .map(|bits| Rotation::Axis(IDENTITY_ROTATION.0, f32::from_bits(bits)));
                 continue;
             }
-            Source::Dynamic(o) if BOUND && preview_filter(o) => {
-                if let Some(bits) = props.style_choice(o) {
-                    if bits != u32::MAX && bits & 0x8000_0000 != 0 {
-                        out.foreground_blur = None;
-                        out.drop_shadows = &[];
-                        let Some(op) = rows.dynamic_ops.get(bits & 0x7fff_ffff) else {
-                            continue;
-                        };
-                        op
-                    } else {
-                        out.drop_shadows = &[];
-                        out.foreground_blur = (bits != u32::MAX).then(|| f32::from_bits(bits));
-                        continue;
-                    }
-                } else {
+            #[cfg(not(exact_core_product))]
+            Source::Dynamic(o) if BOUND && o == crate::vocab::StyleId::Filter as u16 => {
+                let Some(index) = props.style_choice(o) else {
                     continue;
-                }
+                };
+                out.foreground_blur = None;
+                out.drop_shadows = &[];
+                let Some(op) = rows.filters.get().and_then(|f| f.ops.get(index)) else {
+                    continue;
+                };
+                op
             }
             Source::Dynamic(o) if BOUND => {
                 let Some(op) = props.style_choice(o).and_then(|i| rows.dynamic_ops.get(i)) else {
@@ -1116,6 +1116,8 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
         dynamic: DYNAMIC,
         ops: OpSlab::default(),
         dynamic_ops: OpSlab::default(),
+        #[cfg(not(exact_core_product))]
+        filters: OnceCell::new(),
         cache: Default::default(),
         prepare_node: prepare_node::<BOUND, DYNAMIC, ROWS>,
         reads_body_cold: reads_body_cold::<BOUND, DYNAMIC, ROWS>,

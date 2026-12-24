@@ -1,7 +1,7 @@
 //! The paint that each declaration prepares, and how its bound values reach the core.
 use super::{
-    corner_index, degrees, may_read_body, preview_filter, translate_kind, BodyReads, Literal, Op,
-    PaintOp, PaintRows, PaintValue, Source, PAGE_SIZE,
+    corner_index, degrees, may_read_body, translate_kind, BodyReads, Literal, Op, PaintRows,
+    PaintValue, Source, PAGE_SIZE,
 };
 use crate::{paint_field::PaintField, Declaration};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
@@ -9,6 +9,13 @@ use exact_core::{CoreFault, CoreSession, SlotId, Turn};
 use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
 impl PaintRows {
+    #[cfg(not(exact_core_product))]
+    pub(crate) fn inherit_filters(&self, previous: &Self) {
+        if let Some(filters) = previous.filters.get() {
+            self.filters.get_or_init(|| filters.clone());
+        }
+    }
+
     pub(super) fn ensure(&self, plan: &Plan, declaration: u32) -> u64 {
         let cached = self.cache.borrow().tag(declaration);
         if cached != 0 {
@@ -145,6 +152,23 @@ impl PaintRows {
             let Value::Number(n) = value else { return None };
             return degrees(*n).map(f32::to_bits);
         }
+        #[cfg(not(exact_core_product))]
+        if id == crate::vocab::StyleId::Filter as u16 {
+            if matches!(value, Value::Option(None)) {
+                return Some(u32::MAX);
+            }
+            let text = value.as_str()?;
+            let filters = self.filters.get_or_init(Default::default);
+            let mut choices = filters.choices.borrow_mut();
+            if let Some(&index) = choices.get(text) {
+                return Some(index);
+            }
+            let index = filters
+                .ops
+                .push(Op::from((self.parse)(plan, binding, value)?)?)?;
+            choices.insert(Box::from(text), index);
+            return Some(index);
+        }
         let parse = || {
             let decl = match value {
                 Value::Option(None) if id == crate::vocab::StyleId::Animation as u16 => {
@@ -156,21 +180,6 @@ impl PaintRows {
                 Value::Option(None) => Declaration::Clear,
                 _ => (self.parse)(plan, binding, value)?,
             };
-            if preview_filter(id) {
-                return match decl {
-                    Declaration::Paint(PaintOp {
-                        field: PaintField::ForegroundBlur,
-                        value: PaintValue::Points(bits),
-                        ..
-                    }) => Some((f32::from_bits(bits) + 0.0).to_bits()),
-                    Declaration::Shadows(_) | Declaration::EmptyShadow => {
-                        let idx = self.dynamic_ops.push(Op::from(decl)?)?;
-                        (idx < 0x7fff_ffff).then_some(idx | 0x8000_0000)
-                    }
-                    Declaration::Clear => Some(u32::MAX),
-                    _ => None,
-                };
-            }
             self.dynamic_ops.push(Op::from(decl)?)
         };
         let mut cache = self.cache.borrow_mut();
