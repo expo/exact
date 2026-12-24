@@ -114,6 +114,8 @@ pub struct Sites {
     pub split_read: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
+    /// First field with inline atoms, for host admission.
+    pub atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
@@ -433,6 +435,7 @@ impl Sites {
             mouse_detail: None,
             split_read: None,
             share_paths: Default::default(),
+            atoms: None,
             backdrop: None,
             svg_filters: Default::default(),
             frame_sizing: Default::default(),
