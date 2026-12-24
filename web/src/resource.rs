@@ -10,7 +10,7 @@ use crate::tx_opt::is_unconditional_static_keep as keep_static;
 use crate::{active, census::Census, plan::Plan, projection::Page, routes::plain_link};
 use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::{NodeType, PropId, StyleId};
-use exact_plan::{ArmsId, BindingKind, Code, NodesId, Value};
+use exact_plan::{ArmsId, BindingKind, Code, NodesId};
 type Checked<T> = Result<T, String>;
 #[path = "range-rows.rs"]
 pub(crate) mod range_rows;
