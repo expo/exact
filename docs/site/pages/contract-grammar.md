@@ -1104,7 +1104,7 @@ The web compiler selects a script for the page’s actions and [state-bound attr
 
 - An action cannot send and assign the same mutation. Move the assignment to a separate action.
 - A route screen’s `resource` cannot read the screen’s own state. Pass a query parameter or filter the results locally.
-- Expressions that run in the browser cannot call `sin`, `cos`, `formatDecimal`, `elementFromPoint`, `elementsFromPoint` or `sharedFiles`. In an action, use `frame`, `measure` or `rangeFrame` to [measure elements](geometry.md#the-functions).
+- Expressions that run in the browser cannot call `formatDecimal`, `elementFromPoint`, `elementsFromPoint` or `sharedFiles`. In an action, use `frame`, `measure` or `rangeFrame` to [measure elements](geometry.md#the-functions).
 
 ### Compile limits
 
@@ -1408,6 +1408,8 @@ Native hosts always supply `none` for `relatedTarget` and refuse reads of `withi
 | `keydown` | A field, a `main` or a focusable element | `key: string` | `KeyboardEvent` | All five |
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All five |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All five |
+
+Android accepts these events and does not send them.
 
 `keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. Linux accepts these events on fields and on `main`, not on a `view` with `tabindex`.
 
