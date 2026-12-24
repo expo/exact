@@ -236,7 +236,17 @@ fn corpus_in_tree_schema_library_tracks_origin_and_rewrites_lazy_trap() {
     for lookup in ["all[name]", "fn[__getOwnPropNames(fn)[0]]"] {
         assert!(built.bundle_mjs.contains(lookup), "missing {lookup}");
     }
-    exact_js_ts_build::compile_to_ibc(&built).unwrap();
+    let ibc = exact_js_ts_build::compile_to_ibc(&built).unwrap();
+    assert!(ibc.starts_with(b"IBC0"));
+    let [esm, manifest, bytes] = run_driver(serde_json::json!({
+        "app_dir": dir, "contract_dts": dts, "sources": sources,
+        "dep_root": dep_root, "dev": false, "skip_typecheck": false,
+        "stateless_native": true
+    }))
+    .unwrap();
+    assert_eq!(bytes, hex(&ibc));
+    assert_eq!(esm, &*built.bundle_mjs);
+    assert_eq!(manifest, built.manifest_json);
     assert!(built
         .manifest
         .modules
@@ -1349,4 +1359,30 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
     assert!(hex.starts_with("58534331"));
     let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
     assert_eq!(manifest["runtime_keys"]["app"], 3);
+}
+
+#[test]
+fn seeded_view_comparison_keeps_shared_output() {
+    if resolve_tools_or_skip("view comparison").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.ts"),
+        r#"export function run(a: unknown) {
+            return ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
+        }"#,
+    )
+    .unwrap();
+    let mut request = serde_json::json!({
+        "app_dir": app.path(), "sources": ["run"],
+        "contract_dts": "export type TypeScriptSources = {run: typeof import('./app').run};",
+        "dev": false, "skip_typecheck": false
+    });
+    let shared = run_driver(request.clone()).unwrap();
+    assert!(shared[0].contains(".constructor.name"));
+    assert!(shared[2].starts_with("49424330"));
+    request["stateless_native"] = true.into();
+    let native = run_driver(request).unwrap();
+    assert_eq!(native, shared);
 }

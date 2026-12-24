@@ -183,18 +183,15 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     for node in nodes.iter() {
         let span = match node.kind() {
             AstKind::StaticMemberExpression(m) if !matches!(scope, Scope::Segment) => {
-                if m.property.name == "constructor" && matches!(scope, Scope::Confined) {
-                    if member_read(&built.semantic, node.id()) {
-                        locals
-                            .constructor_reads
-                            .insert(m.property.span.start as usize);
+                if m.property.name == "constructor" {
+                    let start = m.property.span.start as usize;
+                    if view_comparison(&built.semantic, m).is_some() {
+                        locals.view_comparisons.insert(start);
+                    } else if matches!(scope, Scope::Confined)
+                        && member_read(&built.semantic, node.id())
+                    {
+                        locals.constructor_reads.insert(start);
                     }
-                } else if m.property.name == "constructor"
-                    && view_comparison(&built.semantic, m).is_some()
-                {
-                    locals
-                        .view_comparisons
-                        .insert(m.property.span.start as usize);
                 }
                 if m.property.name == "crypto" && m.object.is_specific_id("globalThis") {
                     crypto_probe(&built.semantic, node.id(), &mut locals);
@@ -210,9 +207,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                     classify(&member.expression, known, 0),
                     Some(Fact::Index | Fact::Name(_))
                 ) && !(typescript && in_merged(&built.semantic, node.id()))
-                    || matches!(scope, Scope::Module)
-                        && !typescript
-                        && record_lookup(&built.semantic, member, &mut locals).is_some()
+                    || !typescript && record_lookup(&built.semantic, member, &mut locals).is_some()
                 {
                     locals.safe_brackets.insert(member.span.end as usize);
                 } else if matches!(scope, Scope::Confined) {
