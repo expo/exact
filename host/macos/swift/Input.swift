@@ -117,7 +117,9 @@ extension SessionView {
       return
     } else if hit is NSTextField || hit is NSTextView {
       currentCursor = .iBeam
-    } else if let box = hit as? SceneBoxView, box.isPressable && !box.isDisabled {
+    } else if let box = hit as? SceneBoxView,
+      sequence(first: box, next: \.enclosingBox).first(where: \.isPressable)?.isDisabled == false
+    {
       currentCursor = .pointingHand
     } else {
       currentCursor = .arrow
