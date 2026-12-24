@@ -432,8 +432,11 @@ pub(super) fn share<'a>(
             .statements
             .iter()
             .filter(|s| moves(s))
-            // A moved statement takes its line break along.
-            .map(|s| s.start..s.end + usize::from(activation.source[s.end..].starts_with('\n')))
+            // A moved statement takes the line breaks after it along.
+            .map(|s| {
+                let rest = &activation.source[s.end..];
+                s.start..s.end + rest.len() - rest.trim_start_matches('\n').len()
+            })
             .collect();
         let body = splice(
             &activation.source,
