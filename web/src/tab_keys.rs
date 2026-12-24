@@ -23,6 +23,7 @@ pub(crate) enum Keys {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Script {
     pub(crate) keys: Option<Keys>,
+    pub(crate) press: bool,
     /// Close an automatic menu popover when Tab leaves it.
     pub(crate) menu: bool,
     pub(crate) fieldset: bool,
@@ -78,7 +79,9 @@ struct Owner {
 }
 
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
-    if !crate::plan::has_prop(plan.bindings.iter(), PropId::AccessibilityRole) {
+    if !crate::plan::has_prop(plan.bindings.iter(), PropId::AccessibilityRole)
+        && !crate::plan::has_prop(plan.bindings.iter(), PropId::AccessibilityElementsHidden)
+    {
         return Selection::default();
     }
     let mut lists = BTreeMap::new();
@@ -91,6 +94,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     }
     let mut guarded = plan.unselected();
     guarded.facts.route_arms = (!arms.is_empty()).then_some(arms);
+    let press = crate::press_keys::selected(&guarded);
     for (id, node) in plan.nodes.iter().enumerate() {
         let button = node.node_type == NodeType::Control as u8
             || node.node_type == NodeType::Pressable as u8;
@@ -295,10 +299,11 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             });
         }
     }
-    let script = (keys.is_some() || menu).then_some(Script {
+    let script = (keys.is_some() || menu || press).then_some(Script {
         keys,
         menu,
         fieldset,
+        press,
     });
     Selection { script, authored }
 }
@@ -389,6 +394,9 @@ fn menu_listener(root: &str) -> String {
 fn install(script: Script, fragment: bool) -> String {
     let root = if fragment { "r" } else { "document" };
     let mut out = String::new();
+    if script.press {
+        out.push_str(&crate::press_keys::install(root));
+    }
     if script.menu {
         out.push_str(&menu_listener(root));
     }
