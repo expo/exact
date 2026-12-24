@@ -416,6 +416,7 @@ grow = [
   [156, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
   [30, "Split web pages remember the focused control while the router loads so Back restores the right link even when static rows share a key or another link interrupts navigation."],
   [28, "Draw live routes and areas below tappable prices on the web. Install a local MapLibre view with an app-supplied style."],
+  [169, "Run `on failed` handlers of mutations on the web once for each accepted failure, and keep the error with its send so that a retry cannot replace it."],
 ]
 
 [[piece]]
@@ -561,6 +562,7 @@ grow = [
   [14, "The command that creates or installs a local module checks the app's manifest through the handle that locks it and replaces it by a rename, which is what lets app authors use it on Windows."],
   [7, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [34, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
+  [49, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
 ]
 
 [[piece]]
@@ -1532,6 +1534,7 @@ grow = [
   [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [38, "An iOS editor can pull the keyboard down from inside a short or scrolling textarea and reverse the drag without losing the caret."],
   [11, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
+  [46, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
 ]
 
 [[piece]]
@@ -1610,6 +1613,7 @@ grow = [
   [162, "Apple: these lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
   [158, "Hostless tests catch a lost key when focus moves before a reply arrives."],
   [1, "Let `exact why` explain test ids that look like another session's ticket. Look up the whole subject as a mounted test id before refusing a ticket from another session."],
+  [24, "Authored tests for apps with origin collections share one compilation across cases and reloads while each case opens its own store."],
 ]
 
 [[piece]]
@@ -2405,6 +2409,7 @@ grow = [
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [164, "Native apps can size and position views through shared components and filtered rows, preserve safe-area and percentage sizing and locate invalid calculations before launch."],
   [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
+  [130, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
 ]
 
 [[piece]]
