@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {countDoors} from './route-loading/literal-browser.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 function exercise(fixture, run) {
@@ -798,6 +799,83 @@ component App:
       if (exact.capabilities[1]) reply(exact.capabilities[1], 'new');
       return [exact.work.map(r => new URL(r.url).pathname), stale, document.querySelector('[data-testid=detail]').textContent];
     })).toEqual([['/detail/one', '/detail/two'], 'Cancelled', 'two / new']);
+  });
+}, 30000);
+
+test('a split route uses its own list arguments after request navigation', async () => {
+  const source = `routes nav:
+  home "/" render=request
+  other "/other" render=request
+  notfound render=build
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button "Add" press=add
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        Badge(paths=["First path", "First end"], count=n)
+        Badge(paths=["First path", "First end"], count=n)
+      else:
+        link "Home" href="/"
+        Badge(paths=["Second path", "Second end"], count=n)
+        Badge(paths=["Second path", "Second end"], count=n)
+
+component Badge(paths: string[], count: number):
+  view:
+    text \`\${first(paths) ?? ""} \${count}\`
+`;
+  await exerciseSource(source, [[]], async (page, {click}) => {
+    await page.addInitScript(countDoors);
+    await page.goto('https://app.test/');
+    await page.waitForFunction(() => self.doors > 0);
+    const follow = async (link, back) => {
+      await page.getByRole('link', {name:link}).click();
+      await page.getByRole('link', {name:back}).waitFor();
+    };
+    await follow('Other', 'Home');
+    await click('Add');
+    expect(await page.getByText('Second path 1', {exact:true}).count()).toBe(2);
+    await follow('Home', 'Other');
+    expect(await page.getByText('First path 1', {exact:true}).count()).toBe(2);
+  });
+}, 30000);
+
+test('a split route reads the fields kept for each folded derive', async () => {
+  const source = `type Pair = { a: string, b: string }
+type Book = { pair: Pair, content: string }
+routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+component App:
+  state n = 0
+  derive book = Book(pair=Pair(a="First", b="Second"), content="${'x'.repeat(1250)}")
+  derive d0 = book.pair
+  derive d1 = d0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button \`\${d0.a} \${n}\` press=add
+      if top(nav).name == "home":
+        link d0.a href=path("other")
+      elif top(nav).name == "other":
+        text \`\${d1.b} \${n}\` testId="other"
+`;
+  await exerciseSource(source, [[]], async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name: 'First'}).click();
+    await page.getByTestId('other').waitFor();
+    await click('First 0');
+    await show('First 1');
+    expect(await page.getByTestId('other').innerText()).toBe('Second 1');
   });
 }, 30000);
 
