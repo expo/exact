@@ -5,6 +5,8 @@ function watchCaret(n){
   const start=()=>{n._caret=caretView(n);caretResize.observe(n);};
   n.addEventListener('focus',start);
   n.addEventListener('blur',()=>{caretResize.unobserve(n);n._caret=null;});
+  // Browsers move the text themselves while they wrap it anew. A scroll that
+  // comes with a new size is therefore not taken for one by the user.
   n.addEventListener('scroll',()=>{
     const seen=n._caret;
     if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)n._caret=caretView(n);
@@ -27,7 +29,7 @@ function caretLine(n,{mirror}){
   return line&&[(line.top-box.top)/scale,line.height/scale];
 }
 function keepCaret(n){
-  if(!n.isConnected)caretResize.unobserve(n);
+  if(!n.isConnected){caretResize.unobserve(n);n._caret=null;}
   if(!n.clientHeight)return;
   const seen=n._caret,view=caretView(n);
   if(seen&&!n.readOnly&&(seen.mirror.style.cssText!==view.mirror.style.cssText||seen.height!==view.height)&&n.scrollHeight>view.height){

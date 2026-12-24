@@ -986,15 +986,17 @@ impl Hooks {
         } else {
             String::new()
         };
+        let caret = pick(
+            self.caret,
+            crate::events::compact_script(include_str!("control/caret.js")),
+        );
         #[rustfmt::skip]
         let script = [
             pick(self.range_reader, include_str!("range-number.js")),
             &self.text_writer_script(),
             &choices,
             pick(live_helper, "function controlLive(n){return !n._retired&&n.isConnected&&r.contains(n);}"),
-            // A scroll that comes with a new size is not taken for the user's: browsers move the text
-            // themselves as they wrap it anew.
-            pick(self.caret, include_str!("control/caret.js")),
+            &caret,
             &editor,
             &hold_helper,
             pick(self.range_cancel || self.text && self.change, "function controlNextEdit(){this._edit=(this._edit||0)+1;this._cancel=undefined;}"),
