@@ -19,6 +19,7 @@ const PKG: &str = "org.exact.bidiprobe";
 const BIDI_PROBE_APP: &str = r##"
 component App:
   state draft = ""
+  state limit = -1
   state edits = 0
   state firstEdit = ""
   state ends = 0
@@ -44,10 +45,13 @@ component App:
     edits = edits + 1
   action serverUpdate:
     draft = "مرحبا Exact 99 שלום"
+  action limitDraft:
+    draft = ""
+    limit = 2
   view:
     column width="100%" height="100%" background-color="#f8fafc" padding=24 gap=16:
       text "BiDi Probe" role="heading" aria-level=1 font-size=22 testId="bidi-hdr"
-      input value=draft input=onEdit compositionend=finish submit=submitWord autocapitalize="none" placeholder="BiDi" aria-label="BiDi field" width=300 height=56 background-color="#ffffff" testId="bidi-field"
+      input value=draft input=onEdit maxlength=limit compositionend=finish submit=submitWord autocapitalize="none" placeholder="BiDi" aria-label="BiDi field" width=300 height=56 background-color="#ffffff" testId="bidi-field"
       button press=serverUpdate width=240 height=52 background-color="#e2e8f0" testId="btn-update":
         text "Server Update"
       text `State | v=${draft} | n=${edits} | first=${firstEdit}` font-size=16 testId="bidi-state"
@@ -55,6 +59,8 @@ component App:
       text order testId="order"
       input value=saved compositionend=finish blur=onBlur aria-label="Word" width=300 height=48
       button "Hold" press=hold testId="hold"
+      button press=limitDraft testId="btn-limit":
+        text "Limit draft"
 "##;
 
 const INSTRUMENTATION_KT: &str = r##"
@@ -381,6 +387,69 @@ class BidiProbeInstrumentation : Instrumentation() {
                 expectEnd(14, submitted + "字", "字")
                 expectEdit(submitted + "字", 12, "replacement must flush once")
             }
+            if (errors.isNotEmpty()) return reportErrors()
+            onUi {
+                val button = checkNotNull(node(canvas, "btn-limit")).first
+                check(canvas.accessibilityNodeProvider.performAction(button, AccessibilityNodeInfo.ACTION_CLICK, null))
+            }
+            val previousEdits = if (android.os.Build.VERSION.SDK_INT >= 34) 12 else 11
+            val previousEnds = previousEdits + 2
+            await(::state) { it.startsWith("State | v= | n=$previousEdits") && onUi { edit.text.isNullOrEmpty() } }
+            onUi {
+                val conn = keyboard()
+                for (word in listOf("n", "ni", "nihao")) {
+                    check(conn.setComposingText(word, 1))
+                    val text = checkNotNull(edit.text)
+                    check(text.toString() == word && BaseInputConnection.getComposingSpanStart(text) == 0)
+                }
+                check(conn.commitText("你好啊", 1))
+            }
+            expectEdit("你好", previousEdits + 1, "wrong limited commit")
+            expectEnd(previousEnds + 1, "你好", "你好")
+            expectComposition("你好", 2, false, "wrong limited text or selection")
+            onUi {
+                val conn = keyboard()
+                check(conn.setSelection(0, 2))
+                check(conn.setComposingText("hello", 1))
+                check(edit.text.toString() == "hello")
+                check(conn.finishComposingText())
+            }
+            expectEdit("he", previousEdits + 2, "wrong swipe commit")
+            expectEnd(previousEnds + 2, "he", "he")
+            expectComposition("he", 2, false, "wrong swipe text or selection")
+            onUi {
+                val conn = keyboard()
+                check(conn.setSelection(0, 2) && conn.commitText("a", 1))
+            }
+            expectEdit("a", previousEdits + 3, "wrong replacement")
+            onUi {
+                val conn = keyboard()
+                check(conn.setComposingText("world", 1) && conn.deleteSurroundingText(1, 0))
+                check(edit.text.toString() == "world")
+                check(conn.finishComposingText())
+            }
+            expectEdit("wo", previousEdits + 4, "lost the limit after an edit beside the composition")
+            expectEnd(previousEnds + 3, "wo", "wo")
+            onUi {
+                val conn = keyboard()
+                check(conn.setSelection(0, 2) && conn.setComposingText("later", 1))
+                edit.clearFocus()
+            }
+            expectEdit("la", previousEdits + 5, "delivered an unlimited composition on blur")
+            expectEnd(previousEnds + 4, "la", "la")
+            onUi {
+                edit.requestFocus()
+                val text = Bundle()
+                text.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "paste")
+                check(edit.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
+            }
+            expectEdit("pa", previousEdits + 6, "lost the limit on text set through accessibility")
+            onUi {
+                val conn = keyboard()
+                check(conn.setSelection(1, 2) && conn.setComposingText("bcd", 1))
+                check(conn.setComposingRegion(0, 1) && conn.finishComposingText())
+            }
+            expectEdit("pb", previousEdits + 7, "deleted text from before the composition")
             if (errors.isNotEmpty()) return reportErrors()
             results.putString("final_state", finalState)
             results.putString("status", "ok")
@@ -732,7 +801,9 @@ fn repackage_instrumented_apk(
             kt_sources.push(kt_root.join("fields/Composition.kt"));
             continue;
         }
-        if name == "ExactFieldHost.kt" {
+        if name == "FieldLengthStub.kt" {
+            fs::copy(kt_root.join("fields/FieldLength.kt"), &dst).expect("copy field limits");
+        } else if name == "ExactFieldHost.kt" {
             let orig = fs::read_to_string(&path).expect("read ExactFieldHost.kt");
             let content = match mutate_field_host {
                 Some(f) => f(&orig),
