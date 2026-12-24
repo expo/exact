@@ -418,6 +418,8 @@ grow = [
   [28, "Draw live routes and areas below tappable prices on the web. Install a local MapLibre view with an app-supplied style."],
   [169, "Run `on failed` handlers of mutations on the web once for each accepted failure, and keep the error with its send so that a retry cannot replace it."],
   [165, "A single-stack web app can slide between adjacent visits while releasing the departing page, preserving focus and scroll at repeated URLs and keeping rapid navigation in order."],
+  [36, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
+  [257, "Web activation keeps drafts, focus and early actions with their controls when live page facts change branches or reorder keyed rows."],
 ]
 
 [[piece]]
@@ -1539,6 +1541,7 @@ grow = [
   [46, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
   [353, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
   [32, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
+  [3, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
 ]
 
 [[piece]]
@@ -3524,6 +3527,7 @@ grow = [
   [12, "Track changes to the reporting axis in the existing layout flags (LLP 1172.002 E7)."],
   [2, "Carry the host’s local list margin with the controller allocation (LLP 1263.004 D6)."],
   [7, "Android previews use the natural image ratio when a percentage height has no definite basis."],
+  [7, "Native text-transform: capitalize finds words as browsers do, so an app shows Don't rather than Don'T."],
 ]
 
 [[piece]]
@@ -3778,6 +3782,7 @@ grow = [
   [6, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
   [1, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
   [45, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
+  [95, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
 ]
 
 [[piece]]
