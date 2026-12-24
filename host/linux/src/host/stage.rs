@@ -92,6 +92,7 @@ where
             dark: self.dark,
             #[cfg(feature = "web-links")]
             dark: self.scheme.unwrap_or(self.dark),
+            window: self.windowed,
             #[cfg(feature = "contrast")]
             contrast: self.contrast,
             ..Default::default()
@@ -418,6 +419,7 @@ where
             links,
             platform,
         )?;
+        host.windowed = true;
         #[cfg(feature = "place")]
         {
             host.place = place;

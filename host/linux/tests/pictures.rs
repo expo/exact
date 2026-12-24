@@ -381,10 +381,10 @@ fn current_color_follows_each_image_through_a_change_of_ink() {
     };
     drawn.borrow_mut().next = Some(picture([GREY; 8]));
     let pair = Some([0x2222_22ff, 0xeeee_eeff]);
-    assert_eq!(at(&mut host, 0, 0), 0x80_8080);
+    assert_eq!(at(&mut host, 0, 0), 0xff_0000);
     assert_eq!(ink(&host), [Some([0xff00_00ff; 2]), pair, None]);
     host.key(Key::Named("x")).unwrap();
-    assert_eq!(at(&mut host, 0, 0), 0x80_8080);
+    assert_eq!(at(&mut host, 0, 0), 0x00_00ff);
     assert_eq!(ink(&host), [Some([0x0000_ffff; 2]), pair, None]);
 }
 
@@ -475,4 +475,28 @@ fn native_picture_resolves_roles_in_the_images_scope() {
     assert_eq!(pixels(&host), [red, blue, black, red]);
     host.key(Key::Named("x")).unwrap();
     assert_eq!(pixels(&host), [red, blue, black, black]);
+}
+
+#[test]
+#[cfg(feature = "smooth-pictures")]
+fn a_resized_mask_keeps_one_ink_at_its_soft_edge() {
+    let (mut host, _) = boot(
+        r##"component App
+  view
+    column
+      image "dot" width=5 height=1 object-fit="fill" -exact-tint-color="#00ff0080"
+      image "dot" width=5 height=1 object-fit="fill"
+"##,
+    );
+    host.smooth_pictures_with(Box::new(|_| {
+        Some(Picture {
+            width: 2,
+            height: 1,
+            pixels: vec![0xff00_00ff, 0x0000_ff00],
+        })
+    }));
+    let frame = host.frame().unwrap();
+    let row = |y| [0, 2, 4].map(|x| frame.pixel(x, y).unwrap() & 0xff_ffff);
+    assert_eq!(row(0), [0x7f_ff7f, 0xbf_ffbf, 0xff_ffff]);
+    assert_eq!(row(1), [0xff_0000, 0xff_7f7f, 0xff_ffff]);
 }

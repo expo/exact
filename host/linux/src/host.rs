@@ -265,6 +265,7 @@ pub struct Host<
     pub(crate) engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
     #[cfg(all(target_os = "linux", feature = "signed-live"))]
     pub(crate) delivery: Option<mount::Request>,
+    windowed: bool,
     #[cfg(feature = "contrast")]
     contrast: Option<crate::paint::Contrast>,
     /// A select whose list should open.

@@ -8,7 +8,7 @@
 use crate::font;
 use crate::frame::{faded, inner, pixel, Clip, Frame, Picture, Radii, Rect, SQUARE};
 use crate::navigation::Navigation;
-use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
+use exact_core_engine::TerminalCompanion;
 use exact_scene::scroll_rows::ScrollRows;
 use exact_scene::text::{
     line_offer,
@@ -697,19 +697,11 @@ fn node<'scene, const HARDWARE: bool>(
         let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
         let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
         let clip = grid.clip(from.clip);
-        let tint = meta.and_then(|m| palette.tint(m, label_ink));
+        let tint = meta.and_then(|m| palette.tint(m.tint, m.tint_role));
+        let tinted = tint.map(|ink| picture.tinted(ink));
+        let picture = tinted.as_ref().unwrap_or(picture);
         out.frame
-            .blit(picture, dest, mask, clip, from.sampling, |sample| {
-                let Some(ink) = tint else {
-                    return faded(sample, alpha);
-                };
-                // Most tints are opaque, and then the ink takes the picture's own alpha.
-                let coverage = match ink & 255 {
-                    255 => sample & 255,
-                    own => ((sample & 255) * own + 127) / 255,
-                };
-                faded((ink & !255) | coverage, alpha)
-            });
+            .blit(picture, dest, mask, clip, alpha, from.sampling);
     }
     #[cfg(feature = "artwork")]
     if alpha != 0 && (source.is_some() || kind == Kind::Svg) {
@@ -1203,9 +1195,11 @@ fn face<const HARDWARE: bool>(
         Kind::Field => {
             finish::<HARDWARE>(frame, batch, native);
             let meta = view.companion.node(id);
-            // An idle field over a native surface keeps the author's box, also when the
-            // presenter declines its label. An editor needs a ground for its caret.
-            if native_field.is_none() || flags & flag::FIELDBARE == 0 {
+            // An idle field in a window keeps the author's box, also when the presenter
+            // declines its label. An editor needs a ground for its caret.
+            let idle = view.focus != Some(id) && view.caret != Some(id);
+            let own = native_field.is_some() || idle && palette.window;
+            if !own || flags & flag::FIELDBARE == 0 {
                 draw_face(frame, SQUARE);
             }
             let padding = [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD];

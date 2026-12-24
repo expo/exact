@@ -14,6 +14,14 @@ pub struct Contrast {
     pub highlight_text: u32,
 }
 
+impl Contrast {
+    /// Text keeps the role of a link. Any other text has the one text colour.
+    fn text_role(self, role: exact_scene::ColourRole) -> Option<u32> {
+        use exact_scene::ColourRole::{Link, LinkText};
+        matches!(role, Link | LinkText).then_some(self.link)
+    }
+}
+
 /// A part of a control that the painter colours itself.
 #[derive(Clone, Copy)]
 pub enum Tone {
@@ -29,6 +37,8 @@ pub enum Tone {
 pub struct Palette {
     pub(crate) dark: bool,
     pub(crate) styled: bool,
+    /// The app has a window of the desktop, not the basic panel.
+    pub(crate) window: bool,
     pub(crate) accent: Option<[u32; 2]>,
     pub(crate) caret: Option<[u32; 2]>,
     pub(crate) system_accent: Option<u32>,
@@ -141,14 +151,19 @@ impl Palette {
         pair[usize::from(self.dark)]
     }
 
-    /// The colour that replaces a picture's own, when the author tints it. The system's
-    /// high contrast colours replace a literal one with the text around the picture.
-    pub(super) fn tint(self, meta: &TerminalNodeMeta, text: impl Fn() -> u32) -> Option<u32> {
-        let role = |id: u8| self.role(exact_scene::ColourRole::of(id.into())?);
-        let literal = |pair| self.contrast().map_or_else(|| self.pick(pair), |_| text());
-        meta.tint
-            .map(literal)
-            .or_else(|| meta.tint_role.and_then(role))
+    /// The colour that fills a picture's shape. High contrast shows a tint in the colour
+    /// that it gives to text.
+    pub(super) fn tint(self, pair: Option<[u32; 2]>, role: Option<u8>) -> Option<u32> {
+        let role = role.and_then(|id| exact_scene::ColourRole::of(id.into()));
+        match self.contrast() {
+            Some(c) if pair.is_some() || role.is_some() => {
+                Some(role.and_then(|role| c.text_role(role)).unwrap_or(c.text))
+            }
+            Some(_) => None,
+            None => pair
+                .map(|pair| self.pick(pair))
+                .or_else(|| self.role(role?)),
+        }
     }
 
     // Scene role indices are one-based. A literal color has no role.
@@ -173,9 +188,7 @@ impl Palette {
 
     pub fn text_ink(self, scene: &Snapshot, id: u32) -> Option<u32> {
         if let Some(c) = self.contrast() {
-            use exact_scene::ColourRole::{Link, LinkText};
-            let (row, _) = scene.row::<exact_scene::ColourRoles>(id)?;
-            return matches!(row.text, Link | LinkText).then_some(c.link);
+            return c.text_role(scene.row::<exact_scene::ColourRoles>(id)?.0.text);
         }
         scene
             .row::<exact_scene::ColourRoles>(id)

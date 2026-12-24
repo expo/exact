@@ -481,6 +481,7 @@ mod glass {
 }
 
 #[test]
+#[cfg(not(feature = "native-fields"))]
 fn bare_search_keeps_its_text_and_caret_on_the_authored_ground() {
     use exact_linux::paint::{paint_native, Surface, View};
     use std::collections::HashMap;

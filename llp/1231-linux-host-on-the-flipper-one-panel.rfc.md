@@ -138,8 +138,8 @@ These are the system interface's own rules, from its guide to writing an app (`d
     Check every cell on both axes (`seeded_physical_clicks_hit_the_painted_cell`).
     The panel uses one physical pixel per layout unit.
     A CPU presenter can draw an inactive field through its label painter.
-    Match its default fill and ink to the canvas. On a native surface a
-    bare field keeps the author's box even if the presenter declines the
+    Match its default fill and ink to the canvas. In a window a bare
+    field keeps the author's box even if the presenter declines the
     inactive label. The basic panel keeps its one-pixel frame. Preserve
     the inset, clip, placeholder colour, typed spaces and password mask.
     A focused field keeps its editor face so the focus edge and caret
@@ -224,9 +224,10 @@ These are the system interface's own rules, from its guide to writing an app (`d
   Resolve each image's tint in its local colour scheme. A named role
   follows the active palette. `currentColor` uses the computed text
   colour or defaults to `CanvasText`. Mask the tint with the source
-  alpha before applying inherited opacity. In high contrast, a literal
-  tint gives way to the text colour around the image. Other uses of the
-  same picture keep their own colours. Drawing a picture directly with
+  alpha before applying inherited opacity. High contrast shows a tint
+  in the colour that it gives to text: a link keeps its role, and every
+  other tint takes the text colour. Other uses of the same picture keep
+  their own colours. Drawing a picture directly with
   `Frame::picture` preserves its supplied pixels.
 
 - **D10. A keyboard to type on.**

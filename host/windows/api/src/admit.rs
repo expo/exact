@@ -162,7 +162,6 @@ const ONLY: &[(&[NodeType], &[StyleId])] = {
         ),
         (&[Pressable, Control, TextInput], &[StyleId::Appearance]),
         (&[TextInput], &[StyleId::PlaceholderColor]),
-        // A tint colours a symbol. It leaves a picture alone, as on the web.
         (&[Image], &[StyleId::ObjectFit, StyleId::TintColor]),
         (
             &[Svg],

@@ -331,6 +331,17 @@ pub struct Picture {
     pub pixels: Vec<u32>,
 }
 
+impl Picture {
+    /// The picture's shape filled with `ink`.
+    pub(crate) fn tinted(&self, ink: u32) -> Self {
+        let fill = |rgba| (ink & !255) | (((rgba & 255) * (ink & 255) + 127) / 255);
+        Self {
+            pixels: self.pixels.iter().copied().map(fill).collect(),
+            ..*self
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) enum Sampling {
     #[default]
@@ -654,8 +665,7 @@ impl Frame {
     /// Draw `picture` over `rect`, each of the rectangle's pixels taking the picture's
     /// pixel nearest it: a picture the size of its box is drawn pixel for pixel.
     pub fn picture(&mut self, picture: &Picture, rect: Rect, clip: Clip) {
-        let nearest = Sampling::Nearest;
-        self.blit(picture, rect, &[], clip, nearest, std::convert::identity);
+        self.blit(picture, rect, &[], clip, 255, Sampling::Nearest);
     }
 
     pub(crate) fn blit(
@@ -664,8 +674,8 @@ impl Frame {
         dest: Rect,
         mask: &Mask,
         clip: Clip,
+        alpha: u32,
         sampling: Sampling,
-        ink: impl Fn(u32) -> u32,
     ) {
         let (w, h) = (src.width as usize, src.height as usize);
         if w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len()) {
@@ -678,7 +688,9 @@ impl Frame {
                 if dest.is_empty() {
                     return;
                 }
-                return self.smooth(src, dest, mask, clip, |pixel, rgba| blend(pixel, ink(rgba)));
+                return self.smooth(src, dest, mask, clip, |pixel, rgba| {
+                    blend(pixel, faded(rgba, alpha))
+                });
             }
             _ => {}
         }
@@ -687,7 +699,7 @@ impl Frame {
             let samples = &src.pixels[src_y * w..][..w];
             for (dx, pixel) in ((x - dest.x) as usize..).zip(row) {
                 let src_x = if w == width { dx } else { dx * w / width };
-                blend(pixel, ink(samples[src_x]));
+                blend(pixel, faded(samples[src_x], alpha));
             }
         });
     }
