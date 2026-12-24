@@ -127,7 +127,7 @@ On each border side, an `includes()` condition can choose between two literal co
 
 Android checks a colour read from a literal record initializer at the binding. If the initial value of an open colour cannot be read at mount, clear that declaration and report the error in the journal. The activity can still mount the view and apply a later valid value.
 
-Android links a system colour that reaches an open style through state. Follow the assigning action through each component use, including arguments bound by the caller and those supplied by the handler.
+Android links a system colour that reaches an open style through state. Follow the assigning action through each component use, including arguments bound by the caller and those supplied by the handler. An argument can supply a label or a length token. Link only values the colour reader accepts so one unrelated argument cannot remove the product’s style reader.
 
 Android products resolve `currentcolor` and `unset` on open border colours before trying sRGB. Both can follow the text colour, even when identical conditional branches leave only one value or a shorthand omits the colour. With no text colour, the scene supplies the `CanvasText` role. With a fixed text colour, the border needs no palette (`android_list_borders`).
 

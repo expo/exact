@@ -21,11 +21,16 @@ pub(crate) fn open_roles(
                 || plan
                     .theme
                     .iter()
-                    .any(|row| plan.str(row.name).eq_ignore_ascii_case(word))
+                    .any(|row| row.kind == 0 && plan.str(row.name).eq_ignore_ascii_case(word))
                 || word.starts_with("-exact-platform-color(")
             {
                 let value = Value::str(word);
-                result = result.and_then(|_| arm(&value, parse(plan, binding, &value)?));
+                // Handler arguments can include labels and other non-colour strings.
+                if let Some(decl) = parse(plan, binding, &value) {
+                    if !matches!(decl, Declaration::Invalid(_)) {
+                        result = result.and_then(|_| arm(&value, decl));
+                    }
+                }
             }
         });
         result?;

@@ -796,3 +796,27 @@ component App:
         assert_eq!(links.contains("caret_role("), device, "{source}");
     }
 }
+
+#[test]
+fn android_open_colour_skips_unreadable_action_arguments() {
+    for word in ["gap", "-exact-platform-color(unknown)"] {
+        let source = format!(
+            r##"theme:
+  gap = "8px"
+
+component App:
+  state ink = "#abc"
+  action set(next: string, label: string):
+    ink = next
+  view:
+    column background-color=ink:
+      button "Change" press=set("#123", "{word}")
+      button "Reset" press=set("AccentColor", "reset")
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let links = exact_core_link::emit_android(&plan).unwrap();
+        assert!(links.contains("PaintField::Background, "), "{word}");
+        assert!(links.contains("parse_scalar_open_with::<true>"), "{word}");
+    }
+}
