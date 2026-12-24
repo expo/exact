@@ -50,7 +50,7 @@ pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
             |id: u32| crate::resource::sources::platform(plan, &plan.resources[id as usize]);
         // A local can read a client fact through a prop, or through the
         // item or index of a loop whose subject reads that fact.
-        for (local, inputs) in [(false, placement(plan)), (true, init)] {
+        for (local, inputs) in [(false, placement(plan).collect()), (true, init)] {
             view_inputs(plan, inputs, true, |op, id| {
                 match op {
                     Opcode::LoadSlot if plan.slots[id as usize].persist => {
