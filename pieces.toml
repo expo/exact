@@ -447,6 +447,7 @@ grow = [
   [16, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
   [40, "Web apps keep drafts, focus and selection with their keyed controls across startup and retries, initialize components from the first accepted sample and deliver early actions once with their original arguments."],
+  [79, "Translated web pages and embedded views keep their language and reading direction in sync with the text on screen."],
 ]
 
 [[piece]]
@@ -1607,6 +1608,9 @@ grow = [
   [62, "A label or paragraph in a font with a line gap measures and draws at the font's ascent, descent and gap, as it does with an authored line height, and an app without its own fonts links none of it."],
   [6, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
   [16, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
+  [129, "Lets a phone app send chosen saved states to its watch app, and lets the watch app take each one in a single turn when it can hold it."],
+  [2, "A full swipe keeps Delete visible until the write finishes or the next horizontal drag dismisses it."],
 ]
 
 [[piece]]
@@ -2516,6 +2520,7 @@ grow = [
   [106, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [140, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [219, "The core keeps the text of password fields out of the turn record on every way an action can copy it, and drops edits to a field that the app has made read-only."],
+  [16, "Lets a host settle root states that arrive from another device in one turn, and leaves every state alone when the turn is refused."],
 ]
 
 [[piece]]
@@ -5167,6 +5172,7 @@ grow = [
   [1, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
   [118, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
   [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
+  [1, "Names the watch state switch among those that a macOS build leaves off."],
 ]
 
 [[piece]]
