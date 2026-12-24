@@ -2506,6 +2506,7 @@ grow = [
   [505, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
   [9, "Move the run-time link tables out of the core link library file. A source file holds at most 1,500 lines. engine/core-link/src/lib.rs had 1,497 on main, so the next change to it could not land."],
   [106, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
+  [219, "The core keeps the text of password fields out of the turn record on every way an action can copy it, and drops edits to a field that the app has made read-only."],
 ]
 
 [[piece]]
