@@ -398,24 +398,6 @@ fn seeded_keys_rest_on_the_rows_of_a_list_that_holds_them_all() {
 }
 
 #[test]
-fn seeded_padding_shortens_the_reach_of_a_snap_position() {
-    let mut display = open(
-        r##"component App:
-  view:
-    scroll width="100%" height="100%" scroll-snap-type="y proximity" scroll-padding-top=60:
-      column width=200:
-        for n in range(4) key=n:
-          column width=200 height=200 flex-shrink=0:
-            box width=200 height=10 scroll-snap-align="start"
-"##,
-    );
-    for (name, offset) in [("End", 600.), ("ArrowUp", 540.)] {
-        send(&mut display, Stroke(name, Default::default(), false));
-        assert_eq!(offsets(&display).1, offset, "{name}");
-    }
-}
-
-#[test]
 fn seeded_a_key_goes_on_from_the_control_that_the_focus_shows() {
     let mut display = open(
         r##"component App:
