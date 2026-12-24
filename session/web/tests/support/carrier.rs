@@ -3,8 +3,31 @@ use exact_session_host::{Completion, Through};
 use serde_json::{json, Value};
 use std::net::{TcpListener, TcpStream};
 
+#[path = "fixture.rs"]
+mod fixture;
+use fixture::HELPER;
+
+fn helper_dir(dir: &Path) -> PathBuf {
+    fixture::kit(
+        &dir.join("sdk"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+    )
+}
+
 #[path = "replies.rs"]
 mod replies;
+
+fn browser_scratch(prefix: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
+fn write_manifest(app: &Path, id: &str, name: &str) {
+    let manifest = json!({"name": name, "app": {"id": id, "name": name}});
+    std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+}
 
 struct Running {
     host: Web,
@@ -19,21 +42,9 @@ impl Running {
         )
     }
     fn app(seed: &str, app: &Path) -> Self {
-        let scratch = tempfile::Builder::new()
-            .prefix("exws-")
-            .tempdir_in("/tmp")
-            .unwrap();
-        let mut source = include_str!("../../helper.mjs").to_string();
-        let transport = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tools/browser/launch.mjs")
-            .canonicalize()
-            .unwrap();
-        source = source.replace(
-            "'../../tools/browser/launch.mjs'",
-            &json!(transport).to_string(),
-        );
+        let scratch = browser_scratch("exws-");
         // Observations belong to the acceptance harness, never to the published carrier.
-        source = source.replace("  if(op==='open'){", r#"  if(op==='probe')return evaluate(value);
+        let mut source = HELPER.replace("  if(op==='open'){", r#"  if(op==='probe')return evaluate(value);
   if(op==='finish'){
     await quitBrowser(browser,cdp,exited,{kill:()=>browser.kill('SIGKILL')});
     if(server.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
@@ -138,7 +149,7 @@ impl Running {
             assert_eq!(source.matches(anchor).count(), 1);
             source = source.replace(anchor, "&&!!${surface}");
         }
-        let helper = scratch.path().join("helper.mjs");
+        let helper = helper_dir(scratch.path()).join("helper.mjs");
         std::fs::write(&helper, source).unwrap();
         let host = Web::start(app, scratch.path(), "notes", &helper).unwrap();
         if seed == "stale-texts" {
@@ -381,10 +392,7 @@ fn carrier_launches_with_a_competing_loopback_listener() {
 
 #[test]
 fn sessions_hold_distinct_leases() {
-    let scratch = tempfile::Builder::new()
-        .prefix("exwl-")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let scratch = browser_scratch("exwl-");
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes");
     let helper = installed_helper().unwrap();
     let stop = Some(Arc::new(AtomicBool::new(true)));
@@ -589,16 +597,9 @@ fn covered_text_reads_follow_current_inputs_and_refuse_a_retained_read() {
 
 #[test]
 fn input_admission_refuses_the_hidden_control_seed() {
-    let scratch = tempfile::Builder::new()
-        .prefix("exws-input-")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let scratch = browser_scratch("exws-input-");
     let app = scratch.path();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"name":"Inputs","app":{"id":"com.example.input-admission","name":"Inputs"}}"#,
-    )
-    .unwrap();
+    write_manifest(app, "com.example.input-admission", "Inputs");
     let source = include_str!("native-input.contract");
     for rows in [8, 64] {
         let mut fixture = source.to_owned();
@@ -649,11 +650,7 @@ mod transactions;
 #[test]
 fn reader_b3_trusted_input_survives_a_stopped_beforeinput() {
     let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.json"),
-        r#"{"name":"Input","app":{"id":"test.input","name":"Input"}}"#,
-    )
-    .unwrap();
+    write_manifest(app.path(), "test.input", "Input");
     let source = r#"component App
   state draft = ""
   action edit(text: string)
@@ -743,11 +740,7 @@ fn web_lookup_after_an_in_place_edit_and_browser_back() {
     use exact_session_host::{SourcePosition, StyleChange};
     let scratch = tempfile::tempdir().unwrap();
     let app = scratch.path();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"name":"Lookup","app":{"id":"example.lookup","name":"Lookup"}}"#,
-    )
-    .unwrap();
+    write_manifest(app, "example.lookup", "Lookup");
     std::fs::write(
         app.join("app.contract"),
         "component App\n  view\n    text \"Badge\" testId=\"badge\" opacity=1\n",
@@ -856,33 +849,19 @@ const CONDITIONAL_INK: &str = r#"component App
 #[test]
 fn baseline_reload_restores_launch_revision_for_non_live_selection() {
     use exact_session_host::selection::{PresentedNode, Target};
-    let scratch = tempfile::Builder::new()
-        .prefix("exws-r2-039-")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let scratch = browser_scratch("exws-r2-039-");
     let app = scratch.path().join("app");
     std::fs::create_dir(&app).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"name":"Reopen","app":{"id":"test.reopen","name":"Reopen"}}"#,
-    )
-    .unwrap();
+    write_manifest(&app, "test.reopen", "Reopen");
     std::fs::write(app.join("app.contract"), CONDITIONAL_INK).unwrap();
     std::fs::write(
         app.join("app.forma"),
         include_str!("../../../../apps/notes/app.forma"),
     )
     .unwrap();
-    let transport = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/browser/launch.mjs")
-        .canonicalize()
-        .unwrap();
+    let helpers = helper_dir(scratch.path());
     for mode in ["candidate-departed", "dispose-failed"] {
-        let mut source = include_str!("../../helper.mjs").replace(
-            "'../../tools/browser/launch.mjs'",
-            &json!(transport).to_string(),
-        );
-        source = source.replace(
+        let mut source = HELPER.replace(
             "  if(op==='open'){",
             "  if(op==='probe')return evaluate(value);\n  if(op==='open'){",
         );
@@ -911,7 +890,7 @@ fn baseline_reload_restores_launch_revision_for_non_live_selection() {
             }
             _ => unreachable!(),
         }
-        let helper = scratch.path().join(format!("helper-{mode}.mjs"));
+        let helper = helpers.join(format!("helper-{mode}.mjs"));
         std::fs::write(&helper, source).unwrap();
         let mut host = Web::start(&app, scratch.path(), mode, &helper).unwrap();
         let initial_revision = host.launched_sources.revision().to_owned();
@@ -986,25 +965,16 @@ fn baseline_reload_restores_launch_revision_for_non_live_selection() {
 fn stop_closes_servers_on_quit_failure_and_allows_retry_or_drop() {
     use std::sync::mpsc;
     use std::time::Duration;
-    let scratch = tempfile::Builder::new()
-        .prefix("exws-r2-061-")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let scratch = browser_scratch("exws-r2-061-");
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes");
-    let transport = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/browser/launch.mjs")
-        .canonicalize()
-        .unwrap();
-    let base = include_str!("../../helper.mjs").replace(
-        "'../../tools/browser/launch.mjs'",
-        &json!(transport).to_string(),
-    );
+    let base = HELPER;
+    let helpers = helper_dir(scratch.path());
 
     // Case 1: quitBrowser fails once (server still closes, closing stays false), then retry succeeds.
     let retry_anchor =
         "if(browser)await quitBrowser(browser,cdp,exited,{kill:()=>browser.kill('SIGKILL')});";
     assert_eq!(base.matches(retry_anchor).count(), 1);
-    let retry_helper = scratch.path().join("helper-retry.mjs");
+    let retry_helper = helpers.join("helper-retry.mjs");
     std::fs::write(
         &retry_helper,
         base.replacen(
@@ -1033,7 +1003,7 @@ fn stop_closes_servers_on_quit_failure_and_allows_retry_or_drop() {
     assert!(!alive(browser_pid));
 
     // Case 2: quitBrowser always fails -> Drop must not hang in child.wait().
-    let always_helper = scratch.path().join("helper-always.mjs");
+    let always_helper = helpers.join("helper-always.mjs");
     std::fs::write(
         &always_helper,
         base.replacen(

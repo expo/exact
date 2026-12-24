@@ -957,7 +957,6 @@ async function cachedEdit(seed, check, breakReceipt) {
   const dir=mkdtempSync(resolve(tmpdir(),'exact-edit-receipt-'));
   const helper=new URL('../../session/web/helper.mjs',import.meta.url);
   let source=readFileSync(helper,'utf8');
-  source=once(source,'../../tools/browser/launch.mjs',new URL('../../tools/browser/launch.mjs',helper).href);
   if(seed) {
     source=once(source,'self.exactSessionDocument=crypto.randomUUID();',
       "self.exactSessionDocument=crypto.randomUUID();addEventListener('pageshow',e=>{if(e.persisted)sessionStorage.setItem('cached','true');});");
@@ -996,7 +995,9 @@ async function cachedEdit(seed, check, breakReceipt) {
   }
   if(breakReceipt==='held')source=once(source,'parkedDecisions.set(id,{offer,accepted});',
     'parkedDecisions.set(id,{offer,accepted:accepted&&at.applied===at.presented});');
-  const path=resolve(dir,'helper.mjs');
+  for(const name of ['web','tools'])symlinkSync(new URL('../../'+name,helper),resolve(dir,name),'dir');
+  const path=resolve(dir,'session/web/helper.mjs');
+  mkdirSync(dirname(path),{recursive:true});
   writeFileSync(path,source);
   const publication=resolve(temp,'marker','development');
   if(breakReceipt==='read'){

@@ -331,11 +331,7 @@ component Head:
 "#;
     std::fs::write(app.path().join("card.contract"), card).unwrap();
     std::fs::write(app.path().join("app.contract"), &source).unwrap();
-    std::fs::write(
-        app.path().join("app.json"),
-        r#"{"name":"Calls","app":{"id":"dev.exact.calls","name":"Calls"}}"#,
-    )
-    .unwrap();
+    write_manifest(app.path(), "dev.exact.calls", "Calls");
     let mut running = Running::app("", app.path());
     running.host.send(Record::Open("/".into())).result.unwrap();
     assert_eq!(
@@ -461,14 +457,15 @@ for(const n of [8,64]){{
     }
 }
 
+fn text_lines(page: &mut Running, id: &str) -> Value {
+    let reply = page.raw(json!({"published_site":{"id":id,"text_lines":true}}));
+    reply["result"]["Ok"]["published_site"]["geometry"].clone()
+}
+
 #[test]
 fn text_lines_read_only_mounted_text_with_matching_metrics() {
     let mut page = Running::launch("");
     loaded(&mut page.host);
-    let read = |page: &mut Running, id: &str| {
-        let reply = page.raw(json!({"published_site":{"id":id,"text_lines":true}}));
-        reply["result"]["Ok"]["published_site"]["geometry"].clone()
-    };
     let ordinal = page.probe(
         r#"
             self.host = document.body.sessionHost;
@@ -485,7 +482,7 @@ fn text_lines_read_only_mounted_text_with_matching_metrics() {
             [...document.body.querySelectorAll('[data-site]')].indexOf(title)
         "#,
     );
-    let subtree = read(&mut page, "row-1");
+    let subtree = text_lines(&mut page, "row-1");
     let nodes = subtree["nodes"].as_array().unwrap();
     assert!(nodes.iter().all(|n| n["test_id"] != "foreign"), "{subtree}");
     let line = nodes.iter().find(|n| n["test_id"] == "title-1").unwrap();
@@ -504,7 +501,7 @@ fn text_lines_read_only_mounted_text_with_matching_metrics() {
         ("title.lastChild.remove();CanvasRenderingContext2D.prototype.measureText=()=>({fontBoundingBoxAscent:1,fontBoundingBoxDescent:1})", "unsupported"),
     ] {
         assert_eq!(page.probe(&format!("{change};true")), true);
-        let geometry = read(&mut page, "title-1");
+        let geometry = text_lines(&mut page, "title-1");
         assert_eq!(geometry["nodes"][0]["text"]["kind"], expected, "{change}: {geometry}");
     }
 }

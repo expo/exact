@@ -8,6 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../../web/tests/support/fixture.rs"]
+mod fixture;
+
 const APP: &str = r#"routes nav:
   tab home "/":
     detail "/detail"
@@ -62,7 +65,7 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
     let root = tmp.path();
     let pin = "a".repeat(64);
     let tools = root.join(&pin);
-    fs::create_dir_all(tools.join("session/web")).unwrap();
+    let helpers = fixture::kit(&tools, &Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
     fs::create_dir_all(root.join("core/bin")).unwrap();
     let exe = root.join("core/bin/exact");
     let cli = &super::support::exact_binary();
@@ -74,12 +77,7 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         json!({"parts":{"browser":{"sha256":pin}}}).to_string(),
     )
     .unwrap();
-    let transport = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../tools/browser/launch.mjs")
-        .canonicalize()
-        .unwrap();
-    let mut helper = include_str!("../../../session/web/helper.mjs")
-        .replace("'../../tools/browser/launch.mjs'", &json!(transport).to_string())
+    let mut helper = fixture::HELPER
         .replace("emit({port:resources()", "resources();writeFileSync('started',readFileSync(join(dir,'resources.json')));emit({port:resources()");
     let (anchor, mutation) = match seed {
         "inert" => (
@@ -183,7 +181,7 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         assert!(helper.contains(anchor));
         helper = helper.replacen(anchor, mutation, 1);
     }
-    fs::write(tools.join("session/web/helper.mjs"), helper).unwrap();
+    fs::write(helpers.join("helper.mjs"), helper).unwrap();
     for (name, source) in files {
         fs::write(root.join(name), source).unwrap();
     }

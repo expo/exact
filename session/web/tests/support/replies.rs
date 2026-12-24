@@ -115,22 +115,14 @@ fn frames(client: &Client, host: &str) -> [Value; 4] {
 }
 
 fn compare(seed: bool) -> Vec<(&'static str, Value, Value)> {
-    let scratch = tempfile::Builder::new()
-        .prefix("exwr-")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let scratch = super::browser_scratch("exwr-");
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-fixture/saves");
     let helper = seed.then(|| {
-        let source = include_str!("../../helper.mjs");
-        let transport = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tools/browser/launch.mjs").canonicalize().unwrap();
-        let import = "'../../tools/browser/launch.mjs'";
-        assert_eq!(source.matches(import).count(), 1);
-        let source = source.replace(import, &json!(transport).to_string());
+        let source = super::HELPER;
         let page_reply = "const answered=await evaluate(`${surface}.reply(${c.ticket},${JSON.stringify(reply)})`);";
         assert_eq!(source.matches(page_reply).count(), 1);
         let source = source.replace(page_reply, &format!("{page_reply}\n      if(answered==='Accepted')return {{replied:answered}};"));
-        let helper = scratch.path().join("helper.mjs");
+        let helper = super::helper_dir(scratch.path()).join("helper.mjs");
         fs::write(&helper, source).unwrap();
         helper
     });
@@ -234,17 +226,10 @@ fn the_check_refuses_the_pages_own_verdict_for_a_spent_wrong_kind_reply() {
 
 #[test]
 fn a_hosted_http_reply_refuses_a_viewport_ticket() {
-    let scratch = tempfile::Builder::new()
-        .prefix("exwv-")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let scratch = super::browser_scratch("exwv-");
     let app = scratch.path().join("app");
     fs::create_dir(&app).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"name":"Check","app":{"id":"dev.exact.web.check","name":"Check"}}"#,
-    )
-    .unwrap();
+    super::write_manifest(&app, "dev.exact.web.check", "Check");
     fs::write(
         app.join("app.contract"),
         r#"type Window = {

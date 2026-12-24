@@ -17,11 +17,7 @@ fn transaction(case: &str, token: bool) {
     let root = temp.path().canonicalize().unwrap();
     let app = root.join("app");
     fs::create_dir(&app).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"name":"Edit","app":{"id":"test.edit","name":"Edit"}}"#,
-    )
-    .unwrap();
+    write_manifest(&app, "test.edit", "Edit");
     let ranged = matches!(
         seed,
         "ranged-entry" | "design-rename" | "order-refuse-retry"
@@ -82,31 +78,12 @@ fn transaction(case: &str, token: bool) {
     };
     fs::write(&forma, design).unwrap();
     let external = original.replace("\"A\"", "\"B\"");
-    let helper = root.join("helper.mjs");
-    let transport = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/browser/launch.mjs")
-        .canonicalize()
-        .unwrap();
-    let transport = if matches!(seed, "back" | "back-seed") {
-        let history = root.join("history-transport.mjs");
-        fs::write(
-            &history,
-            format!(
-                "import {{chromium as select}} from {module};\n\
-                 export {{Cdp,quitBrowser}} from {module};\n\
-                 export const chromium=()=>select({{needs:['bfcache']}});\n",
-                module = json!(transport),
-            ),
-        )
-        .unwrap();
-        history
-    } else {
-        transport
-    };
-    let helper_source = include_str!("../../helper.mjs");
-    let helper_import = "'../../tools/browser/launch.mjs'";
-    assert_eq!(helper_source.matches(helper_import).count(), 1);
-    let mut source = helper_source.replace(helper_import, &json!(transport).to_string());
+    let helper = super::helper_dir(&root).join("helper.mjs");
+    let mut source = HELPER.to_owned();
+    if matches!(seed, "back" | "back-seed") {
+        assert_eq!(source.matches("chromium()").count(), 1);
+        source = source.replace("chromium()", "chromium({needs:['bfcache']})");
+    }
     let after_offer = "  if(op==='set_token'){return {token_set:'kept'};}";
     let wire_log = root.join("wire.log");
     if count.is_some() {
