@@ -686,6 +686,18 @@ data attributes on the same element still appear in the document.
 
 ## Requests and sign-in
 
+### Save from a conditional editor
+
+Keep the draft and mutation in the [editor](tests/routes/conditional-editor.contract)
+when its parent shows it under `if editing`. Use `disabled=pending(saved)` on
+the Save button. Closing the editor lets an accepted write finish and refresh
+its declared resources. Reopening starts a fresh draft when the conditional
+arm owns the draft. If the editor declares a timer task, its state belongs
+to the session and the draft survives closing. In either case, an earlier
+save cannot change the new editor’s pending state, show an error or run its
+success action.
+To cancel the current single-flight request, assign `saved = none` before closing.
+
 ### Account sign-in
 
 Configure `auth.web` in `app.json` with `kind: "cookie-session"`, `session`,
