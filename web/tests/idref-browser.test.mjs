@@ -251,6 +251,7 @@ for (const shared of [false, true]) {
         await requested.promise;
         await send('Input.dispatchMouseEvent', {type:'mouseReleased', ...point});
         if (svg) await click('open');
+        else await evaluate(`${query('open')}.style.translate = '1000px 0'`);
         expect(await evaluate(`[${heard}, ${opened(target)}, ${active('open')}]`)).toEqual(['0',false,false]);
       } finally {
         delays.delete(basename(out));

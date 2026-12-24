@@ -17,16 +17,16 @@ use super::{chunk, cold, data_arms::GROUP, Files};
 use crate::control::ColdControls;
 use crate::control_emission::{optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
+use crate::{census::Census, plan::Plan, resource};
+use exact_kernel_style::PropId;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 #[derive(Clone, Copy, Default)]
 struct Mouse {
     event: bool,
     offsets: bool,
 }
-use crate::{census::Census, plan::Plan, resource};
-use exact_kernel_style::PropId;
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
 
 /// The end of an inline activation; its opening is `crate::expr::SCRIPT_START`.
 const SCRIPT_END: &str = "})();</script>";

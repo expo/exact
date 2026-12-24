@@ -30,7 +30,7 @@ fn local_press_point() -> Result<()> {
         box width=200 flex-shrink=0
       text point testId="point"
 "#).map_err(|e| e.to_string())?;
-    let product = build::build_app_from(
+    let product = build::build_app_core_from(
         build::Options {
             simulator: true,
             development: true,

@@ -163,6 +163,7 @@ selection_flags! {
         worlds: false,
         tier2: false derived(base.tier2),
         gestures: false,
+        press_point: false,
         tier2_stress_lab: false,
         literal_colours: true from true,
         debug_info: false from release,
