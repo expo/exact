@@ -428,6 +428,7 @@ grow = [
   [22, "Web pages keep styled menus hidden until opened and omit the rule when the browser already handles visibility."],
   [193, "The static web publisher checks computed image URLs against published assets and routes so an app can catch missing images at build time while keeping working redirects."],
   [231, "Web sign-in fields share a form for saved logins and preserve each field’s Enter action through page activation, navigation, repeated rows and embedded views."],
+  [148, "A standalone web app can remember a reader’s language and update labels, the clock and the document language together across navigation and retries, while Windows explains how to let the host choose the language."],
 ]
 
 [[piece]]
@@ -4107,7 +4108,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 987
+ceiling = 989
 
 [[piece]]
 path = "host/windows/app"
