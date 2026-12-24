@@ -1186,6 +1186,11 @@ impl<'p> Plan<'p> {
             .flat_map(move |(_, node)| bindings(self, &node))
     }
 
+    /// Whether the app reads the field anywhere, also from an event that it kept.
+    pub(crate) fn reads_event_field(&self, field: &str) -> bool {
+        (self.event_fields).is_some_and(|fields| fields.contains_key(field))
+    }
+
     /// A shared component reads the field only for callers that need it.
     pub(crate) fn event_field_read(&self, action: ActionsId, field: &str) -> Option<String> {
         let read = self.event_fields?.get(field)?;

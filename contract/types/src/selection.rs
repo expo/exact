@@ -344,8 +344,8 @@ pub(super) fn declare(shapes: &mut Shapes) {
     // `exact_runner::PointerEvent` writes it: the point from the node's
     // content box, the button that changed and the buttons' bits (3 and 8
     // back, 4 and 16 forward), the pressure, the device, its id, the point
-    // from the viewport (`frame()`'s space, LLP 1094 D11), and the modifiers
-    // held (a `MouseEvent`'s).
+    // from the viewport (`frame()`'s space, LLP 1094 D11), the modifiers held
+    // (a `MouseEvent`'s), and the character under the point.
     shapes.map.insert(
         "PointerEvent".into(),
         vec![
@@ -362,7 +362,17 @@ pub(super) fn declare(shapes: &mut Shapes) {
             ("ctrlKey".into(), Ty::Bool),
             ("altKey".into(), Ty::Bool),
             ("metaKey".into(), Ty::Bool),
+            (
+                "characterRange".into(),
+                Ty::Option(Box::new(Ty::Record("CharacterRange".into()))),
+            ),
         ],
+    );
+    // The character under the pointer in a `text`: UTF-16 offsets of the grapheme cluster in the
+    // written string, end exclusive, as `Selection` counts them.
+    shapes.map.insert(
+        "CharacterRange".into(),
+        vec![("start".into(), Ty::Number), ("end".into(), Ty::Number)],
     );
     // What a `reorderdrop` action hears after the row's key and the key it
     // lands before, when it takes one more parameter (LLP 1094 D2): the
