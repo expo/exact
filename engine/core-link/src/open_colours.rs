@@ -1,7 +1,8 @@
 //! Android colour scopes and the names reachable from an open colour declaration.
 use super::{
-    fixed_role_pair, parse_in_column, roles, set_binding_style, supports_colour_roles, BindingKey,
-    BindingsRow, ColorValue, Column, Declaration, Plan, StyleId, StyleProps, Value,
+    fixed_role_pair, literal_pair, parse_in_column, roles, set_binding_style,
+    supports_colour_roles, BindingKey, BindingsRow, ColorValue, Column, Declaration, Plan, StyleId,
+    StyleProps, Value,
 };
 
 /// A computed colour can return a system role through an optional argument
@@ -22,7 +23,7 @@ pub(crate) fn open_roles(
                     .theme
                     .iter()
                     .any(|row| row.kind == 0 && plan.str(row.name).eq_ignore_ascii_case(word))
-                || word.starts_with("-exact-platform-color(")
+                || word.trim_start().starts_with("-exact-platform-color(")
             {
                 let value = Value::str(word);
                 // Handler arguments can include labels and other non-colour strings.
@@ -60,22 +61,29 @@ pub(crate) fn open_roles(
 /// Android resolves a system caret at the field, where the palette and
 /// any local accent are known. A fixed theme override still supplies a pair.
 pub(crate) fn android(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
-    if binding.is_style(StyleId::CaretColor) && supports_colour_roles(None) {
-        if let Some(role) = caret_role(plan, binding, value) {
-            return Some(Declaration::Paint(
-                exact_core_plan::paint::PaintOp::caret_role(role),
-            ));
+    use exact_core_plan::paint::PaintOp;
+    if let Some(word) = value
+        .as_str()
+        .filter(|_| binding.is_style(StyleId::CaretColor))
+    {
+        if let Some(role) = caret_role(plan, word).filter(|_| supports_colour_roles(None)) {
+            return Some(Declaration::Paint(PaintOp::caret_role(role)));
+        }
+        if word.trim_start().starts_with("-exact-platform-color(") {
+            let mut patch = StyleProps::default();
+            set_binding_style(&mut patch, binding, value, plan).ok()?;
+            let ColorValue::Platform(id) = patch.caret_color? else {
+                return None;
+            };
+            let pair = literal_pair(roles::platform(id)?.fallback)?;
+            return Some(Declaration::Paint(PaintOp::caret_color(Some(pair))));
         }
     }
     parse_in_column(plan, binding, value, Column::Web)
 }
 
-fn caret_role(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<u8> {
-    let mut patch = StyleProps::default();
-    set_binding_style(&mut patch, binding, value, plan).ok()?;
-    let ColorValue::Role(id) = patch.caret_color? else {
-        return None;
-    };
+fn caret_role(plan: &Plan, word: &str) -> Option<u8> {
+    let id = roles::role(word)?;
     fixed_role_pair(plan, roles::role_of(id)?.name)
         .is_none()
         .then_some(id + 1)
@@ -84,12 +92,14 @@ fn caret_role(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<u8> {
 pub(crate) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
     let mut found = false;
     let closed = exact_core_plan::binding_closed_values(plan, binding, |value| {
-        found |= caret_role(plan, binding, &value).is_some();
+        found |= value
+            .as_str()
+            .is_some_and(|word| caret_role(plan, word).is_some());
         Some(())
     });
     if closed.is_none() {
         open_words(plan, binding, |word| {
-            found |= caret_role(plan, binding, &Value::str(word)).is_some();
+            found |= caret_role(plan, word).is_some();
         });
     }
     found

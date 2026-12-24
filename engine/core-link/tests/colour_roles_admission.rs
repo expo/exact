@@ -820,3 +820,27 @@ component App:
         assert!(links.contains("parse_scalar_open_with::<true>"), "{word}");
     }
 }
+
+#[test]
+fn android_carets_use_the_platform_colour_fallback_without_a_palette() {
+    let platform = "-exact-platform-color(ios systemMintColor, #123456)";
+    for caret in ["ink".to_owned(), format!("\"{platform}\"")] {
+        let source = format!(
+            r#"component App:
+  state ink = "{platform}"
+  action set(next: string):
+    ink = next
+  view:
+    input aria-label="Name" caret-color={caret}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert!(!exact_core_link::plan_uses_android_palette(&plan));
+        let links = exact_core_link::emit_android(&plan).unwrap();
+        let pair = [0x123456ff_u32; 2];
+        assert!(
+            links.contains(&format!("caret_color(Some({pair:?}))")),
+            "{caret}"
+        );
+    }
+}
