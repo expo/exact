@@ -100,6 +100,7 @@ mod static_pages;
 mod tab_keys;
 pub(crate) mod test_hooks;
 mod texts;
+mod tint;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
 pub(crate) mod tx_lazy;
@@ -655,6 +656,8 @@ fn prepare_inner(
     }
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
+    let accent = tint::sheet(&plan, options.fragment.is_some())
+        .map_err(input_error("Give `AccentColor` a color value"))?;
     let fonts = projection::styles::font_faces(&plan)
         .map_err(input_error("Use a local font file in the assets directory"))?;
     let mut assets = collected.files;
@@ -998,6 +1001,7 @@ fn prepare_inner(
         preview_head: &preview_head,
         app_head: &collected.head,
         fonts: &fonts,
+        accent: &accent,
         title,
         lang,
         pointer_local_insets,

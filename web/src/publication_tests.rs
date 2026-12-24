@@ -493,3 +493,33 @@ fn each_string_of_a_match_case_takes_one_test() {
         assert_eq!(jumps, tests, "{case}");
     }
 }
+
+#[test]
+fn only_a_design_with_an_accent_writes_one() {
+    let (_temp, request) = crate::regressions_tests::fixture(
+        "component App\n  view\n    column accent-color=\"#224466\" color-scheme=\"dark\"\n      text \"Fill\" background-color=\"AccentColor\"\n",
+    );
+    let page = || {
+        let site = crate::prepare(&request).unwrap();
+        String::from_utf8(site.files["index.html"].clone()).unwrap()
+    };
+    assert!(!page().contains("--exact-accent:"));
+    std::fs::write(
+        request.app.join("app.forma"),
+        "forma plain\ntheme\n  AccentColor = light-dark(#654321, #cba987)\n",
+    )
+    .unwrap();
+    let html = page();
+    for rule in [
+        ":root{--exact-accent:light-dark(#654321ff, #cba987ff);--exact-linktext:var(--exact-accent);",
+        "html,body{accent-color:var(--exact-accent)}",
+        "accent-color:#224466ff;--exact-accent:#224466ff;",
+        "accent-color:var(--exact-accent,auto);",
+    ] {
+        assert!(html.contains(rule), "{rule}\n{html}");
+    }
+    let design = crate::tokens::Design::read(&request.app).unwrap();
+    let edit = design.prepare_token_edit("AccentColor", "#006400").unwrap();
+    let sheet = edit.table["edit_css"].as_str().unwrap();
+    assert!(sheet.contains(":root{--exact-accent:#006400ff;"), "{sheet}");
+}

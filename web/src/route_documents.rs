@@ -19,6 +19,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) preview_head: &'a str,
     pub(crate) app_head: &'a str,
     pub(crate) fonts: &'a str,
+    pub(crate) accent: &'a str,
     pub(crate) title: &'a str,
     pub(crate) lang: &'a str,
     pub(crate) pointer_local_insets: u32,
@@ -440,6 +441,7 @@ pub(crate) fn project(
         let insets = census.local_insets
             | shared.pointer_local_insets
             | projection::styles::reads_local_inset(&page.grouped_style);
+        layout_css.push_str(shared.accent);
         if insets != 0 {
             let selector = options.fragment.as_ref().map_or(":root", |_| ":scope");
             local_insets(&mut layout_css, selector, insets, !sheets.is_empty());

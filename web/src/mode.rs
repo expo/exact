@@ -453,11 +453,24 @@ pub(crate) fn leaf(
     tuples: &Tuples,
     census: &mut Census,
 ) -> Lowered<(Declaration, bool)> {
+    let (mut css, themed) = own_leaf(plan, b, value, tuples, census)?;
+    let id = StyleId::from_bit(b.id as u32).expect("validated style");
+    css.text.push_str(&crate::tint::beside(plan, id, &css.text));
+    Ok((css, themed))
+}
+
+fn own_leaf(
+    plan: &Plan,
+    b: &BindingsRow,
+    value: &Value,
+    tuples: &Tuples,
+    census: &mut Census,
+) -> Lowered<(Declaration, bool)> {
     let first_tuple = *tuples.first().expect("a style has a tuple");
     let (style, names) = read(plan, b, value, first_tuple)?;
     let id = StyleId::from_bit(b.id as u32).expect("validated style");
     let mut first = Declaration {
-        text: styles::declaration(&style, id, plan)?,
+        text: styles::own_declaration(&style, id, plan)?,
         root_height: styles::root_value(&style),
         opaque_background: id == StyleId::BackgroundColor && crate::ground::opaque(&style),
         paired: styles::paired_value(style.get(id)),
@@ -483,7 +496,7 @@ pub(crate) fn leaf(
         first.paired |= styles::paired_value(other.get(id));
         arms.push((
             tuple,
-            styles::declaration(&other, id, plan).map_err(|_| refuse())?,
+            styles::own_declaration(&other, id, plan).map_err(|_| refuse())?,
         ));
     }
     census.local_insets |= plan.facts.local_insets.get();

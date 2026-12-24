@@ -11,7 +11,7 @@ const root = resolve(import.meta.dir, '../..');
 const modes = ['release', 'development'];
 let temp, browser, server, send, publisher, publication = 0;
 
-async function publish(mode, source, style, data) {
+async function publish(mode, source, style, data, design) {
   const name = String(++publication);
   const app = join(temp, name);
   const out = join(temp, name+'-'+mode);
@@ -20,6 +20,7 @@ async function publish(mode, source, style, data) {
     name:'ID references', app:{id:'idref.fixture', name:'ID references'}, userInterfaceStyle:style, data,
   }));
   writeFileSync(join(app, 'app.contract'), source);
+  if (design) writeFileSync(join(app, 'app.forma'), design);
   const args = [publisher,'--static-web','build',app,'--out',out,'--json'];
   if (mode === 'development') args.push('--dev');
   const run = Bun.spawn(args, {cwd:root, stdout:'pipe', stderr:'inherit'});
@@ -570,6 +571,59 @@ component App:
     }
     await open(accepted(await publish(mode, plain)));
     expect(await evaluate('getComputedStyle(document.documentElement).colorScheme')).toBe('normal');
+  }
+}, 60000);
+
+test("a design's accent colours the controls, links and fills in its scheme and mode", async () => {
+  const design = `forma accent
+axes
+  brand = brown | green
+theme
+  AccentColor = light-dark(#654321, #cba987)
+  brand.tint = light-dark(#000080, #add8e6)
+    when brand=green: light-dark(#006400, #90ee90)
+`;
+  const parts = id => `
+        input type="checkbox" checked=on change=setOn aria-label="Check" testId="${id}-check"
+        text "Fill" background-color="AccentColor" color="AccentColorText" testId="${id}-fill"
+        link href="https://example.org" testId="${id}-link":
+          text "Link"`;
+  const source = `component App:
+  state on = true
+  action setOn(v: bool):
+    on = v
+  view:
+    column background-color="light-dark(#ffffff, #121212)":
+      column:${parts('page')}
+      column color-scheme="dark":${parts('dark')}
+      column -exact-mode="brand=green" accent-color="brand.tint":${parts('green')}
+      column accent-color="#ffdd00":${parts('own')}
+      column accent-color="auto":${parts('auto')}
+`;
+  const [white, black] = ['rgb(255, 255, 255)','rgb(0, 0, 0)'];
+  const brown = {light:'rgb(101, 67, 33)', dark:'rgb(203, 169, 135)'};
+  const green = {light:'rgb(0, 100, 0)', dark:'rgb(144, 238, 144)'};
+  const yellow = 'rgb(255, 221, 0)';
+  for (const mode of modes) for (const scheme of ['light','dark']) {
+    await open(accepted(await publish(mode, source, scheme, undefined, design)));
+    const read = id => evaluate(`(() => {
+      const style = part => getComputedStyle(document.querySelector('[data-testid=${id}-' + part + ']'));
+      // A canvas turns every colour space into the pixel that the page shows.
+      const paint = document.createElement('canvas').getContext('2d');
+      const pixel = value => {
+        paint.fillStyle = value;
+        paint.fillRect(0, 0, 1, 1);
+        return 'rgb(' + [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3).join(', ') + ')';
+      };
+      const fill = style('fill');
+      return [style('check').accentColor, fill.backgroundColor, pixel(fill.color), style('link').color];
+    })()`);
+    const ink = scheme === 'light' ? white : black;
+    expect(await read('page'), `${mode} ${scheme}`).toEqual([brown[scheme], brown[scheme], ink, brown[scheme]]);
+    expect(await read('dark')).toEqual([brown.dark, brown.dark, black, brown.dark]);
+    expect(await read('green')).toEqual([green[scheme], green[scheme], ink, brown[scheme]]);
+    expect(await read('own')).toEqual([yellow, yellow, black, brown[scheme]]);
+    expect((await read('auto'))[0]).toBe('auto');
   }
 }, 60000);
 
