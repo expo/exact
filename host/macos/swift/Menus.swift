@@ -537,7 +537,13 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       let chord = MacKeyChord.from(event)
     else { return false }
     if macFocusEvents, let session = host.session, host.shortcutInput.waitingForFocus(session),
-      keyItems[chord] != nil
+      let snapshot = host.snapshot,
+      shortcutIndex[chord] != nil || keyItems[chord] != nil
+        || commands.order.contains(where: { id in
+          // An inactive command can become the owner, including on a secondary chord.
+          snapshot.sideText(id, .shortcut).split(whereSeparator: \.isWhitespace)
+            .contains { MacKeyChord.parse(String($0)) == chord }
+        })
     {
       return host.shortcutInput.hold(event, session)
     }

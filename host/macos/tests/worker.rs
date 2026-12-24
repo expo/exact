@@ -255,6 +255,12 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
         ("", "text \"No keys\"", false, false),
         (
             "focusin=clear",
+            r#"button "Duplicate" -exact-menu="edit" press=clear"#,
+            false,
+            true,
+        ),
+        (
+            "focusin=clear",
             r#"button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" press=clear"#,
             true,
             true,
@@ -339,6 +345,10 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
                 worker && ordered,
                 "{binding} {child}"
             );
+            if selected.ordered_keys {
+                assert!(swift.contains("func replayMacEdit("), "{child}");
+                assert!(swift.contains("if host.shortcutInput.hold(event, session)"), "{child}");
+            }
             assert!(!selected.prepare_editor);
         }
     }

@@ -195,6 +195,10 @@ component Pane(paneId: string, enter: action(string)):
         assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
     }
     let field = app.replace("button \"Open\" tabindex=0", "input aria-label=\"Filter\"");
+    let mixed = app.replace(
+        "button \"Open\" tabindex=0",
+        "input aria-label=\"Filter\"\n      button \"Submit\"",
+    );
     for host in ["ios", "android", "linux", "windows"] {
         let out = check(host, app);
         assert!(
@@ -205,8 +209,10 @@ component Pane(paneId: string, enter: action(string)):
             out.findings
         );
         if host != "windows" {
-            let out = check(host, &field);
-            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+            for form in [&field, &mixed] {
+                let out = check(host, form);
+                assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+            }
         }
     }
 }

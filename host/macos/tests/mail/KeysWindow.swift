@@ -540,6 +540,12 @@ extension ExactMacAppDelegate {
     precondition(NSApp.sendAction(duplicate.action!, to: duplicate.target, from: duplicate))
     until("folder menu click") { text("copies") == "foldernotefolderfolderfolder" }
     precondition(text("active") == "folder")
+    type("\t", 48)
+    precondition(window.performKeyEquivalent(with: stroke("l", 37, .command)))
+    until("shortcut-only owner to alternate") { text("owner") == "N" }
+    type("\u{19}", 48, .shift)
+    precondition(window.performKeyEquivalent(with: stroke("l", 37, .command)))
+    until("alternate to shortcut-only owner") { text("owner") == "NF" }
     press("remove", "active", "")
     precondition(find("folder") == nil && !menus.validateMenuItem(duplicate))
     print("Checked key owners \(expected), worker=\(macCoreOffMain)")

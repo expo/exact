@@ -646,6 +646,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
         );
     }
     swift_sources!(swift; !selected.router => [r#"struct AppRouteRoots {
+  @inline(__always) func restores(_ node: ExactSceneNode) -> Bool { false }
   @inline(__always) func restoreFocus(_ host: SessionView) {}
   var toolbarRoutes: Set<UInt32> { [] }
   var showBack: Bool { false }
@@ -858,6 +859,21 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
 }
 "#
         },
+        optional(selected.focus_events, r#"private final class MacDialogSheet: NSWindow {
+  weak var host: SessionView?
+
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    guard super.makeFirstResponder(responder) else { return false }
+    host?.responderChanged(in: self)
+    return true
+  }
+}
+"#),
+        "func macDialogWindow(_ host: SessionView, _ frame: NSRect, _ background: Bool) -> NSWindow {\n  let sheet = ",
+        if selected.focus_events { "MacDialogSheet" } else { "NSWindow" },
+        "(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: background)\n",
+        optional(selected.focus_events, "  sheet.host = host\n"),
+        "  return sheet\n}\n",
         if selected.material {
             include_str!("../swift/GlassPanel.swift")
         } else {

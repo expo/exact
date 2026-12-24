@@ -1200,7 +1200,9 @@ children sends both events. In the window, declare one
 `button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" disabled=(!canDuplicate) press=duplicate(active)`.
 Derive `canDuplicate` from the active selection alone. A read-only note
 disables Duplicate even when a writable folder remains selected. On hosts
-without row focus events, select the pane explicitly with `press`.
+without row focus events, select the pane explicitly with `press`. On iOS,
+Android and Linux a form can observe its fields even with a Submit button
+inside the group.
 
 The button's accessible label or text names its item. A shortcut is optional.
 The first valid `aria-keyshortcuts` chord appears beside the item. A text editor

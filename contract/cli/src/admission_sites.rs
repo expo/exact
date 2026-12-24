@@ -123,13 +123,18 @@ impl SourceMap {
             let mut cache = Default::default();
             let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut cache);
             let mut owners = BTreeSet::new();
+            let mut forms = BTreeSet::new();
             for (index, node) in plan.nodes.iter().enumerate() {
-                if node.node_type == NodeType::TextInput as u8
-                    || !(matches!(
-                        NodeType::from_wire(node.node_type),
-                        Some(NodeType::Control | NodeType::Pressable)
-                    ) || exact_core_plan::binds_focus_or_link(plan, &node)
-                        || node.handlers.iter().any(|h| plan.handler(h).event == Press))
+                // A form can observe its fields even when it also has a submit button.
+                if node.node_type == NodeType::TextInput as u8 {
+                    forms.extend(mounts.ancestors(&node));
+                    continue;
+                }
+                if !(matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::Control | NodeType::Pressable)
+                ) || exact_core_plan::binds_focus_or_link(plan, &node)
+                    || node.handlers.iter().any(|h| plan.handler(h).event == Press))
                 {
                     continue;
                 }
@@ -137,7 +142,7 @@ impl SourceMap {
                 owners.insert(NodesId(index as u32));
                 owners.extend(mounts.ancestors(&node));
             }
-            for owner in owners {
+            for &owner in owners.difference(&forms) {
                 for id in plan.node(owner).handlers.iter() {
                     let event = plan.handler(id).event;
                     let name = match event {

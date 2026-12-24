@@ -160,6 +160,14 @@ extension ExactMacAppDelegate {
     until("standard cleared") {
       container.bounds.height == initial && standard.frame == container.bounds
     }
+    precondition(host.focusMacNodeById(find("pick")!, notifyEngine: true))
+    precondition(standard.window?.firstResponder === view("pick"))
+    until("sheet focus") { host.snapshot?.text(find("events")!) == "I" }
+    precondition(standard.window!.makeFirstResponder(view("dismiss")))
+    until("sheet blur") { host.snapshot?.text(find("events")!) == "IO" }
+    precondition(host.focusMacNodeById(find("pick")!, notifyEngine: true))
+    precondition(host.blurMacNode(host.activeFocusedMacNodeId()))
+    until("sheet refocus") { host.snapshot?.text(find("events")!) == "IOIO" }
     press("dismiss")
     until("standard closed") { window.attachedSheet == nil }
   }

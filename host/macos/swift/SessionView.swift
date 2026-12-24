@@ -585,9 +585,8 @@ final class SessionView: SessionViewBase {
       owner.initialFirstResponder = responderView
     }
     if node.kind == SceneKind.field.rawValue { revealMacKeyView(self, expecting: v) }
-    if notifyEngine && (!macFocusEvents || node.kind == SceneKind.field.rawValue) {
-      deliverMacNodeFocus(nodeId, focused: true)
-    }
+    // AppKit sheets and popovers can use a window without our responder callback.
+    if notifyEngine { deliverMacNodeFocus(nodeId, focused: true) }
     return true
   }
 
@@ -603,7 +602,12 @@ final class SessionView: SessionViewBase {
     guard let next, let node = snapshot?.node(next), node.kind != SceneKind.field.rawValue,
       node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) != 0, ownsMacFocus(next)
     else { return }
-    deliverMacNodeFocus(next, focused: true)
+    // A covered route keeps its logical visit. Resume tracking its eventual exit.
+    if routeRoots.restores(node) {
+      fieldFocus = (next, node.generation, false)
+    } else {
+      deliverMacNodeFocus(next, focused: true)
+    }
   }
 
   func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool) {
@@ -662,9 +666,7 @@ final class SessionView: SessionViewBase {
   @discardableResult func blurMacNode(_ nodeId: UInt32?) -> Bool {
     let owner = macInputWindow(self)
     guard owner?.makeFirstResponder(owner === window ? self : nil) == true else { return false }
-    if let nodeId, !macFocusEvents || snapshot?.node(nodeId)?.kind == SceneKind.field.rawValue {
-      deliverMacNodeFocus(nodeId, focused: false)
-    }
+    if let nodeId { deliverMacNodeFocus(nodeId, focused: false) }
     return true
   }
 

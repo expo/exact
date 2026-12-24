@@ -1,5 +1,8 @@
 component App:
   state active = ""
+  state owner = ""
+  action record(name: string):
+    owner = owner + name
   state mounted = true
   action removeRows:
     mounted = false
@@ -226,6 +229,10 @@ component App:
         text active testId="active"
         text(readOnly ? "Locked" : "Writable", testId="locked")
       text(copies, testId="copies")
+      row:
+        button "Folder" aria-keyshortcuts="Meta+L" disabled=(active != "folder") press=record("F")
+        button "Note" -exact-menu="edit" aria-keyshortcuts="Meta+J Meta+L" disabled=(active != "note") press=record("N")
+        text owner testId="owner"
 
 component Pane(paneId: string, enter: action(string), leave: action(string), mounted: bool):
   view:

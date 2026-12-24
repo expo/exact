@@ -843,7 +843,8 @@ final class MacEditorWait {
   @inline(__always) func resume(_ host: SessionView) {}
 }
 "#);
-    if selected.opening_keys {
+    let replay_keys = selected.opening_keys || selected.ordered_keys;
+    if replay_keys {
         swift_sources!(swift; selected.field => [r#"// A replayed sendEvent bypasses AppKit's Edit menu. Keep the original event
 // until focus settles, then validate the standard item against this window's editor.
 @MainActor private func macStandardEdit(_ event: NSEvent) -> NSMenuItem? {
@@ -931,8 +932,7 @@ struct MacPointerInput {
 @inline(__always) func applyMacPointerTarget(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
 "#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
-    let routing =
-        selected.opening_keys || selected.editor_keys || selected.pointer || selected.shortcuts;
+    let routing = replay_keys || selected.editor_keys || selected.pointer || selected.shortcuts;
     swift_sources!(swift; routing => [
         "    if let host = sessionView, let session = host.session {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
