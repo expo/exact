@@ -173,7 +173,7 @@ test.skipIf(!Bun.which('npx') || !Bun.which('node'))('share keeps the dSYMs for 
   }
 }, 240_000);
 
-test('an advertised dSYM must belong to this build and cover the IPA before share can publish it', async () => {
+test('share checks advertised symbols against the IPA and keeps each distinct archive', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-build-symbols-'));
   const checkout = resolve(dir, 'sdk'), app = { dir: resolve(dir, 'app') };
   const output = resolve(app.dir, '.exact/share'), ipa = resolve(output, 'Shared.ipa');
@@ -228,10 +228,37 @@ test('an advertised dSYM must belong to this build and cover the IPA before shar
     dSYM = { path, bytes: archive.length };
     payload = zipSync({ 'Payload/Shared.app/Info.plist': Buffer.from('plist') });
     await refused(dSYM, archive, /app executable/);
-    payload = zipSync(appFile);
+    expect(downloads).toEqual(Array(6).fill('/service/job.dSYM.zip'));
+
+    // The phone and watch can each have a widget extension with the same name.
+    const files = { ...appFile }, symbols = { [appSymbols]: Buffer.from('app symbols') };
+    for (const [file, bundle, name] of [
+      ['Watch/Shared.app/Frameworks/ExactCore.framework/ExactCore', 'Watch/ExactCore.framework', 'ExactCore'],
+      ['Watch/Shared.app/ExactWatch', 'Watch/ExactWatch.app', 'ExactWatch'],
+      ['PlugIns/ExactWidgets.appex/ExactWidgets', 'ExactWidgets.appex', 'ExactWidgets'],
+      ['Watch/Shared.app/PlugIns/ExactWidgets.appex/ExactWidgets', 'Watch/ExactWidgets.appex', 'ExactWidgets'],
+    ]) {
+      files[`Payload/Shared.app/${file}`] = Buffer.from(name);
+      payload = zipSync(files);
+      const incomplete = zipSync(symbols);
+      await refused({ path, bytes: incomplete.length }, incomplete, bundle);
+      symbols[`app.dSYMs/${bundle}.dSYM/Contents/Resources/DWARF/${name}`] = Buffer.from(name);
+    }
+    archive = zipSync(symbols);
+    dSYM = { path, bytes: archive.length };
     await build();
     expect(readFileSync(resolve(output, 'Shared-job.dSYM.zip'))).toEqual(Buffer.from(archive));
-    expect(downloads).toEqual(Array(7).fill('/service/job.dSYM.zip'));
+
+    // Another service can issue the same id. A retry can return the same archive.
+    const first = Buffer.from(archive);
+    payload = zipSync(appFile);
+    archive = zipSync({ [appSymbols]: Buffer.from('new symbols') });
+    dSYM = { path, bytes: archive.length };
+    await build();
+    await build();
+    expect(readFileSync(resolve(output, 'Shared-job.dSYM.zip'))).toEqual(first);
+    expect(readFileSync(resolve(output, 'Shared-job.2.dSYM.zip'))).toEqual(Buffer.from(archive));
+    expect(readdirSync(output)).toHaveLength(3);
   } finally {
     server.stop(true);
     rmSync(dir, { recursive: true, force: true });

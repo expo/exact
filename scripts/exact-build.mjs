@@ -7,7 +7,7 @@
 // that snapshot. The service's last build of the app is the next one's base (`.exact/exact-build.json`), which it
 // repacks in seconds when nothing native changed. The token, from an Expo device login, is ~/.exact-build-token.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
@@ -222,19 +222,46 @@ async function zipEntries(bytes, label) {
 }
 
 function checkSymbols(ipa, symbols) {
-  // The worker archives app.ipa even when the executable has another name.
-  const dwarf = 'Contents/Resources/DWARF';
+  const requireDwarf = (bundle, name) => {
+    if (!symbols.has(`${bundle}.dSYM/Contents/Resources/DWARF/${name}`))
+      throw new Error(`Exact Build's dSYM archive lacks symbols for ${name} in ${bundle}.dSYM. Retry the build.`);
+  };
   let foundApp = false;
   for (const file of ipa) {
-    const executable = /^Payload\/([^/]+)\.app\/\1$/.exec(file);
-    const framework = /^Payload\/[^/]+\.app\/Frameworks\/([^/]+)\.framework\/\1$/.exec(file);
-    if (!executable && !framework) continue;
-    if (executable) foundApp = true;
-    const name = (executable ?? framework)[1];
-    const bundle = executable ? 'app.dSYM' : `app.dSYMs/${name}.framework.dSYM`;
-    if (!symbols.has(`${bundle}/${dwarf}/${name}`)) throw new Error(`Exact Build's dSYM archive lacks symbols for ${name}. Retry the build.`);
+    const app = /^Payload\/([^/]+)\.app\/(.+)$/.exec(file);
+    if (!app) continue;
+    const [, name, path] = app;
+    if (path === name) {
+      // The worker archives app.ipa even when the executable has another name.
+      requireDwarf('app', name);
+      foundApp = true;
+      continue;
+    }
+    const watch = /^Watch\/[^/]+\.app\/(.+)$/.exec(path);
+    const image = watch ? watch[1] : path;
+    const dir = watch ? 'app.dSYMs/Watch' : 'app.dSYMs';
+    if (watch && image === 'ExactWatch') requireDwarf(`${dir}/ExactWatch.app`, image);
+    const product = /^(?:Frameworks|PlugIns)\/([^/]+)\.(framework|appex)\/\1$/.exec(image);
+    if (product) requireDwarf(`${dir}/${product[1]}.${product[2]}`, product[1]);
   }
   if (!foundApp) throw new Error('Exact Build returned an IPA without an app executable. Retry the build.');
+}
+
+function saveSymbols(stage, stem, archive) {
+  const zip = resolve(stage, 'app.dSYM.zip');
+  writeFileSync(zip, archive, { mode: 0o600 });
+  // Services can reuse an id. Publish the complete ZIP without replacing a previous build's symbols.
+  for (let n = 1; ; n++) {
+    const path = `${stem}${n === 1 ? '' : `.${n}`}.dSYM.zip`;
+    try {
+      linkSync(zip, path);
+      return path;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    const existing = lstatSync(path);
+    if (existing.isFile() && existing.size === archive.length && readFileSync(path).equals(archive)) return path;
+  }
 }
 
 async function downloadBuild(request, id, status, ipa, say) {
@@ -260,10 +287,7 @@ async function downloadBuild(request, id, status, ipa, say) {
       const archive = await download(path, dSYM.bytes, 'dSYM archive');
       checkSymbols(files, await zipEntries(archive, 'dSYM'));
       // share removes the IPA after upload and reuses its name on every build.
-      const saved = `${ipa.replace(/\.ipa$/, '')}-${id}.dSYM.zip`;
-      const zip = resolve(stage, 'app.dSYM.zip');
-      writeFileSync(zip, archive, { mode: 0o600 });
-      renameSync(zip, saved);
+      const saved = saveSymbols(stage, `${ipa.replace(/\.ipa$/, '')}-${id}`, archive);
       say(`share: saved symbols in ${saved}`);
     }
     renameSync(pending, ipa);
