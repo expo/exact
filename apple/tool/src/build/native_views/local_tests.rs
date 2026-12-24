@@ -159,7 +159,9 @@ component App:
     .unwrap();
     let plan = contract::compile_path(&entry).unwrap();
     let local = ios(&plan, root).unwrap();
-    assert!(local.providers[0].bindings.contains("AsyncStream<String>"));
+    let bindings = &local.providers[0].bindings;
+    assert!(bindings.contains("AsyncStream<String>"));
+    assert!(!bindings.contains("ExactLatestSamples"));
     assert_eq!(
         local.provider_archives(root),
         [root.join("libLocalFirst.a")]
@@ -423,6 +425,7 @@ let package = Package(name:"TwoReader", products:[.library(name:"TwoReader",targ
             format!(
                 "{READING_TYPES}type Task = {{ title: string }}
 type Row = {{ id: int, exactCheckedIntegers: boolean }}
+type WordPage = {{ rows: Row[], payload: bytes }}
 type exactCheckedIntegers = {{ encoder: int, fields: int, checked: int }}
 module:
   requires media.camera
@@ -435,6 +438,7 @@ module:
   async exactCheckedIntegers(exactCheckedIntegers: exactCheckedIntegers) -> int
   value self: string
   stream init: Task latest-value
+  stream words: WordPage latest-value
   view tap-view:
     prop class: string
     event import(value: string)
@@ -607,22 +611,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
       fatalError("error resumed after retirement")
     } catch ModuleCallError.cancelled(let id) { precondition(id == 3) }
     sdk.close()
-    var samples = [String]()
-    let latest=ExactLatestSamples<String>(module.context) { samples.append($0) }
-    latest.offer("first")
-    latest.offer("second")
-    precondition(samples.isEmpty)
-    latest.flush()
-    latest.offer("third")
-    latest.finish(flushing:true)
-    latest.offer("late")
-    latest.flush()
-    precondition(samples == ["second","third"])
-    let stopped=ExactLatestSamples<String>(module.context) { samples.append($0) }
-    stopped.offer("cancelled")
-    stopped.finish(flushing:false)
-    stopped.flush()
-    precondition(samples == ["second","third"])
+    try await verifyLatestDelivery()
     let status = try await LocalOneInvoke(module, "self", context, Data())
     precondition(status == Data(#""status""#.utf8))
     var published: Data?
@@ -632,6 +621,17 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     }
     let expected = Data(#"{"title":"last"}"#.utf8)
     precondition(published == expected && terminal == expected)
+    let page = try await LocalOneInvoke(module, "words", context, Data()) { _ in true }
+    try checkRecord(page, Data(#"{"rows":[{"id":1,"exactCheckedIntegers":true}],"payload":"AAEC"}"#.utf8))
+    (module as! OneModule).rowID = .max
+    do {
+      _ = try await LocalOneInvoke(module, "words", context, Data()) { _ in
+        fatalError("published an unsafe integer")
+      }
+      fatalError("accepted an unsafe integer")
+    } catch let refusal as _ExactUnsafeInteger {
+      precondition(refusal.message.contains("rows[].id"))
+    }
     let mount = NativeMount()
     var received = [String]()
     func show(_ name: String, _ generation: UInt32) {
@@ -717,6 +717,7 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
         &bin.display().to_string(),
     ]);
     sources.push(root().join("apple/native-views/LatestSamples.swift"));
+    sources.push(root().join("apple/tool/tests/native_views/LatestDelivery.swift"));
     sources.push(main);
     command.extend(sources.iter().map(|p| p.display().to_string()));
     command.extend(links);
