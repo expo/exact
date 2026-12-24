@@ -9,12 +9,27 @@ use gtk4::{
 use std::{collections::BTreeSet, fs, process::Command, sync::mpsc};
 
 const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+const BUS: &str = r#"<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>"#;
 
 #[test]
 fn seeded_linux_portal_replaces_and_withdraws_only_its_session() {
     // The test owns a desktop service name. Never request it on the developer's bus.
     if std::env::var_os("EXACT_PRIVATE_REMINDER_BUS").is_none() {
+        // Without service folders, the bus cannot start a portal installed on this machine.
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("bus.conf");
+        fs::write(&config, BUS).unwrap();
         let status = Command::new("dbus-run-session")
+            .arg("--config-file")
+            .arg(&config)
             .arg("--")
             .arg(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap()])
