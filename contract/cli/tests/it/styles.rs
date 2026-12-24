@@ -1497,3 +1497,12 @@ fn a_computed_decoration_and_a_class_take_the_css_pair_in_either_order_and_case(
         "a value no host draws clears the row"
     );
 }
+
+#[test]
+fn position_fixed_lowers_and_sets_kernel_style() {
+    let r = boot("component App\n  view\n    box position=\"fixed\" top=0 left=0 right=0 height=48 testId=\"bar\"\n");
+    assert_eq!(
+        style_of(&r, "bar").position_type,
+        exact_kernel_style::PositionType::Fixed
+    );
+}

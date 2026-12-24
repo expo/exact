@@ -239,6 +239,7 @@ pub fn value_in(
         }
         (P::POSITION, Literal::Str("absolute")) => Some(V::Keyword(2)),
         (P::POSITION, Literal::Str("sticky")) => Some(V::Keyword(3)),
+        (P::POSITION, Literal::Str("fixed")) => Some(V::Keyword(4)),
         (P::LINE_CLAMP, Literal::Number(n)) if n == f64::from(n as u32) => {
             Some(V::Integer(n as u32))
         }

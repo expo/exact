@@ -417,11 +417,12 @@ const OVERFLOW: [Overflow; 5] = [
     Overflow::Clip,
 ];
 
-pub(crate) const POSITION: [Position; 4] = [
+pub(crate) const POSITION: [Position; 5] = [
     Position::Static,
     Position::Relative,
     Position::Absolute,
     Position::Sticky,
+    Position::Fixed,
 ];
 
 const FLEX_WRAP: [FlexWrap; 3] = [FlexWrap::Nowrap, FlexWrap::Wrap, FlexWrap::WrapReverse];

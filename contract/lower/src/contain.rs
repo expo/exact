@@ -151,7 +151,7 @@ pub(crate) fn positioned(
 fn always_positioned(value: &contract_syntax::Expr) -> bool {
     use contract_syntax::Expr;
     match value {
-        Expr::Str(v, _) => v == "relative" || v == "absolute" || v == "sticky",
+        Expr::Str(v, _) => v == "relative" || v == "absolute" || v == "sticky" || v == "fixed",
         Expr::Ternary(_, a, b, _) => always_positioned(a) && always_positioned(b),
         _ => false,
     }

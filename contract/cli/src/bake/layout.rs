@@ -185,6 +185,7 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         PositionType::Relative => el::Position::Relative,
         PositionType::Absolute => el::Position::Absolute,
         PositionType::Sticky => el::Position::Sticky,
+        PositionType::Fixed => el::Position::Fixed,
     };
     let border_side = |w: f32, st: BorderStyle| match st {
         BorderStyle::None | BorderStyle::Hidden => LayoutUnit::ZERO,
