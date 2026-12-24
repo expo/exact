@@ -33,10 +33,14 @@ fn seeded_linux_portal_replaces_and_withdraws_only_its_session() {
         r#"use scheduleLocal as post from "@exact/notifications"
 component App:
   action remind:
+    post(id="one", title="Stale")
     post(id="one", title="First")
+  action replace:
     post(id="one", title="Second", body="<plain> & café", requestPermission=true)
   view:
-    button "Remind" press=remind testId="post"
+    column:
+      button "Remind" press=remind testId="post"
+      button "Replace" press=replace testId="replace"
 "#,
     )
     .unwrap();
@@ -96,6 +100,7 @@ component App:
             Value::str("Denied"),
         ]);
         services.call(&source, &[args], Answer::to(1, mail.clone()));
+        services.flush_reminders();
         glib::future_with_timeout(LIMIT, wake.next())
             .await
             .unwrap()
@@ -163,6 +168,8 @@ component App:
                 if title == "First" {
                     assert!(!fields.contains_key("body"));
                     ids.push(id);
+                    let host = hosts.last_mut().unwrap();
+                    host.press(host.find("replace").unwrap()).unwrap();
                 } else {
                     assert_eq!(&id, ids.last().unwrap());
                     assert_eq!(fields["body"].str(), Some("<plain> & café"));

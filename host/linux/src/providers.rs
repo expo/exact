@@ -127,6 +127,7 @@ fn arguments(names: &[String], args: &[Value]) -> Result<Fields, String> {
 struct Job {
     key: u64,
     queued: bool,
+    superseded: bool,
     context: Context,
     operation: String,
     arguments: Fields,
@@ -186,6 +187,7 @@ impl Session {
         Ok(Job {
             key,
             queued,
+            superseded: false,
             context: Context {
                 call,
                 data_dir: export.data_dir.clone(),
@@ -266,6 +268,17 @@ struct Worker {
 }
 
 impl Worker {
+    fn dispatch(&mut self, shared: &Arc<Mutex<Session>>, job: Job) {
+        let key = job.key;
+        let dispatched = self.sender(shared.clone()).and_then(|tx| {
+            tx.try_send(job)
+                .map_err(|_| "Linux module dispatch unavailable".into())
+        });
+        if let Err(e) = dispatched {
+            complete(shared, key, Err(e));
+        }
+    }
+
     fn sender(&mut self, shared: Arc<Mutex<Session>>) -> Result<&SyncSender<Job>, String> {
         if self.retired.load(Ordering::Acquire) {
             return Err("Linux provider retired".into());
@@ -294,6 +307,8 @@ impl Worker {
                             || retired.load(Ordering::Acquire)
                         {
                             Err("Linux provider retired".into())
+                        } else if job.superseded {
+                            Ok(Json::Null)
                         } else {
                             catch_unwind(AssertUnwindSafe(|| {
                                 let instance =
@@ -460,6 +475,8 @@ pub struct Services {
     shared: Arc<Mutex<Session>>,
     exports: BTreeMap<String, Export>,
     workers: BTreeMap<String, Worker>,
+    #[cfg(feature = "notifications")]
+    reminders: Vec<Job>,
 }
 
 impl Services {
@@ -595,6 +612,8 @@ impl Services {
             shared,
             exports,
             workers,
+            #[cfg(feature = "notifications")]
+            reminders: Vec::new(),
         })
     }
 }
@@ -689,17 +708,31 @@ impl Calls for Services {
             }
             return;
         }
-        let dispatched = self
-            .workers
+        #[cfg(feature = "notifications")]
+        if export.package == NOTIFICATIONS {
+            // The portal may acknowledge a post before the desktop assigns it
+            // an id. Send just the last value of each id from this turn.
+            for prior in &mut self.reminders {
+                if prior.arguments["id"] == job.arguments["id"] {
+                    prior.superseded = true;
+                }
+            }
+            self.reminders.push(job);
+            return;
+        }
+        self.workers
             .get_mut(&export.package)
             .unwrap()
-            .sender(self.shared.clone())
-            .and_then(|tx| {
-                tx.try_send(job)
-                    .map_err(|_| "Linux module dispatch unavailable".into())
-            });
-        if let Err(e) = dispatched {
-            complete(&self.shared, key, Err(e));
+            .dispatch(&self.shared, job);
+    }
+
+    #[cfg(feature = "notifications")]
+    fn flush_reminders(&mut self) {
+        for job in self.reminders.drain(..) {
+            self.workers
+                .get_mut(NOTIFICATIONS)
+                .unwrap()
+                .dispatch(&self.shared, job);
         }
     }
 }

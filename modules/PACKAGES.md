@@ -467,9 +467,10 @@ On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-po
 takes the title and optional body. The desktop controls whether to
 display the reminder. `requestPermission` opens no prompt. A missing
 portal fails the call with `Unavailable` and an explicit denial with
-`PermissionDenied`. Reuse an id to replace a reminder. Each session can
-post up to 128 distinct ids and requests their removal on exit. Linux
-does not deliver clicks or support push registration.
+`PermissionDenied`. Reuse an id to replace a reminder. If an action posts
+the same id several times, only its last value goes to the portal. Each
+session can post up to 128 distinct ids and requests their removal on
+exit. Linux does not deliver clicks or support push registration.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls
