@@ -827,11 +827,18 @@ fn the_realms_have_the_expected_normalize() {
     each_native_realm(&module, |call| {
         assert_eq!(call("check").unwrap(), Value::str(&expected));
     });
+    if std::env::var_os("EXACT_EXPECTED_NORMALIZE").is_some() {
+        // Both fixed products use raw bytecode.
+        assert!(matches!(
+            exact_js_ibex::verify_ibc_bytes(&module.confined_stateless().bytes),
+            Err(RuntimeFault::InvalidBytecode { .. })
+        ));
+    }
 }
 
 #[test]
 fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
-    use exact_plan::code_links::{header, NO_NORMALIZE};
+    use exact_plan::code_links::{header, NO_DIGEST, NO_URL};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let target = root.join("target/ibex-links");
     std::fs::create_dir_all(&target).unwrap();
@@ -840,9 +847,9 @@ fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
         let source = format!("export function check(text) {{ return text.{call}(); }}");
         let module = compile_module("use.js", &source).unwrap();
         let selected = exact_js_ibex::links::for_module(&module.bytes);
-        // This suite needs the other bindings.
-        let omitted = selected.contains(NO_NORMALIZE).then_some(NO_NORMALIZE);
-        std::fs::write(&path, [header(false), omitted.unwrap_or_default()].concat()).unwrap();
+        // The other tests in this binary need URL and digest bindings.
+        let omitted = selected.replace(NO_URL, "").replace(NO_DIGEST, "");
+        std::fs::write(&path, [header(false), &omitted].concat()).unwrap();
         let output = std::process::Command::new(env!("CARGO"))
             .args(["test", "--locked", "--offline", "-p", "exact-js-ibex"])
             .args(["--test", "conformance_1209", "--target-dir"])
