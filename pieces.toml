@@ -403,6 +403,7 @@ grow = [
   [16, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
   [98, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
   [1, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
+  [219, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
 ]
 
 [[piece]]
@@ -544,6 +545,7 @@ grow = [
   [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
   [22, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
+  [7, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
 ]
 
 [[piece]]
@@ -4561,6 +4563,7 @@ grow = [
   [50, "Expand checked opaque PNGs into native pixels and preserve RGBA for catalogue callers (LLP 1231.000 D3)."],
   [2, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
   [3, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
+  [18, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
 ]
 
 [[piece]]
