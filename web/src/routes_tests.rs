@@ -183,6 +183,7 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
                 false,
                 String::new(),
                 crate::press_keys::selected(&navigate),
+                false,
             ),
         ),
         ("routed_href", include_str!("route-href.js").into()),

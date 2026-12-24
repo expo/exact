@@ -550,6 +550,7 @@ fn build_at(
                 || canvas_field_events
                 || hooks.native_views
                 || image_events.any()
+                || own.config.playback.audio_reports
                 || input_controls,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
@@ -957,6 +958,9 @@ fn build_at(
                     selected: selected_inputs,
                     companion,
                     submit: field_submit,
+                    prompt_return: hooks.alerts
+                        && hooks.alert_default
+                        && (reloadable || flags.prompt_fields),
                     completion: selection::field_completion(&plan),
                     image_queue_probe: simulator
                         && matches!(action, BuildAction::LinkImageFieldProbe),

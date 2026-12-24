@@ -502,6 +502,7 @@ impl Active {
                 false,
                 cold.sent(),
                 crate::press_keys::selected(plan),
+                !plan.disabled_fieldsets().is_empty(),
             ));
         }
         let mut attribute_writer = "";
