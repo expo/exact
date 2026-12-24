@@ -456,6 +456,7 @@ grow = [
   [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
   [4, "The web publisher leaves the position of a dialog to the browser, also under a progressive blur."],
   [16, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
+  [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
 ]
 
 [[piece]]
@@ -2555,6 +2556,7 @@ grow = [
   [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
   [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
+  [5, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
 ]
 
 [[piece]]
