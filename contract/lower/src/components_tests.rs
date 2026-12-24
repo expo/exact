@@ -478,18 +478,23 @@ component Badge(label: string)
     assert_eq!(lower(&synthetic).component_defs.len(), 1);
 }
 
-// Two routes with one page component share its body, which reads the app's router.
+/// A component that a route names reads the app's router wherever it stands.
 #[test]
 fn a_shared_body_reads_the_router() {
     let source = r#"routes nav
-  home "/" Page
-  far "/far" Page
-  notfound Page
+  home "/" Name
+  both "/both" Both
+  notfound Name
 component App
   view
     column
       outlet
-component Page
+component Both
+  view
+    column
+      Name()
+      Name()
+component Name
   STATE
   view
     column
@@ -499,6 +504,36 @@ component Page
     for state in ["", "state count = 0"] {
         let plan = lower(&source.replace("STATE", state));
         assert_eq!(plan.component_defs.len(), 1, "{state}");
+        assert_eq!(plan.component_uses.len(), 2, "{state}");
+    }
+}
+
+/// The root element of a page carries its visit's key. A shared body would lose it, so the
+/// use at a page's root is inlined, whether a route or a page component names it.
+#[test]
+fn the_root_of_a_page_stays_out_of_a_shared_body() {
+    let app = r#"component App
+  view
+    column
+      outlet
+component Page
+  view
+    column
+      text "Page"
+      text "Text"
+"#;
+    let direct = "routes nav\n  home \"/\" Page\n  far \"/far\" Page\n  notfound Page\n";
+    let nested = "routes nav\n  home \"/\" Home\n  far \"/far\" Far\n  notfound Page\n";
+    let pages = "component Home\n  view\n    Page()\ncomponent Far\n  view\n    Page()\n";
+    for source in [format!("{direct}{app}"), format!("{nested}{app}{pages}")] {
+        let plan = lower_with_census(&source, None, crate::ComponentTier::Frames, false).0;
+        let keyed = (plan.bindings.iter())
+            .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+            .filter(|b| b.id == exact_kernel_style::PropId::NavigationKey as u16)
+            .count();
+        // One on each of the three pages, and one on the app's root.
+        assert_eq!(keyed, 4, "{source}");
+        assert_eq!(plan.component_uses.len(), 0);
     }
 }
 

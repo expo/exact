@@ -142,10 +142,10 @@ component App:
     }
 }
 
-// Two routes with one page component share its body. The home page stays mounted under the
-// pushed one, so its text has to follow the router both ways.
+// Each entry of the stack names the page it shows. Without the page the host cannot cover
+// the one below.
 #[test]
-fn a_page_component_of_two_routes_follows_the_router() {
+fn two_routes_with_one_page_component_keep_a_page_for_each_visit() {
     let source = r#"
 routes nav
   home "/" Page
@@ -162,11 +162,10 @@ component App
       outlet
 component Page
   view
-    column
-      text `${top(nav).name}, ${stack(nav).length}` testId=`at-${top(nav).name}-${stack(nav).length}`
+    column testId="page"
+      text "Page"
 "#;
     let plan = contract::compile(source).unwrap();
-    assert_eq!(plan.component_defs.len(), 1);
     let vp = Viewport {
         width: 320.,
         height: 480.,
@@ -176,12 +175,21 @@ component Page
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     present(&mut engine, &mut scene);
-    find(&mut engine, "at-home-1");
-    for (button, shown) in [("open", "at-far-2"), ("leave", "at-home-1")] {
+    let pages = |scene: &Snapshot| -> Vec<u32> {
+        (scene.entries().iter())
+            .map(|(entry, _)| entry.node)
+            .collect()
+    };
+    let home = find(&mut engine, "page");
+    assert_eq!(pages(&scene), [home]);
+    for (button, visits) in [("open", 2), ("leave", 1)] {
         let node = find(&mut engine, button);
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
         present(&mut engine, &mut scene);
-        find(&mut engine, shown);
+        let pages = pages(&scene);
+        assert_eq!(pages.len(), visits);
+        assert_eq!(pages[0], home);
+        assert!(pages.iter().all(|&page| page != 0));
     }
 }

@@ -548,9 +548,12 @@ type UseContexts<'a> = BTreeMap<&'a str, Vec<(Span, Option<ContextKey>, Option<&
 
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its
 /// nearest element is a [`PLAIN`] container with no tainting ancestor and the
-/// caller supplies suitable SVG tints and action bindings.
+/// caller supplies suitable SVG tints and action bindings. `router` names the slot of a
+/// `routes` declaration: the root element of a page carries its visit's `navigationKey`,
+/// which a shared body cannot read, so a use that supplies this root is inlined.
 fn use_contexts<'a>(
     caller: &'a Component,
+    (router, unexpanded): (Option<&str>, &BTreeSet<String>),
     task_frames: &BTreeMap<String, Span>,
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
@@ -579,11 +582,19 @@ fn use_contexts<'a>(
                 })
         })
     };
-    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor, styled virtual cell)
+    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor,
+    // styled virtual cell), and whether the node is at the root of a page.
     let mut stack: Vec<_> = (caller.view.iter().rev())
-        .map(|n| (n, false, false, false, false, false))
+        .map(|n| ((n, false, false, false, false, false), false))
         .collect();
-    while let Some((n, plain, pop, merged, bad, cell)) = stack.pop() {
+    while let Some(((n, plain, pop, merged, bad, cell), page)) = stack.pop() {
+        let page = match n {
+            Node::Element { .. } => false,
+            Node::Each { list, .. } => {
+                page || router.is_some_and(|slot| crate::routes::is_stack_list(list, slot))
+            }
+            _ => page,
+        };
         let (plain, pop, merged, bad, cell) = match n {
             Node::Use {
                 name,
@@ -597,6 +608,8 @@ fn use_contexts<'a>(
                     (None, Some("unproved_action"))
                 } else if !tint_ok {
                     (None, Some("unproved_tint"))
+                } else if page && !unexpanded.contains(name) {
+                    (None, Some("page_root"))
                 } else if plain && !bad && (!cell || task_frames.contains_key(name)) {
                     (
                         Some(ContextKey {
@@ -617,7 +630,7 @@ fn use_contexts<'a>(
                         children
                             .iter()
                             .rev()
-                            .map(|c| (c, plain, pop, merged, bad, cell)),
+                            .map(|c| ((c, plain, pop, merged, bad, cell), false)),
                     );
                 }
                 continue;
@@ -653,7 +666,7 @@ fn use_contexts<'a>(
             stack.extend(
                 kids.iter()
                     .rev()
-                    .map(|c| (c, plain, pop, merged, bad, cell)),
+                    .map(|c| ((c, plain, pop, merged, bad, cell), page)),
             );
         }
     }
@@ -1057,6 +1070,8 @@ pub(crate) fn prepare_with_expanded_tier(
     // Retain every `(name, ContextKey)` variant with `>= min_uses` (capped at 2 variants per
     // component) while selectively inlining singleton, tainted, or unproved-tint sites.
     let mut allowed_sites: Option<SiteContexts> = None;
+    let router =
+        contract_syntax::inline::routes::declared_router(file).map(|routes| routes.slot.as_str());
     loop {
         if keep.is_empty() {
             return None;
@@ -1076,6 +1091,7 @@ pub(crate) fn prepare_with_expanded_tier(
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
             &ex.root,
+            (router, &expanded.unexpanded),
             &expanded.task_frames,
             &style_map,
             &svg_tint_props,
@@ -1088,6 +1104,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 if keep.contains(&c.name) {
                     let body_ctxs = use_contexts(
                         c,
+                        (router, &expanded.unexpanded),
                         &expanded.task_frames,
                         &style_map,
                         &svg_tint_props,

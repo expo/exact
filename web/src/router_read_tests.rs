@@ -494,10 +494,10 @@ assert.equal(walk(root).at(-1), '3');
     );
 }
 
-// Two routes with one page component share its body.
+// The page below the top one is covered by the key on its root element.
 #[test]
-fn a_page_component_of_two_routes_reads_the_router() {
-    let source = r#"routes nav
+fn two_routes_can_name_one_page_component() {
+    let shared = r#"routes nav
   home "/" Page
     render=build
   far "/far" Page
@@ -507,25 +507,32 @@ fn a_page_component_of_two_routes_reads_the_router() {
 component App
   action open
     nav = push(nav, path("far"))
+  action leave
+    nav = back(nav)
   view
     column
       button "Open" press=open
+      button "Leave" press=leave
       outlet
 component Page
-  STATE
+  state count = 0
+  action more
+    count = count + 1
   view
     column
-      text `${top(nav).name}, ${stack(nav).length}`
+      button "More" press=more
+      text `Count ${count}`
 "#;
-    for state in ["", "state count = 0"] {
-        component_dom::run(
-            &page(&source.replace("STATE", state), "/", false),
-            r#"
-const assert = require('node:assert/strict');
-assert.deepEqual(walk(root), ['Open', 'home, 1']);
-buttons(root)[0].onclick(ev());
-assert.equal(walk(root).at(-1), 'far, 2');
-"#,
+    let (app, body) = shared.split_once("component Page").unwrap();
+    let app = app
+        .replace("\"/\" Page", "\"/\" Home")
+        .replace("\"/far\" Page", "\"/far\" Far");
+    let separate = ["Home", "Far", "Page"].map(|name| format!("component {name}{body}"));
+    let separate = format!("{app}{}", separate.concat());
+    for path in ["/", "/far/"] {
+        assert!(
+            page(shared, path, false) == page(&separate, path, false),
+            "{path}"
         );
     }
 }
