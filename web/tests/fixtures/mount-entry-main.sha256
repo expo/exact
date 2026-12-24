@@ -13,10 +13,10 @@
 # The root release page emits fixed GET URLs and evaluates independent gates once per update.
 # Development pages print why a turn was refused.
 # An element without a row leaves before the first row is placed.
-# The development provenance is read without `inputs_sha256`, which covers the encoded plan.
+# The `inputs_sha256` of the development provenance is read as the hash of the plan without the two digests in its header.
 431b8e86e862fea1316cdc8fffb11110fb9ef005adaaca73794067a7efff0911  root-false
-dce3d545f8545e4c18bdafcf2e7d3ca60725c6bc30046cdb49f31bcfd6010081  root-true
+4e5bfb69ef9d4dfbcb24284360fa300ff75477605890d627a6f830bdd7a65600  root-true
 0d79a339821039c43ec05be79f4fb6213b27a9fdbfb8e874d2c796e4a52ce87e  keyed-false
-e58bafdf4ff065b3c8dbdc7dfc8ae3553b83232b6f6bd990107794d83d05f006  keyed-true
+7e1c4b26f466eeb0b6df6fb534276a212a5219c907b3ccb5e5aa93e2e15c869f  keyed-true
 098fada35285ab41078db4da846d27888cb0d685a147bd26eadf79184e8062c0  auth-false
-de8541161f3447b54a04e363c1ec8d0f83e3e1536518f6c88e79df50499a5180  auth-true
+1da61880b10e937a3d48156057c443113fc27939302ab236166cb88deefcb456  auth-true

@@ -7,6 +7,7 @@ use super::{
     Instance, Subst,
 };
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
+use crate::normalize_vnext::sizing;
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -181,7 +182,16 @@ pub(super) fn inline_element(
     }
     let check_panel = ctx.tabs && !children.is_empty();
     for a in attrs {
-        let value = map_attr_value(a, |e| subst_expr(e, subst));
+        let mut value = map_attr_value(a, |e| subst_expr(e, subst));
+        if matches!(value, Expr::None(_)) && sizing::is_choice(&a.value) {
+            let own = sizing::unsized_value(&a.value);
+            if matches!(own, Expr::None(_)) {
+                continue;
+            }
+            // `none` alone has no type. The size that it clears gives it one.
+            let (cleared, own) = (Box::new(value), Box::new(subst_expr(own, subst)));
+            value = Expr::Ternary(Box::new(Expr::Bool(true, a.span)), cleared, own, a.span);
+        }
         if a.name == "navigationKey" {
             has_nav_key = true;
         } else if a.name == "virtualized" && !matches!(literal(&value), Expr::Bool(false, _)) {
@@ -211,6 +221,8 @@ pub(super) fn inline_element(
     ctx.popover_child = ctx.compiled_sites.is_some() && is_popover(attrs);
     let blocked = ctx.row_blocked;
     ctx.row_blocked |= has_virtualized;
+    let virtual_panel = ctx.virtual_panel;
+    ctx.virtual_panel |= has_tabpanel_role && has_virtualized;
     // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
     // when its tab is first selected: they are one arm, which
     // owns the state of the children used in it, as an `if`'s
@@ -232,6 +244,25 @@ pub(super) fn inline_element(
     } else {
         inline_nodes(children, subst, ctx)
     };
+    let mut children = children?;
+    // The list measures one flow element. A retained component call has no element
+    // of its own until its factory runs.
+    if has_virtualized {
+        if let [Node::Each { body, .. }] = children.as_mut_slice() {
+            if matches!(body.as_slice(), [Node::Use { name, .. }] if !ctx.file.components[ctx.component_index[name.as_str()]].tasks.is_empty())
+            {
+                *body = vec![Node::Element {
+                    tag: "column".into(),
+                    positional: Vec::new(),
+                    attrs: Vec::new(),
+                    children: std::mem::take(body),
+                    span,
+                    instance: ctx.instance,
+                }];
+            }
+        }
+    }
+    ctx.virtual_panel = virtual_panel;
     ctx.row_blocked = blocked;
     ctx.popover_child = popover;
     ctx.tabs = tabs;
@@ -247,7 +278,7 @@ pub(super) fn inline_element(
         tag: tag.to_owned(),
         positional,
         attrs: out_attrs,
-        children: children?,
+        children,
         span,
         instance: ctx.instance,
     });

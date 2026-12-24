@@ -35,24 +35,7 @@ pub enum PaintValue {
     Percent(u32),
 }
 
-pub const IDENTITY_ROTATION: ([f32; 3], f32) = ([0., 0., 1.], 0.);
-
-/// A zero angle establishes a stacking context (CSS Transforms 2).
-/// A value of `none` removes that context and resets the gesture angle.
-#[derive(Clone, Copy)]
-pub enum Rotation {
-    Clear,
-    Axis([f32; 3], f32),
-}
-
-impl Rotation {
-    pub fn transform(self) -> ([f32; 3], f32) {
-        match self {
-            Self::Clear => IDENTITY_ROTATION,
-            Self::Axis(axis, angle) => (axis, angle),
-        }
-    }
-}
+pub use motion::{Rotation, IDENTITY_ROTATION};
 
 pub fn rotates(b: &BindingsRow) -> bool {
     use crate::vocab::StyleId;
@@ -78,8 +61,11 @@ pub use shadows::{ShadowColour, ShadowLayer, ShadowList};
 
 #[path = "motion.rs"]
 mod motion;
+#[cfg(not(exact_core_no_std))]
+pub use motion::parse_keyframe_animation;
 pub use motion::{
-    press_opacity_active, press_scale_active, AnimEasing, AnimEntry, AnimList, AnimStop,
+    press_opacity_active, press_scale_active, AnimEasing, AnimEntry, AnimList, AnimStop, Timeline,
+    TimelineInputs,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,6 +147,8 @@ pub struct PaintInputs<'a> {
     /// Zero for an absent declaration, otherwise one plus the schema enum.
     pub object_fit: u32,
     pub press_haptic: u32,
+    #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
+    pub popover_side: u32,
     pub foreground_blur: Option<f32>,
     pub symbol_rendering: u32,
     pub symbol_palette: Option<Palette>,
@@ -198,6 +186,7 @@ pub struct PaintInputs<'a> {
     pub press_background_color: Option<[u32; 2]>,
     /// Enter and exit tracks borrow the selected operation, including dynamic choices.
     pub animations: [&'a [AnimEntry]; 2],
+    pub timeline: TimelineInputs<'a>,
     pub scroll_edge_effect: u16,
     pub scroll_edge_hidden: u8,
 }
@@ -324,6 +313,8 @@ impl PaintOp {
     scalar!(fit => object_fit, ObjectFit, Fit, identity);
     scalar!(symbol_rendering, SymbolRendering, Fit, identity);
     scalar!(press_haptic, PressHaptic, Fit, identity);
+    #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
+    scalar!(popover_side, PositionArea, Fit, identity);
     scalar!(scroll_edge_effect, ScrollEdgeEffect, Fit, |n| n as u16);
     scalar!(scroll_edge_hidden, ScrollEdgeHidden, Fit, |n| n as u8);
     scalar!(color_scheme, ColorScheme, Fit, |n| Some(n as u8));
@@ -521,6 +512,7 @@ enum Op {
     Gradient(Option<Gradient>),
     Palette(Palette),
     Anims(AnimList),
+    Timeline(Timeline),
     ClearAnims(bool),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
@@ -615,6 +607,7 @@ impl Op {
             Declaration::Shadows(s) => Some(Self::Shadows(s)),
             #[cfg(not(exact_core_no_std))]
             Declaration::Transition(list) => Some(Self::Transition(list)),
+            Declaration::Timeline(t) => Some(Self::Timeline(t)),
             Declaration::KeyframeAnims(a) => Some(Self::Anims(a)),
             Declaration::EmptyAnim(is_exit) => Some(Self::ClearAnims(is_exit)),
             Declaration::EmptyShadow | Declaration::Clear => Some(Self::Empty),
@@ -967,6 +960,7 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Shadows(s) => (s.read)(s, &mut out),
             #[cfg(not(exact_core_no_std))]
             Op::Transition(list) => out.transition = Some(list),
+            Op::Timeline(t) => t.apply(&mut out.timeline),
             Op::Anims(a) => out.animations[usize::from(a.is_exit())] = a.entries(),
             Op::ClearAnims(exit) => out.animations[usize::from(*exit)] = &[],
             Op::Empty => {}

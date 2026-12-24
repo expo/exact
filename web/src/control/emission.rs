@@ -29,6 +29,18 @@ pub(crate) fn when(enabled: bool) -> impl Fn(&str) -> &str {
     move |body| pick(enabled, body)
 }
 
+// Only controls inherit a fieldset's disabled state. Keep explicit disabled
+// attributes on other gesture owners, and specialize only static templates.
+pub(crate) fn disabled_guard(template: &str, fieldset: bool) -> Cow<'_, str> {
+    if fieldset {
+        return template.into();
+    }
+    template
+        .replace(":is([disabled],:disabled):not(fieldset)", "[disabled]")
+        .replace(":not(fieldset)", "")
+        .into()
+}
+
 const AUDIT: bool = option_env!("EXACT_CONTROL_AUDIT").is_some();
 /// Keeps the elements whose key a row has. The others leave before the first row is placed, so
 /// the cursor never stands on one, and the elements after it need no move. A key maps to 0
@@ -136,12 +148,15 @@ row_hooks! {
     retired_events: bool = false,
     root_capture: bool = false,
     modal_keys: bool = false,
+    press_keys: bool = false,
     focus_path: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
+    character: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
+    fieldset: bool = false,
     source_selection: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,

@@ -250,6 +250,7 @@ pub(crate) fn prop_row(id: exact_kernel_style::PropId, expr: Code, written: bool
 }
 
 pub(crate) struct Lowerer<'a> {
+    file: &'a File,
     authored_choices: Option<selection::Authored<'a>>,
     pub b: PlanBuilder,
     window_margin_themes: std::cell::OnceCell<Vec<exact_kernel_style::style::theme::Table>>,
@@ -435,6 +436,19 @@ fn lower_with_sites(
     #[cfg(test)] sharing_meter: Option<&mut sharing::SharingMeter>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let ex = selective.map_or(full_ex, |p| &p.expanded);
+    if !ex.task_frames.is_empty() {
+        return Err(file.components.iter().filter_map(|c| {
+            let &span = ex.task_frames.get(&c.name)?;
+            Some(LowerError {
+                id: "syntax-child-request-place",
+                message: format!(
+                    "`{}` owns task `{}`. This use cannot keep a component frame. Move the task to the parent and pass the value as a prop.",
+                    c.declared_name(), c.tasks[0].name
+                ),
+                span,
+            })
+        }).take(MAX_REFUSALS).collect());
+    }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
     let is_fn = |name: &str| file.fns.iter().any(|f| f.name == name);
@@ -445,6 +459,7 @@ fn lower_with_sites(
         .collect();
     cx.native_scene = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
     let mut l = Lowerer {
+        file,
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         window_margin_themes: std::cell::OnceCell::new(),
@@ -956,7 +971,10 @@ impl<'a> Lowerer<'a> {
                 if let Some(id) = self.ty_ids.get(name) {
                     return Ok(*id);
                 }
-                let fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
+                let mut fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
+                if name == "ClipboardEvent" && !expr::reads_paste_html(self.file, self.types) {
+                    fields.retain(|(field, _)| field != "html");
+                }
                 let mut resolved = Vec::new();
                 for (field, ty) in &fields {
                     resolved.push((field.as_str(), self.ty_id(ty)?));
@@ -973,6 +991,8 @@ impl<'a> Lowerer<'a> {
                                 FieldLiteral::Bool(false) => (TypeKind::Bool, "false"),
                                 FieldLiteral::Number(_, text) => (TypeKind::Number, text.as_str()),
                                 FieldLiteral::String(text) => (TypeKind::String, text.as_str()),
+                                FieldLiteral::None => (TypeKind::Option, ""),
+                                FieldLiteral::EmptyList => (TypeKind::List, ""),
                             };
                             self.b.field_default(field, kind, text);
                         }
