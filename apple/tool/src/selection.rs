@@ -201,8 +201,7 @@ pub(crate) fn opener(entries: ClockEntries) -> &'static str {
     }
 }
 
-/// The collection entries an origin product's archive compiles, decided from the plan by
-/// the rule every host's selection follows ([`CollectionLinks::for_plan`]).
+/// Origin archive entries follow the shared [`CollectionLinks::for_plan`] rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OriginCollection {
     /// Ascending primary key: the flat reader and entries.
@@ -227,14 +226,13 @@ pub(crate) struct OriginArchive {
 impl OriginArchive {
     pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
         let opened = open_collection(envelope)?;
-        let paged_code = opened.plan().needs_code_paging();
         Ok(Self {
             localized: opened.plan().locale.is_some(),
             list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
             field_defaults: !opened.plan().declared_defaults().is_empty(),
             live_reads: opened.plan().has_live_sources(),
+            paged_code: opened.plan().needs_code_paging(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
-            paged_code,
         })
     }
 
