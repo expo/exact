@@ -1573,6 +1573,7 @@ grow = [
   [246, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
   [1, "Link UIKit glass and blur in the stampable iOS device host. Both development templates can load a plan that uses materials even when the placeholder does not."],
   [8, "A UIKit link menu rejects commands from a replaced page even when the new page reuses the same link and destination."],
+  [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
 ]
 
 [[piece]]
@@ -2467,6 +2468,7 @@ grow = [
   [32, "Keyed rows keep their own line heights, widths and borders through list and theme edits, and a refused edit preserves the last committed style choices."],
   [20, "Check queued image presses and plain text edits against the live route so a push cannot send input to a covered page before the next frame."],
   [197, "Existing labels and newly shown rows resolve helper-selected line heights in the active platform scale and keep their layout and saved setting when a write fails."],
+  [72, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
 ]
 
 [[piece]]
