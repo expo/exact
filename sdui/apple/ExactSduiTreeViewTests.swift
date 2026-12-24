@@ -35,10 +35,39 @@ private func collectSubviews(_ root: UIView) -> [UIView] {
   return out
 }
 
+private final class VerticalPan: UIPanGestureRecognizer {
+  override func translation(in view: UIView?) -> CGPoint {
+    CGPoint(x: 2, y: -24)
+  }
+}
+
 private final class MiddlePan: UIPanGestureRecognizer {
+  override func translation(in view: UIView?) -> CGPoint {
+    CGPoint(x: 24, y: -2)
+  }
+
   override func location(in view: UIView?) -> CGPoint {
     CGPoint(x: view!.bounds.midX, y: view!.bounds.midY)
   }
+}
+
+private func scrubMiddle(of vector: VectorView, with pan: UIPanGestureRecognizer) {
+  // UIKit ignores setTranslation without a live touch. Supply motion on the installed
+  // recognizer so the view must distinguish its own pan from other gestures.
+  let original: AnyClass = type(of: pan)
+  expect(
+    [VerticalPan.self, MiddlePan.self].allSatisfy {
+      class_getInstanceSize($0) == class_getInstanceSize(original)
+    }, "pan doubles must have the same storage as the recognizer")
+  object_setClass(pan, VerticalPan.self)
+  defer { object_setClass(pan, original) }
+  expect(!vector.gestureRecognizerShouldBegin(pan), "leave vertical drags to the scroll view")
+  object_setClass(pan, MiddlePan.self)
+  expect(vector.gestureRecognizerShouldBegin(pan), "accept a horizontal scrub")
+  expect(
+    UIApplication.shared.sendAction(
+      NSSelectorFromString("handleScrub:"), to: vector, from: pan, for: nil),
+    "deliver the pan at the middle day")
 }
 
 private func runExactSduiUiTests() {
@@ -101,11 +130,15 @@ private func runExactSduiUiTests() {
     expect(points?.map { $0.yValue?.__number } == [10, Double(count), 30], "accessible counts")
     let labels = views.compactMap { $0 as? UILabel }
     expect(!labels.contains { $0.text == "2: 20" }, "clear a stale callout")
-    expect(
-      UIApplication.shared.sendAction(
-        NSSelectorFromString("handleScrub:"), to: vector, from: MiddlePan(), for: nil),
-      "deliver the pan at the middle day")
+    scrubMiddle(of: vector, with: pans[0])
     expect(labels.contains { $0.text == "2: \(count)" }, "day two should show \(count)")
+    let full = bridge.copyArenaProjectedSceneBin(arenaId: 40, sinceRevision: 0)!
+    expect(tree.render(projectedSceneBin: full), "refresh the same chart")
+    expect(
+      collectSubviews(tree).contains { ($0 as? UILabel)?.text == "2: \(count)" },
+      "keep the callout on a full refresh")
+    let reticle = vector.layer.sublayers?.compactMap { $0 as? CAShapeLayer }.first
+    expect(reticle?.isHidden == false, "keep the scrub line on a full refresh")
   }
   expect(bridge.setWidgetNumberCell(arenaId: 40, cellIndex: 0, value: 0) == 0, "empty series")
   expect(tree.refreshFromBridge(), "render empty series")

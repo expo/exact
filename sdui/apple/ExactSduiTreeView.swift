@@ -70,6 +70,7 @@ public struct ExactSduiProjectedScene: Decodable {
 private final class ChartHostView: UIView {
   var vectorView: VectorView?
   let scrubLabel = UILabel()
+  private var overlay: (title: String?, targets: [ChartScrubTarget])?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -96,10 +97,10 @@ private final class ChartHostView: UIView {
     guard let chart else {
       vectorView?.removeFromSuperview()
       vectorView = nil
+      overlay = nil
       scrubLabel.text = "Chart unavailable"
       return
     }
-    scrubLabel.text = nil
     if let vectorView {
       vectorView.update(record: chart.record)
     } else {
@@ -119,6 +120,9 @@ private final class ChartHostView: UIView {
       ])
       vectorView = vector
     }
+    guard overlay?.title != chart.record.label || overlay?.targets != chart.targets else { return }
+    overlay = (chart.record.label, chart.targets)
+    scrubLabel.text = nil
     vectorView?.configureChartOverlay(
       gradientTop: nil, gradientBottom: nil, targets: chart.targets, title: chart.record.label)
   }
