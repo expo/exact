@@ -615,6 +615,7 @@ grow = [
   [9, "An iOS Simulator build in a source clone without a host pack names the command that works."],
   [2, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [199, "The edit loop of Windows and Linux desktop apps ends when the person closes the window, prints each reason for an invalid edit once and keeps a window whose app did not change."],
+  [105, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
 ]
 
 [[piece]]
@@ -1631,6 +1632,7 @@ grow = [
   [115, "UIKit clips bordered scrollers at the padding edge without moving a mask during a bounce and keeps material-backed rows, negative margins, paging and keyboard clearance aligned."],
   [11, "Apps keep a retiring sheet visible during page transfers and receive one dismissal for the original visit even when UIKit retries or a dialog reopens."],
   [33, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [184, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
 ]
 
 [[piece]]
