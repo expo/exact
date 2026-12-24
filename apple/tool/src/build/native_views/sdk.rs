@@ -1,6 +1,7 @@
 //! Resolve one static SwiftPM graph and one set of resources per Apple app.
 use super::local::Build;
 use crate::strings;
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -188,6 +189,8 @@ let package = Package(
         let mut args = strings(&[
             "swift",
             "build",
+            "--build-system",
+            "swiftbuild",
             "--package-path",
             &root.display().to_string(),
             "--configuration",
@@ -213,6 +216,236 @@ let package = Package(
         if bin.join("Modules").is_dir() {
             search.extend(["-I".into(), bin.join("Modules").display().to_string()]);
         }
+        let pif = root.join(".build/manifest.pif");
+        let manifest = fs::read(&pif).map_err(|e| format!("{}: {e}", pif.display()))?;
+        imports(&manifest, ctx.sdk_name, &bin, &mut search, links).map_err(|e| {
+            format!(
+                "read SwiftPM imports for {} from {}: {e}",
+                ctx.triple,
+                pif.display()
+            )
+        })?;
         Ok(search)
     }
+}
+
+// Swift Build writes one Project Interchange Format graph for all destinations.
+// Follow only the dependencies of the anchor. A build tool's dependencies
+// (including macro implementations) belong to the build Mac.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum PifObject {
+    Target {
+        contents: Target,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Target {
+    guid: String,
+    product_type_identifier: Option<String>,
+    dependencies: Vec<Dependency>,
+    build_configurations: Vec<Configuration>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Dependency {
+    guid: String,
+    platform_filters: Vec<Filter>,
+}
+
+#[derive(Deserialize)]
+struct Filter {
+    platform: String,
+    environment: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Configuration {
+    name: String,
+    imparted_build_properties: Properties,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Properties {
+    build_settings: BTreeMap<String, serde_json::Value>,
+}
+
+fn imports(
+    manifest: &[u8],
+    sdk: &str,
+    bin: &Path,
+    search: &mut Vec<String>,
+    links: &mut Vec<String>,
+) -> Result<(), String> {
+    let (platform, environment, destination) = match sdk {
+        "macosx" => ("macos", None, "macos"),
+        "iphoneos" => ("ios", None, "ios"),
+        "iphonesimulator" => ("ios", Some("simulator"), "ios-simulator"),
+        sdk => return Err(format!("unsupported SwiftPM destination {sdk}")),
+    };
+    let suffix = bin
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("Release"))
+        .ok_or("expected SwiftPM Release products")?;
+    let generated = bin
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("missing SwiftPM output directory")?
+        .join(format!("Intermediates.noindex/GeneratedModuleMaps{suffix}"));
+    let mut targets = BTreeMap::new();
+    for object in serde_json::from_slice::<Vec<PifObject>>(manifest).map_err(|e| e.to_string())? {
+        if let PifObject::Target { contents } = object {
+            targets.insert(contents.guid.clone(), contents);
+        }
+    }
+    let mut pending = vec!["PACKAGE-TARGET:ExactAppSDK"];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let target = targets
+            .get(id)
+            .ok_or_else(|| format!("missing SwiftPM target {id}"))?;
+        if target.product_type_identifier.as_deref()
+            == Some("com.apple.product-type.tool.host-build")
+        {
+            continue;
+        }
+        for dep in target.dependencies.iter().rev() {
+            if dep.platform_filters.is_empty()
+                || dep.platform_filters.iter().any(|filter| {
+                    filter.platform == platform && filter.environment.as_deref() == environment
+                })
+            {
+                pending.push(&dep.guid);
+            }
+        }
+        let release = target
+            .build_configurations
+            .iter()
+            .find(|c| c.name == "Release")
+            .ok_or_else(|| format!("missing SwiftPM Release settings for {id}"))?;
+        for (key, value) in &release.imparted_build_properties.build_settings {
+            let mut name = key.as_str();
+            if let Some((base, filter)) = key.split_once("[__platform_filter=") {
+                let mut destinations = filter.trim_end_matches(']').split(';');
+                if !destinations.any(|f| f == destination) {
+                    continue;
+                }
+                name = base;
+            }
+            if matches!(
+                name,
+                "HEADER_SEARCH_PATHS" | "OTHER_SWIFT_FLAGS" | "OTHER_LDFLAGS"
+            ) {
+                let flags =
+                    Vec::<&str>::deserialize(value).map_err(|e| format!("{id} {key}: {e}"))?;
+                apply_setting(name, flags, &generated, platform == "macos", search, links)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_setting(
+    name: &str,
+    flags: Vec<&str>,
+    generated: &Path,
+    mac: bool,
+    search: &mut Vec<String>,
+    links: &mut Vec<String>,
+) -> Result<(), String> {
+    let library = |flag: &str| {
+        flag.strip_prefix("-l").is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_+.".contains(&b))
+        })
+    };
+    let mut flags = flags.into_iter();
+    while let Some(flag) = flags.next() {
+        match name {
+            "HEADER_SEARCH_PATHS" if Path::new(flag).is_absolute() => {
+                search.extend(["-Xcc".into(), format!("-I{flag}")]);
+            }
+            "OTHER_SWIFT_FLAGS" if flag == "-Xcc" => {
+                if let Some(map) = flags
+                    .next()
+                    .and_then(|s| s.strip_prefix("-fmodule-map-file="))
+                {
+                    let map =
+                        map.replace("$(GENERATED_MODULEMAP_DIR)", &generated.to_string_lossy());
+                    reject_if!(!Path::new(&map).is_file() => "missing SwiftPM module map {map}");
+                    search.extend(["-Xcc".into(), format!("-fmodule-map-file={map}")]);
+                }
+            }
+            // pkg-config searches the build Mac. Its local directories
+            // cannot supply headers or libraries for an iOS destination.
+            "OTHER_SWIFT_FLAGS" if mac && flag.starts_with("-I/") => {
+                search.extend(["-Xcc".into(), flag.into()]);
+            }
+            "OTHER_LDFLAGS" if mac && flag.starts_with("-L/") => links.push(flag.into()),
+            "OTHER_LDFLAGS" if flag == "-framework" => {
+                let framework = flags.next().ok_or("missing SwiftPM framework name")?;
+                links.extend([flag.into(), framework.into()]);
+            }
+            "OTHER_LDFLAGS" if library(flag) && !links.iter().any(|s| s == flag) => {
+                links.push(flag.into());
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
+    let pif = br#"[
+      {"type":"target","contents":{
+        "guid":"PACKAGE-TARGET:ExactAppSDK",
+        "dependencies":[{"guid":"macro","platformFilters":[]}],
+        "buildConfigurations":[{"name":"Release","impartedBuildProperties":{"buildSettings":{
+          "HEADER_SEARCH_PATHS":["$(inherited)", "/package/C API"],
+          "OTHER_SWIFT_FLAGS":["-I/host/include","-Xcc","-DPRIVATE","-load-plugin-executable","tool"],
+          "OTHER_LDFLAGS":["-L/host/lib", "-lsqlite3", "-Xlinker", "-all_load", "-load-plugin-executable"],
+          "OTHER_LDFLAGS[__platform_filter=ios;ios-simulator]":["-framework","UIKit"],
+          "OTHER_LDFLAGS[__platform_filter=macos]":["-framework","AppKit"]
+        }}}]
+      }},
+      {"type":"target","contents":{
+        "guid":"macro","productTypeIdentifier":"com.apple.product-type.tool.host-build",
+        "dependencies":[{"guid":"host-only","platformFilters":[]}],"buildConfigurations":[]
+      }}
+    ]"#;
+    let bin = Path::new("out/Products/Release-iphoneos");
+    let (mut search, mut links) = (vec![], vec![]);
+    imports(pif, "iphoneos", bin, &mut search, &mut links).unwrap();
+    assert_eq!(search, ["-Xcc", "-I/package/C API"]);
+    assert_eq!(links, ["-lsqlite3", "-framework", "UIKit"]);
+
+    let (mut search, mut links) = (vec![], vec![]);
+    imports(
+        pif,
+        "macosx",
+        Path::new("out/Products/Release"),
+        &mut search,
+        &mut links,
+    )
+    .unwrap();
+    assert_eq!(
+        search,
+        ["-Xcc", "-I/package/C API", "-Xcc", "-I/host/include"]
+    );
+    assert_eq!(links, ["-L/host/lib", "-lsqlite3", "-framework", "AppKit"]);
 }
