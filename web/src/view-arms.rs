@@ -420,8 +420,8 @@ pub(super) fn regions(
                                 "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {a}}})({values}{comma}k))"
                             )
                         } else if plan.facts.each_prefix.get() {
-                            let prefix = if plan.row_in_row(RegionsId(id as u32)) {
-                                format!("k+':r{id}:'")
+                            let prefix = if crate::viewport_list::nested_each(plan, id) {
+                                "k+':'".into()
                             } else {
                                 format!("'r{id}:'")
                             };

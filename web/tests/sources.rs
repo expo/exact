@@ -295,9 +295,9 @@ component App:
     let html = build(source);
     let mut expected = vec!["n0".to_owned()];
     for outer in ["r0:&quot;a&quot;:0", "r0:&quot;a&quot;:1"] {
-        for part in ["r1:1:0", "r1:2:0"] {
+        for part in ["1:0", "2:0"] {
             expected.push(format!("n1{outer}:{part}"));
-            expected.push(format!("n2{outer}:{part}:r3:&quot;!&quot;:0"));
+            expected.push(format!("n2{outer}:{part}:&quot;!&quot;:0"));
         }
     }
     expected.push("n3".into());

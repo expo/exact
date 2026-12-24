@@ -265,7 +265,7 @@ pub(crate) struct Facts {
     pub(crate) outer_item_reads: RefCell<BTreeSet<(exact_plan::RegionsId, exact_plan::RegionsId)>>,
     pub(crate) route_inputs: BTreeSet<usize>,
     pub(crate) view_each: Cell<bool>,
-    /// All inline lists in a view share the same `each` signature.
+    /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
@@ -954,7 +954,7 @@ impl<'p> Plan<'p> {
     }
 
     /// The call whose children `arm` holds.
-    fn fill_call(&self, arm: ArmsId) -> Option<&exact_plan::ComponentUsesRow> {
+    pub(crate) fn fill_call(&self, arm: ArmsId) -> Option<&exact_plan::ComponentUsesRow> {
         let callers = self.facts.view.slot_callers.get_or_init(|| {
             self.component_use_frames
                 .iter()
@@ -1016,32 +1016,22 @@ impl<'p> Plan<'p> {
         self.repeat_regions(arm).next().is_some()
     }
 
-    /// Whether a list's rows sit in a row of another list with no element between them. A list
-    /// at the top of a call's children also needs the prefix when the component repeats them.
-    pub(crate) fn row_in_row(&self, id: RegionsId) -> bool {
-        let mut region = self.region(id);
-        while let (None, Some(arm)) = (region.parent, region.arm) {
-            region = self.region(self.arm(arm).region);
-            if region.kind == RegionKind::Each
-                || self
-                    .fill_call(arm)
-                    .is_some_and(|call| self.keyed_fills().contains(&call.def))
-            {
-                return true;
-            }
-        }
-        false
-    }
-
-    pub(crate) fn has_nested_rows(&self) -> bool {
+    /// Whether the view emits a list whose rows extend an outer key. It must count every such list
+    /// that `view_arms::regions` emits, or that list's rows lose the outer key.
+    fn has_nested_rows(&self) -> bool {
         self.regions.iter().enumerate().any(|(id, region)| {
-            region.kind == RegionKind::Each
-                && self.row_in_row(RegionsId(id as u32))
+            crate::viewport_list::nested_each(self, id)
                 && crate::regions::included(self, region.parent, region.arm)
                 && self
                     .arm_path(region.arm)
                     .all(|(arm, _)| !crate::bindings::dead_length_arms(self).contains(&arm))
         })
+    }
+
+    /// Rows inside rows need their parent's key in front, unless the whole key is written already.
+    pub(crate) fn note_nested_rows(&self, qualified: bool) {
+        let prefix = !self.facts.flat_view.get() && !qualified && self.has_nested_rows();
+        self.facts.each_prefix.set(prefix);
     }
 
     pub(crate) fn baked_site(&self, node: &exact_plan::NodesRow) -> bool {
