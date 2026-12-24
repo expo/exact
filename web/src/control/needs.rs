@@ -9,7 +9,7 @@ use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind::{Change, Compositionend};
 use std::{collections::BTreeSet, path::Path};
 
-#[derive(Clone, Default, serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 pub(crate) struct ControlSource {
     pub site: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -22,7 +22,7 @@ pub(crate) struct ControlSource {
     pub parts: Vec<&'static str>,
 }
 
-#[derive(Clone, Default, serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 pub(crate) struct Needs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) early_input: Option<admission::Decision>,

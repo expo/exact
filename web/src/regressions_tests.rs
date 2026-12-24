@@ -1236,6 +1236,18 @@ fn seeded_lowering_with_fresh_facts_is_refused() {
 }
 
 #[test]
+fn a_routes_projection_shares_the_facts_that_read_the_plan_alone() {
+    let compiled = contract::compile("component App\n  view\n    text \"Shared\"\n").unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let route = crate::plan::Plan::for_projection(&plan, &compiled);
+    let (shared, own) = (&plan.facts, &route.facts);
+    assert!(std::rc::Rc::ptr_eq(&shared.effects, &own.effects));
+    assert!(std::rc::Rc::ptr_eq(&shared.indexed, &own.indexed));
+    assert!(std::rc::Rc::ptr_eq(&shared.url_input, &own.url_input));
+    assert!(std::ptr::eq(plan.viewport_reads(), route.viewport_reads()));
+}
+
+#[test]
 fn keyboard_dismiss_mode_is_inert_on_static_and_live_web() {
     use exact_kernel_style::{PropId, PropValue};
 

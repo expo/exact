@@ -455,14 +455,7 @@ pub(crate) fn project_plan<'p>(
         page.html.push_str(&page.activation);
     }
     if let Some((map, app)) = sources {
-        page.control_needs = if plan.facts.route_arms.is_none() {
-            plan.facts
-                .base_control_needs
-                .get_or_init(|| crate::control::needs(plan, map, app))
-                .clone()
-        } else {
-            crate::control::needs(plan, map, app)
-        };
+        page.control_needs = crate::control::needs(plan, map, app);
     }
     page.animation_style = crate::keyframes::stylesheet(plan);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
