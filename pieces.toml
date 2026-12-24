@@ -461,7 +461,7 @@ grow = [
   [46, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [25, "Each built page keeps values written only on other pages in its HTML and chooses a script that can update its own labels after a press."],
   [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
-  [126, "A resource over a `live` source shows other people's changes by asking again from the browser, unseen until an answer differs, and a page without one keeps its bytes."],
+  [144, "A resource over a `live` source shows other people's changes by asking again from the browser, unseen until an answer differs, and a page without one keeps its bytes."],
 ]
 
 [[piece]]
@@ -2570,7 +2570,7 @@ grow = [
   [8, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [5, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
   [9, "Modal routes with declared heights open as Material bottom sheets on Android."],
-  [454, "A resource over a `live` source shows other people's changes on every native host by asking again, unseen until an answer differs, and an app without one links none of it."],
+  [493, "A resource over a `live` source shows other people's changes on every native host by asking again, unseen until an answer differs, and an app without one links none of it."],
 ]
 
 [[piece]]
