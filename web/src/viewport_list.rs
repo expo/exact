@@ -576,7 +576,7 @@ pub(crate) fn adopt_rows(plan: &Plan, development: bool, startup: bool) -> &'sta
         .adoption
         .get()
         .is_some_and(|a| !a.defaults.is_empty());
-    if startup || !enabled(plan) && restored {
+    if (startup || restored) && !enabled(plan) {
         if development {
             "const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;if(children.length!==rows.length){hostAdoptionAgrees=false;return;}rows.forEach((row,i)=>{const node=children[i];"
         } else {

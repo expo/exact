@@ -451,6 +451,7 @@ pub(crate) fn indexed_lists(plan: &Plan) -> bool {
         !plan.facts.tx_split
             && plan.facts.cold_region.is_none()
             && !plan.facts.development
+            && !plan.facts.split_navigation
             && plan.regions.iter().enumerate().any(|(id, r)| {
                 r.kind == RegionKind::Each
                     && r.arm.is_none()
