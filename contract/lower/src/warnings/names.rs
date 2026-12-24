@@ -116,21 +116,29 @@ fn widget(attrs: &[Attr]) -> Result<(&'static str, bool), Option<&str>> {
     if computed && !pressed {
         return Err(None);
     }
-    let mut kind = ("control", true);
+    let (mut kind, mut cleared) = (None, None);
     crate::roles::literals(value, &mut |text, _| -> Result<_, Option<&str>> {
-        let role = super::roles::applied(text);
-        if computed && (text.trim().is_empty() || role == Some("none")) {
-            return Ok(());
-        }
-        let role = role
-            .filter(|r| WIDGETS.contains(r) && (*r != "row" || pressed))
-            .ok_or(Some(text))?;
-        if !computed || !FROM_CONTENT.contains(&role) {
-            kind = (role, FROM_CONTENT.contains(&role));
+        let (role, by_content) = match text {
+            None => ("control", true),
+            Some(text) => {
+                let role = super::roles::applied(text);
+                if computed && (text.trim().is_empty() || role == Some("none")) {
+                    cleared = Some(text);
+                    return Ok(());
+                }
+                let role = role
+                    .filter(|r| WIDGETS.contains(r) && (*r != "row" || pressed))
+                    .ok_or(Some(text))?;
+                (role, FROM_CONTENT.contains(&role))
+            }
+        };
+        // One result that content cannot name asks for a written name.
+        if kind.is_none_or(|(_, named)| named && !by_content) {
+            kind = Some((role, by_content));
         }
         Ok(())
     })?;
-    Ok(kind)
+    kind.ok_or(cleared)
 }
 
 fn hidden_mark(tag: &str, attrs: &[Attr]) -> bool {

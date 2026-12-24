@@ -86,6 +86,10 @@ const REFUSED: &[(&str, &str)] = &[
         "lower-press-not-control",
         "text \"▸\" role=\"none\" press=go",
     ),
+    (
+        "lower-press-not-control",
+        "text \"Open\" role=(on ? \"\" : \"none\") press=go",
+    ),
     ("lower-control-unnamed", "row role=\"row\" press=go"),
     ("lower-press-not-control", "input type=\"hidden\" press=go"),
     ("lower-press-not-control", "svg width=10 height=10 press=go"),
@@ -148,12 +152,16 @@ fn every_unnamed_control_is_refused_by_its_reason_and_every_name_is_seen() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!((REFUSED.len(), ACCEPTED.len()), (30, 26));
+    assert_eq!((REFUSED.len(), ACCEPTED.len()), (31, 26));
 }
 
 #[test]
 fn press_names_the_non_widget_arm_even_beside_an_unknown_role() {
-    for role in [r#"(on ? "option" : "group")"#, r#"(on ? "group" : q)"#] {
+    for role in [
+        r#"(on ? "option" : "group")"#,
+        r#"(on ? "group" : q)"#,
+        r#"(match q { case "leaf" => "option", case _ => "group" })"#,
+    ] {
         let error =
             contract::compile(&app(&format!("text \"Item\" role={role} press=go"))).unwrap_err();
         assert_eq!(error.id, "lower-press-not-control");

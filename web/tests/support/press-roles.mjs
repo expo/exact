@@ -109,6 +109,29 @@ export function registerPressRoles(publish, visit, build) {
       });
     });
   }
+  test('widget presses come before app shortcuts', async () => {
+    const {result, out} = build('press-shortcuts', `component App:
+  state log = ""
+  action add(value: string):
+    log = log + value
+  view:
+    column:
+      button "Play" aria-keyshortcuts="Enter Space" press=add("S")
+      text "Apple" role="option" tabindex=0 press=add("A")
+      text "More" role="custom link" press=add("L")
+      text log testId="log"
+`, false, {'app.json':'{"name":"Keys","app":{"id":"dev.exact.keys","name":"Keys"},"web_shortcuts":{}}'});
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    await visit(await Bun.file(join(out,'index.html')).text(), async (page, url) => {
+      await page.goto(url.href);
+      await page.keyboard.press('Enter');
+      for (const name of ['Apple','More']) for (const key of ['Enter','Space']) {
+        await page.getByText(name).press(key);
+      }
+      expect(await page.getByTestId('log').textContent()).toBe('SAALS');
+    });
+  });
+
   test('widget presses stay inside each embed', async () => {
     const {result, out} = build('press-embed', widgets, false, {}, ['--embed']);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
@@ -160,22 +183,29 @@ ${pad}`, false);
     }, path => path.startsWith('/regions/') ? new Response(Bun.file(join(out,path))) : undefined);
   });
 
-  test('widget presses wake a large page on the first click', async () => {
-    const pad = Array.from({length:500}, (_,i) => `      text (on ? "Shown ${i}" : "Hidden ${i}")\n`).join('');
-    const html = publish('press-lazy', `component App:
+  // Five documents of one app share an external script. The click comes before it loads.
+  for (const shared of [false, true]) test(`widget presses wake a large page on the first click (shared=${shared})`, async () => {
+    const pad = Array.from({length:shared ? 760 : 500}, (_,i) => `      text (on ? "Shown ${i}" : "Hidden ${i}")\n`).join('');
+    const routes = 'routes nav:\n  home "/" render=build\n' + [...'abcd'].map(n => `  ${n} "/${n}" render=build\n`).join('');
+    const {result, out} = build('press-lazy-' + shared, `${shared ? routes : ''}component App:
   state on = true
   action toggle:
     on = !on
-  view:
+${shared ? '  action visit:\n    nav = go(nav, "/a")\n' : ''}  view:
     column:
       text "▸" aria-hidden=true press=toggle
       if on:
         text "Active"
-${pad}`, false);
-    await visit(html, async (page, url) => {
-      await page.goto(url.href);
+${shared ? '      button "Go" press=visit\n      text top(nav).name\n' : ''}${pad}`, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const loaded = Promise.withResolvers();
+    let held = 0;
+    await visit(await Bun.file(join(out,'index.html')).text(), async (page, url) => {
+      await page.goto(url.href, {waitUntil:'commit'});
       await page.getByText('▸').click();
-      expect(await page.getByText('Hidden 0', {exact:true}).count()).toBe(1);
-    });
+      loaded.resolve();
+      await page.getByText('Hidden 0', {exact:true}).waitFor();
+      expect(held).toBe(shared ? 1 : 0);
+    }, path => path.endsWith('.js') ? (held++, loaded.promise.then(() => new Response(Bun.file(join(out,path)), {headers:{'content-type':'text/javascript'}}))) : undefined);
   });
 }

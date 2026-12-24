@@ -3,10 +3,10 @@ use crate::{err, spelling, LowerError};
 use contract_syntax::{Expr, Span};
 use exact_kernel_style::ARIA_ROLES;
 
-/// Visit the literal results of a role or ID reference, skipping unknown values.
+/// Visit each result of a role or ID reference. A value unknown here is `None`.
 pub(crate) fn literals<'a, E>(
     value: &'a Expr,
-    visit: &mut impl FnMut(&'a str, Span) -> Result<(), E>,
+    visit: &mut impl FnMut(Option<&'a str>, Span) -> Result<(), E>,
 ) -> Result<(), E> {
     match value {
         Expr::Ternary(_, yes, no, _)
@@ -18,14 +18,18 @@ pub(crate) fn literals<'a, E>(
             literals(yes, visit)?;
             literals(no, visit)
         }
+        Expr::EnumMatch { arms, .. } => arms
+            .iter()
+            .try_for_each(|arm| literals(&arm.body, visit)),
         Expr::Let { body, .. } => literals(body, visit),
-        Expr::Str(text, span) => visit(text, *span),
-        _ => Ok(()),
+        Expr::Str(text, span) => visit(Some(text), *span),
+        _ => visit(None, value.span()),
     }
 }
 
 pub(crate) fn check(value: &Expr) -> Result<(), LowerError> {
     literals(value, &mut |text, span| {
+        let Some(text) = text else { return Ok(()) };
         let known = |word: &str| {
             ARIA_ROLES
                 .iter()
