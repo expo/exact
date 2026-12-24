@@ -384,6 +384,7 @@ def stage_mac_sources(core):
         "modules/packages/in-app-browser/swift/Browser.swift",
         "modules/packages/media/swift/ExactMedia.swift",
         "modules/packages/media/swift/RecordingProvider.swift",
+        "modules/packages/media/swift/RecordingLevel.swift",
         "modules/packages/notifications/swift/*.swift",
         "modules/packages/translation/swift/*.swift",
     ):

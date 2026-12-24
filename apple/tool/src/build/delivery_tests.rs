@@ -123,6 +123,8 @@ fn signed_map_update_requires_the_linked_mapkit_view() {
 
 #[test]
 fn signed_translation_update_requires_more_than_status() {
+    use exact_module_schema::local::translation::PACKAGE_ID;
+
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let reader = root().join("modules/packages/translation/tests/reader");
@@ -137,8 +139,8 @@ fn signed_translation_update_requires_more_than_status() {
         };
         plan
     };
-    let status = compile(
-        r#"use translationStatus from "@exact/translation"
+    let status = compile(&format!(
+        r#"use translationStatus from "{PACKAGE_ID}"
 component App:
   mutation pair as shape string
   action check:
@@ -146,7 +148,7 @@ component App:
   view:
     button "Check" press=check
 "#,
-    );
+    ));
     let full = compile(&fs::read_to_string(reader.join("app.contract")).unwrap());
     let candidate = check_signed_update(app, &status, &full);
     let subset =
@@ -155,10 +157,7 @@ component App:
     assert_eq!(entries.len(), 1);
     assert_eq!(entries.first().unwrap().symbol_name, "translationStatus");
     assert_eq!(candidate.surface.entries.len(), 3);
-    assert!(subset
-        .check(&candidate)
-        .unwrap_err()
-        .contains("@exact/translation"));
+    assert!(subset.check(&candidate).unwrap_err().contains(PACKAGE_ID));
     candidate.check(&subset).unwrap();
     assert!(subset
         .delivery_capabilities()

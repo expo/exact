@@ -78,11 +78,13 @@ fn unsigned_code(executable: &std::path::Path, out: &std::path::Path) -> Vec<u8>
 
 #[test]
 fn resident_names_toolchain_providers_that_need_a_standalone_build() {
+    use exact_module_schema::local::{browser, translation, MAPS};
+
     let packages = root().join("modules/packages");
     for (fixture, package) in [
-        ("translation/tests/reader", "@exact/translation"),
-        ("in-app-browser/tests/reader", "@exact/in-app-browser"),
-        ("maps/tests/places", exact_module_schema::local::MAPS),
+        ("translation/tests/reader", translation::PACKAGE_ID),
+        ("in-app-browser/tests/reader", browser::PACKAGE_ID),
+        ("maps/tests/places", MAPS),
     ] {
         let error = Resident::preflight("reader", &packages.join(fixture)).unwrap_err();
         assert!(

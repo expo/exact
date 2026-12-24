@@ -155,6 +155,7 @@ class PackHost(unittest.TestCase):
                          "apple/include/Session.h", "apple/swift/Clock.c",
                          "modules/packages/in-app-browser/swift/Browser.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",
+                         "modules/packages/media/swift/RecordingLevel.swift",
                          "modules/packages/notifications/swift/PushOnly.swift",
                          "modules/packages/translation/swift/Prepare.swift",
                          "apple/image-pipeline/ExactAppFiles.swift"]:
