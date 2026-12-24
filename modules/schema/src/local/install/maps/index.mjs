@@ -130,8 +130,9 @@ class MapView {
   pad(camera) {
     const { bottom, height } = this.host.getBoundingClientRect();
     const safe = this.edge?.offsetHeight ?? 0;
-    const gap = Math.max(0, this.host.ownerDocument.defaultView.innerHeight - bottom);
-    const inset = Math.min(this.padding + Math.max(0, safe - gap), Math.max(0, height - 1));
+    const gap = this.host.ownerDocument.defaultView.innerHeight - bottom;
+    const overlap = gap < 0 ? 0 : Math.max(0, safe - gap);
+    const inset = Math.min(this.padding + overlap, Math.max(0, height - 1));
     if (inset === this.inset) return;
     this.inset = inset;
     this.host.style.setProperty('--map-bottom', inset + 'px');
@@ -148,30 +149,40 @@ class MapView {
       this.pad(camera);
       if (camera.padding) this.map.jumpTo(camera);
     };
+    let previous = 0;
     this.resize = new ResizeObserver(() => {
       if (this.edge !== edge) return;
-      this.moves?.disconnect();
-      // Observe the strip against the safe viewport. A scroll or a sibling
-      // growing can move the map without changing its size.
       const safe = edge.offsetHeight;
+      refresh();
+      if (safe === previous) return;
+      previous = safe;
+      this.listeners?.abort();
+      this.moves?.disconnect();
       if (safe) {
+        // A clipped strip can stay outside the observer during a scroll or resize.
+        const viewport = edge.ownerDocument.defaultView;
+        this.listeners = new AbortController();
+        const { signal } = this.listeners;
+        viewport.addEventListener('scroll', refresh, { capture: true, signal });
+        viewport.addEventListener('resize', refresh, { signal });
+        // A sibling growing can also move the map without resizing it.
         this.moves = new IntersectionObserver(refresh, {
           rootMargin: '0px 0px -' + safe + 'px',
           threshold: Array.from({ length: safe + 1 }, (_, i) => i / safe),
         });
         this.moves.observe(edge);
       }
-      refresh();
     });
     this.resize.observe(edge);
     this.resize.observe(this.host);
   }
 
   stopWatching() {
+    this.listeners?.abort();
     this.moves?.disconnect();
     this.resize?.disconnect();
     this.edge?.remove();
-    this.edge = this.moves = this.resize = null;
+    this.edge = this.moves = this.resize = this.listeners = null;
   }
 
   setMarkers(pins) {

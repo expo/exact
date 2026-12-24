@@ -897,17 +897,33 @@ test('the price card lifts both control corners and pads only the part of the sa
     await fixtureReady({ evaluate }, 'map clearance ' + px, `clearance().every(v => v === ${px})`);
     expect(await evaluate('metro.camera')).toEqual({center: [21, 11], zoom: 14});
   };
+  const resize = height => send('Emulation.setDeviceMetricsOverride',
+    {width: 800, height, deviceScaleFactor: 1, mobile: false});
   try {
     await check(88);
     await send('Emulation.setSafeAreaInsetsOverride', {insets: {bottom: 34}});
+    await check(122);
+    await evaluate("host.style.bottom = '-1px'");
+    await check(88);
+    await evaluate("host.style.bottom = '0px'");
     await check(122);
     await evaluate("host.style.bottom = '34px'");
     await check(88);
     await evaluate("host.style.bottom = '17px'; host.style.height = '260px'");
     await check(105);
+    // The bottom strip stays clipped while its parent scrolls and the window grows.
+    await evaluate(`const clip = host.parentElement;
+      clip.style.cssText = 'position:fixed;top:300px;width:400px;height:240px;overflow:hidden';
+      host.style.position = 'relative'; host.style.bottom = ''; host.style.height = '300px'`);
+    await check(122);
+    await evaluate('clip.scrollTop = 17');
+    await check(105);
+    await resize(617);
+    await check(88);
     await evaluate("[...document.querySelectorAll('button')].find(b => b.innerText === 'Close').click()");
     await check(0);
   } finally {
+    await resize(600);
     await send('Emulation.setSafeAreaInsetsOverride', {insets: {bottom: 0}});
   }
 }, 60000);

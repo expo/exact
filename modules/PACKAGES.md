@@ -346,10 +346,10 @@ are clamped to the range 0 to 22. MapKit may limit the scale further.
 If a card covers the bottom of the map, bind
 `cameraPaddingBottom=(card ? 88 : 0)` for an 88 px card. This lifts the
 logo, legal link and bottom controls and centers the camera in the
-remaining area. Count CSS pixels from the map’s safe edge. If the bottom
+remaining area. Use a nonnegative height in CSS pixels. If the bottom
 34 px of the screen are unsafe, a map that reaches the screen edge
 reserves 122 px. A map ending at the safe edge reserves 88 px. Omit the
-prop or set it to zero to restore the default margins. See the
+prop or set it to zero to keep only MapKit’s safe insets. See the
 [places example](packages/maps/tests/places/app.contract).
 
 After a pan, pinch or camera update settles, `onregionchange` receives

@@ -160,8 +160,9 @@ In the [metro example](schema/src/local/install/maps/metro.contract),
 select a price to open an 88 px card. The view binds
 `cameraPaddingBottom=(card ? 88 : 0)` to lift the attribution and bottom
 controls and keep the center pin above the card. Supply a nonnegative
-height in CSS pixels. The view adds only the part of the screen’s bottom
-safe area inside the map. Zero or an omitted value clears the padding.
+height in CSS pixels. While the map’s bottom edge is in the screen’s
+bottom safe area, the view adds the distance from that edge to the safe
+boundary. Zero or an omitted value clears all web map padding.
 
 Toggle the route to see the search area alone. Pass `polygons=[area]` with a `MapPolygon`
 that adds `fillColor` to the line fields. Supply at least two distinct

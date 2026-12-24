@@ -39,6 +39,9 @@ final class MapInstance: ExactMaps_Map {
   override func destroy() {
     surface.owner = nil
     surface.map.delegate = nil
+    #if os(macOS)
+      surface.observation?.invalidate()
+    #endif
   }
 }
 
@@ -55,13 +58,17 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
 
   func request(_ center: MapCenter, zoom: Double, bottom: CGFloat) {
     if requested?.0 != center || requested?.1 != zoom {
-      requested = (center, zoom)
-      // A delayed echo of a region we just left must not undo a second pan.
+      // A region echo may change the padding. It cannot undo a later pan
+      // or replace a camera move waiting for a visible viewport.
       let now = ProcessInfo.processInfo.systemUptime
       left.removeAll { now - $0.at > 1 }
-      pending =
-        !left.contains { $0.region.center == center && $0.region.zoom == zoom }
-        && !(last?.center == center && last?.zoom == zoom)
+      let echo =
+        (last?.center == center && last?.zoom == zoom)
+        || left.contains { $0.region.center == center && $0.region.zoom == zoom }
+      if !pending || !echo {
+        requested = (center, zoom)
+        pending = !echo
+      }
     } else if padding == bottom {
       return
     }
@@ -70,7 +77,7 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
   }
 
   #if os(macOS)
-    private var observation: NSKeyValueObservation?
+    private(set) var observation: NSKeyValueObservation?
 
     override func layout() {
       super.layout()

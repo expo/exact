@@ -1,6 +1,8 @@
 import ExactAppModules
 import MapKit
 
+import enum ExactModules.ModuleCallError
+
 @main struct Viewport {
   @MainActor static func main() throws {
     let world = MKMapRect.world
@@ -24,7 +26,6 @@ import MapKit
           struct Event: Decodable { let args: [MapRegion] }
           regions += try! JSONDecoder().decode(Event.self, from: Data(text.utf8)).args
         }, onIntrinsicSize: { _ in }))
-    defer { map.destroy() }
     try map.update(.init(center: phone.center, zoom: phone.zoom, cameraPaddingBottom: nil))
     precondition(phone.zoom == 0 && phone.bounds == full.bounds)
     let close = visible(MKMapRect(x: 0, y: 0, width: 1, height: 1))!
@@ -70,14 +71,15 @@ import MapKit
     func check(_ inset: CGFloat) {
       map.view.layoutSubtreeIfNeeded()
       precondition(camera.frame == map.view.bounds)
+      let frame = camera.safeAreaRect
       let displayed = MapRegion.visible(
-        center: camera.centerCoordinate, rect: camera.visibleMapRect, size: camera.bounds.size)
+        center: camera.centerCoordinate, rect: camera.visibleMapRect, size: frame.size)
       precondition(regions.last == displayed)
       precondition(camera.safeAreaInsets.bottom == inset)
       let point = camera.convert(anchor, toPointTo: camera)
-      precondition(abs(point.y - (camera.bounds.height - inset) / 2) < 0.1)
-      precondition(
-        abs(camera.visibleMapRect.size.height / scale - (camera.bounds.height - inset)) < 0.1)
+      precondition(abs(point.x - frame.midX) < 0.1 && abs(point.y - frame.midY) < 0.1)
+      precondition(abs(camera.visibleMapRect.size.width / scale - frame.width) < 0.1)
+      precondition(abs(camera.visibleMapRect.size.height / scale - frame.height) < 0.1)
     }
     let props = ["center": #"{"latitude":10,"longitude":60}"#, "zoom": String(second.zoom)]
     func pad(_ value: String) throws {
@@ -93,18 +95,41 @@ import MapKit
     do {
       try pad("-1")
       preconditionFailure("Negative padding was accepted")
-    } catch {
+    } catch ModuleCallError.invalidArgument(field: "cameraPaddingBottom", detail: _) {
+      // The provider rejects the edit before the mount handles the failure.
       check(88)
     }
-    map.view.additionalSafeAreaInsets.bottom = 34
+    map.view.additionalSafeAreaInsets = NSEdgeInsets(top: 19, left: 44, bottom: 34, right: 20)
     check(122)
+    precondition(camera.safeAreaRect.width == 256 && camera.safeAreaRect.minY == 19)
     map.view.frame.size.height = 360
     check(122)
     try map.setProps(props)
     check(34)
-    map.view.additionalSafeAreaInsets.bottom = 0
+    map.view.additionalSafeAreaInsets = NSEdgeInsets()
     check(0)
     precondition(abs(camera.centerCoordinate.longitude - panned.center.longitude) < 0.001)
+
+    // While the safe area covers the map, an echo can bring new padding
+    // without replacing the move waiting for the next visible layout.
+    let echo = regions.last!
+    map.view.additionalSafeAreaInsets.bottom = map.view.bounds.height
+    map.view.layoutSubtreeIfNeeded()
+    try map.update(
+      .init(
+        center: MapCenter(latitude: 10, longitude: 75), zoom: 12,
+        cameraPaddingBottom: nil))
+    try map.update(.init(center: echo.center, zoom: echo.zoom, cameraPaddingBottom: 88))
+    map.view.additionalSafeAreaInsets.bottom = 0
+    map.view.layoutSubtreeIfNeeded()
+    precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
+    precondition(abs(regions.last!.zoom - 12) < 0.001 && camera.safeAreaInsets.bottom == 88)
+
+    window.contentView = nil
+    map.destroy()
+    map.view.layoutSubtreeIfNeeded()
+    map.view.additionalSafeAreaInsets.bottom = 34
+    precondition(!map.view.needsLayout)
 
     let half = MKMapRect(x: width / 2, y: 0, width: width / 2, height: width)
     let edge = visible(half)!
