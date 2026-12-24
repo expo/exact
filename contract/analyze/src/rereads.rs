@@ -137,7 +137,7 @@ impl<'a> Walk<'a> {
                     });
                 }
                 Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                    for e in args {
+                    for e in args.iter().chain(stmt.send_key()) {
                         self.reads(e, guard, written, bound, None, &[], None);
                     }
                 }
@@ -453,7 +453,7 @@ fn provenance(file: &File) -> (BTreeMap<Span, String>, BTreeMap<(Span, Span), Sp
                     expr(e, s.span(), c, uses)
                 }
                 Stmt::Send { args, .. } | Stmt::Command { args, .. } => {
-                    for e in args {
+                    for e in args.iter().chain(s.send_key()) {
                         expr(e, s.span(), c, uses);
                     }
                 }
@@ -535,7 +535,9 @@ fn later_read<'a>(
         let reads = |e: &Expr| prior && e.walk().any(relevant);
         match s {
             Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => reads(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().any(reads),
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                args.iter().chain(s.send_key()).any(reads)
+            }
             Stmt::If {
                 cond,
                 then,

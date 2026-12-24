@@ -877,6 +877,8 @@ pub enum Stmt {
         source: String,
         /// Arguments.
         args: Vec<Expr>,
+        /// Local identity for a parallel send, separate from the request.
+        key: Option<Expr>,
         /// Where.
         span: Span,
     },
@@ -978,6 +980,14 @@ impl Stmt {
             _ => {}
         }
         result
+    }
+
+    /// The local expression evaluated after the source arguments.
+    pub fn send_key(&self) -> Option<&Expr> {
+        match self {
+            Self::Send { key, .. } => key.as_ref(),
+            _ => None,
+        }
     }
 
     /// The statement's span.

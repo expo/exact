@@ -24,6 +24,9 @@ pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 
+/// Per-send local keys for parallel mutations.
+pub const SEND_KEYS: &str = ".with_send_keys()";
+
 /// Archives select their reader before the product links are available.
 pub const fn archive(paged: bool, defaults: bool) -> &'static str {
     match (paged, defaults) {

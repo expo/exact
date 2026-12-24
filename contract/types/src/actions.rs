@@ -366,6 +366,7 @@ impl Cx<'_, '_> {
                         *span,
                     );
                 };
+                super::mutations::send_key(&c.mutations[mi], mi, stmt, self.ct, scope, shapes)?;
                 if matches!(
                     source.as_str(),
                     "startActivity" | "updateActivity" | "endActivity"
@@ -531,7 +532,7 @@ fn read_too_early(stmt: &Stmt, scope: &Scope, lets: &Lets<'_>) -> Option<TypeErr
             names(expr, &mut Vec::new(), &mut reads)
         }
         Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
-            for a in args {
+            for a in args.iter().chain(stmt.send_key()) {
                 names(a, &mut Vec::new(), &mut reads);
             }
         }

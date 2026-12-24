@@ -59,6 +59,8 @@ struct Table {
     #[serde(default)]
     failure_extension: bool,
     #[serde(default)]
+    send_key_extension: bool,
+    #[serde(default)]
     refusal_extension: bool,
     #[serde(default)]
     live_extension: bool,
@@ -79,6 +81,8 @@ struct Field {
 
 #[derive(Deserialize)]
 struct Opcode {
+    #[serde(skip)]
+    wire_id: usize,
     name: String,
     operands: Vec<String>,
     format_extension: Option<String>,
@@ -342,6 +346,7 @@ fn validate(schema: &Schema) {
             usize::from(t.component_extension)
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
+                + usize::from(t.send_key_extension)
                 + usize::from(t.refusal_extension)
                 + usize::from(t.live_extension)
                 + usize::from(t.timer_extension)
@@ -522,6 +527,7 @@ fn main() {
         functions,
         live,
         zones,
+        send_keys,
     } = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
@@ -548,11 +554,20 @@ fn main() {
         println!("cargo:rustc-cfg=exact_no_page");
         schema.tables.retain(|t| t.name != "page_targets");
     }
+    for (i, op) in schema.opcodes.iter_mut().enumerate() {
+        op.wire_id = i;
+    }
     if !functions {
         schema.tables.retain(|t| !t.function_extension);
-        // Only a trailing opcode can be removed without renumbering the rest.
-        let op = schema.opcodes.pop().unwrap();
-        assert_eq!(op.format_extension.as_deref(), Some("functions"));
+        schema
+            .opcodes
+            .retain(|op| op.format_extension.as_deref() != Some("functions"));
+    }
+    if !send_keys {
+        schema.tables.retain(|t| !t.send_key_extension);
+        schema
+            .opcodes
+            .retain(|op| op.format_extension.as_deref() != Some("send_keys"));
     }
     if !live {
         schema.tables.retain(|t| !t.live_extension);
@@ -788,7 +803,9 @@ fn main() {
     let _ = writeln!(w, "pub enum Opcode {{");
     let mut names = String::new();
     let mut offsets = vec![0];
-    for (i, op) in schema.opcodes.iter().enumerate() {
+    for op in &schema.opcodes {
+        let i = op.wire_id;
+        offsets.resize(i + 1, names.len());
         let _ = writeln!(w, "    /// `{}` {:?}", op.name, op.operands);
         let _ = writeln!(w, "    {} = {i},", op.name);
         names.push_str(&op.name);
@@ -827,10 +844,21 @@ fn main() {
             .join(", ")
     );
     let _ = writeln!(w, "    /// From the wire byte.");
-    let _ = writeln!(
-        w,
-        "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
-    );
+    if offsets.len() == schema.opcodes.len() + 1 {
+        let _ = writeln!(
+            w,
+            "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
+        );
+    } else {
+        let _ = writeln!(
+            w,
+            "    pub fn from_wire(v: u8) -> Option<Self> {{ match v {{"
+        );
+        for op in &schema.opcodes {
+            let _ = writeln!(w, "        {} => Some(Self::{}),", op.wire_id, op.name);
+        }
+        let _ = writeln!(w, "        _ => None }} }}");
+    }
     let pages = schema
         .opcodes
         .iter()
@@ -847,7 +875,12 @@ fn main() {
         w,
         "    #[inline] pub fn operands(self) -> &'static [Operand] {{ const LAYOUTS: &[&[Operand]] = &["
     );
+    let mut next = 0;
     for op in &schema.opcodes {
+        for _ in next..op.wire_id {
+            let _ = writeln!(w, "        &[],");
+        }
+        next = op.wire_id + 1;
         let ops: Vec<String> = op
             .operands
             .iter()

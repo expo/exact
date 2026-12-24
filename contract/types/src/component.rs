@@ -351,24 +351,35 @@ pub(crate) fn check_component_expanded(
         }
         ct.actions.push(params);
     }
-    // Derives, then the slots action writes type, until neither changes: a
-    // state `none` or `[]` declares is typed by its first write, and what
-    // reads it (a derive, a view head, a handler's or a resource's
-    // argument) must see that type, whatever the declaration order.
+    // Sends and assignments can type keys and empty state after a derive first reads them.
     ct.derives = vec![Ty::Unknown; c.derives.len()];
-    // One ordered pass first, not a fixed point (LLP 1088 D6 is deferred): a
-    // row's state is typed from its initializer before the derives that read
-    // it (`derive chosen = at(…, pick)` over a row's `state pick = 0`). Its refusals are made where the same pass runs again below, once
-    // the derives and resources a child's state may read have types.
+    // Seed row state before typing its readers. Check the initializers once their own
+    // dependencies have settled (LLP 1088 D6).
     let _ = infer_owned_state_initializers(c, &mut ct, types, owners);
     let derives = derives::Dependencies::new(c);
-    for _round in 0..(c.states.len() + 2) {
-        derives.settle(c, &mut ct, types);
-        if ct.slots.iter().all(Ty::is_complete) || !probe_writes(c, &mut ct, types) {
-            break;
+    let handlers = Handlers::new(c, expansion.expanded);
+    let parallel = c
+        .mutations
+        .iter()
+        .any(|m| m.mode == contract_syntax::MutationMode::Parallel);
+    let settle = |ct: &mut ComponentTypes, sink: &mut Sink| {
+        for _ in 0..(c.states.len() + c.mutations.len() + 2) {
+            derives.settle(c, ct, types);
+            if !parallel && ct.slots.iter().all(Ty::is_complete) {
+                break;
+            }
+            let keys = ct.send_keys.len();
+            if !probe_writes(c, ct, types) {
+                break;
+            }
+            if ct.send_keys.len() != keys {
+                super::mutations::bind_keys(c, ct, &handlers);
+                crate::calls::refine(c, ct, types, &handlers);
+            }
+            revisit_initializers(c, ct, types, owners, sink);
         }
-        revisit_initializers(c, &mut ct, types, owners, sink);
-    }
+    };
+    settle(&mut ct, sink);
     let scope = types.component_scope(c, &ct);
     let after_derives = sink.errors.len();
     let mut resource_args = Vec::with_capacity(c.resources.len());
@@ -395,7 +406,6 @@ pub(crate) fn check_component_expanded(
         scope
     };
     let mut miscounted = Vec::new();
-    let handlers = Handlers::new(c, expansion.expanded);
     // A handler supplied by a prop still needs its event checked.
     sink.keep_unit(refine_params_from_view(
         &c.view,
@@ -428,13 +438,8 @@ pub(crate) fn check_component_expanded(
         }
         // Handler parameters can type more writes. Settle those slots and their
         // derives before checking assignments or recording source signatures.
-        for _round in 0..(c.states.len() + 2) {
-            derives.settle(c, &mut ct, types);
-            if ct.slots.iter().all(Ty::is_complete) || !probe_writes(c, &mut ct, types) {
-                break;
-            }
-            revisit_initializers(c, &mut ct, types, owners, sink);
-        }
+        settle(&mut ct, sink);
+        super::mutations::check_handlers(c, &ct, &handlers, sink);
         scope = types.component_scope(c, &ct);
         let curried = expansion
             .expanded
@@ -742,9 +747,7 @@ pub(crate) fn handler_attr(name: &str) -> bool {
     crate::payload::HANDLERS.contains(&name)
 }
 
-/// Check every action body against a copy of the types, its findings
-/// dropped, and keep only what its writes say about the slots; whether a
-/// slot changed. The bodies are checked for real once everything is typed.
+/// Keep only inferred slot and key types. Report errors once both have settled.
 fn probe_writes(c: &Component, ct: &mut ComponentTypes, types: &Types) -> bool {
     let mut probe = ct.clone();
     let mut scratch = Sink::default();
@@ -782,7 +785,8 @@ fn probe_writes(c: &Component, ct: &mut ComponentTypes, types: &Types) -> bool {
         }
         scope.retype_written(c, &probe, &written);
     }
-    let changed = probe.slots != ct.slots;
+    let changed = probe.slots != ct.slots || probe.send_keys != ct.send_keys;
+    ct.send_keys = probe.send_keys;
     ct.slots = probe.slots;
     changed
 }

@@ -485,6 +485,8 @@ impl Plan {
     pub fn validate_semantics(&self) -> Result<(), PlanError> {
         let mut code = self.code.reader();
         self.validate_base_semantics_in(&mut code)?;
+        #[cfg(exact_send_keys)]
+        self.validate_send_keys()?;
         self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
         #[cfg(exact_functions)]

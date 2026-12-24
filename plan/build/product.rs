@@ -14,6 +14,7 @@ pub struct Selection {
     pub functions: bool,
     pub live: bool,
     pub zones: bool,
+    pub send_keys: bool,
 }
 
 impl Selection {
@@ -30,6 +31,7 @@ impl Selection {
             live: links.contains(code_links::LIVE_READS),
             zones: links.contains("calls::utc_offset_at")
                 || links.contains("lower: exact_core_eval::lower"),
+            send_keys: links.contains(code_links::SEND_KEYS),
         }
     }
 }
@@ -52,6 +54,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.zones {
         println!("cargo:rustc-cfg=exact_time_zones");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_send_keys)");
+    if selection.send_keys {
+        println!("cargo:rustc-cfg=exact_send_keys");
+    }
     selection
 }
 
@@ -66,6 +72,7 @@ fn readers(plan: &str) -> Selection {
         functions,
         live,
         zones,
+        send_keys: false,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -95,8 +102,11 @@ fn readers(plan: &str) -> Selection {
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
-        let zones = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
-        return whole(false, defaults, functions, live, zones);
+        let general = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
+        return Selection {
+            send_keys: general,
+            ..whole(false, defaults, functions, live, general)
+        };
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());

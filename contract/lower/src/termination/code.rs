@@ -511,7 +511,11 @@ impl Pass<'_> {
                     })?;
                     continue;
                 }
-                Opcode::Pop => {
+                Opcode::PendingKey => {
+                    work.stack.pop()?;
+                    self.other()
+                }
+                Opcode::SendKey | Opcode::Pop => {
                     work.stack.pop()?;
                     continue;
                 }
