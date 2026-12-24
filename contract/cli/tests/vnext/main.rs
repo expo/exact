@@ -1074,3 +1074,89 @@ preview "Demo" (width=390):
         assert_eq!(tree.text(), text, "CST mismatch on {}", path.display());
     }
 }
+
+fn draft_source() -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::fs::read_to_string(root.join("apps/apple-fields/draft.contract")).unwrap()
+}
+
+#[test]
+fn bind_edits_the_current_record() {
+    let (_, mut r) = boot(&draft_source(), EmptySource);
+    let front = view_id(&r, "front");
+    assert_eq!(text_of(&r, "result"), "cat 猫");
+    r.dispatch(view_id(&r, "flip"), Event::Press).unwrap();
+    assert_eq!(text_of(&r, "result"), "cat 犬");
+    r.dispatch(front, Event::Input("dog".into())).unwrap();
+    assert_eq!(text_of(&r, "result"), "dog 犬");
+    r.dispatch(view_id(&r, "back"), Event::Input("子犬".into()))
+        .unwrap();
+    assert_eq!(text_of(&r, "result"), "dog 子犬");
+}
+
+#[test]
+fn bind_requires_an_unambiguous_writable_target() {
+    let draft = draft_source();
+    let shadowed = draft.replace(
+        "      input bind=draft.front",
+        "      for draft in [draft] key=draft.front:\n        input bind=draft.front",
+    );
+    let optional = draft
+        .replace("front: string", "front: string?")
+        .replace("front=\"cat\"", "front=some(\"cat\")");
+    for source in [shadowed, optional] {
+        let err = contract::compile(&source).err().expect(&source);
+        assert!(err.message.contains("explicit setter"), "{err}");
+    }
+    for (state, binding) in [
+        ("derive draft = Draft(front=\"\")", "draft.front"),
+        ("state draft = some(Draft(front=\"\"))", "draft.front"),
+        ("state draft = some(Draft(front=\"\"))", "draft?.front"),
+        ("state draft = Draft(front=\"\")", "draft.front input=edit"),
+    ] {
+        let source = format!(
+            r#"type Draft = {{ front: string }}
+component App:
+  {state}
+  state other = ""
+  action edit(s: string):
+    other = s
+  view:
+    input bind={binding} aria-label="Front"
+"#
+        );
+        let err = contract::compile(&source).err().expect(&source);
+        assert!(err.message.contains("explicit setter"), "{err}");
+    }
+}
+
+#[test]
+fn bind_preserves_control_payloads_even_when_the_record_is_named_v() {
+    let source = r#"type Settings = { active: bool, level: number, day: string }
+component App:
+  state v = Settings(active=false, level=1, day="2026-12-01")
+  view:
+    column:
+      input type="checkbox" switch bind=v.active aria-label="Active" testId="active"
+      input type="range" min=0 max=10 bind=v.level aria-label="Level" testId="level"
+      input type="date" bind=v.day aria-label="Day" testId="day"
+"#;
+    let (_, mut r) = boot(source, EmptySource);
+    use exact_plan::EventKind::{Change, Input};
+    for (field, event, payload) in [
+        ("active", Change, Value::Bool(true)),
+        ("level", Input, Value::Number(7.0)),
+        ("day", Change, Value::str("2026-12-02")),
+    ] {
+        r.dispatch(view_id(&r, field), Event::Custom(event, vec![payload]))
+            .unwrap();
+    }
+    assert_eq!(
+        r.slot("v"),
+        Some(&Value::record(vec![
+            Value::Bool(true),
+            Value::Number(7.0),
+            Value::str("2026-12-02"),
+        ]))
+    );
+}

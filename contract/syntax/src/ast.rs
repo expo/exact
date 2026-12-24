@@ -1416,6 +1416,9 @@ impl Expr {
         self.site().token()
     }
 
+    /// Parameter of a generated field setter. No authored name can capture it.
+    pub const BIND_PARAM: &str = "@bind";
+
     /// Generated option binders contain `$`, which cannot occur in an authored
     /// identifier. Inlining can append a suffix without losing this distinction.
     pub const OPT_BINDER: &str = "__opt$";

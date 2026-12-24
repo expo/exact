@@ -805,3 +805,19 @@ component App:
     await show('false / 2');
   });
 }, 30000);
+
+test('a bound field edits the latest draft and keeps the other field', async () => {
+  const source = readFileSync(new URL('../../apps/apple-fields/draft.contract', import.meta.url));
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
+    await page.goto('https://app.test/');
+    await show('cat 猫');
+    await click('Flip');
+    await show('cat 犬');
+    await edit('Front').fill('dog');
+    await show('dog 犬');
+    expect(await edit('Back').inputValue()).toBe('犬');
+    await edit('Back').fill('子犬');
+    await show('dog 子犬');
+    expect(await edit('Front').inputValue()).toBe('dog');
+  });
+}, 20000);
