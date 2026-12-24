@@ -791,6 +791,9 @@ impl Turn<'_> {
     /// The box a node had in its document when this open turn began, or nothing if it was
     /// not laid out.
     pub fn settled_rect(&self, id: SlotId) -> Option<layout_seam::Rect> {
+        if !self.session.laid_out(id) {
+            return None;
+        }
         let (mut rect, mut parent) = self.session.geometry_box(id)?;
         while let Some(at) = parent {
             let (next, above) = self.session.geometry_box(at)?;
@@ -800,7 +803,7 @@ impl Turn<'_> {
             }
             parent = above;
         }
-        (rect.width > 0 || rect.height > 0).then_some(rect)
+        Some(rect)
     }
     /// Whether `id` is live and has not been removed in this open turn.
     pub fn is_live(&self, id: SlotId) -> bool {

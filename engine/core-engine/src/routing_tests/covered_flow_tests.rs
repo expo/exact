@@ -196,18 +196,82 @@ fn a_page_in_a_tab_opens_where_the_page_below_began() {
     assert_eq!(frames(&mut h, ["home", "rows"]), home);
 }
 
-/// The page that presents a sheet stays in the flow below it. A page below that one does not.
-#[test]
-fn the_page_under_a_sheet_stays_in_place() {
-    let routes = ROUTES.replace("\"/third\"", "\"/third\" modal");
-    let mut h = PLAIN.open_with(&routes, "push(nav, url)", "/");
-    press(&mut h, "go");
-    press(&mut h, "on");
+/// Report the container of the topmost sheet, as a host does once it shows one.
+fn show_sheet(h: &mut Host) {
     let group = h.scene.rows::<exact_scene::Entry>().values();
     let group = group.map(|(entry, _)| entry.modal_group).max().unwrap();
     let placed = h.engine.set_modal_container_bounds(group, 300., 200.);
     assert_eq!(placed, exact_engine_api::Verdict::Accepted);
     h.apply(&Op::Present);
+}
+
+/// A full-screen page has no container of its own size. It covers every page below it, also the
+/// one that presents a sheet. Android shows a modal page without heights in the same way.
+#[test]
+fn a_page_that_fills_the_window_covers_the_pages_below() {
+    // AppKit shows the third page in the window of the sheet, and reports its size.
+    let sheet = "modal detents=\"medium\"";
+    let third_covers = !cfg!(exact_host_appkit);
+    for (far, third, reported, covers) in [
+        ("fullscreen", "", false, true),
+        ("modal", "", false, cfg!(exact_android_canvas)),
+        (sheet, "fullscreen", true, third_covers),
+        (sheet, "fullscreen", false, third_covers),
+    ] {
+        let routes = ROUTES.replace("\"/far\"", &format!("\"/far\" {far}"));
+        let routes = routes.replace("\"/third\"", &format!("\"/third\" {third}"));
+        let mut h = PLAIN.open_with(&routes, "push(nav, url)", "/");
+        let home = frames(&mut h, ["home", "below"]);
+        press(&mut h, "go");
+        let (mut top, mut name) = ("far", "Far");
+        if reported {
+            show_sheet(&mut h);
+        }
+        if !third.is_empty() {
+            press(&mut h, "on");
+            (top, name) = ("third", "Third");
+        }
+        let shown = frames(&mut h, [top, "below"]);
+        assert_eq!(
+            shown == PLAIN.alone(name),
+            covers,
+            "{far} {third} {reported}"
+        );
+        press(&mut h, "leave");
+        if third.is_empty() {
+            assert_eq!(frames(&mut h, ["home", "below"]), home, "{far}");
+        }
+    }
+}
+
+/// A `modal-on-compact` page is a sheet in a narrow window and covers the page below in a wide one.
+#[test]
+fn a_resize_moves_the_presenter_into_the_flow_and_out() {
+    let routes = ROUTES.replace("\"/far\"", "\"/far\" modal-on-compact detents=\"medium\"");
+    let mut h = PLAIN.open_with(&routes, "push(nav, url)", "/");
+    let narrow = frames(&mut h, ["home"]);
+    press(&mut h, "go");
+    let mut resize = |h: &mut Host, width| {
+        h.apply(&Op::Resize(width));
+        h.apply(&Op::Present);
+    };
+    for _ in 0..2 {
+        resize(&mut h, 1000.);
+        let [home, far] = frames(&mut h, ["home", "far"]).map(Option::unwrap);
+        assert_eq!((far.1, far.2), (home.1, 1000.));
+        resize(&mut h, 320.);
+        assert_eq!(frames(&mut h, ["home"]), narrow);
+    }
+}
+
+/// The page that presents a sheet stays in the flow below it. A page below that one does not.
+#[test]
+fn the_page_under_a_sheet_stays_in_place() {
+    let routes = ROUTES.replace("\"/third\"", "\"/third\" modal detents=\"medium\"");
+    let mut h = PLAIN.open_with(&routes, "push(nav, url)", "/");
+    press(&mut h, "go");
+    press(&mut h, "on");
+    show_sheet(&mut h);
     assert_eq!(frames(&mut h, ["far", "below"]), PLAIN.alone("Far"));
     press(&mut h, "leave");
     assert_eq!(frames(&mut h, ["far", "below"]), PLAIN.alone("Far"));
@@ -255,7 +319,7 @@ component App:
   action go:
     nav = push(nav, "/far")
   view:
-    column position="relative" height=600:
+    column position="relative" height=600 $align:
       outlet
       button "Go" press=go testId="go"
 component Home:
@@ -266,12 +330,16 @@ component Far:
   view:
     text "Far" testId="far" height=40
 "#;
-    let mut h = shown(&contract::compile(source).unwrap(), "/");
-    let list = frames(&mut h, ["list"]);
-    assert_eq!(list, [Some((0., 0., 320., 600.))]);
-    press(&mut h, "go");
-    assert_eq!(frames(&mut h, ["list"]), list);
-    assert_eq!(frames(&mut h, ["far"])[0].unwrap().1, 0.);
+    // The page is as wide as the shell, and then has no size at all.
+    for align in ["", "align-items=\"start\""] {
+        let source = source.replace("$align", align);
+        let mut h = shown(&contract::compile(&source).unwrap(), "/");
+        let list = frames(&mut h, ["list"]);
+        assert_eq!(list, [Some((0., 0., 320., 600.))]);
+        press(&mut h, "go");
+        assert_eq!(frames(&mut h, ["list"]), list, "{align}");
+        assert_eq!(frames(&mut h, ["far"])[0].unwrap().1, 0.);
+    }
 }
 
 /// An app draws its own stack. A page that mounts after the router moved covers the page
@@ -290,7 +358,7 @@ component App:
   action fill:
     ready = !ready
   action widen:
-    wide = true
+    wide = !wide
   action leave:
     nav = back(nav)
   view:
@@ -301,24 +369,30 @@ component App:
       button "Leave" press=leave testId="leave" height=20
       for e in stack(nav) key=e.id:
         if e.name == "home" || ready:
-          column navigationKey=`${e.id}` testId=e.name height=(e.name == "home" ? 100 : 40) width=(wide ? 200 : 100)
+          column navigationKey=`${e.id}` testId=e.name height=(e.name == "home" ? 100 : 40) width=(wide ? 200 : 100) margin-left=(wide ? 20 : 0)
       text "Below" testId="below" height=20
 "#;
     let mut h = shown(&contract::compile(source).unwrap(), "/");
-    // Home, the page that covers it, and the text after them.
+    // Home, the page that covers it, and the text after them. A wide page is set in by 20.
+    let page = |width: f32, height| Some(((width - 100.) / 5., 80., width, height));
     let check = |h: &mut Host, step, home: f32, far: Option<f32>, below: f32| {
         press(h, step);
         let [first, text] = frames(h, ["home", "below"]);
-        assert_eq!(first, Some((0., 80., home, 100.)), "{step}");
+        assert_eq!(first, page(home, 100.), "{step}");
         assert_eq!(text.unwrap().1, below, "{step}");
         if let Some(width) = far {
-            assert_eq!(frames(h, ["far"]), [Some((0., 80., width, 40.))], "{step}");
+            assert_eq!(frames(h, ["far"]), [page(width, 40.)], "{step}");
         }
     };
     check(&mut h, "go", 100., None, 180.);
     check(&mut h, "fill", 100., Some(100.), 120.);
     check(&mut h, "fill", 100., None, 180.);
     check(&mut h, "fill", 100., Some(100.), 120.);
+    check(&mut h, "widen", 100., Some(200.), 120.);
+    // Home has its first styles again, which are those of the box it keeps.
+    check(&mut h, "widen", 100., Some(100.), 120.);
+    check(&mut h, "leave", 100., None, 180.);
+    check(&mut h, "go", 100., Some(100.), 120.);
     check(&mut h, "widen", 100., Some(200.), 120.);
     check(&mut h, "leave", 200., None, 180.);
 }

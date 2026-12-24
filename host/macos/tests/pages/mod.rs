@@ -13,7 +13,7 @@ fn a_page_opens_where_the_page_below_it_began() {
         include_str!("PagesWindow.swift"),
         false,
     );
-    for name in ["home.png", "far.png"] {
+    for name in ["home.png", "far.png", "cover.png"] {
         fs::copy(home.path().join(name), out.join(name)).unwrap();
     }
 }
