@@ -2,7 +2,7 @@
 const root = new URL("../../", self.location.href);
 
 function destination(raw) {
-  if (typeof raw !== "string") return "";
+  if (typeof raw !== "string" || !raw) return "";
   try {
     const url = new URL(raw, root);
     return url.href.startsWith(root.href) ? url.href : "";

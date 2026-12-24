@@ -43,7 +43,8 @@ function requirePush() {
 export function implementation(context) {
   /*local{*/const local = reminders(context);
   /*}else{*//*}local*/
-  let destroyed = false;
+  let destroyed = false;/*events{*/
+  const stops = new Set();/*}else{*//*}events*/
   function active() {
     if (destroyed) refusal("Cancelled", "The notification session closed");
   }
@@ -90,9 +91,12 @@ export function implementation(context) {
       const pending = [];
       let wake, overflow = false;
       const stop = () => {
+        if (!stops.delete(stop)) return;
+        signal.removeEventListener("abort", stop);
         channel.close();
         wake?.();
       };
+      stops.add(stop);
       signal.addEventListener("abort", stop, {once: true});
       channel.onmessage = ({data}) => {
         if (pending.length === 128) {
@@ -103,19 +107,19 @@ export function implementation(context) {
         wake?.();
       };
       try {
-        while (!signal.aborted) {
+        while (!destroyed && !signal.aborted) {
           if (overflow) throw Error("OverflowError");
           if (pending.length) yield pending.shift();
           else await new Promise(resolve => { wake = resolve; });
         }
       } finally {
-        signal.removeEventListener("abort", stop);
-        channel.close();
+        stop();
       }
     },
     /*}else{*//*}events*/
     destroy() {
-      destroyed = true;
+      destroyed = true;/*events{*/
+      for (const stop of stops) stop();/*}else{*//*}events*/
       /*local{*/return local.destroy();/*}else{*//*}local*/
     },
   };

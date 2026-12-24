@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { tool } from "../../../tools/browser/paths.mjs";
 import { suiteBrowser } from "../../../tools/browser/launch.mjs";
+import { staticPublication } from "../../../web/serve/static-publication.mjs";
 import { withStaticHandler } from "../../../web/tests/route-loading/publication-host.mjs";
 
 const ROOT = resolve(import.meta.dir, "../../..");
@@ -626,23 +627,59 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
 
 test("web push clicks open only destinations under the publication root", async () => {
   const root = "https://example.org/app/";
-  const opened = [];
+  const opened = [], events = [];
+  let shown;
   const self = {
     location: new URL("exact-pkg/notifications/push-worker.js", root),
+    registration: {async showNotification(title, options) { shown = {title, ...options, close() {}}; }},
     clients: {matchAll: async () => [], openWindow: async url => opened.push(url)},
     addEventListener(name, fn) { this[name] = fn; },
   };
   const source = readFileSync(join(ROOT, "modules/packages/notifications/web/push-worker.js"), "utf8");
-  runInNewContext(source, {self, URL, BroadcastChannel});
-  for (const navigate of ["https://other.example/", "../outside", "notes/3"]) {
-    let done;
-    self.notificationclick({
-      notification: {data: {navigate}, close() {}},
-      waitUntil(job) { done = job; },
-    });
-    await done;
+  class Channel {
+    postMessage({kind, navigate}) { events.push([kind, navigate]); }
+    close() {}
   }
-  expect(opened).toEqual([root, root, root + "notes/3"]);
+  runInNewContext(source, {self, URL, BroadcastChannel: Channel});
+  let done;
+  const waitUntil = job => { done = job; };
+  for (const navigate of [undefined, "", "https://other.example/", "../outside", "notes/3"]) {
+    self.push({data: {json: () => ({notification: {title: "Review", navigate}})}, waitUntil});
+    await done;
+    self.notificationclick({notification: shown, waitUntil});
+    await done;
+    const target = navigate === "notes/3" ? root + navigate : "";
+    expect(events.splice(0)).toEqual([["push", target], ["notificationclick", target]]);
+  }
+  expect(opened).toEqual([root, root, root, root, root + "notes/3"]);
+  shown.data.navigate = "../outside";
+  self.notificationclick({notification: shown, waitUntil});
+  await done;
+  expect(opened.at(-1)).toBe(root);
+});
+
+test("web push policy allows the published worker on a live Markdown page", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const alerts = join(ROOT, "modules/packages/notifications/tests/alerts");
+  const app = mkdtempSync(join(tmpdir(), "exact-alerts-reader-"));
+  const site = join(app, "site");
+  try {
+    const manifest = JSON.parse(readFileSync(join(alerts, "app.json")));
+    const source = readFileSync(join(alerts, "app.contract"), "utf8");
+    writeFileSync(join(app, "app.json"), JSON.stringify({...manifest, web_live_markdown: true}));
+    writeFileSync(join(app, "app.contract"), source + '      text alert.body markup="markdown"\n');
+    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
+    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", build.stdout);
+    const {found} = await staticPublication(site)("/");
+    expect(found.policy).toContain("; worker-src 'self';");
+    const record = JSON.parse(build.stdout);
+    record.result.reader_policies["index.html"] = found.policy.replace("worker-src 'self'", "worker-src 'none'");
+    writeFileSync(site + ".json", JSON.stringify(record));
+    expect(() => staticPublication(site)).toThrow("Invalid recorded policy");
+  } finally {
+    rmSync(app, {recursive: true, force: true});
+  }
 });
 
 test("published web push registers on demand and forwards receipt and click", async () => {
@@ -738,9 +775,16 @@ test("published web push registers on demand and forwards receipt and click", as
         delete workers.getRegistrations;
         window.PushManager = undefined;
         const unavailable = await adapter.subscribePush().catch(error => error.code);
+        const read = adapter.pushEvents({signal: new AbortController().signal}).next();
         adapter.destroy();
-        return [token, occupied, unavailable];
-      }, key)).toEqual([{endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"}}, "Unavailable", "Unavailable"]);
+        const sender = new BroadcastChannel(own.active.scriptURL);
+        sender.postMessage("after destroy");
+        sender.close();
+        return {token, occupied, unavailable, done: (await read).done};
+      }, key)).toEqual({
+        token: {endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"}},
+        occupied: "Unavailable", unavailable: "Unavailable", done: true,
+      });
       await page.close();
     });
   } finally {
