@@ -4903,3 +4903,13 @@ component App:
     column:
       dialog id="d":
         column orientationlock="landscape"
+---
+== syntax-local-id
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input aria-label="Title"
+      button "Edit" press=edit

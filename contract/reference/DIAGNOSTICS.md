@@ -858,6 +858,23 @@ component A:
 2:7 [syntax-list-type] write `number[]`: a list type is `T[]`, as in TypeScript
 ```
 
+### `syntax-local-id`
+
+```contract
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input aria-label="Title"
+      button "Edit" press=edit
+```
+
+```text
+2:20 [syntax-local-id] Bind this localId to one element in this component with `id=fieldID`.
+```
+
 ### `syntax-map-view`
 
 ```contract
@@ -2645,7 +2662,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, written as a string literal; given an expression
 ```
 
 ### `type-frame-command`
@@ -5437,6 +5454,8 @@ component App:
 ### `route-sizing`
 
 ```text
+Use a positive number literal for form `width` or omit it.
+`…` cannot set a form sheet’s preferred width. Omit `width` to use the platform size.
 use one `sizing="form"` or `sizing="page"` on a modal or modal-on-compact route (route `…`)
 ```
 
@@ -5485,7 +5504,7 @@ component Home:
 ```
 
 ```text
-2:17 [route-split-field] `width=` belongs only on a `split` route (route `home`)
+2:17 [route-split-field] `width` needs a split or a modal with `sizing="form"` (route `home`)
 ```
 
 ### `route-split-leaf`
@@ -9147,12 +9166,13 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 Android cannot load `exact:http`. Use a Contract HTTP source instead.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
-Remove `…` for `…` or choose a supported target. …
+Remove … for `…` or choose a supported target. …
+Use openBrowser from … on … in a standalone app without ….
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `…` does not support the `…` slice on `…`. …
-`…` is not supported on `…`: …
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
+… is not supported on `…`: …
 ```
 
 ### `contract-module-view-unsupported`

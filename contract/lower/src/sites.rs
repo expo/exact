@@ -104,8 +104,6 @@ pub struct Sites {
     pub binding_spans: Option<BindingSpans>,
     /// Names of root tool declarations, in plan order, for host admission.
     pub tool_names: Box<[Span]>,
-    /// Selected sheet height fields on modal routes, for host admission.
-    pub modal_detents: Box<[Span]>,
     /// Drop handlers on fully mounted tile grids.
     pub grid_reorder: std::collections::BTreeSet<Span>,
     /// First read of the click count, for hosts that cannot supply it.
@@ -118,6 +116,8 @@ pub struct Sites {
     pub list_selection: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
+    /// First preferred width requested by a form sheet.
+    pub form_width: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First field with inline atoms, for host admission.
@@ -387,7 +387,6 @@ impl Sites {
         file: &contract_syntax::File,
         ex: &Expanded,
         capture: CaptureSites,
-        android_target: bool,
     ) -> Sites {
         let root = &ex.root;
         let declared = |name: &str, span: Span, instance: u32| Declared {
@@ -431,28 +430,13 @@ impl Sites {
             } else {
                 Box::default()
             },
-            modal_detents: if capture == CaptureSites::Admission {
-                file.routes
-                    .iter()
-                    .flat_map(|routes| &routes.rows)
-                    .filter(|row| {
-                        matches!(
-                            row.presentation.as_deref(),
-                            Some("modal" | "modal-on-compact")
-                        )
-                    })
-                    .filter_map(|row| crate::routes::detents(row, android_target))
-                    .map(|(_, span)| span)
-                    .collect()
-            } else {
-                Box::default()
-            },
             grid_reorder: Default::default(),
             mouse_detail: None,
             alert_checkboxes: Default::default(),
             list_action: None,
             list_selection: None,
             split_read: None,
+            form_width: None,
             share_paths: Default::default(),
             atoms: None,
             backdrop: None,
