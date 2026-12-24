@@ -196,7 +196,13 @@ fn comparison_css(
 // The browser lifts these elements out of a container that may have cleared its edges.
 const TOP_LAYER: &str = ":where(:modal,:popover-open)";
 
-pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, sheet: Option<&str>) {
+/// Returns whether a selector reads direction from the inline style.
+pub(crate) fn local_insets(
+    css: &mut String,
+    selector: &str,
+    selected: u32,
+    sheet: Option<&str>,
+) -> bool {
     use std::fmt::Write;
     write!(css, "{selector},{TOP_LAYER}{{").unwrap();
     for edge in Edge::ALL.map(Edge::name) {
@@ -218,9 +224,11 @@ pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, shee
         region_aliases(css, selected);
         css.push('}');
     }
-    if selected >= INLINE {
+    let logical = selected >= INLINE;
+    if logical {
         inline_insets(css, selector, selected, sheet);
     }
+    logical
 }
 
 // A sheet may inherit direction but supply a different safe area. A child

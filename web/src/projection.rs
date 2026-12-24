@@ -851,6 +851,8 @@ fn open(
     let share = (census.native && census.css_sheet.enabled)
         || crate::css_sheet::can_share_class(plan, site, census);
     let split_prefix = share && hoist == Hoist::Prefix;
+    let share_mode =
+        split_prefix && crate::mode::retained(plan) && crate::mode::folded(plan, site).is_none();
     let label = live
         .then(|| crate::resource::range_rows::plain_label(plan, site, tag))
         .flatten();
@@ -860,7 +862,7 @@ fn open(
         site.0,
         plan,
         census,
-        census.literal_window.map(|_| runner),
+        (census.literal_window.is_some() || share_mode).then_some(runner),
         if split_prefix { Some(&excluded) } else { None },
     );
     let (css, prefix_split) = if census.development {

@@ -835,3 +835,182 @@ fn guide_examples_publish_logical_insets_and_a_script_free_grid() {
     assert_eq!(grid.matches("grid-column:1;").count(), 2);
     assert!(blocks.next().is_none());
 }
+
+mod responsive {
+    #[track_caller]
+    fn release(source: &str, design: Option<&str>) -> String {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        if let Some(design) = design {
+            std::fs::write(request.app.join("app.forma"), design).unwrap();
+        }
+        let mut site = crate::prepare(&request).unwrap();
+        String::from_utf8(site.files.remove("index.html").unwrap()).unwrap()
+    }
+
+    #[test]
+    fn authored_media_blocks_drop_the_resize_subscription() {
+        let source = r#"
+style Card:
+  display="none"
+  @media (min-width: 768px):
+    display="grid"
+  @media (min-width: 1024px):
+    display="flex"
+component App:
+  view:
+    column:
+      box(class=Card):
+        text "Responsive"
+      text("Hello", opacity=1):
+        @media (max-width: 767px):
+          opacity=0.5
+"#;
+        let html = release(source, None);
+        assert!(html.contains("@media (width <= 767px)"), "{html}");
+        assert!(html.contains("display:grid!important"));
+        assert!(html.contains("display:flex!important"));
+        assert!(!html.contains("<script"), "{html}");
+    }
+
+    #[test]
+    fn media_branch_paints_both_schemes_without_script() {
+        let html = release(
+            r#"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    text "Ink" color=(viewport.width >= 768 ? "light-dark(#f00, #0f0)" : "blue")
+"#,
+            None,
+        );
+        assert!(html.contains("html{color-scheme:light dark}"));
+        assert!(html.contains("color:light-dark("));
+        assert!(!html.contains("<script"));
+    }
+
+    #[test]
+    fn media_scheme_resolves_the_accent_on_the_same_element() {
+        let html = release(
+            r#"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    box color-scheme=(viewport.width >= 768 ? "dark" : "light")
+"#,
+            Some("forma plain\ntheme\n  AccentColor = light-dark(#654321, #cba987)\n"),
+        );
+        assert!(html.contains(crate::tint::AGAIN));
+        assert!(html.contains("color-scheme:dark"));
+        assert!(!html.contains("<script"));
+    }
+
+    #[test]
+    fn grouped_rows_keep_live_visibility() {
+        let source = r#"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row display=(viewport.width >= 768 ? "flex" : "grid"):
+          text "First"
+        row display=(viewport.width >= 768 ? "none" : "flex"):
+          text "Last"
+"#;
+        let html = release(source, None);
+        assert!(html.contains("innerWidth"));
+        assert!(!html.contains("data-exact-size"));
+    }
+
+    #[test]
+    fn media_padding_requires_a_fixed_separator_offset() {
+        let source = r#"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row padding-bottom=(viewport.width >= 768 ? 16 : 4):
+          text "First"
+        row:
+          text "Last"
+"#;
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        crate::regressions_tests::refused(&request, "groupedListSeparatorPadding");
+    }
+
+    #[test]
+    fn responsive_ink_and_live_links_share_their_padding() {
+        let mut source = String::from(
+            r#"type Window = { pointer: string }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state active = false
+  action toggle:
+    active = !active
+  view:
+    column:
+      button "Toggle" press=toggle
+"#,
+        );
+        source.push_str(
+            &r#"      text "Ink" padding=12 color=(viewport.pointer == "coarse" ? "red" : "blue")
+      link href="https://example.com" padding=12 color=(active ? "red" : "blue"):
+        text "Link"
+"#
+            .repeat(8),
+        );
+        let html = release(&source, None);
+        assert_eq!(html.matches("padding:12px;").count(), 1, "{html}");
+        assert!(!html.contains("style=\"\""));
+        assert!(html.contains("style=\"color:"));
+    }
+
+    #[test]
+    fn a_live_mode_shares_one_class_before_and_after_activation() {
+        let source = format!(
+            r#"type Window = {{ width: number }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Flip" press=flip
+      text viewport.width.toString()
+      column -exact-mode=(on ? "density=roomy" : "density=compact"):
+{}"#,
+            "        column padding=12 color=\"ink\" opacity=(on ? 0.5 : 1)\n".repeat(8)
+        );
+        let design = "forma pins
+axes
+  density = compact | roomy
+theme
+  ink = #111111
+    when density=roomy: #999999
+";
+        let html = release(&source, Some(design));
+        assert!(html.contains("color:var(--exact-mode-"));
+        assert_eq!(html.matches("padding:12px;").count(), 1);
+    }
+
+    #[test]
+    fn only_logical_insets_need_inline_direction() {
+        for (inset, inline, copies) in [
+            ("12", 0, 1),
+            ("\"var(--exact-safe-area-inset-start, 4px)\"", 8, 8),
+        ] {
+            let row = format!(
+                "      column direction=\"rtl\" padding-top={inset}:\n        text \"RTL\"\n"
+            );
+            let source = format!("component App:\n  view:\n    column:\n{}", row.repeat(8));
+            let html = release(&source, None);
+            let body = html.split_once("<body>").unwrap().1;
+            assert_eq!(body.matches("direction:rtl;").count(), inline);
+            assert_eq!(html.matches("direction:rtl;").count(), copies);
+        }
+    }
+}

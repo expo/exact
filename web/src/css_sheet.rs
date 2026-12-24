@@ -277,6 +277,7 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct Sheet {
     pub(crate) enabled: bool,
+    pub(crate) inline_direction: bool,
     mark: String,
     slot: String,
     finalized: bool,
@@ -361,6 +362,7 @@ impl Sheet {
     /// Adds the entries of a sheet projected on another thread, whose documents
     /// follow `doc_offset` documents, so its tokens resolve without rewriting.
     pub(crate) fn merge(&mut self, other: Self, doc_offset: usize) {
+        self.inline_direction |= other.inline_direction;
         self.enabled &= other.enabled;
         for (local, entry) in other.entries.into_iter().enumerate() {
             let docs = entry.docs.into_iter().map(|doc| doc_offset + doc);
@@ -382,9 +384,6 @@ impl Sheet {
         if !self.enabled
             || css.is_empty()
             || css.contains("revert-layer")
-            // Logical inset selectors read direction from the style attribute.
-            || css.starts_with("direction:")
-            || css.contains(";direction:")
             || css.contains(&self.mark)
         {
             return None;
@@ -531,6 +530,10 @@ impl Sheet {
             .iter()
             .enumerate()
             .filter(|(_, e)| e.uses > e.docs.len())
+            .filter(|(_, e)| {
+                !self.inline_direction
+                    || !(e.css.starts_with("direction:") || e.css.contains(";direction:"))
+            })
             .map(|(id, e)| (id, (e.uses - e.docs.len()) * e.css.len()))
             .collect();
         candidates.sort_by(|(a_id, a_save), (b_id, b_save)| {
@@ -945,44 +948,12 @@ mod tests {
     }
 
     #[test]
-    fn responsive_ink_and_live_links_share_their_padding() {
-        let mut source = String::from(
-            r#"type Window = { pointer: string }
-component App:
-  resource viewport = exactViewport() as shape Window
-  state active = false
-  action toggle:
-    active = !active
-  view:
-    column:
-      button "Toggle" press=toggle
-"#,
-        );
-        source.push_str(
-            &r#"      text "Ink" padding=12 color=(viewport.pointer == "coarse" ? "red" : "blue")
-      link href="https://example.com" padding=12 color=(active ? "red" : "blue"):
-        text "Link"
-"#
-            .repeat(8),
-        );
-        let (_temp, mut request) = fixture(&source);
-        request.development = false;
-        let site = crate::prepare(&request).unwrap();
-        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        assert_eq!(html.matches("padding:12px;").count(), 1, "{html}");
-        assert!(!html.contains("style=\"\""));
-        assert!(html.contains("style=\"color:"));
-    }
-
-    #[test]
-    fn nested_workers_preserve_tokens_and_inline_direction() {
+    fn nested_workers_preserve_tokens() {
         let mut root = Sheet {
             enabled: true,
             mark: "&\x1d".into(),
             ..Sheet::default()
         };
-        assert!(root.intern("direction:rtl;").is_none());
-        assert!(root.intern("display:flex;direction:ltr;").is_none());
         root.intern("padding:12px;").unwrap();
         let mut outer = root.for_thread();
         let mut inner = outer.for_thread();

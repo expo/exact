@@ -30,6 +30,7 @@ pub(crate) struct Sheet {
     // True when the media sheet also supplies the initial declaration.
     styles: BTreeMap<(u32, StyleId), bool>,
     pub css: String,
+    pub paired_paint: bool,
     size_start: Option<usize>,
 }
 
@@ -110,6 +111,7 @@ fn declaration(
     style: StyleId,
     value: &Value,
     preview_grid: bool,
+    paired: &mut bool,
 ) -> Option<String> {
     let mut patch = exact_kernel_style::StyleProps::default();
     let (applied, names) = exact_kernel_style::style::theme::recorded(|| {
@@ -126,7 +128,9 @@ fn declaration(
         text
     };
     let text = text.strip_suffix(';')?;
-    (!text.contains(';')).then(|| text.to_owned())
+    (!text.contains(';')).then_some(())?;
+    *paired |= styles::paired_value(patch.get(style));
+    Some(text.to_owned())
 }
 
 impl Sheet {
@@ -167,9 +171,12 @@ impl Sheet {
                 let Some((base, branches)) = media_style_choices(plan, binding.expr, size) else {
                     continue;
                 };
+                if crate::grouped::needs_row_style(&view, index, style) {
+                    continue;
+                }
                 let grid = style == StyleId::Display && crate::preview::pointer_grid(&view, &node);
-                let render = |value: &Value| {
-                    declaration(&view, &binding, style, value, grid)
+                let mut render = |value: &Value| {
+                    declaration(&view, &binding, style, value, grid, &mut self.paired_paint)
                         .map(|s| s.replace('<', "\\3c "))
                 };
                 let Some(off) = render(&base) else { continue };
@@ -194,9 +201,6 @@ impl Sheet {
         }
         let reads = Reads::of(&projected);
         let live = reads.reads("width") || reads.reads("height");
-        if !live {
-            *plan = projected;
-        }
         for (site, style, id, _, off, rules) in replacements {
             if rules.iter().all(|(_, on)| *on == off) {
                 continue;
@@ -216,11 +220,23 @@ impl Sheet {
                 self.bindings.insert(id.0);
                 "!important"
             };
-            write!(self.css, "{selector}{{{off}{priority}}}").unwrap();
+            let accent = if style == StyleId::ColorScheme
+                && crate::tint::enabled(&view)
+                && crate::mode::style(&view, &view.node(NodesId(site)), StyleId::AccentColor)
+                    .is_none()
+            {
+                crate::tint::AGAIN
+            } else {
+                ""
+            };
+            write!(self.css, "{selector}{{{accent}{off}{priority}}}").unwrap();
             for (query, on) in rules {
                 write!(self.css, "@media {query}{{{selector}{{{on}{priority}}}}}").unwrap();
             }
             self.styles.insert((site, style), true);
+        }
+        if !live {
+            *plan = projected;
         }
     }
 }
@@ -256,7 +272,7 @@ fn media_style_choices(
             && field.op == Op::Field
             && bound.op == Op::Number
             && bound.number.is_finite()
-            && (!size || bound.number.fract() == 0.)
+            && bound.number.fract() == 0.
             && matches!(compare.op, Op::Ge | Op::Gt | Op::Lt | Op::Le)
             && branch.op == Op::JumpIfFalse
             && branch.args[0] == next as u64
@@ -441,7 +457,9 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
                 continue;
             };
             let grid = style == StyleId::Display && crate::preview::pointer_grid(&view, &node);
-            let render = |value: &Value| declaration(&view, &binding, style, value, grid);
+            let render = |value: &Value| {
+                declaration(&view, &binding, style, value, grid, &mut sheet.paired_paint)
+            };
             let [Some(fine), Some(coarse), Some(none)] = values.each_ref().map(render) else {
                 continue;
             };
@@ -739,30 +757,15 @@ component App:
     }
 
     #[test]
-    fn authored_media_blocks_drop_the_resize_subscription() {
-        let source = r#"
-style Card:
-  display="none"
-  @media (min-width: 768px):
-    display="grid"
-  @media (min-width: 1024px):
-    display="flex"
+    fn fractional_thresholds_follow_the_viewport_reading() {
+        let result = sheet(
+            r#"type Window = { width: number }
 component App:
+  resource viewport = exactViewport() as shape Window
   view:
-    column:
-      box(class=Card):
-        text "Responsive"
-      text("Hello", opacity=1):
-        @media (max-width: 767px):
-          opacity=0.5
-"#;
-        let (_temp, mut request) = crate::regressions_tests::fixture(source);
-        request.development = false;
-        let site = crate::prepare(&request).unwrap();
-        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        assert!(html.contains("@media (width <= 767px)"), "{html}");
-        assert!(html.contains("display:grid!important"));
-        assert!(html.contains("display:flex!important"));
-        assert!(!html.contains("<script"), "{html}");
+    text "Ink" opacity=(viewport.width >= 767.75 ? 1 : 0.5)
+"#,
+        );
+        assert!(result.css.is_empty());
     }
 }

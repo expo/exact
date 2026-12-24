@@ -106,6 +106,7 @@ pub(crate) fn sheets(
     let accent =
         crate::tint::sheet(plan, census.fragment.is_some()).map_err(projection::unsupported)?;
     let paint_scheme = page.paired_paint
+        || census.pointer.paired_paint
         || control_paired_paint
         || accent.paired
         || census.edit_scheme != "light dark";
@@ -160,7 +161,7 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(&accent.css, HtmlCss::StyleElement).as_ref());
     if insets != 0 {
         let selector = census.fragment.as_ref().map_or(":root", |_| ":scope");
-        local_insets(&mut layout_css, selector, insets, sheet);
+        census.css_sheet.inline_direction |= local_insets(&mut layout_css, selector, insets, sheet);
     }
     let cover = page.covered || census.embed.is_some() && routes::joined(plan);
     let route_css = if cover && page.split_style.is_empty() {
