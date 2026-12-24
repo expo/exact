@@ -555,7 +555,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             content.isOpaque = false
           }
         } else if let root = item.entries.first {
-          nav.modalPresentationStyle = routeSheetStyle(self, root.route)
+          configureRouteSheet(self, root.route, nav)
           if let sheet = nav.sheetPresentationController {
             configureSheetDetents(
               sheet, overrideDetents: self.routeDetents[root.route],
@@ -623,8 +623,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   func syncModalContainerBounds() {
     modals.inspectorEdit?.finish()
     guard let session else { return }
-    var interactionChanged = false
-    var changedGroups: [UInt32] = []
+    var changed = false
     var failure: String?
     func accepted(_ status: Int32) -> Bool {
       if status < 0 { failure = sessionError() }
@@ -639,21 +638,17 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       if let root = item.entries.first, let sheet = nav.sheetPresentationController {
         let result = reportSheetInteraction(self, root, sheet)
         guard accepted(result) else { break }
-        if result > 0 { interactionChanged = true }
+        if result > 0 { changed = true }
       }
       guard let size = changedModalSize(top) else { continue }
       let status = exact_session_set_modal_bounds(
         session, item.group, Float(size.width), Float(size.height))
       guard accepted(status) else { break }
       modals.reportedBounds[item.group] = size
-      if status > 0 { changedGroups.append(item.group) }
+      if status > 0 { changed = true }
     }
-    if interactionChanged || !changedGroups.isEmpty {
-      take()
-      for group in changedGroups {
-        modals.navigation[group]?.sheetPresentationController?.invalidateDetents()
-      }
-    }
+    // The resulting layout refreshes fitted detents only if their rounded height changed.
+    if changed { take() }
     if let failure { refuse(failure) }
   }
   #if ALERTS
@@ -1001,6 +996,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
   #endif
   func layoutEntries(containersOnly: Bool = false) {
+    // UIKit caps a form’s detents at the preferred height supplied with its width.
+    updateFormSheetHeights(self)
     defer { layoutSearchPanes(self) }
     #if DEVELOPMENT && OBSERVATION
       let countCoverWork = argument("--viewport-cover-work") != nil
@@ -1446,7 +1443,12 @@ private func reportSheetInteraction(
   _: some UIView, _: ExactSceneEntry, _: UISheetPresentationController
 ) -> Int32 { 0 }
 private func groupedSheetGround(_: some UIView, _: UInt32) -> UIColor? { nil }
-private func routeSheetStyle(_: some UIView, _: UInt32) -> UIModalPresentationStyle { .automatic }
+private func updateFormSheetHeights(_: some UIView) {}
+@MainActor private func configureRouteSheet(
+  _: some UIView, _: UInt32, _ nav: UINavigationController
+) {
+  nav.modalPresentationStyle = .automatic
+}
 private func requestedSheetStop(_: some UIView, _: ExactSceneEntry) -> UISheetPresentationController
   .Detent.Identifier?
 { nil }
