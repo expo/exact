@@ -40,7 +40,7 @@ private struct MenuPlacement: Equatable {
   static let key = unsafeBitCast(MenuBindings.self, to: UnsafeRawPointer.self)
   weak var screen: ScreenController?
   var placements = [UInt32: MenuPlacement]()
-  var shared = [String: (command: UIKeyCommand, owner: UInt32?)]()
+  var shared = ShortcutClaims.Shared()
 
   @available(iOS 26, *)
   static func observe(_ host: SessionView, _ screen: ScreenController) -> MenuBindings {
@@ -77,11 +77,9 @@ private struct MenuPlacement: Equatable {
   // UIKit checks for duplicate chords across the entire menu before validating its rows.
   var active: ScreenController?
   for screen in screens {
-    guard let host = screen.soleSession, let window = shortcutWindow(host) else { continue }
+    guard let host = screen.soleSession, shortcutWindow(host) != nil else { continue }
     _ = MenuBindings.observe(host, screen)
-    guard window.isKeyWindow, !window.isHidden,
-      window.windowScene?.activationState == .foregroundActive
-    else { continue }
+    guard screen.hasActiveShortcutWindow else { continue }
     if active == nil || screen.traitCollection.activeAppearance == .active { active = screen }
   }
   guard let screen = active, let host = screen.soleSession, let scene = host.snapshot else {
@@ -89,36 +87,13 @@ private struct MenuPlacement: Equatable {
   }
   let bindings = MenuBindings.observe(host, screen)
   bindings.placements.removeAll(keepingCapacity: true)
-  bindings.shared.removeAll(keepingCapacity: true)
-  var available = Dictionary(
-    uniqueKeysWithValues: keys.compactMap { command in
-      ((command.propertyList as? [Any])?.first as? String).map { ($0, command) }
-    })
+  var claims = ShortcutClaims(keys)
   var menus = [MenuPlacement]()
   var rows = [UIMenu.Identifier: [[UICommand]]]()
-  let action = #selector(ScreenController.activateShortcut)
   for id in scene.all {
     guard let place = MenuPlacement(scene, id), let node = scene.node(id) else { continue }
     bindings.placements[id] = place
-    let key = Shortcut.read(scene, id).first { key in
-      guard let binding = available[key.id] else { return false }
-      let buttons = (binding.propertyList as? [Any])?.last as? ScreenController.WindowButtons
-      guard (buttons?[screen.windowID]?.count ?? 0) > 1 else { return true }
-      if bindings.shared[key.id] == nil {
-        bindings.shared[key.id] = (binding, screen.resolve(binding)?.first)
-      }
-      return (bindings.shared[key.id]?.owner ?? id) == id
-    }
-    let targets = [screen.windowID: [id, node.generation]]
-    let command: UICommand
-    if let key {
-      available[key.id] = nil
-      command = UIKeyCommand(
-        title: scene.name(id), action: action, input: key.input,
-        modifierFlags: key.flags, propertyList: targets)
-    } else {
-      command = UICommand(title: scene.name(id), action: action, propertyList: targets)
-    }
+    let command = claims.command(screen, scene, id, generation: node.generation)
     let menu = place.menu
     if rows[menu] == nil { menus.append(place) }
     if rows[menu] == nil || place.separator { rows[menu, default: []].append([]) }
@@ -140,18 +115,15 @@ private struct MenuPlacement: Equatable {
       }
     }
   }
-  return keys.filter { command in
-    guard let id = (command.propertyList as? [Any])?.first as? String else { return false }
-    return available[id] != nil
-  }
+  bindings.shared = claims.shared
+  return claims.remaining
 }
 
 @MainActor private func placedTarget(
   _ screen: ScreenController, _ command: UICommand, validating: Bool
 ) -> [UInt32]? {
   guard let host = screen.soleSession, let scene = host.snapshot,
-    let window = shortcutWindow(host), window.isKeyWindow, !window.isHidden,
-    window.windowScene?.activationState == .foregroundActive,
+    screen.hasActiveShortcutWindow,
     let targets = command.propertyList as? [String: [UInt32]],
     let target = targets[String(host.identity)], target.count == 2,
     let id = target.first, let node = scene.node(id), node.generation == target[1],
@@ -167,13 +139,7 @@ private struct MenuPlacement: Equatable {
       return nil
     }
   }
-  if let key = command as? UIKeyCommand,
-    !Shortcut.read(scene, id).contains(where: {
-      $0.input == key.input && $0.flags == key.modifierFlags
-    })
-  {
-    return nil
-  }
+  if let key = command as? UIKeyCommand, !key.isShortcut(for: id, in: scene) { return nil }
   let enabled = row.flags & 1 == 0 && scene.acceptsTarget(id, generation: target[1])
   if validating {
     command.title = scene.name(id)

@@ -69,6 +69,12 @@ extension AppDelegate {
 }
 
 extension ScreenController {
+  fileprivate var hasActiveShortcutWindow: Bool {
+    guard let host = soleSession, let window = shortcutWindow(host) else { return false }
+    return window.isKeyWindow && !window.isHidden
+      && window.windowScene?.activationState == .foregroundActive
+  }
+
   fileprivate var windowID: String { String(soleSession?.identity ?? 0) }
   fileprivate typealias WindowButtons = [String: [[UInt32]]]
 
@@ -145,6 +151,52 @@ extension ScreenController {
     }
     guard let scene = host.snapshot else { return }
     host.dispatchPress(button[0], generation: button[1], snapshot: scene)
+  }
+}
+
+extension UIKeyCommand {
+  fileprivate var shortcutID: String? { (propertyList as? [Any])?.first as? String }
+
+  fileprivate func isShortcut(for id: UInt32, in scene: Snapshot) -> Bool {
+    Shortcut.read(scene, id).contains { $0.input == input && $0.flags == modifierFlags }
+  }
+}
+
+// One menu item may claim a chord. Keep the other commands in discovery order.
+@MainActor private struct ShortcutClaims {
+  typealias Shared = [String: (command: UIKeyCommand, owner: UInt32?)]
+  private let keys: [UIKeyCommand]
+  private var available: [String: UIKeyCommand]
+  private(set) var shared = Shared()
+
+  init(_ keys: [UIKeyCommand]) {
+    self.keys = keys
+    available = Dictionary(
+      uniqueKeysWithValues: keys.compactMap { command in command.shortcutID.map { ($0, command) } })
+  }
+
+  var remaining: [UIKeyCommand] {
+    keys.filter { key in key.shortcutID.flatMap { available[$0] } != nil }
+  }
+
+  mutating func command(
+    _ screen: ScreenController, _ scene: Snapshot, _ id: UInt32, generation: UInt32
+  ) -> UICommand {
+    let action = #selector(ScreenController.activateShortcut)
+    let target = [screen.windowID: [id, generation]]
+    for key in Shortcut.read(scene, id) {
+      guard let binding = available[key.id] else { continue }
+      let buttons = (binding.propertyList as? [Any])?.last as? ScreenController.WindowButtons
+      if (buttons?[screen.windowID]?.count ?? 0) > 1 {
+        if shared[key.id] == nil { shared[key.id] = (binding, screen.resolve(binding)?.first) }
+        if let owner = shared[key.id]?.owner, owner != id { continue }
+      }
+      available[key.id] = nil
+      return UIKeyCommand(
+        title: scene.name(id), action: action, input: key.input,
+        modifierFlags: key.flags, propertyList: target)
+    }
+    return UICommand(title: scene.name(id), action: action, propertyList: target)
   }
 }
 
