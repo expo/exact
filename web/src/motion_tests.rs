@@ -380,6 +380,7 @@ component Field:
         let findings = crate::check_source(&path, &bad);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].id, "web.motion-ignored");
+        assert_eq!(findings[0].range.as_ref().unwrap().file, "app.contract");
     }
 }
 
