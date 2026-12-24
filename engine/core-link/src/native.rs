@@ -616,7 +616,10 @@ pub(super) fn uses_open_srgb(
             field,
             Some(F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_))
         )
-        || host == AdmissionHost::AndroidCanvas && matches!(field, Some(F::Fill | F::Stroke))
+        || match host {
+            AdmissionHost::AndroidCanvas => matches!(field, Some(F::Fill | F::Stroke)),
+            _ => field == Some(F::GlassTint),
+        }
 }
 
 pub(super) fn supports_open_paint(
@@ -1287,7 +1290,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         return Err(format!(
             "pull-to-refresh requires a native Table::Refresh presenter. {REFRESH_REPAIR}"
         ));
-    } else if super::plan_uses_press_feedback(p) {
+    } else if host != Some(AdmissionHost::AppKit) && super::plan_uses_press_feedback(p) {
         "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
     } else if super::plan_uses_animations(p) {
         "CSS keyframe animations (`animation` / `-exact-exit-animation`) require a native target with `Table::KeyframeAnim`; fix: target iOS or remove animation declarations"
