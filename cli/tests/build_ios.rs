@@ -1409,6 +1409,11 @@ component App:
         "{:?}",
         out.findings
     );
+    let release = run("build ios --release --unsigned --plan");
+    assert!(release.result["entitlements"]
+        .as_str()
+        .unwrap()
+        .contains("<string>group.org.example.league.share</string>"));
     refuses("check ios --host-pack pack", "standalone");
     refuses("check android", "Remove");
     assert!(

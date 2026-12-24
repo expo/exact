@@ -734,6 +734,10 @@ pub fn associated_domains(manifest: &contract::Manifest) -> impl Iterator<Item =
     strings(&manifest.json["host"]["ios"]["associatedDomains"])
 }
 
+pub fn share_group(identifier: &str) -> String {
+    format!("group.{identifier}.share")
+}
+
 impl Entitlements {
     pub fn new(
         manifest: &contract::Manifest,
@@ -752,7 +756,11 @@ impl Entitlements {
         let group = (local_modules || account_origin).then(|| application_identifier.clone());
         Self {
             keychain_access_groups: group.into_iter().collect(),
-            application_groups: Vec::new(),
+            application_groups: if manifest.json.get("share_target").is_some() {
+                vec![share_group(identifier)]
+            } else {
+                Vec::new()
+            },
             application_identifier,
             team: "$(TeamIdentifier)".into(),
             get_task_allow: device && development,

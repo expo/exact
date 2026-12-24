@@ -1,6 +1,6 @@
 //! A text share reaches the app as a route (LLP 1172.016 E1, E10).
 use super::*;
-use exact_apple_stamp::plist::{Entitlements, PlistOptions};
+use exact_apple_stamp::plist::{share_group, Entitlements, PlistOptions};
 use serde_json::{json, Value};
 
 const EXTENSION: &str = "PlugIns/ExactShare.appex";
@@ -43,16 +43,12 @@ pub(crate) fn check(
     Ok(())
 }
 
-pub(super) fn group(identifier: &str) -> String {
-    format!("group.{identifier}.share")
-}
-
 pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &mut Vec<PathBuf>) {
     let_or_return!(Some(target) = manifest.get("share_target") => ());
     sources.group("share", &["Inbox", "Receive"]);
     *registry += &format!(
         "let shareGroup = {:?}\nlet sharePrefix = {:?}\n",
-        group(id),
+        share_group(id),
         prefix(target)
     );
 }

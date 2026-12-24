@@ -309,6 +309,8 @@ fn build_at(
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
     let compiled = if reference {
+        reject_if!(manifest.json.get("share_target").is_some() =>
+            Failure::check("Remove share_target from the reference app or build a standalone app."));
         None
     } else {
         let fix = build_fix(platform);

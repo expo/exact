@@ -1021,7 +1021,7 @@ fn link_and_finalize(
         .link_frameworks(ctx.canvas_product.is_some(), !reference, &mut args);
     delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
-    let mut entitlements = ctx.own.packages.ios_entitlements(
+    let entitlements = ctx.own.packages.ios_entitlements(
         ctx.manifest,
         ctx.identifier,
         if simulator {
@@ -1032,11 +1032,6 @@ fn link_and_finalize(
         development,
         ctx.origin.is_some_and(|origin| origin.account.is_some()),
     );
-    if !ctx.shared_host && ctx.manifest.json.get("share_target").is_some() {
-        entitlements
-            .application_groups
-            .push(share_target::group(ctx.identifier));
-    }
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     world::link_if_selected(
         &root(),
