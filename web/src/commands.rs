@@ -922,7 +922,8 @@ pub(crate) fn wire(
             script.push_str(&stack(&HELPER, popovers));
         }
     }
-    let covered = crate::routes::covered_pane(plan).filter(|_| selection.focus);
+    let activated = crate::routes::activated(plan, development);
+    let covered = crate::routes::covered_pane(plan).filter(|_| selection.focus && activated);
     if selection.focus {
         let focus = crate::focus::runtime(
             development,
@@ -1025,7 +1026,7 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
-        let kept = crate::routes::activated(plan, development) && scrolls_placed(plan);
+        let kept = activated && scrolls_placed(plan);
         let turn = crate::routes::select_template(&turn, "kept", kept);
         let turn = crate::routes::select_template(&turn, "covered", covered.is_some());
         script.push_str(&crate::routes::select_template(

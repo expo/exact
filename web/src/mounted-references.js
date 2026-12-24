@@ -8,7 +8,8 @@ function mountedTarget(id,key,command){
   const targets=/*covered{*/command?commandTargets(group,key):/*}else{*//*}covered*/focusRowTargets(group.rows,key)??/*covered{*/liveTargets(group.nodes)/*}else{*/group.nodes/*}covered*/;
   if(targets.size!==1)return;
   const node=targets.values().next().value;
-  if(r.getRootNode().getElementById(node.id)===node)return node;
+  /*covered{*/if(command&&inCoveredPage(node))return;
+  /*}else{*//*}covered*/if(r.getRootNode().getElementById(node.id)===node)return node;
 }
 function mountedDialog([command,id],key){
   refreshFocusRecords(focusObserver.takeRecords());
@@ -63,5 +64,5 @@ function mountedReferences(records){
     if(index>=0&&!target.hasAttribute(attributeName))target.removeAttribute(refNames[index]);
   }
 }
-new MutationObserver(mountedReferences).observe(r,{subtree:true,childList:true,attributes:true,attributeFilter:['id','inert','data-route-top',...refAttrs]});
+new MutationObserver(mountedReferences).observe(r,{subtree:true,childList:true,attributes:true,attributeFilter:['id','inert','data-route-top',/*covered{*/'data-route-pane',/*}else{*//*}covered*/...refAttrs]});
 mountedReferences([]);

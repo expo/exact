@@ -77,12 +77,12 @@ const inCoveredPage=node=>node.closest('COVERED');
 function liveTargets(nodes){
   return nodes.size<2?nodes:new Set([...nodes].filter(node=>!inCoveredPage(node)));
 }
-// The visit on top when the turn of the running command began.
-let commandVisit;
+// While a command runs, the visit that was on top when its turn began.
+let commandVisit=null;
 // After its turn opens a page, a command means that page and not the one it ran from.
 function commandTargets({nodes,rows},key){
-  const row=focusRowTargets(rows,key);
-  return row&&(commandVisit===routeTop()[0]||![...row].some(inCoveredPage))?row:liveTargets(nodes);
+  const row=focusRowTargets(rows,key),top=routeTop()[0];
+  return row&&((commandVisit??top)===top||![...row].some(inCoveredPage))?row:liveTargets(nodes);
 }
 
 /*}else{*//*}covered*/function focusById(id,key/*control.target-arg*/){
