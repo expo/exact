@@ -395,6 +395,9 @@ fn resolve_packages(
             cause: RefusalCause::ProtocolHandler,
         }
     })?;
+    if result.background_modes.contains("voip") {
+        exact_apple_stamp::classify::check_call_audio(plan)?;
+    }
     if let Some(record) = local::release_record(app, plan, target, calls)? {
         if record.background_audio {
             result.background_modes.insert("audio".into());
