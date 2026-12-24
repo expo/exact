@@ -1,5 +1,5 @@
-const held=new Map(),address=location.pathname+location.search;
-const nav=globalThis.navigation,same=()=>nav?.currentEntry?.key===launchEntry?.key;
+const held=new Map,address=location.pathname+location.search,
+  nav=globalThis.navigation,same=()=>nav?.currentEntry?.key===launchEntry?.key;
 let launchEntry=nav?.currentEntry,entry;
 /*work{*/const work={prepared:0,starts:0,probes:0,promoted:0,retired:0,caught:0};/*}else{*//*}work*/
 function start(index,source,args){

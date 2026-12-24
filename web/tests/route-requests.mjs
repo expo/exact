@@ -1046,8 +1046,8 @@ const server = Bun.serve({
     let tagged = false;
     let html = readFileSync(join(site, route.document), 'utf8');
     if (seed === 'fragment-address' && scenario === 'fragment' && path === '/items/7') {
-      const address = 'address=location.pathname+location.search;';
-      html = seedOnce(html, address, 'address=location.pathname+location.search+location.hash;');
+      const address = 'address=location.pathname+location.search';
+      html = seedOnce(html, address, address + '+location.hash');
     }
     if (seed === 'shared-work' && current === 'shared16/development' && path === '/items/7') {
       html = seedOnce(html, '<head>', "<head><script>fetch('/api/item/7')</script>");
