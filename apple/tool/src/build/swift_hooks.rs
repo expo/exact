@@ -742,8 +742,8 @@ impl SwiftHooks {
             self.images, "refreshImages()";
             self.hover, "updateHover(_ view: UIView, _ node: ExactSceneNode)";
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
-            self.shortcuts, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32])" =>
-                swift(self.menu_commands, "updatePlacedCommands(revision, whole, generations)",
+            self.shortcuts, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ reordered: Bool)" =>
+                swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || reordered || !generations.isEmpty)",
                     "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }");
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
@@ -887,8 +887,10 @@ impl SwiftHooks {
                 swift(self.menu_commands, include_str!("../../../swift/MenuCommands.swift"), ""),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
+                " }\n@MainActor private func shortcutWindow(_ host: SessionView) -> UIWindow? { host.window",
+                swift(self.menu_commands && self.window_host, " ?? host.modals.presentedWindow", ""),
                 " }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
-                swift(self.field, "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput", "nil"),
+                swift(self.field, "KeyboardHost.firstResponder(in: shortcutWindow(host) ?? host) as? UITextInput", "nil"),
                 " }\n"
             ];
             self.uses_menu_interactions() => ["@MainActor func hasMenuInteraction(_ view: UIView) -> Bool { view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction } }\n"]

@@ -1,10 +1,11 @@
 import UIKit
 
 // The length counts UTF-8 bytes. A custom title can contain spaces and placement words.
-private struct MenuPlacement {
+private struct MenuPlacement: Equatable {
+  static let go = UIMenu.Identifier("exact.menu.Go")
   private static let standard: [Substring: UIMenu.Identifier] = [
     "about": .application, "app": .application, "file": .file, "edit": .edit, "view": .view,
-    "go": UIMenu.Identifier("exact.menu.Go"), "window": .window, "help": .help,
+    "go": go, "window": .window, "help": .help,
   ]
   let menu: UIMenu.Identifier
   let title: String
@@ -34,86 +35,114 @@ private struct MenuPlacement {
   }
 }
 
-private struct MenuSlot: Hashable {
-  let index: Int
-  let separator: Bool
-  let chord: String?
+// Retain only the structure UIKit built. Labels, state and press targets stay live.
+@MainActor private final class MenuBindings {
+  static let key = unsafeBitCast(MenuBindings.self, to: UnsafeRawPointer.self)
+  weak var screen: ScreenController?
+  var placements = [UInt32: MenuPlacement]()
+  var shared = [String: (command: UIKeyCommand, owner: UInt32?)]()
+
+  @available(iOS 26, *)
+  static func observe(_ host: SessionView, _ screen: ScreenController) -> MenuBindings {
+    if let current = objc_getAssociatedObject(host, key) as? MenuBindings { return current }
+    let bindings = MenuBindings()
+    bindings.screen = screen
+    objc_setAssociatedObject(host, key, bindings, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    let center = NotificationCenter.default
+    center.addObserver(
+      bindings, selector: #selector(activated), name: UIScene.didActivateNotification,
+      object: shortcutWindow(host)?.windowScene)
+    center.addObserver(
+      bindings, selector: #selector(activated), name: UIWindow.didBecomeKeyNotification,
+      object: shortcutWindow(host))
+    screen.registerForTraitChanges([UITraitActiveAppearance.self]) {
+      (_: ScreenController, _: UITraitCollection) in
+      UIMenuSystem.main.setNeedsRebuild()
+    }
+    return bindings
+  }
+
+  @objc private func activated() { UIMenuSystem.main.setNeedsRebuild() }
+
+  func changed(_ scene: Snapshot, _ revision: Revision) -> Bool {
+    revision.menu_commands.contains { placements[$0.node] != MenuPlacement(scene, $0.node) }
+      || shared.values.contains { screen?.resolve($0.command)?.first != $0.owner }
+  }
 }
 
 @available(iOS 26, *)
 @MainActor private func placeCommands(
   _ screens: [ScreenController], _ builder: UIMenuBuilder, _ keys: [UIKeyCommand]
 ) -> [UIKeyCommand] {
-  struct Item {
-    let title: String
-    let key: Shortcut?
-    var targets = [String: [UInt32]]()
+  // UIKit checks for duplicate chords across the entire menu before validating its rows.
+  var active: ScreenController?
+  for screen in screens {
+    guard let host = screen.soleSession, let window = shortcutWindow(host) else { continue }
+    _ = MenuBindings.observe(host, screen)
+    guard window.isKeyWindow, !window.isHidden,
+      window.windowScene?.activationState == .foregroundActive
+    else { continue }
+    if active == nil || screen.traitCollection.activeAppearance == .active { active = screen }
   }
-  let available = Dictionary(
+  guard let screen = active, let host = screen.soleSession, let scene = host.snapshot else {
+    return []
+  }
+  let bindings = MenuBindings.observe(host, screen)
+  bindings.placements.removeAll(keepingCapacity: true)
+  bindings.shared.removeAll(keepingCapacity: true)
+  var available = Dictionary(
     uniqueKeysWithValues: keys.compactMap { command in
       ((command.propertyList as? [Any])?.first as? String).map { ($0, command) }
     })
   var menus = [MenuPlacement]()
-  var rows = [UIMenu.Identifier: [MenuSlot: Item]]()
-  var claimed = [String: Set<String>]()
-  for screen in screens {
-    guard let host = screen.soleSession, let scene = host.snapshot else { continue }
-    var positions = [UIMenu.Identifier: Int]()
-    for id in scene.all {
-      guard let place = MenuPlacement(scene, id), let node = scene.node(id) else { continue }
-      let key = Shortcut.read(scene, id).first { key in
-        guard let binding = available[key.id], claimed[key.id]?.contains(screen.windowID) != true
-        else { return false }
-        return (screen.resolve(binding)?.first ?? id) == id
+  var rows = [UIMenu.Identifier: [[UICommand]]]()
+  let action = #selector(ScreenController.activateShortcut)
+  for id in scene.all {
+    guard let place = MenuPlacement(scene, id), let node = scene.node(id) else { continue }
+    bindings.placements[id] = place
+    let key = Shortcut.read(scene, id).first { key in
+      guard let binding = available[key.id] else { return false }
+      let buttons = (binding.propertyList as? [Any])?.last as? ScreenController.WindowButtons
+      guard (buttons?[screen.windowID]?.count ?? 0) > 1 else { return true }
+      if bindings.shared[key.id] == nil {
+        bindings.shared[key.id] = (binding, screen.resolve(binding)?.first)
       }
-      if let key { claimed[key.id, default: []].insert(screen.windowID) }
-      // UIKit builds one menu for all windows. Share a slot only when its structure agrees.
-      let menu = place.menu
-      if rows[menu] == nil { menus.append(place) }
-      let slot = MenuSlot(
-        index: positions[menu, default: 0], separator: place.separator, chord: key?.id)
-      positions[menu, default: 0] += 1
-      rows[menu, default: [:]][slot, default: Item(title: scene.name(id), key: key)]
-        .targets[String(host.identity)] = [id, node.generation]
+      return (bindings.shared[key.id]?.owner ?? id) == id
     }
+    let targets = [screen.windowID: [id, node.generation]]
+    let command: UICommand
+    if let key {
+      available[key.id] = nil
+      command = UIKeyCommand(
+        title: scene.name(id), action: action, input: key.input,
+        modifierFlags: key.flags, propertyList: targets)
+    } else {
+      command = UICommand(title: scene.name(id), action: action, propertyList: targets)
+    }
+    let menu = place.menu
+    if rows[menu] == nil { menus.append(place) }
+    if rows[menu] == nil || place.separator { rows[menu, default: []].append([]) }
+    let section = rows[menu]!.count - 1
+    rows[menu]![section].append(command)
   }
   for place in menus {
-    var groups = [UIMenu]()
-    var section = [UICommand]()
-    let action = #selector(ScreenController.activateShortcut)
-    for (slot, item) in rows[place.menu]!.sorted(by: { $0.key.index < $1.key.index }) {
-      if slot.separator && !section.isEmpty {
-        groups.append(UIMenu(options: .displayInline, children: section))
-        section = []
-      }
-      if let key = item.key {
-        section.append(
-          UIKeyCommand(
-            title: item.title, action: action, input: key.input,
-            modifierFlags: key.flags, propertyList: item.targets))
-      } else {
-        section.append(UICommand(title: item.title, action: action, propertyList: item.targets))
-      }
-    }
-    groups.append(UIMenu(options: .displayInline, children: section))
-    if builder.menu(for: place.menu) != nil {
+    let groups = rows[place.menu]!.map { UIMenu(options: .displayInline, children: $0) }
+    if place.menu == .application {
+      builder.insertElements(groups, atStartOfMenu: .application)
+    } else if builder.menu(for: place.menu) != nil {
       builder.insertElements(groups, atEndOfMenu: place.menu)
     } else {
-      builder.insertSibling(
-        UIMenu(title: place.title, identifier: place.menu, children: groups), beforeMenu: .window)
+      let menu = UIMenu(title: place.title, identifier: place.menu, children: groups)
+      if place.menu == MenuPlacement.go {
+        builder.insertSibling(menu, afterMenu: .view)
+      } else {
+        builder.insertSibling(menu, beforeMenu: .window)
+      }
     }
   }
-  // Leave the application shortcut available in windows without that placement.
-  return keys.compactMap { command in
-    guard let info = command.propertyList as? [Any], let key = info.first as? String,
-      let owners = claimed[key], var buttons = info.last as? ScreenController.WindowButtons
-    else { return command }
-    for window in owners { buttons[window] = nil }
-    guard !buttons.isEmpty, let input = command.input else { return nil }
-    return UIKeyCommand(
-      title: "", action: #selector(ScreenController.activateShortcut), input: input,
-      modifierFlags: command.modifierFlags,
-      propertyList: [key, buttons] as [Any])
+  return keys.filter { command in
+    guard let id = (command.propertyList as? [Any])?.first as? String else { return false }
+    return available[id] != nil
   }
 }
 
@@ -121,7 +150,7 @@ private struct MenuSlot: Hashable {
   _ screen: ScreenController, _ command: UICommand, validating: Bool
 ) -> [UInt32]? {
   guard let host = screen.soleSession, let scene = host.snapshot,
-    let window = host.window, window.isKeyWindow, !window.isHidden,
+    let window = shortcutWindow(host), window.isKeyWindow, !window.isHidden,
     window.windowScene?.activationState == .foregroundActive,
     let targets = command.propertyList as? [String: [UInt32]],
     let target = targets[String(host.identity)], target.count == 2,
@@ -163,11 +192,10 @@ extension AppDelegate {
 }
 
 @MainActor private func updatePlacedCommands(
-  _ revision: Revision, _ whole: Bool, _ generations: [UInt32]
+  _ host: SessionView, _ revision: Revision, _ structureChanged: Bool
 ) {
-  guard usesShortcutMenu else { return }
-  // The revision starts its child list with the roots. A second entry can change menu order.
-  if whole || revision.children.count > 1 || !generations.isEmpty || !revision.shortcuts.isEmpty
+  guard usesShortcutMenu, let scene = host.snapshot else { return }
+  if structureChanged || !revision.shortcuts.isEmpty
     || revision.removals.contains(where: {
       $0.table == SceneTable.shortcut.rawValue || $0.table == SceneTable.menucommand.rawValue
     })
@@ -177,6 +205,12 @@ extension AppDelegate {
     || !revision.texts.isEmpty || !revision.labels.isEmpty || !revision.entries.isEmpty
     || !revision.dialogs.isEmpty || !revision.removals.isEmpty
   {
-    UIMenuSystem.main.setNeedsRevalidate()
+    if let bindings = objc_getAssociatedObject(host, MenuBindings.key) as? MenuBindings,
+      !bindings.changed(scene, revision)
+    {
+      UIMenuSystem.main.setNeedsRevalidate()
+    } else {
+      UIMenuSystem.main.setNeedsRebuild()
+    }
   }
 }

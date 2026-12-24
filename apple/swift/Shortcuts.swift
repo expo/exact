@@ -69,9 +69,7 @@ extension AppDelegate {
 }
 
 extension ScreenController {
-  fileprivate var windowID: String {
-    viewIfLoaded?.window?.windowScene?.session.persistentIdentifier ?? ""
-  }
+  fileprivate var windowID: String { String(soleSession?.identity ?? 0) }
   fileprivate typealias WindowButtons = [String: [[UInt32]]]
 
   // The menu belongs to the app. Each window validates its own candidates when it opens.
@@ -97,7 +95,9 @@ extension ScreenController {
 
   override var keyCommands: [UIKeyCommand]? {
     // A responder binding masks the same chord in the iPad menu bar.
-    if usesShortcutMenu && viewIfLoaded?.window != nil { return super.keyCommands }
+    if usesShortcutMenu, let host = soleSession, shortcutWindow(host) != nil {
+      return super.keyCommands
+    }
     return (super.keyCommands ?? [])
       + Self.shortcuts([self]).filter { resolve($0, name: true) != nil }
   }

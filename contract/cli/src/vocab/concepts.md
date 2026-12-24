@@ -1194,8 +1194,9 @@ The first item never gets a leading separator. Use standard ids for standard
 menus and keep parentheses and surrounding whitespace out of custom titles.
 
 The button's accessible label or text names its item. A shortcut is optional.
-The first available `aria-keyshortcuts` chord appears beside the item. A text editor
-keeps ordinary typing and undo or redo. A disabled or inert button cannot run.
+The first available `aria-keyshortcuts` chord appears beside the item. On Mac,
+a text editor keeps ordinary typing and undo or redo. A disabled or inert button
+cannot run.
 A true `aria-selected`, `aria-pressed` or `aria-checked` checks the item.
 On iPad, `button "Grade" -exact-menu="menu(Study)" disabled=(!revealed) press=grade`
 keeps Grade dimmed in Study until Reveal enables it. Add

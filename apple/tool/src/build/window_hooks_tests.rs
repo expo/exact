@@ -30,7 +30,13 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
     for placement in ["none", "dock", "none dock", "status"] {
         let ignored = app(&format!(r#"-exact-menu="{placement}""#));
         assert_eq!(links(&ignored, false, false), (false, false));
+        let keys = app(&format!(
+            r#"-exact-menu="{placement}" aria-keyshortcuts="Meta+Shift+S""#
+        ));
+        assert_eq!(links(&keys, false, false), (true, false));
     }
+    let named = app(r#"-exact-menu="menu(dock) separator""#);
+    assert_eq!(links(&named, false, false), (true, true));
     for navigation in [false, true] {
         assert_eq!(links(&plain, navigation, false), (false, false));
         assert_eq!(links(&keys, navigation, false), (true, false));

@@ -32,6 +32,8 @@ fn focused_field_receives_header_and_body_shortcuts() -> Result<()> {
     )?;
     for name in [
         "testFocusedShortcuts",
+        "testFullscreenKeys",
+        "testSharedShortcut",
         "testPlacedCommands",
         "testGradeByKey",
         "testGradeByMenu",
