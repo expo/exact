@@ -4,7 +4,7 @@
 extern crate alloc;
 use alloc::{format, string::String, vec, vec::Vec};
 pub mod template;
-use exact_core_eval::{Inputs, Scope, Shareable, Shared, Trap};
+use exact_core_eval::{Scope, Shareable, Shared, Trap};
 use exact_plan::{Plan, Value};
 struct Region<B = template::ExecBody> {
     subject: B,
@@ -171,23 +171,6 @@ impl Scope for Item<'_> {
         }
         Ok(value)
     }
-    fn answered(&self, region: Option<u32>, inputs: &Inputs) {
-        if region.is_some() && region == self.region {
-            return;
-        }
-        // The body ran for an earlier reader. A window's subject or first row is that
-        // reader today and records the same inputs. Record them here as well, so a
-        // subscription never depends on which reader came first.
-        if let Some(record) = self.track {
-            for &prop in &inputs.props {
-                record(template::WindowRead::Prop(prop));
-            }
-            if inputs.payload {
-                record(template::WindowRead::Enclosing);
-            }
-        }
-        self.outer.answered(region, inputs);
-    }
     forward_frame!();
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         if self.region.is_none() {
@@ -323,11 +306,6 @@ impl Scope for ComponentFrame<'_> {
                 Ok(Some(value))
             }
             _ => self.outer.component_prop(plan, derive, pc, depth),
-        }
-    }
-    fn answered(&self, region: Option<u32>, inputs: &Inputs) {
-        if region != self.owner() {
-            self.outer.answered(region, inputs);
         }
     }
     forward_frame!();
@@ -794,7 +772,7 @@ impl Scope for Own<'_> {
         component_prop, slot, store, demand, send, param, bound,
     );
     // A kept value adds to `reads`, which notes that the key read beyond its item.
-    exact_core_eval::forward_scope!(frame; cut, shareable, values, answered);
+    exact_core_eval::forward_scope!(frame; cut, shareable, values);
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         if depth != 0 {
             self.outside();

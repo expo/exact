@@ -7,71 +7,28 @@ use super::*;
 use alloc::{collections::BTreeSet, rc::Rc};
 use core::cell::RefCell;
 
-/// What a derive's body can read besides cells, through the derives it reads too.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Inputs {
-    /// It can read an item, an index, a component prop or a slot that an arm owns.
-    /// Without one, every frame of a render reads the same value.
-    framed: bool,
-    /// It can read an item or an index.
-    pub payload: bool,
-    /// The component props it can read, by derive.
-    pub props: Vec<u32>,
-    slots: Vec<u32>,
-}
-
-/// The inputs of a derive whose value readers can share. `None` leaves the body to each
-/// read: its answer can change within one evaluation or be reported at each read, or it
-/// calls nothing and costs no more than finding a kept value.
-fn inputs(plan: &Plan, derive: u32) -> Option<Inputs> {
-    let mut inputs = Inputs::default();
-    let mut calls = false;
-    let mut seen = BTreeSet::from([derive]);
-    let mut pending = Vec::from([derive]);
-    while let Some(id) = pending.pop() {
-        let row = plan.unsettled_body(id)?;
-        for step in exact_plan::bytecode::instructions_of(plan.code_at(row.body)) {
-            let step = step.ok()?;
-            let operand = u32::try_from(step.args[0]).ok()?;
-            match step.op {
-                Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
-                    inputs.framed = true;
-                    inputs.payload = true;
-                }
-                Opcode::LoadSlot if plan.slot(SlotsId(operand)).owner.is_some() => {
-                    inputs.framed = true;
-                    add(&mut inputs.slots, operand);
-                }
-                Opcode::LoadDerive if plan.unsettled_body(operand).is_some() => {
-                    if plan.component_prop(operand).is_some() {
-                        inputs.framed = true;
-                        add(&mut inputs.props, operand);
-                    } else if seen.insert(operand) {
-                        pending.push(operand);
-                    }
-                }
-                Opcode::Call if !repeatable(Stdlib::from_wire(operand as u8)?) => return None,
-                Opcode::Call | Opcode::Map | Opcode::Filter => calls |= id == derive,
-                Opcode::LoadParam
-                | Opcode::StoreSlot
-                | Opcode::Command
-                | Opcode::Send
-                | Opcode::Refresh
-                | Opcode::MoreResource
-                | Opcode::RetryResource
-                | Opcode::CallActionProp => return None,
-                _ => {}
-            }
+/// Only a body with its own call or callback warrants a lookup. Follow its
+/// at-read dependencies too, since any one of them may have an effect.
+fn candidate(plan: &Plan, derive: u32) -> bool {
+    use exact_plan::bytecode::{instructions, transitive_instructions};
+    use Opcode::*;
+    let Option::Some(row) = plan.unsettled_body(derive) else {
+        return false;
+    };
+    let code = plan.code_at(row.body);
+    if !instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter))) {
+        return false;
+    }
+    let mut steps = transitive_instructions(plan, &code);
+    steps.all(|step| {
+        let Ok(step) = step else { return false };
+        match step.op {
+            Call => Stdlib::from_wire(step.args[0] as u8).is_some_and(repeatable),
+            LoadParam | StoreSlot | Command | Send | Refresh | MoreResource | RetryResource
+            | CallActionProp => false,
+            _ => true,
         }
-    }
-    let owned = plan.unsettled_body(derive)?.owner.is_some();
-    (calls && (owned || !inputs.framed)).then_some(inputs)
-}
-
-fn add(ids: &mut Vec<u32>, id: u32) {
-    if !ids.contains(&id) {
-        ids.push(id);
-    }
+    })
 }
 
 /// A route verb journals each refusal, and a measured box marks its reader for the next
@@ -87,24 +44,41 @@ fn repeatable(call: Stdlib) -> bool {
 
 /// Whether a plan has a derive whose value readers can share.
 pub fn shares(plan: &Plan) -> bool {
-    (0..plan.derives.len() as u32).any(|derive| inputs(plan, derive).is_some())
+    (0..plan.derives.len() as u32).any(|derive| candidate(plan, derive))
 }
 
-/// What each derive of a plan reads, by derive, found when a reader first asks.
+/// Eligibility is fixed for the session, even when a guard changes its reads.
 #[derive(Default)]
-pub struct Shareable(RefCell<Vec<Option<Found>>>);
-type Found = Option<Rc<Inputs>>;
+pub struct Shareable(RefCell<Vec<Option<bool>>>);
 
 impl Shareable {
-    fn get(&self, plan: &Plan, derive: u32) -> Found {
+    fn get(&self, plan: &Plan, derive: u32) -> bool {
         let mut found = self.0.borrow_mut();
         if found.is_empty() {
             found.resize(plan.derives.len(), None);
         }
-        found
-            .get_mut(derive as usize)?
-            .get_or_insert_with(|| inputs(plan, derive).map(Rc::new))
-            .clone()
+        *found[derive as usize].get_or_insert_with(|| candidate(plan, derive))
+    }
+}
+
+/// A window observes the frame inputs actually read, including through another
+/// derive. Payload depths are relative to the reader during evaluation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Input {
+    Slot(SlotsId),
+    Prop(u32),
+    Item(u16),
+    Index(u16),
+    Bound(u16),
+}
+
+impl Fuel {
+    pub(super) fn record(&mut self, input: Input) {
+        if let Some(reads) = &mut self.inputs {
+            if !reads.contains(&input) {
+                reads.push(input);
+            }
+        }
     }
 }
 
@@ -112,6 +86,8 @@ impl Shareable {
 struct Kept {
     value: Value,
     cells: BTreeSet<usize>,
+    inputs: Vec<Input>,
+    cut: u16,
     lists: usize,
     calls: usize,
     levels: usize,
@@ -133,15 +109,16 @@ pub(crate) fn read(
     f: &mut Frame<'_>,
     derive: u32,
     region: Option<u32>,
+    cut: u16,
     body: impl FnOnce(&mut Frame<'_>) -> Result<Value, Trap>,
 ) -> Result<Value, Trap> {
-    let Some(inputs) = (f.scope.shareable()).and_then(|found| found.get(f.plan, derive)) else {
+    if !f.scope.shareable().is_some_and(|s| s.get(f.plan, derive)) {
         return body(f);
-    };
-    let frame = region.filter(|_| inputs.framed);
-    if let Some(value) = kept(f, derive, frame, &inputs) {
+    }
+    if let Some(value) = kept(f, derive, region, cut) {
         return Ok(value);
     }
+    let outer = f.fuel.inputs.replace(Vec::new());
     let (lists, calls) = (f.fuel.lists, f.fuel.calls);
     let deepest = core::mem::replace(&mut f.fuel.deepest, f.depth);
     let earlier = f.scope.reads().map(core::mem::take);
@@ -154,12 +131,21 @@ pub(crate) fn read(
         }
         _ => BTreeSet::new(),
     };
+    let inputs = core::mem::replace(&mut f.fuel.inputs, outer).unwrap();
     let value = result?;
+    if f.fuel.inputs.is_some() {
+        for &input in &inputs {
+            f.fuel.record(input);
+        }
+    }
+    let frame = region.filter(|_| !inputs.is_empty());
     let levels = f.fuel.deepest - f.depth;
     f.fuel.deepest = f.fuel.deepest.max(deepest);
     let kept = Kept {
         value: value.clone(),
         cells,
+        inputs,
+        cut,
         lists: f.fuel.lists - lists,
         calls: f.fuel.calls - calls,
         levels,
@@ -172,9 +158,12 @@ pub(crate) fn read(
     Ok(value)
 }
 
-fn kept(f: &mut Frame<'_>, derive: u32, frame: Option<u32>, inputs: &Inputs) -> Option<Value> {
-    let values = f.scope.values(frame)?;
-    let kept = values.0[values.find(derive).ok()?].1.clone();
+fn kept(f: &mut Frame<'_>, derive: u32, region: Option<u32>, cut: u16) -> Option<Value> {
+    let mut find = |frame| {
+        let values = f.scope.values(frame)?;
+        Some(values.0[values.find(derive).ok()?].1.clone())
+    };
+    let kept = find(None).or_else(|| find(Some(region?)))?;
     // Past a limit the body runs, so the trap names the instruction that passed it.
     if f.depth + kept.levels > MAX_CALL_DEPTH
         || f.fuel.calls + kept.calls > MAX_CALLS
@@ -182,12 +171,38 @@ fn kept(f: &mut Frame<'_>, derive: u32, frame: Option<u32>, inputs: &Inputs) -> 
     {
         return None;
     }
-    // A slot keeps its value while its frame stands. Reading it subscribes a window row
-    // to it, as the body's own read does.
-    for &slot in &inputs.slots {
-        f.scope.slot(SlotsId(slot), 0).ok()?;
+    // Replay the same local reads through this reader's window and key observers.
+    // The derive may have been filled by a reader at a different lexical depth.
+    let depth = |d: u16| d.checked_sub(kept.cut)?.checked_add(cut);
+    for &input in &kept.inputs {
+        use Input::*;
+        let input = match input {
+            Slot(id) => {
+                f.scope.slot(id, 0).ok()?;
+                input
+            }
+            Prop(id) => {
+                f.scope.component_prop(f.plan, id, 0, f.depth).ok()??;
+                input
+            }
+            Item(d) => {
+                let d = depth(d)?;
+                f.scope.item(d, 0).ok()?;
+                Item(d)
+            }
+            Index(d) => {
+                let d = depth(d)?;
+                f.scope.index(d, 0).ok()?;
+                Index(d)
+            }
+            Bound(d) => {
+                let d = depth(d)?;
+                f.scope.bound(d, 0).ok()?;
+                Bound(d)
+            }
+        };
+        f.fuel.record(input);
     }
-    f.scope.answered(frame, inputs);
     f.fuel.lists += kept.lists;
     f.fuel.calls += kept.calls;
     f.fuel.deepest = f.fuel.deepest.max(f.depth + kept.levels);

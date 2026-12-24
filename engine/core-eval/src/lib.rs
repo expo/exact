@@ -28,7 +28,7 @@ pub mod lists;
 pub use exact_core_route as routes;
 mod shared;
 pub mod strings;
-pub use shared::{shares, Inputs, Shareable, Shared};
+pub use shared::{shares, Shareable, Shared};
 
 /// Format a number as JavaScript's `String(n)` (ECMA-262 §6.1.6.1.20).
 pub fn format_number(n: f64) -> String {
@@ -380,7 +380,6 @@ scope_methods! {
     executable(&, id: u32) -> Option<alloc::rc::Rc<[exact_core_eval::Step]>>;
     shareable(&) -> Option<&exact_core_eval::Shareable>;
     values(&mut, region: Option<u32>) -> Option<&mut exact_core_eval::Shared>;
-    answered(&, region: Option<u32>, inputs: &exact_core_eval::Inputs) -> ();
     cut(&, region: Option<u32>) -> Option<u16>;
     param(&, index: u16, pc: usize) -> Result<Value, Trap>;
     index(&, depth: u16, pc: usize) -> Result<Value, Trap>;
@@ -456,8 +455,6 @@ pub trait Scope {
     fn values(&mut self, _region: Option<u32>) -> Option<&mut Shared> {
         None
     }
-    /// A value from the frame of `region` answered a reader, whose body read `inputs`.
-    fn answered(&self, _region: Option<u32>, _inputs: &Inputs) {}
     /// The frame depth a region's owner sits at; `None` region names the root.
     fn cut(&self, region: Option<u32>) -> Option<u16>;
     fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
@@ -753,7 +750,7 @@ pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, 
 /// Maximum number of nested derive and component argument evaluations.
 pub const MAX_CALL_DEPTH: usize = 64;
 /// List steps and derive calls one evaluation may take.
-const MAX_LISTS: usize = 65_536;
+const MAX_LISTS: usize = exact_plan::bytecode::MAX_LIST_STEPS as usize;
 const MAX_CALLS: usize = 65_536;
 
 /// Evaluate an argument at its caller's depth plus one.
@@ -825,6 +822,7 @@ struct Fuel {
     calls: usize,
     /// The deepest derive call since the innermost shared body began.
     deepest: usize,
+    inputs: Option<Vec<shared::Input>>,
 }
 
 #[inline(never)]
@@ -878,6 +876,7 @@ pub mod op {
         let slot = f.index(s, f.plan.slots.len())?;
         if f.depth != 0 {
             if let Some(owner) = f.plan.slot(SlotsId(slot)).owner {
+                f.fuel.record(shared::Input::Slot(SlotsId(slot)));
                 let region = f.plan.arm(owner).region.0;
                 if !f.scope.cut(Some(region)).is_some_and(|cut| cut >= f.cut) {
                     return Err(Trap::BadScope { pc: s.pc, depth: 0 });
@@ -924,6 +923,7 @@ pub mod op {
     ) -> Result<Value, Trap> {
         if let Some(row) = f.plan.unsettled_body(derive) {
             if let Some(prop_val) = f.scope.component_prop(f.plan, derive, pc, f.depth)? {
+                f.fuel.record(shared::Input::Prop(derive));
                 return Ok(prop_val);
             }
             let region = row.owner.map(|id| f.plan.arm(id).region.0);
@@ -933,7 +933,7 @@ pub mod op {
                 .filter(|cut| *cut >= f.cut)
                 .ok_or(Trap::BadScope { pc, depth: 0 })?;
             if SHARE {
-                shared::read(f, derive, region, |f| derive_body(f, derive, cut, pc))
+                shared::read(f, derive, region, cut, |f| derive_body(f, derive, cut, pc))
             } else {
                 derive_body(f, derive, cut, pc)
             }

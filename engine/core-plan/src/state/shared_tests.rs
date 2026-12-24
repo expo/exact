@@ -314,3 +314,24 @@ fn window_rows_subscribe_to_what_a_shared_derive_read() {
         }
     }
 }
+
+#[test]
+fn a_window_ignores_a_local_behind_a_closed_guard() {
+    for tier in TIERS {
+        let source = child(
+            "component Child(n: number):\n  state extra = 0\n  derive low = range(n).length + (n > 3 ? extra : 0)\n  action add:\n    extra = extra + 1\n  view:\n    column:\n      button \"Add\" press=add testId=\"add\"\n      list listStyle=\"none\" virtualized=true estimated-item-height=24 height=96 width=120:\n        for i in range(6) key=i:\n          view height=24:\n            text `${low + i}` testId=`t${i}`\n",
+            "      if on:\n        Child(n=n)",
+        );
+        let mut pair = Pair::new(&source, tier);
+        let add = |live: &mut Session| {
+            let node = live.target("add").unwrap();
+            live.dispatch(node, EventKind::Press, None).unwrap();
+        };
+        let runs = pair.turn(add);
+        assert!(runs[0] <= runs[1], "{tier:?} {runs:?}");
+        assert_eq!(pair.text("t1"), "4");
+        pair.action("more");
+        pair.turn(add);
+        assert_eq!(pair.text("t1"), "7");
+    }
+}
