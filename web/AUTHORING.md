@@ -17,7 +17,7 @@ Write `app.json` and `app.contract` in a new directory:
 - Link to a page by its route's name, as in `link "About" href=path("about")`.
 - Give each heading and link that a test reads a `testId`.
 
-After each page, run `exact check web` and fix every error. For an example of an error, find its ID's prefix, such as `type-`, in https://exact.expo.dev/docs/reference/compiler-diagnostics.md. On macOS or Linux, add a test to `app.test.contract` that opens the page at its own path (for example, `at "/about"`) and checks its heading, then run `exact test`.
+After each page, run `exact check web` and fix every error. For an example of an error, run `exact explain` with its ID, as in `exact explain type-unknown-name`. On macOS or Linux, add a test to `app.test.contract` that opens the page at its own path (for example, `at "/about"`) and checks its heading, then run `exact test`.
 
 At the end, run `exact fmt --canonical` (and `exact verify` on macOS or Linux), then `exact --static-web build . --out dist`. Use a new output directory for each build. Confirm that each page's HTML in `dist` holds its text, title and description. Report what each command printed, and show me the files to open and edit.
 ```

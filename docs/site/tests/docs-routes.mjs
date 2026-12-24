@@ -132,7 +132,7 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       ['cli', 'check', '/check-format-and-fix'],
       ['cli', 'studio-edit', '/studio-scenarios'],
       ['diagnostics', 'sessionno-target', '/sessions'],
-      ['compiler-diagnostics', 'type-unknown-name', '/types'],
+      ['compiler-diagnostics', 'type-unknown-name', '/types-s-to-z'],
       ['cli', 'build-for-the-web', ''],
       ['web', 'box-shadows', '/lengths-and-paint'],
     ]) {
