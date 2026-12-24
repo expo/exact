@@ -785,6 +785,7 @@ pub(super) fn metric_with_roles(
         d @ Declaration::Paint(_) if is_paint => Some(d),
         d @ Declaration::Set(StyleValue::Em(_)) if row_length => Some(d),
         d @ Declaration::Set(StyleValue::Rem(_)) if id == StyleId::FontSize => Some(d),
+        d @ Declaration::Set(StyleValue::Math(_)) if id == StyleId::LineHeight => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)
             | StyleValue::ControllerMargin(_)
@@ -1254,6 +1255,8 @@ pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String
                     let kept = kept || branches(&code) && branches(&plan.code_at(body));
                     next.push((body, None, whole, kept));
                 }
+                // The height reader indexes slot writers and joins their fragments.
+                Opcode::LoadSlot if binding.is_style(StyleId::LineHeight) => continue,
                 Opcode::LoadSlot => {
                     next.push((plan.slot(SlotsId(id)).init, None, whole, true));
                     let bodies = plan.actions.iter().map(|action| action.body);

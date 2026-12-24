@@ -31,6 +31,11 @@ pub enum Declaration {
     Invalid(String),
 }
 
+pub(crate) enum StyleSite<'a> {
+    Direct(&'a crate::Links),
+    Mounted(Option<StyleColumn>),
+}
+
 type Binding = Box<dyn BoundStyle>;
 /// Bind a style for the node it is mounted at, or without one to ask whether it can be bound.
 pub type Bind = fn(&Plan, &BindingsRow, StyleLink, Option<Mounted<'_>>) -> Option<Binding>;
@@ -82,7 +87,7 @@ pub struct StyleUnit {
 #[derive(Clone, Copy)]
 pub struct LineHeights {
     pub(crate) open: Option<StyleLink>,
-    prepare: fn(&StyleUnit, &Plan, &BindingsRow) -> Option<Binding>,
+    prepare: fn(&StyleUnit, &Plan, &BindingsRow, StyleSite<'_>) -> Option<Binding>,
 }
 
 impl LineHeights {
@@ -154,45 +159,81 @@ impl StyleUnit {
         b: &BindingsRow,
         paint: bool,
         at: Option<Mounted<'_>>,
+        site: StyleSite<'_>,
     ) -> Option<Binding> {
         let bind = (if paint { self.paint?.bind } else { self.bind })?;
         if !paint && b.id == crate::vocab::StyleId::LineHeight as u16 {
             if let Some(readers) = self.line_height {
-                return (readers.prepare)(self, p, b);
+                return (readers.prepare)(self, p, b, site);
             }
         }
         bind(p, b, self.parse, at)
+    }
+
+    pub(crate) fn reader(
+        &self,
+        column: Option<StyleColumn>,
+    ) -> impl Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration> + 'static {
+        let (parse, metric) = (self.parse, self.metric);
+        let open = self.line_height.and_then(|r| r.open);
+        move |p, b, v| {
+            if !b.is_style(crate::vocab::StyleId::LineHeight) {
+                return parse(p, b, v);
+            }
+            column
+                .and_then(|c| metric?(p, b, v, c))
+                .or_else(|| parse(p, b, v))
+                .or_else(|| open?(p, b, v))
+        }
     }
 
     fn prepare_height<const OPEN: bool, const THEMED: bool>(
         &self,
         p: &Plan,
         b: &BindingsRow,
+        site: StyleSite<'_>,
     ) -> Option<Binding> {
-        if guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_some() {
-            return self.bind?(p, b, self.parse, None);
-        }
-        let open_height = if let Some(value) = crate::fixed_template(p, b) {
-            match (self.parse)(p, b, &value)? {
-                Declaration::Set(v) if self.missing_environment(P::LINE_HEIGHT, v).is_none() => {
-                    None
+        let (known, closed) = LineHeights::collect::<OPEN>(p, b);
+        let parse = self.reader(match site {
+            StyleSite::Direct(links) => links.style_column,
+            StyleSite::Mounted(column) => column,
+        });
+        let mut forms = Alternatives::default();
+        for (value, initial) in known {
+            let Some(d) = parse(p, b, &value) else {
+                // Dynamic publication reports a malformed value at its binding.
+                if OPEN
+                    && !closed
+                    && matches!(site, StyleSite::Direct(links) if links.product.is_none())
+                {
+                    continue;
                 }
-                Declaration::Clear => None,
+                return None;
+            };
+            match d {
+                Declaration::Set(v) if self.missing_environment(P::LINE_HEIGHT, v).is_none() => {}
+                Declaration::Clear => {}
+                // A row must mount with its initializer. An invalid action can roll back.
+                Declaration::Invalid(_)
+                    if matches!(site, StyleSite::Direct(_)) || (!closed && !initial) => {}
                 _ => return None,
             }
-        } else {
-            if !OPEN
-                || (!THEMED && LineHeights::needs_theme(p))
-                || (self.named.is_none() && may_return_unit(p, b, "rem"))
-            {
-                return None;
+            if closed {
+                forms.insert(value, d)?;
             }
-            self.line_height?.open
-        };
+        }
+        if closed {
+            return Some(Box::new(forms));
+        }
+        if !OPEN
+            || (!THEMED && LineHeights::needs_theme(p))
+            || (self.named.is_none() && may_return_unit(p, b, "rem"))
+        {
+            return None;
+        }
         Some(Box::new(DynamicStyle {
             binding: *b,
-            parse: self.parse,
-            open_height,
+            parse,
             tracked: None,
         }))
     }
@@ -335,7 +376,6 @@ fn dynamic_style(
         Box::new(DynamicStyle {
             binding: *b,
             parse,
-            open_height: None,
             tracked,
         }) as Binding
     })
@@ -861,30 +901,18 @@ fn choice_scalar(d: &Declaration, height: bool) -> Result<u32, CoreFault> {
     }
 }
 
-struct DynamicStyle {
+struct DynamicStyle<F> {
     binding: BindingsRow,
-    parse: StyleLink,
-    open_height: Option<StyleLink>,
+    parse: F,
     tracked: Option<(u16, bool)>,
 }
 
-impl BoundStyle for DynamicStyle {
+impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for DynamicStyle<F> {
     fn publish(&self, value: &Value, mut write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
         let d = if matches!(value, Value::Option(None)) {
             Declaration::Clear
         } else {
-            (self.parse)(write.plan, &self.binding, value)
-                .or_else(|| {
-                    let read = self.open_height?;
-                    read(write.plan, &self.binding, value).or_else(|| {
-                        let word = literal::Literal::Str(value.as_str()?);
-                        write
-                            .turn
-                            .baked_style(None, P::LINE_HEIGHT, self.binding.written, word)
-                            .map(Declaration::Set)
-                    })
-                })
-                .ok_or(CoreFault::MalformedStyle)?
+            (self.parse)(write.plan, &self.binding, value).ok_or(CoreFault::MalformedStyle)?
         };
         if let Some((id, height)) = self.tracked {
             let scalar = choice_scalar(&d, height)?;
@@ -927,6 +955,15 @@ pub fn bind_guarded_border(
 struct BorderBinding(u16, bool, Alternatives);
 
 impl Alternatives {
+    fn insert(&mut self, v: Value, d: Declaration) -> Option<()> {
+        match v {
+            Value::Option(None) => self.none.replace(d),
+            Value::Number(n) => self.numbers.insert(n.to_bits(), d),
+            s => self.strings.insert(s.as_str()?.to_owned(), d),
+        };
+        Some(())
+    }
+
     fn get(&self, value: &Value) -> Result<&Declaration, CoreFault> {
         match value {
             Value::Option(None) => self.none.as_ref(),
@@ -1001,7 +1038,7 @@ impl Declaration {
 pub(crate) fn alternatives<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,
-    parse: StyleLink,
+    parse: impl Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>,
 ) -> Option<Alternatives> {
     let mut out = Alternatives::default();
     guarded_values::<SELECT>(p, b, |v: Value| {
@@ -1010,12 +1047,7 @@ pub(crate) fn alternatives<const SELECT: u32>(
         if matches!(d, Declaration::Invalid(_)) && !p.regions.is_empty() {
             return None;
         }
-        match v {
-            Value::Option(None) => out.none.replace(d),
-            Value::Number(n) => out.numbers.insert(n.to_bits(), d),
-            s => out.strings.insert(s.as_str()?.to_owned(), d),
-        };
-        Some(())
+        out.insert(v, d)
     })?;
     Some(out)
 }
@@ -1039,7 +1071,7 @@ pub fn forms(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Vec<(Value, 
 pub fn guarded_forms<const SELECT: u32>(
     p: &Plan,
     b: &BindingsRow,
-    parse: StyleLink,
+    parse: impl Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>,
 ) -> Option<Vec<(Value, Declaration)>> {
     let a = alternatives::<SELECT>(p, b, parse)?;
     let numbers = a

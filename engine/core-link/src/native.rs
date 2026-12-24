@@ -527,9 +527,6 @@ fn linked_lengths(
         whole(&value);
         return out;
     }
-    // An open line height also reads the words of literal declarations.
-    let word = exact_core_plan::literal_value(p, b).filter(|_| b.is_style(StyleId::LineHeight));
-    word.iter().for_each(&mut whole);
     open_literals(p, b, parse, &mut |v, _| Some(whole(v)));
     let terms = open_lengths(p, b, parse).unwrap_or_default();
     out.extend((terms.iter()).map(|term| (term.prefix.into(), term.suffix.into())));
@@ -552,9 +549,26 @@ pub(super) fn length_refusals(
     // Whole texts from other declarations can cover each result of a template.
     let mut readers = BTreeMap::<_, Vec<_>>::new();
     for b in p.bindings.iter().filter(length) {
-        let linked = linked_lengths(p, &b, parse).into_iter();
-        let readers = readers.entry((b.id, b.written)).or_default();
-        readers.extend(linked.map(|(prefix, suffix)| (b.expr.offset, prefix, suffix)));
+        let row = readers.entry((b.id, b.written)).or_default();
+        let offset = b.expr.offset;
+        if b.is_style(StyleId::LineHeight) {
+            let (values, complete) = match exact_core_plan::literal_value(p, &b) {
+                Some(v) => (vec![(v, true)], true),
+                None => exact_core_plan::LineHeights::fragments(p, &b),
+            };
+            for (v, _) in values {
+                let Some(text) = v.as_str() else { continue };
+                if parse(p, &b, &v)
+                    .or_else(|| super::style::metric(p, &b, &v, StyleColumn::Web))
+                    .is_some_and(|d| super::style::lowers(&d))
+                {
+                    row.push((offset, text.to_owned(), String::new(), complete));
+                }
+            }
+        } else {
+            let linked = linked_lengths(p, &b, parse).into_iter();
+            row.extend(linked.map(|(prefix, suffix)| (offset, prefix, suffix, false)));
+        }
     }
     let unread = |b: &BindingsRow| {
         // A product starts only if it links each value of a closed choice.
@@ -572,14 +586,15 @@ pub(super) fn length_refusals(
                 // The app can hold another text while the length reads the value.
                 !kept
                     && super::style::text_needs_link(p, b, parse, text, *whole)
-                    && !readers[&(b.id, b.written)]
-                        .iter()
-                        .any(|(owner, prefix, suffix)| {
+                    && !readers[&(b.id, b.written)].iter().any(
+                        |(owner, prefix, suffix, complete)| {
                             // A linked template also reads a negative number.
                             text.trim_end_matches('-') == prefix
                                 || suffix.contains(text.as_str())
-                                || *owner != b.expr.offset && prefix.contains(text.trim())
-                        })
+                                || (*complete || *owner != b.expr.offset)
+                                    && prefix.contains(text.trim())
+                        },
+                    )
             })
     };
     let mut refused = BTreeMap::<_, (String, BTreeSet<_>)>::new();

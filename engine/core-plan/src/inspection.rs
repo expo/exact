@@ -328,10 +328,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             record("regions.kept-unlinked", 1);
         }
         let columns = links.selected_columns::<SELECT>();
-        let region_styles = links.region_styles::<SELECT>().map(|(unit, read)| {
+        let region_styles = links.region_styles::<SELECT>().map(|(unit, read, column)| {
             let mut s = *unit;
             s.baked = s.baked.filter(|_| SELECT & MOUNTED_STYLE != 0);
-            (host, s, read)
+            (host, s, read, column)
         });
         if let Err(r) = links
             .region_shape::<SELECT>(p)
@@ -671,6 +671,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     };
                     let paint_ready =
                         paint && (!filter || SELECT & MOUNTED_STYLE != 0 && (closed || dynamic));
+                    let site_kind = computed::StyleSite::Direct(&links);
                     c.computed = !masked
                         && !edge_missing
                         && (!block || (!other_display && block_guard.is_some()))
@@ -679,7 +680,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && (style.is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint_ready)
-                        && styles.is_some_and(|unit| unit.prepare(p, &b, paint, None).is_some());
+                        && styles.is_some_and(|unit| {
+                            unit.prepare(p, &b, paint, None, site_kind).is_some()
+                        });
                     has_computed |= c.computed;
                     if c.computed && block {
                         has_block = true;

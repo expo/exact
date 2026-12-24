@@ -344,6 +344,8 @@ pub fn resource_evaluation_order(plan: &exact_plan::Plan) -> Result<Vec<usize>, 
         .collect())
 }
 
+mod heights;
+
 const MAX_CHOICE_DEPTH: usize = 32;
 
 mod domain {
@@ -352,7 +354,7 @@ mod domain {
     use alloc::collections::BTreeSet;
     use alloc::vec::Vec;
     use exact_plan::{BindingsRow, Code, Opcode, Plan, SlotsId, Value};
-    fn literal(p: &Plan, op: Opcode, arg: u64) -> Option<Value> {
+    pub(super) fn literal(p: &Plan, op: Opcode, arg: u64) -> Option<Value> {
         match op {
             Opcode::Number => Some(Value::Number(f64::from_bits(arg))),
             Opcode::None => Some(Value::Option(None)),
@@ -736,21 +738,46 @@ mod domain {
             return values.into_iter().try_for_each(add);
         };
         let row = p.slot(slot);
-        if Some(slot) == p.router || row.owner.is_some() || (strict_slots && host_supplied(p, slot))
+        let height = b.is_style(StyleId::LineHeight);
+        if Some(slot) == p.router
+            || row.owner.is_some()
+            || ((height || strict_slots) && host_supplied(p, slot))
         {
             return None;
         }
-        let initial = Scan::scalar(&p.code_at(row.init))?;
-        add(match initial {
-            crate::code::Value::Number(n) => Value::Number(n),
-            crate::code::Value::Str(s) => Value::str(p.str(s)),
+        let initial = match Scan::scalar(&p.code_at(row.init))? {
+            super::Value::Number(n) => (Opcode::Number, n.to_bits()),
+            super::Value::Str(s) => (Opcode::Str, u64::from(s.0)),
             _ => return None,
-        })?;
-        'writers: for action in p
-            .actions
-            .iter()
-            .filter(|r| r.writes.iter().any(|i| p.write(i).slot == slot))
-        {
+        };
+        add(literal(p, initial.0, initial.1)?)?;
+        // A write range can be shared or overlap another range. Locate the target
+        // in the physical table once, then read each distinct body at most once.
+        let targets = height.then(|| {
+            p.writes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, w)| (w.slot == slot).then_some(i as u32))
+                .collect::<BTreeSet<_>>()
+        });
+        let mut seen = BTreeSet::new();
+        let mut literals = BTreeSet::new();
+        let mut remaining = p.code_len();
+        'writers: for action in p.actions.iter() {
+            let (body, writes) = (action.body, action.writes);
+            if let Some(targets) = &targets {
+                if targets
+                    .range(writes.start..writes.start + writes.len)
+                    .next()
+                    .is_none()
+                    || !seen.insert((body.offset, body.len))
+                {
+                    continue;
+                }
+                remaining = remaining.checked_sub(body.len as usize)?;
+            } else if !writes.iter().any(|i| p.write(i).slot == slot) {
+                continue;
+            }
             let code = p.code_at(action.body);
             if const { crate::links::positions(SELECT) } && b.is_style(StyleId::PositionType) {
                 keywords::stores(p, b, slot, &code, &mut add)?;
@@ -777,9 +804,14 @@ mod domain {
                     return None;
                 }
                 if op == Opcode::StoreSlot && args[0] == u64::from(slot.0) {
-                    add(last.take()?)?;
+                    let (op, arg) = last.take()?;
+                    if !height || ((op, arg) != initial && literals.insert((op as u8, arg))) {
+                        add(literal(p, op, arg)?)?;
+                    }
                 }
-                last = literal(p, op, args[0]);
+                if !height || op != Opcode::DropLocal {
+                    last = Some((op, args[0]));
+                }
             }
         }
         Some(())

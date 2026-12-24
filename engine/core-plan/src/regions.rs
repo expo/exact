@@ -13,7 +13,11 @@ use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_regions::template::{component_scopes, Template};
 use exact_plan::{BindingCache, NodesId, Plan, Value};
 
-pub(crate) type RegionStyles<'a> = (&'a crate::StyleUnit, StyleOf<Value>);
+pub(crate) type RegionStyles<'a> = (
+    &'a crate::StyleUnit,
+    StyleOf<Value>,
+    Option<crate::StyleColumn>,
+);
 
 pub(crate) type RegionTemplate = fn(
     &Plan,
@@ -109,7 +113,8 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
             .then_some(None)
             .ok_or("regions.style-binding.computed");
     }
-    let unit = styles.map(|(unit, _)| unit);
+    let unit = styles.map(|(unit, ..)| unit);
+    let site = crate::computed::StyleSite::Mounted(styles.and_then(|s| s.2));
     match crate::rule_of(b, columns) {
         Some(Lower::Metadata) => Ok(None),
         Some(Lower::ControlType) => {
@@ -119,7 +124,7 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
             if scalar {
                 return Ok(None);
             }
-            unit.and_then(|unit| unit.prepare(p, b, true, None))
+            unit.and_then(|unit| unit.prepare(p, b, true, None, site))
                 .map(|_| rule.field(b.written))
                 .ok_or("regions.style-binding.computed")
         }
@@ -139,7 +144,7 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
                             // Regional line heights read live values through the mounted table.
                             || (property == exact_core::style_ir::StylePropId::LINE_HEIGHT
                                 && unit.and_then(|u| u.baked).is_none())
-                            || unit.and_then(|u| u.prepare(p, b, false, None)).is_none())
+                            || unit.and_then(|u| u.prepare(p, b, false, None, site)).is_none())
                     {
                         return Err("regions.style-binding.computed");
                     }
@@ -242,11 +247,16 @@ pub(super) fn paragraphs<const ROWS: u32>(
 
 pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
-    styles: Option<&(AdmissionHost, crate::StyleUnit, StyleOf<Value>)>,
+    styles: Option<&(
+        AdmissionHost,
+        crate::StyleUnit,
+        StyleOf<Value>,
+        Option<crate::StyleColumn>,
+    )>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str> {
     let uikit = matches!(styles, Some((AdmissionHost::UIKit, ..)));
-    let styles = styles.map(|(_, unit, read)| (unit, *read));
+    let styles = styles.map(|(_, unit, read, column)| (unit, *read, *column));
     let checked = cell::RefCell::new(BindingCache::new(p.bindings.cacheable_len()));
     Template::check(
         p,
@@ -313,7 +323,11 @@ impl crate::RegionLinks {
 
 impl crate::Links {
     pub fn region_styles<const SELECT: u32>(&self) -> Option<RegionStyles<'static>> {
-        self.styles.zip(crate::baked::row_literals::<SELECT>())
+        Some((
+            self.styles?,
+            crate::baked::row_literals::<SELECT>()?,
+            self.style_column,
+        ))
     }
 
     pub(super) fn selects_list_shape<const SELECT: u32>(&self, p: &Plan) -> bool {

@@ -413,6 +413,33 @@ component App:
         "width=`${size}px`",
     ),
     (
+        "fragment-leading",
+        r#"fn leading(prefix: string, tall: bool) -> string = prefix + (tall ? "md" : "lg")
+component App:
+  state part: string? = none
+  state tall = false
+  state extra: number? = none
+  state height = "20px"
+  action change:
+    let next = match extra { case some(n) => `calc(2rem + ${n}px)`, case none => "calc(2rem + space.md)" }
+    part = some("space.")
+    extra = some(2)
+    height = next
+    tall = !tall
+  derive label = match part { case some(p) => leading(p, tall), case none => "20px" }
+  view:
+    column font-size=20:
+      button "Go" testId="go" press=change
+      text "A" testId="direct" line-height=label
+      text "B" testId="calculated" line-height=height
+      if true:
+        text "C" testId="mounted" line-height=label
+        text "D" testId="row" line-height=height
+"#,
+        "space.",
+        "radius.",
+    ),
+    (
         "metric-leading",
         r#"component App:
   state h = "26px"
@@ -519,7 +546,7 @@ component App:
         text "Mounted" testId="mounted" line-height=`sample.${h}Height`
 "#,
         "line-height=`sample.${h}Height`",
-        "line-height=`${h}px`",
+        "line-height=`${h.length}px`",
     ),
     (
         "prefix-leading",
@@ -535,7 +562,7 @@ component App:
         text "Mounted" testId="mounted" line-height=`${pad} sample.smallHeight `
 "#,
         "line-height=`${pad} sample.smallHeight `",
-        "line-height=`${pad}px`",
+        "line-height=`${pad.length}px`",
     ),
     (
         "cleared-leading",
