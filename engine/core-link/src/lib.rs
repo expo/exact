@@ -826,14 +826,6 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
 
 const ANDROID_STYLES: Links = dynamic(StyleColumn::Web);
 
-fn product_forms(
-    plan: &Plan,
-    binding: &exact_plan::BindingsRow,
-    links: Links,
-) -> Option<Vec<(Value, Declaration)>> {
-    exact_core_plan::guarded_forms::<STYLE_CHOICES>(plan, binding, links.styles?.parse)
-}
-
 fn style_entries(
     p: &Plan,
     used_overflows: &[bool],
@@ -1162,7 +1154,7 @@ fn style_entries(
             open_edge = true;
         }
         let edge = border_style || operand.is_some_and(|p| p.border_width_side().is_some());
-        let Some(forms) = product_forms(p, &b, base_links) else {
+        let Some(forms) = style::product_forms(p, &b, base_links) else {
             if literal.is_none() {
                 open_numbers |= exact_core_plan::theme_takes_number(b.id);
                 if id == StyleId::TextColor

@@ -1320,6 +1320,15 @@ pub(super) fn open_padding(
     Some(())
 }
 
+/// The declarations of a computed style that the product's own parser reads.
+pub(super) fn product_forms(
+    plan: &Plan,
+    binding: &BindingsRow,
+    links: super::Links,
+) -> Option<Vec<(Value, Declaration)>> {
+    exact_core_plan::guarded_forms::<{ super::STYLE_CHOICES }>(plan, binding, links.styles?.parse)
+}
+
 #[cfg(test)]
 #[path = "style_tests.rs"]
 mod tests;

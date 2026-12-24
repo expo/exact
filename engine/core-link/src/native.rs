@@ -743,7 +743,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         let site = AdmissionSite::Binding(BindingsId(index as u32));
         if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
             if super::literal_value(p, &b).is_none()
-                && super::product_forms(p, &b, super::ANDROID_STYLES).is_none()
+                && super::style::product_forms(p, &b, super::ANDROID_STYLES).is_none()
             {
                 record(Gap::OpenAnimation, site);
             }
