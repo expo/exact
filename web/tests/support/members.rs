@@ -29,12 +29,14 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
     let holds = |[version, members]: &[&str; 2]| {
         let versions = version_arms(&page, version);
         ["'p|'+", "'l|'+"].iter().any(|key| members.contains(key))
-            && member_arms(&page, members).iter().all(|(name, read)| {
-                versions
-                    .get(name)
-                    .unwrap_or(&versions[""])
-                    .is_superset(read)
-            })
+            && member_arms(&page, members, arm(version))
+                .iter()
+                .all(|(name, read)| {
+                    versions
+                        .get(name)
+                        .unwrap_or(&versions[""])
+                        .is_superset(read)
+                })
     };
     if let Some(pane) = panes.iter().find(|pane| !holds(pane)) {
         return Some(format!(
@@ -54,8 +56,13 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
     })
 }
 
-/// The test of a visit's name.
-const ARM: &str = "items[0][1]";
+/// The route name of the visit, which each arm tests. A visit in a tab stands one loop deeper.
+fn arm(version: &str) -> &'static str {
+    ["items[1][1]", "items[0][1]"]
+        .into_iter()
+        .find(|name| version.contains(name))
+        .unwrap_or("items[0][1]")
+}
 
 /// The inputs of a version for a covered page, by route arm. The empty name stands for any other
 /// arm.
@@ -64,7 +71,7 @@ fn version_arms(page: &str, code: &str) -> BTreeMap<String, BTreeSet<String>> {
     // A covered page's list comes first, and the list of the page on top after it.
     let covered = |list: &str| inputs(page, list.split("]:[").next().unwrap());
     let mut found = BTreeMap::new();
-    for piece in code.split(ARM).skip(1) {
+    for piece in code.split(arm(code)).skip(1) {
         let Some((names, list)) = piece.split_once("?m?") else {
             continue;
         };
@@ -98,8 +105,8 @@ fn version_arms(page: &str, code: &str) -> BTreeMap<String, BTreeSet<String>> {
 }
 
 /// What each route arm of a members callback reads. Code outside the arms belongs to every arm.
-fn member_arms(page: &str, code: &str) -> BTreeMap<String, BTreeSet<String>> {
-    let mut pieces = code.split(ARM);
+fn member_arms(page: &str, code: &str, arm: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut pieces = code.split(arm);
     let mut found = BTreeMap::from([(String::new(), inputs(page, pieces.next().unwrap()))]);
     for piece in pieces {
         let name = piece
