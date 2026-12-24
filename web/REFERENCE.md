@@ -718,6 +718,10 @@ inside records and lists. URL placeholders and argument headers use the same
 number text. The request-only native writer calls the existing number formatter;
 the general seam JSON codec retains its format.
 
+`body json` leaves out a parameter that a `header` line names and the `url`
+does not. For example, a login token that only the `Authorization` header
+names stays out of the body. GraphQL variables keep every parameter.
+
 A `graphql` source posts `{"query": <document>, "variables": <arguments>}`, the
 bytes the runner sends. In an HTTP 2xx reply, a nonempty `errors` list fails
 the read or write even if the reply includes `data`. The failure message names
