@@ -1,5 +1,7 @@
-//! Dynamic hosts link every capability. Generated products link only what their plan uses.
-//! The style parser stays here so those products need only `exact-core-plan` and their links.
+//! The build-time and dynamic side of the core: emit a plan's selected links at build
+//! time, and admit and boot any plan with every link. The kernel's style parser is a
+//! dependency of this crate only, so a generated product, which names only
+//! `exact-core-plan` and its own links, compiles neither.
 #![forbid(unsafe_code)]
 use exact_core::layout_seam::Constraints;
 use exact_core_plan::{
@@ -414,7 +416,7 @@ fn link_product<const EMIT: bool>(
     let (style_links, column) = match (terminal_surface, literal_colours, host) {
         (true, _, _) => (terminal(), StyleColumn::Terminal),
         // Computed choices use the parser directly. Give it the same column as the Android session.
-        (_, false, AdmissionHost::AndroidCanvas) => (dynamic(StyleColumn::Web), StyleColumn::Web),
+        (_, false, AdmissionHost::AndroidCanvas) => (ANDROID_STYLES, StyleColumn::Web),
         (_, false, _) => {
             let column = exact_kernel_style::style::metrics::column();
             (column_links::<BOUND_ROWS, true>(column), column)
@@ -439,6 +441,10 @@ fn link_product<const EMIT: bool>(
         return Err("Android openURL requires --cfg exact_android_open_url".into());
     }
     native::require_presenters(p, native_target)?;
+    // `appkit_presenter_refusals` reports these when AppKit admission emits no product.
+    if EMIT {
+        native::require_lengths(p, style_links.styles.unwrap().parse, &mut sites.paint)?;
+    }
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
     if module_development || plan_uses_family_headings(p) {
@@ -765,6 +771,8 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
     )
     .map(|(styles, _)| styles)
 }
+
+const ANDROID_STYLES: Links = dynamic(StyleColumn::Web);
 
 fn style_entries(
     p: &Plan,
@@ -1095,11 +1103,9 @@ fn style_entries(
             open_edge = true;
         }
         let edge = border_style || operand.is_some_and(|p| p.border_width_side().is_some());
-        let forms =
-            exact_core_plan::guarded_forms::<STYLE_CHOICES>(p, &b, parse_fn).or_else(|| {
-                paint::optional_scheme(p, &b, parse_fn)
-                    .inspect(|_| selection |= paint::OPTIONAL_SCHEME)
-            });
+        let forms = native::product_forms(p, &b, base_links).or_else(|| {
+            paint::optional_scheme(p, &b, parse_fn).inspect(|_| selection |= paint::OPTIONAL_SCHEME)
+        });
         let Some(forms) = forms else {
             if literal.is_none() {
                 open_numbers |= exact_core_plan::theme_takes_number(b.id);
@@ -1145,6 +1151,13 @@ fn style_entries(
                     {
                         table_choices.insert(binding);
                     }
+                    style::open_literals(p, &b, parse_fn, &mut |v, d| {
+                        let table = |prop| exact_core_plan::baked::needs_table(prop, v, &d);
+                        if !p.regions.is_empty() && operand.is_some_and(table) {
+                            table_choices.insert(binding);
+                        }
+                        arm(v, d)
+                    })?;
                     if id == StyleId::LineHeight {
                         table_choices.insert(binding);
                         if let Some(v) = exact_core_plan::fixed_template(p, &b) {
@@ -1156,16 +1169,10 @@ fn style_entries(
                         }
                         continue;
                     }
-                    if let Some(v) = exact_core_plan::fixed_template(p, &b) {
-                        if let Some(
-                            d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_)),
-                        ) = parse_fn(p, &b, &v)
-                        {
-                            arm(&v, d)?;
-                            continue;
-                        }
+                    if let Some((v, d)) = style::fixed_length(p, &b, parse_fn) {
+                        arm(&v, d)?;
+                        continue;
                     }
-                    style::open_padding(p, &b, parse_fn, &mut arm)?;
                     for term in style::open_lengths(p, &b, parse_fn)? {
                         let (prefix, suffix, subtract) = (term.prefix, term.suffix, term.subtract);
                         table_choices.insert(binding);

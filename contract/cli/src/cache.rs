@@ -30,6 +30,7 @@ pub(crate) struct LoweredKey {
     pub(crate) tier: contract_lower::ComponentTier,
     pub(crate) android_target: bool,
     pub(crate) ios_target: bool,
+    pub(crate) web_target: bool,
     pub(crate) declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
 }
 

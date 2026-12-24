@@ -1121,6 +1121,22 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
              @inline(__always) func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool, changed: Set<UInt32>, removed: [UInt32], reordered: Bool) {}\n\
              @inline(__always) func appToolbarBack(_ host: SessionView) -> (id: UInt32, enabled: Bool)? { nil }\n\
              @inline(__always) func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
+    let sheets = selected.route_sheets && selected.captured.is_some() && !selected.origin;
+    swift_sources!(swift; selected.header_subtitle => [
+        r#"@MainActor func syncMacSubtitles(_ host: SessionView, _ snapshot: Snapshot) {
+  func show(_ route: UInt32?, in window: NSWindow) {
+    let row: ExactSceneChrome? = route.flatMap { snapshot.row($0, .chrome) }
+    let node = row?.subtitle ?? 0
+    let subtitle = node == 0 ? "" : collapseWhitespace(snapshot.text(node))
+    if window.subtitle != subtitle { window.subtitle = subtitle }
+  }
+  let routes = host.routeRoots.toolbarRoutes
+  let front = snapshot.entries.last { $0.node != 0 && routes.contains($0.node) }
+  if let window = host.window { show(front?.node, in: window) }
+"#,
+        optional(sheets, "  for sheet in host.routeSheets.windows { show(sheet.route, in: sheet) }\n"),
+        "}\n"
+    ] else "@inline(__always) func syncMacSubtitles(_: SessionView, _: Snapshot) {}\n");
     swift_sources!(swift; selected.material && selected.native_hints && selected.field => [include_str!("../swift/FieldMaterials.swift")]
         else r#"struct MacFieldMaterials {
   @inline(__always) func compact(floor: Int) {}
@@ -1129,11 +1145,36 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   @inline(__always) func remove(_ id: UInt32) {}
 }
 "#);
-    hooks! { swift, selected.button_face && selected.native_hints;
+    let button_face = selected.button_face && selected.native_hints;
+    let accent = button_face && selected.button_accent;
+    if button_face {
+        swift.push_str(
+            "@inline(__always) func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel {\n  switch style {\n",
+        );
+        for (index, name) in exact_schema::BUTTON_STYLES.iter().enumerate() {
+            let style = exact_schema::button_style(name).unwrap();
+            let bezel = match style.macos.trim_start_matches('~') {
+                "borderless" => "borderless",
+                "push-accent" if accent => "accent",
+                _ => continue,
+            };
+            writeln!(swift, "  case {}: return .{bezel}", index + 1).unwrap();
+        }
+        swift.push_str("  default: return .push\n  }\n}\n");
+    } else {
+        swift.push_str("@inline(__always) func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel { .push }\n");
+    }
+    hooks! { swift, button_face;
         "macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec?" => [r#"{
-guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }
-return MacButtonFaceSpec(style: row.style, controlSize: row.control_size, imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)
+  guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }
+  return MacButtonFaceSpec(
+    style: row.style, controlSize: row.control_size,
+    imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)
 }"#], "nil";
+    }
+    hooks! { swift, accent;
+        @MainActor "macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool)" =>
+            "face.applyAccent(accent, disabled: disabled)";
     }
     if selected.material && selected.native_hints {
         emit_materials(swift);
