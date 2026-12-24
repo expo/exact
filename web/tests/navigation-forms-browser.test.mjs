@@ -739,21 +739,23 @@ for (const profile of profiles) describe(profile, () => {
 
   test('panel tabs share one Tab stop and arrows leave selection alone', () => run(async page => {
     await page.open('/settings', 'preference');
+    // The tab row follows the panels, so Tab enters it from the page's last control.
+    await page.evaluate(`${page.node('details')}.focus()`);
     await page.key('Tab', 'Tab', 9);
-    // Activation can replace the panel's button. Keep focus on the tab until the panel settles.
+    // Activation can replace the panel's link. Keep focus on the tab until the panel settles.
     await page.settled();
     await page.ax('settings-tab', 'tab', 'Settings', { focused: true, selected: true });
-    await page.key('Tab', 'Tab', 9);
-    await page.ax('preference', 'button', 'Show item counts', { focused: true });
     await page.key('Tab', 'Tab', 9, 8);
+    await page.ax('details', 'link', 'Details', { focused: true });
+    await page.key('Tab', 'Tab', 9);
     await page.ax('settings-tab', 'tab', 'Settings', { focused: true });
     await page.key('ArrowRight', 'ArrowRight', 39);
     await page.ax('items-tab', 'tab', 'Items', { focused: true, selected: false });
     await page.ax('settings-tab', 'tab', 'Settings', { selected: true });
-    await page.key('Tab', 'Tab', 9);
-    await page.ax('preference', 'button', 'Show item counts', { focused: true });
-    await page.address('/settings');
     await page.key('Tab', 'Tab', 9, 8);
+    await page.ax('details', 'link', 'Details', { focused: true });
+    await page.address('/settings');
+    await page.key('Tab', 'Tab', 9);
     await page.ax('settings-tab', 'tab', 'Settings', { focused: true });
     await page.key('ArrowRight', 'ArrowRight', 39);
     await page.key('Enter', 'Enter', 13);
