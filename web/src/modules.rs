@@ -153,6 +153,9 @@ impl Modules {
             views.insert(tag.into(), (ext.into(), tag.into()));
         }
 
+        let mut packages = plan.package_extensions();
+        let local = packages.keys().any(|id| id.starts_with("local/"));
+
         // Standard streams share the typed resource path. Keeping them off the
         // serial command queue lets a stop call run during a subscription.
         let mut streams = serde_json::Map::new();
@@ -163,7 +166,7 @@ impl Modules {
                 let api = streams
                     .entry(plan.str(row.extension))
                     .or_insert_with(|| serde_json::json!({"streams": {}}));
-                if let Some(name) = spec["streamItem"]["name"].as_str() {
+                if let Some(name) = spec["streamItem"]["name"].as_str().filter(|_| local) {
                     let mut fields = spec["schemaShapes"][name].clone();
                     let record = fields
                         .as_object_mut()
@@ -177,7 +180,6 @@ impl Modules {
                     serde_json::json!([spec["streamItem"], spec["stream"]]);
             }
         }
-        let mut packages = plan.package_extensions();
         let clipboard = copy_text.then(|| {
             let ext = packages
                 .iter()
@@ -351,7 +353,6 @@ impl Modules {
             return Ok(Self::default());
         }
 
-        let local = loaders.keys().any(|id| id.starts_with("local/"));
         let files = assets.contains_key("exact-pkg/media/audio.mjs");
         let has_streams = !streams.is_empty();
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);

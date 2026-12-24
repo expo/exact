@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 import { tool } from "../../../tools/browser/paths.mjs";
 import { suiteBrowser } from "../../../tools/browser/launch.mjs";
 import { withStaticHandler } from "../../../web/tests/route-loading/publication-host.mjs";
@@ -623,6 +624,27 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
   }
 }, 30000);
 
+test("web push clicks open only destinations under the publication root", async () => {
+  const root = "https://example.org/app/";
+  const opened = [];
+  const self = {
+    location: new URL("exact-pkg/notifications/push-worker.js", root),
+    clients: {matchAll: async () => [], openWindow: async url => opened.push(url)},
+    addEventListener(name, fn) { this[name] = fn; },
+  };
+  const source = readFileSync(join(ROOT, "modules/packages/notifications/web/push-worker.js"), "utf8");
+  runInNewContext(source, {self, URL, BroadcastChannel});
+  for (const navigate of ["https://other.example/", "../outside", "notes/3"]) {
+    let done;
+    self.notificationclick({
+      notification: {data: {navigate}, close() {}},
+      waitUntil(job) { done = job; },
+    });
+    await done;
+  }
+  expect(opened).toEqual([root, root, root + "notes/3"]);
+});
+
 test("published web push registers on demand and forwards receipt and click", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = join(ROOT, "modules/packages/notifications/tests/alerts");
@@ -641,6 +663,8 @@ test("published web push registers on demand and forwards receipt and click", as
       }));
       await cdp.send("ServiceWorker.enable");
       await page.addInitScript(() => {
+        // Some engines expose ReadableStream without its async iterator.
+        delete ReadableStream.prototype[Symbol.asyncIterator];
         Object.defineProperty(Notification, "permission", {get: () => window.permission ?? "default"});
         Notification.requestPermission = async () => {
           window.prompted = navigator.userActivation.isActive;
@@ -697,6 +721,8 @@ test("published web push registers on demand and forwards receipt and click", as
       });
       expect(shown).toEqual(notification);
       await page.getByText("notificationclick Review", {exact: true}).waitFor();
+      const runtime = readFileSync(join(site, "exact-modules.mjs"), "utf8");
+      expect(runtime).not.toContain('"types":{"PushEvent"');
       await page.getByText("Stop alerts").click();
       await page.waitForFunction(() => window.stopped);
       expect(await page.evaluate(async key => {

@@ -84,29 +84,34 @@ export function implementation(context) {
       if (!sub || !await sub.unsubscribe()) refusal("NotSubscribed", "No active push subscription");
     },
     /*}else{*//*}push*/
-    /*events{*/pushEvents({signal}) {
+    /*events{*/async *pushEvents({signal}) {
       active();
       const channel = new BroadcastChannel(worker.href);
-      let stop;
-      return new ReadableStream({
-        start(controller) {
-          stop = () => {
-            channel.close();
-            controller.close();
-          };
-          signal.addEventListener("abort", stop, {once: true});
-          channel.onmessage = ({data}) => {
-            if (controller.desiredSize > 0) return controller.enqueue(data);
-            signal.removeEventListener("abort", stop);
-            channel.close();
-            controller.error(Error("OverflowError"));
-          };
-        },
-        cancel() {
-          signal.removeEventListener("abort", stop);
-          channel.close();
-        },
-      }, {highWaterMark: 128});
+      const pending = [];
+      let wake, overflow = false;
+      const stop = () => {
+        channel.close();
+        wake?.();
+      };
+      signal.addEventListener("abort", stop, {once: true});
+      channel.onmessage = ({data}) => {
+        if (pending.length === 128) {
+          overflow = true;
+          return stop();
+        }
+        pending.push(data);
+        wake?.();
+      };
+      try {
+        while (!signal.aborted) {
+          if (overflow) throw Error("OverflowError");
+          if (pending.length) yield pending.shift();
+          else await new Promise(resolve => { wake = resolve; });
+        }
+      } finally {
+        signal.removeEventListener("abort", stop);
+        channel.close();
+      }
     },
     /*}else{*//*}events*/
     destroy() {

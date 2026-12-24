@@ -280,6 +280,7 @@ fn entry(name: &str) -> Option<Entry> {
         "scheduleLocal"
         | "subscribePush"
         | "unsubscribePush"
+        | "pushEvents"
         | "showNotification"
         | "closeNotification"
         | "notificationclick"
@@ -842,7 +843,10 @@ const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shap
 
 /// `@exact/notifications`' names (LLP 1209.003 D1/D2), which a package declares
 /// in `modules/registry/declarations/notifications.json`.
-const NOTIFICATIONS: &str = "On the web and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. Standalone iOS apps can call `subscribePush` and `unsubscribePush` with the `notifications.push` grant and an APNs provisioning profile (LLP 1209.003 D1).";
+const NOTIFICATIONS: &str = "On the web and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
+    Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. \
+    On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
+    With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {

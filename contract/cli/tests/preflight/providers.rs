@@ -886,6 +886,7 @@ component App:
     );
     app.manifest(&manifest);
     check("ios").unwrap();
+    contract::preflight(&app.0, None).unwrap();
     for key in [Value::Null, json!("bad")] {
         if !key.is_null() {
             manifest["config"][pkg]["web.vapidPublicKey"] = key;
@@ -899,6 +900,10 @@ component App:
             "{errors:?}"
         );
     }
+    let errors = contract::preflight(&app.0, None).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.code == "manifest-value" && e.remedy.contains("web.vapidPublicKey")));
     app.write(
         "app.contract",
         r#"use PushEvent, pushEvents from "@exact/notifications"

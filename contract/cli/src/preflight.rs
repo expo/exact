@@ -765,6 +765,27 @@ impl ModuleRequirements {
             }
         }
         let config_path = format!("/config/{}", segment(name));
+        if name == local::NOTIFICATIONS {
+            let key = local::WEB_VAPID;
+            let required =
+                targets.contains(&"web") && self.web_config_keys(&reached).any(|k| k == key);
+            let error = match manifest["config"][name].get(key) {
+                Some(v) if !v.as_str().is_some_and(local::vapid_encoding) => Some("manifest-value"),
+                None if required => Some("manifest-config-missing"),
+                _ => None,
+            };
+            if let Some(code) = error {
+                issues.named(
+                    code,
+                    format!("{config_path}/{}", segment(key)),
+                    key,
+                    format!(
+                        r#"Set config["{name}"]["{key}"] to {}."#,
+                        local::VAPID_FORMAT
+                    ),
+                );
+            }
+        }
         if let Some(config) = manifest["config"][name].as_object() {
             let known: BTreeSet<_> = self
                 .slices
@@ -794,17 +815,10 @@ impl ModuleRequirements {
         let android = targets.is_empty() || targets.contains(&"android");
         for row in self.rows(active_reached.into_iter(), targets) {
             for key in &row.required_config_keys {
-                let value = nonempty(&manifest["config"][name][key]);
                 if name == local::NOTIFICATIONS && key == local::WEB_VAPID {
-                    if targets.contains(&"web") && !value.is_some_and(local::vapid_encoding) {
-                        issues.named(
-                            if value.is_none() { "manifest-config-missing" } else { "manifest-value" },
-                            format!("{config_path}/{}", segment(key)),
-                            key,
-                            format!(r#"Set config["{name}"]["{key}"] to the unpadded base64url VAPID public key (65 bytes, uncompressed P-256)."#),
-                        );
-                    }
-                } else if value.is_none() {
+                    continue;
+                }
+                if nonempty(&manifest["config"][name][key]).is_none() {
                     issues.named(
                         "manifest-config-missing",
                         format!("{config_path}/{}", segment(key)),

@@ -646,6 +646,8 @@ pub fn load(app: &Path, package_id: &str, target: Target) -> Result<ModuleSchema
 }
 
 pub const WEB_VAPID: &str = "web.vapidPublicKey";
+pub const VAPID_FORMAT: &str =
+    "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
 pub const PUSH_EVENTS: &str = "pushEvents";
 
 /// The uncompressed P-256 point is 65 bytes starting with 04. Check the
