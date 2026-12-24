@@ -8,11 +8,11 @@ for(const type of ['compositionstart','compositionend','input','focusout']){
   },true);
 }
 const canMove=n=>n?.hasAttribute('data-exact-editor')&&/*atoms{*/!n._atoms?.plain&&/*}else{*//*}atoms*/!n.readOnly&&!n.disabled&&!n.composing&&!n._eventComposing&&!n._blockComposing;
-function blockEdit(value,start,end,down){
+function blockEdit(value,start,end,target){
   const source=new TextEncoder().encode(value),at=liveReader.prepare(source.length);
   if(!at)return;
   new Uint8Array(liveReader.memory.buffer,at,source.length).set(source);
-  const result=liveReader.move_block(start,end,down);
+  const result=liveReader.move_block(start,end,target);
   if(!result)return;
   const bytes=new DataView(liveReader.memory.buffer,result,liveReader.size());
   const first=bytes.getUint32(0,true),last=bytes.getUint32(4,true);

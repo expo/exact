@@ -353,7 +353,7 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
     const up=page.getByRole('menuitem',{name:'Move block up'}),down=page.getByRole('menuitem',{name:'Move block down'});
     const selected=()=>field.evaluate(n=>n.value.slice(n.selectionStart,n.selectionEnd));
     const model=()=>page.getByTestId('out').textContent();
-    await field.locator('span').first().waitFor();
+    await field.getByText('Weekly review',{exact:true}).waitFor();
     await field.focus();
     await field.evaluate(n=>n.setSelectionRange(0,0));
     await button.waitFor();
@@ -385,18 +385,59 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
     expect(await page.getByRole('status').textContent()).toBe('Moved above Weekly review');
     await page.keyboard.press('ControlOrMeta+z');
     expect(await model()).toBe(source);
+    const drag=async cancel=>{
+      const y=await hover(source.indexOf(plan));
+      const handle=await button.boundingBox();
+      expect(Math.abs(handle.y+handle.height/2-y)).toBeLessThan(3);
+      const gap=await field.evaluate((n,i)=>n.createValueRange(i,i+1).getBoundingClientRect().top-6,source.indexOf(note));
+      await page.mouse.move(handle.x+10,handle.y+10);
+      await page.mouse.down();
+      await page.mouse.move(cancel==='outside'?490:80,gap,{steps:5});
+      if(!cancel){
+        const lift=page.locator(':popover-open [aria-hidden=true]').filter({hasText:plan});
+        expect((await lift.boundingBox()).x).toBeGreaterThan(80);
+        const line=page.locator(':popover-open [aria-hidden=true]:empty');
+        expect(Math.abs((await line.boundingBox()).y-gap)).toBeLessThan(8);
+      }
+      if(cancel==='escape')await page.keyboard.press('Escape');
+      await page.mouse.up();
+    };
+    await field.evaluate(n=>{
+      n.edits=0;
+      n.addEventListener('input',()=>n.edits++);
+    });
+    for(const cancel of ['escape','outside']){
+      await drag(cancel);
+      expect(await model()).toBe(source);
+      expect(await field.evaluate(n=>n.edits)).toBe(0);
+    }
+    await drag();
+    expect(await model()).toBe([title,plan,note].join('\n\n'));
+    expect(await field.evaluate(n=>n.edits)).toBe(1);
+    expect(await selected()).toBe(plan);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await model()).toBe(source);
+    await hover(3);
+    await button.click();
+    await down.click();
+    expect(await model()).toBe([note,title,plan].join('\n\n'));
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await model()).toBe(source);
     await field.dispatchEvent('compositionstart',{data:'あ'});
     await hover(source.indexOf(plan));
     expect(await button.isVisible()).toBe(false);
     await field.dispatchEvent('compositionend',{data:''});
     expect(await model()).toBe(source);
-    for(const block of ['- one\n- two','> first\n> second','```\ncode\n```']){
-      await field.evaluate(n=>n.select());
+    const paste=async text=>{
       await field.evaluate((n,s)=>{
+        n.select();
         const clipboardData=new DataTransfer();
         clipboardData.setData('text/plain',s);
         n.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
-      },title+'\n\n'+block);
+      },text);
+    };
+    for(const block of ['- one\n- two','> first\n> second','```\ncode\n```']){
+      await paste(title+'\n\n'+block);
       await hover(title.length+2+block.indexOf('\n')+1);
       await button.click();
       expect(await selected()).toBe(block);
@@ -406,10 +447,25 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
       await page.keyboard.press('ControlOrMeta+z');
       expect(await model()).toBe(title+'\n\n'+block);
     }
+    const rows=[title,...Array.from({length:18},(_,i)=>'Entry '+i)];
+    await paste(rows.join('\n\n'));
+    await field.evaluate(n=>{n.scrollTop=0;n.setSelectionRange(0,0)});
+    await hover(3);
+    await button.hover();
+    await page.mouse.down();
+    await page.mouse.move(70,220);
+    await page.waitForFunction(()=>{
+      const n=document.querySelector('[aria-label=Draft]');
+      return n.scrollTop+n.clientHeight>=n.scrollHeight;
+    });
+    await page.mouse.up();
+    expect(await model()).toBe([...rows.slice(1),title].join('\n\n'));
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await model()).toBe(rows.join('\n\n'));
     const mobile=await browser.newPage({isMobile:true,hasTouch:true});
     await mobile.goto(server.url);
     const draft=mobile.getByLabel('Draft');
-    await draft.locator('span').first().waitFor();
+    await draft.getByText('Weekly review',{exact:true}).waitFor();
     const [x,y]=await draft.evaluate(n=>{
       const box=n.createValueRange(3,4).getBoundingClientRect();
       return [box.left+1,box.top+4];

@@ -170,9 +170,14 @@ pub extern "C" fn tables() -> *const u8 {
 
 #[cfg(moves)]
 #[no_mangle]
-pub extern "C" fn move_block(start: u32, end: u32, down: bool) -> *const u8 {
+pub extern "C" fn move_block(start: u32, end: u32, target: u32) -> *const u8 {
     use exact_markdown::{BlockMove, Range};
-    let direction = if down { BlockMove::Down } else { BlockMove::Up };
+    let direction = match target {
+        0 => BlockMove::Up,
+        #[cfg(handles)]
+        n if n >= 2 => BlockMove::ToGap(n as usize - 2),
+        _ => BlockMove::Down,
+    };
     INPUT.with_borrow(|bytes| {
         let Some(edit) = std::str::from_utf8(bytes)
             .ok()

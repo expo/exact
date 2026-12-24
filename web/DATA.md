@@ -269,6 +269,8 @@ Use `textarea markup="markdown"` for source edits. The field's `selectionchange`
 
 To give the web field a block menu, add `-exact-block-handles=true`. The field uses the styled editor automatically. With a mouse or trackpad, hover over a block to see its handle beside the first line. With a keyboard, place the caret in the block and press Tab to reach the handle. Press Enter to select the whole block and open the menu. Use the arrow keys to choose **Move block up** or **Move block down**, then press Enter. Escape closes the menu. The field announces the new position. Touch screens keep the usual text selection gestures and show no handle.
 
+You can also drag the handle to a line between blocks. Hold the pointer near the top or bottom of the field to scroll. Drop inside the same field to move the block. Each changed join has one blank line. Press Escape or release outside the field to cancel.
+
 To move one block in a focused, writable field on the web, call `format("draft", "moveBlockUp")` or `format("draft", "moveBlockDown")`. Write the command as a string literal so the publisher includes block moves only when needed. Your app chooses the keys. This example uses Control+Shift+Up and Control+Shift+Down.
 
 ```contract
@@ -286,7 +288,7 @@ component App:
     textarea id="draft" aria-label="Draft" bind=body markup="markdown" -exact-block-handles=true keydown=reorder
 ```
 
-The block containing the caret or selection trades places with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
+Each shortcut or menu action swaps the block containing the caret or selection with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 

@@ -75,7 +75,7 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         name: crate::dataset::BLOCK_HANDLES,
         accepts: "a literal `true` or `false`",
         only: r#"a `textarea` with `markup="markdown"` on web"#,
-        note: "Show a handle beside the current block to move it up or down. Off by default.",
+        note: "Drag the current block by its handle or open the handle menu to move it up or down. Off by default.",
     },
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
