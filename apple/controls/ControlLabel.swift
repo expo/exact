@@ -1,5 +1,10 @@
 import UIKit
 
+// Without appearance support the base tier omits boxes, including a label around a plain field.
+@MainActor func hasControlLabel(_ view: SessionView, _ node: ExactSceneNode) -> Bool {
+  node.kind == SceneKind.box.rawValue && selectedViewType(view, node) != nil
+}
+
 /// A direct hit goes to the nested control. Only the rest of the label forwards a tap.
 final class SceneControlLabel: SceneControlBase {
   override init(frame: CGRect) {
