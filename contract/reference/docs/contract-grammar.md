@@ -156,7 +156,7 @@ Compiler intrinsics and special forms additionally include:
 | `empty(field=value, …)` | Resource placeholder's zero record with overrides | `resource days = loadDays() as shape Days else empty()` shows `Days`' zero until the answer |
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
 | `DeclaredShape(field=value, …)` | Construct a record. Omitted fields take their declared defaults, such as `ml: number = 0`. | `Day(key="mon", ml=0)` is a `Day` |
-| `base with { field: value, … }` | Update a record. In one block of an action, including the actions it calls, `d = d with { … }` updates to a state `d` combine if none changes or reads a field that an earlier assignment changed. | `d with { ml: d.ml + 250 }` is `d` with `ml` changed |
+| `base with { field: value, … }` | Update a record. In one block of an action, including the actions it calls, `d = d with { … }` updates of one state `d` combine if no later one reads the whole record, or reads or changes a field that an earlier one changed. | `d with { ml: d.ml + 250 }` is `d` with `ml` changed |
 | `pendingMore(feed)` | Boolean. A resource with `pages` is loading a page after the first. `pending` covers the first page. | `pendingMore(feed)` is `true` from `more feed` until its reply |
 | `failedMore(feed)` | Boolean. The request for a page after the first failed. Earlier pages stay. `retry` asks for the page again. | `failedMore(feed)` is `true` once the second page fails |
 | `failureMore(feed)` | `Failure?`. Gives the error for a failed request for a later page. Use `failure(feed)` for the first page. | `match failureMore(feed)` with `case some(f)` reads `f.code` |
