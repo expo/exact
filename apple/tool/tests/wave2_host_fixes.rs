@@ -196,7 +196,8 @@ const ACCESS_OBS_HARNESS: &str = include_str!("accessibility/LiveRegion.swift");
 #[test]
 fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     let obs_src = fs::read_to_string(repo_root().join("apple/swift/Observation.swift")).unwrap();
-    let acc_src = fs::read_to_string(repo_root().join("apple/swift/Accessibility.swift")).unwrap();
+    let acc_src =
+        fs::read_to_string(repo_root().join("apple/accessibility/Accessibility.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let obs_path = tmp.path().join("Observation.swift");
     let acc_path = tmp.path().join("Accessibility.swift");
@@ -692,13 +693,14 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     fs::write(&harness_path, STYLE_CORNER_CLIP_HARNESS).unwrap();
     let modes = &["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"];
     let visibility = repo_root().join("apple/development/Visibility.swift");
+    let label = repo_root().join("apple/controls/ControlLabel.swift");
     let snap = tmp.path().join("Snap.swift");
     let reveal = tmp.path().join("Reveal.swift");
     fs::write(&snap, include_str!("../../swift/Snap.swift")).unwrap();
     fs::write(&reveal, include_str!("../../swift/Reveal.swift")).unwrap();
     let compile = |style: &Path, out: &Path| {
         compile_swift(
-            &[style, &visibility, &harness_path, &snap, &reveal],
+            &[style, &visibility, &label, &harness_path, &snap, &reveal],
             modes,
             out,
         );
@@ -936,7 +938,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&harness_path, &harness).unwrap();
     let badge_path = swift.join("ChromeBadge.swift");
     let support = [
-        "ArrangementBar.swift",
+        "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",
         "LeadingTitle.swift",
         "Control.swift",
@@ -1062,10 +1064,10 @@ extension SessionView {{
         &applier[search..after]
     );
     // Exercise the mounted child without requiring the arrangement container SDK.
-    let arrangement = include_str!("../../swift/ArrangementHost.swift");
+    let arrangement = include_str!("../../panes/ArrangementHost.swift");
     let pane = arrangement.find("func reportArrangedOwners(").unwrap();
     let end = arrangement[pane..].find("@available(iOS 27.1, *)").unwrap() + pane;
-    let sidebar = include_str!("../../swift/TabSidebar.swift");
+    let sidebar = include_str!("../../panes/TabSidebar.swift");
     let report = sidebar.find("@MainActor func reportTabOwners(").unwrap();
     let text = format!(
         r#"{text}
@@ -1084,7 +1086,7 @@ extension SessionView {{
 }}
 {}
 "#,
-        include_str!("../../swift/ContentPane.swift"),
+        include_str!("../../panes/ContentPane.swift"),
         &arrangement[pane..end],
         &sidebar[report..]
     );
@@ -1302,7 +1304,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     let harness = repo_root().join("apple/tool/tests/appearance/GroupedLineProbe.swift");
     let source = source
         + "\n"
-        + &fs::read_to_string(repo_root().join("apple/swift/SidebarList.swift")).unwrap();
+        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap();
     let file = tmp.path().join("Lines.swift");
     let sim = acquire_simulator();
     for (name, before, after) in [
@@ -1379,7 +1381,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
 #[test]
 fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let root = repo_root();
-    let source = root.join("apple/swift/ArrangementBar.swift");
+    let source = root.join("apple/panes/ArrangementBar.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("arrangement");
