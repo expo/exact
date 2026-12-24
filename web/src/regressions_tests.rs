@@ -1083,7 +1083,7 @@ pub(crate) const DECIMAL_COUNTER: &str = r#"component App:
       button "Add" press=increment testId="run"
 "#;
 
-mod math;
+pub(crate) mod math_tests;
 #[path = "number_format_tests.rs"]
 mod number_format;
 
