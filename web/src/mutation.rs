@@ -846,6 +846,17 @@ pub(crate) fn script(
     js.push_str(crate::wall_time::elements(plan));
     // A stream callback may be the only reader of a derive.
     crate::live_replies::emit(plan, census, &mut js);
+    // Timers and stream callbacks can be the only callers of a field command.
+    let commands = crate::commands::selected(plan);
+    if commands.fields {
+        runtime.patch(
+            "/*field-command*/",
+            pick(
+                commands.field_command.get(),
+                include_str!("field-command.js"),
+            ),
+        )?;
+    }
     let has_derives = !plan.facts.derive_functions.borrow().is_empty()
         || (plan.facts.tx_split && !plan.derives.is_empty());
     // A derive can run before the transaction body. Define its helpers beside it.
