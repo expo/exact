@@ -634,6 +634,7 @@ pub(super) fn route_turn(
     }
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
+    let hold = crate::output::hold_pages(plan);
     runtime.patch(prepare_hook, gates)?;
     if blur && (!local || !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan))
     {
@@ -695,7 +696,7 @@ pub(super) fn route_turn(
         ("return {slots:read(),", snapshot),
         (
             "function commitView(){patch(r,prepared);}",
-            &format!("{paint}function commitView(){{{commit}}}"),
+            &format!("{paint}function commitView(){{{hold}{commit}}}"),
         ),
         (
             "restore(saved.slots);",
@@ -778,6 +779,41 @@ pub(super) fn trim(
         )
         .unwrap_or(runtime))
     }
+}
+
+/// What a turn does for the guards: ask them after its writes, and undo their notes if it is refused.
+pub(super) fn guarded_turn(plan: &Plan) -> [(&'static str, String); 6] {
+    let guards = !plan.route_guards.is_empty();
+    let settled = guards && plan.route_hold_slot().is_some();
+    let fence = guards && crate::routes::operations(plan).reset;
+    // A field can cancel an outer reset. Compare each tentative router
+    // with the last published one before guards read its generation.
+    let retained = if crate::routes::expanded(plan) {
+        "nav.tabs.some(([,stack])=>stack.some(e=>e[0]<next))"
+    } else {
+        "nav.stack.some(e=>e[0]<next)"
+    };
+    let mut enforce = String::new();
+    enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained})routeFenceNext=null;}}"));
+    enforce.push_if(guards, "routeGuardEnforce();");
+    let code = |on, code: &str| pick(on, code).to_owned();
+    [
+        ("/*guard.enforce*/", enforce),
+        (
+            "/*guard.settled*/",
+            code(settled, "routeSettled.add(entry.resource);"),
+        ),
+        ("/*guard.save*/", code(fence, "fence:routeFenceNext,")),
+        (
+            "/*guard.restore*/",
+            code(fence, "routeFenceNext=saved.fence;"),
+        ),
+        ("/*hold.save*/", code(settled, "holding:routeHolding,")),
+        (
+            "/*hold.restore*/",
+            code(settled, "routeHolding=saved.holding;"),
+        ),
+    ]
 }
 
 /// Match only the original source. At the same position a complete hook wins over its prefix.

@@ -1,5 +1,6 @@
 //! Bounded mail workload for the production AppKit presenter (LLP 1252).
 mod bar;
+mod blank;
 pub(super) mod clipboard;
 mod dialog;
 mod load;
@@ -766,6 +767,17 @@ fn exercise_headers(worker: bool) {
         "Headers",
         include_str!("headers.contract"),
         include_str!("HeadersWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "measures Latin and Hangul labels in an AppKit window"]
+fn explicit_line_height_across_fallback_fonts() {
+    exercise_list_fixture(
+        false,
+        "Fallback",
+        include_str!("fallback.contract"),
+        include_str!("FallbackWindow.swift"),
     );
 }
 

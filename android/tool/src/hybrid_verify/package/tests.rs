@@ -938,6 +938,16 @@ fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
 }
 
 #[test]
+fn a_button_that_names_its_titles_selects_their_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {
+        let plan = hello_plan(dir.path(), &format!(r#"button "Show"{titles}"#));
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_sizing_titles"), selected);
+    }
+}
+
+#[test]
 fn caret_selects_the_scope_and_cursor_but_only_a_role_needs_the_palette() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -1199,10 +1209,12 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
 }
 
 #[test]
-fn only_images_missing_an_axis_select_natural_size_reporting() {
+fn images_select_natural_size_reporting_only_when_layout_needs_it() {
     let dir = tempfile::tempdir().unwrap();
     for (dimensions, needs_size) in [
         ("width=150 height=36", false),
+        ("width=150 height=36 min-width=20 max-height=90", false),
+        (r#"width=80 height=36 min-width="max-content""#, true),
         (r#"width=150 height=36 aspect-ratio="0 / 1""#, false),
         ("height=36 aspect-ratio=2", false),
         (r#"height=36 aspect-ratio="2 / 1""#, false),
@@ -1319,10 +1331,32 @@ component Logo(width: number):
 }
 
 #[test]
+fn fixed_images_skip_natural_sizes_for_length_bounds() {
+    let plan = contract::compile(
+        r#"component App:
+  state w = 100
+  state gap = 2
+  view:
+    column:
+      image "assets/logo.png" width=150 height=36 max-width=`${w}px`
+      image "assets/logo.png" width=150 height=36 min-width=`calc(50% - ${gap}px)`
+      image "assets/logo.png" width=150 height=36 min-height=(w > 10 ? w + 1 : w * 2)
+      image "assets/logo.png" width=150 height=36 max-height=(w > 10 ? `${w}px` : "none")
+"#,
+    )
+    .unwrap();
+    assert!(!Features::for_plan(&plan)
+        .link_flags
+        .contains(&"--cfg=exact_android_image_sizes"));
+}
+
+#[test]
 fn image_sizing_can_become_automatic() {
     for style in [
         r#"width=(fixed ? 150 : "AUTO")"#,
         "aspect-ratio=(fixed ? 2 : 0)",
+        r#"width=100 max-height=(fixed ? "fit-content" : "none")"#,
+        r#"width=100 min-width=`${fixed ? "min" : "max"}-content`"#,
     ] {
         let plan = contract::compile(&format!(
             r#"component App:

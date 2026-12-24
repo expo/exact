@@ -753,10 +753,9 @@ fn an_edit_does_not_go_past_a_box_that_may_keep_its_height() {
     }
 }
 
-/// Before a box is laid out again, the check of the boxes in it goes into those that changed.
-/// The earlier layout of the others is enough, at every level.
+/// A box is checked only when it is laid out again, so an edit leaves the others unchecked.
 #[test]
-fn an_edit_does_not_look_into_the_items_beside_the_changed_one() {
+fn an_edit_does_not_check_the_items_beside_the_changed_one() {
     let column = BoxStyle {
         flex_direction: FlexDirection::Column,
         size: [LengthValue::Auto; 2],
@@ -783,9 +782,9 @@ fn an_edit_does_not_look_into_the_items_beside_the_changed_one() {
         flush(&mut job, root, true);
     }
     let gen = job.tree().natural_gen().unwrap();
-    // The mark a check leaves on a container it went into.
-    let looked = items.map(|(inner, _)| job.arena().natural_flag(inner, gen, 3).is_some());
-    assert_eq!(looked, [false, true, false]);
+    // The mark a check leaves on a container.
+    let checked = items.map(|(inner, _)| job.arena().natural_flag(inner, gen, 3).is_some());
+    assert_eq!(checked, [false, true, false]);
 }
 
 /// The rows a column saved answer only at the width they were laid out at.
@@ -927,4 +926,43 @@ fn an_edit_makes_no_resize_after_the_next_dearer() {
     let (edited, plain) = (asked(true), asked(false));
     assert!(edited[0] >= 40, "{plain:?} {edited:?}");
     assert_eq!(edited[1..], plain[1..]);
+}
+
+/// A line is at least zero high (CSS Flexbox 1 §9.4 step 8), also when an edit leaves its only item
+/// a margin that takes more than its height.
+#[test]
+fn a_line_of_an_item_with_a_negative_margin_is_not_below_zero_after_an_edit() {
+    let row = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        size: [LengthValue::Px(100.), LengthValue::Auto],
+        ..container()
+    };
+    let mut item = BoxStyle {
+        display: Display::Block,
+        size: [LengthValue::Px(100.), LengthValue::Auto],
+        ..Default::default()
+    };
+    item.margin[2] = LengthValue::Px(-20.);
+    let hidden = BoxStyle {
+        display: Display::None,
+        ..Default::default()
+    };
+    let build = |child: BoxStyle| {
+        let line = BoxStyle {
+            size: [LengthValue::Px(100.), LengthValue::Px(40.)],
+            ..block()
+        };
+        // A row of 16 items or more is patched.
+        let (mut tree, root) = flat(row.clone(), &vec![line.clone(); 16]);
+        let held = tree.insert(Some(root), item.clone());
+        let child = tree.insert(Some(held), child);
+        tree.insert(Some(root), line);
+        (tree, root, held, child)
+    };
+    let (tree, root, held, child) = build(sized(30.));
+    let edited = relaid(tree, root, &[(child, hidden.clone())]);
+    let (tree, root, ..) = build(hidden);
+    assert_eq!(edited, relaid(tree, root, &[]));
+    let shape = edited.iter().find(|(node, ..)| *node == held).unwrap();
+    assert_eq!(shape.1.height, px(20.));
 }

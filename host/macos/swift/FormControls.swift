@@ -12,8 +12,9 @@ import AppKit
     session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
   let change =
     !emitChange
-    || postAppNativeEvent(
-      session, target, SceneNativeEvent.controlchange.rawValue, value, snapshot)
+    || postAppNativeEventWithRequest(
+      session, target, SceneNativeEvent.controlchange.rawValue,
+      macTracksSelectPicks ? UInt64(node.kind) : 0, value, snapshot)
   host.take()
   return input && change
 }
@@ -91,7 +92,10 @@ class MacFormView: NSView, MacFormControl {
   }
 
   private func applyValue(_ snapshot: Snapshot, _ id: UInt32) {
-    if let select = self as? SceneSelectView { return select.updateChoices(snapshot) }
+    if let select = self as? SceneSelectView {
+      if host?.selectPicks.contains(id) == false { select.updateChoices(snapshot) }
+      return
+    }
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     let flags = row?.flags ?? 0
     if let range = self as? SceneRangeView {
@@ -187,6 +191,7 @@ class SceneSelectView: MacFormView {
     guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled,
       accepts(choices[index])
     else { return }
+    host?.selectPicks.insert(nodeId)
     send(choices[index].value)
   }
 }

@@ -118,17 +118,9 @@ extension SessionView {
     defer { batchRecycleAllowed = nil }
     let recyclePlan = prepareMacRowRecycle(snapshot, revision, removed)
     // Send leave while the retiring hover target still belongs to the displayed revision.
-    if let hov = hoveredNode, let session, let hNode = snapshot.node(hov),
-      (hNode.flags & SceneFlag.nativeHover) != 0,
-      (hNode.flags & SceneFlag.disabled) == 0, !snapshot.inert(hov)
-    {
-      let removedInWhole = whole && !revision.nodes.contains(where: { $0.node == hov })
-      if removed.contains(hov) || appRowRecycleContainsOld(recyclePlan, hov) || removedInWhole {
-        hoveredNode = nil
-        let hTarget = ExactSceneTarget(
-          revision: snapshot.header.revision, node: hov, generation: hNode.generation)
-        _ = postAppNativeEvent(session, hTarget, 8, "", snapshot)
-      }
+    leaveHover { hov in
+      removed.contains(hov) || appRowRecycleContainsOld(recyclePlan, hov)
+        || (whole && !revision.nodes.contains { $0.node == hov })
     }
     var transitions = MacTransitions(self, snapshot, revision)
     var focusTopologyChanged = whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
@@ -144,6 +136,7 @@ extension SessionView {
     var motion = MacDocumentMotion()
     var extentTriggers = Set<UInt32>()
     var scrollExtentDirty = Set<UInt32>()
+    var readers: [() -> Void] = []
     let grid = PixelGrid(scale: textScale)
     let newScale = grid.scale != placementScale
     let hasSurfaces = routeOwners.hasMounts || appHasDialogSurfaces(self)
@@ -204,6 +197,12 @@ extension SessionView {
               != (row.x, row.y, row.width, row.height, row.flags & SceneFlag.scrolls)
           }) ?? true {
             extentTriggers.insert(row.node)
+            if row.kind == SceneKind.scroll.rawValue, before?.width != row.width,
+              before?.generation == row.generation,
+              let restore = (views[row.node] as? MacResizeReader)?.captureReader()
+            {
+              readers.append(restore)
+            }
           }
         }
         var sameChildren = before != nil
@@ -306,7 +305,6 @@ extension SessionView {
     var toDetach: [NSView] = []
     toDetach.reserveCapacity(batchSize)
     for id in retiring.reversed() {
-      if hoveredNode == id { hoveredNode = nil }
       if fieldFocus?.node == id { fieldFocus = nil }
       retireAppBoxShadow(self, id)
       guard let view = retireView(id, detach: !batchRetire, recycle: recycle) else { continue }
@@ -372,6 +370,7 @@ extension SessionView {
       for row in revision.clips { extentTriggers.insert(row.node) }
       if !extentTriggers.isEmpty { markScrollAncestors(extentTriggers) }
       addGlyphTextTouched(&set, revision)
+      addMacEditorKeepers(&set, revision)
       addVectorTouched(&set, revision, snapshot)
       includeMacOwners(&set, &placementSet, parent: snapshot.parent, node: snapshot.node)
       // Even unchanged frames depend on the absolute pixel grid. A fractional
@@ -632,7 +631,8 @@ extension SessionView {
     }
     syncMacTabs(self, snapshot, placementIds)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
-    positions.apply(self, revision, touched)
+    if macosHasScroll { for restore in readers { restore() } }
+    positions.apply(self, revision, touched, mounted: newlyMountedIds)
     drainMacWorldCommands(self)
 
     applyMacAutofocus(newlyMountedIds, in: snapshot, notifyEngine: true, revision: revision)

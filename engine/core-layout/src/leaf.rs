@@ -7,7 +7,7 @@ use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
-        MeasureFont, Measurement, OwnedTextRun, TextSource,
+        MeasureFont, Measurement, OwnedTextRun, TextSource, SIZING_TITLES,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -18,6 +18,8 @@ use exact_layout::*;
 pub(super) mod button;
 mod reservation;
 pub(crate) use reservation::auto_ratio;
+#[cfg(exact_button_metrics)]
+pub(crate) use reservation::uncaptured;
 #[cfg(exact_select_control)]
 mod select;
 mod width_cache;
@@ -155,7 +157,10 @@ impl CoreLeaf {
                     (def_w, def_h)
                 };
                 if let Some(chrome) = self.button_chrome() {
-                    let label = self.text.trim();
+                    let mut label = self.text.trim();
+                    if SIZING_TITLES && label.is_empty() {
+                        label = self.sizing_titles().next().unwrap_or("");
+                    }
                     if !label.is_empty() {
                         let measurer = self.measurer.borrow();
                         if let Ok((measured, pts)) = measurer.unwrapped(label, font, i32::MAX) {
@@ -164,6 +169,10 @@ impl CoreLeaf {
                             if let Some([exact_w, exact_h, _]) = pts {
                                 text_w = text_w.max(points(exact_w));
                                 text_h = text_h.max(points(exact_h));
+                            }
+                            if SIZING_TITLES {
+                                let size = [&mut text_w, &mut text_h];
+                                self.fit_sizing_titles(&measurer, font, size);
                             }
                             // Native titles round outward. A fractional button can round
                             // inward on the pixel grid and wrap even a single short word.
@@ -733,26 +742,22 @@ pub(crate) fn enable_typography(driver: &mut super::CoreLayoutDriver) {
 
 impl super::CoreLayoutDriver {
     fn is_fixed_text(&self, meta: &super::NodeMeta, changed: &DriverText, had_runs: bool) -> bool {
-        let definite = |v: exact_core::style_ir::StyleValue| {
-            matches!(
-                v,
-                exact_core::style_ir::StyleValue::Length(_)
-                    | exact_core::style_ir::StyleValue::Points(_)
-            )
-        };
+        use exact_core::style_ir::{Align, StyleValue};
+        let definite = |v| matches!(v, StyleValue::Length(_) | StyleValue::Points(_));
         !had_runs
             && meta.kind == LayoutKind::Text
             && meta.key.is_some()
             && definite(meta.style.width)
             && definite(meta.style.height)
+            && !meta.style.has_intrinsic_bounds()
             && meta.style.shrink() == 0.0
-            && meta.style.flex_basis == exact_core::style_ir::StyleValue::Auto
+            && meta.style.flex_basis == StyleValue::Auto
             && meta.style.align_self == 0
             // Text that shows past its box extends the scroller around it.
             && !meta.style.overflow.contains(&0)
             // A baseline-aligned parent can read a different baseline at the same size.
             && !meta.parent.and_then(|p| self.nodes.find(&super::slot_key(p)))
-                .is_some_and(|pm| pm.style.align == exact_core::style_ir::Align::Baseline)
+                .is_some_and(|pm| pm.style.align == Align::Baseline)
             && !meta.text.is_empty()
             && !changed.is_empty()
             && !meta.text.contains('\n')

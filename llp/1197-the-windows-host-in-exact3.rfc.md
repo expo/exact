@@ -27,7 +27,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Display stills.** The optional `screen-capture` link exposes
   [the Windows provider](../modules/packages/screen-capture/src/capture.rs)
   to Rust hosts under LLP 1172.008.000. Before arming a capture action,
-  call `Consent::request` with the session's grants. Require `native.module`
+  call `Consent::request` with the session's grants and the window that
+  asks, which then owns the question. Require `native.module`
   for `screen-capture` with `captureScreens` and ask for one capture of all
   displays. Drop unused consent on session teardown. The action consumes
   consent and checks the current grants. The worker samples the physical
@@ -89,11 +90,30 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   This keeps all three in client pixels at any scale. A disabled button keeps
   its place because Windows still draws it. Exclude the area from each blit,
   so a frame of any size leaves it clear, and give the window frame behind it
-  the colour of the page beside it. Windows handles the buttons first, and the
-  resize edge if the window can be resized. Blank space in the remaining band
-  moves the window when none of the buttons this window last displayed is
-  under the pointer. A window without a caption, as in full screen, gives the
-  page its whole client area. Check the [native window](../host/windows/tests/titlebar.rs)
+  the colour of the opaque page beside it. During a drag, anchor both the
+  cutout and the hit rectangles to the live right edge. Keep the full
+  measurement so a narrow window can grow again. Clip the visible area
+  and hits to the client. Measure again on a DPI change, on maximize or
+  restore and when the drag ends. When the buttons span the whole client,
+  leave the caption colour to Windows. On a change
+  to high contrast, restore the [system caption colour](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute)
+  without waiting for another frame. Restore the page colour when it ends.
+
+  Local Chat uses an opaque page. A presenter that shares the system
+  backdrop can set the panel and toolbar margins with `TitleBar::set_margins`
+  and name the second box with `Labels::toolbar`. Reapply both margins on
+  activation. Sample the top row beside the buttons and, with a left
+  margin, the top-left pixel. If either sample is less than fully opaque,
+  use the system colour and the current scheme. Apply the scheme on the
+  first update even if the preview set a different one. A presenter can
+  also return the caption to Windows with
+  `Cutout::reset_tint`. [Check the colour and margin transitions](../host/windows/tests/window/caption.rs).
+
+  Windows handles the buttons first and the resize edge if the window
+  can be resized. Blank space in the remaining band moves the window
+  when none of the buttons this window last displayed is under the pointer.
+  A window without a caption, as in full screen, gives the page its whole
+  client area. Check the [native window](../host/windows/tests/titlebar.rs)
   against what Windows reports before the frame is extended, then maximize
   and restore a page.
 - **Window title.** Admit one permanent `head` with only a title
@@ -5079,7 +5099,10 @@ dismissal against the picker window itself.
     for the original field, selection and revision outside composition.
     [Check cancellation, a stale selection, navigation and undo](../host/windows/form/tests/desktop/actions.rs).
   - On the first plain Enter in a Markdown list item, apply the
-    shared newline command to the current line alone. Split a
+    shared newline command to the block around the line, as the line
+    alone does not tell a list from a paragraph. In a long block, begin
+    at the first line within 4,096 bytes that must start a quote, a list
+    item or another block. Split a
     nonempty item or continue the list at the end. Keep the first
     task's state and start the second unchecked. Join changes to
     inline markers and the list prefix in one replacement. Use a
@@ -5087,7 +5110,7 @@ dismissal against the picker window itself.
     would fall away from the end of the replacement. Leave later
     lines untouched. An empty item loses its prefix at the end. Keep the change
     and caret movement in one undo step. Skip fenced code and tables.
-    [Bound the input](../host/windows/editor/tests/markdown.rs) to
+    [Bound the line](../host/windows/editor/tests/markdown.rs) to
     4,096 UTF-8 bytes before copying, excluding the line ending.
     Keep literal breaks for Shift+Enter, key repeats, selections,
     longer lines and a continuation that exceeds the field limit.
@@ -6701,7 +6724,9 @@ requests focus but does not make a row focusable.
 Follow component calls and slot fills. Require one path from the candidate
 to the page without a literal `aria-hidden=true` and, unless
 `Sources::SCROLL_BUTTONS` is set, outside scroll regions and lists.
-Admission leaves open bindings, inert subtrees and layout to presentation.
+Refuse a candidate with a literal `inert=true` or `display="none"` of its own.
+Admission leaves open bindings, inert or undisplayed containers and layout to
+presentation.
 A loose plan or a focused shortcut alone cannot reserve a key. The general
 package import and generated selection remain open under LLP 1172.008.000.
 

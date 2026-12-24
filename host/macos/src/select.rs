@@ -48,6 +48,7 @@ macro_rules! selection_flags {
             pub(crate) workspace_columns: Vec<String>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
+            pub route_dividers: Vec<(u32, u32, u32, u32)>,
             pub route_heights: Vec<(u32, String)>,
             pub form_widths: Vec<(u32, f64)>,
             pub reader_loads: Vec<usize>,
@@ -87,6 +88,20 @@ macro_rules! selection_flags {
         }
 
         impl SelectedPlan {
+            /// Add all the shared development host has. An app that needs more than that
+            /// host then keeps the host it builds when an edit uses another feature.
+            pub(crate) fn widen(&mut self, minimum_os: &str) {
+                let host = dynamic_dev_selection(minimum_os);
+                $(self.$flag |= host.$flag;)*
+                $(self.archive_plan.$core |= host.archive_plan.$core;)*
+                self.archive_plan.app_http |= self.archive_plan.ibex_carrier;
+                self.archive_plan.catalogue = host.archive_plan.catalogue;
+                self.archive_plan.piece = host.archive_plan.piece;
+                self.image_events = host.image_events;
+                self.captured = host.captured;
+                self.no_std = false;
+            }
+
             fn from_plan(
                 $plan: &Plan, $config: &MacosAppConfig, $release: bool, $views: bool, $modules: bool,
             ) -> Self {
@@ -148,6 +163,7 @@ macro_rules! selection_flags {
                 add("store", mac_store.is_some() || mac_store_package.is_some() || !mac_store_sources.is_empty());
                 add("launch", !self.launch.is_empty());
                 add("tooltip_delays", self.archive_plan.interest && self.tooltip_delays != [None; 2]);
+                add("route_dividers", !self.route_dividers.is_empty());
                 add("route_heights", !self.route_heights.is_empty() || !self.form_widths.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
                     || !self.reader_messages.is_empty() || !self.reader_closes.is_empty());
@@ -180,8 +196,9 @@ selection_flags! {
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
-        field_length: false,
+        field_length: true,
         popover_side: true from selection::mac_popover_side(plan),
+        mac_split_resize: false,
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
@@ -218,6 +235,7 @@ selection_flags! {
         slider_text: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
+        sizing_titles: true from exact_core_plan::sizing_titles(plan),
         date_picker: true derived(base.day_picker || base.time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
@@ -227,14 +245,14 @@ selection_flags! {
         section_reorder: false,
         localized: false from plan.locale.is_some(),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
-        bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
+        bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
-        root_settings: false from plan.root_settings_required(),
+        root_settings: true from plan.root_settings_required(),
         watch_state: false,
-        shared_settings: false derived(base.multi_window && base.archive_plan.root_settings),
+        shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
     }
     swift(plan, config, release, local_views, app_modules) deriving_from base {
@@ -387,11 +405,11 @@ selection_flags! {
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         transitions: true,
         layout_transitions: true,
-        hover: true [input] from handles(plan, &[Hover]),
+        hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),
         pointer: true [input],
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
-        mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.takes_mouse_record()),
+        mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
         context_events: true => "macContextEvents" from plan.takes_event_record(Contextmenu, 0),
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout]),
         field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Focus, Blur])),
@@ -606,6 +624,12 @@ pub(crate) fn select_with_modules(
         images,
     );
 
+    s.route_dividers.extend(
+        plan.route_splits
+            .iter()
+            .filter(|r| r.max_pane > r.min_pane)
+            .map(|r| (r.route.0 + 1, r.width, r.min_pane, r.max_pane)),
+    );
     s.archive_plan = CoreArchivePlan {
         target: macos_target_triple().to_owned(),
         deployment_target: Some(config.minimum_os.clone()),
@@ -613,7 +637,9 @@ pub(crate) fn select_with_modules(
         piece: piece.to_owned(),
         gestures: reorder,
         selection_events: selection_input,
-        host_requires_std: selection_input || needs.standard_library,
+        host_requires_std: selection_input
+            || needs.standard_library
+            || !s.route_dividers.is_empty(),
         mac_store: config.store.then(|| "store.rs".into()),
         mac_store_sources: if config.store && config.store_sources.is_empty() {
             exact_core_plan::app_sources(plan)
@@ -659,6 +685,7 @@ pub(crate) fn select_with_modules(
                 && exact_core_plan::any_command(plan, |name, _| {
                     matches!(name, "focus" | "blur" | "setRangeText")
                 })));
+    s.archive_plan.mac_split_resize = s.worker_engine && !s.route_dividers.is_empty();
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
     s.archive_plan.mac_reader = s.worker_engine && s.webview;
 

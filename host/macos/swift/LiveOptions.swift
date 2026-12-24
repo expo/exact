@@ -28,9 +28,10 @@ final class LiveSelectView: SceneSelectView, NSMenuDelegate {
 
   @objc private func settle() {
     opened = nil
-    guard held, let snapshot = host?.snapshot else { return }
+    guard held, let host, let snapshot = host.snapshot else { return }
     held = false
-    updateChoices(snapshot)
+    // The options follow when a choice on its way to the worker has arrived.
+    if !host.selectPicks.contains(nodeId) { updateChoices(snapshot) }
   }
 
   override func updateChoices(_ snapshot: Snapshot) {

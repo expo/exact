@@ -473,7 +473,7 @@ final class MacDialogHost {
         let page = macPopoverContent(host, content, anchor.view)
         if !explicit { activateClipboardPopover(host, anchor.view) }
         let shown = nativePopovers.show(
-          dialogId, content: page, anchor: anchor,
+          dialogId, host: host, content: page, anchor: anchor,
           edge: macPopoverEdge(snapshot, dialogId, invoker, anchor.view) ?? .maxY,
           transient: spec.closedBy == 2
         ) {
@@ -676,7 +676,7 @@ final class MacDialogHost {
 private func dialogPane<T: NSView>(_ host: T, _ opening: MacDialogOpening, _ frame: NSRect)
   -> NSView
 { MacSheetContainerView(frame: frame) }
-private final class MacSheetContainerView: NSView { override var isFlipped: Bool { true } }
+final class MacSheetContainerView: NSView { override var isFlipped: Bool { true } }
 private func sheetCardFrame(_ bounds: NSRect, _ width: CGFloat, _ height: CGFloat) -> NSRect {
   NSRect(
     x: floor(max(0, (bounds.width - width) * 0.5)),

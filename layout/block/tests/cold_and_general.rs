@@ -5,8 +5,14 @@ use std::rc::Rc;
 
 #[path = "cold_and_general/calculations.rs"]
 mod calculations;
+#[path = "cold_and_general/captions.rs"]
+mod captions;
+#[path = "cold_and_general/column_items.rs"]
+mod column_items;
 #[path = "cold_and_general/flex_bases.rs"]
 mod flex_bases;
+#[path = "cold_and_general/implicit_column.rs"]
+mod implicit_column;
 #[path = "cold_and_general/keyword_heights.rs"]
 mod keyword_heights;
 #[path = "cold_and_general/lanes.rs"]
@@ -21,6 +27,8 @@ mod ratios;
 mod scroll;
 #[path = "cold_and_general/tracks.rs"]
 mod tracks;
+#[path = "cold_and_general/widths_from_heights.rs"]
+mod widths_from_heights;
 
 fn px(n: f32) -> LengthValue {
     LengthValue::Px(n)
@@ -120,6 +128,7 @@ fn registry() -> SolverRegistry {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.flex = exact_layout_flex::flex_factory;
     exact_layout_grid::register_grid(&mut registry);
+    registry.table = registry.grid;
     exact_layout_columns::register_columns(&mut registry);
     registry.register_measured_leaves();
     registry

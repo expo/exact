@@ -2,6 +2,7 @@
 use crate::control_emission::pick;
 pub(crate) use crate::control_emission::select_template;
 use crate::events::Template;
+use crate::resource::sources;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
 use crate::{
     active::{events::replace_once, reached, single_visit, visit_row},
@@ -419,6 +420,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || crate::window_mode::enabled(plan)
             || has_pattern_shell(plan)
             || !plan.query_params.is_empty()
+            || !plan.route_guards.is_empty()
             || crate::url_inputs::needed(plan)
             || scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
@@ -681,6 +683,7 @@ fn moving_stack(plan: &Plan) -> bool {
 
 pub(crate) fn stateful(plan: &Plan) -> bool {
     session_state(plan)
+        || !plan.route_guards.is_empty()
         || crate::page_scroll::offset(plan)
         || enabled(plan) && {
             let reads = reached(plan);
@@ -692,7 +695,7 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
 // provide navigation for a keyed view that depends on the opening URL.
 pub(crate) fn session_state(plan: &Plan) -> bool {
     !plan.resource_pages.is_empty()
-        || (input(plan) && enabled(plan) || crate::resource::sources::platforms(plan))
+        || (input(plan) && enabled(plan) || sources::platforms(plan))
         || scalar_session(plan)
         || crate::static_pages::is_scalar_session(plan)
         || crate::admission::live(plan)
@@ -1009,6 +1012,11 @@ pub(crate) fn roots(plan: &RawPlan) -> impl Iterator<Item = (usize, &RoutesRow)>
         .filter(|(_, r)| !r.notfound && r.parent.is_none())
 }
 
+/// Whether a route other than the first root has neither a parent nor `tab`.
+pub(crate) fn loose_root(plan: &Plan) -> bool {
+    roots(plan).any(|(id, r)| !r.tab && Some(id) != first_root(plan))
+}
+
 pub(crate) fn multiple_roots(plan: &Plan) -> bool {
     roots(plan).nth(1).is_some()
 }
@@ -1035,7 +1043,11 @@ const PLAIN_HEADING: &[(&str, &str)] = &[
 pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> {
     let root = first_root(plan).map(|i| (plan.routes[i].name, i as u32));
     move |r| {
-        let implicit = root.filter(|&(name, _)| !r.tab && !r.notfound && r.name != name);
+        // The first tab can be declared under a page, which stands on that tab all the same.
+        if root.is_some_and(|(name, _)| r.name == name) {
+            return None;
+        }
+        let implicit = root.filter(|_| !r.tab && !r.notfound);
         r.parent.map(|p| p.0).or(implicit.map(|(_, i)| i))
     }
 }
@@ -1170,7 +1182,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         };
         source.patch(HEADING_CHILD, recurse)?;
     }
-    let source = select_template(&source, "embed", plan.facts.embed_non_doc.get());
+    let embed = plan.facts.embed_non_doc.get();
+    // The fragment of the page around an embedded app must not decide a guard.
+    let own_hash = embed && !plan.route_guards.is_empty();
+    let source = source.replace("/*own-hash*/", pick(own_hash, "const location={hash:typeof routeHashFull==='function'?routeHashFull().replace(/^[^#]*/,''):new URL(routeMemEntries[routeMemIdx].url).hash};"));
+    let source = select_template(&source, "embed", embed);
     let waits = options.data_module && (redirects || !plan.route_guards.is_empty());
     let source = split_hooks(&source, waits);
     let source = select_template(&source, "keep-arrival", options.has_continuation);
@@ -1188,7 +1204,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "cold-continuation", crate::regions::eligible(plan));
     let source = select_template(&source, "continuation", options.has_continuation);
     let source = select_template(&source, "startup", options.startup);
-    let viewport = crate::resource::sources::platforms(plan);
     let source = select_template(&source, "refresh", requests::refreshable(plan));
     let mut source = select_template(&source, "hydrate", options.hydrate);
     if plan.facts.development {
@@ -1200,14 +1215,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "esm-sweep", esm_sweep);
     let source = select_template(&source, "esm-batch", esm && !esm_sweep);
     let source = select_template(&source, "gate-sweep", sweep);
-    let source = select_template(&source, "platform-gates", viewport);
+    let source = select_template(&source, "platform-gates", sources::platforms(plan));
     let source = select_template(&source, "page-gates", !plan.resource_pages.is_empty());
+    let source = select_template(&source, "input-gates", sources::tracks_inputs(plan));
     let source = select_template(&source, "world-gates", plan.facts.worlds.enabled());
-    let source = select_template(
-        &source,
-        "route-gates",
-        viewport || !plan.resources.is_empty(),
-    );
+    let source = select_template(&source, "route-gates", !plan.resources.is_empty());
     let source = select_template(&source, "route-delivery", !options.deferred_local);
     let source = select_template(&source, "tab-focus", plan.routes.iter().any(|r| r.tab));
     let autofocus = plan.facts.route_options.client_shell

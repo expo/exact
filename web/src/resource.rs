@@ -114,6 +114,8 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
+        || sources::tracks_inputs(plan)
+        || !sources::failures(plan).current.is_empty()
         || plan
             .resources
             .iter()
@@ -480,8 +482,8 @@ impl<'a> NodeContext<'a> {
                 crate::bindings::keep(plan, scope, &format!("'p{id}'"), inputs, &body, census);
             format!(",pins:{value}")
         };
-        if plan.facts.authored_tab_keys.contains(&(id as u32)) {
-            attrs.push("'data-exact-key':''".into());
+        if let Some(name) = plan.facts.tab_keys.marker(id as u32) {
+            attrs.push(format!("'{name}':''"));
         }
         if scope.instances && plan.router.is_some() && crate::routes::entry_frame(plan, &node) {
             attrs.push("'data-route-frame':k".into());
@@ -765,9 +767,7 @@ impl<'a> NodeContext<'a> {
         if census.control_paint.contains_key(&id) {
             attrs.push(format!("'data-exact-control':'{id}'"));
         }
-        let layout = census
-            .layout_defaults
-            .mark(tag, is_heading, pressable, declared);
+        let layout = census.layout_marker(plan, node_id, tag, is_heading, pressable, declared);
         if let Some(marker) = layout.filter(|_| !editable_button) {
             attrs.push(format!("'data-exact-layout':'{marker}'"));
         }
@@ -1071,11 +1071,7 @@ impl<'a> NodeContext<'a> {
                         children
                     };
                     let children = match props::binding(plan, id, PropId::Virtualized) {
-                        Some(b)
-                            if window.is_some() || !crate::list_window::styles_rows(plan, b) =>
-                        {
-                            children
-                        }
+                        Some(b) if !crate::list_window::styles_rows(plan, id, b) => children,
                         Some(b) => {
                             let enabled = lower(plan, b.expr, scope)?;
                             let estimate = props::binding(plan, id, PropId::EstimatedItemHeight)
@@ -1292,7 +1288,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         return Err("resource routes or mutations".into());
     }
     let mut js = crate::expr::SCRIPT_START.to_owned();
-    js.push_str("const r=document.currentScript.parentElement;");
+    let root = crate::embed_build::script_root(census.fragment.as_deref());
+    js.push_str(&format!("const r={root};"));
     let extended = sources::extended(plan);
     let maximum_start = js.len();
     for (id, index) in slots(plan).iter().enumerate() {

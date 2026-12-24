@@ -321,7 +321,7 @@ pub struct Issued {
     pub call: Call,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 enum SampleKind {
     #[default]
     None,
@@ -330,6 +330,7 @@ enum SampleKind {
     HostFact,
     Poll(usize),
     Account,
+    Stream(core::cell::Cell<u64>),
 }
 
 struct Resource {
@@ -367,26 +368,18 @@ struct Asked {
     closed: bool,
     unmounted: bool,
     in_flight_http: Option<HttpRequest>,
-}
-
-impl Asked {
-    fn is_current(&self, now: &[Value], context: usize) -> bool {
-        !self.closed
-            && self.answered.as_deref().is_some_and(|ans| {
-                ans[..ans.len().saturating_sub(context)] == now[..now.len().saturating_sub(context)]
-            })
-    }
-    fn is_current_asked(&self, context: usize) -> bool {
-        !self.closed
-            && self
-                .asked
-                .as_ref()
-                .zip(self.answered.as_ref())
-                .is_some_and(|(a, b)| Items::ptr_eq(a, b) || self.is_current(a, context))
-    }
+    #[cfg(exact_rereads)]
+    reread: bool,
 }
 
 impl Resource {
+    fn stream<const CALLS: bool>(&self) -> Option<&core::cell::Cell<u64>> {
+        match &self.sample {
+            SampleKind::Stream(sequence) if CALLS => Some(sequence),
+            _ => None,
+        }
+    }
+
     fn family(&self) -> Option<&members::Family> {
         self.family.as_deref()?.downcast_ref()
     }
@@ -632,14 +625,27 @@ impl ListChange {
 /// is the stand-in carried here.
 pub enum Question {
     Sample(Value),
-    Baked { args: Items, value: Value },
+    Baked {
+        args: Items,
+        value: Value,
+    },
     Family(ListChange),
     Pages(ListChange),
     Close,
     Unmount(Value),
-    Reuse { args: Items },
-    Rejected { args: Items, cause: Failure },
-    Ask { args: Items, work: Work },
+    Reuse {
+        args: Items,
+    },
+    #[cfg(exact_rereads)]
+    Reread(Items),
+    Rejected {
+        args: Items,
+        cause: Failure,
+    },
+    Ask {
+        args: Items,
+        work: Work,
+    },
 }
 
 #[derive(Clone)]
@@ -654,6 +660,8 @@ impl Question {
     pub fn pending(&self) -> bool {
         match self {
             Self::Family(update) | Self::Pages(update) => update.pending,
+            #[cfg(exact_rereads)]
+            Self::Reread(_) => true,
             _ => matches!(self, Self::Ask { .. } | Self::Reuse { .. }),
         }
     }
@@ -796,7 +804,7 @@ struct Prepared<const F: usize> {
     mutations: BTreeMap<usize, mutations::Mutation<F>>,
     refresh_writers: BTreeMap<usize, usize>,
     #[cfg(exact_live_reads)]
-    write_ended: bool,
+    write_settled: Option<bool>,
 }
 
 impl<const F: usize> Prepared<F> {
@@ -831,6 +839,18 @@ impl<
         const OWNERS: usize,
     > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
+    #[cfg(any(exact_rereads, exact_live_reads))]
+    fn reread(&self, plan: &Plan, index: usize, args: Items) -> Option<(Items, Work)> {
+        #[cfg(not(exact_core_no_std))]
+        let seal = self.account_seal();
+        #[cfg(exact_core_no_std)]
+        let seal = None;
+        match self.resources[index].request(plan, args, None, true, seal) {
+            Question::Ask { args, work } => Some((args, work)),
+            _ => None,
+        }
+    }
+
     /// The target of a live capability, from its issuing record.
     pub fn target(&self, cap: Capability) -> Option<Target> {
         self.live
@@ -871,22 +891,30 @@ impl<
                 families.push((index, update.payload));
                 continue;
             }
-            let (question, answered) = if let Question::Pages(update) = question {
-                if !PAGINATED {
-                    return Err(CoreFault::InvalidPlan);
+            let (question, answered) = match question {
+                Question::Pages(update) => {
+                    if !PAGINATED {
+                        return Err(CoreFault::InvalidPlan);
+                    }
+                    let Some(ask) = pages::prepare(
+                        index,
+                        &mut self.resources[index],
+                        update.payload,
+                        &mut prepared,
+                    )?
+                    else {
+                        continue;
+                    };
+                    ask
                 }
-                let Some(ask) = pages::prepare(
-                    index,
-                    &mut self.resources[index],
-                    update.payload,
-                    &mut prepared,
-                )?
-                else {
-                    continue;
-                };
-                ask
-            } else {
-                (question, false)
+                #[cfg(exact_rereads)]
+                Question::Reread(args) => {
+                    let (args, work) = self
+                        .reread(plan, index, args)
+                        .ok_or(CoreFault::InvalidPlan)?;
+                    (Question::Ask { args, work }, true)
+                }
+                _ => (question, false),
             };
             if let Some(cap) = self.resources[index]
                 .held
@@ -984,22 +1012,27 @@ impl<
         self.member_rows = prepared.member_rows;
         self.sent = prepared.sent;
         #[cfg(exact_live_reads)]
-        if prepared.write_ended || !prepared.sends.is_empty() {
+        if let Some(settled) = prepared.write_settled {
             let rows = &self.resources;
-            self.feeds.wrote(
-                prepared.sends.is_empty(),
-                |i| rows[i].held.active.is_some(),
-                now,
-            );
+            self.feeds
+                .wrote(settled, |i| rows[i].held.active.is_some(), now);
         }
         for q in prepared.changes {
             #[cfg(exact_live_reads)]
             self.feeds.settled(q.index, &q.question, now);
+            let row = &mut self.resources[q.index];
             if let Question::Reuse { args } = q.question {
-                self.resources[q.index].held.asked = Some(args);
+                row.held.reuse(args, row.context);
                 continue;
             }
-            let row = &mut self.resources[q.index];
+            #[cfg(exact_rereads)]
+            {
+                row.held.reread = false;
+            }
+            if let Some(sequence) = row.stream::<CALLS>() {
+                sequence.set(0);
+                row.held.answered = None;
+            }
             row.held.active = q.cap;
             row.held.in_flight_http = q.http;
             row.held.closed = matches!(&q.question, Question::Close | Question::Unmount(_));
@@ -1017,8 +1050,10 @@ impl<
                 };
             }
             row.held.asked = match q.question {
+                #[cfg(exact_rereads)]
+                Question::Reread(_) => unreachable!("prepared follow-up"),
                 Question::Family(_) | Question::Pages(_) | Question::Reuse { .. } => {
-                    unreachable!("prepared list change")
+                    unreachable!("question handled during preparation")
                 }
                 Question::Sample(_) => {
                     row.held.answered = prepared.sample_args.clone();
@@ -1124,12 +1159,16 @@ fn lower<
         .rev()
         .map(|(i, s)| (s.name.0, i))
         .collect();
-    let poll_by_source: FastMap<u32, usize> = plan
+    // A local stream can have an argument named "poll".
+    let stream = |m: &exact_plan::ModulesRow| CALLS && plan.str(m.package).starts_with("local/");
+    let live_by_source: FastMap<u32, usize> = plan
         .modules
         .iter()
         .enumerate()
         .rev()
-        .filter(|(_, m)| m.live && !m.send && plan.str(m.substitute).contains("\"poll\""))
+        .filter(|(_, m)| {
+            m.live && !m.send && (stream(m) || plan.str(m.substitute).contains("\"poll\""))
+        })
         .map(|(i, m)| (plan.sources[m.source.0 as usize].name.0, i))
         .collect();
     let mut page_views = (PAGINATED && !plan.resource_pages.is_empty())
@@ -1163,14 +1202,15 @@ fn lower<
         let sampled_surface = source == "exactSurface" && terminal_surface.is_some();
         let sampled_host =
             !sampled_surface && host_facts.is_some() && host_facts::is_host_resource(source);
-        let sampled_poll = (!sampled_viewport && !sampled_surface && !sampled_host)
-            .then(|| poll_by_source.get(&row.source.0).map(|&i| &plan.modules[i]))
+        let live = (!sampled_viewport && !sampled_surface && !sampled_host)
+            .then(|| live_by_source.get(&row.source.0).map(|&i| &plan.modules[i]))
             .flatten();
+        let streamed = live.is_some_and(stream);
         let sampled = matches!(source, "exactGeometry" | "exactNativeChain")
             || sampled_viewport
             || sampled_surface
             || sampled_host
-            || sampled_poll.is_some();
+            || live.is_some() && !streamed;
         if sampled && pages.is_some() {
             return Err(format!("declare {name} over a request source"));
         }
@@ -1199,7 +1239,14 @@ fn lower<
             }
             Samples::register(&mut host_samples, index, facts, project);
             SampleKind::HostFact
-        } else if let Some(module) = sampled_poll {
+        } else if streamed {
+            if each.is_some() || pages.is_some() {
+                return Err(format!(
+                    "declare {name} over a stream without `pages` or `for`"
+                ));
+            }
+            SampleKind::Stream(Default::default())
+        } else if let Some(module) = live {
             if each.is_some() {
                 return Err(format!("declare a scalar polled resource for {name}"));
             }

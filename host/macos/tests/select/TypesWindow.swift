@@ -1,5 +1,13 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
+    func until(_ ready: () -> Bool) {
+      let limit = Date(timeIntervalSinceNow: 10)
+      while !ready() {
+        if Date() > limit { fatalError("the window did not settle") }
+        _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+      }
+    }
+    until { sessionView?.snapshot != nil && macEditsSettled(sessionView!) }
     guard let host = sessionView, let id = host.nodeByTestId("types"),
       let log = host.nodeByTestId("log"), let control = host.views[id] as? SceneSelectView
     else { fatalError("missing note types") }
@@ -38,6 +46,22 @@ extension ExactMacAppDelegate {
 
     let two = ["Basic", "Cloze"]
     let three = ["Cloze", "Listening", "Basic"]
+    if macCoreOffMain {
+      open()
+      press("Install")
+      until { host.snapshot!.children(id).count == 3 }
+      check("an open menu", two, "Basic", "Basic 0")
+      // Hold the answer until the menu has settled.
+      host.routeSheets.applying = true
+      close(choosing: 1)
+      settle()
+      check("a choice on its way", two, "Cloze", "Basic 0")
+      host.routeSheets.applying = false
+      host.take()
+      until { macEditsSettled(host) && host.selectPicks.isEmpty }
+      check("its answer", three, "Cloze", "Cloze 1")
+      return
+    }
     check("opened", two, "Basic", "Basic 0")
     let unbound = host.views[host.nodeByTestId("unbound")!] as! SceneSelectView
     precondition(unbound.popup.titleOfSelectedItem == "Any")

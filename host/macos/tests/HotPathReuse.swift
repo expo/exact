@@ -2,6 +2,10 @@ func macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec?
   id == snapshot.accentButton ? MacButtonFaceSpec(style: .max) : nil
 }
 
+extension MacParagraph {
+  static func isReader(_ view: NSView) -> Bool { false }
+}
+
 func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel {
   style == .max ? .accent : .push
 }
@@ -464,3 +468,5 @@ final class ReferenceDrawShadowView: NSView {
   compactMacDict(&dict, floor: 0)
   precondition(dict.capacity == 0)
 }
+
+func addMacEditorKeepers(_ set: inout Set<UInt32>, _ revision: Revision) {}
