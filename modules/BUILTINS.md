@@ -509,14 +509,21 @@ component App:
     background = on
   view:
     column:
-      video "assets/clip.mp4" controls=true paused=false audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
+      video "assets/clip.mp4" controls=true paused=false
+        audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
+        metadata=MediaMetadata(title="Chapter one", artist="Story reader", album="Stories", artwork="")
       input type="checkbox" switch checked=background change=changeBackground aria-label="Background playback"
 ```
 
 Only `continuesIfPossible` requests background playback. Muted and
 zero-volume players pause. Both `automatic` and `pauses` keep the default.
-These settings do not guarantee lock screen controls. On the web the
-attribute has no effect. Omit it on Android and desktop hosts.
+With `playback`, the last audible background player to start takes
+Now Playing and the system Play and Pause buttons. This works with or
+without video controls. Set `metadata` on the audio or video for the
+title, artist and album. The title defaults to the app name. Artwork
+is ignored. With `playback-mix`, the app leaves the buttons to other
+players. On the web the policy has no effect. Omit it on Android and
+desktop hosts.
 
 ## Show a live activity
 

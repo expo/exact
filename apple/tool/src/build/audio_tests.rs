@@ -295,6 +295,7 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
         let swift = selected.config.playback.swift();
         assert!(swift.contains(&format!("background = {background}")));
         assert!(swift.contains(&format!("mix = {mix}")));
+        assert_eq!(swift.contains("import MediaPlayer"), background && !mix);
         if background {
             assert!(swift.contains("videoPolicy = true"), "{swift}");
         }
@@ -304,7 +305,7 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
         assert_eq!(plist.contains("<key>UIBackgroundModes</key>"), background);
         assert_eq!(plist.contains("<string>audio</string>"), background);
     };
-    let audio = compile("audio \"clip.mp3\"").unwrap();
+    let audio = compile(r#"audio "clip.mp3" metadata=MediaMetadata(title="Story", artist="Reader", album="", artwork="")"#).unwrap();
     check_playback(&check(&audio, &manifest, true), true, false);
     check_playback(&check(&audio, &mix, true), true, true);
     let both = compile(&format!(

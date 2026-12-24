@@ -30,7 +30,7 @@ extension SceneVideoView {
     }
     func check(_ continues: Bool) {
       precondition(controller.player === player && self.player === player)
-      precondition(controller.updatesNowPlayingInfoCenter == continues)
+      precondition(!controller.updatesNowPlayingInfoCenter)
       precondition(
         player.audiovisualBackgroundPlaybackPolicy == (continues ? .continuesIfPossible : .pauses))
     }
@@ -38,6 +38,37 @@ extension SceneVideoView {
     precondition(activations.count == 0 && !audioSessionActivated)
     set(64)
     precondition(activations.count == 1)
+    set(65)
+    let session = AVAudioSession.sharedInstance()
+    try! session.setCategory(.playAndRecord)
+    set(64)
+    precondition(session.category == .playback, "Play left the recording category active")
+    let commands = MPRemoteCommandCenter.shared()
+    let info = MPNowPlayingInfoCenter.default()
+    func title(_ value: String) {
+      configure(
+        source: "clip.mp4\0\(value)\0Reader\0Book", flags: 16 | 32 | 64 | 128, fit: 0, label: "")
+      precondition(self.player === player)
+      precondition(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == value)
+      precondition(info.nowPlayingInfo?[MPMediaItemPropertyArtist] as? String == "Reader")
+    }
+    title("One")
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    title("Two")
+    precondition(player.rate == 0)
+    NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: session)
+    precondition(!audioSessionActivated)
+    try! session.setCategory(.playAndRecord)
+    precondition(story.performCommand(commands.playCommand) == .success)
+    precondition(player.rate == 1 && session.category == .playback)
+    let sound = SceneAudioView()
+    sound.startStory()
+    precondition(story.performCommand(commands.pauseCommand) == .noActionableNowPlayingItem)
+    set(64)
+    precondition(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == "Sound")
+    sound.checkCommands()
+    sound.stop()
+    precondition(info.nowPlayingInfo == nil)
     set(0)
     check(false)
     set(64 | 4)
@@ -64,16 +95,18 @@ extension SceneVideoView {
         RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
       }
     }
+    let before = activations.count
     transport.play()
-    wait { activations.count == 2 }
+    wait { activations.count > before }
     transport.isMuted = true
-    wait { !controls.updatesNowPlayingInfoCenter }
+    wait { transport.audiovisualBackgroundPlaybackPolicy == .pauses }
     transport.volume = 0
     transport.isMuted = false
     set(64)
     precondition(transport.audiovisualBackgroundPlaybackPolicy == .pauses)
     transport.volume = 1
-    wait { controls.updatesNowPlayingInfoCenter }
+    wait { transport.audiovisualBackgroundPlaybackPolicy == .continuesIfPossible }
+    precondition(!controls.updatesNowPlayingInfoCenter)
     precondition(transport.rate == 1)
     continuesInBackground = false
     precondition(updatePolicy(transport, in: .background) && transport.rate == 0)
@@ -94,6 +127,23 @@ extension SceneVideoView {
 }
 
 extension SceneAudioView {
+  fileprivate func startStory() {
+    resume()
+    configure(source: "clip.mp4\0Sound\0\0", flags: 128, volume: 1, rate: 1.5)
+  }
+
+  fileprivate func checkCommands() {
+    let commands = MPRemoteCommandCenter.shared()
+    suspend(Notification(name: UIScene.didEnterBackgroundNotification))
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    resume()
+    precondition(player?.rate == 0)
+    precondition(story.performCommand(commands.playCommand) == .success)
+    precondition(player?.rate == 1.5)
+    stop()
+    precondition(story.performCommand(commands.playCommand) == .noActionableNowPlayingItem)
+  }
+
   fileprivate func checkAudio() {
     let home = Notification(name: UIScene.didEnterBackgroundNotification)
     let activations = Activations()

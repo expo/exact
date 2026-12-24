@@ -3,6 +3,7 @@ import UIKit
 
 /// A hidden media leaf owns playback for one mounted generation.
 final class SceneAudioView: UIView {
+  private let story = StoryPlayback()
   private var player: AVPlayer?
   private var endObserver: NSObjectProtocol?
   private var source = ""
@@ -52,6 +53,7 @@ final class SceneAudioView: UIView {
       return
     }
     phase = .suspended
+    story.follow(nil)
     player?.pause()
   }
 
@@ -65,6 +67,7 @@ final class SceneAudioView: UIView {
     guard let player else { return }
     activateIfAudible(player)
     player.rate = rate
+    story.follow(player)
   }
 
   private func activateIfAudible(_ player: AVPlayer) {
@@ -81,6 +84,7 @@ final class SceneAudioView: UIView {
   func configure(
     source: String, flags: UInt32, volume: Float, rate: Float, bundle: URL = Bundle.main.bundleURL
   ) {
+    let source = story.source(source, flags)
     let changed = self.source != source
     let wasPaused = paused
     let previousRate = self.rate
@@ -94,6 +98,7 @@ final class SceneAudioView: UIView {
     paused = flags & 1 != 0
     looping = flags & 2 != 0
     self.rate = rate
+    if MediaPlayback.background && player.defaultRate != rate { player.defaultRate = rate }
     let muted = flags & 4 != 0
     let wasSilent = player.isMuted || player.volume == 0
     if player.isMuted != muted { player.isMuted = muted }
@@ -114,6 +119,7 @@ final class SceneAudioView: UIView {
       if wasSilent { activateIfAudible(player) }
       if previousRate != rate { player.rate = rate }
     }
+    story.follow(phase == .suspended || paused ? nil : player)
   }
 
   private func install(_ url: URL) {
@@ -140,6 +146,7 @@ final class SceneAudioView: UIView {
   }
 
   func stop() {
+    story.follow(nil)
     if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
     endObserver = nil
     player?.pause()
