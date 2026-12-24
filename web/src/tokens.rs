@@ -378,26 +378,20 @@ impl Design {
     pub fn publish(&mut self, out: &Path) -> exact_op::Envelope {
         let mut census = crate::census::Census::design();
         census.edit_only = false;
-        census.asset_cache.clone_from(&self.assets);
-        census.session_selection = self.selection;
         census.paint = Some(crate::paint_edit::Preparation {
             install_ranges: true,
             ..Default::default()
         });
-        census.compile_session = Some(edit_session(
-            &self.app,
-            self.design_path.as_deref(),
+        let mut input = edit_build(
+            self,
             &self.current,
             &self.source,
             &self.imported,
-        ));
+            &mut census,
+        );
+        input.out = out.into();
         let result = crate::build_for(
-            &crate::Build {
-                app: self.app.clone(),
-                out: out.into(),
-                development: true,
-                fragment: self.fragment.clone(),
-            },
+            &input,
             None,
             crate::ColdEntries::Automatic,
             crate::drawing::Transport::Worker,
@@ -650,25 +644,11 @@ fn prepare_design(
     if let Some(installed) = &host.shape {
         census.edit_scripts = Some(installed.scripts.against());
     }
-    census.asset_cache.clone_from(&host.assets);
-    census.session_selection = host.selection;
     census.keep_omitted_style_reader = host
         .shape
         .as_ref()
         .is_some_and(|shape| shape.has_omitted_styles);
-    let build = crate::Build {
-        app: host.app.clone(),
-        out: Default::default(),
-        development: true,
-        fragment: host.fragment.clone(),
-    };
-    census.compile_session = Some(edit_session(
-        &host.app,
-        host.design_path.as_deref(),
-        design,
-        source,
-        imported,
-    ));
+    let build = edit_build(host, design, source, imported, census);
     crate::prepare_checked(&build, census, checked)
 }
 
@@ -686,19 +666,27 @@ fn overlays(
         .collect()
 }
 
-fn edit_session(
-    app: &Path,
-    design_path: Option<&Path>,
+fn edit_build(
+    host: &Design,
     design: &str,
     source: &str,
     imported: &BTreeMap<PathBuf, String>,
-) -> contract::CompileSession {
+    census: &mut crate::census::Census,
+) -> crate::Build {
     let mut session = contract::CompileSession::new();
-    session.set_contract_overlays(overlays(app, source, imported));
-    if let Some(path) = design_path {
-        session.set_design_overlay(Some((path.to_path_buf(), design.into())));
+    session.set_contract_overlays(overlays(&host.app, source, imported));
+    if let Some(path) = &host.design_path {
+        session.set_design_overlay(Some((path.clone(), design.into())));
     }
-    session
+    census.compile_session = Some(session);
+    census.asset_cache.clone_from(&host.assets);
+    census.session_selection = host.selection;
+    crate::Build {
+        app: host.app.clone(),
+        out: Default::default(),
+        development: true,
+        fragment: host.fragment.clone(),
+    }
 }
 
 fn range_shift(before: &str, after: &str, token: bool) -> Option<crate::paint_ranges::Shift> {
