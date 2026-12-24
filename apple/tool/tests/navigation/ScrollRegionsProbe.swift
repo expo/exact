@@ -346,6 +346,7 @@ struct ProbeMain {
     // A child walk counts the leading border. Published travel includes both.
     let card = BorderedPort(frame: CGRect(x: 6, y: 6, width: 138, height: 88))
     card.tag = 15
+    card.safe = UIEdgeInsets(top: 18, left: 0, bottom: 16, right: 2)
     session.addSubview(card)
     session.views[15] = card
     session.locateScrollInset(15, under: session)
@@ -373,8 +374,11 @@ struct ProbeMain {
     check(
       card.adjustedContentInset == UIEdgeInsets(top: 0, left: 0, bottom: 4, right: 0),
       "bordered safe padding counted twice")
-    session.termsById[15]?.keyboard.bottom = 90
     session.termsById[15]?.reach.bottom = 20
+    session.termsById[15]?.keyboard.bottom = 24
+    session.applyReportedInsets()
+    check(card.adjustedContentInset.bottom == 4, "keyboard within border moved the reader")
+    session.termsById[15]?.keyboard.bottom = 90
     session.applyReportedInsets()
     check(card.adjustedContentInset.bottom == 52, "bordered keyboard clearance counted twice")
 

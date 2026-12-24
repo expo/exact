@@ -758,6 +758,12 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
             "snapped width added a mask",
         ),
         (
+            "glass_resize",
+            "border > 0 ? snapshot?.node(id)?.frame.size ?? bounds.size : bounds.size",
+            "bounds.size",
+            "glass clip used stale height",
+        ),
+        (
             "resizing",
             "abs(size.width - width) < 1",
             "true",

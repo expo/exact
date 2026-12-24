@@ -18,6 +18,7 @@ struct ExactSceneSnapArea {
 typealias SceneControlBase = UIControl
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func isSceneScrollSurface(_ view: UIView) -> Bool { view is SceneScroll }
+@MainActor func hasGlassRoom(_ scroll: SceneScroll?) -> Bool { scroll?.host?.glass == true }
 func hasGestureBridge(_ view: UIView) -> Bool { false }
 func argument(_: String) -> String? { nil }
 
@@ -110,6 +111,7 @@ final class SessionView: UIView {
   func readerScrolled(_ scroll: UIScrollView, from old: CGPoint, to current: CGPoint) {}
   var entryByNode: [UInt32: UInt32] = [:]
   var viewportCover = false
+  var glass = false
   var bar = ExactSceneChrome()
   func chrome(_ route: UInt32) -> ExactSceneChrome? { route == 7 ? bar : nil }
   var snapshot: Snapshot? = Snapshot()
@@ -201,10 +203,20 @@ struct StyleCornerClipMain {
     scroll.frame = scrollBacking(scroll, box)
     scroll.layoutIfNeeded()
     check(scroll.layer.mask == nil, "border kept the resize mask")
+    // During a glass press, style can precede placement of the new size.
+    host.glass = true
+    scroll.bounds.size.height = 40
+    scene.paints[1] = .init(
+      top: 1, right: 1, bottom: 1, left: 1, top_left_x: 60, top_left_y: 60,
+      top_right_x: 60, top_right_y: 60, bottom_right_x: 60, bottom_right_y: 60,
+      bottom_left_x: 60, bottom_left_y: 60)
+    host.style(1)
+    let path = (scroll.layer.mask as? CAShapeLayer)?.path
+    check(path?.contains(CGPoint(x: 8, y: 8)) == false, "glass clip used stale height")
+    host.glass = false
     scene.clips[1]?.width = 117.75
     host.style(1)
     check(scrollBacking(scroll, box) == box && scroll.layer.mask != nil, "partial border expanded")
-    scene.clips[1]?.width = 118
     scene.paints[1] = ExactScenePaint(top: 1.3333, right: 1.3333, bottom: 1.3333, left: 1.3333)
     scene.clips[1] = .init(x: 1.328125, y: 1.328125, width: 117.34375, height: 77.34375)
     host.style(1)
