@@ -212,17 +212,27 @@ pub fn custom_value(text: &str) -> bool {
     }
 }
 
-fn valid_custom_literals(value: &Expr) -> bool {
+fn custom_type_error(name: &str) -> String {
+    format!(
+        "`{name}` takes a string, number or option of either. Convert a bool with `value ? 1 : 0`"
+    )
+}
+
+fn check_custom_literals(name: &str, value: &Expr) -> Result<(), String> {
     match value {
-        Expr::Ternary(_, a, b, _)
-        | Expr::Match {
-            some: a, none: b, ..
-        } => valid_custom_literals(a) && valid_custom_literals(b),
-        Expr::EnumMatch { arms, .. } => arms.iter().all(|arm| valid_custom_literals(&arm.body)),
-        Expr::Let { body, .. } | Expr::Some(body, _) | Expr::Typed(body, ..) => {
-            valid_custom_literals(body)
+        Expr::Ternary(_, a, b, _) | Expr::Match { some: a, none: b, .. } => {
+            check_custom_literals(name, a)?;
+            check_custom_literals(name, b)
         }
-        _ => crate::values::constant_text(value).is_none_or(|text| custom_value(&text)),
+        Expr::EnumMatch { arms, .. } => arms.iter().try_for_each(|arm| check_custom_literals(name, &arm.body)),
+        Expr::Let { body, .. } | Expr::Some(body, _) | Expr::Typed(body, ..) => {
+            check_custom_literals(name, body)
+        }
+        Expr::Bool(..) => Err(custom_type_error(name)),
+        _ if crate::values::constant_text(value).is_some_and(|text| !custom_value(&text)) => {
+            Err(format!("Give `{name}` one CSS value. Close quotes and brackets, omit `<` and keep `;`, `}}` and `!` out of the top level"))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -249,9 +259,9 @@ pub fn reserved(word: &str) -> bool {
 pub(crate) fn refused(a: &Attr) -> Option<LowerError> {
     if a.name.starts_with("--") {
         let name = &a.name;
-        let message = custom_name(name).err().or_else(|| {
-            (!valid_custom_literals(&a.value)).then(|| format!("Give `{name}` one CSS value. Close quotes and brackets, omit `<` and keep `;`, `}}` and `!` out of the top level"))
-        })?;
+        let message = custom_name(name)
+            .and_then(|()| check_custom_literals(name, &a.value))
+            .err()?;
         return Some(LowerError {
             id: "lower-attr-value",
             message,
@@ -511,7 +521,7 @@ impl Lowerer<'_> {
             t => t,
         };
         if !matches!(scalar, Ty::String | Ty::Enum(_) | Ty::Number | Ty::Unknown) {
-            return err("lower-attr-value", format!("`{name}` takes a string, number or option of either. Convert a bool with `value ? 1 : 0`"), attr.span);
+            return err("lower-attr-value", custom_type_error(name), attr.span);
         }
         Ok(())
     }

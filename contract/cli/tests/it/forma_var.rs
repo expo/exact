@@ -504,13 +504,20 @@ fn custom_property_refusals_name_the_declaration_and_remedy() {
 }
 
 #[test]
-fn custom_property_literals_are_checked_in_functions_matches_and_unused_views() {
+fn custom_property_literals_are_checked_in_components_and_enum_matches() {
+    let unused =
+        "component App:\n  view:\n    box\ncomponent Other:\n  view:\n    box --ink=some(false)\n";
+    let e = contract::compile(unused).unwrap_err();
+    assert!(
+        e.message.contains("--ink") && e.message.contains("value ? 1 : 0"),
+        "{e}"
+    );
     for source in [
         "component App:\n  view:\n    box\ncomponent Other:\n  view:\n    box --ink=\"red;\"\n",
-        "fn tone(flag: bool) -> string:\n  let active = flag\n  active ? \"red;\" : \"blue\"\ncomponent App:\n  state flag = false\n  view:\n    box --ink=tone(flag)\n",
+        "component App:\n  state n = 3\n  view:\n    Cell(score=n * 2)\ncomponent Cell:\n  props:\n    score: number\n  view:\n    box --ink=(score > 0 && score < 10 ? \"red;\" : \"blue\")\n",
         "enum Mark = Small | Large\ncomponent App:\n  state mark = Mark.Small\n  view:\n    box --ink=(match mark { case Small => \"a;b\", case Large => \"blue\" })\n",
     ] {
-        let e = contract::compile(source).unwrap_err();
+        let Err(e) = contract::compile(source) else { panic!("accepted {source}") };
         assert!(e.message.contains("--ink") && e.message.contains("one CSS value"), "{e}");
     }
 }
