@@ -49,14 +49,24 @@ impl SourceMap {
         plan: &Plan,
         target: &str,
     ) -> Result<(), Vec<CompileError>> {
-        if target == "web" {
-            return Ok(());
-        }
         let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
         let mut errors = Vec::new();
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        let split = sites.split_read;
+        if let Some(span) = split.filter(|_| !crate::module_targets::can_read_split(target)) {
+            errors.push(refusal(
+                "route-split-target",
+                span,
+                Plan::SPLIT_REMEDY.into(),
+            ));
+        }
+        if target == "web" {
+            return errors
+                .pop()
+                .map_or(Ok(()), |error| Err(vec![self.sources.resolve(error)]));
+        }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
                 "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
