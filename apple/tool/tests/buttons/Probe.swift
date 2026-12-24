@@ -85,10 +85,11 @@ struct Probe {
       ("שלום", false), ("á", false), ("a\u{0301}", false), ("Save العربية", true),
       ("Save العربية", false), ("こんにちは世界のみなさん今日は", false), ("Add a little", false),
     ]
-    let bordered = captions + [
-      ("Reveal character", false), ("Hide", false),
-      ("Afficher le caractère", false), ("Masquer", false),
-    ]
+    let bordered =
+      captions + [
+        ("Reveal character", false), ("Hide", false),
+        ("Afficher le caractère", false), ("Masquer", false),
+      ]
     let container = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 900))
     container.isHidden = false
     var checks = 0
