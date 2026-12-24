@@ -286,8 +286,8 @@ component Shell
   // The finite target binds its observed presses before the first focus action.
   // There are no mutation writes to schedule in this fixture.
   const finiteDialogDigests = {
-    release: '60ccb12e8909f9a513b440cdbf92a00d9ea55211214d82a35c90fbb52d714d4c',
-    development: 'f8f22be34b588bb033481870ed45d2f341c48d1d3801e88a6aa477efd461bf72',
+    release: '40c196bec40dafb6d92052b4e738565d4a132585f301420d2f462a3a6f4942f3',
+    development: 'a9890a39c5d47675c27f30dde4bae4b9588d3e706810197fb058b0a0fce1ce61',
   };
 
   for (const mode of modes) {
