@@ -5427,6 +5427,7 @@ grow = [
   [56, "Draws and edits the text of a bare field at its authored inset, and brings the caret back when the field narrows."],
   [56, "Draw remote SVG images on macOS. A remote SVG left its box empty, because ImageIO cannot read one."],
   [99, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
+  [10, "Draws remote SVG images at the size and shape their box needs."],
 ]
 
 [[piece]]
