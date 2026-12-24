@@ -3034,6 +3034,7 @@ grow = [
   [7, "A standalone game can be packaged as a signed Mac app whose shaders and first picture were checked, and its development page shows the picture above its canvas and recovers from a failed start."],
   [14, "When a game refuses an old save, the engine compares the shape in the save with the shape in the build to name the type and the field, so that a developer adds the field in the place that keeps players' saved values."],
   [124, "Games can query static level boxes in array order without creating entities or storing overlapping pairs."],
+  [49, "A web game can reload a batch of edits on command and keep serving the last working page if the build fails."],
 ]
 
 [[piece]]
