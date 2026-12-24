@@ -465,6 +465,7 @@ grow = [
   [1, "The web host reserves the data word that carries a routed form's preferred width."],
   [22, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [31, "Split web pages keep edited fields and continue to report focus, scrolling, visibility and list edges when navigation takes over a virtualized list."],
+  [29, "An app can place a scroll box itself on Back and Forward, so a carousel with a bound offset does not jump to an earlier card."],
 ]
 
 [[piece]]
