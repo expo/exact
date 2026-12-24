@@ -21,6 +21,7 @@ pub(crate) mod days;
 mod helper_tests;
 #[path = "expr_math_tests.rs"]
 mod math;
+mod scalar_tests;
 use helper_tests::{helper_rows, unused};
 
 const SCALARS: &str = include_str!("../../apps/web-fixture/expr/scalars.contract");
@@ -626,6 +627,10 @@ impl StyledPlatform for Mono {
 
 /// What the hostless engine presents for each id, once the rows are delivered.
 pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
+    engine_texts(&mut open_engine(source), ids)
+}
+
+fn open_engine(source: &str) -> exact_core_engine::CoreEngine {
     use exact_core_engine::{CoreEngine, HostInputs};
     let plan = contract::compile(source).unwrap();
     let mut engine = CoreEngine::new(
@@ -655,6 +660,10 @@ pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
             },
         );
     }
+    engine
+}
+
+fn engine_texts(engine: &mut impl Engine, ids: &[String]) -> BTreeMap<String, String> {
     let mut texts = BTreeMap::new();
     for id in ids {
         let text = match engine.sync(Question::Find {
@@ -931,7 +940,7 @@ fn expr_cases_for_the_browser() {
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
-        "scalars": build(SCALARS).unwrap(),
+        "scalars": scalar_tests::cases(),
         "math": math::cases(),
         "live": crate::regressions_tests::math_tests::browser_cases(&path),
         "offsets": days::offset_pages(),

@@ -87,3 +87,20 @@ fn only_scalar_counts_link_the_string_iterator() {
         }
     }
 }
+
+#[test]
+fn scalar_counts_guard_numeric_and_named_rotations() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "𠮷"
+  view:
+    column:
+      text "Turn" rotate=(Array.from(draft).length <= 500 ? 0 : 15)
+      text "Reset" rotate=(Array.from(draft).length <= 500 ? "none" : "15deg")
+"#,
+    )
+    .unwrap();
+    exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
+    exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
+    exact_core_link::emit_android(&plan).unwrap();
+}

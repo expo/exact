@@ -1009,6 +1009,17 @@ fn lower_checked(
                         ..entry(primitive(i.op, &args, scalar), true)
                     })
                 }
+                Opcode::CountScalars => {
+                    let arg = pop(&mut stack)?;
+                    if let Some(text) = arg.value.as_ref().and_then(Value::as_str) {
+                        known(Value::Number(exact_core_eval::strings::scalar_length(text)))
+                    } else {
+                        Helper::CountScalars.require(plan);
+                        let mut count = entry(primitive(i.op, &[arg], true), true);
+                        count.scalar_text = true;
+                        Some(count)
+                    }
+                }
                 op if let Some(n) = primitive_arity(op) => {
                     let mut args = stack.split_off(stack.len().checked_sub(n).ok_or("operands")?);
                     let mut value = if op == Opcode::Concat {
@@ -1074,9 +1085,6 @@ fn lower_checked(
                                 materialize(format!("c{}", i.pc), &mut value, &mut statements);
                             }
                         }
-                    } else if op == Opcode::CountScalars {
-                        Helper::CountScalars.require(plan);
-                        value.scalar_text = true;
                     } else if matches!(
                         op,
                         Opcode::Lt | Opcode::Le | Opcode::Gt | Opcode::Ge | Opcode::Not

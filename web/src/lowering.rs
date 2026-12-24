@@ -800,6 +800,13 @@ fn lower_at(
                 continue;
             }
             Opcode::Return if index + 1 == ops.len() => break,
+            Opcode::CountScalars => {
+                let arg = pop(&mut frame.stack)?;
+                match arg.text() {
+                    Some(text) => Expr::Number(exact_core_eval::strings::scalar_length(text)),
+                    None => Expr::Op(i.op, vec![arg]),
+                }
+            }
             op => {
                 let arity = expr::primitive_arity(op).ok_or_else(|| format!("{op:?} lowering"))?;
                 let args = operands(&mut frame.stack, arity)?;

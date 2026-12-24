@@ -17,12 +17,17 @@ use core::cmp::Ordering;
 
 /// String iteration visits each Unicode scalar once, including combining marks.
 #[cfg(exact_count_scalars)]
+pub fn scalar_length(text: &str) -> f64 {
+    text.chars().count() as f64
+}
+
+#[cfg(exact_count_scalars)]
 pub fn count_scalars(f: &mut crate::Frame<'_>, s: &crate::Step) -> Result<(), crate::Trap> {
     let top = f.top_mut(s.pc)?;
     let text = top
         .as_str()
         .ok_or_else(|| s.mismatch(crate::Opcode::CountScalars))?;
-    *top = crate::Value::Number(text.chars().count() as f64);
+    *top = crate::Value::Number(scalar_length(text));
     Ok(())
 }
 

@@ -68,12 +68,7 @@ pub(super) fn scalar_count(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<Ty, TypeError> {
-    if scope.lookup("Array").is_some()
-        || shapes.data("Array").is_some()
-        || shapes.fns.contains_key("Array")
-        || shapes.tagged_enums.contains_key("Array")
-        || shapes.declared.contains("Array")
-    {
+    if scope.lookup("Array").is_some() || shapes.shadows_array {
         return err(
             "type-argument",
             "This `Array` has no `.from(…)` method. Rename the binding to use `Array.from(text).length`.",
