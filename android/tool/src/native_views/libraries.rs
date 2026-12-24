@@ -42,11 +42,45 @@ pub(super) struct Runtime {
 struct Rules {
     source: String,
     scope: Vec<String>,
-    directives: Vec<(String, String)>,
+    /// An option with its class kind, the classes, and the same two of its `-if`.
+    directives: Vec<(String, String, Option<(String, String)>)>,
 }
 
 impl Runtime {
+    /// Give each library the R classes that AAPT2 generated for its package.
+    pub(super) fn add_resources(&mut self, dir: &Path, resources: &Resources) -> Result<()> {
+        if resources.0.is_empty() || self.rules.is_empty() {
+            return Ok(());
+        }
+        let jar = std::fs::read(dir.join("resources.jar")).map_err(|e| e.to_string())?;
+        for entry in crate::verify::library_entries(&jar)?.keys() {
+            let Some(class) = entry.strip_suffix(".class") else {
+                continue;
+            };
+            let class = class.replace('/', ".");
+            let owner = class.rsplit_once('.').and_then(|(p, _)| resources.0.get(p));
+            if let Some(pin) = owner {
+                self.classes
+                    .entry(pin.digest.clone())
+                    .or_default()
+                    .push(class);
+            }
+        }
+        for pin in resources.0.values() {
+            self.classes.entry(pin.digest.clone()).or_default().sort();
+        }
+        Ok(())
+    }
+
     pub(super) fn receipt(&self, dir: &Path) -> Result<Option<Vec<u8>>> {
+        if self.artifacts.is_empty() {
+            return Ok(None);
+        }
+        super::write(
+            dir,
+            "ExactLibraries.json",
+            serde_json::to_vec(self).map_err(|e| e.to_string())?,
+        )?;
         if self.rules.is_empty() {
             return Ok(None);
         }
@@ -55,12 +89,21 @@ impl Runtime {
         let mut required = BTreeSet::new();
         let mut flagged = BTreeMap::<_, Vec<_>>::new();
         for group in &self.rules {
-            for (head, spec) in &group.directives {
+            for (head, spec, condition) in &group.directives {
+                if condition.is_some() {
+                    continue;
+                }
                 let Some((mut options, kind)) = head.trim_end().rsplit_once(char::is_whitespace)
                 else {
                     continue;
                 };
-                let (mut mask, mut want) = (0, 0);
+                // R8 matches every kind with `class`, and annotations with `interface`.
+                let (mut mask, mut want) = match kind {
+                    "interface" => (0x200, 0x200),
+                    "@interface" => (0x2000, 0x2000),
+                    "enum" => (0x4000, 0x4000),
+                    _ => (0, 0),
+                };
                 while let Some((rest, word)) = options.trim_end().rsplit_once(char::is_whitespace) {
                     let bit = match word.trim_start_matches('!') {
                         "public" => 1,
@@ -82,7 +125,11 @@ impl Runtime {
                     || !options.all(|s| {
                         matches!(
                             s,
-                            "allowoptimization" | "allowaccessmodification" | "includecode"
+                            "allowoptimization"
+                                | "allowobfuscation"
+                                | "allowaccessmodification"
+                                | "includecode"
+                                | "includedescriptorclasses"
                         )
                     })
                     || names.contains('!')
@@ -128,6 +175,9 @@ impl Runtime {
 
     fn jar(&self, dir: &Path, digest: &str) -> Result<Vec<u8>> {
         let mut path = dir.join(format!("{digest}.jar"));
+        if !path.exists() {
+            path = dir.join("resources.jar");
+        }
         if self
             .artifacts
             .iter()
@@ -421,10 +471,6 @@ impl Libraries {
                 use std::io::Write;
                 writeln!(file, "{}", providers.join("\n")).map_err(|e| e.to_string())?;
             }
-        }
-        if !self.runtime.artifacts.is_empty() {
-            let bytes = serde_json::to_vec(&self.runtime).map_err(|e| e.to_string())?;
-            std::fs::write(dir.join("ExactLibraries.json"), bytes).map_err(|e| e.to_string())?;
         }
         Ok((
             std::mem::take(&mut self.approvals.selected)
@@ -725,9 +771,9 @@ def refuse(source, problem, remedy):
     line = f'{source}: {problem}. {remedy}.'
     refusals.append(line if line.isprintable() else repr(line))
 
-# A rule consists of an optional condition and a class specification. Preserve
-# the condition's wildcard numbers when adding exclusions to its consequent.
-modifier = r'(?:allow(?:optimization|obfuscation|shrinking|accessmodification|repackage)|includecode)'
+# A rule consists of an optional condition and a class specification. The builder
+# limits the classes of both to the library.
+modifier = r'(?:allow(?:optimization|obfuscation|shrinking|accessmodification|repackage)|includecode|includedescriptorclasses)'
 keep = r'-keep(?:names|classmembers|classmembernames|classeswithmembers|classeswithmembernames)?'
 pattern = r'[\w$.*?<>]+'
 kind = rf'(?:!?@{pattern}\s+|!?(?:public|final|abstract|synthetic)\s+)*!?(?:class|interface|@interface|enum)\s+'
@@ -742,7 +788,7 @@ def consumer(source, data):
         return []
     text = '\n'.join(line.partition('#')[0] for line in lines)
     result = []
-    condition = ''
+    condition = None
     # R8 accepts multiple options per line. Never pass an unparsed option or
     # an @file include to the compiler, including after a closing brace.
     for match in re.finditer(r'-?(?:module-info|[^-])+|-', text):
@@ -754,21 +800,22 @@ def consumer(source, data):
         valid = class_rule.fullmatch(rule)
         if valid and (not condition or rule.startswith('-keep')):
             if rule.startswith('-if'):
-                condition = rule + '\n'
+                condition = valid.groups()
                 origin = line
             else:
-                result.append((condition + valid[1], valid[2]))
-                condition = ''
+                result.append((*valid.groups(), condition))
+                condition = None
             continue
         warning = r'(?:module-info|[\w$]+(?:\.[\w$*?]+)+)'
         attribute = r'(?:Signature|InnerClasses|EnclosingMethod|Exceptions|MethodParameters|AnnotationDefault|\*Annotation\*|Runtime(?:V|Inv)isible(?:Parameter|Type)?Annotations)'
         if not condition and re.fullmatch(rf'-dont(?:warn|note)\s+{warning}(?:\s*,\s*{warning})*', rule):
             # These filters name missing types, which have no program class owner.
-            result.append((rule, ''))
+            result.append((rule, '', None))
         elif not condition and re.fullmatch(rf'-keepattributes\s+{attribute}(?:\s*,\s*{attribute})*', rule):
-            result.append((rule, ''))
+            result.append((rule, '', None))
         else:
             refuse(line, 'unsupported consumer rule ' + rule.split()[0], 'Remove it or use a library-scoped keep rule')
+            condition = None
             for i, extra in enumerate(rule.splitlines()[1:], 1):
                 if extra.lstrip().startswith('@'):
                     refuse(f'{source}:{number + i}',
@@ -786,11 +833,12 @@ def add_rules(source, data, jars):
     if directives:
         rules.append(dict(source=source, scope=jars, directives=directives))
 
-def targeted_rule(name):
-    tag = re.fullmatch(r'r8(?:-from-([0-9.]+))?(?:-upto-([0-9.]+))?', name)
+def targeted_rule(source, name):
+    number = r'(\d+(?:\.\d+)*)'
+    tag = re.fullmatch(rf'r8(?:-from-{number})?(?:-upto-{number})?', name)
     if not tag:
         if name.startswith('r8'):
-            raise ValueError('invalid targeted R8 directory ' + name)
+            refuse(source, 'invalid R8 version folder', 'Name it r8, r8-from-<version> or r8-upto-<version>')
         return False
     if name == 'r8':
         return True
@@ -800,13 +848,15 @@ def targeted_rule(name):
             default = 'Library/Android/sdk' if sys.platform == 'darwin' else 'Android/Sdk'
             sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
             jar = Path(sdk or Path.home() / default) / 'cmdline-tools/latest/lib/r8.jar'
-        if not jar.is_file():
-            return False
-        tool = subprocess.check_output(['java', '-cp', jar, 'com.android.tools.r8.R8', '--version'])
-        found = re.search(rb'R8 (\d+\.\d+\.\d+)', tool)
-        if not found:
-            raise ValueError('expected an R8 version for targeted consumer rules')
-        version.extend(map(int, found[1].split(b'.')))
+        found = None
+        if jar.is_file():
+            try:
+                tool = subprocess.run(['java', '-cp', jar, 'com.android.tools.r8.R8', '--version'], capture_output=True)
+                found = re.search(rb'R8 (\d+\.\d+\.\d+)', tool.stdout)
+            except OSError:
+                pass
+        # Without R8 nothing shrinks. Every command then reads the rules for the newest one.
+        version.extend(map(int, found[1].split(b'.')) if found else [float('inf')])
     low, high = tag.groups()
     return ((not low or version >= list(map(int, low.split('.'))))
             and (not high or version < list(map(int, high.split('.')))))
@@ -822,7 +872,7 @@ def metadata(z, source, jars):
         if n.startswith(rule_dirs):
             if n.startswith(rule_dirs[0]):
                 legacy.append(e)
-            elif targeted_rule(n.split('/')[2]):
+            elif targeted_rule(source + '!/' + n, n.split('/')[2]):
                 targeted.append(e)
         if n.startswith(service_dir):
             interface = n[len(service_dir):]
@@ -857,7 +907,7 @@ def notice(source, text):
         with entry.open('xb') as f:
             f.writelines((source.encode(), b'\n', text, b'\n'))
 
-def resources(z, source, digest, xml):
+def resources(z, source, digest, xml, jars):
     entries = [e for e in z.infolist() if e.filename.startswith('res/') and not e.is_dir()]
     if not entries:
         return
@@ -868,6 +918,9 @@ def resources(z, source, digest, xml):
     if not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*(?:[.][a-zA-Z_][a-zA-Z0-9_]*)+',namespace):
         refuse(source + '!/AndroidManifest.xml', 'expected an Android library package', 'Set a qualified package name')
     pins.append(dict(key=namespace, digest=digest, via=source))
+    # AAPT2 generates this library's R classes after staging.
+    jars['res'] = digest
+    classes[digest] = []
     base = out and out / '.resources' / digest
     extract = base and not base.exists() and not refusals
     for e in entries:
@@ -888,7 +941,7 @@ def library(source, data, via, module=None, version=None, digest=None, product=F
     digest = digest or hashlib.sha256(data).hexdigest()
     artifacts.append(dict(path=source, module=module, version=version, via=via,
                           digest=digest, jars=jars))
-    stage(source, data, jars, digest, product)
+    stage(source, data, jars, digest, product or module)
     return jars
 
 def stage(source, data, jars, digest=None, product=False, member=None):
@@ -912,7 +965,7 @@ def extract(z, source, data, jars, digest, product, member):
                              if n.endswith('.class') and n != 'module-info.class'
                              and not n.startswith('META-INF/'))
         if not definitions:
-            if (product or names) and all(n.startswith('META-INF/') for n in names):
+            if (product or scan or member and names) and all(n.startswith('META-INF/') for n in names):
                 return
             return refuse(source, 'expected a compiled Android library', 'Supply a JAR with compiled classes')
         digest = digest or hashlib.sha256(data).hexdigest()
@@ -937,7 +990,7 @@ def extract(z, source, data, jars, digest, product, member):
     else:
         xml = z.read('AndroidManifest.xml')
         manifests.append((source + '!/AndroidManifest.xml', list(xml), digest))
-        resources(z, source, digest, xml)
+        resources(z, source, digest, xml, jars)
     for entry in z.infolist():
         n = entry.filename
         if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:

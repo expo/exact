@@ -994,16 +994,18 @@ the class and that method with this rule.
 }
 ```
 
-Selecting the library approves its scoped rules. A rule can match the
-library’s own classes and its resolved Gradle dependencies. An adjacent
-AAR includes its bundled JARs. Use the locked Gradle project for rules
+Selecting the library approves its scoped rules. A rule and its `-if`
+condition can match the library’s own classes, its generated `R` classes
+and its resolved Gradle dependencies. An adjacent AAR includes its bundled
+JARs. Use the locked Gradle project for rules
 that need to reach other archives. Exact reports the archive, file and
 line for an app-wide switch, a file include or a request to write output.
 Remove that option from the library’s consumer rules.
 
 For `ServiceLoader`, put the public provider’s binary name on a line in
 `META-INF/services/<service binary name>`. Supply the service class and
-a public no-argument constructor on the provider. Exact combines providers
+a public no-argument constructor on the provider, and make the provider
+implement the service. Exact does not check that. Exact combines providers
 once per name and checks the descriptors and classes in the signed APK.
 
 ### Lock a Gradle library

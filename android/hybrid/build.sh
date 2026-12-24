@@ -1242,15 +1242,31 @@ with (src / "consumer.pro").open("x") as out:
     for group in graph["rules"]:
         allowed = set().union(*(classes[key] for key in group["scope"]))
         blocked = exclude(allowed)
-        for head, spec in group["directives"]:
-            if spec:
-                # R8 can resolve a literal before testing a negated literal in the same list.
-                names = re.split(r"\s+extends\s|\s+implements\s|\s*\{", spec, 1)[0]
-                original = [n.strip() for n in names.split(",")]
-                selected = [n for n in original if n not in program or n in allowed]
-                if selected != original and all(n.startswith("!") for n in selected):
+
+        def scoped(spec):
+            # R8 can resolve a literal before testing a negated literal in the same list.
+            names = re.split(r"\s+extends\s|\s+implements\s|\s*\{", spec, maxsplit=1)[0]
+            original = [n.strip() for n in names.split(",")]
+            selected = [n for n in original if n not in program or n in allowed]
+            if selected == original or any(not n.startswith("!") for n in selected):
+                return blocked + ",".join(selected) + spec[len(names):]
+
+        def shifted(text):
+            # R8 numbers the wildcards of an annotation first, then those of the excluded names.
+            return re.sub(r"<(\d+)>", lambda n: f"<{int(n[1]) + (int(n[1]) > first and blocked.count('.**'))}>", text)
+
+        for head, spec, condition in group["directives"]:
+            if condition:
+                kind, when = condition
+                first = len(re.findall(r"\*+|\?", kind))
+                when = scoped(shifted(when))
+                if not when:
                     continue
-                spec = blocked + ",".join(selected) + spec[len(names):]
+                head, spec = kind + when + "\n" + shifted(head), shifted(spec)
+            if spec:
+                spec = scoped(spec)
+                if not spec:
+                    continue
             print(head + spec, file=out)
     print("-keep class exact.android.app." + (src / "consumer-marker").read_text(), file=out)
 PYEOF
@@ -1349,19 +1365,19 @@ fi
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.
 if [ -n "$play_input" ]; then
-    if [ -f "$nv_stage/src/component-digest" ]; then
-        cp "$nv_stage/src/component-digest" "$stage/"
-    fi
-    host_tool exact-android-tool check-hybrid-entries --play-input "$stage"
     mkdir "$play_input"
     cp -R "$stage/assets" "$stage/lib" "$stage/dex" "$stage/unstripped" "$play_input/"
     cp "$stage/AndroidManifest.xml" "$play_input/"
+    if [ -f "$nv_stage/src/component-digest" ]; then
+        cp "$nv_stage/src/component-digest" "$play_input/"
+    fi
     if [ -d "$stage/META-INF" ]; then
         cp -R "$stage/META-INF" "$play_input/"
     fi
     if [ -f "$nv_stage/src/resources.zip" ]; then
         cp "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt" "$play_input/"
     fi
+    host_tool exact-android-tool check-hybrid-entries --play-input "$play_input"
     exit 0
 fi
 

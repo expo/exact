@@ -545,6 +545,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             write(dir, "ExactNotices.txt", &libraries.notices)?;
             Some(Sha256::digest(&libraries.notices).into())
         };
+        libraries.runtime.add_resources(dir, &libraries.resources)?;
         let receipt = libraries.runtime.receipt(dir)?;
         let marker = release_class(
             &release,

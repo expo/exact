@@ -759,8 +759,8 @@ fn seeded_scoped_rules_and_jar_metadata() {
         );
     }
     library(
-        b"-keep, allowoptimization class sdk.Bridge, sdk.Model { *; }
--keep @interface sdk.Tag
+        b"-keep, allowoptimization, allowobfuscation class sdk.Bridge, sdk.Model { *; }
+-keep,includedescriptorclasses class sdk.Tag { native <methods>; }
 -if class sdk.*
 -keep class sdk.<1>Factory
 -assumevalues class sdk.Flags { boolean enabled return false; }
@@ -794,7 +794,15 @@ fn seeded_scoped_rules_and_jar_metadata() {
     let rules = groups
         .iter()
         .flat_map(|g| g["directives"].as_array().unwrap())
-        .map(|d| format!("{}{}", d[0].as_str().unwrap(), d[1].as_str().unwrap()))
+        .map(|d| {
+            let text = |d: &serde_json::Value| {
+                format!("{}{}", d[0].as_str().unwrap(), d[1].as_str().unwrap())
+            };
+            match &d[2] {
+                serde_json::Value::Null => text(d),
+                condition => format!("{}\n{}", text(condition), text(d)),
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
     for text in [
@@ -817,7 +825,7 @@ fn seeded_scoped_rules_and_jar_metadata() {
 }
 
 #[test]
-#[ignore = "requires javac, R8_JAR and EXACT_ANDROID_JAR"]
+#[ignore = "requires the Android SDK, aapt2, javac and R8_JAR"]
 fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     use std::fs;
     let (tmp, plan) = resource_app();
@@ -830,7 +838,7 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
         "package sdk; public interface Probe {}",
     )
     .unwrap();
-    for name in ["First", "Second", "Bridge", "Unrelated"] {
+    for name in ["First", "Second", "Bridge", "Unrelated", "SecondPair"] {
         fs::write(
             root.join(format!("{name}.java")),
             format!("package sdk; public class {name} implements Probe {{}}"),
@@ -850,6 +858,7 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
             "Second.java",
             "Bridge.java",
             "Unrelated.java",
+            "SecondPair.java",
         ],
     );
     let class = |name| fs::read(root.join(format!("sdk/{name}.class"))).unwrap();
@@ -867,7 +876,7 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
             ),
             (
                 "META-INF/com.android.tools/r8-from-1.0.0-upto-99.0.0/active.pro",
-                b"-keep public class sdk.Bridge\n-keep !public class sdk.First",
+                b"-keep public class sdk.Bridge\n-keep !public class sdk.First\n-keep class sdk.one.R$string { *; }",
                 0,
             ),
             (
@@ -881,8 +890,17 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     );
     let aar = crate::hybrid_fixture::zip(
         &[
-            ("AndroidManifest.xml", b"<manifest/>", 0),
+            (
+                "AndroidManifest.xml",
+                br#"<manifest package="sdk.one"/>"#,
+                0,
+            ),
             ("classes.jar", &jar, 0),
+            (
+                "res/values/strings.xml",
+                br#"<resources><string name="title">One</string></resources>"#,
+                0,
+            ),
             (
                 "proguard.txt",
                 b"-keep class sdk.** { *; }\n-keep class sdk.Unrelated",
@@ -898,6 +916,7 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
         &[
             ("sdk/Unrelated.class", &class("Unrelated"), 0),
             ("sdk/Second.class", &class("Second"), 0),
+            ("sdk/SecondPair.class", &class("SecondPair"), 0),
             (
                 "META-INF/com.android.tools/r8-from-99.0.0/future.pro",
                 b"-dontoptimize",
@@ -905,7 +924,14 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
             ),
             (
                 "META-INF/proguard/legacy.pro",
-                b"-keepattributes Signature",
+                b"-keepattributes Signature
+-if class sdk.Sec*d
+-keep class sdk.Sec<1>dPair
+-if class sdk.Fi*
+-keep class sdk.Unrelated
+-keep interface sdk.Unrelated
+-keep @interface sdk.Unrelated
+-keep enum sdk.Unrelated",
                 0,
             ),
         ],
@@ -917,7 +943,10 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     stage_android_native_views(&plan, &root, &out).unwrap();
     let receipt: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("ExactKeep.json")).unwrap()).unwrap();
-    assert_eq!(receipt[1], serde_json::json!(["sdk.Bridge"]));
+    assert_eq!(
+        receipt[1],
+        serde_json::json!(["sdk.Bridge", "sdk.one.R$string"])
+    );
     assert_eq!(
         fs::read_to_string(out.join(descriptor)).unwrap(),
         "sdk.Second\nsdk.First\n"
@@ -988,7 +1017,14 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     run(&out, "java", &args);
     let result = fs::read(out.join("out.jar")).unwrap();
     let entries = crate::verify::library_entries(&result).unwrap();
-    for name in ["Probe", "First", "Second", "Bridge"] {
+    for name in [
+        "Probe",
+        "First",
+        "Second",
+        "Bridge",
+        "SecondPair",
+        "one/R$string",
+    ] {
         assert!(
             entries.contains_key(format!("sdk/{name}.class").as_str()),
             "{name}"
@@ -1035,6 +1071,62 @@ fn seeded_service_descriptors_require_selected_classes_and_valid_names() {
             );
         }
     }
+}
+
+#[test]
+fn seeded_rule_folders_name_a_strict_version_and_need_no_installed_r8() {
+    use std::fs;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let library = |folder: &str| {
+        let targeted = format!("META-INF/com.android.tools/{folder}/a.pro");
+        let entries: [(&str, &[u8], u16); 3] = [
+            ("sdk/Bridge.class", b"class", 0),
+            ("META-INF/proguard/legacy.pro", b"-printseeds legacy", 0),
+            (&targeted, b"-printusage targeted", 0),
+        ];
+        let jar = crate::hybrid_fixture::zip(&entries, false, None);
+        fs::write(root.join("modules/one/android/lib.jar"), jar).unwrap();
+        crate::check_manifests(&plan, &root, 29).unwrap_err()
+    };
+    for folder in ["r8-beta", "r8-from-8..0", "r8-from-.", "r8-upto-"] {
+        let error = library(folder);
+        assert!(
+            error.contains(&format!(
+                "lib.jar!/META-INF/com.android.tools/{folder}/a.pro: invalid R8 version folder"
+            )),
+            "{error}"
+        );
+    }
+    for (folder, chosen) in [
+        ("r8", "-printusage"),
+        ("r8-from-1.0", "-printusage"),
+        ("r8-upto-1.0", "-printseeds"),
+        ("proguard", "-printseeds"),
+    ] {
+        let error = library(folder);
+        assert!(
+            error.contains(chosen) && error.lines().count() == 1,
+            "{folder}: {error}"
+        );
+    }
+}
+
+#[test]
+fn seeded_an_adjacent_jar_without_classes_rules_or_services_is_refused() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let library = |name| {
+        let jar = crate::hybrid_fixture::zip(&[(name, b"", 0)], false, None);
+        std::fs::write(root.join("modules/one/android/lib.jar"), jar).unwrap();
+        crate::check_manifests(&plan, &root, 29)
+    };
+    let error = library("META-INF/MANIFEST.MF").unwrap_err();
+    assert!(
+        error.contains("lib.jar: expected a compiled Android library"),
+        "{error}"
+    );
+    library("META-INF/proguard/lib.pro").unwrap();
 }
 
 #[test]
