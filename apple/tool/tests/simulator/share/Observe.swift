@@ -12,12 +12,11 @@ final class Observe: XCTestCase {
       }
       XCTAssertEqual(element.exists, present)
     }
-    sender.launch()
     let send = sender.buttons["Share score"].firstMatch
     let target = sender.cells["League"].firstMatch
     let score = league.staticTexts["Puzzle 0:39 + 5% & #place café"].firstMatch
     for cold in [true, false] {
-      if !cold { sender.activate() }
+      sender.launch()
       expect(send)
       send.tap()
       expect(target)
