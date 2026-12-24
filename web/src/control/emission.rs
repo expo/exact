@@ -107,6 +107,7 @@ row_hooks! {
     root_capture: bool = false,
     modal_keys: bool = false,
     press_keys: bool = false,
+    focus_path: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
