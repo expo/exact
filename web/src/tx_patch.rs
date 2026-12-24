@@ -31,6 +31,7 @@ pub(crate) fn frame_step(plan: &Plan) -> &'static str {
 /// The first patch of a page that trusts the markup.
 pub(crate) struct First {
     pub kept: bool,
+    pub guards: bool,
     /// The condition under which a routed page does not trust the markup.
     reopen: Option<String>,
 }
@@ -40,7 +41,11 @@ impl First {
     /// the markup shows. Nor does the markup know a reply that the browser kept, a parameter, a
     /// query, a fragment, or a path that was not found. A split document selects its rows before
     /// this point.
-    pub fn new(plan: &Plan, boot: &mut crate::tx_lazy::Boot, routed: bool, kept: bool) -> Self {
+    pub fn new(
+        plan: &Plan,
+        boot: &mut crate::tx_lazy::Boot,
+        [routed, kept, guards]: [bool; 3],
+    ) -> Self {
         let reopens = routed && !plan.facts.tx_split;
         boot.reads_address = reopens && crate::url_inputs::opens(plan);
         let stored = pick(kept, "||keptHasAny()");
@@ -52,7 +57,11 @@ impl First {
         let reopen = reopens.then(|| {
             format!("historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
         });
-        Self { kept, reopen }
+        Self {
+            kept,
+            guards,
+            reopen,
+        }
     }
 
     pub fn reopens(&self) -> bool {
@@ -65,8 +74,18 @@ impl First {
         let Some(reopen) = &self.reopen else {
             return false;
         };
-        js.extend(["reopened=", moved, reopen, ";"]);
-        js.push_str("if(reopened){const both=patch;patch=(...at)=>{patch=both;patch(...at);coldPatch=false;patch(...at);reopened=false;};}coldPatch=true;try{");
+        let (_, cold) = crate::tx_opt::cold_values(self.guards);
+        let open = pick(self.guards, "!r._refused&&(");
+        js.extend([
+            "reopened=",
+            open,
+            moved,
+            reopen,
+            pick(self.guards, ")"),
+            ";",
+        ]);
+        js.push_str("if(reopened){const both=patch;patch=(...at)=>{patch=both;patch(...at);coldPatch=false;patch(...at);reopened=false;};}");
+        js.extend(["coldPatch=", cold, ";try{"]);
         true
     }
 
