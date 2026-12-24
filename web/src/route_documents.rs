@@ -158,6 +158,9 @@ pub(crate) fn sheets(
     };
     let ground = &page.ground.css;
     let mut root_css = format!("{root_css}{ground}{layout_css}{route_css}{}", fonts);
+    if plan.facts.route_options.slide {
+        root_css.extend(include_str!("route-slide.css").lines());
+    }
     if let Some(scheme) = scheme {
         output::append_scheme(&mut root_css, scheme);
     }
@@ -215,7 +218,8 @@ pub(crate) fn project(
         // Only the booted view tells us which live styles are mounted. A style
         // in an inactive branch can still leave the page adopting rows by key.
         let ordinals = shared.tx_split && (pattern_shell || url_inputs::needed(plan))
-            || shared.base_live && resource::adopts_by_key(plan, options.development);
+            || shared.base_live && resource::adopts_by_key(plan, options.development)
+            || control::submit::repeated(plan);
         let runner = plan.boot_document(url, ordinals);
         crate::finish_edit(
             starting,
