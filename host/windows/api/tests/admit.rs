@@ -35,6 +35,24 @@ fn a_text_app_uses_the_smallest_program() {
     assert_eq!(admit(&hello().1, &hello().0).unwrap(), Runner::Plain);
 }
 
+/// The plain program never asks Windows for the person's languages.
+#[test]
+fn a_text_app_with_a_translation_uses_the_standard_program() {
+    let folder = tempfile::tempdir().unwrap();
+    let entry = folder.path().join("app.contract");
+    let write = |name: &str, text: &str| std::fs::write(folder.path().join(name), text).unwrap();
+    let runner = || admit(&contract::compile_path(&entry).unwrap(), &App::default()).unwrap();
+    std::fs::create_dir(folder.path().join("strings")).unwrap();
+    write(
+        "app.contract",
+        "component App:\n  view:\n    text(t(\"greeting\", name=\"Exact\"))\n",
+    );
+    write("strings/en.json", r#"{"greeting":"Hello, {name}"}"#);
+    assert_eq!(runner(), Runner::Plain);
+    write("strings/de.json", r#"{"greeting":"Hallo, {name}"}"#);
+    assert_eq!(runner(), Runner::Standard);
+}
+
 #[test]
 fn a_package_round_trips() {
     let (app, plan) = hello();
