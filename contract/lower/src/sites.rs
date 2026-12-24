@@ -110,6 +110,8 @@ pub struct Sites {
     pub grid_reorder: std::collections::BTreeSet<Span>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
+    /// First query of a split decision.
+    pub split_read: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First applied dialog backdrop declaration.
@@ -429,6 +431,7 @@ impl Sites {
             },
             grid_reorder: Default::default(),
             mouse_detail: None,
+            split_read: None,
             share_paths: Default::default(),
             backdrop: None,
             svg_filters: Default::default(),
