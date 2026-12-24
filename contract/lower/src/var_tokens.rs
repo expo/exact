@@ -329,12 +329,39 @@ pub(crate) fn carry<'a>(
     checked: &Checked<'a>,
     file: &mut FileTokens<'_>,
 ) -> (Option<Checked<'a>>, Vec<(Span, String)>) {
-    let has_candidate = Node::walk(&checked.expanded.root.view).any(|node| match node {
-        Node::Element { attrs, .. } => attrs.iter().any(|a| is_carried_candidate(a, file)),
-        _ => false,
-    });
-    if !has_candidate {
-        return (None, Vec::new());
+    let (tokens_probe, own_probe) = (file.get(), file.own_literals());
+    let mut will_change = false;
+    let mut probe_fallbacks = Vec::new();
+    let mut probe_said: Vec<Span> = Vec::new();
+    for node in Node::walk(&checked.expanded.root.view) {
+        let Node::Element { attrs, .. } = node else {
+            continue;
+        };
+        for a in attrs.iter().filter(|a| is_carried_candidate(a, file)) {
+            let mut written = a.value.clone();
+            let (mut out, mut refused) = (Rewritten::default(), None);
+            value(&mut written, tokens_probe, Mode::Row, &mut out, &mut refused);
+            if refused.is_some() {
+                continue;
+            }
+            if written != a.value {
+                will_change = true;
+                break;
+            }
+            let fresh: Vec<_> = out
+                .fallbacks
+                .into_iter()
+                .filter(|(span, _)| !own_probe.contains(span) && !probe_said.contains(span))
+                .collect();
+            probe_said.extend(fresh.iter().map(|(span, _)| *span));
+            probe_fallbacks.extend(fresh);
+        }
+        if will_change {
+            break;
+        }
+    }
+    if !will_change {
+        return (None, probe_fallbacks);
     }
     let mut next = Checked {
         file: checked.file,
@@ -1023,5 +1050,59 @@ mod tests {
         );
         assert_eq!(whole_var("color: var(--ink);"), None);
         assert_eq!(whole_var("var(--ink, #000) var(--paper)"), None);
+    }
+    #[test]
+    fn carry_skips_cloning_checked_when_candidates_do_not_rewrite() {
+        // Host custom properties pass `is_carried_candidate` when carried through a
+        // component prop, yet `value()` leaves them unchanged. `carry` should return
+        // `None` (no Checked clone) and keep `carried_rows` empty, while still
+        // rewriting when a real design token is carried.
+        const DESIGN: &str = "forma t\n\ntheme\n  ink = #112233\n";
+        let check_with_design = |src: &str| {
+            let mut file = contract_syntax::parse(src).unwrap();
+            file.design = Some(contract_syntax::DesignSource {
+                path: "app.forma".into(),
+                home: "app.forma".into(),
+                text: DESIGN.into(),
+                source_id: 1,
+                bindable: false,
+                package: None,
+                root: None,
+            });
+            let checked = contract_types::check(&file, crate::tags::style).unwrap();
+            let mut ft = FileTokens::new(checked.file);
+            let (carried, fallbacks) = carry(&checked, &mut ft);
+            (carried.is_some(), ft.carried_rows().len(), fallbacks)
+        };
+
+        let host_prop_src = "\
+component App
+  view
+    Box(pad=\"var(--exact-safe-area-inset-top)\")
+component Box
+  props
+    pad: string
+  view
+    column padding=pad
+";
+        let (cloned, rows, fallbacks) = check_with_design(host_prop_src);
+        assert!(!cloned, "host property candidate should not trigger a Checked clone");
+        assert_eq!(rows, 0);
+        assert!(fallbacks.is_empty());
+
+        let token_src = "\
+component App
+  view
+    Box(ink=\"var(--ink, #000)\")
+component Box
+  props
+    ink: string
+  view
+    text \"hi\" color=ink
+";
+        let (cloned, rows, fallbacks) = check_with_design(token_src);
+        assert!(cloned, "design token candidate should rewrite and return Some(Checked)");
+        assert_eq!(rows, 1);
+        assert_eq!(fallbacks.len(), 1);
     }
 }
