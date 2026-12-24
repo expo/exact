@@ -608,6 +608,26 @@ object PlainStubParityTest {
         let fields = fs::read(host.join("ExactFieldHost.class")).unwrap();
         let sync = b"syncCaret";
         assert_eq!(fields.windows(sync.len()).any(|w| w == sync), selected);
+        let launcher = run_checked(
+            jdk.command("javap")
+                .args(["-p", "-c"])
+                .arg(host.join("ExactWindowLauncherKt.class")),
+            "javap ExactWindowLauncherKt",
+        );
+        let target = if selected {
+            "ExactDocumentActivity"
+        } else {
+            "ExactActivity"
+        };
+        let (class, _) = launcher
+            .lines()
+            .zip(launcher.lines().skip(1))
+            .find(|(_, call)| call.contains("Method android/content/Intent.\"<init>\""))
+            .expect("secondary window Intent constructor");
+        assert!(
+            class.ends_with(&format!("// class exact/android/{target}")),
+            "{class}"
+        );
         // Source maps name the inline stub even when no instruction calls it.
         let activity = run_checked(
             jdk.command("javap")

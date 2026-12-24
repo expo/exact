@@ -23,7 +23,7 @@ pub(crate) fn validate(plan: &exact_plan::Plan, routes: &BTreeMap<String, String
     Ok(!routes.is_empty()
         && (!plan.route_windows.is_empty()
             || exact_core_link::plan_uses_open_window(plan)
-            || exact_core_plan::native_tables::plan_uses_scene_links(plan)))
+            || exact_core_plan::native_tables::plan_uses_android_window_links(plan)))
 }
 
 pub(super) fn stage(

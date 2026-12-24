@@ -840,6 +840,39 @@ fn verify_protocol(
 }
 
 #[test]
+fn seeded_android_window_links_open_before_root_navigation() {
+    for (target, opens) in [
+        (r#"target="_blank""#, true),
+        (r#"window="new""#, true),
+        (r#"window="reuse""#, true),
+        (r#"window="auto""#, true),
+        (r#"target="_self""#, false),
+        (r#"target="editor""#, false),
+    ] {
+        let (tmp, plan, _) = compile_app(
+            r#"{"app":{"id":"dev.exact.orders","name":"Orders"},"protocol_handlers":[{"protocol":"shop","url":"/item?url=%s"}]}"#,
+            &format!(
+                r#"routes nav:
+  home "/":
+    order "/item"
+component App:
+  derive link = searchParam(top(nav), "url")
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=`${{top(nav).id}}` navigate=follow:
+      link "Order" href="/item" {target}
+      text link
+"#
+            ),
+        );
+        let out = tmp.path().join("staged");
+        stage_android_native_views(&plan, &tmp.path().join("app"), &out).unwrap();
+        assert_eq!(out.join("document-activity").exists(), opens, "{target}");
+    }
+}
+
+#[test]
 fn seeded_protocol_windows_keep_a_private_standard_document_activity() {
     let (tmp, plan, _) = protocol_windows();
     let out = tmp.path().join("staged");
