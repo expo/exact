@@ -7,7 +7,7 @@ fn stock_materials_link_for_loaded_plans_not_per_app_hello() {
     for (action, resident, linked) in [
         (BuildAction::LinkOwn(Own::Core), false, false),
         (BuildAction::LinkOwn(Own::DynamicCore), false, true),
-        (BuildAction::ModuleHost(&app), false, false),
+        (BuildAction::ModuleHost(&app), false, true),
         (BuildAction::LinkOwn(Own::Core), true, true),
     ] {
         let own = Selected::of(&action);
@@ -23,6 +23,7 @@ fn stock_materials_link_for_loaded_plans_not_per_app_hello() {
         )
         .unwrap();
         assert_eq!(hooks.material, linked);
+        assert_eq!(hooks.progressive_blur, linked);
         assert_eq!(
             sources.iter().any(|p| p.ends_with("glass/GlassHost.swift")),
             linked
@@ -680,11 +681,11 @@ fn position_blocks_require_a_keyed_translation_and_a_release_uikit_reader() {
 }
 
 #[test]
-fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
+fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     for (action, expected) in [
         (
             BuildAction::ModuleHost(Path::new("kit")),
-            "exact-apple-session/app-modules,clipboard-writer",
+            "exact-apple-session/gestures,exact-apple-session/app-modules,clipboard-writer",
         ),
         (
             BuildAction::LinkOwn(Own::DynamicCore),

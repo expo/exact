@@ -945,7 +945,7 @@ fn associated_domains_resident_refusal_names_a_supported_link() {
     for (view, command) in [
         (r#"text "Test""#, "exact build ios --sdk simulator"),
         (
-            r#"image "symbol:sf/star.fill" aria-label="Favourite""#,
+            r#"video "assets/tour.mp4" aria-label="Tour""#,
             "exact-apple-tool build simulator --app ./app.contract development core",
         ),
     ] {

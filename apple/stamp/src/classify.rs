@@ -379,27 +379,24 @@ pub(crate) fn classify_and_compile(
     let needs_link = local || writer == Ok(true) || domains || custom_scheme;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
+        let part = if needs_link { "module SDK" } else { "template" };
+        let lacks = |ready: bool| (needs_link || !ready) && !(needs_link && host.module_readers);
         let mut unsupported = |kind: &str, feature: &str| {
-            let detail = if needs_link {
-                format!("The iOS module SDK lacks {feature} support. Build the app from source.")
-            } else {
-                format!(
-                    "Host `{}` lacks {feature} support. Update the host pack or build from source.",
-                    host.id
-                )
-            };
+            let detail = format!(
+                "The host pack's {part} lacks {feature} support. Update the pack or build from source."
+            );
             contract_reason(&mut reasons, kind, detail);
         };
-        if (needs_link || !host.gesture_bridge) && needs_gesture_readers(full) {
+        if lacks(host.gesture_bridge) && needs_gesture_readers(full) {
             unsupported("gesture_bridge_unsupported", "gesture and layout pan");
         }
-        if (needs_link || !host.has_materials()) && exact_core_link::plan_uses_material(full) {
+        if lacks(host.has_materials()) && exact_core_link::plan_uses_material(full) {
             unsupported("material_unsupported", "UIKit glass and blur");
         }
-        if (needs_link || !host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
+        if lacks(host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
             unsupported("images_unsupported", "image");
         }
-        if (needs_link || !host.has_font_reader())
+        if lacks(host.has_font_reader())
             && (exact_core_link::plan_uses_custom_fonts(full)
                 || !crate::plist::collect_bundled_fonts(req.app_dir, full).is_empty())
         {
@@ -727,7 +724,7 @@ fn module_link(
         || packages.values().any(|id| {
             !id.starts_with("local/") && *id != exact_core_plan::clipboard_identity::PACKAGE_ID
         })
-        || exact_core_link::admit_ios(plan, false).is_err()
+        || exact_core_link::admit_ios(plan, true).is_err()
         || exact_core_plan::native_tables::uses_audio(plan)
         || exact_core_link::plan_uses_video(plan)
         || exact_core_link::plan_uses_native_tab_bar(plan)

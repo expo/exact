@@ -163,6 +163,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             svg_vectors: false,
             images: false,
             custom_fonts: false,
+            module_readers: false,
             surface_set: ArtifactSurfaceSet {
                 artifact_kind: ArtifactKind::MainExecutable,
                 artifact_id: host_id.into(),
@@ -427,17 +428,20 @@ fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
         fs::write(app.path().join("app.contract"), source).unwrap();
         for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
             let mut host = HostPackManifest::default_for(sdk);
-            for current in [true, false] {
-                host.hosts[0].gesture_bridge = current;
-                host.hosts[0].materials = current;
-                host.hosts[0].images = current;
-                host.hosts[0].custom_fonts = current;
+            // A pack can carry a template with every reader beside an older module SDK.
+            for (template, module) in [(true, true), (true, false), (false, true), (false, false)] {
+                host.hosts[0].gesture_bridge = template;
+                host.hosts[0].materials = template;
+                host.hosts[0].images = template;
+                host.hosts[0].custom_fonts = template;
+                host.hosts[0].module_readers = module;
+                let missing = missing.filter(|_| !module);
                 let result = classify_template(app.path(), sdk, &host);
                 assert!(!result.stampable);
                 assert_eq!(
                     result.module_link,
                     missing.is_none(),
-                    "{sdk:?} {current} {view}"
+                    "{sdk:?} {template} {module} {view}"
                 );
                 let mut gaps = result
                     .native_reasons
