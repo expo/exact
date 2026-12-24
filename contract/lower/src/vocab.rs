@@ -29,6 +29,9 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
 /// Host support shared by the text and JSON vocabulary entries.
 pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
+        "-exact-type-select" => Some(
+            "On a macOS workspace table's selection button, `-exact-type-select=w.reading` supplies the string AppKit matches when typing. The cell text and accessible name stay unchanged. An empty or omitted reading uses column text.",
+        ),
         "-exact-fit" => Some(
             r#"No app target supports `-exact-fit="shrink"` yet. To truncate a single line at the preferred font size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
         ),
@@ -63,6 +66,12 @@ pub struct CompileAttr {
 
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
+    CompileAttr {
+        name: crate::dataset::FRAME_SIZING,
+        accepts: r#"a literal "auto" or "content-height""#,
+        only: "an `iframe` on web",
+        note: "With content-height, the browser uses the hosted document's height if the document permits the embedding origin. Leave height unset and use max-height to set a limit. The default is auto.",
+    },
     CompileAttr {
         name: "class",
         accepts: "a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`",
