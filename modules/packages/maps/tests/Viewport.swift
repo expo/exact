@@ -3,6 +3,7 @@ import MapKit
 
 @main struct Viewport {
   @MainActor static func main() throws {
+    NSApplication.shared.finishLaunching()
     let world = MKMapRect.world
     let width = world.size.width
     func visible(
@@ -37,7 +38,8 @@ import MapKit
     let window = NSWindow(
       contentRect: map.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.contentView = map.view
-    window.orderFront(nil)
+    window.makeKeyAndOrderFront(nil)
+    window.becomeKey()
     defer { window.orderOut(nil) }
     map.view.layoutSubtreeIfNeeded()
     let camera = map.view.subviews.compactMap { $0 as? MKMapView }.first!
@@ -79,12 +81,16 @@ import MapKit
           center: center, zoom: second.zoom, polylines: points.isEmpty ? [] : [line],
           polygons: [area], markers: [pin]))
     }
-    func wait(_ ready: () -> Bool) {
+    func wait(line: UInt = #line, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
       while !ready() && Date() < deadline {
-        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        if let event = NSApp.nextEvent(
+          matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true)
+        {
+          NSApp.sendEvent(event)
+        }
       }
-      precondition(ready())
+      precondition(ready(), line: line)
     }
     try edit([center, east], z: 1)
     let polygon = camera.overlays[0]
@@ -104,7 +110,21 @@ import MapKit
     precondition(camera.overlays.count == 1 && camera.overlays[0] === polygon)
     precondition(camera.centerCoordinate.longitude == panned.center.longitude)
     precondition(camera.view(for: price) === badge)
-    camera.selectAnnotation(price, animated: false)
+    try edit([center, east], z: 1)
+    precondition(camera.view(for: price) === badge && !badge.bounds.isEmpty)
+    let point = camera.convert(price.coordinate, toPointTo: nil)
+    func badgeCenter() -> CGPoint {
+      badge.convert(NSPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: nil)
+    }
+    wait { abs(badgeCenter().x - point.x) < 1 }
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let click = NSEvent.mouseEvent(
+        with: type, location: badgeCenter(), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+        pressure: type == .leftMouseDown ? 1 : 0)!
+      NSApp.postEvent(click, atStart: false)
+    }
     wait { events.contains { $0.contains("markerpress") && $0.contains("flat") } }
 
     let half = MKMapRect(x: width / 2, y: 0, width: width / 2, height: width)
