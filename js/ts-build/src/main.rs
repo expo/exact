@@ -63,8 +63,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         native_product(&req, &env, false).map(|product| (product, None))
     }
     .map(|((bundle, manifest, ibc), map)| {
-        let mut parts = vec![bundle, manifest, encode_hex(&ibc)];
-        parts.extend(map);
+        let mut parts = vec![bundle, Some(manifest), Some(encode_hex(&ibc))];
+        parts.extend(map.map(Some));
         parts
     });
     serde_json::to_writer(io::stdout().lock(), &result)?;

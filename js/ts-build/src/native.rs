@@ -15,7 +15,7 @@ pub fn stateless_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Prod
     product(req, env, Publication::Stateless, None)
 }
 
-type Product = (String, String, Vec<u8>);
+type Product = (Option<String>, String, Vec<u8>);
 
 pub fn native_product(
     req: &BuildRequest<'_>,
@@ -86,11 +86,11 @@ pub(super) fn product(
         } else {
             b.manifest_json
         };
-        let esm = if !b.bundle_mjs.runtime_keys.is_empty() {
-            String::new()
-        } else {
-            b.bundle_mjs.to_string()
-        };
+        let esm = b
+            .bundle_mjs
+            .runtime_keys
+            .is_empty()
+            .then(|| b.bundle_mjs.to_string());
         Ok((esm, manifest, bytes))
     };
     if req.mode == BuildMode::Release || map.is_some() {

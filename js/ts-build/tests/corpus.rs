@@ -95,6 +95,13 @@ fn run_release_driver(
 }
 
 fn run_driver(request: serde_json::Value) -> Result<[String; 3], serde_json::Value> {
+    let [Some(esm), Some(manifest), Some(bytes)] = driver_output(request)? else {
+        panic!("expected shared output");
+    };
+    Ok([esm, manifest, bytes])
+}
+
+fn driver_output(request: serde_json::Value) -> Result<[Option<String>; 3], serde_json::Value> {
     let mut driver = Command::new(env!("CARGO_BIN_EXE_exact-ts-build"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1313,12 +1320,15 @@ fn native_driver_checks_public_settings_before_type_checking_and_bundling() {
 #[test]
 fn seeded_only_stateless_bytecode_admits_computed_keys() {
     use exact_js_ts_build::{app_bytecode, native_product, PublicEnv};
+    use std::fs;
     if resolve_tools_or_skip("stateless keys").is_none() {
         return;
     }
     let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.ts"),
+    let package = app.path().join("node_modules/lookup");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("index.ts"),
         r#"
         export function run(key: string) {
             const table: Record<string, number> = { [key]: 1 };
@@ -1326,6 +1336,11 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
             return table[key];
         }
     "#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "export {run} from './node_modules/lookup/index'",
     )
     .unwrap();
     let req = BuildRequest {
@@ -1375,16 +1390,16 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
     )
     .unwrap();
     assert!(ibc.starts_with(b"XSC1"));
-    let [esm, manifest, hex] = run_driver(serde_json::json!({
+    let [esm, manifest, hex] = driver_output(serde_json::json!({
         "app_dir": req.app_dir, "contract_dts": req.contract_dts,
         "sources": req.expected_sources, "dev": false,
         "skip_typecheck": false, "stateless_native": true
     }))
     .unwrap();
-    assert!(esm.is_empty());
-    assert!(hex.starts_with("58534331"));
-    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
-    assert_eq!(manifest["runtime_keys"]["app"], 3);
+    assert!(esm.is_none());
+    assert!(hex.unwrap().starts_with("58534331"));
+    let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+    assert_eq!(manifest["runtime_keys"]["node_modules/lookup"], 3);
 }
 
 #[test]
