@@ -15,6 +15,7 @@ import UIKit
   private weak var sheet: UIView?
   private weak var host: SessionView?
   private var requested = false
+  private var awaitingRevision: UInt64?
 
   init?(_ host: SessionView, _ target: ExactSceneTarget) {
     var mount = target
@@ -55,24 +56,63 @@ import UIKit
     guard !superseded else { return }
     dialogs.waitingForRow = nil
     guard let host, let raw = host.session, let scene = host.snapshot,
-      session == (scene.header.session, scene.header.generation)
+      session == (scene.header.session, scene.header.generation),
+      awaitingRevision == nil || awaitingRevision == scene.header.revision
     else { return }
     guard host.acknowledgement == nil else {
+      awaitingRevision = scene.header.revision
       dialogs.waitingForRow = self
       return
     }
     var target = mount
     var top = Double.nan
-    guard exact_clock_shown_resolve_anchor(raw, anchor, &target, &top),
+    var heading = false
+    guard exact_clock_shown_resolve_anchor(raw, anchor, &target, &top, &heading),
       scene.header.revision == target.revision,
-      scene.node(target.node)?.generation == target.generation, !scene.inert(target.node),
-      let view = host.views[target.node], view.window != nil, !view.isHidden
+      scene.node(target.node)?.generation == target.generation, !scene.inert(target.node)
     else { return }
+    if heading {
+      guard let element = host.accessibleContent(target.node).first as? NSObject,
+        element.isAccessibilityElement, element.accessibilityTraits.contains(.header),
+        visible(element, in: host)
+      else { return }
+      return dialogs.returnFocus(element)
+    }
+    guard let view = host.views[target.node], view.window != nil, !view.isHidden else { return }
     guard top.isFinite else { return dialogs.returnFocus(view) }
     guard !requested, let scroll = view as? UIScrollView else { return }
     requested = true
     scroll.scrollRectToVisible(CGRect(x: 0, y: top, width: 1, height: 1), animated: false)
     host.flushReports(finishedOnly: true)
-    if host.acknowledgement != nil { dialogs.waitingForRow = self }
+    if host.acknowledgement != nil {
+      awaitingRevision = host.snapshot?.header.revision
+      dialogs.waitingForRow = self
+    }
+  }
+
+  private func visible(_ element: NSObject, in host: SessionView) -> Bool {
+    var view: UIView
+    var rect: CGRect
+    if let heading = element as? UIView {
+      view = heading
+      rect = heading.bounds
+    } else if let heading = element as? UIAccessibilityElement,
+      let parent = heading.accessibilityContainer as? UIView
+    {
+      view = parent
+      rect = heading.accessibilityFrameInContainerSpace
+    } else {
+      return false
+    }
+    guard let window = host.window, view.window === window else { return false }
+    while !view.isHidden && view.alpha > 0 && !view.accessibilityElementsHidden {
+      if view.clipsToBounds || view === window { rect = rect.intersection(view.bounds) }
+      if rect.isEmpty { return false }
+      if view === window { return true }
+      guard let parent = view.superview else { return false }
+      rect = view.convert(rect, to: parent)
+      view = parent
+    }
+    return false
   }
 }

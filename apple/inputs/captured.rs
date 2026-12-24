@@ -676,7 +676,7 @@ pub(crate) mod dialogs {
     #[cfg(any(not(exact_core_product), exact_sheet_return))]
     mod sheet_return {
         use super::{ShownSession, Target};
-        use exact_apple_session::ListAnchor;
+        use exact_apple_session::{ListAnchor, ListDestination};
 
         #[no_mangle]
         extern "C" fn exact_clock_shown_list_anchor(
@@ -696,16 +696,21 @@ pub(crate) mod dialogs {
             anchor: &ListAnchor,
             target: &mut Target,
             top: &mut f64,
+            heading: &mut bool,
         ) -> bool {
             let resolved = session
                 .engine()
                 .ok()
                 .and_then(|s| s.engine.resolve_list_anchor(anchor));
-            let Some((mount, reveal)) = resolved else {
+            let Some((mount, destination)) = resolved else {
                 return false;
             };
             *target = mount;
-            *top = reveal.unwrap_or(f64::NAN);
+            *heading = matches!(destination, ListDestination::Heading);
+            *top = match destination {
+                ListDestination::Reveal(top) => top,
+                _ => f64::NAN,
+            };
             true
         }
     }
