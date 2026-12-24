@@ -3,6 +3,7 @@
 mod account;
 use crate::Result;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
+use exact_pkg_in_app_browser as browser;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -266,6 +267,9 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             recording(plan, id, &root)?;
             continue;
         }
+        if !local::app_owned(id) {
+            continue;
+        }
         let module = root.join("modules").join(local::slug(id)?);
         let mut schema = local::load(&root, id, Target::Android)?;
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
@@ -326,6 +330,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     } else {
         String::new()
     };
+    let mut custom_tabs = false;
     let mut permissions = BTreeSet::new();
     let mut header = " {".to_string();
     let mut libraries = libraries::Libraries::default();
@@ -377,28 +382,38 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             calls.push_str(&format!("        \"{id}\" -> recorder.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
             continue;
         }
-        if ext != id {
-            bail!("invalid local Android binding for {id}");
-        }
-        let mut schema = local::load(&root, id, Target::Android)?;
-        let slug = local::slug(id)?;
-        let module = root.join("modules").join(slug);
-        let pkg = local::kotlin_package(slug);
-        let paths = schema.slices[0]
-            .adapter_sources(Target::Android)
-            .ok_or_else(|| format!("missing Android source for {id}"))?;
-        for path in paths {
-            let src =
-                fs::read_to_string(module.join(path)).map_err(|e| format!("{id}/{path}: {e}"))?;
-            write(dir, &format!("provider_{idx}_{sources}.kt"), &src)?;
+        let (schema, pkg, approved) = if local::provider_interface(id) == browser::PACKAGE_ID {
+            let schema = local::browser_provider(plan, id, browser::schema())?;
+            write(dir, "Browser.kt", browser::ANDROID_SOURCE)?;
+            custom_tabs = true;
             sources += 1;
-        }
-        let approved = match libraries.inspect(&root, &module, Some(dir), &mut schema, min_sdk) {
-            Ok(names) => names,
-            Err(error) => {
-                libraries.refusals.push(error);
-                continue;
+            (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
+        } else {
+            if ext != id {
+                bail!("invalid local Android binding for {id}");
             }
+            let mut schema = local::load(&root, id, Target::Android)?;
+            let slug = local::slug(id)?;
+            let module = root.join("modules").join(slug);
+            let pkg = local::kotlin_package(slug);
+            let paths = schema.slices[0]
+                .adapter_sources(Target::Android)
+                .ok_or_else(|| format!("missing Android source for {id}"))?;
+            for path in paths {
+                let src = fs::read_to_string(module.join(path))
+                    .map_err(|e| format!("{id}/{path}: {e}"))?;
+                write(dir, &format!("provider_{idx}_{sources}.kt"), &src)?;
+                sources += 1;
+            }
+            let approved = match libraries.inspect(&root, &module, Some(dir), &mut schema, min_sdk)
+            {
+                Ok(names) => names,
+                Err(error) => {
+                    libraries.refusals.push(error);
+                    continue;
+                }
+            };
+            (schema, pkg, approved)
         };
         let names = kotlin_literals(&approved)?;
         for op in &schema.operations {
@@ -459,6 +474,10 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let base = crate::hybrid_verify::hybrid_manifest(min_sdk);
     let mut manifest =
         exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
+    if custom_tabs {
+        let query = format!("{}\n    <application", browser::SERVICE_QUERY);
+        manifest = manifest.replacen("<application", &query, 1);
+    }
     if let Some((name, _)) = orientation {
         let launch = r#"android:name="exact.android.ExactActivity""#;
         let (before, after) = manifest

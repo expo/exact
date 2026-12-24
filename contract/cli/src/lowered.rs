@@ -357,6 +357,11 @@ fn compile_loaded_lowered_with_holes(
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    if let Some(target @ ("ios" | "macos" | "android")) = host {
+        if file.collections().is_empty() {
+            exact_module_schema::local::bind_native_calls(&mut file, target);
+        }
+    }
     let invalid_manifest = |message, file: &Path| {
         vec![CompileError {
             pass: "app",
@@ -433,14 +438,6 @@ fn compile_loaded_lowered_with_holes(
                 };
                 return Err(vec![sources.resolve(error.into())]);
             }
-        }
-    }
-    if file.collections().is_empty() {
-        if let Some(target) = exact_module_schema::Target::ALL
-            .into_iter()
-            .find(|t| Some(t.as_str()) == host)
-        {
-            exact_module_schema::local::bind_native_calls(&mut file, target);
         }
     }
     let android_target = host == Some("android");
