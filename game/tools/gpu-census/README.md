@@ -306,7 +306,17 @@ What the census refuses, every row at once, until it is classified:
   on a Rgba8Unorm mount makes a pipeline for Bgra8Unorm`;
 - a colour target no mount states that is not the linear format: `<case>: a pipeline
   draws to R8Unorm, neither a mount's format nor the linear one; fix: say in
-  game/tools/gpu-census/tests/corpus/mounts.rs whether a mount states it`.
+  game/tools/gpu-census/tests/corpus/mounts.rs whether a mount states it`;
+- a WGSL file under `game/3d/src` or `game/post/src` that no piece names: `no piece names
+  3d/src/<file>; fix: add it to PIECES`;
+- a piece whose text its file no longer holds: `3d/src/<file> does not hold <text>; fix:
+  name text it adds`;
+- a renderer with no source files: `identify shader sources for <renderer>`.
+
+**A source file.** `PIECES` in `tests/corpus/sources.rs` maps text that only one optional
+piece adds to the files that supply the piece. The source paths of a module in `sets.tsv`
+come from the module's text, so a new option case or game needs no entry. A new WGSL file
+needs a line with text that it alone adds, such as the name of a function it declares.
 
 **A method.** Add `("name", "<class>")` under its type in `tests/corpus/axes.rs`, with the
 class the comment there defines. A method that selects text is `swept` (add its choices to
