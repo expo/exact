@@ -492,4 +492,22 @@ component App:
         assert_eq!(error.id, id, "{error:?}");
         assert!(error.message.contains(repair), "{error:?}");
     }
+    for (key, clause) in [
+        (
+            "cursor ?? sort",
+            "pages cursor: string next row => some(row.title) limit 3",
+        ),
+        ("id", "for id in [sort] key=id"),
+    ] {
+        let aggregate = source
+            .replace(
+                "sort=sort) when visible as shape DeckPage else empty()",
+                &format!("sort={key}) {clause} as shape DeckPage"),
+            )
+            .replace("page.title", "page.length");
+        app.write("app.contract", &aggregate);
+        let error = contract::compile_path(&path).unwrap_err();
+        assert_eq!(error.id, "contract-module-kind", "{error:?}");
+        assert!(error.message.contains("observeDeck") && error.message.contains("read"));
+    }
 }

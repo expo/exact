@@ -1029,6 +1029,11 @@ fn bindings_preserve_wire_names_and_refuse_ambiguous_fields() {
             "foo_bar",
         ),
         (
+            "stream scans(fooBar: string, foo_bar: string): string lossless(2)",
+            "fooBar",
+            "foo_bar",
+        ),
+        (
             "async read(self: string, __self: string) -> string",
             "self",
             "__self",
@@ -1223,6 +1228,11 @@ fn emitted_type_references_reserve_their_host_names() {
         ("Swift", "Double", "async send(value: number) -> string"),
         ("Swift", "Double", "view test-box:\n    prop amount: number"),
         ("Swift", "Double", "stream values: number lossless(2)"),
+        (
+            "Swift",
+            "Double",
+            "stream values(n: number): string latest-value",
+        ),
         (
             "Swift",
             "CancellationError",
@@ -1475,6 +1485,12 @@ fn parameterless_streams_keep_their_wire_format() {
             r#"{{"name":"samples","slice":"core","item":{{"kind":"string","max_bytes":null}},"contract":{policy},"grants":[],"doc":""}}"#
         );
         assert_eq!(serde_json::to_string(&schema.streams[0]).unwrap(), old);
+        let export = export::export_declaration_json(&schema).unwrap();
+        let doc: Value = serde_json::from_str(&export).unwrap();
+        assert_eq!(
+            doc["streams"]["samples"],
+            serde_json::from_str::<Value>(&old).unwrap()
+        );
         assert_eq!(
             serde_json::from_str::<StreamDecl>(&old).unwrap(),
             schema.streams[0]

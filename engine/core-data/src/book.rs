@@ -97,17 +97,14 @@ impl dyn Book {
 
     /// Zero until the current lease has committed its first sample.
     pub fn stream_sequence(&self, index: usize) -> Option<u64> {
-        match &self.resources().rows.get(index)?.sample {
-            SampleKind::Stream(sequence) => Some(sequence.get()),
-            _ => None,
-        }
+        Some(self.resources().rows.get(index)?.stream::<true>()?.get())
     }
 
     /// A sample can close its own gate or replace its own arguments during settlement.
     pub fn confirm_sample(&mut self, index: usize, cap: Capability, sequence: u64) {
         let row = &self.resources().rows[index];
         if row.held.active == Some(cap) {
-            if let SampleKind::Stream(position) = &row.sample {
+            if let Some(position) = row.stream::<true>() {
                 position.set(sequence);
             }
         }
@@ -521,7 +518,7 @@ book! {
                 return family.live.current();
             }
         }
-        if let SampleKind::Stream(sequence) = &row.sample {
+        if let Some(sequence) = row.stream::<CALLS>() {
             if row.held.active.is_some() {
                 return sequence.get() != 0;
             }
@@ -534,7 +531,7 @@ book! {
         match question {
             Question::Sample(_) | Question::Baked { .. } => true,
             Question::Close | Question::Unmount(_) => false,
-            Question::Ask { .. } if matches!(row.sample, SampleKind::Stream(_)) => false,
+            Question::Ask { .. } if row.stream::<CALLS>().is_some() => false,
             Question::Family(update) | Question::Pages(update) => update.current,
             Question::Reuse { args }
             | Question::Rejected { args, .. }
@@ -799,7 +796,7 @@ book! {
                     }
                 }
                 let row = &mut self.resources[index];
-                if let SampleKind::Stream(sequence) = &row.sample {
+                if let Some(sequence) = row.stream::<CALLS>() {
                     sequence.set(0);
                 }
                 row.held.active = None;
@@ -905,7 +902,7 @@ book! {
             } else if let Some(set) = MEMBERS.then(|| row.family()).flatten() {
                 out.push(1);
                 set.live.canonical_encode(omit_cached, &mut ticket_map, out);
-            } else if let SampleKind::Stream(sequence) = &row.sample {
+            } else if let Some(sequence) = row.stream::<CALLS>() {
                 out.push(3);
                 out.extend_from_slice(&sequence.get().to_le_bytes());
             } else {

@@ -418,11 +418,14 @@ impl Staging<'_> {
         resource: usize,
         answer: Answer,
     ) -> Result<(), CoreFault> {
-        let current =
-            answer.is_ok()
-                || self.state.data.as_ref().is_some_and(|d| {
-                    d.stream_sequence(resource).is_none() && d.is_current(resource)
-                });
+        let current = answer.is_ok()
+            || self.state.data.as_ref().is_some_and(|d| {
+                #[cfg(feature = "app-modules")]
+                if d.stream_sequence(resource).is_some() {
+                    return false;
+                }
+                d.is_current(resource)
+            });
         self.flags(turn, resource, false, answer.is_err(), current)?;
         if let Some(index) = self.state.failure_cell(resource) {
             let cause = Failure::option(answer.as_ref().err());
