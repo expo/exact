@@ -189,7 +189,13 @@ impl CoreLayoutDriver {
                 CoreDir::Ltr => Direction::Ltr,
                 CoreDir::Rtl => Direction::Rtl,
             },
-            mode: WritingMode::HorizontalTb,
+            mode: if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+                && style.extension(StylePropId::WRITING_MODE) == Some(StyleValue::Keyword(1))
+            {
+                WritingMode::VerticalRl
+            } else {
+                WritingMode::HorizontalTb
+            },
         };
         let (ar_auto, ar_pair) = style.aspect_ratio();
         let mut aspect_ratio = ar_pair.and_then(|[w, h]| {
@@ -285,6 +291,13 @@ impl CoreLayoutDriver {
             aspect_ratio_content_box,
             ..Default::default()
         };
+        // The solver and the leaf both measure in inline, block order.
+        if writing.mode.is_vertical() {
+            out.size.swap(0, 1);
+            out.min_size.swap(0, 1);
+            out.max_size.swap(0, 1);
+            out.overflow.swap(0, 1);
+        }
         if style.margin != [StyleValue::Length(0); 4] {
             out.margin = [
                 self.grouped_length(style.margin[0], |m| m[2])?,
