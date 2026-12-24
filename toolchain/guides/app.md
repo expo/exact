@@ -69,7 +69,9 @@ Omit credentials, query strings and fragments from the URL.
   toolchain has no update library: `exact build android` leaves the file
   out and warns, also with `--plan`. Add `--strict` to stop before
   packaging. A bundle for Google Play takes updates like an APK. Google's
-  rules on what an app may download still apply.
+  rules on what an app may download still apply. The APK grows by about
+  6 MB (3 MB compressed), because it holds the update library and an
+  engine for any plan instead of only its own.
 
 ### Create a trust root
 
