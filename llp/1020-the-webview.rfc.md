@@ -98,10 +98,12 @@ is still present. One action runs at a time. Navigation and destruction
 cancel pending replies.
 
 An isolated listener forwards main-frame messages from that document.
-It accepts at most eight strings a second and 512 UTF-8 bytes per string.
+It accepts at most eight strings in any one-second interval and at most
+512 UTF-8 bytes per string.
 Teardown removes the provider's handler from its own world. This example
 covers three form actions. It provides no cross-tab lookup, remote endpoint
 or general BiDi session.
 
 Run `cargo test -p exact-apple-tool --test native_views form_check -- --include-ignored`
-to check the grant, field actions, messages, tab isolation and teardown.
+to check the grant, field actions, message size and rate, tab isolation
+and teardown.

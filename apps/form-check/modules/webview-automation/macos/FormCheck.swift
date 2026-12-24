@@ -129,13 +129,17 @@ private final class CheckPage: LocalWebviewAutomation_CheckPage {
     if (location.href !== source) return "Page changed";
     if (!window.listening) {
       window.listening = true;
-      let start = performance.now(), count = 0;
+      const sent = [];
       window.addEventListener("message", event => {
         if (!event.isTrusted || event.source !== window || event.origin !== location.origin ||
             typeof event.data !== "string" || event.data.length > 512) return;
         const now = performance.now();
-        if (now - start >= 1000) { start = now; count = 0; }
-        if (++count <= 8) window.webkit.messageHandlers.labelNotice.postMessage(event.data);
+        if (sent.length === 8) {
+          if (now - sent[0] < 1000) return;
+          sent.shift();
+        }
+        sent.push(now);
+        window.webkit.messageHandlers.labelNotice.postMessage(event.data);
       });
     }
     const node = document.getElementById(id);

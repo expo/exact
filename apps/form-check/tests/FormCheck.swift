@@ -138,9 +138,27 @@ import enum ExactModules.ModuleCallError
     } catch ModuleCallError.declaredRefusal {}
     page.reload()
     try await wait("reload") { page.title == "Plant labels" && !page.isLoading }
+    // Register first so each message sets the clock before the provider reads it.
+    _ = try await page.evaluateJavaScript(
+      """
+      let now = 0;
+      performance.now = () => now;
+      window.addEventListener("message", event => { now = Number(event.data); });
+      """, in: nil, in: .world(name: "form-check"))
     try tab.command("read", args: ["selector": "#result"])
     try await wait("new document") { replies.count > count }
     precondition(replies.count == count + 1 && replies.last == "No label yet")
+    notices.removeAll()
+    // Ten messages straddle a second boundary. Only the first slot reopens at 1992 ms.
+    _ = try await page.evaluateJavaScript(
+      """
+      for (const time of [992, 993, 994, 995, 996, 997, 998, 999, 1000, 1001, 1992]) {
+        window.postMessage(String(time), location.origin);
+      }
+      """)
+    try await wait("notice burst") { notices.last == "1992" }
+    precondition(
+      notices == (992...999).map(String.init) + ["1992"], "Unexpected notices: \(notices)")
     try tab.command("read", args: ["selector": "#result"])
     tab.destroy()
     _ = try await page.evaluateJavaScript("document.title")
