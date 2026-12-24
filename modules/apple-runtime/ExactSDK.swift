@@ -189,8 +189,9 @@ public final class ExactSDKHost {
       else {
         throw ModuleCallError.busy(resource: "presentation")
       }
+      let release = try reserveWindow(window)
       requests[call.requestId]?.presenting = true
-      return (owner, try reserveWindow(window))
+      return (owner, release)
     #endif
   }
 

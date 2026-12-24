@@ -59,6 +59,16 @@ extension NavigationChecks {
       guard await waitUntil({ ready(root?.presentedViewController) }),
         let picker = root?.presentedViewController, let cancel = control("Cancel", in: picker.view)
       else { return check(false, "missing banner picker") }
+      guard let contender = control("Contend", in: picker.view) else {
+        return check(false, "missing contender")
+      }
+      contender.sendActions(for: .touchUpInside)
+      guard await waitUntil({ contender.accessibilityLabel != "Contend" }) else {
+        return check(false, "second session hung")
+      }
+      check(
+        contender.accessibilityLabel == "busy",
+        "second session: \(contender.accessibilityLabel ?? "")")
       cancel.sendActions(for: .touchUpInside)
       guard
         await waitUntil({
