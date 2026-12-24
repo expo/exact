@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 const DIR: &str = "exact-texts";
 
-// Only standalone names follow the format slot in live expressions. Keep
-// other constant formats in the initial document.
+// A language change updates standalone names and translations together.
+// A single format locale never needs a language change.
 pub(crate) fn writes(plan: &Plan) -> impl Iterator<Item = u32> {
     let locale = plan.locale.filter(|_| !plan.texts.is_empty());
     let format = plan.format.filter(|_| {

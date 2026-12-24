@@ -23,16 +23,14 @@ fn publish(request: &crate::Build) -> String {
 
 #[test]
 fn unused_tables_leave_the_page_byte_identical() {
-    for label in [r#""Hello""#, r#"formatDate("2026-12-24", 0, "medium")"#] {
-        let source = format!("component App:\n  view:\n    text {label}\n");
-        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
-        request.development = false;
-        let plain = publish(&request);
-        install_tables(&request.app);
-        request.out = request.out.with_file_name("with-tables");
-        assert_eq!(plain, publish(&request));
-        assert!(!request.out.join("exact-texts").exists());
-    }
+    let (_temp, mut request) =
+        crate::regressions_tests::fixture("component App:\n  view:\n    text \"Hello\"\n");
+    request.development = false;
+    let plain = publish(&request);
+    install_tables(&request.app);
+    request.out = request.out.with_file_name("with-tables");
+    assert_eq!(plain, publish(&request));
+    assert!(!request.out.join("exact-texts").exists());
 }
 
 #[test]

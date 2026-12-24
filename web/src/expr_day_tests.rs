@@ -61,10 +61,16 @@ fn read_only_timestamp_bindings_ship_no_script() {
     column:
       text formatTime(stamp, 60, "short")
       text formatDate(stamp, 60, "iso")
+      text formatDate(stamp, 60, "month")
+      text formatDate(stamp, 60, "month-short")
+      text formatDate(stamp, 60, "weekday-short")
 "#
         );
         let html = build(&source).unwrap();
         assert!(html.contains(">12:30 AM<") && html.contains(">1970-01-02<"));
+        for label in ["January", "Jan", "Fri"] {
+            assert!(html.contains(&format!(">{label}<")));
+        }
         assert!(!html.contains("<script"));
     }
 }
