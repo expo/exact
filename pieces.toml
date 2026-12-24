@@ -518,6 +518,7 @@ grow = [
   [19, "Someone who publishes the folder around a web build no longer publishes the app's source text or the path of the author's folder."],
   [15, "`current(name)` works on the web for an ordinary resource."],
   [186, "Every guarded web page asks its guard and draws the page that the guard names, a refused start is retried beside a blur action, and translated pages that only link load the reader's language."],
+  [71, "Send a web command to the page on top. An action can open a page and then focus, scroll or select something on it."],
 ]
 
 [[piece]]
@@ -5492,6 +5493,7 @@ grow = [
   [10, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
   [3, "Keep selectable text visible beside glass and video controls on macOS. A text with `user-select=\"text\"` could shrink to nothing on macOS: it showed no words and took no press."],
   [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
+  [120, "Keeps the line a person is reading in place when a list changes width."],
 ]
 
 [[piece]]
