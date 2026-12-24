@@ -378,3 +378,123 @@ fn a_follow_reader_uses_the_selected_body() {
     settle(&mut s, id, 60.);
     assert!(following(&s, id));
 }
+
+#[test]
+fn selection_keeps_only_current_keys_even_when_neither_row_is_mounted() {
+    let source = r#"component Cards:
+  state selected: string[]? = none
+  state cards = range(100).map(i => i == 0 ? "A" : i == 2 ? "C" : `item-${i}`)
+  state opened = ""
+  state batch = ""
+  derive keys = match selected { case some(ids) => ids.join(","), case none => "off" }
+  action choose:
+    selected = some([])
+  action finish:
+    selected = none
+  action open(id: string):
+    opened = id
+  action update:
+    cards = ["new"].concat(cards.filter(id => id != "C"))
+  action apply:
+    batch = keys
+  action reorder:
+    cards = ["C", "A"].concat(cards.filter(id => id != "C" && id != "A"))
+  action prepend:
+    cards = ["head"].concat(cards)
+  view:
+    list virtualized=true bind=selected height=100 estimated-item-height=20 testId="cards":
+      for card in cards key=card:
+        button card press=open(card) testId=card height=20
+"#;
+    let mut s = crate::boot(&plan(source), 1, Constraints::new(120 * 64, 100 * 64)).unwrap();
+    let list = s.target("cards").unwrap();
+    let click = |s: &mut Session, key, flags| {
+        s.dispatch_press_at(s.target(key).unwrap(), None, &|| {
+            mouse_record(flags, 0., 0., 1.)
+        })
+        .unwrap();
+    };
+    let check = |s: &Session, keys| assert_eq!(s.derive(DerivesId(0)), Some(&Value::str(keys)));
+    let selected = |s: &Session, key| {
+        let row = s.reader().get(s.target(key).unwrap()).unwrap();
+        row.properties
+            .flag(crate::vocab::PropId::AccessibilitySelected as u16)
+            == Some(true)
+    };
+    click(&mut s, "A", 0);
+    check(&s, "off");
+    assert!(!selected(&s, "A"));
+    s.action(ActionsId(0), &[]).unwrap();
+    check(&s, "");
+    click(&mut s, "C", 0);
+    click(&mut s, "A", 1);
+    check(&s, "A,item-1,C");
+    click(&mut s, "item-1", 8);
+    check(&s, "A,C");
+    assert!(selected(&s, "A") && selected(&s, "C") && !selected(&s, "item-1"));
+    assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("A")));
+    settle(&mut s, list, 1600.);
+    assert!(s.target("A").is_none() && s.target("C").is_none());
+    s.action(ActionsId(6), &[]).unwrap();
+    check(&s, "A,C");
+    s.action(ActionsId(5), &[]).unwrap();
+    check(&s, "C,A");
+    s.action(ActionsId(3), &[]).unwrap();
+    check(&s, "A");
+    s.action(ActionsId(4), &[]).unwrap();
+    assert_eq!(s.slot(SlotsId(3)), Some(&Value::str("A")));
+    settle(&mut s, list, 0.);
+    check(&s, "A");
+    assert!(selected(&s, "A") && !selected(&s, "new"));
+    click(&mut s, "A", 8);
+    check(&s, "");
+    assert!(!selected(&s, "A"));
+    s.action(ActionsId(1), &[]).unwrap();
+    click(&mut s, "new", 0);
+    assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("new")));
+    check(&s, "off");
+}
+
+#[test]
+fn selection_normalizes_initial_keys_and_leaves_unbound_presses_alone() {
+    let source = r#"component App:
+  state selected: number[] = [2, 7, 0, 0]
+  state picked = -1
+  action pick(id: number):
+    picked = id
+  view:
+    list virtualized=true bind=selected height=120:
+      for i in [0, 1, 2] key=i:
+        button "Open" press=pick(i) testId=`row-${i}` height=40
+"#;
+    let app = plan(source);
+    for host in [Host::UIKit, Host::AndroidCanvas, Host::Gtk] {
+        let gaps = crate::tests::DYNAMIC
+            .admit_on(host, &app, |_, _| {})
+            .unwrap()
+            .missing;
+        assert_eq!(gaps.get("list.bind"), Some(&1));
+    }
+    for bound in [false, true] {
+        let p = if bound {
+            app.clone()
+        } else {
+            plan(&source.replace(" bind=selected", ""))
+        };
+        assert_eq!(crate::lists::uses_selection(&p), bound);
+        let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 120 * 64)).unwrap();
+        let original = s.slot(SlotsId(0)).unwrap().clone();
+        s.dispatch_at(s.target("row-1").unwrap(), EventKind::Press, None, None)
+            .unwrap();
+        if bound {
+            assert_eq!(
+                original,
+                Value::list(vec![Value::Number(0.), Value::Number(2.)])
+            );
+            assert_eq!(s.slot(SlotsId(1)), Some(&Value::Number(-1.)));
+        } else {
+            assert_eq!(s.slot(SlotsId(0)), Some(&original));
+            assert_eq!(s.slot(SlotsId(1)), Some(&Value::Number(1.)));
+        }
+    }
+}

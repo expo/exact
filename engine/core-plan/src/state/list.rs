@@ -28,6 +28,8 @@ mod nodes;
 mod placement;
 pub use placement::{PIXEL as PLACEMENT_PIXEL, PLACES};
 mod render;
+#[cfg(any(not(exact_core_product), exact_list_selection))]
+mod selection;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Child {

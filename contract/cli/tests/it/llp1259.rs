@@ -285,6 +285,24 @@ fn llp1259_control_bind_and_fail_closed() {
 "#;
     contract::compile(src).expect("compile bind= across admitted control types");
 
+    let list = r#"component App:
+  state selected: string[]? = none
+  view:
+    list virtualized=true bind=selected height=100:
+      for id in ["A", "B"] key=id:
+        row height=44:
+          text id
+"#;
+    contract::compile(list).unwrap();
+    for bad in [
+        list.replace("string[]?", "number[]?"),
+        list.replace("virtualized=true ", ""),
+        list.replace("row height", "row aria-selected=true height"),
+        list.replace("bind=selected", "bind=selected change=toggle"),
+    ] {
+        assert!(contract::compile(&bad).is_err(), "{bad}");
+    }
+
     // Negative fail-closed cases (P13).
     for bad in [
         // Non-control tag

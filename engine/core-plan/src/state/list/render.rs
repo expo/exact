@@ -170,6 +170,8 @@ impl List {
                     scope.reads().unwrap().extend(&style.reads);
                 }
                 let mut r = result?;
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                self.project_selection(p, scope, i, &mut r.nodes, &mut r.reads)?;
                 if let Some(theme) = program.theme {
                     theme.rows(p, &mut r.nodes)
                 }

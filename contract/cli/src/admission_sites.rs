@@ -55,6 +55,12 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
+            errors.push(refusal(
+                "lower-attr-tag", span,
+                format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
+            ));
+        }
         if target == "web" {
             return errors
                 .pop()

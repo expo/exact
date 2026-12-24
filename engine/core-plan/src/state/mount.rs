@@ -1003,6 +1003,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     };
     session.mounted = mounted;
     session.journal = once(journal);
+    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    if const { SELECT & crate::WINDOWS != 0 } {
+        session
+            .initialize_selection()
+            .map_err(|e| format!("{e:?}"))?;
+    }
     Ok(session)
 }
 

@@ -440,6 +440,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
             // Settle independent derives before route guards (LLP 1212.001 D1).
             // The same evaluator then settles the rest against the admitted route.
+            #[cfg(any(not(exact_core_product), exact_list_selection))]
+            let mut reconciled = false;
             let mut guarding = !self.plan.route_guards.is_empty();
             let router = self.plan.router.map(|s| s.0 as usize);
             let hold = self.plan.route_hold_slot().map(|s| s.0 as usize);
@@ -578,6 +580,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
                 if !guarding {
+                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    if SELECT & crate::WINDOWS != 0 && !reconciled {
+                        reconciled = true;
+                        staging
+                            .reconcile_selection::<DATA, SELECT>(turn)
+                            .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
+                        if !staging.affected.is_empty() {
+                            continue;
+                        }
+                    }
                     break;
                 }
                 guarding = false;
