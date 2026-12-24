@@ -17,6 +17,10 @@ component App:
         button "Review" press=review
         button "Skip" disabled=true
       text `${due} due` title="Cards left today"
+      column navigationKey="draft" display="none":
+        header:
+          h1 "Draft"
+          button "Send" press=review
       button "Note" press=open testId="note"
       link "Note in a window" href="/note" target="_blank"
       for e in stack(nav) key=e.id:

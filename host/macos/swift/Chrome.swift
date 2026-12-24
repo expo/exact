@@ -69,7 +69,13 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   /// A page without an outlet has an entry without a node. Its actions name the page.
   func routes(_ active: Set<UInt32>, in snapshot: Snapshot) -> Set<UInt32> {
     guard active == [0] else { return active }
-    return active.union(Set(actions.values.map(\.route)).subtracting(snapshot.entries.map(\.node)))
+    // A page can also stay mounted and hidden outside the stack.
+    return active.union(
+      Set(actions.values.map(\.route)).subtracting(snapshot.entries.map(\.node)).filter { page in
+        !sequence(first: page, next: { UInt32(exactly: snapshot.parent($0)) }).contains {
+          snapshot.displayNone($0)
+        }
+      })
   }
 
   /// Keep Back visible but disabled while the root withholds it.

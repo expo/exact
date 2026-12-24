@@ -28,6 +28,8 @@ extension ExactMacAppDelegate {
     guard let skip = window.toolbar?.items.first(where: { $0.label == "Skip" }), !skip.isEnabled
     else { fatalError("no dimmed Skip in the toolbar") }
     until("the count stays") { shown("11 due") }
+    guard window.toolbar?.items.contains(where: { $0.label == "Send" }) == false
+    else { fatalError("the toolbar shows a button of the hidden page") }
     guard let note = host.testIds.first(where: { $0.value == "note" })?.key,
       host.performAccessiblePress(note)
     else { fatalError("cannot open the note") }
