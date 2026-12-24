@@ -6660,10 +6660,15 @@ embedding. Set `Sources::COMMAND_BUTTONS`, supply the
 `Control+Shift+PrintScreen`. Put that token in one named button's
 `aria-keyshortcuts`. Before creating a window, refuse a missing grant, an
 unsupported chord, hidden commands and a plan in which no button can ever
-carry the token. A button inside a scroll region or a list counts only with
-`Sources::SCROLL_BUTTONS`. A loose plan or a focused shortcut alone cannot
-reserve a key. The general package import and generated selection remain open under
-LLP 1172.008.000.
+carry the token. Use the first recognized role, or the kind's role when
+the attribute is empty or absent. A row with the button role needs
+`tabindex` to take focus. `autofocus` requests focus but does not make
+a row focusable.
+Follow component calls and slot fills. At least one path to the page must
+be visible to assistive technology and, unless `Sources::SCROLL_BUTTONS`
+is set, outside scroll regions and lists. A loose plan or a focused
+shortcut alone cannot reserve a key. The general package import and
+generated selection remain open under LLP 1172.008.000.
 
 Before showing the window, call
 [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey)
@@ -6681,6 +6686,11 @@ open menu, and delivers a buffered edit first. Do nothing when two buttons
 carry the token. The key does not activate the window. As with UI
 Automation, the action can write the clipboard only while the window
 already has focus.
+
+The shortcut keeps the displayed commands available. Only a live UI
+Automation provider requests change notifications. When it attaches,
+compare the next change with the commands the shortcut already sees.
+Without a shortcut, start with an empty list.
 
 The [admission and selection tests](../host/windows/tests/window/hotkey.rs) run on every
 build host. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)
