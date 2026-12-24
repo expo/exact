@@ -223,8 +223,11 @@ pub(super) fn command(
     (catalogue, piece): (&str, &str),
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
+    // A system gap counts on the line height of a text style, which only typography measures.
     let expected = if hooks.press_detail {
         "rust-native"
+    } else if selected.system_spacing {
+        "rust-typography"
     } else {
         "rust"
     };

@@ -1105,7 +1105,7 @@ fn origin_archive_selects_the_catalog_reader_and_spacing_from_the_envelope() -> 
         (App::new("spaced-origin", &spaced), "-spacing"),
     ] {
         let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
-        let (_, selected) = origin::Origin::select(
+        let ((plan, _), selected) = origin::Origin::select(
             &app.source(),
             origin::Target::Standalone(&app.0, false),
             compiled,
@@ -1113,8 +1113,10 @@ fn origin_archive_selects_the_catalog_reader_and_spacing_from_the_envelope() -> 
         )?;
         let archive = selected.archive;
         let target = catalogue::target(true);
+        let typography = crate::selection::typography(&plan);
+        let catalogue = swift_hooks::scene_catalogue(false, false, false, typography, false);
         let account = delivery::AccountArchive {
-            catalogue: "rust",
+            catalogue: &catalogue,
             archive,
             origin: &selected,
             press_detail: false,
@@ -1125,7 +1127,7 @@ fn origin_archive_selects_the_catalog_reader_and_spacing_from_the_envelope() -> 
         let (_, origin) = origin_product::command(
             &app.0,
             target,
-            ("rust", "shown"),
+            (&catalogue, "shown"),
             (false, archive, &Default::default()),
         )?;
         let (_, account) =
@@ -1135,6 +1137,7 @@ fn origin_archive_selects_the_catalog_reader_and_spacing_from_the_envelope() -> 
             for (suffix, flag, set) in [
                 ("-localized", "exact_localized", true),
                 ("-spacing", "exact_no_system_spacing", false),
+                ("-spacing", "exact_typography", true),
             ] {
                 let selected = selects == suffix;
                 let has = args.iter().any(|s| s.contains(flag));
