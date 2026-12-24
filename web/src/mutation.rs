@@ -775,6 +775,8 @@ pub(crate) fn script(
             js.push_str(crate::bindings::EQUALITY);
         }
     }
+    // Register derives read only by stream callbacks before selecting the caches to retire.
+    let callbacks = crate::live_replies::stream_callbacks(plan, census);
     if f.binding_graph.get() {
         let bindings =
             crate::shapes::kept(plan, crate::bindings::runtime(scoped)?, scoped, root_only)?;
@@ -810,8 +812,7 @@ pub(crate) fn script(
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan, page.cold));
     js.push_str(crate::wall_time::elements(plan));
-    // A stream callback may be the only reader of a derive.
-    crate::live_replies::emit(plan, census, &mut js);
+    crate::live_replies::emit(plan, &callbacks, &mut js);
     // Timers and stream callbacks can be the only callers of a field command.
     let commands = crate::commands::selected(plan);
     if commands.fields {

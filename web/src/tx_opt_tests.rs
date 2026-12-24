@@ -1012,6 +1012,13 @@ component App:
 "#;
     let html = crate::expr_tests::build(source).unwrap();
     let js = crate::component_factories::component_dom::extract_scripts(&html);
+    let indexed = source.replace(
+        "for inner in rows key=outer.id:",
+        "for inner, n in rows key=n:",
+    );
+    let pairs = crate::expr_tests::build(&indexed).unwrap();
+    assert_eq!(pairs.matches("(v){return v[0][0]}").count(), 1);
+    assert_eq!(pairs.matches("(v){return v[1]}").count(), 1);
     assert_eq!(js.matches("(v){return v[0]}").count(), 1);
     assert!(js.contains("return v[0]") && js.contains("JSON.stringify(key("));
     let js = js.replacen("function each(", "globalThis.loop=each;function each(", 1);
@@ -1026,6 +1033,56 @@ buttons(root)[0].onclick(ev());
 assert.equal(walk(root).length,before.length-3);
 buttons(root)[0].onclick(ev());
 assert.deepEqual(walk(root),before);
+"#,
+    );
+}
+
+#[test]
+fn refused_stream_event_discards_the_callback_only_derive() {
+    use crate::component_factories::component_dom::{extract_scripts, run};
+    let manifest = r#"{"name":"Feed","app":{"id":"dev.exact.feed","name":"Feed"},
+        "event_streams":{"event":{"on_event":"record"}}}"#;
+    let source = r#"source changes() -> string:
+  url "https://feed.example/changes"
+component App:
+  state seen = ""
+  state count = 0
+  resource event = changes()
+  derive selected = event == "skip"
+  action record:
+    seen = selected ? "ignored" : event
+    count = 1 / (event == "bad" ? 0 : 1)
+  view:
+    column:
+      text (failed(event) ? "failed" : seen)
+      Badge(value=seen)
+      Badge(value="fixed")
+
+component Badge(value: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button `${value} ${taps}` press=tap
+"#;
+    let (dir, built) = build_app(manifest, source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let js = extract_scripts(&doc_script(dir.path(), "index.html").0);
+    let js = js.replace(
+        "async function startEvents(entry,spec){",
+        r#"async function startEvents(entry,spec){
+globalThis.publish=value=>turn(()=>{resources[entry.resource].value=value;spec.event()});
+globalThis.cached=()=>deriveCache.size;
+return;"#,
+    );
+    run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+assert.equal(publish('ok'), 'Accepted');
+assert.equal(cached(), 1);
+assert.equal(publish('bad'), 'CommitRefused');
+assert.equal(cached(), 0);
 "#,
     );
 }

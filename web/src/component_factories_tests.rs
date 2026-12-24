@@ -610,3 +610,43 @@ assert.deepEqual(walk(root),expected);
 "#,
     );
 }
+
+#[test]
+fn a_loop_in_a_slot_keeps_the_callers_row_key() {
+    let source = r#"component App:
+  state names = ["A", "B"]
+  view:
+    column:
+      Frame(label="Start"):
+        Tally(label="Start")
+      for name in names key=name:
+        Frame(label=name):
+          for n in [1, 2] key=n:
+            Tally(label=name)
+
+component Frame(label: string):
+  slot
+  view:
+    column:
+      text label
+      children
+
+component Tally(label: string):
+  state taps = 0
+  action add:
+    taps = taps + 1
+  view:
+    button `${label} ${taps}` press=add
+"#;
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const counts = () => buttons(root).map(b => walk(b).join(''));
+assert.deepEqual(counts(), ['Start 0', 'A 0', 'A 0', 'B 0', 'B 0']);
+buttons(root)[3].onclick(ev());
+assert.deepEqual(counts(), ['Start 0', 'A 0', 'A 0', 'B 1', 'B 0']);
+"#,
+    );
+}

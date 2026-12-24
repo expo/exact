@@ -182,12 +182,12 @@ pub(super) fn emit(
             let share =
                 compact && !joined && (scope.component_def.is_some() || plan.regions.len() > 1);
             let key = if share && index == Some(key_expr.as_str()) {
-                census.view_functions.declare("[,i]", "return i")
+                census.view_functions.declare("v", "return v[1]")
             } else if let Some(path) = simple.filter(|_| share) {
-                census.view_functions.declare(
-                    choose(index.is_some(), "[v]", "v"),
-                    &format!("return v{path}"),
-                )
+                let value = choose(index.is_some(), "v[0]", "v");
+                census
+                    .view_functions
+                    .declare("v", &format!("return {value}{path}"))
             } else {
                 census.view_functions.declare(
                     &format!("{pattern},[k{layout}]"),
@@ -207,7 +207,10 @@ pub(super) fn emit(
                 } else if compact
                     && (plan.facts.release_single_session || !plan.component_uses.is_empty())
                     && plan.keyed_fills().is_empty()
-                    && !plan.repeated(plan.regions[id].arm)
+                    && !plan
+                        .lexical_arms(plan.regions[id].arm)
+                        .into_iter()
+                        .any(|(_, region)| plan.region(region).kind == RegionKind::Each)
                 {
                     format!("'[[{id},'+JSON.stringify(key)+']]'")
                 } else if plan.facts.tx_split || plan.facts.release_single_session {
