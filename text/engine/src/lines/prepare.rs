@@ -525,11 +525,14 @@ impl Prepared {
                 }
             }
         }
+        // Only inline boxes and explicit leading read the primary face of a later style.
+        let mut later = &styles[1..];
+        if itemization.boxes.is_empty() && later.iter().all(|s| s.used_line_height().is_none()) {
+            later = &[];
+        }
         let style_fonts = crate::work::collect(
             work,
-            styles[1..]
-                .iter()
-                .map(|style| shaper.metrics(style.font.font)),
+            later.iter().map(|style| shaper.metrics(style.font.font)),
         )
         .await;
         let has_edges = !itemization.edges.is_empty();

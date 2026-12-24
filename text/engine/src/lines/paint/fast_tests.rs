@@ -372,8 +372,8 @@ fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
     items.push_text("글", "한".len(), 1);
     let mixed = Prepared::new(
         &items,
-        &[style, TextStyle::default()],
-        settings,
+        &[style.clone(), TextStyle::default()],
+        settings.clone(),
         &mut shaper,
     )
     .unwrap();
@@ -381,5 +381,17 @@ fn streaming_measure_and_spill_fast_paint_match_slow_past_inline_run_cap() {
     assert_eq!(
         (lines[0].height.to_f64(), lines[0].baseline.to_f64()),
         (19., 14.)
+    );
+
+    // The second style uses its own primary face for its explicit leading.
+    let second = TextStyle {
+        line_height: Some(LayoutUnit::from_raw(30 * 64)),
+        ..style.clone()
+    };
+    let mixed = Prepared::new(&items, &[style, second], settings, &mut shaper).unwrap();
+    let lines = mixed.layout(&mut shaper, None);
+    assert_eq!(
+        (lines[0].height.to_f64(), lines[0].baseline.to_f64()),
+        (30., 19.)
     );
 }
