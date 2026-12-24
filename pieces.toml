@@ -1627,6 +1627,7 @@ grow = [
   [71, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [147, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [115, "UIKit clips bordered scrollers at the padding edge without moving a mask during a bounce and keeps material-backed rows, negative margins, paging and keyboard clearance aligned."],
+  [2, "Record a front-camera take with microphone audio on iOS. Write both tracks to one MP4 on the capture clock."],
 ]
 
 [[piece]]
