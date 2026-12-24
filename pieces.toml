@@ -458,6 +458,7 @@ grow = [
   [16, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [46, "Apps can disable a group of controls while keeping the first legend usable and applying each control’s enabled state to styles, keyboard navigation and submission."],
   [17, "Routed pages share removed row paths when they have no local state and include the saved reply scan only when a cold patch needs it."],
+  [22, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
 ]
 
 [[piece]]
@@ -2561,6 +2562,7 @@ grow = [
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
   [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
   [29, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [43, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
 ]
 
 [[piece]]
