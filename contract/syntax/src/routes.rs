@@ -13,7 +13,8 @@ enum Line {
 
 #[derive(Default)]
 struct Expansion<'a> {
-    fragments: BTreeMap<&'a str, (Span, &'a [Line])>,
+    fragments: BTreeMap<&'a str, (Span, &'a [Line], Vec<Span>)>,
+    unused_rows: Vec<RouteDecl>,
     active: Vec<&'a str>,
     checked: BTreeSet<&'a str>,
     rows: Vec<RouteDecl>,
@@ -25,20 +26,48 @@ impl<'a> Expansion<'a> {
     fn check(&mut self, lines: &'a [Line], mount: Option<Span>, depth: usize) -> R<()> {
         for line in lines {
             match line {
-                Line::Route(_, children) => self.check(children, mount, depth + 1)?,
-                Line::Call(name, span) if !self.checked.contains(name.as_str()) => {
-                    let Some((decl, body)) = self.fragments.get(name.as_str()).copied() else {
+                Line::Route(row, children) => {
+                    if !self.active.is_empty() {
+                        if row.tab
+                            || row.notfound
+                            || row.pattern.starts_with('/')
+                            || row.pattern.is_empty()
+                        {
+                            let at = mount
+                                .map(|s| format!(" mounted at {s}"))
+                                .unwrap_or_default();
+                            return Err(syntax_err(
+                                "syntax-expected",
+                                format!("use a relative child pattern in the fragment{at}"),
+                                row.span,
+                            ));
+                        }
+                        if mount.is_none() {
+                            self.unused_rows.push((**row).clone());
+                        }
+                    }
+                    self.check(children, mount, depth + 1)?;
+                }
+                Line::Call(name, span) => {
+                    let Some((decl, body, calls)) = self.fragments.get_mut(name.as_str()) else {
                         return Err(syntax_err(
                             "syntax-expected",
                             format!("declare `fragment {name}():` in this routes block"),
                             *span,
                         ));
                     };
-                    let at = mount.unwrap_or(*span);
+                    calls.push(*span);
+                    if self.checked.contains(name.as_str()) {
+                        continue;
+                    }
+                    let body = *body;
                     if self.active.contains(&name.as_str()) {
+                        let at = mount
+                            .map(|s| format!(" and mounted at {s}"))
+                            .unwrap_or_default();
                         return Err(syntax_err(
                             "syntax-fragment-cycle",
-                            format!("remove the recursive call to `{name}` declared at {decl} and mounted at {at}"),
+                            format!("remove the recursive call to `{name}` declared at {decl}{at}"),
                             *span,
                         ));
                     }
@@ -49,8 +78,13 @@ impl<'a> Expansion<'a> {
                             *span,
                         ));
                     }
+                    let mount = if self.active.is_empty() {
+                        Some(*span)
+                    } else {
+                        mount
+                    };
                     self.active.push(name);
-                    self.check(body, Some(at), depth + 1)?;
+                    self.check(body, mount, depth + 1)?;
                     self.active.pop();
                     self.checked.insert(name);
                 }
@@ -72,7 +106,7 @@ impl<'a> Expansion<'a> {
                 Line::Fragment(..) => continue,
                 Line::Redirect(r) => self.redirects.push(r.clone()),
                 Line::Call(name, span) => {
-                    let (_, body) = self.fragments[name.as_str()];
+                    let (_, body, _) = self.fragments[name.as_str()];
                     if depth >= MAX_TREE_DEPTH {
                         return Err(syntax_err("syntax-expected", "reduce route nesting", *span));
                     }
@@ -84,15 +118,10 @@ impl<'a> Expansion<'a> {
                     row.mount = mount;
                     if let (Some(at), Some(index)) = (mount, parent) {
                         let base = &self.rows[index];
-                        if row.tab
-                            || row.notfound
-                            || base.notfound
-                            || row.pattern.starts_with('/')
-                            || row.pattern.is_empty()
-                        {
+                        if base.notfound {
                             return Err(syntax_err(
                                 "syntax-expected",
-                                format!("use a relative child pattern in the fragment mounted at {at} under a named route"),
+                                format!("mount the fragment at {at} under a named route"),
                                 row.span,
                             ));
                         }
@@ -192,7 +221,9 @@ impl Parser<'_> {
         let mut expansion = Expansion::default();
         for line in &lines {
             if let Line::Fragment(name, span, body) = line {
-                if let Some((first, _)) = expansion.fragments.insert(name, (*span, body)) {
+                if let Some((first, ..)) =
+                    expansion.fragments.insert(name, (*span, body, Vec::new()))
+                {
                     return duplicate("route fragment", name, *span, first);
                 }
             }
@@ -201,7 +232,10 @@ impl Parser<'_> {
         for line in &lines {
             if let Line::Fragment(name, _, body) = line {
                 if !expansion.checked.contains(name.as_str()) {
+                    expansion.active.push(name);
                     expansion.check(body, None, 0)?;
+                    expansion.active.pop();
+                    expansion.checked.insert(name);
                 }
             }
         }
@@ -210,6 +244,12 @@ impl Parser<'_> {
             slot,
             fields,
             rows: expansion.rows,
+            fragments: expansion
+                .fragments
+                .into_iter()
+                .map(|(name, (span, _, calls))| (name.to_owned(), (span, calls)))
+                .collect(),
+            unused_rows: expansion.unused_rows,
             redirects: expansion.redirects,
             span,
         })
@@ -261,6 +301,18 @@ impl Parser<'_> {
         Ok(())
     }
 
+    fn route_target(&mut self, owner: Span) -> R<String> {
+        let (mut name, mut span) = self.ident()?;
+        while self.eat_punct(".") {
+            let (part, at) = self.ident()?;
+            name.push('.');
+            name.push_str(&part);
+            span.end_col = at.end_col;
+        }
+        self.names.names.insert(owner, span);
+        Ok(name)
+    }
+
     fn parse_route_guard_line(&mut self, row: &mut RouteDecl) -> R<()> {
         let span = self.peek().span;
         self.next();
@@ -281,7 +333,7 @@ impl Parser<'_> {
             ));
         }
         self.next();
-        let redirect_to = self.named_ident(span)?;
+        let redirect_to = self.route_target(span)?;
         self.item_end()?;
         if row.guard.is_some() {
             return Err(syntax_err(
@@ -343,7 +395,7 @@ impl Parser<'_> {
                     self.peek().span,
                 ));
             }
-            let to_route = self.named_ident(span)?;
+            let to_route = self.route_target(span)?;
             let mut status = 302u32;
             let mut attrs = Vec::new();
             self.attr_line(&mut Vec::new(), &mut attrs, true, None)?;
@@ -443,7 +495,7 @@ impl Parser<'_> {
                 if w.chars().next().is_some_and(|c| c.is_ascii_uppercase())
                     && k2 != &TokenKind::Punct("=") =>
             {
-                Some(self.named_ident(span)?)
+                Some(self.ident()?.0)
             }
             _ => None,
         };

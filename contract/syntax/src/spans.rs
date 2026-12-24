@@ -230,7 +230,7 @@ structs! {
     ThemeDecl { entries, span }
     DesignSource { path, home, text, source_id, bindable, package, root }
     KeyframeDecl { selectors, attrs, span }
-    RoutesDecl { slot, fields, rows, redirects, span }
+    RoutesDecl { slot, fields, rows, fragments, unused_rows, redirects, span }
     RouteDecl { name, pattern, parent, mount, tab, notfound, split, presentation, component, path_params, query_params, guard, fields, span }
     RoutePathParamDecl { name, kind, span }
     RouteQueryParamDecl { name, kind, default_value, identity, span }

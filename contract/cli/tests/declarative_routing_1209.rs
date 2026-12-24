@@ -577,3 +577,123 @@ fn relative_paths_require_a_child_at_every_use_of_the_caller() {
         assert_eq!(contract::compile(&invalid).unwrap_err().id, "type-argument");
     }
 }
+
+#[test]
+fn route_fragments_compare_decoded_literals_before_reporting_an_overlap() {
+    let source = r#"routes nav:
+  fragment Steps():
+    step "café/:id"
+  special "/caf%C3%A9/new"
+  home "/":
+    Steps()
+component App:
+  view:
+    text top(nav).name
+"#;
+    let e = contract::compile(source).unwrap_err();
+    assert_eq!(e.id, "route-pattern");
+    assert_eq!(e.span.line, 3);
+    assert!(
+        e.message.contains("6:5") && e.message.contains("/caf%C3%A9/new"),
+        "{e}"
+    );
+}
+
+#[test]
+fn route_fragments_can_be_redirect_and_guard_targets() {
+    let source = EDITORS.replace(
+        "  notfound Cards",
+        "  redirect \"/old/:id\" -> cardsEdit.sentence\n  notfound Cards",
+    );
+    let plan = contract::compile(&source).unwrap();
+    assert_eq!(
+        exact_core_route::canonical_url(&plan, Some("/old/7")).unwrap(),
+        "/cards/7/edit/sentence"
+    );
+    let guarded = r#"routes nav:
+  fragment Steps():
+    start "start"
+  home "/":
+    Steps()
+  detail "/detail":
+    when allowed else redirect home.start
+component App:
+  state allowed = false
+  view:
+    text top(nav).name
+"#;
+    let plan = contract::compile(guarded).unwrap();
+    assert_eq!(plan.route_guards[0].redirect_to.0, 1);
+    let bad = guarded.replace("\"start\"", "\"start/:id\"");
+    assert_eq!(
+        contract::compile(&bad).unwrap_err().id,
+        "route-guard-target-params"
+    );
+}
+
+#[test]
+fn route_fragments_require_an_outlet_for_relative_links() {
+    let manual = r#"      for e in stack(nav) key=e.id:
+        if e.name == "cardsEdit":
+          Editor(id=e.params.id)"#;
+    let source = EDITORS.replace("      outlet", manual).replacen(
+        "text id",
+        r#"link "Next" href=path("./sentence")"#,
+        1,
+    );
+    let e = contract::compile(&source).unwrap_err();
+    assert_eq!(e.id, "route-unknown");
+    assert!(
+        e.message.contains("outlet") && e.message.contains("absolute named route"),
+        "{e}"
+    );
+    contract::compile(
+        &source.replace(r#"path("./sentence")"#, r#"path("cardsEdit.sentence", id)"#),
+    )
+    .unwrap();
+}
+
+#[test]
+fn route_fragments_are_checked_and_formatted_even_without_a_mount() {
+    let source =
+        "routes nav:\n  fragment Steps():\n    step \"step\" ?q: bool = false\n  home \"/\"\n";
+    assert_eq!(contract_syntax::fmt::format(source).unwrap(), source);
+    for row in [r#"step "/abs""#, r#"tab step "tab""#, "notfound", "Steps()"] {
+        let invalid = source.replace("step \"step\" ?q: bool = false", row);
+        let e = contract_syntax::parse(&invalid).unwrap_err();
+        assert_eq!(e.span.line, 3);
+        assert!(!e.message.contains("mounted"), "{e:?}");
+        if row == "Steps()" {
+            assert_eq!(e.id, "syntax-fragment-cycle");
+        } else {
+            assert!(e.message.contains("relative child"), "{e:?}");
+        }
+    }
+}
+
+#[test]
+fn route_fragments_link_authored_names_to_calls_and_relative_paths() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/fixtures/editor-steps.contract");
+    let json = contract::editor_symbols_json(&path, None).unwrap();
+    let graph: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let defs = graph["definitions"].as_array().unwrap();
+    let refs = graph["references"].as_array().unwrap();
+    for (name, line, col, count) in [
+        ("EditorSteps", 2, 12, 2),
+        ("cardsEdit.sentence", 3, 5, 1),
+        ("archiveEdit.sentence", 3, 5, 1),
+    ] {
+        let index = defs
+            .iter()
+            .position(|d| d["name"] == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(defs[index]["line"], line);
+        assert_eq!(defs[index]["col"], col);
+        assert_eq!(
+            refs.iter().filter(|r| r["to"] == index).count(),
+            count,
+            "{name}"
+        );
+    }
+}

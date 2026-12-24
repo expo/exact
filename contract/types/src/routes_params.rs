@@ -210,7 +210,7 @@ pub(crate) fn check_path(
 }
 
 fn missing_child(key: &str, span: Span) -> TypeError {
-    TypeError::new("route-unknown", format!("`{key}` needs a child at every mount of this screen. Use an absolute named route with its path arguments."), span)
+    TypeError::new("route-unknown", format!("`{key}` requires an `outlet` and a matching child at every mount of this screen. Otherwise use an absolute named route with its path arguments."), span)
 }
 
 /// Lowering takes an absolute name and all captures after visit substitution.
