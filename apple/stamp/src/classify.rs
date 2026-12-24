@@ -19,8 +19,8 @@ use exact_module_schema::closure::{
 use exact_module_schema::{local, GrantSpec};
 use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Plan};
 use exact_schema::StyleId;
-pub use exact_toolchain_api::Target;
-use exact_toolchain_api::{plan_ios_build_mode, HostBuildMode, HostEnvironment};
+use exact_toolchain_api::{plan_ios_build_mode, HostBuildMode};
+pub use exact_toolchain_api::{HostEnvironment, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -201,9 +201,11 @@ pub(crate) fn classify_and_compile(
         .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
     let mut reasons = Vec::new();
     if crate::icons::has_alternates(&manifest.json) {
-        crate::icons::catalog(req.app_dir, &manifest.json)
+        crate::icons::catalog(req.app_dir, &manifest.json, false)
             .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
-        if req.development_host.is_some() && req.host_target != Target::MacArm64 {
+        if req.development_host.is_some()
+            && (req.host_target != Target::MacArm64 || !req.host_env.has_xcode)
+        {
             push(
                 &mut reasons,
                 "icon_compiler_required",

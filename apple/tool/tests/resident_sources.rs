@@ -220,3 +220,40 @@ fn resident_launch_omits_the_standalone_record() {
 
 #[path = "resident/stages.rs"]
 mod stages;
+
+#[test]
+#[ignore = "builds and signs the iOS Simulator resident host"]
+fn resident_stamps_named_icons_for_the_selected_device_family() {
+    let app = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    std::fs::copy(
+        root().join("apps/frame/assets/frame.png"),
+        dir.join("icon.png"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App:\n  view:\n    text \"Food\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        serde_json::json!({
+            "app":{"id":"io.example.food","name":"Food"},
+            "host":{"ios":{"deviceFamily":["iphone"]}},
+            "icons":[{"src":"icon.png"}],
+            "alternate_icons":[{"name":"Alt","icons":[{"src":"icon.png"}]}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let build = Resident::launch("icons", out.path(), dir).unwrap();
+    let plist = std::fs::read_to_string(build.bundle.join("Info.plist")).unwrap();
+    assert!(
+        plist.contains("<key>CFBundleIcons</key>") && plist.contains("<key>Alt</key>"),
+        "{plist}"
+    );
+    assert!(!plist.contains("CFBundleIcons~ipad"));
+    assert!(build.bundle.join("Assets.car").is_file());
+}

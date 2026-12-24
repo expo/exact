@@ -308,7 +308,7 @@ pub(super) fn compile_icon(
     if archive && !exact_apple_stamp::icons::has_alternates(&manifest.json) {
         return Ok(());
     }
-    let sets = exact_apple_stamp::icons::catalog(app, &manifest.json)?;
+    let sets = exact_apple_stamp::icons::catalog(app, &manifest.json, archive)?;
     if sets.is_empty() {
         return Ok(());
     }
@@ -321,6 +321,7 @@ pub(super) fn compile_icon(
     } else {
         staging.path().join("Assets.xcassets")
     };
+    fs::create_dir(&catalog)?;
     let metadata = serde_json::json!({
         "images":[{"filename":"Icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],
         "info":{"author":"xcode","version":1}
@@ -330,12 +331,9 @@ pub(super) fn compile_icon(
         if name != "AppIcon" {
             args.extend(strings(&["--alternate-app-icon", name]));
             plist.alternate_icons.push(name.into());
-        } else if archive {
-            // Xcode owns the archive's primary icon supplied by --icon.
-            continue;
         }
         let icons = catalog.join(format!("{name}.appiconset"));
-        fs::create_dir_all(&icons)?;
+        fs::create_dir(&icons)?;
         fs::write(icons.join("Icon.png"), png)?;
         fs::write(icons.join("Contents.json"), metadata.to_string())?;
     }

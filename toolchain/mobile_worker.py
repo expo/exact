@@ -114,6 +114,8 @@ def keychain_request(path, revision):
 
 def device_product(app, work, dest, meta):
     symbols = work / "App.app.dSYM"
+    if meta["product"] == "ios":
+        (work / "Package").mkdir()
     env = dict(os.environ, EXACT_DEVICE_DSYM=str(symbols),
                EXACT_DEVICE_ICON_OWNER="xcode" if meta["product"] == "ios" else "linker",
                EXACT_DEVICE_ICON_CATALOG=str(work / "Package/Assets.xcassets"),

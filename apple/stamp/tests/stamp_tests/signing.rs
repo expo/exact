@@ -675,3 +675,44 @@ fn restamping_publishes_bundle_and_receipts_after_signing_succeeds() {
         serde_json::from_slice(&fs::read(signed.product_path).unwrap()).unwrap();
     assert_eq!(receipt["signed"], true);
 }
+
+#[test]
+fn alternate_icons_need_xcode_and_a_catalog_compiler() {
+    with_template(SdkTarget::Device, |template, _| {
+        let app = TempDir::new().unwrap();
+        let mut image = resvg::tiny_skia::Pixmap::new(1024, 1024).unwrap();
+        image.fill(resvg::tiny_skia::Color::WHITE);
+        image.save_png(app.path().join("icon.png")).unwrap();
+        write_hello_app(
+            app.path(),
+            serde_json::json!({
+                "app":{"id":"org.example.icons","name":"Food"},
+                "icons":[{"src":"icon.png"}],
+                "alternate_icons":[{"name":"Alt","icons":[{"src":"icon.png"}]}]
+            }),
+        );
+        for (host_target, has_xcode) in [
+            (Target::LinuxX64, true),
+            (Target::MacArm64, true),
+            (Target::MacArm64, false),
+        ] {
+            let req = StampRequest {
+                app_dir: app.path(),
+                host_target,
+                host_env: HostEnvironment {
+                    has_xcode,
+                    ..Default::default()
+                },
+                ..*template
+            };
+            let err = stamp(&req, |_| {}).unwrap_err();
+            assert_eq!(err.code, "stamp.not-stampable");
+            assert!(err.message.contains("alternate_icons") && err.message.contains("Xcode"));
+            assert_eq!(
+                err.message.contains("icon_compiler_required"),
+                host_target != Target::MacArm64 || !has_xcode,
+                "{err}"
+            );
+        }
+    });
+}

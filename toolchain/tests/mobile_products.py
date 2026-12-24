@@ -632,7 +632,9 @@ class Products(ActivityRepack, unittest.TestCase):
             self.assertEqual(invocation.call_args.kwargs["env"].get("EXACT_DEVICE_ICON_OWNER"), "linker")
             with self.assertRaisesRegex(ValueError, "device host"):
                 worker.device_product(self.app, self.root, self.root, {"product": "ios"})
-            self.assertEqual(invocation.call_args.kwargs["env"].get("EXACT_DEVICE_ICON_OWNER"), "xcode")
+            env = invocation.call_args.kwargs["env"]
+            self.assertEqual(env["EXACT_DEVICE_ICON_OWNER"], "xcode")
+            self.assertEqual(Path(env["EXACT_DEVICE_ICON_CATALOG"]), self.root / "Package/Assets.xcassets")
 
     def test_worker_checks_copied_files_against_the_device_receipt(self):
         app = self.root / "build/Shop.app"

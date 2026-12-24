@@ -244,6 +244,14 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     ))
 }
 
+pub fn simulator_environment() -> classify::HostEnvironment {
+    use crate::developer_dir::{has_sdk, selected};
+    classify::HostEnvironment {
+        has_xcode: has_sdk(&selected().0, "iPhoneSimulator"),
+        ..Default::default()
+    }
+}
+
 fn simulator_plan(app: &Path) -> Result<classify::PlanClassification> {
     use exact_apple_stamp::{host_manifest::HostPackManifest, SdkTarget};
 
@@ -253,7 +261,7 @@ fn simulator_plan(app: &Path) -> Result<classify::PlanClassification> {
         sdk,
         overrides: Default::default(),
         host_target: Target::MacArm64,
-        host_env: Default::default(),
+        host_env: simulator_environment(),
         development_host: Some(DevelopmentHost {
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,

@@ -346,11 +346,6 @@ pub fn check_ios_plan(
         )]
     })?;
     let mut refusals = Vec::new();
-    if exact_apple_stamp::icons::has_alternates(&manifest.json) {
-        if let Err(message) = exact_apple_stamp::icons::catalog(app_dir, &manifest.json) {
-            refusals.push(app_error(Some("alternate_icons".into()), message, None));
-        }
-    }
     if let Err(message) = fresh_entry(plan, &manifest.json) {
         refusals.push(app_error(
             Some("start_url".into()),
