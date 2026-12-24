@@ -338,7 +338,7 @@ fn check_compiler_refusals(check: &str) {
             "mutation",
             "component A\n  view\n    for id in [1] key=id\n      Composer()\ncomponent Composer\n  mutation sent as shape string\n  view\n    text \"x\"\n",
             "syntax-child-request-place",
-            "`Composer` owns a request",
+            "`Composer` owns mutation `sent`, which can finish after",
         ),
         (
             "task",
