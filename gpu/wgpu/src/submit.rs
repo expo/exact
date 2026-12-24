@@ -418,35 +418,8 @@ impl WgpuDevice {
         let mut picture = None;
         let mut encoder: Option<(u32, wgpu::CommandEncoder)> = None;
         let timers_requested = self.table.capabilities.has(Capability::TimestampQueries);
-        #[cfg(debug_assertions)]
-        let drop_timers = self.seed_drop_timestamps;
-        #[cfg(not(debug_assertions))]
-        let drop_timers = false;
-        let mut timestamps = if timers_requested && !drop_timers {
-            let pass_count = frame
-                .commands
-                .iter()
-                .filter(|c| {
-                    matches!(
-                        c,
-                        Command::BeginRenderPass(_) | Command::BeginComputePass(_)
-                    )
-                })
-                .count()
-                .min(crate::execute::MAX_TIMESTAMP_PASSES);
-            if pass_count > 0 {
-                let oom = self.raw.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-                let val = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
-                let ts = crate::execute::FrameTimestamps::new(&self.raw, pass_count as u32);
-                self.errors.push((self.current, 0, Box::pin(val.pop())));
-                self.errors.push((self.current, 0, Box::pin(oom.pop())));
-                Some(ts)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let mut timestamps = None;
+        let mut need_slot = timers_requested;
         let mut i = 0;
         while i < frame.commands.len() {
             if create_key(&frame.commands[i]).is_some() {
@@ -454,50 +427,43 @@ impl WgpuDevice {
                 continue;
             }
             let start = i;
-            if let Command::BeginRenderPass(pass) = &frame.commands[i] {
+            let pass = match &frame.commands[i] {
+                Command::BeginRenderPass(d) => Some((d.pass, Some(d))),
+                Command::BeginComputePass(d) => Some((d.pass, None)),
+                _ => None,
+            };
+            if let Some((id, render)) = pass {
                 let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
-                let end = i
-                    + 1
-                    + frame.commands[i + 1..]
-                        .iter()
-                        .position(|c| matches!(c, Command::EndRenderPass))
-                        .expect("validated pass end");
+                let commands = &frame.commands[i + 1..];
+                let len = commands
+                    .iter()
+                    .position(|c| matches!(c, Command::EndRenderPass | Command::EndComputePass))
+                    .expect("validated pass end");
                 let (batch_start, mut enc) = self.open_pass_encoder(&mut encoder, start as u32);
-                let slot = timestamps.as_mut().and_then(|ts| ts.alloc(pass.pass));
-                let ts_ref = slot.and_then(|s| timestamps.as_ref().map(|ts| (&ts.set, s)));
-                self.render(
-                    &mut enc,
-                    pass,
-                    &frame.commands[i + 1..end],
-                    ts_ref,
-                    timestamps.is_some(),
-                );
-                self.errors
-                    .push((self.current, start as u32, Box::pin(scope.pop())));
-                self.park_pass_encoder(&mut encoder, batch_start, enc);
-                i = end;
-            } else if let Command::BeginComputePass(pass) = &frame.commands[i] {
-                let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
-                let end = i
-                    + 1
-                    + frame.commands[i + 1..]
+                if need_slot {
+                    need_slot = false;
+                    timestamps = self
+                        .timestamps
                         .iter()
-                        .position(|c| matches!(c, Command::EndComputePass))
-                        .expect("validated compute pass end");
-                let (batch_start, mut enc) = self.open_pass_encoder(&mut encoder, start as u32);
-                let slot = timestamps.as_mut().and_then(|ts| ts.alloc(pass.pass));
-                let ts_ref = slot.and_then(|s| timestamps.as_ref().map(|ts| (&ts.set, s)));
-                self.compute(&mut enc, &frame.commands[i + 1..end], ts_ref);
-                if timers_requested && timestamps.is_none() {
+                        .position(|ts| !ts.pending())
+                        .map(|i| self.timestamps.swap_remove(i));
+                }
+                let timer = timestamps.as_mut().and_then(|ts| ts.alloc(id));
+                if let Some(desc) = render {
+                    self.render(&mut enc, desc, &commands[..len], timer);
+                } else {
+                    self.compute(&mut enc, &commands[..len], timer);
+                }
+                if timestamps.is_none() && (render.is_some() || timers_requested) {
                     self.reply(ReplyBody::PassTime {
-                        pass: pass.pass,
+                        pass: id,
                         nanos: None,
                     });
                 }
                 self.errors
                     .push((self.current, start as u32, Box::pin(scope.pop())));
                 self.park_pass_encoder(&mut encoder, batch_start, enc);
-                i = end;
+                i += len + 1;
             } else if matches!(frame.commands[i], Command::Destroy(_, _)) {
                 // Resources::remove drops wgpu handles without calling Buffer::destroy or
                 // Texture::destroy; recorded passes retain references until submit. If remove
@@ -549,14 +515,18 @@ impl WgpuDevice {
             }
             i += 1;
         }
-        if let Some(ts) = timestamps.filter(|ts| !ts.is_empty()) {
+        if let Some(ts) = timestamps.as_ref()
+            && self.adapter.backend != wgpu::Backend::Metal
+        {
             let (batch_start, mut enc) =
                 self.open_pass_encoder(&mut encoder, frame.commands.len().saturating_sub(1) as u32);
             ts.encode_resolve(&mut enc);
             self.submit_pass_encoder(batch_start, enc);
-            self.map_timestamps(ts);
         } else if let Some((batch_start, enc)) = encoder.take() {
             self.submit_pass_encoder(batch_start, enc);
+        }
+        if let Some(ts) = timestamps {
+            self.map_timestamps(ts);
         }
         self.table.commit(changes);
         self.reply(ReplyBody::Committed);
