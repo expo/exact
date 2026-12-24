@@ -134,6 +134,10 @@ fn word(key: &Entry) -> Checked<String> {
         .as_ref()
         .and_then(Value::as_str)
         .ok_or_else(|| "dataset needs a declared data word".to_string())?;
+    field_name(raw)
+}
+
+pub(crate) fn field_name(raw: &str) -> Checked<String> {
     if raw.starts_with("--") {
         contract_lower::dataset::custom_name(raw)?;
         return Ok(raw.to_owned());

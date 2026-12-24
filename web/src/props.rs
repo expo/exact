@@ -654,21 +654,16 @@ pub(crate) fn dataset_attributes(
     .map_err(|_| "dataset needs a record of text values")?;
     let mut out = String::new();
     for (word, value) in data {
-        if word.starts_with("--") {
-            contract_lower::dataset::custom_name(&word)?;
-            if !value.is_empty() && contract_lower::dataset::custom_value(&value) {
-                write!(custom, "{word}:{value};").unwrap();
-            }
-            continue;
-        }
         if contract_lower::part_colors::property(&word).is_some() {
             continue;
         }
-        let name = if word == "exact-gesture" {
-            "data-exact-gesture".into()
-        } else {
-            data_name(&word)?
-        };
+        let name = crate::expr::dataset::field_name(&word)?;
+        if name.starts_with("--") {
+            if !value.is_empty() && contract_lower::dataset::custom_value(&value) {
+                write!(custom, "{name}:{value};").unwrap();
+            }
+            continue;
+        }
         if let Some(plan) = plan {
             part_rule(plan, &name, &value)?;
         }
