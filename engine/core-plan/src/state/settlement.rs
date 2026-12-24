@@ -172,13 +172,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
-        let publish_row = crate::field::repeated::<SELECT>(
-            &self.plan,
-            state.columns::<SELECT>(),
-            self.styles.as_deref(),
-            state.region.as_ref().and_then(|r| r.descriptions),
-            &refused_style,
-        );
         let mut refusal = None;
         let mut turn_did_reset = false;
         let mut pane_styles_before = None;
@@ -617,7 +610,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if SELECT & crate::WINDOWS != 0 {
                         // A collection can itself read the keys being ordered.
                         let reordered = staging
-                            .reconcile_selection::<DATA, SELECT>(turn, &locals, &publish_row)
+                            .reconcile_selection::<DATA, SELECT>(
+                                turn,
+                                &locals,
+                                self.styles.as_deref(),
+                                &refused_style,
+                            )
                             .map_err(|e| region_fault(&self.plan, e, &mut refuse))?;
                         if reordered || !staging.affected.is_empty() {
                             selection_passes += 1;
@@ -677,6 +675,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 if !inputs_changed && !locals.is_empty() && region.live.unread(&locals) {
                     region_reads = Some(RegionChange::Unread(locals));
                 } else if inputs_changed || !locals.is_empty() {
+                    let publish_row = crate::field::repeated::<SELECT>(
+                        &self.plan,
+                        state.columns::<SELECT>(),
+                        self.styles.as_deref(),
+                        state.theme.as_ref(),
+                        region.descriptions,
+                        &refused_style,
+                    );
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
                     image.selecting = locals.is_empty()
                         && questions.is_empty()

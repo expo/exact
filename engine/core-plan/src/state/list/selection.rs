@@ -204,7 +204,8 @@ impl data::Staging<'_> {
         &mut self,
         turn: &mut Turn<'_>,
         locals: &LocalWrites<Value>,
-        publish: &crate::Repeated<'_>,
+        styles: Option<&dyn crate::baked::Operands>,
+        refused_style: &crate::field::RefusedStyle,
     ) -> Result<bool, rows::Failure> {
         let Some(region) = &self.state.region else {
             return Ok(false);
@@ -227,12 +228,20 @@ impl data::Staging<'_> {
                 // site, and a retained one can have a new match payload.
                 let source = region.program::<SELECT>();
                 let links = region.kept_links.ok_or(CoreFault::InvalidPlan)?;
+                let publish = crate::field::repeated::<SELECT>(
+                    self.plan,
+                    self.state.columns::<SELECT>(),
+                    styles,
+                    self.state.theme.as_ref(),
+                    region.descriptions,
+                    refused_style,
+                );
                 let program = rows::Program::new::<SELECT>(
                     self.state,
                     links,
                     source,
                     region.positions,
-                    publish,
+                    &publish,
                 );
                 let mut scope = Image::<DATA>::new(self.state, &self.candidate.changes);
                 scope.questions = Some(&self.questions);

@@ -172,12 +172,10 @@ impl List {
                 if let Some(style) = &window.style {
                     scope.reads().unwrap().extend(&style.reads);
                 }
+                #[allow(unused_mut)]
                 let mut r = result?;
                 #[cfg(any(not(exact_core_product), exact_list_selection))]
                 self.project_selection(p, scope, i, initial, &mut r.nodes, &mut r.reads)?;
-                if let Some(theme) = program.theme {
-                    theme.rows(p, &mut r.nodes)
-                }
                 (r.nodes, r.reads, r.bytes)
             }
         };
