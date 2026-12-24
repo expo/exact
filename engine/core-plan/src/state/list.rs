@@ -53,6 +53,7 @@ struct RowFacts {
 pub(crate) struct List {
     site: Rc<SoleSite>,
     options: Options,
+    following_top: Option<f64>,
     #[cfg(all(target_os = "ios", exact_list_selection))]
     editing: bool,
     #[cfg(not(exact_core_product))]
@@ -486,11 +487,12 @@ impl List {
         live: &mut Instances<Value>,
         limit: usize,
     ) -> Result<(Vec<Node<Value>>, Self), Trap> {
+        let parent = p.regions[site.region as usize]
+            .parent
+            .ok_or(Trap::Malformed { pc: 0 })?;
         let options = Options::read(
             p,
-            p.regions[site.region as usize]
-                .parent
-                .ok_or(Trap::Malformed { pc: 0 })?,
+            parent,
             crate::AdmissionHost::CURRENT,
             crate::lists::Follow::Mount(program.bodies),
         )
@@ -498,6 +500,7 @@ impl List {
         let index = SizeIndex::new(options.estimate).map_err(corrupt)?;
         let placement = placement::Placement::new(&options);
         let mut list = List {
+            following_top: crate::lists::cells::section_top(program.program, parent),
             site,
             options,
             #[cfg(all(target_os = "ios", exact_list_selection))]
@@ -890,6 +893,9 @@ impl List {
                     || front && (program.positions || !self.measured_reads.rows.is_empty())
                 {
                     self.invalidate(&mut index).map_err(corrupt)?;
+                } else if count > 0 && self.changed_opening(old_start, new_start) {
+                    self.invalidate_row(&mut index, &self.row(new_start).identity)
+                        .map_err(corrupt)?;
                 }
                 if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
                     let resolve = |i: usize| (count > 0).then(|| new_start + (i - old_start));
@@ -972,7 +978,9 @@ impl List {
         } else if !summary.survived_measured.is_empty() {
             for (old_idx, new_idx) in summary.survived_measured {
                 let old = self.row(old_idx);
-                if !exact_core_eval::equivalent(&old.item, &items[new_idx].item) {
+                if self.changed_opening(old_idx, new_idx)
+                    || !exact_core_eval::equivalent(&old.item, &items[new_idx].item)
+                {
                     self.invalidate_row(&mut index, &old.identity)
                         .map_err(corrupt)?;
                     if prefix_same {
@@ -1002,30 +1010,6 @@ impl List {
         (self.staged_prefix, self.staged_suffix) = (Vec::new(), Vec::new());
         (self.staged_pop_front, self.staged_pop_back) = (0, 0);
         Ok((keys, visits))
-    }
-    fn revive(&self, index: &mut SizeIndex, key: &str) -> Result<(), IndexError> {
-        if let Some(i) = index.position(key) {
-            let token = index
-                .measurement_token_at(i)
-                .expect("position has an epoch");
-            index.set_measured_height_at(i, token, self.options.estimate)?;
-        }
-        Ok(())
-    }
-    fn invalidate(&mut self, index: &mut SizeIndex) -> Result<(), IndexError> {
-        self.measured_reads = MeasuredReads {
-            reset: true,
-            ..MeasuredReads::default()
-        };
-        #[cfg(test)]
-        {
-            self.whole_invalidations += 1;
-        }
-        let keys = self.zeroes.borrow_mut().take();
-        for key in &keys {
-            self.revive(index, key)?;
-        }
-        index.invalidate_all()
     }
     fn children(&self) -> Result<Vec<Child>, Trap> {
         self.window_children().map(|(children, _)| children)
@@ -1204,6 +1188,7 @@ impl List {
                         (self.compare_unchanged && !self.fresh.is_empty()).then(|| self.row(b))
                     });
                     a != b && program.positions
+                        || self.changed_opening(a, b)
                         || incoming.is_some_and(|row| {
                             #[cfg(debug_assertions)]
                             {

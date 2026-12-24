@@ -224,7 +224,9 @@ component App:
 data = "data" NAME ":" type-expr [ where ] ( "from" STRING | "=" const-expr ) NL ;
 ```
 
-`data` holds a value fixed when the app compiles, and nothing can assign it (`type-assign-const`). `from "./file.json"` reads a `.json`, `.md` or `.txt` file. After `=`, write a constant value (a literal, negative number, `!bool`, `none`, `some(…)`, list, record constructor or earlier `data` name), not a runtime calculation (`data-const-expr`). See [Data from a file at build time](contract.md#data-from-a-file-at-build-time).
+`data` holds a value fixed when the app compiles, and nothing can assign it (`type-assign-const`). `from "./file.json"` reads a `.json`, `.md` or `.txt` file. After `=`, write a constant value (a literal, negative number, `!bool`, `none`, `some(…)`, list, record constructor or earlier `data` name), not a runtime calculation (`data-const-expr`).
+
+A declaration in a component hides file-level `data` of the same name only in that component. See [Data from a file at build time](contract.md#data-from-a-file-at-build-time).
 
 ### source and api
 
@@ -449,6 +451,7 @@ component Edit(id: number):
 - The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
 - If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`). The target route cannot require path parameters or query parameters without defaults (`route-guard-target-params`), guards cannot cycle (`route-guard-cycle`), and guarded routes cannot use `render=build` or `render=cached` (`route-guard-static-render`).
+- A guard chooses the screen and protects no data. The published files of a web app contain the text of guarded screens, so your server must check who asks before it sends an answer.
 - A `redirect` can capture typed path parameters (`redirect "/old/:id: uint" -> item`) and can appear nested under a route. Its status is 301, 302, 307 or 308, and 302 unless you set it.
 
 Run `exact check web` for your routes. For example, a screen can pass a query parameter to a resource, but the web refuses a [resource that reads the screen’s own state](#restrictions-on-the-web).
@@ -681,7 +684,7 @@ component App:
 | Clause | Meaning |
 | --- | --- |
 | `when cond` | Asks only while the condition is true. |
-| `with a, b` | Passes these values as further arguments. |
+| `with a, b` | Passes these values as further arguments. A change asks again even at the same address. While the same request shows as pending, it finishes first. One or more changes during that read trigger one more read with the latest values. A change replaces a quiet poll immediately. |
 | `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
 | `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or a fallback source call. |
@@ -1146,7 +1149,7 @@ The compiler has 105 tags, including the headings `h1` to `h6`. Other tags with 
 | `hr` | A thin line between groups. | All five |
 | `scroll` | A box that scrolls. | All five |
 | `ul`, `ol`, `li` | A list and its items. | All five |
-| `list` | A list of rows. `virtualized=true` creates only rows near the visible area. Use `listStyle="inset-grouped"` for groups of sections. | All five. For a vertical list with a `for` directly inside it on the web, use `listStyle="none"` or `virtualized=true`. |
+| `list` | A list of rows. `virtualized=true` creates only rows near the visible area. Use `listStyle="inset-grouped"` for groups of sections. To virtualize a grouped list, repeat a single `section` in a keyed `for`. The list builds whole sections near the visible area. | All five. For a vertical list with a `for` directly inside it on the web, use `listStyle="none"` or `virtualized=true`. |
 | `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td` | A table. `colspan` and `rowspan` go on a cell, and `scope` on a `th`. A `rowspan` of 0 covers the rest of the row group. | All five. Linux refuses `colspan` and `rowspan`. |
 | `dl`, `dt`, `dd` | A list of terms and descriptions. | All five. Only the web accepts a `dd` directly inside a `for`. |
 | `dialog` | A modal dialog. | All five |
@@ -1292,8 +1295,8 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 
 | State | Hosts |
 | --- | --- |
-| `:hover`, `:focus-visible` | Web |
-| `:active` | Web, iOS, Android. iOS and Android accept `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). |
+| `:hover`, `:focus-visible` | Web. The other hosts accept the block and show the resting style. |
+| `:active` | Web, iOS. Android and macOS accept the block and show the resting style. iOS, Android and macOS take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). |
 | `:disabled`, `:checked` | All five |
 
 A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, and native controls accept `:focus-visible` with `outline*` rows. `:hover` and `:focus-visible` require literal rows (`lower-state-literal`), while `:active`, `:disabled` and `:checked` accept expressions on an element (inside a plain `style`, all rows are literals).
@@ -1408,9 +1411,9 @@ Native hosts always supply `none` for `relatedTarget` and refuse reads of `withi
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web and macOS send the record. |
-| `dblclick` | Any element | | `TapEvent` | All five. iOS needs a matching `gesture`. macOS refuses the record. |
-| `longpress` | Any element | | | All five. iOS needs a matching `gesture`. |
-| `swipeleft`, `swiperight` | Any element | | | All five. iOS needs a matching `gesture`. |
+| `dblclick` | Any element | | `TapEvent` | All five. The web and iOS need a matching `gesture`. macOS refuses the record. |
+| `longpress` | Any element | | | All five. The web and iOS need a matching `gesture`. |
+| `swipeleft`, `swiperight` | Any element | | | All five. The web and iOS need a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
@@ -1431,16 +1434,16 @@ component App:
 
 `start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. The other hosts refuse it.
 
-For iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. To read where the tap ended, take a `TapEvent` in the `dblclick` action. Linux accepts the tap as part of a [photo transform gesture](motion.md#gestures).
+For the web and iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. To read where the tap ended, take a `TapEvent` in the `dblclick` action. Linux accepts the tap as part of a [photo transform gesture](motion.md#gestures).
 
 These events end a drag that resizes or moves an element:
 
 | Event | Values | Hosts |
 | --- | --- | --- |
 | `heightrelease` | `height: number`, `velocity: number` | All five, with `heightDragFor` |
-| `detentrelease` | `target: number`, `velocity: number` | All five. iOS needs a matching `gesture` (`detents(translate, …)`); Linux needs `gesture="detents(translate, …, scroll=handoff)"` on a container. |
-| `transformgeometry` | `bw: number`, `bh: number`, `pw: number`, `ph: number` (the size of the box and its parent) | All five. Use it with `transformrelease`. iOS needs `transformDragFor`. |
-| `transformrelease` | `x`, `y`, `scale`, `vx`, `vy`, `vscale`, all `number` | The same as `transformgeometry` |
+| `detentrelease` | `target: number`, `velocity: number` | All five. The web and iOS need a matching `gesture` (`detents(translate, …)`). Linux needs `gesture="detents(translate, …, scroll=handoff)"` on a container. |
+| `transformgeometry` | `bw: number`, `bh: number`, `pw: number`, `ph: number` (the size of the box and its parent) | All five. Use it with `transformrelease`. The web and iOS need `transformDragFor`. On the web, omit `gesture` on the handle. |
+| `transformrelease` | `x`, `y`, `scale`, `vx`, `vy`, `vscale`, all `number` | All five with `transformDragFor`. For release alone, the web, iOS and Android also accept `gesture="photo-transform(...)"`. |
 
 `heightDragFor` needs a target whose `height` is a number in state on the web, and a `border-box` container with a numeric `height` on Linux.
 

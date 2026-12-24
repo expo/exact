@@ -7,7 +7,7 @@ use crate::diagnostic::reject_if;
 use crate::events::Template;
 use crate::expr::request_expr;
 use crate::plan::Plan;
-use exact_plan::{Code, MutationMode, TypeKind, TypesId};
+use exact_plan::{Code, MutationMode, ResourcesId, TypeKind, TypesId};
 
 #[path = "sources_pages.rs"]
 mod pages;
@@ -284,12 +284,13 @@ const MARK_FAILURE: &str = "function failedTurn(entry,error){const row=entry.mut
 fn spent(
     plan: &Plan,
     mut runtime: String,
-    reuse: bool,
+    recovery_gates: Option<&str>,
     instances: &crate::routes::InstanceSlots<'_>,
     late: bool,
 ) -> Checked<String> {
     // A refused answer can leave a queued send ready. The ordinary turn scans it.
     let recovery = retry_turn(plan);
+    let reuse = recovery_gates.is_some();
     let clock = pick(
         crate::admission::clock::enabled(plan) && reuse,
         "/*clock.release*/",
@@ -373,8 +374,8 @@ fn spent(
         // Keyed gates speculatively gather refreshed families after the spent
         // mutation has settled.
         let (before, after) = if family { (sync, "") } else { ("", sync) };
-        let (gates, release, verdict) = if reuse {
-            ("gates();", ";release()", "saved?'CommitRefused':'Accepted'")
+        let (gates, release, verdict) = if let Some(gates) = recovery_gates {
+            (gates, ";release()", "saved?'CommitRefused':'Accepted'")
         } else {
             ("", "", "'CommitRefused'")
         };
@@ -468,12 +469,14 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
 pub(crate) struct Failures {
     payload: bool,
     head: std::collections::BTreeSet<usize>,
+    /// Resources that `current` reads.
+    pub(crate) current: std::collections::BTreeSet<usize>,
     tail: std::collections::BTreeSet<usize>,
 }
 
 // A status check observes a failure without requesting its payload.
 // Initial requests and later pages have independent observers.
-fn failures<'a>(plan: &'a Plan) -> &'a Failures {
+pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
     use exact_plan::Opcode::*;
     plan.facts.failures.get_or_init(|| {
         let mut readers = Failures {
@@ -488,6 +491,7 @@ fn failures<'a>(plan: &'a Plan) -> &'a Failures {
                 );
                 let set = match op.op {
                     FailedResource | FailureResource => &mut readers.head,
+                    CurrentResource => &mut readers.current,
                     FailedMoreResource | FailureMoreResource => &mut readers.tail,
                     _ => continue,
                 };
@@ -531,9 +535,26 @@ fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> 
         request.push_str("if(r.appEsm)return;");
     }
     let mut runtime = runtime.into();
+    if plan.resource_pages.is_empty() && plan.has_http_context() {
+        runtime.patch(
+            "for(const r of resources){const enabled=r.gate();",
+            concat!(
+                "for(const [index,r]of resources.entries()){",
+                "if(r.inputs){if(pageScalarGate(r,index,forced.delete(index)))changed=true;continue;}",
+                "const enabled=r.gate();"
+            ),
+        )?;
+        request.push_str("if(r.inputs)return;");
+    }
     runtime.patch("/*gates.transition*/", &transition)?;
     runtime.patch("/*gates.request*/", &request)?;
     Ok(runtime)
+}
+
+/// Page observers and reads with context compare the arguments and HTTP request
+/// separately. Other plans can omit the argument gate.
+pub(crate) fn tracks_inputs(plan: &Plan) -> bool {
+    !plan.resource_pages.is_empty() || plan.has_http_context()
 }
 
 pub(crate) fn read_only(plan: &Plan) -> bool {
@@ -576,13 +597,15 @@ pub(crate) fn wire(
             )?;
         }
     }
-    // Both the normal and recovery turns use routeGates on a scalar routed read.
+    let context = plan.has_http_context();
+    // Scalar routes can use the same URL checks on the first turn and in recovery.
     let routed_reads = crate::routes::activated(plan, development)
         && plan.resource_pages.is_empty()
-        && retry_turn(plan)
+        && (retry_turn(plan) || context)
         && !keyed(plan)
         && !crate::app_data::esm::enabled(plan)
         && !plan.facts.worlds.enabled();
+    let inputs = context || !plan.resource_pages.is_empty();
     if keyed(plan) {
         let head = "function gates(){";
         let mut gates = include_str!("sources-keyed.js").to_owned();
@@ -597,14 +620,14 @@ pub(crate) fn wire(
             let launch = format!(
                 "row.seq={id};if(enabled)$appPending.push([index,row.seq,f.source,args,null]);"
             );
-            let dispatch = if plan.resource_pages.is_empty() {
+            let dispatch = if !inputs {
                 format!("if(f.appMember){{{launch}}}else{{{request}}}")
             } else {
                 launch
             };
             gates.patch(request, &dispatch)?;
         }
-        if !plan.resource_pages.is_empty() {
+        if inputs {
             pages::members(&mut gates, app_families)?;
         } else if plan.resources.iter().any(|row| {
             row.each.is_empty()
@@ -637,12 +660,23 @@ pub(crate) fn wire(
     runtime.patch(GATES_END, "")?;
     if !plan.resource_pages.is_empty() {
         let app = crate::app_data::esm::page_calls(plan);
-        crate::expr::Helper::Equal.require(plan);
         runtime = pages::wire(
             runtime,
             keyed(plan),
             app,
             crate::admission::auth::declared(plan),
+        )?;
+    } else if context {
+        runtime.push_str(pages::SCALAR);
+    }
+    if inputs {
+        crate::expr::Helper::Equal.require(plan);
+        runtime = crate::routes::select_template(&runtime, "reread", context);
+    }
+    if context {
+        runtime.after(
+            "if(success)row.value=answer.value;",
+            "if(row.reread){row.pending=true;row.failed=false;row.failure=null;}",
         )?;
     }
     let operations = graphql(plan).map(quote).collect::<Vec<_>>();
@@ -668,7 +702,8 @@ pub(crate) fn wire(
     let extended = extended(plan);
     // A recovery turn can close a dependent read. Reconcile its request
     // even when the decoder needs the extended type checks.
-    let reuse = queued(plan)
+    let reuse = context
+        || queued(plan)
         || !plan.conditional_mutations().is_empty()
         || !plan.mutation_failures.is_empty()
         || !extended
@@ -676,7 +711,8 @@ pub(crate) fn wire(
         || keyed(plan)
         || !plan.resource_pages.is_empty()
         || read_only(plan) && retry_turn(plan);
-    runtime = spent(plan, runtime, reuse, instances, late)?;
+    let gates = reuse.then_some(choose(routed_reads, "routeGates();", "gates();"));
+    runtime = spent(plan, runtime, gates, instances, late)?;
     // Replaying a failed read through apply also runs the development log.
     let handled = if development && reuse && crate::expr::Helper::InvalidLength.needed(plan) {
         "if(entry.mutation===undefined)turn.error?.handleLength?.();".into()
@@ -703,6 +739,24 @@ pub(crate) fn wire(
     }
     if routed_reads && !crate::routes::requests::refreshable(plan) {
         runtime = crate::routes::requests::omit_refresh(runtime)?;
+    }
+    // `asked` names the arguments of the last ask, and `answered` those of the value on screen.
+    // An ask has run for each changed argument when its turn ends. Before that, a TypeScript
+    // source can answer at once, and `lastKey` tells whether it has asked with these. The
+    // schedule of a paginated resource tracks its first page.
+    let ordinary = |id: &&usize| plan.pagination(ResourcesId(**id as u32)).is_none();
+    let mut asked = String::new();
+    for &id in failures(plan).current.iter().filter(ordinary) {
+        let row = &plan.resources[id];
+        let own = (row.args.iter()).take(row.args.len as usize - row.context as usize);
+        let args = own.map(|arg| request_expr(plan, plan.arg(arg).expr));
+        let args = args.collect::<Checked<Vec<_>>>()?.join(",");
+        asked += &format!("{id}:()=>[{args}],");
+    }
+    if !asked.is_empty() {
+        let current = include_str!("current.js").replace("/*asked*/", &asked);
+        runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
+        runtime += &crate::events::compact_script(&current);
     }
     if !extended {
         if !has_record(plan) {
@@ -788,8 +842,9 @@ fn wire_unhandled_failure_log(plan: &Plan, mut runtime: String) -> Checked<Strin
     }
     let indices = crate::resource::comma(silent.iter());
     let id_expr = choose(keyed(plan), "row.family??entry.resource", "entry.resource");
+    let visible = pick(plan.has_http_context(), "&&!row.reread");
     let log = format!(
-        "{anchor}if(!success&&[{indices}].includes({id_expr}))console.error('exact: unhandled resource failure ['+answer.failure[0]+'] '+answer.failure[1]);"
+        "{anchor}if(!success{visible}&&[{indices}].includes({id_expr}))console.error('exact: unhandled resource failure ['+answer.failure[0]+'] '+answer.failure[1]);"
     );
     Ok(runtime.replacen(anchor, &log, 1))
 }
@@ -1254,6 +1309,10 @@ pub(crate) fn fetch_index(plan: &Plan, name: &str) -> Option<usize> {
         .position(|f| plan.str(plan.sources[f.source.0 as usize].name) == name)
 }
 
+fn request_context(row: &exact_plan::ResourcesRow) -> String {
+    crate::control_emission::optional(row.context != 0, || format!("context:{},", row.context))
+}
+
 pub(crate) fn scalar_row(
     plan: &Plan,
     row: &exact_plan::ResourcesRow,
@@ -1265,14 +1324,22 @@ pub(crate) fn scalar_row(
     let args = arguments(plan, row)?;
     let request = if !plan.resource_pages.is_empty() {
         format!("inputs:()=>[{args}],request:args=>pageRequest({source},args)")
+    } else if row.context != 0 {
+        let call = if direct {
+            format!("sources[{source}](args)")
+        } else {
+            format!("requestFor({source},args)")
+        };
+        format!("inputs:()=>[{args}],request:args=>{call}")
     } else if direct {
         format!("request:()=>sources[{source}]([{args}])")
     } else {
         format!("request:()=>requestFor({source},[{args}])")
     };
     let gates = gates(plan, row)?;
+    let context = request_context(row);
     Ok(format!(
-        "{{value:{},pending:false,failed:false,failure:null,active:null,gate:{},{request},decode:v=>{},source:{},origin:{}}}",
+        "{{value:{},pending:false,failed:false,failure:null,active:null,gate:{},{context}{request},decode:v=>{},source:{},origin:{}}}",
         initial,
         crate::mutation::resource_gate(&gates, &initial),
         decode(
@@ -1323,9 +1390,10 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         }
         let args = arguments(plan, row)?;
         let request = choose(plan.resource_pages.is_empty(), "requestFor", "pageRequest");
+        let context = request_context(row);
         (
             args,
-            format!("request:args=>{request}({source},args)"),
+            format!("{context}request:args=>{request}({source},args)"),
             selected(plan, plan.fetches[source].pointer, "v"),
             format!(",origin:{}", quote(plan.str(plan.fetches[source].origin))),
         )
