@@ -333,6 +333,34 @@ assert.equal(bars.press(60, 9), "1: 1");
     }
 
     #[test]
+    fn web_chart_updates_keep_the_selected_point() {
+        let script = r#"
+const LINE = 0;
+const line = mount(LINE, [{ x: 1, y: 10 }, { x: 2, y: 20 }]);
+const shown = () => [line.callout.textContent, all(line.svg, "line")[0].attrs.opacity];
+line.update([{ x: 1, y: 10 }, { x: 2, y: 30 }]);
+assert.deepEqual(shown(), ["", "0"], "nothing was selected");
+line.scrubAt(192);
+line.update([{ x: 1, y: 10 }, { x: 2, y: 50 }]);
+assert.deepEqual(shown(), ["2: 50", "1"]);
+line.update([{ x: 0, y: 5 }, { x: 1, y: 10 }, { x: 2, y: 50 }, { x: 4, y: 0 }]);
+assert.deepEqual(shown(), ["2: 50", "1"], "an earlier day moved it on");
+assert.equal(all(line.svg, "line")[0].attrs.x1, "100.00");
+for (const gone of [[{ x: 1, y: 10 }], []]) {
+  line.update([{ x: 1, y: 10 }, { x: 2, y: 50 }]);
+  line.scrubAt(192);
+  line.update(gone);
+  assert.deepEqual(shown(), ["", "0"]);
+}
+const dots = mount(SCATTER, [{ x: 1, y: 1 }, { x: 1, y: 3 }, { x: 2, y: 2 }]);
+dots.press(8, 8);
+dots.update([{ x: 1, y: 1 }, { x: 1, y: 4 }, { x: 2, y: 2 }]);
+assert.equal(dots.callout.textContent, "1: 4", "of two dots above one x");
+"#;
+        run(&[DOCUMENT, CHART, script].concat());
+    }
+
+    #[test]
     fn seeded_web_math_and_diagram_refuse_mathml_xss_and_svg_escapes() {
         let script = r#"
 import assert from "node:assert/strict";

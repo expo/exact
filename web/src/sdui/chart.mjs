@@ -76,8 +76,9 @@ export function mountChart(doc, host, spec) {
   }
 
   const targets = [];
-  let lastPts = [];
+  let lastPts = [], sel;
   const select = (t) => {
+    sel = t;
     if (t) for (const k of ["x1", "x2"]) reticle.setAttribute(k, f2(t.x));
     reticle.setAttribute("opacity", t ? "1" : "0");
     callout.textContent = t ? t.label : "";
@@ -90,8 +91,6 @@ export function mountChart(doc, host, spec) {
     if (plot.replaceChildren) plot.replaceChildren();
     else if (plot.children) plot.children.length = 0;
     targets.length = 0;
-    reticle.setAttribute("opacity", "0");
-    if (!pts.length) callout.textContent = "";
 
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const p of pts) { minX = M.min(minX, p.x); maxX = M.max(maxX, p.x); minY = M.min(minY, p.y); maxY = M.max(maxY, p.y); }
@@ -121,13 +120,15 @@ export function mountChart(doc, host, spec) {
         ac(plot, cs("path", { d: `M${cx} ${cy}L${at(end)}${half}${arc}${at(end += sweep)}Z`, fill: PALETTE[i % PALETTE.length] }));
         x = cx + r * 0.65 * M.sin(m); y = cy - r * 0.65 * M.cos(m);
       } else d += `${i ? "L" : "M"}${f2(x)} ${f2(y)}`;
-      targets.push({ x, y, i, end, label: `${p.x}: ${fmt(p.y)}` });
+      targets.push({ x, y, i, p, end, label: `${p.x}: ${fmt(p.y)}` });
     });
     if (d && mark === 2) {
       const base = f2(py(minY));
       ac(plot, cs("path", { d: `M${f2(targets[0].x)} ${base}L${d.slice(1)}L${f2(targets[targets.length - 1].x)} ${base}Z`, fill: svgLocalRef(arenaId, "area"), stroke: "none" }));
     }
     if (d) ac(plot, cs("path", { d, fill: "none", stroke: PALETTE[0], "stroke-width": mark === 5 ? "1.5" : "2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    // Several points can share an x; the one nearest in order is the same point.
+    select(sel && targets.filter((t) => t.p.x === sel.p.x).sort((a, b) => M.abs(a.i - sel.i) - M.abs(b.i - sel.i))[0]);
     const labels = [fmt(minY), fmt(maxY), S(minX), S(maxX)];
     axisSpans.forEach((sp, i) => { sp.textContent = pts.length ? labels[i] : ""; });
   };
