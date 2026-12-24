@@ -21,11 +21,18 @@ struct SharePage {
       try? await provider?.loadItem(forTypeIdentifier: type.identifier)
     }
     title = item.attributedTitle?.string ?? ""
-    let link = providers.first { holds($0, .url) }
-    if takesURL, let link {
-      guard let address = Self.address(await load(link, .url)) else { return nil }
-      url = address
+    var link: String?
+    if let provider = providers.first(where: { holds($0, .url) }) {
+      link = Self.address(await load(provider, .url))
+      if takesURL && link == nil { return nil }
     }
+    if let provider = providers.first(where: { holds($0, .propertyList) }),
+      let results = await load(provider, .propertyList) as? NSDictionary,
+      let page = results[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: String]
+    {
+      (link, title) = Self.settle(link, page)
+    }
+    if takesURL { url = link ?? "" }
     if parts.contains("text") {
       let texts = providers.filter { holds($0, .plainText) && !(takesURL && holds($0, .url)) }
       guard texts.count < 2 else { return nil }
@@ -41,6 +48,37 @@ struct SharePage {
     guard !url.isEmpty || !text.isEmpty || (parts == ["title"] && !title.isEmpty) else {
       return nil
     }
+  }
+
+  /// The address and title of a shared link, with what Page.js read in the page that held it.
+  static func settle(_ link: String?, _ page: [String: String]) -> (String?, String) {
+    let title = page["title"] ?? ""
+    let own = address(page["url"].flatMap(URL.init(string:)))
+    var canonical = address(page["canonical"].flatMap(URL.init(string:)))
+    if let address = canonical,
+      address.utf8.count > 4096 || own?.hasPrefix("https:") == true && !address.hasPrefix("https:")
+    {
+      canonical = nil
+    }
+    guard let link else { return (canonical ?? own, title) }
+    let place = Self.place(link)
+    // The reader held down a link to another page, whose title is unknown.
+    guard place == Self.place(own) || place == Self.place(canonical) else { return (link, "") }
+    let fragment = URL(string: link)?.fragment
+    // A link to a part of the page keeps that part.
+    if let fragment, fragment != own.flatMap(URL.init(string:))?.fragment { return (link, title) }
+    return (canonical ?? own, title)
+  }
+
+  /// An address without its fragment, in the one spelling that a browser gives it.
+  private static func place(_ address: String?) -> URLComponents? {
+    guard var parts = address.flatMap(URLComponents.init(string:)) else { return nil }
+    parts.fragment = nil
+    parts.scheme = parts.scheme?.lowercased()
+    parts.host = parts.host?.lowercased()
+    if parts.path.isEmpty { parts.path = "/" }
+    if parts.port == (parts.scheme == "https" ? 443 : 80) { parts.port = nil }
+    return parts
   }
 
   /// An http or https address without a user name or password, spelled as it was shared.

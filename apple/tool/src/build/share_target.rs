@@ -8,6 +8,11 @@ pub(super) const EXTENSION: &str = "PlugIns/ExactShare.appex";
 /// The parts of a share, in the order that apple/share/Page.swift writes them.
 const PARTS: [&str; 3] = ["url", "title", "text"];
 
+/// Whether the extension takes a link, and runs Page.js in the page that a reader shares.
+fn takes_link(parts: &[&str]) -> bool {
+    parts.contains(&"url") || parts == ["title"]
+}
+
 fn parameter(target: &Value, part: &str) -> Option<String> {
     let name = target["params"][part].as_str()?;
     Some(exact_core_route::encode_uri_component(name))
@@ -91,8 +96,9 @@ pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> V
     if parts.is_empty() || parts.contains(&"text") {
         rule["NSExtensionActivationSupportsText"] = true.into();
     }
-    if parts.contains(&"url") || parts == ["title"] {
+    if takes_link(&parts) {
         rule["NSExtensionActivationSupportsWebURLWithMaxCount"] = 1.into();
+        rule["NSExtensionActivationSupportsWebPageWithMaxCount"] = 1.into();
     }
     let mut info = json!({
         "CFBundleIdentifier": format!("{}.share", opts.bundle_id),
@@ -113,6 +119,10 @@ pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> V
     });
     if !parts.is_empty() {
         info["ExactShareParts"] = json!(parts);
+    }
+    if takes_link(&parts) {
+        info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"] =
+            "Page".into();
     }
     info
 }
@@ -142,6 +152,9 @@ pub(super) fn package(
         "-Xlinker",
         "_NSExtensionMain",
     ]));
+    if takes_link(&parts(target)) {
+        fs::copy(root().join("apple/share/Page.js"), bundle.join("Page.js"))?;
+    }
     let executable = bundle.join("ExactShare");
     let page = ["Page", "Parts"]
         .into_iter()

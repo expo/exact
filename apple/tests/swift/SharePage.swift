@@ -13,6 +13,10 @@ let shareNames = ["link", "name", "body"]
     item.attachments = values.map { value in
       switch value {
       case let url as URL: NSItemProvider(object: url as NSURL)
+      case let page as [String: String]:
+        NSItemProvider(
+          item: [NSExtensionJavaScriptPreprocessingResultsKey: page] as NSDictionary,
+          typeIdentifier: UTType.propertyList.identifier)
       case let text as String: NSItemProvider(object: text as NSString)
       default: fatalError()
       }
@@ -45,7 +49,8 @@ let shareNames = ["link", "name", "body"]
       precondition(page == nil, "\(page!)")
     }
     for address in [
-      "file:///private/notes.txt", "mailto:someone@example.org", "https://name@example.org/",
+      "file:///private/notes.txt", "ftp://example.org/notes.txt", "mailto:someone@example.org",
+      "https://name@example.org/",
       "https://:word@example.org/",
     ] {
       await refuses(item(URL(string: address)!, "Read this"))
@@ -58,6 +63,34 @@ let shareNames = ["link", "name", "body"]
     precondition(addressOnly?.record == "\0\(address)\0\0")
     let titled = await SharePage(item(link, title: "Title"), parts: ["title"])
     precondition(titled?.record == "\0\0Title\0")
+
+    let own = "https://example.org/a?page=2"
+    let canonical = "https://example.org/a"
+    func page(_ canonical: String, _ url: String = own) -> [String: String] {
+      ["title": "A page", "url": url, "canonical": canonical]
+    }
+    let other = "https://example.org/b"
+    for (shared, address, title) in [
+      ([page(canonical)], canonical, "A page"),
+      ([page("")], own, "A page"),
+      ([page("http://example.org/a")], own, "A page"),
+      ([page("mailto:a@example.org")], own, "A page"),
+      ([page(canonical), URL(string: own)!], canonical, "A page"),
+      ([page(""), URL(string: canonical)!], canonical, ""),
+      ([page(canonical), URL(string: canonical + "#end")!], canonical + "#end", "A page"),
+      (
+        [page("", "https://example.org/"), URL(string: "https://example.org")!],
+        "https://example.org/", "A page"
+      ),
+      ([page(canonical), URL(string: other)!], other, ""),
+    ] as [([Any], String, String)] {
+      let item = Self.item(title: "The first page")
+      item.attachments = shared.flatMap { Self.item($0).attachments! }
+      item.attributedContentText = NSAttributedString(string: "A page")
+      let record = await SharePage(item, parts: all)?.record
+      precondition(record == "\0\(address)\0\(title)\0", "\(shared): \(record ?? "none")")
+    }
+    await refuses(item(page("", "https://name:word@example.org/")))
 
     let person = "\u{1F469}\u{200D}\u{1F680}"
     let edge = String(repeating: "a", count: 4095)

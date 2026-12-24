@@ -107,11 +107,11 @@ Declare the receiving route and the names of its query parameters in `app.json`.
 
 Read a value with `searchParam(top(nav), "url")` on `/inbox`. A part that the sender did not give arrives as `""`.
 
-- **`url`** takes one link that starts with `http` or `https`. The extension refuses a link with a user name or password in it.
-- **`title`** is the sender's title for the link or the text, cut at 4,096 UTF-16 units.
+- **`url`** takes one page or link that starts with `http` or `https`. The extension refuses a link with a user name or password in it. For a page that is shared from Safari it is the address in the page's `<link rel="canonical">`, or the page's own address when it names none.
+- **`title`** is the title of the Safari page, or the title that another app gives with a link or a text. It is cut at 4,096 UTF-16 units. A link that the reader holds down in a Safari page arrives without a title, because the page's title is not the link's.
 - **`text`** takes one inline text item. It keeps the text of an attributed string and ignores formatting. Share text directly, without a file attachment.
 
-The app appears in the share sheet for links when it names `url`, and for text when it names `text`. The extension saves the share, up to 65,536 UTF-8 bytes in all, and returns to the sender.
+The app appears in the share sheet for pages and links when it names `url`, and for text when it names `text`. The extension saves the share, up to 65,536 UTF-8 bytes in all, and returns to the sender.
 
 The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If opening fails, the app tries the same item on the next foreground entry. If the user needs to sign in, save the share in persistent app state when the route opens.
 

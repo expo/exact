@@ -303,10 +303,19 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
         info["NSExtension"]["NSExtensionAttributes"]["NSExtensionActivationRule"].clone()
     };
     let link = "NSExtensionActivationSupportsWebURLWithMaxCount";
+    let page = "NSExtensionActivationSupportsWebPageWithMaxCount";
     let text = "NSExtensionActivationSupportsText";
     for (params, parts, activation) in [
-        (json!({"url": "u"}), json!(["url"]), json!({link: 1})),
-        (json!({"title": "t"}), json!(["title"]), json!({link: 1})),
+        (
+            json!({"url": "u"}),
+            json!(["url"]),
+            json!({link: 1, page: 1}),
+        ),
+        (
+            json!({"title": "t"}),
+            json!(["title"]),
+            json!({link: 1, page: 1}),
+        ),
         (
             json!({"text": "b", "title": "t"}),
             json!(["title", "text"]),
@@ -315,12 +324,15 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
         (
             json!({"text": "b", "url": "u"}),
             json!(["url", "text"]),
-            json!({link: 1, text: true}),
+            json!({link: 1, page: 1, text: true}),
         ),
     ] {
         let info = info(params);
         assert_eq!(info["ExactShareParts"], parts);
         assert_eq!(rule(&info), activation);
+        let script =
+            &info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"];
+        assert_eq!(script == "Page", activation.get(page).is_some());
     }
     let info = info(json!({"text": "body"}));
     assert!(info.get("ExactShareParts").is_none());
