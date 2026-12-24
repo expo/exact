@@ -4,17 +4,17 @@ extension NavigationChecks {
   func sheetPicker(_ host: SessionView) {
     Task { @MainActor in
       defer { finish() }
-      func ready(_ controller: UIViewController?) -> Bool {
+      @MainActor func ready(_ controller: UIViewController?) -> Bool {
         guard let controller, controller.viewIfLoaded?.window != nil, host.acknowledgement == nil
         else { return false }
         return controller.transitionCoordinator == nil && !controller.isBeingPresented
           && !controller.isBeingDismissed
       }
-      func draft() -> String {
+      @MainActor func draft() -> String {
         guard let scene = host.snapshot else { return "" }
         return scene.all.lazy.map { scene.text($0) }.first { $0.hasPrefix("Draft ") } ?? ""
       }
-      func control(_ label: String, in view: UIView) -> UIControl? {
+      @MainActor func control(_ label: String, in view: UIView) -> UIControl? {
         if let button = view as? UIControl, button.accessibilityLabel == label,
           !button.isHidden, button.alpha > 0, button.isEnabled
         {
@@ -25,7 +25,27 @@ extension NavigationChecks {
         }
         return nil
       }
+      @MainActor func shows(_ value: String) -> Bool {
+        guard let scene = host.snapshot else { return false }
+        return scene.all.contains { scene.text($0) == value }
+      }
       let root = host.window?.rootViewController
+      press("Expand")
+      guard await waitUntil({ ready(root?.presentedViewController) && host.window == nil }),
+        let full = root?.presentedViewController
+      else { return check(false, "full-screen route did not detach the root") }
+      press("Choose")
+      guard await waitUntil({ ready(full.presentedViewController) || shows("Picker refused") }),
+        let picker = full.presentedViewController, let done = control("Done", in: picker.view)
+      else { return check(false, "missing full-screen picker, refused=\(shows("Picker refused"))") }
+      done.sendActions(for: .touchUpInside)
+      guard
+        await waitUntil({ ready(full) && full.presentedViewController == nil && shows("96 px") })
+      else { return check(false, "full-screen route lost the result") }
+      press("Return")
+      guard await waitUntil({ ready(root) && root?.presentedViewController == nil }) else {
+        return check(false, "full-screen route did not close")
+      }
       press("Banner")
       guard await waitUntil({ ready(root) && button("Pick")?.window != nil }) else {
         return check(false, "missing banner")
@@ -37,10 +57,7 @@ extension NavigationChecks {
       cancel.sendActions(for: .touchUpInside)
       guard
         await waitUntil({
-          guard let scene = host.snapshot, ready(root), root?.presentedViewController == nil else {
-            return false
-          }
-          return scene.all.contains { scene.text($0) == "cancelled" }
+          ready(root) && root?.presentedViewController == nil && shows("cancelled")
         })
       else { return check(false, "banner did not receive cancellation") }
       press("Banner")
@@ -51,12 +68,9 @@ extension NavigationChecks {
       guard await waitUntil({ ready(root?.presentedViewController) }),
         let form = root?.presentedViewController
       else { return check(false, "form did not settle") }
-      guard
-        await waitUntil({
-          guard let scene = host.snapshot, ready(form) else { return false }
-          return scene.all.contains { scene.text($0) == "Root refused" }
-        })
-      else { return check(false, "covered root did not report a refusal") }
+      guard await waitUntil({ ready(form) && shows("Root refused") }) else {
+        return check(false, "covered root did not report a refusal")
+      }
       press("Options")
       guard await waitUntil({ ready(form.presentedViewController) }),
         let sheet = form.presentedViewController as? UINavigationController
@@ -132,10 +146,7 @@ extension NavigationChecks {
       press("Leave")
       check(
         await waitUntil {
-          guard let scene = host.snapshot, ready(form), form.presentedViewController == nil else {
-            return false
-          }
-          return scene.all.contains { scene.text($0) == "busy" }
+          ready(form) && form.presentedViewController == nil && shows("busy")
         }, "missing error for detached presenter")
     }
   }
