@@ -292,7 +292,7 @@ On the web, iOS and Android, `swipe(...)` yields to system Back if the drag star
 
 The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can supply the `web-motion` part. In a checkout, `exact check web` and web builds reuse a compatible runtime or build it offline with Cargo for `wasm32-unknown-unknown`. You can also set `EXACT_WEB_MOTION_WASM` to a matching `exact_web_motion.wasm`. See [Publish gestures](../../@main/web/AUTHORING.md#publish-gestures).
 
-On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS does not deliver gesture actions and refuses `dblclick` handlers that take a `TapEvent`. On macOS, check `MouseEvent.detail` in a `press` action for a double click.
+On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS does not deliver `gesture=` actions, but workspace rows receive `dblclick` without a position. macOS refuses `dblclick` handlers that take a `TapEvent`. For other controls, check `MouseEvent.detail` in a `press` action for a double click.
 
 Linux accepts five literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, and `detents(translate, ..., scroll=handoff)`.
 

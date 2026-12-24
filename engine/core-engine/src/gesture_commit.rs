@@ -63,7 +63,9 @@ pub(super) fn parse_core_gesture_commit(
     let args = match kind {
         #[cfg(exact_host_appkit)]
         Wheel => vec![super::wheel::wheel_record(value)?],
-        SwipeRight | SwipeLeft | LongPress | PanCancel if value.is_empty() => Vec::new(),
+        SwipeRight | SwipeLeft | DoubleTap | LongPress | PanCancel if value.is_empty() => {
+            Vec::new()
+        }
         #[cfg(exact_host_appkit)]
         PointerDown | PointerMove | PointerUp => {
             let nums = parse_n(value, 7)?;
