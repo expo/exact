@@ -108,8 +108,10 @@ pub(super) fn split_drafts(
             helpers.push_str(include_str!("finite.js"));
         }
         let materials = projection::props::install_materials(&selected_plan);
-        let view =
-            format!("(()=>{{{materials}{tables}{row_tables}{helpers}{code}return ({view});}})()");
+        let login = crate::control::submit::split_guard(&selected_plan);
+        let view = format!(
+            "(()=>{{{materials}{login}{tables}{row_tables}{helpers}{code}return ({view});}})()"
+        );
         raw_templates.insert(name.clone(), view);
         selections.insert(name, selected);
     }
