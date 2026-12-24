@@ -299,6 +299,9 @@ fn android_links_refuse_missing_canvas_effects() {
         ),
         ("transition=timing", "literal"),
         (r#"border-right-style="dashed""#, "solid"),
+        (r#"-exact-hit-slop="8px 1rem""#, "in px"),
+        (r#"-exact-hit-slop="calc(4px + 4px)""#, "in px"),
+        (r#"-exact-hit-slop=(on ? "8px" : "0px")"#, "in px"),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
@@ -788,5 +791,25 @@ fn linked_colours_reject_replacements_and_contextual_rows() {
         let p = b.finish().unwrap();
         let read = exact_core_plan::theme_linked_colour(&p, "divider", &[("divider", css)]);
         assert_eq!(read, expected, "{value} {role} {slices:?}");
+    }
+}
+
+#[test]
+fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
+    use exact_plan::code_links::INLINE_SIDES;
+    for (attrs, linked) in [
+        ("padding-left=3", false),
+        ("padding-inline-start=3", true),
+        ("margin-inline=4", true),
+        ("position=\"relative\" inset-inline-end=8", true),
+    ] {
+        let plan =
+            contract::compile(&format!("component App:\n  view:\n    column {attrs}\n")).unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(INLINE_SIDES), linked, "{attrs}");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(INLINE_SIDES).count(), 1);
+        }
     }
 }

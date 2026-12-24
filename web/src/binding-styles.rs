@@ -38,18 +38,29 @@ pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
 
 pub(crate) fn margin(id: StyleId) -> bool {
     use StyleId::*;
-    matches!(id, MarginTop | MarginRight | MarginBottom | MarginLeft)
+    matches!(
+        id,
+        MarginTop | MarginRight | MarginBottom | MarginLeft | MarginInlineStart | MarginInlineEnd
+    )
+}
+
+pub(crate) fn inset(id: StyleId) -> bool {
+    use StyleId::*;
+    matches!(
+        id,
+        Left | Right | Top | Bottom | InsetInlineStart | InsetInlineEnd
+    )
 }
 
 pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
     use StyleId::*;
     let id = StyleId::from_bit(b.id.into())?;
+    if inset(id) {
+        return Some(id);
+    }
     matches!(
         id,
-        Left | Right
-            | Top
-            | Bottom
-            | Width
+        Width
             | Height
             | MinWidth
             | MinHeight
@@ -302,12 +313,17 @@ impl Site<'_> {
         style_scope.root_background = root_background && style == StyleId::BackgroundColor;
         let icon_tint =
             matches!(tag, "svg" | "img") && style == StyleId::TextColor && !demand.resets;
+        let swatch = |reset| crate::expr::Swatch {
+            id: style,
+            reset,
+            arm: plan.node(exact_plan::NodesId(node_site as u32)).arm,
+        };
         style_scope.swatch = if is_link_color {
             // A raw hex value must clear inherited theme ink just as a literal does.
-            Some((style, demand.color(plan, ink, String::new(), None)?))
+            Some(swatch(demand.color(plan, ink, String::new(), None)?))
         } else {
             (!document_root && (style == StyleId::BackgroundColor || icon_tint))
-                .then(|| (style, String::new()))
+                .then(|| swatch(String::new()))
         };
         let stops = if length {
             plan.facts
@@ -318,15 +334,9 @@ impl Site<'_> {
         } else {
             None
         };
-        // Direct slot writers still need finite stops. Computed insets use
-        // the same number and unit checks as computed dimensions.
-        use StyleId::{PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
-        if margin(style)
-            || matches!(
-                style,
-                PaddingTop | PaddingRight | PaddingBottom | PaddingLeft
-            )
-        {
+        // A direct padding or margin slot needs finite stops. A computed length
+        // can use the numeric printer after that check.
+        if margin(style) || exact_kernel_style::style::sides::is_padding(style) {
             style_scope.numeric_style = Some(style);
         }
         if plan.facts.motion.enabled()
