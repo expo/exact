@@ -542,6 +542,7 @@ fn swipe_back_opens_the_named_dialog_instead_of_navigating() {
     for (report, url) in [
         ("count = 1", "/page"),
         (r#"nav = push(nav, "/other")"#, "/other"),
+        (r#"nav = replace(nav, "/page#details")"#, "/page#details"),
         ("count = 2", "/page"),
     ] {
         let plan =

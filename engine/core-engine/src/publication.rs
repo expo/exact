@@ -57,6 +57,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub history_policy: bool,
     #[cfg(exact_native)]
     pub dialogs: bool,
+    #[cfg(exact_native)]
+    pub modal_back: bool,
     #[cfg(all(exact_native, exact_invokers))]
     pub invokers: bool,
     #[cfg(exact_native)]
@@ -207,6 +209,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             portable_symbols: false,
             #[cfg(exact_native)]
             navigation,
+            #[cfg(exact_native)]
+            modal_back: cfg!(exact_invokers)
+                && has("prop.commandfor")
+                && exact_core_plan::modal_back_required(plan),
             #[cfg(all(exact_native, exact_invokers))]
             invokers: exact_core_plan::native_tables::uses_invokers(plan),
             #[cfg(all(exact_native, exact_host_appkit))]
@@ -367,7 +373,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         let mut navigation = self
             .navigation
-            .then(|| crate::native::Navigation::new(&self.plan, self.drawn_bars));
+            .then(|| crate::native::Navigation::new(&self.plan, self.drawn_bars, self.modal_back));
         #[cfg(exact_native)]
         let mut dialogs = crate::native::Dialogs::default();
         #[cfg(exact_native)]

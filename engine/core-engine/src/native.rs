@@ -74,6 +74,7 @@ pub(super) struct Navigation {
     pub(super) last_pushed: BTreeSet<u64>,
     pub(super) watched_names: BTreeSet<String>,
     drawn_bars: bool,
+    modal_back: bool,
     /// The plan has the two or more tab routes that a native tab bar needs.
     pub(super) tabbed: bool,
 }
@@ -142,9 +143,10 @@ impl super::publication::Projection {
 }
 
 impl Navigation {
-    pub fn new(plan: &Plan, drawn_bars: bool) -> Self {
+    pub fn new(plan: &Plan, drawn_bars: bool, modal_back: bool) -> Self {
         Self {
             drawn_bars,
+            modal_back,
             tabbed: plan.routes.iter().filter(|r| r.tab).nth(1).is_some(),
             column_routes: plan
                 .route_splits
@@ -365,9 +367,17 @@ impl Navigation {
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .or(ancestor_back.as_deref());
-            if let Some(back_name) = route_back {
-                backs.push((r.node, back_name.to_owned()));
-            }
+            let back = match route_back {
+                Some(name) if cfg!(exact_invokers) && self.modal_back => {
+                    backs.push((r.node, name.to_owned()));
+                    0
+                }
+                Some(name) => {
+                    self.watched_names.insert(name.to_owned());
+                    self.find_back_control(r.node, name, sides)
+                }
+                None => 0,
+            };
             let tree = RouteTree(&self.nodes, route_back);
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
             let shape = header_bar(&tree, r.node, pushed);
@@ -490,7 +500,7 @@ impl Navigation {
                     large.into(),
                     scroll,
                     header,
-                    0,
+                    back,
                     title_weight,
                     subtitle,
                     implicit_backgrounds,
@@ -550,31 +560,6 @@ impl Navigation {
             }
         });
         (flags, results, watched)
-    }
-
-    fn find_back_control(&self, route: u32, back_name: &str, sides: &Sides) -> u32 {
-        if !self.names.contains_key(back_name) {
-            return 0;
-        }
-        let mut stack = vec![route];
-        while let Some(cur) = stack.pop() {
-            let Some(node) = self.nodes.get(&cur) else {
-                continue;
-            };
-            if cur != route
-                && (self.routes.contains_key(&cur) || node.props.facts & fact::HIDDEN != 0)
-            {
-                continue;
-            }
-            if node.props.name.as_deref() == Some(back_name)
-                && (node.props.facts & fact::PRESS != 0
-                    || (cfg!(exact_invokers) && modal_target(&sides.invocations, cur).is_some()))
-            {
-                return cur;
-            }
-            stack.extend(node.children.iter().rev().copied());
-        }
-        0
     }
 
     fn chrome_item_spec(&self, node: u32, sides: &Sides) -> (String, String, String) {

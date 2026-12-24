@@ -198,14 +198,17 @@ where
             _ => None,
         };
         let record = swipe_record(&swipe);
-        let step = matches!(guard, None | Some(BackGuard::Press(_)));
-        let result = if phase == "ended" && step {
+        #[cfg(exact_invokers)]
+        let mut open = false;
+        let result = if phase == "ended" {
             let url = match back {
                 true => &history.stack[history.stack.len() - 2].1,
                 false => history.ahead.last().unwrap(),
             };
             let step = match guard {
                 Some(BackGuard::Press(slot)) => exact_core_plan::HistoryStep::Guard(slot),
+                #[cfg(exact_invokers)]
+                Some(BackGuard::Modal { .. }) => exact_core_plan::HistoryStep::Modal(&mut open),
                 _ if session.handler(id, EventKind::Navigate).is_some() => {
                     exact_core_plan::HistoryStep::Navigate(Value::str(url))
                 }
@@ -239,10 +242,9 @@ where
         if let Some(current) = &mut self.view.entries.history {
             if result == Verdict::Accepted && current.visit() == Some(visit) {
                 current.active = active;
-                // The swipe report can change the visit before the prompt opens.
                 #[cfg(exact_invokers)]
-                if let ("ended", Some(BackGuard::Modal(opener))) = (phase, guard) {
-                    self.view.dialogs.openers.push(opener);
+                if let (true, Some(BackGuard::Modal { source, target })) = (open, guard) {
+                    self.view.dialogs.queue_back(source, target);
                 }
             }
         }

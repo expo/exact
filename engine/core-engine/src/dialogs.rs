@@ -4,9 +4,10 @@ use super::*;
 
 #[cfg(exact_invokers)]
 pub(super) struct Opener {
-    pub source: (u32, u32),
+    source: (u32, u32),
     // An idle button may acquire a target on press. Back already has one.
-    pub modal: Option<(u32, u32)>,
+    modal: Option<(u32, u32)>,
+    after: usize,
 }
 
 #[derive(Default)]
@@ -26,6 +27,15 @@ pub(super) struct DialogState {
 }
 
 impl DialogState {
+    #[cfg(exact_invokers)]
+    pub(super) fn queue_back(&mut self, source: (u32, u32), target: (u32, u32)) {
+        self.openers.push(Opener {
+            source,
+            modal: Some(target),
+            after: self.pending.len(),
+        });
+    }
+
     pub(super) fn clear_open(&mut self) {
         self.pending.clear();
         #[cfg(exact_invokers)]
@@ -49,7 +59,8 @@ where
     /// Select native dialog presentation when the plan uses it,
     /// and enable `navigationBack` guard dispatch whenever the plan declares back guards.
     pub fn select_dialog_commands(&mut self) -> Result<bool, String> {
-        let required = exact_core_plan::dialog_commands_required(&self.plan);
+        let required = self.view.sites.modal_back
+            || exact_core_plan::direct_dialog_commands_required(&self.plan);
         self.view.dialogs.selected = required;
         // An attached window has already selected its guards in attach_app.
         if self.window.app.is_none() {
@@ -88,6 +99,7 @@ where
         Some(Opener {
             source: (node, scene.item(node)?.node.generation),
             modal: None,
+            after: 0,
         })
     }
 
@@ -144,14 +156,19 @@ where
             use DialogAction::{ShowModal, Toggle};
             let scene = self.view.scene.snapshot();
             let dialogs = &mut self.view.dialogs;
-            for Opener { source, modal } in dialogs.openers.drain(..) {
+            let mut inserted = 0;
+            for opener in dialogs.openers.drain(..) {
+                let Opener {
+                    source,
+                    modal,
+                    after,
+                } = opener;
                 let Some((inv, _)) = scene.row::<exact_scene::Invocation>(source.0) else {
                     continue;
                 };
                 let is = |action| inv.command == exact_scene::dialog_command(action);
                 if !(is(ShowModal) || is(Show) || is(Toggle))
                     || scene.item(source.0).map(|s| s.node.generation) != Some(source.1)
-                    || dialogs.pending.iter().any(|c| c.target == inv.target)
                 {
                     continue;
                 }
@@ -161,7 +178,7 @@ where
                 if modal.is_some_and(|mount| {
                     !is(ShowModal)
                         || mount != (inv.target, target.node.generation)
-                        || !scene.accepts_target(&Target::new(
+                        || !scene.accepts_back_target(&Target::new(
                             scene.header.revision,
                             source.0,
                             source.1,
@@ -170,14 +187,33 @@ where
                 }) {
                     continue;
                 }
-                dialogs.pending.push(DialogCommand {
-                    target: inv.target,
-                    action: if is(ShowModal) { ShowModal } else { Show },
-                    popover: (!is(ShowModal)).then_some(PopoverTarget {
-                        generation: target.node.generation,
-                        source: Some(source),
-                    }),
-                });
+                // A Back command belongs between the actions that preceded and followed it.
+                // An idle press still yields to any explicit command for the same target.
+                let at = if modal.is_some() {
+                    (after + inserted).min(dialogs.pending.len())
+                } else {
+                    dialogs.pending.len()
+                };
+                if dialogs.pending[..at]
+                    .iter()
+                    .rev()
+                    .find(|c| c.target == inv.target)
+                    .is_some_and(|c| modal.is_none() || !matches!(c.action, Close | Hide))
+                {
+                    continue;
+                }
+                inserted += usize::from(modal.is_some());
+                dialogs.pending.insert(
+                    at,
+                    DialogCommand {
+                        target: inv.target,
+                        action: if is(ShowModal) { ShowModal } else { Show },
+                        popover: (!is(ShowModal)).then_some(PopoverTarget {
+                            generation: target.node.generation,
+                            source: Some(source),
+                        }),
+                    },
+                );
             }
         }
         if !self.has_pending_dialog_commands() {

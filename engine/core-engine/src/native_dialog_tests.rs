@@ -372,11 +372,17 @@ fn commands_require_the_right_target_kind_on_mount_and_afterwards() {
 
 #[test]
 fn back_follows_cancel_from_a_press_to_one_discard_invocation() {
+    for presentation in ["modal", ""] {
+        check_cancel(presentation);
+    }
+}
+
+fn check_cancel(presentation: &str) {
     use exact_engine_api::{DialogAction, DialogCommands, Engine};
     let mut host = presented(
-        r#"routes nav:
+        &r#"routes nav:
   home "/":
-    editor "/editor" modal
+    editor "/editor" PRESENTATION
 component App:
   state dirty = false
   state locked = true
@@ -412,7 +418,7 @@ component App:
             if mounted:
               dialog id="discard" testId="discard" aria-label="Discard?":
                 text "Discard?"
-"#,
+"#.replace("PRESENTATION", presentation),
     );
     for (step, guards) in [
         ("open", true),
@@ -437,19 +443,26 @@ component App:
             assert_eq!(host.apply(&Op::Back), "(Queued, Dropped)");
         }
     }
-    // A newly mounted prompt with the same name cannot receive a queued Back.
-    let original = host.node("discard");
-    assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
-    for _ in 0..2 {
-        assert_eq!(host.apply(&Op::Press("toggle")), "(Queued, Accepted)");
+    // Replace the target on either side of Back in the same publication.
+    for back_first in [true, false] {
+        let original = host.node("discard");
+        if back_first {
+            assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
+        }
+        for _ in 0..2 {
+            assert_eq!(host.apply(&Op::Press("toggle")), "(Queued, Accepted)");
+        }
+        if !back_first {
+            assert_eq!(host.apply(&Op::Back), "(Queued, Dropped)");
+        }
+        assert!(host.apply(&Op::Take).starts_with("taken"));
+        assert_ne!(host.node("discard"), original);
+        assert!(host
+            .engine
+            .acknowledge_dialogs(host.last.take().unwrap())
+            .unwrap()
+            .is_empty());
     }
-    assert!(host.apply(&Op::Take).starts_with("taken"));
-    assert_ne!(host.node("discard"), original);
-    assert!(host
-        .engine
-        .acknowledge_dialogs(host.last.take().unwrap())
-        .unwrap()
-        .is_empty());
     assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
     assert_eq!(host.engine.url(), "/editor");
     assert!(host.apply(&Op::Take).starts_with("taken"));
@@ -520,4 +533,58 @@ fn back_command_selection_uses_the_resolved_action() {
     assert!(!required(&press));
     assert!(!required(&unrelated));
     assert!(required(&possible));
+}
+
+#[test]
+fn back_respects_the_order_of_discard_commands() {
+    use exact_engine_api::{
+        DialogAction::{Close, ShowModal},
+        DialogCommands,
+    };
+    let source = CANCEL.replace("locked = true", r#"close("discard")"#);
+    for (back_first, expected) in [(false, &[ShowModal][..]), (true, &[ShowModal, Close][..])] {
+        let mut host = presented(&source);
+        let mut steps = [Op::Press("lock"), Op::Back];
+        if back_first {
+            steps.reverse();
+        }
+        for op in steps {
+            assert_eq!(host.apply(&op), "(Queued, Accepted)");
+        }
+        assert!(host.apply(&Op::Take).starts_with("taken"));
+        let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+        assert_eq!(
+            commands.iter().map(|c| c.action).collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_press_guard_is_complete_when_bars_are_built() {
+    for help in [
+        "",
+        r#"button "Help" commandfor="discard" command="show-modal""#,
+    ] {
+        let host = presented(&CANCEL.replace(
+            r#"commandfor="discard" command="show-modal" disabled=locked"#,
+            &format!("press=lock\n      {help}"),
+        ));
+        let mut engine = host.engine;
+        assert!(!engine.view.sites.modal_back);
+        let projection = engine.view.last.as_mut().unwrap();
+        let sides = &mut projection.tables.sides;
+        let nav = projection.nav.as_mut().unwrap();
+        let deferred = nav
+            .publish(
+                &engine.session.as_ref().unwrap().reader(),
+                &engine.view.numbers,
+                sides,
+                &engine.view.entries.pushed,
+                &engine.plan,
+            )
+            .unwrap();
+        assert!(deferred.is_empty());
+        assert_ne!(sides.chrome.values().next().unwrap().0.back, 0);
+    }
 }

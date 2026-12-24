@@ -1370,7 +1370,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 return !self.uikit || !allow_pop || !site.plain_back(&self.plan);
             }
             #[cfg(all(exact_native, exact_invokers))]
-            if self.invokers {
+            if self.modal_back {
                 return reader
                     .number(slot)
                     .and_then(|n| crate::native::modal_target(_invocations, n))

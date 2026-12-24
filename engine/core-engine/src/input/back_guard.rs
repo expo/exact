@@ -8,7 +8,10 @@ pub(crate) enum BackGuard {
     Disabled,
     Press(exact_core::SlotId),
     #[cfg(all(exact_native, exact_invokers))]
-    Modal(crate::dialogs::Opener),
+    Modal {
+        source: (u32, u32),
+        target: (u32, u32),
+    },
 }
 
 pub(super) fn enabled(back_guards: bool, plan: &exact_plan::Plan) -> bool {
@@ -35,8 +38,8 @@ where
                 self.deliver_action(slot, exact_plan::EventKind::Press, None, writes)
             }
             #[cfg(all(exact_native, exact_invokers))]
-            Some(BackGuard::Modal(opener)) => {
-                self.view.dialogs.openers.push(opener);
+            Some(BackGuard::Modal { source, target }) => {
+                self.view.dialogs.queue_back(source, target);
                 Verdict::Accepted
             }
             None => self.back(writes),
@@ -45,29 +48,34 @@ where
 
     #[cfg(all(exact_native, exact_invokers))]
     fn back_invocation(&self, slot: exact_core::SlotId) -> Option<BackGuard> {
-        if !self.view.sites.invokers {
+        if !self.view.sites.modal_back {
             return None;
         }
         let node = self.session.as_ref()?.reader().number(slot)?;
-        let opener = self.with_input_scene(|scene| {
+        let resolve = |scene: &exact_scene::Snapshot| {
             let target = crate::native::modal_target(scene.rows(), node)?;
-            Some(crate::dialogs::Opener {
-                source: (node, scene.item(node)?.node.generation),
-                modal: Some((target, scene.item(target)?.node.generation)),
-            })
-        })??;
+            Some((
+                (node, scene.item(node)?.node.generation),
+                (target, scene.item(target)?.node.generation),
+            ))
+        };
+        let shown = self.view.scene.snapshot();
+        let current = self.with_input_scene(resolve).flatten();
+        if resolve(shown) != current {
+            return Some(BackGuard::Disabled);
+        }
+        let (source, target) = current?;
         if !self.view.dialogs.selected
             || self.view.status.in_flight()
+            || shown.header.revision != self.view.scene.acknowledged_revision()
             || self
-                .shown_node(node, opener.source.1)
+                .shown_node(node, source.1)
                 .is_none_or(|(_, id)| id != slot)
-            || opener
-                .modal
-                .is_some_and(|(target, generation)| self.shown_node(target, generation).is_none())
+            || self.shown_node(target.0, target.1).is_none()
         {
             return Some(BackGuard::Disabled);
         }
-        Some(BackGuard::Modal(opener))
+        Some(BackGuard::Modal { source, target })
     }
 
     pub(crate) fn find_active_back_guard(&self) -> Option<BackGuard> {

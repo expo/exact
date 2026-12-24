@@ -366,7 +366,7 @@ where
         // can change the guard even if its button did not change.
         #[cfg(exact_invokers)]
         if sites.back_guards
-            && sites.invokers
+            && sites.modal_back
             && self.view.last.as_ref().is_some_and(|last| {
                 last.tables.sides.invocations != projection.tables.sides.invocations
             })
