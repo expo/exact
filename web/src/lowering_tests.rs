@@ -298,7 +298,8 @@ component App:
 
 #[test]
 fn seeded_fixed_record_cannot_hide_a_changing_derive() {
-    let error = build(
+    use crate::component_factories::component_dom;
+    let html = build(
         r#"type Ticket = { title: string }
 component App:
   state ticket = Ticket(title="Fix login")
@@ -310,8 +311,15 @@ component App:
     button(`${ticket.title} ${count}`, press=add)
 "#,
     )
-    .unwrap_err();
-    assert!(error.contains("Field lowering"), "{error}");
+    .unwrap();
+    assert!(html.contains(">Fix login 1<"));
+    component_dom::run(
+        &component_dom::extract_scripts(&html),
+        r#"
+buttons(root)[0].onclick(ev());
+if (!walk(root).includes('Fix login 2')) throw Error(walk(root));
+"#,
+    );
 }
 
 #[test]
