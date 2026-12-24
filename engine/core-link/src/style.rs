@@ -32,7 +32,7 @@ pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
     }) {
         "Some(exact_core_plan::LineHeights::PLAIN)"
     } else {
-        "Some(exact_core_plan::LineHeights::LIVE)"
+        "Some(exact_core_plan::LineHeights::PLAIN_NO_WRITERS)"
     }
 }
 

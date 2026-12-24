@@ -97,6 +97,10 @@ fn a_calculation_for_another_platform_leaves_the_other_styles_linked() {
 fn pixel_line_height_mounts_without_other_style_tables() {
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/mounted-leading.with.rs"));
     const WITHOUT: Links = include!(concat!(env!("OUT_DIR"), "/mounted-leading.without.rs"));
+    assert!(
+        include_str!(concat!(env!("OUT_DIR"), "/mounted-leading.with.rs"))
+            .contains("LineHeights::PLAIN_NO_WRITERS")
+    );
     let plan = Plan::decode(include_bytes!(concat!(
         env!("OUT_DIR"),
         "/mounted-leading.plan"

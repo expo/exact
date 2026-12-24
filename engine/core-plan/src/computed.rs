@@ -93,7 +93,7 @@ impl LineHeights {
         prepare: StyleUnit::prepare_height::<false, false, true>,
     };
     /// Live lengths without any action fragments to verify at admission.
-    pub const LIVE: Self = Self {
+    pub const PLAIN_NO_WRITERS: Self = Self {
         prepare: StyleUnit::prepare_height::<false, false, true>,
         ..Self::PLAIN
     };
