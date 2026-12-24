@@ -75,50 +75,42 @@ pub(super) fn run(
 }
 
 pub(super) fn post(client: &Client, step: &Step, event: Event, wait: bool) -> Result<(), String> {
+    let Answer::Verdict(verdict) = call(client, Op::Input(event))? else {
+        return Err("The session returned no input verdict".into());
+    };
     let refused = || format!("the Contract test's {} was refused", step.kind());
-    match (step, call(client, Op::Input(event))?) {
-        (Step::TapRefusal { .. } | Step::TypeRefusal { .. }, verdict) => {
-            let kind = if matches!(step, Step::TapRefusal { .. }) {
-                "Tap"
-            } else {
-                "Type"
-            };
-            match verdict {
-                Answer::Verdict(Verdict::CommitRefused | Verdict::Dropped) => settle(client),
-                Answer::Verdict(Verdict::Accepted) => Err(format!(
-                    "the Contract test expected {kind} to be refused, but it was accepted"
-                )),
-                other => Err(format!(
-                    "the Contract test expected {kind} to be refused, got {other:?}"
-                )),
-            }
+    let expect_refusal = |kind| {
+        let detail = match verdict {
+            Verdict::CommitRefused | Verdict::Dropped => return settle(client),
+            Verdict::Accepted => "but it was accepted".to_owned(),
+            other => format!("got {other:?}"),
+        };
+        Err(format!(
+            "the Contract test expected {kind} to be refused, {detail}"
+        ))
+    };
+    match (step, verdict) {
+        (Step::TapRefusal { .. }, _) => expect_refusal("Tap"),
+        (Step::TypeRefusal { .. }, _) => expect_refusal("Type"),
+        (_, Verdict::Accepted) if !wait => Ok(()),
+        (_, Verdict::Accepted) => settle(client),
+        (Step::Key { target, key, .. }, v @ (Verdict::Dropped | Verdict::AppRefused)) => {
+            Err(key_refusal(target, key, v))
         }
-        (_, Answer::Verdict(Verdict::Accepted)) if !wait => Ok(()),
-        (_, Answer::Verdict(Verdict::Accepted)) => settle(client),
-        (
-            Step::Key { target, key, .. },
-            Answer::Verdict(v @ (Verdict::Dropped | Verdict::AppRefused)),
-        ) => Err(key_refusal(target, key, v)),
-        (Step::Pick { target, .. }, Answer::Verdict(Verdict::Dropped)) => Err(format!(
+        (Step::Pick { target, .. }, Verdict::Dropped) => Err(format!(
             "pick {target:?} needs a visible, enabled file input"
         )),
-        (Step::Pick { target, paths, .. }, Answer::Verdict(Verdict::AppRefused))
-            if paths.len() > 1 =>
-        {
-            Err(format!(
-                "picking several files on {target:?} requires multiple=true"
-            ))
-        }
+        (Step::Pick { target, paths, .. }, Verdict::AppRefused) if paths.len() > 1 => Err(format!(
+            "picking several files on {target:?} requires multiple=true"
+        )),
         // Only a refused commit ties a recorded cause to this input.
-        (_, Answer::Verdict(Verdict::CommitRefused)) => {
-            match recorded(client, Range::Last)?.as_slice() {
-                [Recorded {
-                    commit: Commit::Refused { cause },
-                    ..
-                }] => Err(format!("{} ({cause})", refused())),
-                _ => Err(refused()),
-            }
-        }
+        (_, Verdict::CommitRefused) => match recorded(client, Range::Last)?.as_slice() {
+            [Recorded {
+                commit: Commit::Refused { cause },
+                ..
+            }] => Err(format!("{} ({cause})", refused())),
+            _ => Err(refused()),
+        },
         _ => Err(refused()),
     }
 }
