@@ -401,6 +401,7 @@ grow = [
   [29, "A split web route keeps the keyed list renderer and separate cache entries whenever one of its reachable loops is not a plain range, so a fetched list beside a fixed range still draws and keeps its drafts and focus."],
   [648, "Anonymous request routes can serve styled HTML with settled data while CoreEngine checks guards and bounds upstream reads without mounting a native scene."],
   [16, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
+  [98, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
 ]
 
 [[piece]]
@@ -541,6 +542,7 @@ grow = [
   [2, "A web player can show its own element full screen and reset its controls when that ends."],
   [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
+  [22, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
 ]
 
 [[piece]]
