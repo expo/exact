@@ -128,6 +128,10 @@ pub fn admits_lines(id: StyleId) -> bool {
             | PaddingRight
             | PaddingBottom
             | PaddingLeft
+            | PaddingInlineStart
+            | PaddingInlineEnd
+            | MarginInlineStart
+            | MarginInlineEnd
             | MarginTop
             | MarginRight
             | MarginBottom

@@ -1296,7 +1296,7 @@ fn style_entries<const EMIT: bool>(
         )
         .unwrap();
     }
-    let lines = style::math::reads_lines(&math_ops);
+    let lines = !terminal_surface && style::math::reads_lines(&math_ops);
     if !math_roots.is_empty() {
         let ops = math_ops
             .into_iter()

@@ -326,7 +326,11 @@ fn px_leaf(op: MathOp, env: &MathEnv<'_>) -> Option<Option<f64>> {
         MathOp::Px(v) => Some(v),
         MathOp::Points(v) => Some(f64::from(v)),
         MathOp::Rem(v) => Some(env.rem(v)),
-        MathOp::Lh(n) => env.line.and_then(|line| line()).map(|line| line * n),
+        // Every line of a terminal is one row, and its driver measures none.
+        MathOp::Lh(n) => match env.line {
+            Some(line) => line().map(|line| line * n),
+            None => Some(f64::from(crate::terminal::ROW_PX) * n),
+        },
         MathOp::Viewport(axis, n) => Some(env.viewport_length(axis, f64::from(n))),
         MathOp::Container(axis, n) => Some(env.container_length(axis, n)),
         MathOp::ViewportF64(axis, n) => Some(env.viewport_length(axis, n)),
@@ -907,14 +911,14 @@ impl CoreLayoutDriver {
         }
     }
 
-    pub(crate) fn set_math_font(&mut self, kind: LayoutKind, style: &ComputedStyle) {
+    /// A line of a field is a line of its text, without the height of the editor.
+    pub(crate) fn set_math_font(&mut self, style: &ComputedStyle) {
         if let Some(math) = self.math.as_deref_mut().filter(|m| m.lines.is_some()) {
-            math.font = Some(font_size(kind, style));
+            math.font = Some(font_size(LayoutKind::Text, style));
         }
     }
 
     /// Solve lengths again after the host's faces have changed.
-    #[cfg(any(exact_host_appkit, exact_button_metrics))]
     pub(crate) fn restyle_lines(&mut self) {
         if self.math.as_ref().is_some_and(|m| m.lines.is_some()) {
             // These styles solved before, and a face changes nothing that can refuse one.

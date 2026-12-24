@@ -732,7 +732,7 @@ impl CoreLayoutDriver {
         let is_math = self.math.is_some() && math::has_math(style);
         self.set_math_tracked(id, is_math);
         if is_math {
-            self.set_math_font(kind, style);
+            self.set_math_font(style);
         }
         if !self.covered.is_empty() && self.covered.contains(&id) {
             return Ok(Some(BoxStyle {
@@ -1445,6 +1445,7 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn set_env_revision(&mut self, rev: u64) {
         self.set_inline_env_revision(rev);
+        self.restyle_lines();
     }
 
     fn tight_text_width(&mut self, id: SlotId, max_width: i32, precision: i32) -> Option<i32> {

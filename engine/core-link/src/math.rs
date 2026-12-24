@@ -301,6 +301,11 @@ pub fn lower_dimension(dim: &Dimension, ops: &mut Vec<MathOp>) -> Option<u16> {
     }
 }
 
+/// Whether the interned calculation `id` reads the line height of its element.
+pub(crate) fn in_lines(id: u32) -> bool {
+    with_entry(id, |entry| Some(reads_lines(&entry.ops()?.1))).unwrap_or(false)
+}
+
 /// Whether an expression reads the line height of its element.
 pub(crate) fn reads_lines(ops: &[MathOp]) -> bool {
     ops.iter().any(|op| matches!(op, MathOp::Lh(_)))

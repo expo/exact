@@ -726,14 +726,23 @@ pub(super) fn parse_in_column(
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
         None => parse_with_roles(plan, b, value, allow_roles),
     };
+    terminal_rows(b, value, column, declared?)
+}
+
+/// Every line of a terminal is one row, whatever the element's font.
+fn terminal_rows(
+    b: &BindingsRow,
+    value: &Value,
+    column: Column,
+    declared: Declaration,
+) -> Option<Declaration> {
     match (column, declared) {
-        // Every line of a terminal is one row, whatever the element's font.
-        (Column::Terminal, Some(Declaration::Set(StyleValue::Math(id)))) => {
+        (Column::Terminal, Declaration::Set(StyleValue::Math(id))) => {
             let length = math::dimension(id)?.in_rows();
             let row = super::style_operand(StyleId::from_bit(u32::from(b.id))?)?;
             box_values::dimension(row, length, value).map(Declaration::Set)
         }
-        (_, declared) => declared,
+        (_, declared) => Some(declared),
     }
 }
 
@@ -818,12 +827,14 @@ pub(super) fn metric_with_roles(
             .as_str()
             .and_then(exact_kernel_style::style::metrics::sheet)
             .is_some();
-    match parse_metric(plan, b, value, &written, column, allow_roles)? {
+    let declared = parse_metric(plan, b, value, &written, column, allow_roles)?;
+    match terminal_rows(b, value, column, declared)? {
         d @ Declaration::Clear => Some(d),
         d @ Declaration::Paint(_) if is_paint => Some(d),
         d @ Declaration::Set(StyleValue::Em(_)) if row_length => Some(d),
         d @ Declaration::Set(StyleValue::Rem(_)) if id == StyleId::FontSize => Some(d),
         d @ Declaration::Set(StyleValue::Math(_)) if id == StyleId::LineHeight => Some(d),
+        d @ Declaration::Set(StyleValue::Math(sum)) if math::in_lines(sum) => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)
             | StyleValue::ControllerMargin(_)

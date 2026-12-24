@@ -65,3 +65,119 @@ fn a_label_reserves_lines_of_its_own_font() {
     let spaced = press(&mut engine, "space");
     assert_eq!([spaced[0], spaced[1], spaced[4]], [80., 80., 84.]);
 }
+
+const PLACES: &str = r#"component App
+  view
+    column align-items="stretch" width=300 line-height="24px"
+      row width=300 height=60 position="relative"
+        view flex-basis="2lh" flex-grow=0 flex-shrink=0 testId="basis"
+        view position="absolute" top="1lh" left="2lh" width=10 height=10 testId="offset"
+      view padding-inline="1lh" margin-inline-start="1lh"
+        view height=10 testId="inline"
+      view height=10 margin-top="calc(space.md + 1lh)" testId="token"
+      view height=10 margin-top="space.md" testId="after"
+"#;
+
+/// Every property that keeps the unit until layout resolves it there.
+#[test]
+fn a_line_is_the_elements_own_in_every_place() {
+    let plan = contract::compile(PLACES).unwrap_or_else(|e| panic!("{e}"));
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let [basis, offset, inline, token, after] = ["basis", "offset", "inline", "token", "after"]
+        .map(|id| {
+            let node = find(&mut engine, id).unwrap();
+            let node = scene.item(node).unwrap().node;
+            [node.x, node.y, node.width]
+        });
+    assert_eq!(basis[2], 48.);
+    assert_eq!(offset[..2], [basis[0] + 48., basis[1] + 24.]);
+    assert_eq!([inline[0] - basis[0], inline[2]], [48., 300. - 72.]);
+    let token_alone = after[1] - (token[1] + 10.);
+    assert_eq!(token[1] - (inline[1] + 10.), token_alone + 24.);
+}
+
+/// A platform whose fonts have lines of `line` times the size, and whose editors have chrome.
+struct Faces(std::rc::Rc<std::cell::Cell<f32>>);
+
+impl exact_engine_api::StyledPlatform for Faces {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
+        let size = r.runs[0].style.font_size;
+        exact_engine_api::Metrics::new(size, size * self.0.get(), size)
+    }
+    fn measure_field(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
+        let size = r.runs[0].style.font_size;
+        exact_engine_api::Metrics::new(size, size * self.0.get() + 20., size)
+    }
+}
+
+/// A field's line is its font's, without the editor around it. Lines follow the reader's text
+/// size and a face that arrives late.
+#[test]
+fn a_line_follows_the_font_and_not_the_editor() {
+    let source = r#"component App
+  view
+    column align-items="start"
+      input value="" font-size=10 width="10lh" testId="field"
+      text "Named" font="-exact-body" min-height="3lh" testId="named"
+"#;
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
+    let line = std::rc::Rc::new(std::cell::Cell::new(1.5));
+    let inputs = exact_core_engine::HostInputs {
+        platform: Box::new(Faces(line.clone())),
+        ..host(VIEWPORT)
+    };
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut sizes = |engine: &mut exact_core_engine::CoreEngine| {
+        present(engine, &mut scene);
+        let [field, named] = ["field", "named"].map(|id| {
+            let node = find(engine, id).unwrap();
+            scene.item(node).unwrap().node
+        });
+        [field.width, named.height]
+    };
+    let first = sizes(&mut engine);
+    assert_eq!(first[0], 150.);
+    line.set(2.);
+    engine.set_layout_env_revision(1);
+    let late = sizes(&mut engine);
+    assert_eq!(late, [200., first[1] / 1.5 * 2.]);
+    let larger = super::super::Viewport {
+        font: 2. * VIEWPORT.font,
+        ..VIEWPORT
+    };
+    assert_eq!(engine.resize(larger), Verdict::Accepted);
+    let grown = sizes(&mut engine);
+    assert_eq!(grown[0], 200.);
+    assert!(grown[1] > late[1], "{grown:?} {late:?}");
+}
+
+/// A host that draws a box's inside itself gets the padding that layout resolved.
+#[test]
+fn a_host_reads_the_padding_that_a_line_gives() {
+    let source = r#"component App
+  state pressed = false
+  action press
+    pressed = true
+  view
+    column line-height="24px" padding-left="1lh" padding-top=4 testId="box"
+      button "Go" press=press line-height="20px" padding-left="2lh" testId="go"
+"#;
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let node = find(&mut engine, "box").unwrap();
+    assert_eq!(engine.terminal_padding(node), Some([4., 0., 0., 24.]));
+    #[cfg(exact_native)]
+    {
+        let node = find(&mut engine, "go").unwrap();
+        let face = scene.row::<exact_scene::ButtonFace>(node).unwrap();
+        assert_eq!((face.inset_left, face.flags & 15), (40., 8));
+    }
+}
