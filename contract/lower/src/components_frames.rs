@@ -66,6 +66,12 @@ fn framed_placed(a: &Attr) -> bool {
     FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
 }
 
+/// Whether `n` is a call with a key that has expanded.
+pub(crate) fn lost_key(n: &Node) -> bool {
+    matches!(n, Node::Each { body, span, .. } if n.is_keyed_use()
+        && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span))
+}
+
 pub(crate) fn native_look(a: &Attr) -> bool {
     a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
 }
@@ -140,7 +146,7 @@ pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     ct: &ComponentTypes,
     classes: Option<&BTreeSet<&str>>,
-    keyed: bool,
+    (keyed, strict): (bool, bool),
 ) -> Result<(bool, BTreeSet<&'a str>), &'static str> {
     if ct.actions.iter().any(|params| Ty::list_action(params))
         || ct
@@ -198,8 +204,9 @@ pub(crate) fn framed_candidate<'a>(
             }
             // The caller lowers `children` without the body's `with style`.
             Node::WithStyle { body, .. }
-                if Node::walk(body)
-                    .any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. })) =>
+                if strict
+                    && Node::walk(body)
+                        .any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. })) =>
             {
                 return Err("styled-children")
             }

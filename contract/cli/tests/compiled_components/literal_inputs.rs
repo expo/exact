@@ -1,5 +1,5 @@
 use crate::compiled_components::{
-    boot, compare, compile_both_source, find_by_test_id, Outcome, PropId,
+    boot, compare, compile_both_source, find_by_test_id, snap_tree, Outcome, PropId,
 };
 
 #[test]
@@ -120,4 +120,113 @@ fn shared_admission_checks_constant_derives() {
             "{row}"
         );
     }
+}
+
+/// A call with a key cannot expand. If the checks above would cost it its frame, the page is
+/// admitted without them. A style around the call, or around `children` in the component, then
+/// does not reach the text inside.
+#[test]
+fn a_call_with_a_key_keeps_its_frame_where_others_expand() {
+    let slot = "component Frame:\n  slot\n  view:\n    column:\n      children\n";
+    for (call, card, equal) in [
+        (
+            "Card() key=1",
+            "component Card:\n  view:\n    column height=90:\n      Rows()\ncomponent Rows:\n  view:\n    scroll:\n      text \"long\"\n",
+            true,
+        ),
+        (
+            "Card(tone=\"red\") key=1",
+            "component Card(tone: string):\n  view:\n    column:\n      with style(color=tone):\n        text \"a\"\n",
+            true,
+        ),
+        (
+            "Card() key=1",
+            "style Native:\n  appearance=\"auto\"\ncomponent Card:\n  view:\n    column:\n      button \"b\" class=Native\n",
+            true,
+        ),
+        (
+            "Card() key=1",
+            "component Card:\n  view:\n    column:\n      Label(size=-1)\ncomponent Label(size: number):\n  state n = 0\n  view:\n    column:\n      if size > 0:\n        with style(font-size=size):\n          text `${n}`\n      else:\n        text `${n}`\n",
+            true,
+        ),
+        (
+            "Card(size=-1) key=1",
+            "component Card(size: number):\n  view:\n    column:\n      if size > 0:\n        Label(size=size)\ncomponent Label(size: number):\n  view:\n    text \"a\" font-size=size\n",
+            true,
+        ),
+        (
+            "Frame() key=1:\n        Badge(tone=\"red\")",
+            "component Badge(tone: string):\n  state n = 0\n  view:\n    column:\n      with style(color=tone):\n        text `${n}`\n",
+            true,
+        ),
+        (
+            "Card() key=1:\n        text \"in\"",
+            "component Card:\n  slot\n  view:\n    column:\n      with style(color=\"red\"):\n        children\n",
+            false,
+        ),
+        (
+            "Card():\n        text \"in\"\n      Card():\n        text \"on\"",
+            "component Card:\n  slot\n  view:\n    column:\n      with style(color=\"red\"):\n        Frame() key=1:\n          children\n",
+            false,
+        ),
+        (
+            "with style(color=\"red\"):\n        Card():\n          text \"in\"\n        Card():\n          text \"on\"",
+            "component Card:\n  slot\n  view:\n    column:\n      Frame() key=1:\n        children\n",
+            false,
+        ),
+        (
+            "with style(color=\"red\"):\n        Card() key=1",
+            "component Card:\n  view:\n    column:\n      with style(color=\"red\"):\n        Row()\ncomponent Row:\n  state n = 0\n  view:\n    row:\n      text `${n}`\n",
+            false,
+        ),
+    ] {
+        let page = format!("component App:\n  view:\n    column:\n      {call}\n{card}{slot}");
+        let keyed = contract::compile(&page).unwrap_or_else(|e| panic!("{page}\n{e}"));
+        assert!(!keyed.component_defs.is_empty(), "{page}");
+        // An expanded page refuses the size below zero, also in the arm that is off.
+        let plain = page.replace(" key=1", "").replace("size=-1", "size=0");
+        let plain = contract::compile_inline(&plain).unwrap();
+        let [keyed, plain] = [keyed, plain].map(|plan| snap_tree(&boot(plan).unwrap()));
+        assert_eq!(keyed == plain, equal, "{page}");
+    }
+}
+
+/// Where each call with a key keeps its frame, the other calls pass the same checks as in a page
+/// without a key.
+#[test]
+fn a_key_that_keeps_its_frame_leaves_the_other_calls_checked() {
+    let frame = "component Frame:\n  slot\n  view:\n    column:\n      children\n";
+    let page = |calls: &str, card: &str| {
+        format!("component App:\n  view:\n    column:\n      {calls}\n{card}{frame}")
+    };
+    let field = "component Field(kind: string):\n  view:\n    column:\n      input type=kind aria-label=\"Email\"\n";
+    let badge = "component Badge(tone: string):\n  view:\n    column:\n      with style(color=tone):\n        text \"a\"\n";
+    for page in [
+        page(
+            "Card() key=1\n      with style(color=\"red\"):\n        Card()",
+            "component Card:\n  view:\n    column:\n      text \"a\"\n",
+        ),
+        page(
+            "Head() key=1\n      Frame() key=2:\n        Count()",
+            "component Head:\n  view:\n    column:\n      Note()\ncomponent Note:\n  view:\n    column role=\"note\":\n      text \"n\"\ncomponent Count:\n  state n = 0\n  view:\n    column:\n      text `${n}`\n      Note()\n",
+        ),
+        page("Frame() key=1:\n        Field(kind=\"email\")", field),
+        page("Frame() key=1:\n        Badge(tone=\"red\")", badge),
+    ] {
+        let keyed = contract::compile(&page).unwrap_or_else(|e| panic!("{page}\n{e}"));
+        assert!(!keyed.component_defs.is_empty(), "{page}");
+        let plain = page.replace(" key=1", "").replace(" key=2", "");
+        let plain = contract::compile_inline(&plain).unwrap();
+        let [keyed, plain] = [keyed, plain].map(|plan| snap_tree(&boot(plan).unwrap()));
+        assert_eq!(keyed, plain, "{page}");
+    }
+    let wrong = page("Frame() key=1:\n        Badge(tone=\"not-a-color\")", badge);
+    let refused = contract::compile(&wrong).unwrap_err();
+    assert_eq!(refused.id, "lower-attr-value", "{refused}");
+    // No call reaches the key.
+    let red = "with style(color=\"red\"):\n        Label()\n        Label()";
+    let plain = page(red, "component Label:\n  view:\n    text \"a\"\n");
+    let keyed = format!("{plain}component Unused:\n  view:\n    column:\n      Label() key=1\n");
+    let [keyed, plain] = [keyed, plain].map(|page| contract::compile(&page).unwrap().encode());
+    assert_eq!(keyed, plain);
 }
