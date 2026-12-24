@@ -1,0 +1,54 @@
+package android.app
+
+import android.content.Context
+import android.content.Intent
+import android.media.session.MediaSession
+
+abstract class Service : Context() {
+    companion object { const val START_NOT_STICKY = 2 }
+    init { services[NotificationManager::class.java] = NotificationManager() }
+    var stopped = false
+    lateinit var notification: Notification
+    fun startForeground(id: Int, value: Notification) { notification = value }
+    fun stopSelf(id: Int = 0) { stopped = true }
+    abstract fun onBind(intent: Intent?): Any?
+    abstract fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int
+    open fun onDestroy() {}
+}
+
+class NotificationChannel(id: String, label: String, importance: Int)
+class NotificationManager {
+    companion object { const val IMPORTANCE_LOW = 2 }
+    fun createNotificationChannel(value: NotificationChannel) {}
+}
+
+class PendingIntent(val intent: Intent) {
+    companion object {
+        const val FLAG_IMMUTABLE = 1
+        const val FLAG_UPDATE_CURRENT = 2
+        fun getService(context: Context, request: Int, intent: Intent, flags: Int) = PendingIntent(intent)
+    }
+}
+
+class Notification(val title: String?, val action: Action) {
+    class MediaStyle {
+        fun setMediaSession(token: MediaSession.Token) = this
+        fun setShowActionsInCompactView(index: Int) = this
+    }
+    class Action(val label: String, val press: PendingIntent) {
+        class Builder(icon: Int, val label: String, val press: PendingIntent) {
+            fun build() = Action(label, press)
+        }
+    }
+    class Builder(context: Context, channel: String) {
+        private var title: String? = null
+        private lateinit var action: Action
+        fun setSmallIcon(icon: Int) = this
+        fun setContentTitle(value: String?) = apply { title = value }
+        fun setContentText(value: String?) = this
+        fun setStyle(style: MediaStyle) = this
+        fun setOnlyAlertOnce(value: Boolean) = this
+        fun addAction(value: Action) = apply { action = value }
+        fun build() = Notification(title, action)
+    }
+}

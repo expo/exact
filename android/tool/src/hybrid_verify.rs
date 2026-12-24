@@ -487,14 +487,15 @@ pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
     Ok(())
 }
 
+const PLAYBACK_PERMISSIONS: [&str; 2] = [
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+];
+
 /// Remove only the three host declarations added after the library manifest preview.
 /// The remaining tree must still match that preview, including other services.
-pub(crate) fn playback_tree(tree: &str) -> Result<String> {
-    let mut expected = BTreeSet::from([
-        "exact.android.PlaybackService",
-        "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
-    ]);
+fn playback_tree(tree: &str) -> Result<String> {
+    let mut seen = BTreeSet::new();
     let mut rest = String::new();
     let mut lines = tree.split_inclusive('\n').peekable();
     while let Some(line) = lines.next() {
@@ -520,7 +521,7 @@ pub(crate) fn playback_tree(tree: &str) -> Result<String> {
             continue;
         };
         let name = verify::quoted(value).unwrap_or_default();
-        if !expected.contains(name) {
+        if name != "exact.android.PlaybackService" && !PLAYBACK_PERMISSIONS.contains(&name) {
             rest.push_str(&block);
             continue;
         }
@@ -534,9 +535,10 @@ pub(crate) fn playback_tree(tree: &str) -> Result<String> {
             name.starts_with("android.permission.") && block.lines().count() == 2
         };
         reject_if!(!valid => "Unexpected background video declaration for {name}. Rebuild the APK.");
-        expected.remove(name);
+        reject_if!(!seen.insert(name.to_owned()) =>
+            "Duplicate background video declaration for {name}. Rebuild the APK.");
     }
-    reject_if!(!expected.is_empty() || rest.contains("\"exact.android.PlaybackService\"") =>
+    reject_if!(seen.len() != PLAYBACK_PERMISSIONS.len() + 1 =>
         "Missing or duplicate background video declarations. Rebuild the APK.");
     Ok(rest)
 }
@@ -586,7 +588,17 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
             required |= attr("exported(0x01010010)") != Some(vec!["false"])
                 || block.contains("E: intent-filter ");
         } else {
+            // Any remaining playback permission must belong to an approved library.
+            let permission = tag == Some("uses-permission")
+                && verify::attribute(&block, "      E: uses-permission ", "name(0x01010003)")
+                    .is_some_and(|names| {
+                        names
+                            .into_iter()
+                            .filter_map(verify::quoted)
+                            .any(|name| PLAYBACK_PERMISSIONS.contains(&name))
+                    });
             required |= rtl
+                || permission
                 || matches!(
                     tag,
                     Some("provider" | "receiver" | "activity-alias" | "service")

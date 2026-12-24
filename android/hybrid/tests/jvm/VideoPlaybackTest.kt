@@ -3,7 +3,9 @@ package exact.android
 import android.content.Context
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Handler
 import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
@@ -22,6 +24,7 @@ internal object VideoPlaybackTest {
     private class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
         val scene = SceneState()
         val context = Context().apply { resources.displayMetrics.density = 1f }
+        val manager = AudioManager().also { context.services[AudioManager::class.java] = it }
         val layout = FrameLayout(context)
         val canvas = ExactCanvasView(context).apply { setSizeForTest(200, 200) }
         val host = ExactVideoHost(context, layout, scene, canvas) { it }
@@ -78,6 +81,7 @@ internal object VideoPlaybackTest {
     @JvmStatic
     fun main(args: Array<String>) {
         backgroundStory()
+        handoffAndExpiry()
         whilePaused()
         whilePlaying()
         afterTheEnd()
@@ -112,18 +116,33 @@ internal object VideoPlaybackTest {
         val view = clip.layout.getChildAt(0) as TextureView
         view.surfaceTextureListener.onSurfaceTextureDestroyed(SurfaceTexture())
         check(!player.released)
-        clip.host.remote(false)
+        val service = PlaybackService()
+        service.onStartCommand(clip.context.serviceIntent, 0, 1)
+        check(service.notification.title == "Reader" && clip.manager.focus != null)
+        fun press(label: String) {
+            val action = service.notification.action
+            check(action.label == label)
+            service.onStartCommand(action.press.intent, 0, 2)
+        }
+        press("Pause")
+        check(clip.manager.focus == null)
         clip.told("pause", "notification Pause")
         clip.row(64 or 128, file = "clip.mp4\u0000New title\u0000Reader\u0000")
         clip.told("", "a new title restarted the story")
-        clip.host.remote(true)
+        check(service.notification.title == "New title")
+        press("Play")
+        check(Handler.delayed.isEmpty())
         clip.told("start", "notification Play")
         view.surfaceTextureListener.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
         clip.host.onResume()
         check(MediaPlayer.latest === player)
         clip.told("", "reattaching restarted the story")
         clip.host.onPause()
-        clip.host.loseFocus()
+        view.surfaceTextureListener.onSurfaceTextureDestroyed(SurfaceTexture())
+        clip.manager.focus!!.change(-1)
+        check(service.stopped && clip.manager.focus == null)
+        service.onDestroy()
+        view.surfaceTextureListener.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
         clip.host.onResume()
         clip.told("pause", "focus loss must survive return")
         check(!clip.host.owns(player))
@@ -142,6 +161,39 @@ internal object VideoPlaybackTest {
             feed.host.onPause()
             feed.told("pause", "muted or unselected")
         }
+    }
+
+    private fun handoffAndExpiry() {
+        val clip = Clip { row(64) }
+        clip.manager.granted = false
+        clip.player.prepare()
+        check(!clip.host.owns(clip.player) && clip.context.serviceIntent == null)
+        clip.manager.granted = true
+        clip.row(65)
+        clip.row(64)
+        val first = clip.player
+        val oldFocus = clip.manager.focus!!
+        val service = PlaybackService()
+        service.onStartCommand(clip.context.serviceIntent, 0, 1)
+        val stale = service.notification.action.press.intent
+        val next = MediaPlayer()
+        val requests = mutableListOf<Boolean>()
+        check(clip.host.claim(clip.context, next, requests::add))
+        check(first.take().endsWith("start pause"))
+        val spec = ExactVideoHost.VideoSpec(64, 0, "next")
+        clip.host.publish(clip.context, next, spec, true)
+        service.onStartCommand(clip.context.serviceIntent, 0, 2)
+        oldFocus.change(-1)
+        service.onStartCommand(stale, 0, 3)
+        check(requests.isEmpty() && clip.host.owns(next))
+        clip.host.publish(clip.context, next, spec, false)
+        val expiry = Handler.delayed.single()
+        check(expiry.value == 300_000L)
+        expiry.key.run()
+        check(requests == listOf(false) && !clip.host.owns(next))
+        service.onDestroy()
+        check(Handler.delayed.isEmpty())
+        clip.host.onDestroy()
     }
 
     private fun whilePaused() {
@@ -389,30 +441,5 @@ internal class ExactVideoControls(
     companion object {
         const val ENABLED = true
         lateinit var latest: ExactVideoControls
-    }
-}
-
-internal const val BACKGROUND_VIDEO = true
-
-/** Stand in for Android focus and notification delivery. */
-internal open class StoryHost {
-    private var current: MediaPlayer? = null
-    lateinit var remote: (Boolean) -> Unit
-
-    fun claim(context: Context, player: MediaPlayer, transport: (Boolean) -> Unit): Boolean {
-        current = player
-        remote = transport
-        return true
-    }
-    fun publish(context: Context, player: MediaPlayer, spec: ExactVideoHost.VideoSpec, playing: Boolean) {
-        check(owns(player))
-    }
-    fun owns(player: MediaPlayer?) = player != null && player === current
-    fun releaseStory(player: MediaPlayer?) {
-        if (owns(player)) current = null
-    }
-    fun loseFocus() {
-        remote(false)
-        releaseStory(current)
     }
 }
