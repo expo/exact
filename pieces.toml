@@ -1582,6 +1582,7 @@ grow = [
   [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [7, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
+  [200, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
 ]
 
 [[piece]]
@@ -2479,6 +2480,7 @@ grow = [
   [72, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [97, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [34, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
+  [22, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
 ]
 
 [[piece]]
@@ -5109,6 +5111,7 @@ grow = [
   [1, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
 ]
 
 [[piece]]
