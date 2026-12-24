@@ -377,6 +377,55 @@ component Word:
 }
 
 #[test]
+fn a_root_default_reads_as_its_declared_type() {
+    contract::compile(
+        r#"fn first() -> enum<"open", "done"> = "open"
+component App:
+  inject:
+    filter: string = "all"
+    initial: string = first()
+  state status: enum<"open", "done"> = "open"
+  state draft = initial
+  action edit:
+    draft = "custom"
+    status = "done"
+  view:
+    button draft press=edit
+    if filter == "all" || status == filter:
+      text "Shown"
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_provided_value_keeps_its_own_type_and_cost() {
+    let src = r#"component App:
+  state ready = false
+  state fallback = "none"
+  provide:
+    initial = ready ? [1] : []
+    label = none
+  view:
+    column:
+      text fallback
+      Child()
+component Child:
+  inject:
+    initial: number[1]
+    label: string?
+  state ids = initial
+  action grow:
+    ids = [1, 2]
+  view:
+    button "Grow" press=grow
+    text (label ?? "unset")
+"#;
+    let plan = contract::compile(src).unwrap();
+    assert!(plan.derives.is_empty());
+}
+
+#[test]
 fn a_provided_enum_state_needs_no_derive() {
     let src = r#"component App:
   state tone: enum<"dark", "light"> = "dark"
