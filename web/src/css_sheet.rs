@@ -7,6 +7,69 @@ use exact_plan::{BindingKind, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+/// A shared body and each slot fill have their own root arm. Cross those
+/// roots at their callers, just as a region crosses at its parent.
+pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
+    plan.facts.fixed_ancestors.get_or_init(|| {
+        let mut ancestors = BTreeSet::new();
+        let mut pending: Vec<_> = plan
+            .view_nodes()
+            .filter_map(|(_, n)| {
+                crate::plan::bindings(plan, &n)
+                    .any(|b| exact_core_plan::fixed_position(plan, &b))
+                    .then_some((n.parent, n.arm))
+            })
+            .collect();
+        if pending.is_empty() {
+            return ancestors;
+        }
+        let mut callers = BTreeMap::new();
+        for call in plan
+            .component_uses
+            .iter()
+            .filter(|c| plan.baked_path(c.arm))
+        {
+            callers
+                .entry(plan.component_def(call.def).arm)
+                .or_insert_with(Vec::new)
+                .push((call.parent, call.arm));
+        }
+        let mut seen = BTreeSet::new();
+        while let Some((parent, arm)) = pending.pop() {
+            if let Some(id) = parent {
+                if ancestors.insert(id) {
+                    let n = plan.node(id);
+                    pending.push((n.parent, n.arm));
+                }
+            } else if let Some(id) = arm.filter(|id| seen.insert(*id)) {
+                if let Some(call) = plan.fill_call(id) {
+                    // A fill belongs only to its caller. Include the path to
+                    // each outlet without crossing into other calls of the body.
+                    pending.push((call.parent, call.arm));
+                    for slot in plan.component_slots.iter().filter(|s| s.def == call.def) {
+                        let parent = crate::mode::dom_parent(plan, slot.parent, slot.arm);
+                        ancestors.extend(crate::mode::ancestry(plan, parent));
+                    }
+                }
+                let region = plan.region(plan.arm(id).region);
+                pending.push((region.parent, region.arm));
+                pending.extend(callers.remove(&id).unwrap_or_default());
+            }
+        }
+        ancestors
+    })
+}
+
+pub(crate) fn fixed_context(plan: &Plan, site: NodesId) -> &'static str {
+    if fixed_ancestors(plan).contains(&site)
+        && exact_core_plan::fixed_boundary(plan, &plan.node(site))
+    {
+        "will-change:transform;"
+    } else {
+        ""
+    }
+}
+
 /// Format a CSS numeric value without `f32 -> f64` widening noise or `-0`.
 pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
     let n = n.into();

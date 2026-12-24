@@ -468,7 +468,7 @@ pub(crate) fn node_styles(
     mode_runner: Option<&exact_core_engine::DevStyleSnapshot>,
     split_dyn: Option<&std::collections::BTreeSet<StyleId>>,
 ) -> (String, String) {
-    let mut css = String::new();
+    let mut css = crate::css_sheet::fixed_context(plan, exact_plan::NodesId(site)).to_owned();
     let mut dyn_css = String::new();
     let mut gaps = [String::new(), String::new()];
     for id in node.style.mask.union(node.style.written).iter() {

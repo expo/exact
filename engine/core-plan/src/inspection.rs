@@ -461,6 +461,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         });
         rules.by_index_mut(rule_idx).2 += 1;
         let &(ref key, rule, _, _) = rules.by_index(rule_idx);
+        if styled && !links.native.is_some_and(|t| t.style_snapshot) && crate::fixed_position(p, &b)
+        {
+            emit("layout.position.fixed");
+        }
         if styled
             && b.is_style(StyleId::SafeArea)
             && code::binding_values::<SELECT>(p, &b, None, true, false, |value| {

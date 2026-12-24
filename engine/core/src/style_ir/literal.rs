@@ -30,6 +30,10 @@ pub fn clears(text: &str) -> bool {
 
 /// The selected product's additional typed constants, shared by its mounted rows.
 pub trait Baked {
+    fn contains_fixed(&self, _declaration: u32) -> bool {
+        false
+    }
+
     fn get(
         &self,
         declaration: Option<u32>,
@@ -198,8 +202,7 @@ pub fn value_in(
         };
         return (n >= 0. && (n as f32).is_finite()).then_some(V::Factor((n as f32).to_bits()));
     }
-    let signed = property.margin_side().is_some()
-        || matches!(property, P::LEFT | P::RIGHT | P::TOP | P::BOTTOM);
+    let signed = property.margin_side().is_some() || property.offset();
     let intrinsic = matches!(property, P::WIDTH | P::HEIGHT | P::FLEX_BASIS);
     let sizing = intrinsic || property.limit().is_some();
     let padding = property == P::PADDING || property.padding_side().is_some();

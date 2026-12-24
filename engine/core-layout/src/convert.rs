@@ -237,6 +237,8 @@ impl CoreLayoutDriver {
         let mut out = BoxStyle {
             display,
             position,
+            contains_fixed: kind.is_top_layer()
+                || style.extension(StylePropId::FIXED_CONTAINER).is_some(),
             inset: self.auto_lengths(style.insets, true)?,
             size,
             min_size: self.auto_lengths(style.limits[0], false)?,
