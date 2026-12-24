@@ -67,6 +67,7 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
   static let key = unsafeBitCast(SearchEvents.self, to: UnsafeRawPointer.self)
 
   func unbindEditor() {
+    if let editor { host?.forgetMarkedRange(editor) }
     disabledObservation = nil
     if let editor, editor.delegate === clear { editor.delegate = clear.original }
     clear.pending = false
@@ -131,16 +132,17 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
   func searchBar(_ bar: UISearchBar, shouldChangeTextIn range: NSRange, replacementText: String)
     -> Bool
   {
-    current(bar)?.textInputPermitsEdit(bar.searchTextField, continuingComposition: true) == true
+    current(bar)?.textInputPermitsEdit(bar.searchTextField, replacing: (range, replacementText))
+      == true
   }
 
-  func searchBar(_ bar: UISearchBar, textDidChange text: String) {
+  func searchBar(_ bar: UISearchBar, textDidChange _: String) {
     origin = nil
     guard !cancelled, let host = current(bar) else { return }
     clear.pending = false
-    if host.fieldValues[id] == nil, bar.searchTextField.markedTextRange == nil { draft = text }
-    observeCommit(bar)
     host.edit(bar.searchTextField)
+    if host.fieldValues[id] == nil, bar.searchTextField.markedTextRange == nil { draft = bar.text }
+    observeCommit(bar)
     revealSearchResults(host, bar)
   }
 

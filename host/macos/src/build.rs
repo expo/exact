@@ -251,6 +251,10 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             s.webview,
             "modules/packages/webview/swift/ExactWebView.swift",
         ),
+        (
+            s.archive_plan.images || s.video,
+            "apple/image-pipeline/ExactAppFiles.swift",
+        ),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (
@@ -293,6 +297,9 @@ fn write_host_headers(
         let mut workspace = include_str!("../swift/Workspace.swift").to_owned();
         exact_apple_tool::swift_sources!(workspace; plan.mac_table => [include_str!("../swift/WorkspaceColumns.swift")]
             else include_str!("../swift/WorkspaceList.swift"));
+        exact_apple_tool::swift_sources!(workspace; selected.workspace_activation => [include_str!("../swift/WorkspaceActivation.swift")]
+            else "extension MacDataTable { func installActivation() {} }\n");
+        exact_apple_tool::swift_sources!(workspace; plan.mac_type_select => [include_str!("../swift/WorkspaceTypeSelect.swift")]);
         write("Workspace.swift", &workspace)?;
     }
     if selected.tier2 {
@@ -318,6 +325,8 @@ fn write_host_headers(
     write("Links.swift", &swift)?;
     let mut bridge = String::from(if template { "#pragma once\n" } else { "" });
     for (enabled, name) in [
+        (plan.mac_type_select, "EXACT_MAC_TYPE_SELECT"),
+        (plan.interest, "EXACT_INTEREST"),
         (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
         (selected.native_hints, "NATIVE_HINTS"),
         (selected.scene_admission, "SCENE_ADMISSION"),
@@ -1049,6 +1058,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "transport/Carrier.h",
         "transport/Carrier.swift",
         "vectors/swift/VectorRecord.swift",
+        "image-pipeline/ExactAppFiles.swift",
     ] {
         let path = apple.join(source);
         let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;

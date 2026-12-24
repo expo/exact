@@ -283,6 +283,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((pending, failure.is_some(), current, value, failure))
     }
 
+    /// The committed option record for a view that reads `failure(resource)`.
+    pub fn resource_failure(&self, index: usize) -> Value {
+        self.state
+            .as_ref()
+            .and_then(|s| {
+                s.failure_cell(index)
+                    .map(|cell| s.graph.slots[cell].value.clone())
+            })
+            .unwrap_or(Value::NONE)
+    }
+
     /// The projection reads (pending, placeholder, current, value, failure).
     /// A released value stays in the plan until the projection reads it.
     pub fn resource_snapshot_at(
@@ -530,6 +541,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let changes = BTreeMap::new();
         let mut updates = Vec::new();
         let mut dynamic = Vec::new();
+        let datasets = core::cell::OnceCell::new();
         let mut labels = Vec::new();
         #[cfg(exact_positions)]
         let moving = self.state.as_ref().and_then(|s| s.moving_region());
@@ -598,6 +610,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 } else if matches!(rule.style(), Some(P::GRID_COLUMNS | P::DISPLAY))
                     || crate::presentation::rotates(&b)
+                    || b.is_style(crate::vocab::StyleId::Filter)
                 {
                     // Design edits preserve the mounted choices and their operands.
                     // Replaying a guard here would lose its caller or item scope.
@@ -618,7 +631,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         && self.core.declaration(slot).is_none()
                     {
                         let paint = matches!(field, Field::HostStyle(_));
-                        links.styles.and_then(|u| u.prepare(p, &b, paint))
+                        let at = Some(crate::Mounted {
+                            node: &node,
+                            datasets: &datasets,
+                        });
+                        links.styles.and_then(|u| u.prepare(p, &b, paint, at))
                     } else {
                         None
                     };

@@ -2,6 +2,7 @@
 //! structured edits and P15 editor grammar generation (`LLP 1209.009` D3, `LLP 1223.003` D2).
 
 use contract::PortCompiled::{Collection, Ordinary};
+use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Outcome, Request};
@@ -17,7 +18,7 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
 
-fn check_actor(
+fn check_standalone(
     request: &Request,
     host: &str,
     plan: &exact_plan::Plan,
@@ -25,7 +26,7 @@ fn check_actor(
 ) -> Result<(), String> {
     let Some((manifest, _)) = map
         .admitted_manifest()
-        .filter(|(m, _)| m.data_actor().is_some())
+        .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
     else {
         return Ok(());
     };
@@ -36,29 +37,29 @@ fn check_actor(
         && !flag("export-host-pack")
         && !flag("allow-unpinned-host-pack")
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
-    manifest.admit_data_actor(
-        standalone,
-        !flag("release") && arg("profile").unwrap_or("direct") == "direct",
+    let release = flag("release");
+    let direct = arg("profile").unwrap_or("direct") == "direct";
+    manifest.admit_data_actor(standalone, !release && direct)?;
+    manifest.admit_frame_health_host(
+        host == "ios" && standalone && direct && arg("sign-identity").is_none(),
     )?;
-    if host == "ios" {
+    if host == "ios" && !release {
         exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
-        exact_apple_tool::build::actor::check(plan, map)?;
+        if manifest.data_actor().is_some() {
+            exact_apple_tool::build::actor::check(plan, map)?;
+        }
     }
     Ok(())
 }
 
 fn diag_id_for(error: &contract::CompileError) -> Id {
-    if error.is_warning() {
-        return match error.id.as_str() {
-            "lower-termination-bound" => ids::LOWER_TERMINATION_BOUND,
-            _ => ids::CHECK_WARNING,
-        };
-    }
-    match error.id.as_str() {
-        "analyze-read-after-assign" => ids::ANALYZE_READ_AFTER_ASSIGN,
-        "lower-control-unnamed" => ids::LOWER_CONTROL_UNNAMED,
-        "lower-control-image-unnamed" => ids::LOWER_CONTROL_IMAGE_UNNAMED,
-        "lower-press-not-control" => ids::LOWER_PRESS_NOT_CONTROL,
+    match (error.is_warning(), error.id.as_str()) {
+        (true, "lower-termination-bound") => ids::LOWER_TERMINATION_BOUND,
+        (true, _) => ids::CHECK_WARNING,
+        (false, "analyze-read-after-assign") => ids::ANALYZE_READ_AFTER_ASSIGN,
+        (false, "lower-control-unnamed") => ids::LOWER_CONTROL_UNNAMED,
+        (false, "lower-control-image-unnamed") => ids::LOWER_CONTROL_IMAGE_UNNAMED,
+        (false, "lower-press-not-control") => ids::LOWER_PRESS_NOT_CONTROL,
         _ => ids::CHECK_FINDING,
     }
 }
@@ -147,11 +148,11 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         return None;
     }
     let manifest = contract::Manifest::read(path.parent()?).ok()?;
-    let mut hosts = ["ios", "macos", "android", "web", "linux"]
+    let mut hosts = ["ios", "macos", "android", "web", "linux", "windows"]
         .into_iter()
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
-    if hosts.is_empty() && manifest.data_actor().is_some() {
+    if hosts.is_empty() && (manifest.data_actor().is_some() || manifest.frame_health_core()) {
         hosts.push("ios");
     }
     if hosts.is_empty() {
@@ -272,6 +273,8 @@ pub(super) fn check_source(
 
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut target_findings = Vec::new();
+    const FORMAT: &str = "command.format";
+    let mut linux_gap = None;
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
     let admission_plan = host.and_then(|host| {
@@ -320,14 +323,19 @@ pub(super) fn check_source(
                             .map(|_| ())
                     }
                     "macos" => exact_macos::admit::admit_collection(&coll),
+                    "windows" => Err(super::windows::COLLECTION.into()),
                     _ => Ok(()),
                 };
-                if let Err(message) = admission {
-                    let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
-                    finding.range =
-                        exact_apple_tool::build::collection_declaration_range(&coll.map);
-                    target_findings.push(finding);
-                    return None;
+                match admission {
+                    Ok(()) => {}
+                    Err(msg) if host == "linux" && msg.contains(FORMAT) => linux_gap = Some(msg),
+                    Err(message) => {
+                        let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                        finding.range =
+                            exact_apple_tool::build::collection_declaration_range(&coll.map);
+                        target_findings.push(finding);
+                        return None;
+                    }
                 }
                 Some((host, coll.plan.into_plan(), coll.map, true))
             }
@@ -359,6 +367,23 @@ pub(super) fn check_source(
         });
         lookup(span)
     };
+    if let (Some(host), Some(text)) = (request.host, report.files.get(&report.file)) {
+        for span in unsupported_bursts(text, target, host) {
+            let why = exact_session::test_driver::burst_refusal(host);
+            let mut diag = Diagnostic::new(ids::CHECK_FINDING, why);
+            diag.range = locate(&path, text, span);
+            findings.push(diag);
+        }
+        if !findings.is_empty() {
+            report
+                .diagnostics
+                .retain(|d| d.error.id != "analyze-no-component");
+        }
+    }
+    let mut source_range = |file, span| {
+        let text = report.files.get(Path::to_string_lossy(file).as_ref())?;
+        locate(file, text.as_str(), span)
+    };
     for item in &report.diagnostics {
         let err = &item.error;
         if let Some(finding) = err.module_finding() {
@@ -379,8 +404,12 @@ pub(super) fn check_source(
             h["end_col"] = json!(err.span.end_col);
             holes.push(h);
         }
-        if let Some(text) = report.files.get(key.as_ref()) {
-            diag.range = locate(file, text.as_str(), err.span);
+        diag.range = source_range(file, err.span);
+        for related in &err.related {
+            let path = related.file.as_deref().unwrap_or(file);
+            if let Some(range) = source_range(path, related.span) {
+                diag = diag.related(range, &related.note);
+            }
         }
 
         if item.fixes.is_empty() && !is_generic {
@@ -411,10 +440,13 @@ pub(super) fn check_source(
     if let Some((host, mut plan, ref map, is_origin)) = admission_plan {
         if !is_origin {
             match host {
-                "ios" => exact_apple_tool::admit::select_scroll_views(&mut plan, map),
+                "ios" => ios::select_scroll_views(&mut plan, map),
                 "macos" => exact_macos::admit::select_scroll_views(&mut plan, map),
                 "android" => map.select_native_scroll_views(&mut plan, host, |_, _| ()),
                 "linux" => super::linux::select_scroll_views(map, &mut plan),
+                "windows" => {
+                    super::windows::select_scroll_views(map.compiled_app_root(), map, &mut plan)
+                }
                 _ => (),
             }
         }
@@ -441,7 +473,7 @@ pub(super) fn check_source(
                 }
             }
         }
-        if let Err(why) = check_actor(request, host, &plan, map) {
+        if let Err(why) = check_standalone(request, host, &plan, map) {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }
         let ctx = admit::AdmissionContext {
@@ -454,8 +486,8 @@ pub(super) fn check_source(
             .then(|| exact_core_link::android_open_url(&plan, app_dir, is_origin))
             .and_then(Result::err);
         let mut gaps = None;
-        if host != "linux" && (preview || !is_origin) {
-            let mut admission_sites = admit::Sites::new();
+        if !matches!(host, "linux" | "windows") && (preview || !is_origin) {
+            let mut sites = admit::Sites::new();
             let (links, admission_host) = if preview {
                 let accounts = is_origin && plan.needs_account_classification();
                 let links = exact_core_plan::Links {
@@ -472,13 +504,10 @@ pub(super) fn check_source(
                 contract::target_links(host, &plan)
             };
             let admission = links.admit_on(admission_host, &plan, |id, key| {
-                admission_sites
-                    .entry(key.to_owned())
-                    .or_default()
-                    .insert(id);
+                sites.entry(key.to_owned()).or_default().insert(id);
             });
             match admission {
-                Ok(adm) if !adm.missing.is_empty() => gaps = Some((adm.missing, admission_sites)),
+                Ok(adm) if !adm.missing.is_empty() => gaps = Some((adm.missing, sites)),
                 Err(err) => findings.push(Diagnostic::new(ids::CHECK_FINDING, err.to_string())),
                 _ => {}
             }
@@ -489,12 +518,7 @@ pub(super) fn check_source(
             // Prepared archives supply their own Info.plist, checked at export.
             let from_source = request.verb == "check"
                 || (request.verb == "build" && request.string("store-input").is_none());
-            match exact_apple_tool::admit::check_ios_plan(
-                &plan,
-                app_dir,
-                is_origin,
-                engine_admitted,
-            ) {
+            match ios::check_ios_plan(&plan, app_dir, is_origin, engine_admitted) {
                 Err(errors) => {
                     for error in errors {
                         if let Some(mut range) = error.range {
@@ -526,18 +550,20 @@ pub(super) fn check_source(
             }
         }
         if let Some((mut missing, mut sites)) = gaps {
-            admit::prefer_style_refusals(&mut missing, &mut sites, &ios_refusals);
+            if host == "ios" {
+                admit::prefer_style_refusals(&plan, &mut missing, &mut sites, &mut ios_refusals);
+            }
             admit::push_admission_missing(
                 &ctx,
                 &missing,
                 &sites,
-                |k| match (preview, host, k) {
+                |k, count, remaining| match (preview, host, k) {
                     (true, _, "command.openURL.reply") => Some(
                         "The preview cannot report whether a URL opened. Call openURL(url).".into(),
                     ),
                     (true, _, _) => None,
                     (_, "ios", "style-binding.computed") => {
-                        exact_core_link::uikit_filter_repair(&plan, missing[k], sites.get(k)?)
+                        exact_core_link::uikit_filter_repair(&plan, count, remaining?)
                     }
                     (_, "android", "command.openURL.reply") => {
                         android_url.as_ref().map(|(_, message)| message.clone())
@@ -582,8 +608,36 @@ pub(super) fn check_source(
                         }
                         regions = app.regions;
                     }
+                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
+                        let hint = "Omit the player and its controls from the Linux entry.".into();
+                        refuse(message, Some("node.video".into()), Some(hint), [].into());
+                    }
+                    Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
                     Err(message) => refuse(message, None, None, Default::default()),
                 }
+            }
+            // The presenter reports all missing engine bindings together.
+            if linux_gap.is_some()
+                || exact_core_plan::any_command(&plan, |name, _| name == "format")
+            {
+                let hint = admit::FORMAT_REPAIR;
+                let reason = linux_gap.as_deref().unwrap_or("Linux cannot run `format`");
+                let message = format!("{reason}. {hint}");
+                refuse(
+                    message,
+                    Some(FORMAT.into()),
+                    Some(hint.into()),
+                    Default::default(),
+                );
+            }
+        } else if host == "windows" {
+            for refusal in super::windows::check(app_dir, map, &plan) {
+                refuse(
+                    refusal.message,
+                    None,
+                    None,
+                    refusal.sites.into_iter().collect(),
+                );
             }
         } else if host == "android" {
             if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
@@ -677,7 +731,7 @@ pub(super) fn check_source(
             }
         }
         for r in ios_refusals {
-            let sites = r.sites();
+            let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
     }
@@ -710,6 +764,35 @@ pub(super) fn check_source(
 
 /// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
 const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
+
+// An app can include hostless tests. Only check the selected test file
+// or a case that explicitly asks for this host.
+fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_syntax::Span> {
+    if !text.contains("burst") {
+        return Vec::new();
+    }
+    let Some(file) = contract_syntax::parse_source_partial(text, 0)
+        .map_or_else(|partial| partial.file.map(|file| *file), Some)
+    else {
+        return Vec::new();
+    };
+    let tests_only = file.components.is_empty() || target.ends_with(".test.contract");
+    file.tests
+        .iter()
+        .filter(|t| {
+            if t.hosts.is_empty() {
+                tests_only
+            } else {
+                t.hosts.iter().any(|h| h == host)
+            }
+        })
+        .flat_map(|t| &t.steps)
+        .filter_map(|s| match s {
+            contract_syntax::Step::Burst { span, .. } => Some(*span),
+            _ => None,
+        })
+        .collect()
+}
 
 fn check_stdin() -> Result<String, Outcome> {
     read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {

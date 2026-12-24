@@ -245,6 +245,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
         "MacSheetHeight",
         "MacToolbarHost",
         "MacMaterialView",
+        "setBezelColor:",
         "MacDragDropHost",
         "SceneTextField",
         "SceneSecureTextField",
@@ -1162,7 +1163,16 @@ fn build_window_fixture(
     let executable = contents.join("MacOS").join(name);
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
     let shipped = product.bundle.join("Contents");
-    package::window_plist(&shipped, &contents, &root, name, mode);
+    let bundle_id = package::window_plist(&shipped, &contents, &root, name, mode);
+    if name == "ListVideo" {
+        // Offscreen windows can mount the first row before exerciseWindow runs.
+        let data = root
+            .join("Library/Application Support")
+            .join(bundle_id)
+            .join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::copy(app.join("assets/clip.mp4"), data.join("saved.mp4")).unwrap();
+    }
     assert!(Command::new("/bin/cp")
         .arg("-R")
         .arg(shipped.join("Resources"))
@@ -1219,6 +1229,7 @@ fn build_window_fixture(
             "App.swift" => entry.clone(),
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
+            "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
             _ => host.join(source),
         };
         compile.arg(path);
@@ -1303,6 +1314,9 @@ fn build_window_fixture(
         compile.args(["-D", "TEST_WORKER_ENGINE"]);
         compile.arg(ws.join("apple/worker/CoreTextMeasure.swift"));
     }
+    if selected.archive_plan.images || selected.video {
+        compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
+    }
     if selected.video {
         compile
             .arg(host.join("VideoView.swift"))
@@ -1384,6 +1398,30 @@ mod select;
 mod buttons;
 
 #[test]
+#[ignore = "reads the title bar subtitle across pages and a sheet in an offscreen AppKit window"]
+fn a_header_subtitle_follows_the_page_in_front() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/subtitle"),
+        &workspace_root().join("target/macos-subtitle"),
+        "StudyDeck",
+        include_str!("subtitle/SubtitleWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "opens an offscreen release AppKit window with a route sheet"]
+fn a_header_subtitle_shows_without_navigation_chrome() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/subtitle/plain"),
+        &workspace_root().join("target/macos-subtitle-plain"),
+        "StudyCards",
+        include_str!("subtitle/PlainWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "sorts a keyed Contract table in an AppKit workspace window"]
 fn seeded_workspace_table_headers() {
     let home = exercise_window(
@@ -1409,4 +1447,5 @@ mod cold_boot;
 mod floor;
 mod geometry;
 mod images;
+mod paste;
 mod reorder;

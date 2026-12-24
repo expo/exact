@@ -5,7 +5,8 @@ use core::any::Any;
 #[cfg(exact_tier2_text)]
 use exact_core::layout_seam::{LayoutDriver, ShaperAttachHook};
 use exact_core::layout_seam::{LayoutEnv, MeasurePoints, TextRequest};
-use exact_core_plan::{viewport_data::Sample, NativeBand, NativeReport};
+use exact_core::CoreFault;
+use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport};
 use exact_engine_api::{
     ContentOwnerId, EnvViewport, InsetViewport, OwnerSample, SafeAreaInsets, ViewportSample,
 };
@@ -160,6 +161,57 @@ where
                 _ => None,
             }
         })
+    }
+
+    /// For a tab list that spans the window's bottom edge, whether the page ends where the list
+    /// begins. `None` leaves any other list to the authored layout.
+    #[cfg(exact_native)]
+    pub fn tab_bar_slot(&self, bar: &exact_scene::TabBar) -> Option<bool> {
+        let snapshot = self.view.scene.snapshot();
+        let path = |node| core::iter::successors(Some(node), |&n| snapshot.parent(n));
+        let edges = |node| {
+            let items = path(node).filter_map(|n| snapshot.item(n));
+            let top: f32 = items.map(|item| item.node.y).sum();
+            Some((top, top + snapshot.item(node)?.node.height))
+        };
+        let (top, bottom) = edges(bar.node)?;
+        let env = self.window.layout_env();
+        let [_, safe_right, safe_bottom, safe_left] = env.safe_area;
+        let below = env.viewport[1] - bottom;
+        let items = path(bar.node).filter_map(|n| snapshot.item(n));
+        let left: f32 = items.map(|item| item.node.x).sum();
+        let right = env.viewport[0] - left - snapshot.item(bar.node)?.node.width;
+        if below.abs() > 1. && (below - safe_bottom).abs() > 1.
+            || left > safe_left + 1.
+            || right > safe_right + 1.
+        {
+            return None;
+        }
+        let entries = snapshot.rows::<exact_scene::Entry>().values();
+        let page = entries
+            .map(|(entry, _)| entry)
+            .filter(|entry| entry.modal_group == 0 && entry.outlet == bar.outlet)
+            .max_by_key(|entry| (entry.presented_stack != 0, entry.stack_order()))?;
+        // Below their common parent, any box around the page can end above the list.
+        let mut boxes = path(page.node).take_while(|&node| path(bar.node).all(|n| n != node));
+        if boxes.any(|node| edges(node).is_some_and(|(_, end)| end <= top + 1.)) {
+            return Some(true);
+        }
+        // Padding in the page or its scroll view can keep the last row above the list as well.
+        let mut nodes = vec![page.node];
+        let mut end = 0f32;
+        while let Some(node) = nodes.pop() {
+            let item = snapshot.item(node)?;
+            if item.children.is_empty() || item.node.flags & exact_scene::flag::SCROLLS != 0 {
+                let port = self
+                    .published_target(snapshot.header.revision, node, exact_scene::flag::SCROLLS)
+                    .and_then(|slot| self.session.as_ref()?.core().scroll_port(slot));
+                end = end.max(edges(node)?.1 - port.map_or(0., |port| port.padding[2]));
+            } else {
+                nodes.extend(&item.children);
+            }
+        }
+        Some(end <= top + 1. && end > top - (bottom - top))
     }
 
     fn published_target(&self, revision: u64, node: u32, flags: u32) -> Option<exact_core::SlotId> {
@@ -515,6 +567,14 @@ where
         self.resize_placed(sample_in, gap)
     }
 
+    /// Change the preferences alone. The host has not measured a keyboard by reporting them.
+    pub fn resize_preferences(&mut self, preferences: u32) -> Verdict {
+        let mut next = self.viewport_sample();
+        next.preferences = preferences;
+        let gap = self.window.layout_env().keyboard_gap;
+        self.resize_placed_at::<true>(next, gap, None, None, false)
+    }
+
     /// Commit the host measurement and the clearance already supplied by placement together.
     pub fn resize_placed(&mut self, sample_in: ViewportSample, gap: f32) -> Verdict {
         self.resize_placed_at::<true>(sample_in, gap, None, None, true)
@@ -841,6 +901,18 @@ pub(super) fn paragraph_hyphens(value: u8) -> exact_schema::Hyphens {
 }
 
 #[cfg(not(exact_core_no_std))]
+pub(super) fn compact_white_space(value: u8) -> exact_schema::WhiteSpace {
+    use exact_schema::WhiteSpace::*;
+    match value {
+        1 => Nowrap,
+        2 => Pre,
+        3 => PreWrap,
+        4 => PreLine,
+        _ => Normal,
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
 pub(super) fn text_white_space(
     field: bool,
     markdown: bool,
@@ -952,13 +1024,7 @@ pub(super) fn measure_points<const SELECT: u32>(
                     if r.typography.whitespace != 0 {
                         WhiteSpace::from_wire(r.typography.whitespace).unwrap_or_default()
                     } else {
-                        match r.white_space {
-                            1 => WhiteSpace::Nowrap,
-                            2 => WhiteSpace::Pre,
-                            3 => WhiteSpace::PreWrap,
-                            4 => WhiteSpace::PreLine,
-                            _ => plain.white_space,
-                        }
+                        compact_white_space(r.white_space)
                     },
                 ),
                 ..plain

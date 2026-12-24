@@ -526,12 +526,15 @@ impl GridFrame {
         // Lanes have no row that an item's column could depend on.
         let review = self.column_review.is_some() && !self.reviewed_columns && self.lanes.is_none();
         let sizing = self.axes[axis].as_ref().unwrap();
+        let (fit, geometry) = (&sizing.fit, self.geometry.as_ref().unwrap());
+        let shrunk =
+            axis == 1 && fit.basis.is_none() && geometry.shrinks_rows(fit.inner, fit.total());
         // Review columns against the intrinsic rows before resolving
         // percentages that depend on the grid's own block size.
         if axis == 1 && review {
             self.index = 0;
             self.phase = Phase::ReviewInline;
-        } else if !(intrinsic && axis == 0) && sizing.needs_definite_pass() {
+        } else if !(intrinsic && axis == 0) && (shrunk || sizing.needs_definite_pass()) {
             self.start_axis(ctx, axis, Some(sizing.fit.inner))?;
         } else if axis == 0 {
             if intrinsic && !review {
@@ -541,9 +544,7 @@ impl GridFrame {
             let geometry = self.geometry.as_mut().unwrap();
             if let QuestionKind::Measure(space) | QuestionKind::Layout(space) = &self.kind {
                 let repeats = &style.grid_container.auto_repeat;
-                let columns = repeats[0].is_some()
-                    && geometry.basis[0].is_none()
-                    && style.size[0].is_intrinsic_keyword();
+                let columns = repeats[0].is_some() && geometry.basis[0].is_none();
                 let block = geometry.basis[1];
                 geometry.fit_ratio_block(style, space, sizing.fit.inner, false);
                 let rows = repeats[1].is_some() && geometry.basis[1] != block;
@@ -590,7 +591,11 @@ impl GridFrame {
                 let own = geometry.basis[1].filter(|_| !fit.intrinsic_bounds[1]);
                 fit.inner = own.unwrap_or(geometry.limits[1][0]);
             }
-            self.start_layout();
+            if self.stack_axis() == Some(0) && geometry.basis[0].is_none() {
+                self.start_axis(ctx, 0, None)?;
+            } else {
+                self.start_layout();
+            }
         }
         Ok(None)
     }
@@ -618,19 +623,15 @@ impl GridFrame {
             };
             let track = self.range(item, axis);
             let style = ctx.tree.style(item.node);
-            let cyclic = self.lanes.is_none()
-                && cyclic_baseline(
-                    style,
-                    axis ^ usize::from(geometry.space.orthogonal_flow),
-                    lines,
-                    geometry.align[axis] == AlignSelf::LastBaseline,
-                    ctx.tree.calc_table(),
-                )
-                && self.axes[axis]
-                    .as_ref()
-                    .unwrap()
-                    .intrinsic_or_flexible(&track);
-            if cyclic || !self.allows_baseline_sharing(axis, style.display) {
+            let excluded = self.excludes_baseline(
+                style,
+                [axis, axis ^ usize::from(geometry.space.orthogonal_flow)],
+                &track,
+                lines,
+                geometry.align[axis] == AlignSelf::LastBaseline,
+                ctx.tree.calc_table(),
+            );
+            if excluded || !self.allows_baseline_sharing(axis, style.display) {
                 geometry.align[axis] = if use_end {
                     AlignSelf::End
                 } else {
@@ -678,7 +679,7 @@ impl GridFrame {
         if space.fixed[1] == spec.space.fixed[1] {
             return true;
         }
-        let Some((target_h, Definite(true))) = space.fixed[1].filter(|_| !spec.exact_only) else {
+        let Some((target_h, _)) = space.fixed[1].filter(|_| !spec.exact_only) else {
             return false;
         };
         let writing = self.geometry.as_ref().unwrap().writing;

@@ -37,9 +37,9 @@ pub enum HttpOwner<'a> {
 mod canonical;
 #[cfg(exact_engine_development)]
 pub use canonical::{CanonicalCore, CanonicalCoreOptions};
-#[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
+#[cfg(all(feature = "ssr", exact_dynamic_host))]
 pub mod style_snapshot;
-#[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
+#[cfg(all(feature = "ssr", exact_dynamic_host))]
 pub use style_snapshot::{
     project_static_snapshot, project_static_snapshot_at, project_static_snapshot_indexed,
     DevStyleSnapshot, IndexTables, PlanIndex, SsrCollection, SsrCollectionRow, SsrEvalOutcome,
@@ -162,9 +162,9 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::style_ir::BodyFont;
-use exact_core::{CoreFault, CoreVerdict, RefusalCause, SlotId};
+use exact_core::{CoreVerdict, RefusalCause, SlotId};
 use exact_core_plan::vocab::{NodeType, PropId};
-use exact_core_plan::{ActionError, Admitted, IntoPlan, Links, Session};
+use exact_core_plan::{Admitted, IntoPlan, Links, Session};
 use exact_engine_api::*;
 use exact_location::Reason;
 use exact_plan::{EventKind, Plan, SlotsId, Value};
@@ -251,7 +251,7 @@ pub struct CoreEngine<
     url: String,
     queue: VecDeque<QueuedInput>,
     #[cfg(exact_back_fence_active)]
-    back_fences: (u64, Vec<(u64, Option<u64>)>, Verdict),
+    back_fences: (u64, Vec<(u64, Option<u64>)>),
     #[cfg(not(exact_core_no_std))]
     receiver: submit::Receiver,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
@@ -337,14 +337,14 @@ pub struct HostInputs {
 
 impl CoreEngine {
     /// A delivered plan gets its evaluator and launch roots from the dynamic reader.
-    #[cfg(all(not(exact_core_no_std), not(exact_core_product)))]
+    #[cfg(exact_dynamic_host)]
     pub fn new(plan: impl IntoPlan, id: u64, host: HostInputs) -> Result<Self, String> {
         Self::new_with_mask(plan, id, host, !0)
     }
 
     /// Like [`CoreEngine::new`], masking dynamic link property flags (e.g. stripping
     /// `exact_core_plan::IMAGES` when a host builds without image encoding).
-    #[cfg(all(not(exact_core_no_std), not(exact_core_product)))]
+    #[cfg(exact_dynamic_host)]
     pub fn new_with_mask(
         plan: impl IntoPlan,
         id: u64,
@@ -415,13 +415,21 @@ where
     ) -> Result<Self, String> {
         // Explicit product metrics can differ from the host's typography.
         links.style_column.get_or_insert(host.column);
-        let column = exact_core_plan::vocab::column_index(host.column);
         routing::link::<ROUTES>(&mut links);
+        Self::with_admission(|| admit(shared, links), id, host)
+    }
+
+    fn with_admission(
+        admit: impl FnOnce() -> Result<Admitted<DATA, SELECT>, String>,
+        id: u64,
+        host: HostInputs,
+    ) -> Result<Self, String> {
+        let column = exact_core_plan::vocab::column_index(host.column);
         let sample = sample(host.viewport)
             .map_err(LayoutRefusalKey::key)?
             .ok_or("use a representable viewport and body font")?;
         Self::build_shell(
-            admit(shared, links)?,
+            admit()?,
             id,
             |used| {
                 let points = (DATA && used.contains_key("resource.exactViewport"))
@@ -482,7 +490,7 @@ where
             url: String::new(),
             queue: VecDeque::new(),
             #[cfg(exact_back_fence_active)]
-            back_fences: (0, Vec::new(), Verdict::Idle),
+            back_fences: (0, Vec::new()),
             #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch),
             reply_epoch,
@@ -691,64 +699,6 @@ where
         Ok(canonical)
     }
 
-    /// The refusal of the last resize, by the solver's name and with its fix, if it was
-    /// refused so: as `open` refuses the same layout at boot.
-    pub fn resize_refusal(&self) -> Option<Refusal> {
-        self.log.resize_refusal()
-    }
-
-    /// The diagnostic key for a recorded action or layout refusal.
-    pub fn refusal(&self, turn: u64) -> Option<&'static str> {
-        self.log.refusal::<SELECT>(turn)
-    }
-
-    /// The mounted handler and its original refusal, for a host to display.
-    pub fn action_refusal(&self, turn: u64) -> Option<&ActionRefusal> {
-        self.log.action_refusal(turn)
-    }
-
-    /// The last recorded turn's inset repair, when the host links it.
-    pub fn inset_error(&self) -> Option<String> {
-        let CoreFault::LayoutRefused(insets) = LayoutRefusalKey::UNSTABLE_INSETS else {
-            return None;
-        };
-        let key = self.refusal(self.recorded().checked_sub(1)?)?;
-        (key == insets.key()).then(|| {
-            let mut error = format!("turn CommitRefused ({key}). {}", insets.fix());
-            exact_core::layout_diagnostics! {
-                if let Some(session) = &self.session {
-                    refusal::describe_insets(&mut error, session);
-                }
-            }
-            error
-        })
-    }
-
-    /// Display a refused input after rollback, even when the host has no turn inspector.
-    pub fn turn_error(&self, verdict: Verdict) -> String {
-        let styles = SELECT & (exact_core_plan::MOUNTED_STYLE | exact_core_plan::BOUND_STYLE) != 0;
-        if verdict == Verdict::CommitRefused {
-            if let Some(error) = self.inset_error() {
-                return error;
-            }
-        }
-        if (styles || cfg!(not(exact_literal_timers))) && verdict == Verdict::CommitRefused {
-            let last = self.action_refusal(self.recorded().saturating_sub(1));
-            match last.map(|r| &r.error) {
-                Some(ActionError::MalformedStyle { binding }) if styles => {
-                    let detail = exact_core_plan::style_refusal(&self.plan, *binding);
-                    return format!("turn {verdict:?}. {detail}");
-                }
-                #[cfg(not(exact_literal_timers))]
-                Some(ActionError::TaskInterval) => {
-                    return "TaskInterval: use a whole delay from 1 through 4294967295 ms".into();
-                }
-                _ => {}
-            }
-        }
-        format!("turn {verdict:?}; inspect the engine record")
-    }
-
     /// The index the next recorded turn takes.
     fn recorded(&self) -> u64 {
         self.log.next_index()
@@ -761,7 +711,7 @@ where
     /// Sample Unix milliseconds, UTC offset and place at open and on host refresh.
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn set_wall_clock(&mut self, sample: WallClock) {
-        if !self.plan.texts.is_empty()
+        if self.plan.locale.is_some()
             || (DATA && self.admitted.used().contains_key("resource.exactTime"))
         {
             self.timing.wall_clock = Some(sample);
@@ -979,6 +929,10 @@ where
         let Some(mut queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
+        #[cfg(exact_dispatch_receipt)]
+        {
+            self.receiver.dispatched = Verdict::Idle;
+        }
         #[cfg(exact_back_fence_active)]
         let back_fence = self.advance_back_fence_on_pop();
         #[cfg(not(exact_core_no_std))]
@@ -1044,6 +998,14 @@ where
         };
         #[cfg(exact_native)]
         let secure = queued.secure || self.secure(input);
+        #[cfg(all(exact_engine_development, not(exact_native)))]
+        let secure = matches!(input, Event::Key { node, .. } if self.secure_node(*node));
+        // A masked key cannot reproduce the action when the test reopens this turn.
+        #[cfg(exact_engine_development)]
+        if secure && matches!(input, Event::Key { .. }) {
+            self.finish_timed_arrival(false);
+            return Verdict::AppRefused;
+        }
         #[cfg(exact_engine_development)]
         let dev_aimed = self.dev_aim_input(input);
         #[cfg(exact_back_fence_active)]
@@ -1053,7 +1015,7 @@ where
             #[cfg(not(exact_native))]
             let blocked = false;
             if blocked || (ROUTES && want.is_some_and(|w| self.back_top_visit() != Some(w))) {
-                self.back_fences.2 = Verdict::Dropped;
+                self.receiver.dispatched = Verdict::Dropped;
                 self.finish_timed_arrival(false);
                 return Verdict::Dropped;
             }
@@ -1085,9 +1047,9 @@ where
         };
         let mut writes = Vec::new();
         let verdict = self.dispatch(input, &mut writes);
-        #[cfg(exact_back_fence_active)]
+        #[cfg(exact_dispatch_receipt)]
         {
-            self.back_fences.2 = verdict;
+            self.receiver.dispatched = verdict;
         }
         #[cfg(not(exact_core_no_std))]
         self.finish_timed_arrival(verdict == Verdict::Accepted);
@@ -1109,11 +1071,7 @@ where
         }
         #[cfg(exact_engine_development)]
         if let Some((target, handler, old)) = dev_aimed {
-            #[cfg(exact_native)]
-            let dev_secure = secure;
-            #[cfg(not(exact_native))]
-            let dev_secure = false;
-            self.describe_last_turn(target, handler, old, dev_secure);
+            self.describe_last_turn(target, handler, old, secure);
         }
         if due_verdict != Verdict::Accepted {
             due_verdict

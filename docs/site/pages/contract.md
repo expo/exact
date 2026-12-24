@@ -19,9 +19,19 @@ The archived Exact 2 guide uses an older syntax, which the compiler refuses. For
 
 ## Your first component
 
-A component describes what to display and how to react to input. In the [counter example](https://github.com/expo/exact/tree/main/apps/web-fixture/counter), each press adds one to the value on screen.
+A component describes what to display and how to react to input. In the [counter example](https://github.com/expo/exact/tree/main/apps/web-fixture/counter), each press adds one to the number on screen.
 
-Open `apps/web-fixture/counter/counter.contract`.
+After you [install Exact](start.md#install-exact), open the `exact` folder you cloned. You'll find `apps`, `web` and `Cargo.toml` at its top level. The counter example has four files.
+
+```text
+apps/web-fixture/counter/
+  app.json          App name and ID
+  app.contract      Entry file with the two pages
+  counter.contract  The Counter component
+  slice.toml        Test steps for this example
+```
+
+Open `apps/web-fixture/counter/counter.contract`. The first line names the component. A colon at the end of a line starts a block. Indent each block two spaces more than the line that opens it.
 
 ```contract
 component Counter:
@@ -35,46 +45,75 @@ component Counter:
         text "Add one fold"
 ```
 
-- `state` stores a number for this instance of the component.
-- `action` describes the change. The button calls `increment` on each press.
-- `view` displays the current number above the button. The two test IDs give the controls stable names for a driver.
+Three parts line up under `component Counter:`.
+
+- `state count = 0` gives each counter its own number, starting at zero.
+- `action increment:` defines an action that adds one to `count`.
+- `view:` describes what you see. The `column` puts the number above the button. The text indented under `button` is its label.
+
+`press=increment` connects the button to the action. Each press changes `count`, so the text containing `${count}` updates. The two `testId` values let tests find the number and the button.
+
+Now open [app.contract](https://github.com/expo/exact/blob/main/apps/web-fixture/counter/app.contract). The first line, `use Counter from "./counter.contract"`, imports the component from the same folder. The app's root component, `App`, puts `Counter()` on the `/counter` page. At `/` it shows **A static page**.
 
 ### Try it
 
-After [building the CLI](start.md), run these commands from the checkout.
+Run all commands from the top level of the `exact` folder. First build a local copy of `exact` and prepare a folder for the website.
 
 ```sh
+cargo build --locked -p exact-cli --bin exact
 mkdir -p target/site
+```
+
+Cargo puts the program in `target/debug/exact`. The option `-p exact-cli` selects the package, `--bin exact` selects the program and `--locked` keeps the dependency versions in `Cargo.lock`. For `mkdir`, `-p` creates any missing folders and leaves existing ones in place.
+
+Next, build the web pages. If you've already built this example, choose a new output name such as `counter2`. Use that name for the output folder, the JSON file and the folder you serve.
+
+```sh
 target/debug/exact --static-web build apps/web-fixture/counter --out target/site/counter --json > target/site/counter.json
+```
+
+- `--static-web build` turns the app in `apps/web-fixture/counter` into files a browser can load.
+- `--out target/site/counter` names a new folder for those files.
+- `--json` prints a build report. The shell's `>` saves it as `target/site/counter.json` beside the folder.
+
+Start the local server.
+
+```sh
 bun web/serve/serve.mjs --publication target/site/counter
 ```
 
-Open the server URL with `/counter` at the end. Press **Add one fold** twice. The counter should now show **2**. The root URL shows a static page. Compare the two routes in [app.contract](https://github.com/expo/exact/blob/main/apps/web-fixture/counter/app.contract).
+Bun runs the server script `web/serve/serve.mjs`. The `--publication` option tells it which folder to serve. The server reads the matching `counter.json` to find the files.
+
+Open the address the server prints. You should see **A static page**. Change the path from `/` to `/counter`, for example `http://127.0.0.1:8765/counter`. Press **Add one fold** twice and watch the number go from **0** to **1** to **2**. Press Ctrl+C in the terminal to stop the server.
 
 ### Check a file without a host
 
-`contract build` compiles a file and prints its diagnostics. From the root of the checkout, build the compiler and check the counter.
+A **host** is the part of Exact that displays a view and handles input on a platform. The web host runs in your browser. You can check the component's code without opening a browser or choosing a platform.
 
 ```sh
 cargo build --locked -p contract
 target/debug/contract build apps/web-fixture/counter/counter.contract --json
 ```
 
-An empty array (`[]`) means that the file compiles with no errors and no warnings. Each diagnostic has an `id` and a message naming the rule and fix. Look up a compiler ID in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). [The diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` cover CLI diagnostics and selected compiler diagnostics (such as `analyze-read-after-assign` and `lower-termination-bound`). `contract vocab <name>` prints the compiler's own notes on a tag, an attribute, a function or a concept, such as `contract vocab modal` (some cards still show the colon-less form).
+Here `-p contract` builds the Contract compiler. The second command compiles `counter.contract` on its own. With `--json`, the compiler prints a list of errors and warnings. For this file you should see an empty list (`[]`).
+
+If you see an error or warning, look up its `id` in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). The [diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` cover command-line errors and some compiler errors. To look up a tag, try `target/debug/contract vocab button`.
 
 ### Check which hosts run a file
 
-`exact check <host> app.contract` checks a file for `web`, `ios`, `android`, `macos` or `linux`. To check the counter and its imports for the web, run this command from the root of the checkout.
+A file can compile and still use a feature a particular host doesn't support. To check the whole app for the web, give `exact check` the host name and the path to the app's entry file.
 
 ```sh
 target/debug/exact check web apps/web-fixture/counter/app.contract
 ```
 
-The web check also reads the folder's `app.json` manifest (see [Files, indentation and literals](#files-indentation-and-literals)). A file can compile and still use something a host refuses. Check each host you ship to.
+`web` selects the web host. Exact starts at `app.contract`, follows the import to `counter.contract` and reads the [app settings](#files-indentation-and-literals) in `app.json` beside them. Look for `app.contract (web): ok` in the output.
 
-- The web build accepts the [record example](#records) because nothing changes `ticket`. Adding a button that changes `ticket` triggers `web.static-required`.
+To check another host, replace `web` with `ios`, `android`, `macos` or `linux`. Keep the same file path. The check runs without launching the app. Try the app on each platform you plan to ship to as well.
+
+- The web refuses `disabled` bound to state, such as `disabled=(count >= 3)`, with `web.static-required` on a page without routes, data or an `if` on state, whose actions take at most one value and only assign text, numbers or booleans. The other hosts accept it. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
-- `exact check` accepts [translated text](#translated-text) with `t` on all five hosts. All five hosts reject `setLocale`.
+- `exact check` accepts [translated text](#translated-text) with `t` on all five hosts. Only macOS supports switching languages with `setLocale`.
 
 ## Files, indentation and literals
 
@@ -183,18 +222,18 @@ The basic types are `number`, `string` and `bool`. A number is a 64-bit floating
 
 ### Records
 
-`type` declares a record and its fields. Build a record by calling its type with a value for each field by name. `with { ... }` copies a record and replaces the named fields.
+`type` declares a record and its fields. Call the type with named arguments to build a record. You can leave out a field that declares a default. `with { ... }` copies a record and replaces the named fields.
 
 ```contract
 type Ticket = {
   id: string,
   title: string,
   points: number,
-  done: bool,
+  done: bool = false,
 }
 
 component App:
-  state ticket = Ticket(id="t1", title="Fix login", points=3, done=false)
+  state ticket = Ticket(id="t1", title="Fix login", points=3)
   derive closed = ticket with { done: true }
   derive changed = closed != ticket
   view:
@@ -202,6 +241,10 @@ component App:
       text(ticket.title)
       text(changed ? "Closing changes it" : "Already closed")
 ```
+
+Here `ticket.done` is `false`. A field can declare a matching `bool`, finite `number` or `string` literal as its default. The same rule applies to optional fields. For example, `points: number? = 3` gives an omitted field the value `some(3)`.
+
+Constructors, JSON data files, source answers and bound collections use the default only when the field is missing. An explicit JSON `null` means `none` for `T?` and fails for `T`. The generated TypeScript answer type and JSON Schema allow omission. The resulting record always has the field. Adding a default leaves stored rows subject to the usual migration checks.
 
 Two records are equal when every field is equal. A trailing comma after the last field is optional. The page shows `Fix login` and `Closing changes it` because `closed` and `ticket` differ in `done`.
 
@@ -318,6 +361,8 @@ component App:
 ```
 
 The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max` and `min` also work when the number changes.
+
+To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
 ### Lists and strings
 
@@ -594,9 +639,48 @@ component Section(title: string):
       children
 ```
 
+### Let a group own the selection
+
+Use a `slot:` block when the caller arranges the items and the group keeps their state. The group lists the values and actions it shares. Each item asks for them by name in `inject:`. Two groups on the same screen keep separate selections.
+
+```contract
+component App:
+  view:
+    ToggleGroup(label="Formatting"):
+      ToggleItem(value="bold", label="Bold")
+      ToggleItem(value="italic", label="Italic")
+
+component ToggleGroup(label: string):
+  state current = "bold"
+  action select(v: string):
+    current = v
+  slot:
+    groupValue = current
+    groupSelect = select
+  view:
+    row(role="group", aria-label=label):
+      children
+
+component ToggleItem(value: string, label: string):
+  inject:
+    groupValue: string
+    groupSelect: action(string)
+  derive on = groupValue == value
+  view:
+    button(label, aria-pressed=on, press=groupSelect(value))
+```
+
+The bindings reach only matching injects in the content drawn by `children`. Other names come from the caller as usual. A `provide:` in the group serves the group's own view. If the caller or another component's slot already supplies a name, rename the binding and the matching inject. Inside nested groups of the same component, items use the nearest group.
+
+### Copy components into an app
+
+A registry can supply source files, the design tokens they read and the data words they use. To keep the example in the app, move both child components to `ui/toggles.contract` and start `app.contract` with `use ToggleGroup, ToggleItem from "./ui/toggles.contract"`.
+
+Merge the tokens and their dependencies into [the app's design](forma.md#bring-in-a-css-theme). Keep `aria-pressed` for the button's accessible state. If another tool reads `data-state`, add `state` to the `data` array in `app.json` and write `data-state=(on ? "on" : "off")` on the button. Run `exact check <host>` for each target.
+
 ## Routes and overlays
 
-A screen that a person moves to is a route. `routes` gives each screen a name and a path, and the router value it declares (`nav` here) is the app's navigation state. Routes give the web its Back button and a URL for each screen, iOS its navigation bar, Back button and edge swipe, macOS its toolbar Back navigation, and Android predictive Back.
+A screen that a person moves to is a route. `routes` gives each screen a name and a path, and the router value it declares (`nav` here) is the app's navigation state. Routes give the web its Back button and a URL for each screen, iOS its navigation bar, Back button and edge swipe, macOS its toolbar Back navigation, and Android predictive Back. [Navigation bars, tabs and split views](navigation.md) shows how to get each platform's bars, and [Open more than one window](windows.md) gives a route its own window.
 
 ```contract
 routes nav:
@@ -650,6 +734,10 @@ A router is a value. An action moves to another screen by assigning a new router
 On the web, use `replace` to change a filter in the current visit. If the visit ID and tab stay the same, the router leaves the window and each scroller alone. The browser stops at the end of shorter results. A virtual list follows its first visible row when that row moves. To show a particular result, call `scrollIntoView` on it in the same action. If the app reads `fragment(top(nav))`, a new fragment can scroll to an element with the matching `id`. A new visit resets positions, even when only an `identity` query changed.
 
 `path("recipe", name)` builds a location from a route's name and its parameters. To read the current screen, use `top(nav)` (its `name`, `url`, `id` and `params`), `stack(nav)`, `depth(nav)`, `searchParam(entry, "q")` for a query value, and `fragment(entry)` for the text after `#`. `tab name "/path"` lines declare tabs, each with its own stack of screens. Run `contract vocab screen` and `contract vocab tabs` for the layouts that the hosts expect.
+
+On iOS, macOS, Linux and Windows, use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
+
+Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Hiding the sidebar leaves it unchanged. On iOS, build a standalone app so UIKit links the split presenter.
 
 ### Sheets, alerts and menus
 
@@ -744,6 +832,112 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. `refresh items` in an action asks again.
+
+### Keep a preview while the selected day loads
+
+When selecting a date removes it from a keyed resource, the resource
+drops that answer. Copy the matching day before changing the date.
+Include the account in the key so two accounts cannot share a preview.
+
+```contract
+  state preview: Day? = none
+  resource near = loadNear(account, d) for d in dates key=`${account}:${d}` as shape Day
+  resource selected = loadDay(account, date) as shape Day
+  action pick(next: string):
+    preview = near.find(d => d.account == account && d.date == next)
+    date = next
+```
+
+Use the selected answer as soon as it is current. A miss clears the
+preview. Clear it on sign-out or account change too. Only the selected
+answer should supply values for edits.
+
+```contract
+if current(selected):
+  text selected.title
+else:
+  if pending(selected) && preview?.account == some(account) && preview?.date == some(date):
+    text (preview?.title ?? "Loading")
+  else:
+    text "Loading"
+```
+
+### Load more pages
+
+Add a `pages` block to a resource to load a list one page at a time. This source returns up to 20 articles and a token for the next page.
+
+```contract
+type Article = {
+  id: string,
+  title: string,
+}
+
+type ArticlePage = {
+  items: Article[20],
+  next: string?,
+}
+
+source articles(after: string) -> ArticlePage:
+  url "https://api.example.com/articles?after={after}"
+
+component App:
+  resource feed = articles(cursor ?? "")
+    pages cursor: string
+    next page => page.next
+    limit 10
+  derive rows = feed.map(page => page.items).flat()
+  action loadMore:
+    more feed
+  action tryAgain:
+    retry feed
+  view:
+    scroll(height=400):
+      column(gap=8):
+        for a in rows key=a.id:
+          text(a.title)
+        if pending(feed) || pendingMore(feed):
+          text("Loading…", role="status")
+        elif failed(feed) || failedMore(feed):
+          button("Try again", press=tryAgain, testId="retry")
+        elif hasMore(feed):
+          button("Load more", press=loadMore, testId="more")
+        elif capped(feed):
+          text("Showing the first 10 pages")
+        else:
+          text("End of list", testId="end")
+```
+
+- `pages cursor: string` names the page token and gives its type. Only the source's arguments can read it. It is `none` for the first request, so `cursor ?? ""` sends an empty string.
+- `next page => page.next` reads the next token from a reply. `none` ends the list.
+- `limit 10` loads at most 10 pages. Every `pages` block needs a positive integer limit. Even an empty page counts.
+- For a source from `app.ts`, put `as shape Type` on its own line after `limit`.
+
+The value of `feed` is a list of pages, empty until the first one arrives. `feed.map(page => page.items).flat()` joins their rows.
+
+In an action, `more feed` asks for the next page. It does nothing while a request is in flight, after a failure, at the end of the list or at the limit. `retry feed` repeats the request that failed and keeps the pages already loaded. `refresh feed` asks for the first page again and shows the old pages until it arrives.
+
+| Function | Result |
+| --- | --- |
+| `pending(feed)`, `failed(feed)`, `failure(feed)` | The state of the request for the first page. |
+| `pendingMore(feed)`, `failedMore(feed)`, `failureMore(feed)` | The same for a later page. `failureMore` returns `Failure?`. |
+| `hasMore(feed)` | True when there is another page and the limit is not reached. |
+| `capped(feed)` | True when the limit stopped the list before its end. |
+
+If the API takes a numeric offset and returns `hasMore: bool` in place of `next: string?`, change the source parameter to `after: number`. Give `next` a second parameter for the offset that requested this page. It is `none` for the first page.
+
+```text
+resource feed = articles(cursor ?? 0)
+  pages cursor: number
+  next (page, prev) => page.hasMore ? some((prev ?? 0) + page.items.length) : none
+  limit 10
+```
+
+- Changing another input, such as a search query, clears the pages and starts again at the first page. When a `when` condition turns false, the list clears and waits for the condition to become true again.
+- If a later page returns the same token that asked for it, the request fails with the code `pagination`.
+- A paginated resource takes no `else`, `with`, `keep` or `for`.
+- A route's screen cannot declare one (`syntax-resource-pages-for`). Declare it in the root component, and pass its pages and actions to the screen as props.
+
+To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtualized list](interactions.md#long-and-grouped-lists).
 
 ### Send a mutation
 
@@ -883,7 +1077,7 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 ### Translated text
 
-On iOS, Android, macOS and Linux, Exact uses the host's locale at launch to choose a table of strings for `t`. Web pages update live labels when the browser language changes. All five `exact check` targets reject `setLocale`.
+On iOS, Android, macOS and Linux, Exact uses the host's locale at launch to choose a table of strings for `t`. Web pages update live labels when the browser language changes.
 
 Put one flat JSON object per locale in `strings/<locale>.json` next to `app.contract`. The first argument to `t` is the key. Named arguments fill placeholders such as `{name}`.
 
@@ -905,7 +1099,11 @@ component App:
     text(t("greeting", name="Exact"))
 ```
 
-When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. On macOS, a bundle that lists only English can report an English locale even when the user prefers German.
+When the host reports `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. On macOS, Exact reads the first preferred language separately from the regional settings.
+
+In a macOS action, call `setLocale("de")` to choose German for this session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together. An explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
+
+For iOS, Android, Linux, Windows and the web, omit `setLocale` and let the host choose the language.
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 

@@ -60,6 +60,22 @@ impl swift_hooks::SwiftHooks {
         }
     }
 
+    pub(super) fn select_appearance(
+        &self,
+        plan: &Plan,
+        required: bool,
+        sources: &mut Vec<PathBuf>,
+    ) -> bool {
+        let enabled = required
+            || self.colour_scopes
+            || self.hover
+            || self.material
+            || self.transform
+            || selection::appearance(plan);
+        sources.swift(enabled, "swift/Style");
+        enabled
+    }
+
     pub(super) fn select_foreground_blur(
         &self,
         plan: &Plan,
@@ -213,6 +229,7 @@ pub(super) fn select_opt_in_hosts(
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
+        tier2_text: own.is_tier2(),
         video,
         button,
         app_accent,
@@ -254,6 +271,9 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
+    let progressive = link::plan_uses_progressive_blur(plan);
+    hooks.progressive_blur = host(progressive, "progressive-blur")?;
+    sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
     let motion = link::plan_uses_animations(plan) || link::plan_uses_press_feedback(plan);
     reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
@@ -279,6 +299,23 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
     Ok(hooks)
+}
+
+pub(super) fn frame_health(
+    manifest: &contract::Manifest,
+    shared_host: bool,
+) -> Result<&'static str> {
+    manifest
+        .admit_frame_health_host(!shared_host)
+        .map_err(Failure::check)?;
+    Ok(if manifest.frame_health_core() {
+        concat!(
+            include_str!("../../../frame-health/UIUpdateCounts.swift"),
+            include_str!("../../../frame-health/FrameHealth.swift"),
+        )
+    } else {
+        ""
+    })
 }
 
 /// Resident templates and the reference executable have no per-app deployment target.
@@ -421,6 +458,9 @@ pub(super) fn compile_and_link(
         reference,
     } = ctx.options;
     let mut bridge = String::new();
+    if ctx.own.links.is_some() && !ctx.own.config.field_length {
+        bridge += "#define EXACT_NO_FIELD_LENGTH\n";
+    }
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -1100,6 +1140,7 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
+        ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.switch_control, "a switch", "Switch.swift" => ["SceneSwitch"];
@@ -1107,8 +1148,10 @@ fn link_and_finalize(
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
         hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
+        hooks.images || hooks.video || ctx.own.config.audio, "images, video or audio", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
+        hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
         hooks.box_shadow, "box-shadow", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
@@ -1143,7 +1186,6 @@ fn link_and_finalize(
     let mut opts = publication::plist_options(
         ctx.identifier,
         &names.product,
-        ctx.hooks.images,
         !ctx.app_worlds.is_empty(),
         ctx.multiple_scenes,
         ctx.hooks.app_fonts.clone(),
@@ -1230,6 +1272,10 @@ pub(super) fn entitle_simulator(
     }
     Ok(SimulatorEntitlements { dir: None })
 }
+
+#[cfg(test)]
+#[path = "progressive_blur_tests.rs"]
+mod progressive_blur_tests;
 
 #[cfg(test)]
 #[path = "swift_link_tests.rs"]

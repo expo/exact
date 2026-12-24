@@ -10,11 +10,13 @@ import { tool } from '../../tools/browser/paths.mjs';
 import { fixtureReady } from './support/browser.mjs';
 import { once } from './support/differential.mjs';
 
-import { intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
+import { interestCopies, interestHints, keyboardPress, intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
 import { dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
 import { componentPercent, functionIcons, imageAlternatives, symbolTests } from './support/component-values.mjs';
 import { registerPublications } from './support/publications.mjs';
 import { registerSiblingPaths } from './support/sibling-paths.mjs';
+import { unmatchedLinks } from './support/unmatched-links.mjs';
+import { registerTileReorder } from './support/tile-reorder.mjs';
 import { appShortcuts } from './support/app-shortcuts.mjs';
 
 for (const engine of ['chromium','firefox']) for (const dev of [false,true]) {
@@ -217,6 +219,8 @@ const read = (page, id) => page.getByTestId(id).textContent();
 
 registerPublications(build, visit, read, cli);
 registerSiblingPaths(build, visit, cli);
+unmatchedLinks(build, visit, read);
+registerTileReorder(build, visit, cli);
 for (const engine of ['chromium', 'firefox']) {
   test(`a native color well fills its cell and keeps keyboard focus in ${engine}`, async () => {
     const html = publish(`color-well-${engine}`, `component App:
@@ -368,7 +372,7 @@ theme
     const host = await suiteBrowser(engine);
     const server = Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(html,{headers:{'content-type':'text/html'}})});
     try {
-      const page = await host.newPage({ deviceScaleFactor: 1, hasTouch: true });
+      const page = await host.newPage({ deviceScaleFactor: 1 });
       await page.goto(server.url.href);
       const range = page.getByLabel('Gain');
       const amount = page.getByLabel('Amount');
@@ -426,6 +430,10 @@ theme
         await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
         await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
         expect(await range.evaluate(n=>[n.dataset.cancelled,n.matches(':active')])).toEqual(['yes',false]);
+        await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+        await page.mouse.move(x, y);
+        expect(await range.evaluate(n=>n.matches(':hover'))).toBe(true);
+        await halo(8,9,[255,255,255]);
         await cdp.detach();
       }
     } finally {
@@ -499,6 +507,9 @@ for (const engine of ['chromium', 'firefox']) for (const dev of [false, true]) {
   }, 15000);
 }
 
+for (const mounted of [false, true]) test(`interestfor stays in its component and branch (mounted=${mounted})`, () =>
+  interestCopies(build, visit, mounted));
+test('keyboard presses dismiss pending and visible tooltips', () => keyboardPress(publish, visit));
 test('tooltip drag and background policies work independently', () => pointerPolicies(build, visit));
 test('opt-in tooltips follow focused controls and center small pointer targets', () => followingHints(build, visit));
 for (const engine of ['chromium', 'firefox']) {
@@ -1014,6 +1025,16 @@ test('control paint follows press, placeholder and keyboard focus', async () => 
     await page.mouse.down();
     expect(await background(disabled)).toBe('rgb(255, 255, 255)');
     await page.mouse.up();
+    const phone = await page.context().browser().newPage({ hasTouch: true, isMobile: true });
+    try {
+      await phone.goto(url.href);
+      const tapped = phone.getByTestId('item');
+      await tapped.tap();
+      expect(await tapped.evaluate(n => n.matches(':hover'))).toBe(true);
+      expect(await background(tapped)).toBe('rgb(255, 255, 255)');
+    } finally {
+      await phone.context().close();
+    }
   });
 });
 
@@ -1454,4 +1475,15 @@ for (const dev of [false, true]) {
       }
     }
   }, 30000);
+}
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  for (const mounted of [false, true]) test(`interestfor opens only the current row's tooltip in ${engine} (mounted=${mounted})`, async () => {
+    const host = engine === 'chromium' ? browser : await suiteBrowser(engine);
+    try {
+      await interestHints(build, (html, run) => visit(html, run, undefined, host), engine, mounted);
+    } finally {
+      if (host !== browser) await host.close();
+    }
+  }, 15000);
 }

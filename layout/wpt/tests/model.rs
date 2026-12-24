@@ -4,13 +4,12 @@ use crate::{
     document::{default_display, metadata, AhemLoad, Child, Document},
     input::Files,
     model_names::{
-        align_name, atomic, bidi_name, blockify, browser_css, clear_name, display_from, flex,
-        float_name, font_face, grid, heading, inline, intrinsic_keyword, overflow_name,
-        size_keyword, Family,
+        atomic, bidi_name, blockify, browser_css, clear_name, display_from, flex, float_name,
+        font_face, grid, heading, inline, intrinsic_keyword, overflow_name, size_keyword, Family,
     },
     parity,
     replaced::{self, ReplacedInfo},
-    values::{self, LineHeight, Units},
+    values::{self, LineHeight, TextAlign, Units},
     VIEWPORT,
 };
 pub(crate) use controls::{field_metrics, select_size};
@@ -34,6 +33,7 @@ mod flow;
 mod grid_labels;
 mod grid_tracks;
 mod inline_spacing;
+mod positioned;
 mod replaced_flow;
 mod subgrid;
 mod tables;
@@ -100,8 +100,8 @@ struct Resolved {
     grid_placement_raw: [[String; 2]; 2],
     track_lists: [Option<String>; 4],
     subgrid: Option<subgrid::SharedTracks>,
-    abspos_align_self: Option<String>,
-    abspos_justify_self: Option<String>,
+    abspos_align_self: Option<GridAlignment>,
+    abspos_justify_self: Option<GridAlignment>,
     replaced: Option<ReplacedInfo>,
     authored_aspect_ratio: Option<String>,
     unboxed: bool,
@@ -321,15 +321,11 @@ fn compute(
             }
             _ => UnicodeBidi::Normal,
         };
-        let text_align = match get("text-align") {
-            Some("start") => TextAlign::Start,
-            Some("end") => TextAlign::End,
-            Some("left") => TextAlign::Left,
-            Some("right") => TextAlign::Right,
-            Some("center") => TextAlign::Center,
-            Some("justify") => TextAlign::Justify,
-            _ => parent.map_or(TextAlign::Start, |style| style.text_align),
-        };
+        let text_align = get("text-align")
+            .and_then(TextAlign::parse)
+            .or_else(|| parent.map(|style| style.text_align))
+            .filter(|align| name != "table" || !align.legacy())
+            .unwrap_or(TextAlign::Start);
         let hidden = display == Display::None || parent.is_some_and(|p| p.hidden);
         let mut css = String::new();
         let mut emit = |name: &str, value: &str| {
@@ -416,8 +412,8 @@ fn compute(
             ["auto".to_owned(), "auto".to_owned()],
         ];
         let mut track_lists: [Option<String>; 4] = [None, None, None, None];
-        let mut abspos_align_self: Option<String> = None;
-        let mut abspos_justify_self: Option<String> = None;
+        let mut abspos_align_self = None;
+        let mut abspos_justify_self = None;
         let mut reading_extras = table.reading(display, &rules);
         let mut vertical_align = VerticalAlign::Baseline;
         let viewport =
@@ -571,19 +567,21 @@ fn compute(
                     reading_extras.push_str(&format!("{name}:{canonical};"));
                     continue;
                 }
-                // The flex adapter drops justify-self because it assumes an in-flow item.
-                "align-self" | "justify-self"
-                    if positioned && !grid_parent && (name == "justify-self" || !flex_parent) =>
-                {
-                    let canonical = value
-                        .strip_prefix("first ")
-                        .filter(|v| *v == "baseline")
-                        .unwrap_or(value)
-                        .to_owned();
+                "align-self" | "justify-self" if positioned => {
+                    let canonical = values::alignment_keyword(value);
+                    let alignment = positioned::alignment(canonical)?;
+                    let flex_align = flex_parent
+                        && name == "align-self"
+                        && (matches!(alignment, GridAlignment::Standard(_))
+                            || matches!(canonical, "self-start" | "self-end"));
+                    if grid_parent || flex_align {
+                        emit(name, canonical);
+                        continue;
+                    }
                     if name == "align-self" {
-                        abspos_align_self = Some(canonical.clone());
+                        abspos_align_self = Some(alignment);
                     } else {
-                        abspos_justify_self = Some(canonical.clone());
+                        abspos_justify_self = Some(alignment);
                     }
                     reading_extras.push_str(&format!("{name}:{canonical};"));
                     continue;
@@ -594,7 +592,7 @@ fn compute(
                 continue;
             }
             let grid_alignment = (matches!(name.as_str(), "justify-self" | "align-self")
-                && (grid_parent || block_parent || positioned))
+                && (grid_parent || block_parent))
                 || (matches!(name.as_str(), "justify-items" | "align-items")
                     && (grid(display) || (name == "justify-items" && block_self)));
             let canonical = match name.as_str() {
@@ -612,18 +610,11 @@ fn compute(
                 | "justify-self" | "justify-items"
                     if grid_alignment =>
                 {
-                    value
-                        .strip_prefix("first ")
-                        .filter(|v| *v == "baseline")
-                        .unwrap_or(value)
-                        .to_owned()
+                    values::alignment_keyword(value).to_owned()
                 }
                 "justify-content" | "align-content" | "align-items" | "align-self"
                 | "justify-items" | "justify-self" => {
-                    let value = value
-                        .strip_prefix("first ")
-                        .filter(|v| *v == "baseline")
-                        .unwrap_or(value);
+                    let value = values::alignment_keyword(value);
                     let position = value.strip_prefix("unsafe ").unwrap_or(value);
                     if position.starts_with("safe ") {
                         return Err(format!("value {name}"));
@@ -761,7 +752,7 @@ fn compute(
                 font.weight,
                 float_name(float),
                 clear_name(clear),
-                align_name(text_align),
+                text_align.name(),
                 bidi_name(bidi),
             ));
         }
@@ -888,19 +879,7 @@ pub fn convert_with_overrides(
                 style.style.max_size[a] = LengthValue::Keyword(kw);
             }
         }
-        if let Some(ref raw) = styles[index].abspos_align_self {
-            let align = values::parse_grid_alignment(raw)?;
-            style.style.grid_item.align_self = align;
-            if let GridAlignment::Standard(a) | GridAlignment::Safe(a) | GridAlignment::Unsafe(a) =
-                align
-            {
-                style.style.align_self = a;
-            }
-        }
-        if let Some(ref raw) = styles[index].abspos_justify_self {
-            let align = values::parse_grid_alignment(raw)?;
-            style.style.grid_item.justify_self = align;
-        }
+        styles[index].apply_positioned_alignment(&mut style.style, parent)?;
         let font = styles[index].font;
         style.text.font.weight = font.weight;
         style.text.font.font = match (font.family, font.weight, styles[index].writing.mode) {
@@ -908,7 +887,9 @@ pub fn convert_with_overrides(
             _ if font.ready(doc) => faces.record(font.size)?,
             _ => FontId(index.try_into().unwrap()),
         };
-        style.text.text_align = styles[index].text_align;
+        let align = styles[index].text_align;
+        style.text.text_align = align.line();
+        style.style.grid_container.legacy_text_align = align.legacy();
         style.text.vertical_align = styles[index].vertical_align;
         style.text.unicode_bidi = styles[index].bidi;
 
@@ -1106,7 +1087,13 @@ impl Build<'_, '_, '_> {
         let node = &self.doc.elements[index];
         let style = &self.styles[index];
         let computed = &self.computed[index];
-        let key = self.tree.insert(parent, computed.style.clone());
+        let fieldset = node.name == "fieldset" && style.intrinsic_box.is_none();
+        let flex_fieldset = fieldset && style.display == Display::Flex;
+        let mut outer = computed.style.clone();
+        if flex_fieldset {
+            outer.display = Display::FlowRoot;
+        }
+        let key = self.tree.insert(parent, outer);
         if computed.style.leaf_sizing == LeafSizing::Button {
             let parent = parent.map(|p| self.tree.style(p).display);
             self.buttons.insert(
@@ -1140,6 +1127,11 @@ impl Build<'_, '_, '_> {
         if style.display == Display::Inline && self.has_in_flow_block(index) {
             return self.split_inline(index, key, parent);
         }
+        let key = if flex_fieldset {
+            self.flex_content(index, key)
+        } else {
+            key
+        };
         if style.intrinsic_box != Some(containment::Contents::Skipped) {
             self.insert_before_box(index, key);
         }
@@ -1252,7 +1244,7 @@ impl Build<'_, '_, '_> {
             }
         }
         self.check_image_line(index, &children)?;
-        if node.name == "fieldset" && style.intrinsic_box.is_none() {
+        if fieldset && !flex_fieldset {
             self.fieldset(index, &mut children, key)?;
         }
         self.break_text(index, &mut children, key)?;
@@ -1355,29 +1347,17 @@ impl Build<'_, '_, '_> {
                         // Only collapsible whitespace needs an inline owner to
                         // survive the contents walk. An extra box edge changes
                         // where a preserved space or a positioned child wraps.
-                        let anon = self.tree.insert(
-                            Some(key),
-                            BoxStyle {
-                                display: if atomic(style.display) {
-                                    Display::Block
-                                } else if collapsible
-                                    || computed.text.white_space == WhiteSpace::PreLine
-                                        && css_whitespace(text)
-                                {
-                                    Display::Inline
-                                } else {
-                                    Display::Contents
-                                },
-                                writing: computed.style.writing,
-                                text_orientation: computed.style.text_orientation,
-                                ..Default::default()
-                            },
-                        );
-                        let mut text = computed.text.clone();
-                        text.vertical_align = VerticalAlign::Baseline;
-                        text.unicode_bidi = UnicodeBidi::Normal;
-                        self.tree.set_text_style(anon, text);
-                        anon
+                        let display = if atomic(style.display) {
+                            Display::Block
+                        } else if collapsible
+                            || computed.text.white_space == WhiteSpace::PreLine
+                                && css_whitespace(text)
+                        {
+                            Display::Inline
+                        } else {
+                            Display::Contents
+                        };
+                        boxes::insert_anonymous(self.tree, key, display)
                     } else {
                         key
                     };
@@ -1407,10 +1387,11 @@ impl Case {
         let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
         registry.register_measured_leaves();
         exact_layout_columns::register_columns(&mut registry);
-        exact_layout_flex::register_flex(&mut registry);
-        if self.quirks_percentage_heights {
-            registry.flex = exact_layout_flex::quirks_flex_factory;
-        }
+        registry.flex = if self.quirks_percentage_heights {
+            exact_layout_flex::quirks_flex_factory
+        } else {
+            exact_layout_flex::balanced_flex_factory
+        };
         exact_layout_grid::register_grid(&mut registry);
         registry.table = registry.grid;
         let (flex, grid) = (registry.flex, registry.grid);

@@ -188,6 +188,7 @@ pub fn setup(request: &Request) -> Outcome {
         ("ios", ReleasePlatform::Ios),
         ("macos", ReleasePlatform::Macos),
         ("linux", ReleasePlatform::Linux),
+        ("windows", ReleasePlatform::Windows),
         ("android", ReleasePlatform::Android),
     ] {
         let readiness = plan_host(platform, None, None)
@@ -198,6 +199,9 @@ pub fn setup(request: &Request) -> Outcome {
                     for kind in [Plain, Local, Reads] {
                         super::linux::probe(kind)?;
                     }
+                }
+                if platform == ReleasePlatform::Windows {
+                    super::windows::setup()?;
                 }
                 Ok(mode)
             });
@@ -629,11 +633,10 @@ fn build_target(request: &Request) -> Outcome {
     {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
-    if contract::Manifest::declares_data_actor(&request.cwd) {
-        // A release of this app is refused on every host, so the source check reports it.
-        let development =
-            !request.flag("release") && request.string("profile").unwrap_or("direct") == "direct";
-        if cfg!(windows) && host_str == "ios" && development && !request.flag("plan") {
+    let ios_development = host_str == "ios" && !request.flag("release");
+    if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
+        let direct = request.string("profile").unwrap_or("direct") == "direct";
+        if cfg!(windows) && ios_development && direct && !request.flag("plan") {
             return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
         }
         let mut target = request.clone();
@@ -713,7 +716,10 @@ fn build_target(request: &Request) -> Outcome {
         if request.flag("unsigned") || request.flag("allow-unpinned-host-pack") {
             return usage("Omit --unsigned and --allow-unpinned-host-pack for Windows.");
         }
-        return windows::build(request, profile);
+        return match windows::source_hello(request) {
+            true => windows::build(request, profile),
+            false => super::windows::build(request),
+        };
     }
     build_mobile(request, platform, profile, release)
 }

@@ -307,6 +307,7 @@ pub struct Document<'a> {
     pub actions: Vec<ScriptAction>,
     pub grid_resize: Option<mutations::GridResize>,
     pub harness_tests: usize,
+    deferred_check: bool,
     pub calls: usize,
     pub ahem: AhemLoad,
     pub inline_call: bool,
@@ -372,7 +373,7 @@ pub fn default_display(name: &str) -> Option<Display> {
         "table" => Display::Table,
         "tbody" | "tr" => Display::TableRow,
         "td" => Display::TableCell,
-        "caption" | "option" => Display::Block,
+        "caption" | "option" | "ul" | "li" => Display::Block,
         _ if form_control(name) => Display::InlineBlock,
         "html" | "body" | "div" | "p" | "section" | "article" | "main" | "header" | "footer"
         | "aside" | "nav" | "hgroup" | "search" | "figure" | "figcaption" | "form" | "h1"
@@ -468,6 +469,14 @@ fn tag(element: ElementRef<'_>, markers: &mut BTreeSet<String>) -> Result<(), St
     }
     if ns != "http://www.w3.org/1999/xhtml" || default_display(name).is_none() {
         return Err(format!("element {name}"));
+    }
+    if name == "li"
+        && !element
+            .parent()
+            .and_then(ElementRef::wrap)
+            .is_some_and(|p| p.value().name() == "ul")
+    {
+        return Err("element li".into());
     }
     if name == "label" && element.child_elements().next().is_some() {
         return Err("label content".into());
@@ -776,6 +785,7 @@ impl<'a> Document<'a> {
             actions: vec![],
             grid_resize: None,
             harness_tests: 0,
+            deferred_check: false,
             calls: 0,
             ahem: AhemLoad::Unavailable,
             inline_call: false,
@@ -933,6 +943,7 @@ impl<'a> Document<'a> {
                                 {
                                     return Err("script before document is ready".into());
                                 }
+                                result.deferred_check |= when == When::Deferred;
                                 inline_time = Some(when);
                             }
                             calls.extend(found);
@@ -1215,6 +1226,12 @@ impl<'a> Document<'a> {
     // style rules only to elements present before the first call.
     pub fn single_static_check(&self) -> bool {
         self.calls == 1 && self.actions.is_empty()
+    }
+
+    /// Whether all checks run synchronously during parsing. An inline
+    /// script can still defer a check until the font set is ready.
+    pub fn checks_during_parse(&self) -> bool {
+        self.inline_call && !self.deferred_check && self.actions.is_empty()
     }
 
     fn font_at_load(&self) -> Result<AhemLoad, String> {

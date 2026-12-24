@@ -39,7 +39,7 @@ pub struct NativeReason {
 pub fn standalone_sdk(sdk: Option<&str>, unsigned: bool) -> Result<SdkTarget, String> {
     let sdk = SdkTarget::parse(sdk.unwrap_or("simulator")).map_err(|e| e.message)?;
     if (sdk == SdkTarget::Device) != unsigned {
-        return Err("For dataActor use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately. Release awaits verification on a physical iPhone.".into());
+        return Err("For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
     }
     Ok(sdk)
 }
@@ -62,7 +62,7 @@ pub fn standalone_plan(
     .any(|key| request.arg(key).is_some())
         || request.flag("dmg")
     {
-        return Err("dataActor uses the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately. Release awaits verification on a physical iPhone.".into());
+        return Err("Standalone builds use the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
     }
     let mut result = serde_json::json!({
         "target":"ios","release":false,"profile":"direct","flavor":"development","sdk":sdk.as_str(),
@@ -538,6 +538,7 @@ fn classify_native_key(
 ) {
     let list = value.as_array();
     let (kind, detail) = match key {
+        "frame_health" if !manifest.frame_health_core() => return,
         "rust" if manifest.rust_mode("ios", true).ok() == Some("off") => return,
         "worlds" if value.as_object().is_some_and(|m| m.is_empty()) => return,
         "worlds" if value.is_object() => (
@@ -678,6 +679,13 @@ pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static st
     ))
 }
 
+pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.reads_split().then_some((
+        "splitCollapsed",
+        "To use splitCollapsed, build a standalone UIKit app with the split presenter.",
+    ))
+}
+
 pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::native_tables::uses_audio(plan).then_some((
         "node.Audio",
@@ -773,6 +781,7 @@ fn classify_plan(
         ("delivery_check_unlinked", unlinked_delivery(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
+        ("split_reader_unlinked", unlinked_split_reader(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {
@@ -926,11 +935,7 @@ fn classify_plan(
         push(reasons, "uikit_style_unsupported", detail, Some(path), None);
     }
     let column = template.parse_style_column()?;
-    let links = if template.has_image_reader() {
-        exact_core_link::dynamic_images(column)
-    } else {
-        exact_core_link::dynamic(column)
-    };
+    let links = exact_core_link::dynamic_window(column, template.has_image_reader());
     // Only UIKit style values apply to the resident simulator's own engine.
     let relevant = |key: &str| core || key.starts_with("value.style.");
     let mut style_sites = BTreeSet::new();
@@ -1156,8 +1161,7 @@ pub fn uikit_node_style<'p, 'plan>(
             || (exact_core_plan::selection_binding(plan, binding)
                 && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site))
             || (exact_core_plan::visibility::declaration(binding)
-                && leaf(site)
-                && opt_outs.hidden_label(&node))
+                && opt_outs.mounts.hidden_content(site, leaf))
             || (heading_only && has_heading(plan, &node));
         (name, carried)
     }

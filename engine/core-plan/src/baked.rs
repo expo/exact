@@ -1,6 +1,6 @@
 //! Row mounts reuse the plan's parsed constants. The table only contains wire values
 //! that the scalar parser cannot represent on its own.
-use crate::{translate, Declaration, Links, PlanRef};
+use crate::{tags::SheetHeaders, translate, AdmissionHost, Declaration, Links, PlanRef};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, string::String};
 use exact_core::style_ir::{
@@ -10,8 +10,8 @@ use exact_core::style_ir::{
 use exact_plan::{BindingKind, BindingsId, BindingsRow, Plan, Value};
 
 impl Links {
-    pub(crate) fn sheet_headers(self, p: &Plan) -> Option<Box<crate::tags::SheetHeaders>> {
-        if !self.admission_host().uikit_viewport(self.style_column) {
+    pub(crate) fn sheet_headers(self, p: &Plan, host: AdmissionHost) -> Option<Box<SheetHeaders>> {
+        if !host.uikit_viewport(self.style_column) {
             return None;
         }
         (self.native?.sheet_headers?)(p)
@@ -22,7 +22,7 @@ impl Links {
 pub(crate) struct Mounted {
     pub(crate) plan: PlanRef,
     pub(crate) paint: Option<crate::paint::PaintRows>,
-    sheet_headers: Option<Box<crate::tags::SheetHeaders>>,
+    sheet_headers: Option<Box<SheetHeaders>>,
     pub(crate) values: Option<Box<dyn Baked>>,
     pub(crate) dynamic: Option<(
         &'static crate::StyleUnit,
@@ -31,13 +31,13 @@ pub(crate) struct Mounted {
     )>,
 }
 pub(crate) trait Operands {
-    fn sheet_headers(&self) -> Option<&crate::tags::SheetHeaders>;
+    fn sheet_headers(&self) -> Option<&SheetHeaders>;
     fn paint(&self) -> Option<&crate::paint::PaintRows>;
     fn values(&self) -> Option<&dyn Baked>;
 }
 pub(crate) fn sheet_headers<const SELECT: u32>(
     styles: Option<&dyn Operands>,
-) -> Option<&crate::tags::SheetHeaders> {
+) -> Option<&SheetHeaders> {
     if SELECT & crate::MOUNTED_STYLE == 0 {
         return None;
     }
@@ -45,7 +45,7 @@ pub(crate) fn sheet_headers<const SELECT: u32>(
 }
 
 impl Operands for Mounted {
-    fn sheet_headers(&self) -> Option<&crate::tags::SheetHeaders> {
+    fn sheet_headers(&self) -> Option<&SheetHeaders> {
         self.sheet_headers.as_deref()
     }
     fn paint(&self) -> Option<&crate::paint::PaintRows> {
@@ -95,7 +95,7 @@ impl Mounted {
         }
         let (_, binding) = style_binding(&self.plan, row.bindings, prop, written)?;
         if crate::code::Scan::scalar(&self.plan.code_at(binding.expr)).is_some()
-            || (check_product && unit.prepare(&self.plan, &binding, false).is_none())
+            || (check_product && unit.prepare(&self.plan, &binding, false, None).is_none())
         {
             return None;
         }
@@ -171,7 +171,7 @@ pub(crate) fn mount_operands(
         .then(|| links.regions.and_then(|r| (r.interval)(p)))
         .filter(|span| !p.arms.is_empty() || span.is_some())
         .map(|span| (unit, span, links.product.is_some()));
-    let sheet_headers = links.sheet_headers(p);
+    let sheet_headers = links.sheet_headers(p, links.admission_host());
     (paint.is_some() || values.is_some() || dynamic.is_some() || sheet_headers.is_some()).then(
         || {
             Box::new(Mounted {
@@ -411,7 +411,7 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                         };
                         table.store((prop, b.written), &v, value)?;
                     }
-                } else if (links.product.is_some() && unit.prepare(p, &b, false).is_none())
+                } else if (links.product.is_some() && unit.prepare(p, &b, false, None).is_none())
                     || !crate::computed::open_style_supported(prop)
                     || crate::code::guarded_values::<SELECT>(p, &b, |_| Some(())).is_some()
                 {

@@ -1,10 +1,11 @@
 use crate::{
     binding_name, catalog,
     code::{self, Value},
-    inspect,
+    inspect, node_bindings,
     paint::{PaintField, PaintValue},
     support::{Field, Lower},
-    AdmissionHost, Declaration, Links, RegionLinks, StyleColumn, STYLE_MASK,
+    vocab::PropId,
+    AdmissionHost, BindingKey, Declaration, Links, RegionLinks, StyleColumn, STYLE_MASK,
 };
 use alloc::{format, string::String, vec, vec::Vec};
 use exact_core::style_ir::literal as styles;
@@ -47,19 +48,59 @@ pub fn valid_href_scheme(s: &str) -> bool {
     })
 }
 
-/// A named value that cannot produce the first revision in this catalogue.
+// Restored or fetched strings can differ from the initial value.
+fn may_supply(p: &Plan, b: &BindingsRow, test: impl Fn(&str) -> bool) -> bool {
+    let mut found = false;
+    !code::closed_string_words(p, b, |word| found |= test(word)) || found
+}
+
+/// Only external destinations need the URL launcher.
+pub fn plan_uses_hrefs(p: &Plan) -> bool {
+    let external = |s: &str| !s.is_empty() && (!s.starts_with('/') || s.starts_with("//"));
+    p.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::Href) && may_supply(p, &b, external))
+}
+
+/// An explicit role takes precedence over the role implied by a nonempty href.
+pub fn plan_uses_link_role(p: &Plan) -> bool {
+    let link = |word: &str, implicit| {
+        role_token(word).map_or(implicit, |t| t.eq_ignore_ascii_case("link"))
+    };
+    p.nodes.iter().any(|n| {
+        let property = |id| node_bindings(p, &n).filter(|b| b.is_prop(id)).last();
+        let href = property(PropId::Href);
+        let role = property(PropId::AccessibilityRole);
+        let choices = |b| code::tested_strings::<true>(p, b);
+        // Only pair arms that read the same settled Boolean on this node.
+        if let (Some((Some(x), urls)), Some((Some(y), roles))) = (
+            href.as_ref().and_then(choices),
+            role.as_ref().and_then(choices),
+        ) {
+            if x == y {
+                return (0..2).any(|i| link(roles[i].1, !urls[i].1.is_empty()));
+            }
+        }
+        let implicit = href.is_some_and(|b| may_supply(p, &b, |s| !s.is_empty()));
+        role.map_or(implicit, |b| may_supply(p, &b, |s| link(s, implicit)))
+    })
+}
+
+/// First authored role recognized by the scene catalogue.
+fn role_token(word: &str) -> Option<&str> {
+    word.split_ascii_whitespace().find(|token| {
+        catalog::ROLES
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(token))
+    })
+}
+
+/// Whether this catalogue accepts the named value on the first revision.
 #[inline(never)]
 pub(super) fn first_word(rule: Lower, word: &str) -> bool {
     use exact_core::scene_delta::StringProperty;
     match rule {
-        Lower::Property(Field::Role) => {
-            word.trim().is_empty()
-                || word.split_ascii_whitespace().any(|token| {
-                    catalog::ROLES
-                        .iter()
-                        .any(|(name, _)| name.eq_ignore_ascii_case(token))
-                })
-        }
+        Lower::Property(Field::Role) => word.trim().is_empty() || role_token(word).is_some(),
         Lower::Property(Field::String(StringProperty::NavigationBar)) if cfg!(exact_native) => {
             exact_core::scene_delta::Properties::navigation_mode(word).is_ok()
         }
@@ -133,7 +174,7 @@ fn binding_in<const SELECT: u32>(
         }
         (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
             let value = crate::literal_value(plan, binding)?;
-            let value = resolve_theme_literal(plan, links.theme, value);
+            let value = resolve_theme_literal(plan, binding, links.theme, value);
             let decl = links
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
@@ -175,13 +216,17 @@ fn binding_in<const SELECT: u32>(
                     let named = theme.and_then(|t| {
                         if id == StylePropId::FIELD_SIZING {
                             None
-                        } else if t.contextual || id == StylePropId::COLOR {
-                            (t.colour)(plan, raw)
+                        } else if t.contextual {
+                            crate::theme::token(plan, raw, true)
+                        } else if id == StylePropId::COLOR {
+                            (t.colour)(plan, raw).map(|text| (0, text))
                         } else {
-                            crate::theme::fixed_scalar(plan, raw).map(|(_, text)| text)
+                            crate::theme::fixed_scalar(plan, raw)
                         }
                     });
-                    styles::Literal::Str(named.unwrap_or(raw))
+                    named.map_or(styles::Literal::Str(raw), |token| {
+                        crate::theme::literal(token, crate::theme::takes_number(binding.id))
+                    })
                 }
             };
             if let Some(v) = styles::value_in(id, value, names) {
@@ -211,7 +256,8 @@ fn binding_in<const SELECT: u32>(
                     _ => {}
                 }
             }
-            let original = resolve_theme_literal(plan, theme, crate::literal_value(plan, binding)?);
+            let original =
+                resolve_theme_literal(plan, binding, theme, crate::literal_value(plan, binding)?);
             // The controller supplies outer margins separately. Inside a card
             // the cell and its separator share the platform's text inset.
             let grouped = !binding.written
@@ -323,28 +369,6 @@ pub fn names_text_style(p: &Plan, b: &BindingsRow, links: Links) -> bool {
     }
 }
 
-/// Whether a declaration changes how text measures: spacing, clamping, wrapping or
-/// overflow, which only a session's typography rows carry.
-fn measures_text(b: &BindingsRow) -> bool {
-    use StylePropId as P;
-    b.kind == BindingKind::Style
-        && matches!(
-            crate::support::binding(b.kind, b.id).and_then(|rule| rule.style()),
-            Some(
-                P::LETTER_SPACING
-                    | P::LINE_CLAMP
-                    | P::WHITE_SPACE
-                    | P::TEXT_OVERFLOW
-                    | P::OVERFLOW_WRAP
-                    | P::HYPHENS
-                    | P::TEXT_WRAP_STYLE
-                    | P::TEXT_BOX_TRIM
-                    | P::TEXT_BOX_EDGE
-                    | P::TEXT_TRANSFORM
-            )
-        )
-}
-
 pub(super) fn with_support(
     p: &Plan,
     space: Constraints,
@@ -374,8 +398,12 @@ pub(super) fn with_support(
             Some(StyleValue::GridColumns(_)) => "a grid template",
             Some(StyleValue::Inset(_)) => "a safe-area inset",
             Some(StyleValue::Math(_)) => "a calculated length",
-            // The program below measures text with no typography rows.
-            _ if measures_text(&b) => "measurement typography",
+            // Standalone translation also lacks the session's text transformation.
+            _ if crate::style_selection::typography_style(&b)
+                || b.is_style(crate::vocab::StyleId::TextTransform) =>
+            {
+                "measurement typography"
+            }
             _ => continue,
         };
         return Err(format!("{resource} requires a Contract session; use boot"));
@@ -488,21 +516,14 @@ pub(super) fn scene<const SELECT: u32>(
 
 fn resolve_theme_literal(
     plan: &Plan,
+    binding: &BindingsRow,
     theme: Option<crate::ThemeLink>,
     value: exact_plan::Value,
 ) -> exact_plan::Value {
-    if let Some(theme) = theme {
-        if let Some(resolved) = value.as_str().and_then(|name| {
-            if theme.contextual {
-                (theme.colour)(plan, name)
-            } else {
-                crate::theme::fixed_literal(plan, name)
-            }
-        }) {
-            return exact_plan::Value::str(resolved);
-        }
+    match theme {
+        Some(t) => (t.themed)(plan, &[], Field::HostStyle(binding.id), value),
+        None => value,
     }
-    value
 }
 
 /// Parents precede children, with siblings in declared order on the validated plan.

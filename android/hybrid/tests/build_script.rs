@@ -510,10 +510,12 @@ trap 'rm -rf "$stage"' EXIT
 app_dir=$stage
 use_core=1
 has_ibc=0
+has_pan=0
 has_native_views=0
 has_local_calls=0
 has_color_scheme=0
 has_accent_color=0
+has_caret_color=0
 has_images=0
 has_fonts=0
 has_font_typography=0
@@ -525,12 +527,13 @@ has_tier2=0
 force_tier2=0
 has_markdown=0
 host_tool() {{ :; }}
-printf '%s\n' single_line_inputs=0 child_order=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 field_length=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
     touch "$stage/assets/fonts/Book.ttf"
 fi
+if [ "$3" = caret ]; then has_caret_color=1; fi
 {fonts}
 links=""
 stub_gestures=0
@@ -548,10 +551,36 @@ echo "$stub_gestures $rustflags"
     let plain = "material_backdrop=0";
     let glass = "material_backdrop=1";
     for (profile, assets, backdrop, expected) in [
-        ("release", "", plain, [true, true, true, false, false]),
-        ("host-dev", "", plain, [false; 5]),
-        ("release", "font", plain, [false, true, true, true, false]),
-        ("host-dev", "", glass, [false, false, false, false, true]),
+        (
+            "release",
+            "",
+            plain,
+            [true, true, true, false, false, false, false, false],
+        ),
+        (
+            "host-dev",
+            "",
+            plain,
+            [false, false, false, false, false, false, false, true],
+        ),
+        (
+            "release",
+            "font",
+            plain,
+            [false, true, true, true, false, false, false, false],
+        ),
+        (
+            "release",
+            "caret",
+            plain,
+            [true, true, true, false, false, true, true, false],
+        ),
+        (
+            "host-dev",
+            "",
+            glass,
+            [false, false, false, false, true, false, false, true],
+        ),
     ] {
         let out = select(profile, "text_root=1", "gestures=0", assets, backdrop);
         assert!(
@@ -567,6 +596,9 @@ echo "$stub_gestures $rustflags"
             "exact_no_gestures",
             "exact_typography",
             "exact_material_backdrop",
+            "exact_scene_admission",
+            "exact_caret_color",
+            "exact_field_length",
         ];
         assert_eq!(
             names.map(|name| flags.split_whitespace().any(|arg| arg == name)),

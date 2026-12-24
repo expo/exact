@@ -13,6 +13,7 @@ mod launch;
 pub mod links;
 mod links_desktop;
 mod links_optional;
+mod menu_titles;
 mod native_views;
 pub mod package;
 pub mod plist;
@@ -88,6 +89,8 @@ pub struct MacosAppConfig {
     pub version: String,
     pub build_number: String,
     pub minimum_os: String,
+    /// The manifest's language, and the development region of the bundle.
+    pub lang: String,
     pub start_url: String,
     pub window: WindowConfig,
     #[serde(default)]
@@ -108,6 +111,7 @@ pub struct MacosAppConfig {
     /// Ordered app-owned modules to start before opening a session.
     #[serde(default)]
     pub launch: Vec<String>,
+    pub tooltip_delays: [Option<u16>; 2],
     #[serde(default)]
     pub workspace: Option<WorkspaceConfig>,
     /// Suppress heuristic OTP AutoFill popup stalls on macOS fields unless an app opts out.
@@ -172,6 +176,9 @@ impl MacosAppConfig {
         config.rust_package = value["rust"]["module"]["package"]
             .as_str()
             .map(str::to_owned);
+        let tips = contract::TooltipSettings::from_manifest(&value)
+            .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
+        config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
         let app = &value["app"];
         let macos = &value["host"]["macos"];
         let field = |key: &str| app.get(key).unwrap_or_else(|| &value[key]);
@@ -182,6 +189,7 @@ impl MacosAppConfig {
             (field("version"), &mut config.version),
             (build_number, &mut config.build_number),
             (&macos["minimumOS"], &mut config.minimum_os),
+            (&value["lang"], &mut config.lang),
         ] {
             if let Some(text) = source.as_str().filter(|s| !s.trim().is_empty()) {
                 *target = text.to_owned();
@@ -260,6 +268,7 @@ impl MacosAppConfig {
             version: "1.0.0".to_owned(),
             build_number: "1".to_owned(),
             minimum_os: DEFAULT_MIN_OS.to_owned(),
+            lang: "en".to_owned(),
             start_url: "/".to_owned(),
             window: DEFAULT_WINDOW,
             accessory: false,
@@ -267,6 +276,7 @@ impl MacosAppConfig {
             rust_package: None,
             store_sources: Vec::new(),
             launch: Vec::new(),
+            tooltip_delays: [None; 2],
             workspace: None,
             worker_engine: default_worker_engine(),
             prewarm_reader: false,

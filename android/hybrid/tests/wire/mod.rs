@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+use exact_android::fields::CARET_COLOURED_BIT;
 use std::collections::{HashMap, HashSet};
 
 const MASK_GEOM: u8 = 1 << 0;
@@ -46,12 +47,14 @@ pub struct Node {
     pub reports_scroll_x: bool,
     pub requested_scroll: [Option<f32>; 2],
     pub snap_port: Option<(u8, u8, [f32; 4])>,
-    pub snap_area: Option<(u32, u8, u8, [f32; 4])>,
+    pub snap_area: Option<(u32, [u8; 2], u8, [f32; 4])>,
     pub ax_value: u32,
     pub clip: Option<[f32; 4]>,
     pub content_width: f32,
     pub content_height: f32,
     pub background: u32,
+    pub light_icons: Option<bool>,
+    pub shadow: Option<([f32; 4], u32)>,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -60,6 +63,7 @@ pub struct Node {
     pub text_color: u32,
     pub has_text_color: bool,
     pub text_flags: u8,
+    pub text_align: u8,
     pub letter_spacing: f32,
     pub max_lines: u32,
     pub pointer_none: bool,
@@ -74,6 +78,8 @@ pub struct Node {
     pub picker: Option<(u8, i32, i32)>,
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
+    pub caret_color: Option<u32>,
+    pub max_length: Option<u32>,
     pub field_hints: Option<exact_android::fields::DecodedFieldHints>,
 }
 
@@ -115,6 +121,23 @@ pub struct Mirror {
     pub dialogs: Option<exact_android::dialogs::DialogTail>,
     #[cfg(all(exact_native, exact_native_views))]
     pub native_views: Option<exact_android::native_views::NativeViewTail>,
+}
+
+pub(super) fn field_hints_len(bytes: &[u8]) -> usize {
+    let limit = matches!(bytes[0], 9 | 11 | 13 | 14);
+    let tag = if limit { bytes[0] - 8 } else { bytes[0] };
+    let words = &bytes[if limit { 5 } else { 1 }..];
+    let len = match tag {
+        0 => 0,
+        1 | 2 => 8,
+        3 | 7 => 24,
+        4 | 5 => 16,
+        6 => 32,
+        tag => panic!("unexpected field_hints tag {tag}"),
+    };
+    let caret = matches!(tag, 1 | 3 | 5 | 6)
+        && u32::from_le_bytes(words[..4].try_into().unwrap()) & CARET_COLOURED_BIT != 0;
+    bytes.len() - words.len() + len + if caret { 4 } else { 0 }
 }
 
 struct Reader<'a> {
@@ -257,8 +280,12 @@ impl Mirror {
                 node.requested_scroll = [4, 8].map(|bit| (geometry & bit != 0).then(|| r.f32()));
                 node.snap_port = (geometry & 32 != 0)
                     .then(|| (r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));
-                node.snap_area = (geometry & 64 != 0)
-                    .then(|| (r.u32(), r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));
+                node.snap_area = (geometry & 64 != 0).then(|| {
+                    let owner = r.u32();
+                    let align = [r.u8(), r.u8()];
+                    let stop = r.u8();
+                    (owner, align, stop, std::array::from_fn(|_| r.f32()))
+                });
                 if node.flags & exact_android::FLAG_AX_VALUED != 0 {
                     expected_valued.insert(id);
                 } else {
@@ -279,6 +306,7 @@ impl Mirror {
                 node.text_color = r.u32();
                 r.take(4 + 2 + 4);
                 let alignment = r.u8();
+                node.text_align = alignment & 0x7f;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
                 node.pointer_none = (node.text_flags & 32) != 0;
@@ -319,11 +347,35 @@ impl Mirror {
                 node.test_id = r.string();
                 node.image_url = r.string();
                 node.placeholder = r.string();
-                let has_hints = r.u8();
+                let mut has_hints = r.u8();
+                node.light_icons = match has_hints {
+                    0x40 | 0x41 => {
+                        let light = has_hints == 0x41;
+                        has_hints = r.u8();
+                        Some(light)
+                    }
+                    _ => None,
+                };
+                node.shadow = (has_hints == 0x80).then(|| {
+                    let shadow = (std::array::from_fn(|_| r.f32()), r.u32());
+                    has_hints = r.u8();
+                    shadow
+                });
+                let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
+                node.max_length = has_limit.then(|| r.u32());
+                if has_limit {
+                    has_hints -= 8;
+                }
                 node.picker = None;
+                node.caret_color = None;
                 node.field_hints = match has_hints {
                     0 | 4 => None,
-                    1 | 3 | 5 | 6 => Some(exact_android::fields::unpack_traits(r.u32(), r.u32())),
+                    1 | 3 | 5 | 6 => {
+                        let traits = r.u32();
+                        let hints = exact_android::fields::unpack_traits(traits, r.u32());
+                        node.caret_color = (traits & CARET_COLOURED_BIT != 0).then(|| r.u32());
+                        Some(hints)
+                    }
                     2 => {
                         node.picker = Some((has_hints, r.u32() as i32, r.u32() as i32));
                         None
@@ -475,6 +527,7 @@ impl Mirror {
                 let _id = r.u32();
                 let _flags = r.u32();
                 let _fit = r.u8();
+                let _volume_rate_position = [r.f32(), r.f32(), r.f32()];
                 let _src = r.string();
             }
         }

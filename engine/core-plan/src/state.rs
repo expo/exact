@@ -26,6 +26,8 @@ use list::forest::Payload;
 pub use list::WindowFeedback;
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
+#[cfg(exact_localized)]
+mod locale;
 mod mount;
 mod root_font;
 mod selection;
@@ -93,6 +95,8 @@ enum RegionChange {
 }
 #[derive(Default)]
 struct State {
+    #[cfg(exact_localized)]
+    locale: Option<Box<locale::Device>>,
     geometry: Option<Box<geometry::Samples>>,
     #[cfg(test)]
     force_whole: bool,
@@ -103,6 +107,7 @@ struct State {
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
     order_members: bool,
+    visit_inputs: Option<visits::Reader>,
     schedule: bool,
     mutation_start: usize,
     region: Option<MountedRegion>,
@@ -218,6 +223,7 @@ pub(crate) mod geometry;
 mod guards;
 #[cfg(not(exact_core_no_std))]
 pub mod hooks;
+pub(crate) mod visits;
 pub use guards::{RouteOps, TabGuardVerdict};
 pub(crate) mod rows;
 pub(crate) mod scheduled;
@@ -541,7 +547,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         payload: Option<Value>,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.dispatch_input(target, kind, payload, now, None)
+        self.dispatch_input(target, kind, payload, now, None, false)
+    }
+
+    /// A value captured while the editor still had marked text.
+    pub fn dispatch_marked(
+        &mut self,
+        target: SlotId,
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.dispatch_input(target, EventKind::Input, Some(value), now, None, true)
     }
 
     fn dispatch_input(
@@ -551,6 +567,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         payload: Option<Value>,
         now: Option<f64>,
         mouse: Option<&dyn Fn() -> Value>,
+        composing: bool,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         self.sampled(now, missing, |s| {
@@ -564,7 +581,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if input && args.len() + 1 == s.plan.action(action).params.len as usize {
                 if let Some(value) = args.last().filter(|v| v.is_str()) {
                     // A full value alone supplies neither a caret nor an insertion.
-                    args.push(crate::input_record(value, false, [0, 0], "none", "", None));
+                    args.push(crate::input_record(
+                        value,
+                        false,
+                        [0, 0],
+                        "none",
+                        "",
+                        None,
+                        composing,
+                    ));
                 }
             }
             s.invoke(action, &args, context, |_, _| Ok(()))
@@ -897,6 +922,8 @@ struct Prepared {
 
 #[derive(Default)]
 struct ActionIntents {
+    #[cfg(exact_localized)]
+    locale_override: Option<bool>,
     writes: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
@@ -1225,6 +1252,13 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         let Some((plan, _)) = self.allowed else {
             return Err(Trap::Malformed { pc });
         };
+        #[cfg(exact_localized)]
+        if plan.str(name) == "setLocale" {
+            let device = self.state.locale.as_ref().ok_or(Trap::Malformed { pc })?;
+            self.turn.locale_override =
+                Some(device.command(plan, &args, pc, &mut self.turn.writes)?);
+            return Ok(());
+        }
         self.turn.commands.push((plan.str(name).to_owned(), args));
         Ok(())
     }
@@ -1379,6 +1413,8 @@ fn eval(
 
 mod boot;
 use boot::launchable;
+#[cfg(not(exact_core_product))]
+pub use boot::DevelopmentLaunch;
 pub use boot::{boot_linked, boot_product, boot_selected, Admitted};
 
 /// Each distinct refusal is journaled once per commit.

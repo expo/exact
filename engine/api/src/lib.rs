@@ -119,7 +119,7 @@ pub trait Platform {
 }
 pub type Node = u32;
 /// Maximum UTF-8 bytes in a posted native keyboard record.
-#[cfg(exact_native)]
+#[cfg(any(exact_native, not(any(exact_core_no_std, exact_core_product))))]
 pub const MAX_NATIVE_KEY_BYTES: usize = 256;
 
 /// Commit-drained outbound window intent emitted by a session (`LLP 1212.000` D3/D4).
@@ -227,6 +227,12 @@ pub enum Event {
         x: f32,
         y: f32,
         modifiers: u8,
+    },
+    /// A complete key press addressed to the focused control in an authored test.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Key {
+        node: Node,
+        key: String,
     },
     /// Reveal a mounted target in an authored test without activating it.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -869,6 +875,22 @@ pub struct ClockStep {
 pub struct ShownIdentity {
     #[doc(hidden)]
     pub construction: Construction,
+}
+
+impl Event {
+    /// An editor value waiting for the engine, including a provisional IME edit.
+    pub fn text_edit_node(&self) -> Option<Node> {
+        match self {
+            Self::Text { node, .. } => Some(*node),
+            #[cfg(exact_native)]
+            Self::Native {
+                target,
+                kind: exact_scene::NativeEvent::MarkedInput,
+                ..
+            } => Some(target.node),
+            _ => None,
+        }
+    }
 }
 
 /// Input posted by the trusted host against a displayed target.
