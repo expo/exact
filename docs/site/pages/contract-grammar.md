@@ -1340,8 +1340,9 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. |
-| `error` | `image`, `video`, `audio` | `message: string` | iOS, macOS, Android and Linux on an `image`. Web on a `video` or `audio`. |
-| `loadedmetadata`, `canplay`, `play`, `playing`, `pause`, `waiting`, `ended`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
+| `error` | `image`, `video`, `audio` | `message: string` | iOS, macOS, Android and Linux on an `image`. Web on a `video` or `audio`. iOS on an `audio`. |
+| `play`, `pause`, `ended` | `video`, `audio` | | Web. iOS on an `audio`. |
+| `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number` | Web |
 | `durationchange` | `video`, `audio` | `duration: number` | Web |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |

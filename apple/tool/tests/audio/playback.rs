@@ -1,13 +1,24 @@
 use super::{check_simulator_probe, fs, repo_root};
 
-#[test]
-fn foreground_audio_loops_pauses_and_releases_on_retirement() {
+/// The player and its view, without the scene that configures them.
+fn player() -> String {
     let (view, _) = include_str!("../../../video/Audio.swift")
         .split_once("extension SessionView {")
         .unwrap();
+    let player = include_str!("../../../video/AudioPlayer.swift");
+    format!("enum SceneNativeEvent {{ case play, pause, ended, mediaerror }}\n{player}\n{view}")
+}
+
+#[test]
+fn foreground_audio_loops_pauses_and_releases_on_retirement() {
+    let view = player();
     let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
     let probe = include_str!("../AudioPlayback.swift");
-    let policy = exact_apple_tool::admit::Playback::default().swift();
+    let policy = exact_apple_tool::admit::Playback {
+        audio_reports: true,
+        ..Default::default()
+    }
+    .swift();
     check_simulator_probe(
         &format!("{policy}{view}\n{files}\n{probe}"),
         "audio playback passed",
@@ -49,16 +60,14 @@ fn foreground_audio_symbols_are_absent_from_hello() {
 fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     let policy = exact_apple_tool::admit::Playback {
         audio: true,
+        audio_reports: false,
         video_policy: true,
         background: true,
         exclusive: true,
     }
     .swift();
     let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
-    let audio = include_str!("../../../video/Audio.swift")
-        .split_once("extension SessionView {")
-        .unwrap()
-        .0;
+    let audio = player();
     let video = include_str!("../../../video/VideoView.swift")
         .split_once("extension SessionView {")
         .unwrap()

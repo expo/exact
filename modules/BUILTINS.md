@@ -482,8 +482,31 @@ iOS, macOS and Android, except that iOS and macOS accept the literal
 
 The `audio` element plays sound on the web and in standalone iOS apps.
 On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume` and
-`playbackRate`. Omit event handlers and either omit `controls` or set it
-to the literal `false`.
+`playbackRate`, and handle `play`, `pause`, `ended` and `error`. Either
+omit `controls` or set it to the literal `false`.
+
+iOS pauses the player when headphones come off, during a call and when
+another app takes over the sound. `pause` then fires, as it does after
+your own `paused=true`. Handle it so that the button shows Play:
+
+```contract
+component App:
+  state paused = true
+  action toggle:
+    paused = !paused
+  action halted:
+    paused = true
+  view:
+    column:
+      audio "assets/chapter.mp3" paused=paused pause=halted ended=halted
+      button (paused ? "Play" : "Pause") press=toggle
+```
+
+After such a pause the app stays silent until `paused` goes from `true` to
+`false`. Coming back to the app, a new speed or a new `src` does not start
+the sound. Without a `pause` handler, the listener presses Pause and then
+Play. Leaving the app is different: `pause` does not fire, and the sound
+goes on when the listener returns.
 
 ### Keep listening in the background on iOS
 

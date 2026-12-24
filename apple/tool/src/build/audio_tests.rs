@@ -126,12 +126,9 @@ fn foreground_audio_agrees_at_check_and_build() {
         ("controls=off", false),
         ("currentTime=1", false),
         ("preload=\"auto\"", false),
-        ("ended=finish", false),
-        ("play=finish", false),
+        ("play=finish pause=finish ended=finish error=failed", true),
         ("playing=finish", false),
-        ("pause=finish", false),
         ("timeupdate=tick", false),
-        ("error=failed", false),
     ] {
         let plan = contract::compile(&format!(
             r#"component App
@@ -164,6 +161,13 @@ fn foreground_audio_agrees_at_check_and_build() {
             assert!(admission.missing.contains_key("node.Audio"));
         }
     }
+    for event in ["play", "pause", "ended", "error"] {
+        let plan = contract::compile(&format!(
+            "component App\n  state off = false\n  action finish\n    off = true\n  view\n    video \"assets/clip.mp4\" {event}=finish\n"
+        ))
+        .unwrap();
+        assert!(crate::admit_ios_plan(&plan, dir.path(), false).is_err(), "{event}");
+    }
     let plan =
         contract::compile("component App\n  view\n    audio \"app:/assets/song.mp3\"\n").unwrap();
     let mut own = Selected::of(&BuildAction::Link);
@@ -193,12 +197,14 @@ fn only_audio_products_link_the_audio_row_and_player() {
         contract::compile("component App\n  view\n    audio \"assets/song.mp3\"\n").unwrap();
     let video =
         contract::compile("component App\n  view\n    video \"assets/demo.mp4\"\n").unwrap();
+    let heard = contract::compile("component App\n  state off = true\n  action halted\n    off = true\n  view\n    audio \"assets/song.mp3\" pause=halted\n").unwrap();
     let mixed = contract::compile("component App\n  view\n    column\n      audio \"assets/song.mp3\"\n      video \"assets/demo.mp4\" controls=true\n").unwrap();
-    for (plan, sound, picture) in [
-        (&hello, false, false),
-        (&audio, true, false),
-        (&video, false, true),
-        (&mixed, true, true),
+    for (plan, sound, picture, events) in [
+        (&hello, false, false, false),
+        (&audio, true, false, false),
+        (&heard, true, false, true),
+        (&video, false, true, false),
+        (&mixed, true, true, false),
     ] {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(plan, &serde_json::Value::Null, true)
@@ -225,6 +231,9 @@ fn only_audio_products_link_the_audio_row_and_player() {
         assert_eq!(core_archive_recipe("out", &archive, None).is_err(), sound);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("exact_audio")), sound);
+        let reports = args.iter().any(|a| a.contains("exact_audio_reports"));
+        assert_eq!(reports, events);
+        assert_eq!(swift.contains("audioReports = true"), events);
         assert!(!args.iter().any(|a| a.contains("exact_video_policy")));
         assert_eq!(swift.contains("enum MediaPlayback"), sound || picture);
         assert_eq!(

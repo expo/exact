@@ -9,8 +9,8 @@ impl crate::admit::Playback {
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background;
-        format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n}}\n",
-            self.background, !self.exclusive, video_policy)
+        format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports)
     }
 }
 
@@ -235,6 +235,7 @@ pub(super) fn select_opt_in_hosts(
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
     sources.swift(own.config.playback.audio, "video/Audio");
+    sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(video, "video/VideoView");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);

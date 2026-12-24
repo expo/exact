@@ -1083,11 +1083,25 @@ pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
 }
 
+/// The handler key of an event that only the UIKit audio player reports.
+pub(crate) fn player_event(event: EventKind) -> Option<&'static str> {
+    Some(match event {
+        EventKind::Play => "handlers.event.play",
+        EventKind::Pause => "handlers.event.pause",
+        EventKind::Ended => "handlers.event.ended",
+        _ => return None,
+    })
+}
+
 /// Only a per-app UIKit archive can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
     use crate::vocab::PropId::*;
     cfg!(any(exact_audio, not(target_os = "ios")))
-        && node.handlers.is_empty()
+        && node
+            .handlers
+            .iter()
+            .map(|id| plan.handler(id).event)
+            .all(|event| event == EventKind::Error || player_event(event).is_some())
         && node_bindings(plan, node).all(|b| {
             b.kind != BindingKind::Prop
                 || match crate::vocab::PropId::from_wire(b.id) {

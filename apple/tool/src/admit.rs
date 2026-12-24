@@ -258,6 +258,8 @@ pub(crate) fn fresh_entry(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Playback {
     pub audio: bool,
+    /// An audio handler, which needs the player's reports.
+    pub audio_reports: bool,
     pub video_policy: bool,
     pub background: bool,
     pub exclusive: bool,
@@ -286,7 +288,7 @@ pub(crate) fn playback(
                 && !exact_core_plan::native_tables::foreground_audio(plan, &n)
         })
     {
-        return Err(("node.Audio", "Use audio without controls or handlers. Bind src, paused, autoplay, loop, muted, volume or playbackRate."));
+        return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume or playbackRate, and handle play, pause, ended or error."));
     }
     let continues = policy.is_some()
         && plan.nodes.iter().enumerate().any(|(i, node)| {
@@ -302,6 +304,10 @@ pub(crate) fn playback(
     }
     Ok(Playback {
         audio: audio.is_some(),
+        audio_reports: plan
+            .nodes
+            .iter()
+            .any(|n| !n.handlers.is_empty() && exact_core_plan::native_tables::is_audio(plan, &n)),
         video_policy: policy.is_some(),
         background,
         exclusive: mode && session == Some("playback"),
