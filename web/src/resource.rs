@@ -119,7 +119,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::projection::nodes::controlled(plan)
             && (!plan.resources.is_empty()
                 || (!plan.handlers.is_empty() || !plan.timers.is_empty())
-                    && !crate::active::admits_text_plan(plan))
+                    && !crate::control::admits_text_plan(plan))
         || crate::commands::enabled(plan)
         || plan
             .view_handlers()
@@ -161,7 +161,7 @@ fn transactional_fact(plan: &Plan) -> bool {
     // Components, mutations and page requests need turns without scanning command roots.
     independent_turns(plan)
         || crate::height_drag::releases(plan)
-        || plan.facts.local_style_turn()
+        || plan.facts.local_turn()
         || crate::window_mode::enabled(plan)
         || extended_events(plan)
         // A live page without turns gets the resource script, which has no writer for a control.
@@ -199,9 +199,14 @@ pub(crate) fn row_key(key: &exact_plan::Value) -> String {
     }
 }
 
-/// The standalone resource patcher finds published elements by key on its first render.
+/// The patcher of a page without a session finds published elements by key on its first render.
 pub(crate) fn adopts_by_key(plan: &Plan, development: bool) -> bool {
-    !(development || crate::routes::enabled(plan) || transactional(plan))
+    let session = if crate::routes::enabled(plan) {
+        crate::routes::stateful(plan)
+    } else {
+        transactional(plan)
+    };
+    !(development || session)
 }
 
 /// The patcher matches siblings by key. Only an intervening element gives a list its own scope.

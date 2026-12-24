@@ -166,6 +166,11 @@ class PackHost(unittest.TestCase):
             pack.stage_mac_sources(core)
             for name in ["modules/apple-runtime/ExactSDK.swift", "host/macos/swift/SessionView.swift",
                          "apple/include/Session.h", "apple/swift/Clock.c",
+                         "modules/packages/in-app-browser/swift/Browser.swift",
+                         "modules/packages/media/swift/RecordingProvider.swift",
+                         "modules/packages/media/swift/RecordingLevel.swift",
+                         "modules/packages/notifications/swift/PushOnly.swift",
+                         "modules/packages/translation/swift/Prepare.swift",
                          "apple/image-pipeline/ExactAppFiles.swift"]:
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
             self.assertFalse(list(core.rglob("*.rs")))
@@ -181,7 +186,8 @@ class PackHost(unittest.TestCase):
             (kit / "recipe").write_text("a" * 64)
             pack.stage_android(core, kit, "expected")
             self.assertEqual((core / "bin/android/contract").read_text(), "contract")
-            for name in ("android/hybrid/build.sh", "android/hybrid/compile/ExactProtocol.kt",
+            for name in ("android/hybrid/build.sh", "android/hybrid/kotlin.sh",
+                         "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
             self.assertFalse(list(core.rglob("debug.keystore")))

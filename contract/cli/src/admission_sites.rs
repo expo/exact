@@ -39,6 +39,17 @@ pub fn binding_declarations(
     uses
 }
 
+#[path = "press_detail.rs"]
+mod press_detail;
+
+pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
+        id: "lower-reorder-collection",
+        message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
+        span,
+    }.into())
+}
+
 impl SourceMap {
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
@@ -59,16 +70,23 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
+            errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
             ));
         }
+        if let Some(error) = sites
+            .list_action
+            .and_then(|span| crate::module_targets::list_action_refusal(target, span))
+        {
+            errors.push(error);
+        }
         if target == "web" {
-            return errors
-                .pop()
-                .map_or(Ok(()), |error| Err(vec![self.sources.resolve(error)]));
+            return self.resolve_refusals(errors);
         }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
@@ -129,11 +147,26 @@ impl SourceMap {
                 ),
             ));
         }
-        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
+        if sites.mouse_detail.is_some() && matches!(target, "ios" | "android") {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            if let Some((node, kind)) =
+                press_detail::unsupported(plan, &sites.mouse_detail_actions, target)
+            {
+                errors.push(refusal(
+                    "mouse-detail-target", sites.nodes[node].span,
+                    format!("On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page."),
+                ));
+            }
+        }
+        let counts = matches!(target, "macos" | "ios" | "android");
+        if let Some(span) = sites.mouse_detail.filter(|_| !counts) {
             errors.push(refusal(
                 "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
             ));
+        }
+        if let Some(span) = sites.section_reorder {
+            errors.extend(section_reorder_error(target, span));
         }
         if let Some(span) = sites.interest.filter(|_| target != "macos") {
             errors.push(refusal(
@@ -191,6 +224,10 @@ impl SourceMap {
                 }
             }
         }
+        self.resolve_refusals(errors)
+    }
+
+    fn resolve_refusals(&self, errors: Vec<CompileError>) -> Result<(), Vec<CompileError>> {
         if errors.is_empty() {
             Ok(())
         } else {

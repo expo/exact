@@ -23,6 +23,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
+- **Loose plans.** The runner uses the same admission for `--check` and launch.
 - **Display stills.** The optional `screen-capture` link exposes
   [the Windows provider](../modules/packages/screen-capture/src/capture.rs)
   to Rust hosts under LLP 1172.008.000. Before arming a capture action,
@@ -139,10 +140,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   use. Decode them with the [static decoder](../host/linux/api/src/images.rs)
   and bound the longer side to 1,024 pixels. Give pictures workers of
   their own, since a full queue refuses a data read. Request a source
-  once while it stays mounted. Keep 32 MiB of decoded pictures for
+  once while it stays mounted. A completed picture wakes the window
+  even when the app has no data reads. Keep 32 MiB of decoded pictures for
   sources that return, and wait ten seconds before retrying a failure.
   A window's own picture provider takes precedence. [Check](../host/windows/tests/web_pictures.rs)
   the wake, a return, a broken file and a refused address.
+  [Check the window notifier](../host/windows/src/tests.rs) with no data reads or platform events.
 - **Drag and drop.** Inspect the decoded plan with the same
   [transfer check](../engine/core-plan/src/native_tables.rs) as
   LLP 1231.000 D21. Refuse drag sources, drop targets, spring loading
@@ -5666,6 +5669,20 @@ to the window so moving a clip leaves the glyph origin unchanged.
 Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
+
+Draw the backgrounds of inline text before drawing the paragraph. Translate
+each displayed byte range to UTF-16 units. Ask the same DirectWrite layout
+for the boxes on each line and in each writing direction. Reuse the layout
+when only the background moves
+(`seeded_a_moving_mark_reuses_its_layout_and_mixed_ink_stays_out`).
+Recompute the fills in the current scheme and submit them before the glyphs
+in the same clip. The display joins the runs once. The painter gives each
+run its own face and ink, and caches the layout only when every run has the
+paragraph's. Check the glyphs against a plain label after moving the
+highlight (`seeded_directwrite_repaints_ranges_on_cached_text`). Compare
+each marked segment to individual character positions after an emoji,
+across a direction change and on wrapped lines
+(`seeded_directwrite_marks_each_visual_segment_after_an_emoji`).
 
 For the optional [Markdown reader](../host/windows/src/labels/markdown.rs),
 select just the Markdown scene table and run record from LLP 1186.005
