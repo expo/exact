@@ -388,7 +388,8 @@ internal fun testTranslucentLayers() {
     var layer = emptyList<Float>()
     val canvas = object : Canvas() {
         override fun saveLayerAlpha(left: Float, top: Float, right: Float, bottom: Float, alpha: Int): Int {
-            layer = listOf(left, top, right, bottom)
+            // A list tells -0 from 0, and a layer does not.
+            layer = listOf(left, top, right, bottom).map { it + 0f }
             return 0
         }
     }
