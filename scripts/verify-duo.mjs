@@ -172,7 +172,7 @@ const diagnosticTail = (stderr, maxLines = 8, maxChars = 800) => {
 
 /** The leg: `{ device, runs, failed, notes }`, with `error` where it ended early, or `{ why }` there is no Duo to read. `drive`
  *  opens the first screen, then runs the tests: it calls `atScreen(s, name, skip)` on each screen (`skip`: why it is not read, if
- *  it is not), and `atResult` with each test that failed only here, or null. */
+ *  it is not), and `atResult(file, test)` for each result. */
 export async function duoLeg({
   pick, app, dir, phoneUdid, remember = false, chosen: preChosen = null,
   check, drive, announce = true,
@@ -237,7 +237,10 @@ export async function duoLeg({
           out.notes.push(...notes.map((note) => `${name}: ${note}`));
           if (!atClosed) await start().catch(ended);
         },
-        atResult: (failed) => { if (failed) out.failed.push(failed); },
+        atResult: (file, { name, index, failures, skipped }) => {
+          if (skipped) out.notes.push(`${file}: skipped ${JSON.stringify(name)} (${skipped})`);
+          else if (failures.length) out.failed.push({ name, file, index, failures });
+        },
       });
     } catch (e) { out.error ??= firstLine(e); }
     if (said === undefined) delete process.env.EXACT_SIM; else process.env.EXACT_SIM = said;
@@ -344,7 +347,7 @@ async function workerMain(argv) {
       const label = rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : file;
       await runTests({ host: 'ios', file, app: cfg.appSelector, storage: `verify-duo${i}`, replayShots: resolve(cfg.shots, 'duo', String(i)), chrome: 'platform', ...(cfg.touch ? { touch: cfg.touch } : {}),
         atEnd: (t, { name, failures }) => atScreen(t, name, failures.length ? null : undefined),
-        atResult: (t) => atResult(t.failures.length ? { name: t.name, file: label, index: t.index, failures: t.failures } : null) });
+        atResult: (t) => atResult(label, t) });
     }
   };
   const duo = await duoLeg({ chosen: cfg.chosen, check, drive, announce: false });

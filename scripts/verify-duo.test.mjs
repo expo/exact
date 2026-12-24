@@ -4,12 +4,33 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { matchSimulatorQuery } from '../host/apple/devices.mjs';
-import { report } from './verify.mjs';
+import { additionalDuoFailures, report } from './verify.mjs';
+import { testUnlaunched } from './agent-test.mjs';
 import { chooseDuo, duoLeg, isDuoCandidate, readPoses, rememberDuo, resolveDuoChoice } from './verify-duo.mjs';
 
 const duo = (name, state = 'Shutdown', runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4') =>
   ({ udid: `U-${name}`, name, state, runtime, type: 'iPhone-Duo' });
 const phone = { udid: 'U-pro', name: 'iPhone 18 Pro', state: 'Booted', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2', type: 'iPhone-18-Pro' };
+
+test('a landscape tab test can target the phone or the Duo without excluding shared cases', () => {
+  const cases = [['iphone'], ['ios'], ['duo'], undefined, ['web', 'iphone']];
+  const select = (device, host = 'ios') => cases.map((hosts, index) =>
+    testUnlaunched({ name: 'landscape tabs', hosts, index, steps: [] }, host, () => device));
+  const skipped = (index) => ({ name: 'landscape tabs', index, failures: [], notes: [], skipped: `on ${cases[index].join(', ')}` });
+  expect(select(duo('renamed'))).toEqual([skipped(0), null, null, null, skipped(4)]);
+  expect(select(phone)).toEqual([null, null, skipped(2), null, null]);
+  expect(select({ model: 'iPhone Duo' })).toEqual(select(duo('renamed')));
+  expect(select({ model: 'iPhone 17' })).toEqual(select(phone));
+  expect(select({ type: 'iPad-Pro' })).toEqual([skipped(0), null, skipped(2), null, skipped(4)]);
+  expect(select(null, 'web')).toEqual([skipped(0), skipped(1), skipped(2), null, null]);
+});
+
+test('a Duo failure counts when the phone skipped that test, and a shared failure counts once', () => {
+  const shared = { file: 'layout.test.contract', index: 0, name: 'tabs', failures: ['missing tab list'] };
+  const rail = { ...shared, index: 1, failures: ['missing rail'] };
+  const phoneResults = [shared, { ...rail, failures: [], skipped: 'on duo' }];
+  expect(additionalDuoFailures([shared, rail], phoneResults)).toEqual([rail]);
+});
 
 test('the Duo: explicit pick, remembered .exact/duo, sole booted, or sole available; never guesses among several', () => {
   // Sole booted beats shut-down siblings.
@@ -110,13 +131,19 @@ test('duoLeg uses actual boot outcome for headless default, preserves .exact/sim
       }),
       hingeFactory: () => () => {},
       shutdown: () => { shutdowns++; },
-      drive: async () => { seenShow = process.env.EXACT_SHOW_SIMULATOR; },
+      drive: async ({ atResult }) => {
+        seenShow = process.env.EXACT_SHOW_SIMULATOR;
+        atResult('layout.test.contract', { name: 'tabs', index: 0, failures: [], skipped: 'on iphone' });
+        atResult('layout.test.contract', { name: 'tabs', index: 1, failures: ['missing rail'] });
+      },
       check: async () => ({}),
     });
     expect(bootExactUdid).toBe(true);
     expect(seenShow).toBe('0');
     expect(shutdowns).toBe(1);
     expect(res.error).toBeUndefined();
+    expect(res.notes).toContain('layout.test.contract: skipped "tabs" (on iphone)');
+    expect(res.failed).toEqual([{ file: 'layout.test.contract', name: 'tabs', index: 1, failures: ['missing rail'] }]);
     expect(res.notes).toContain("Duo's keyboard setting was not put back: defaults write failed");
     expect(readFileSync(simChoice, 'utf8')).toBe('U-Duo\n');
     expect(process.env.EXACT_SHOW_SIMULATOR).toBeUndefined();

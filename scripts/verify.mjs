@@ -643,7 +643,7 @@ async function tests(host, app, shots, running, selectedFiles = null, { baseline
       });
       out.passed += r.passed; out.failed += r.failed;
       // A failure the test did not arrange is a finding (LLP 1146 D4): `runTests` says it in a note.
-      out.results.push(...r.results.map(({ name, index, failures, notes = [], end, store, shots }) => ({ name, index, file: label, failures, unarranged: notes.filter((n) => n.startsWith('unarranged: ')).map((n) => n.slice(12)), ...(shots ? { shots } : {}), ...(end ? { end } : {}), ...(store ? { store } : {}) })));
+      out.results.push(...r.results.map(({ name, index, failures, skipped, notes = [], end, store, shots }) => ({ name, index, file: label, failures, skipped, unarranged: notes.filter((n) => n.startsWith('unarranged: ')).map((n) => n.slice(12)), ...(shots ? { shots } : {}), ...(end ? { end } : {}), ...(store ? { store } : {}) })));
     } catch (e) { errors.push(files.length > 1 ? `${label}: ${e.message}` : e.message); }
   }
   return errors.length ? { ...out, error: errors.join('\n') } : out;
@@ -688,9 +688,15 @@ export function tourNews(visited, toured) {
   return toured.map((l) => ({ ...l, lines: l.lines.filter((line) => !said.has(key(line))) }));
 }
 
-/** `verify ios` on an iPhone Duo (verify-duo.mjs): the first screen and the tests' ends, in each pose. `passed` names the
- * tests that passed on the other simulator, by file and place; one that fails here is the leg's `failed`. */
-async function onDuo(app, { pick, remember = false, chosen = null, phoneUdid = null, shots, running, freshServer, passed, selectedFiles = null, touch }) {
+// The same test can fail on both devices. A skip on the phone leaves the Duo responsible for the result.
+export function additionalDuoFailures(duoFailures, phoneResults) {
+  const key = (t) => `${t.file} ${t.index}`;
+  const failed = new Set(phoneResults.filter(t => t.failures.length).map(key));
+  return duoFailures.filter(t => !failed.has(key(t)));
+}
+
+/** `verify ios` on an iPhone Duo (verify-duo.mjs): the first screen and the tests' ends, in each pose. */
+async function onDuo(app, { pick, remember = false, chosen = null, phoneUdid = null, shots, running, freshServer, selectedFiles = null, touch }) {
   const [{ open }, { runTests }, { checkOp }, { authoredTests }] = await Promise.all([import('./agent.mjs'), import('./agent-test.mjs'), import('./agent-check.mjs'), import('./app.mjs')]);
   const check = async (s, screen, pose) => {
     if (systemAlert(await s.state())) throw new Error('a system alert is up');
@@ -709,7 +715,7 @@ async function onDuo(app, { pick, remember = false, chosen = null, phoneUdid = n
       const label = testLabel(app.dir, file);
       await runTests({ host: 'ios', file, app: app.selector, running, storage: `verify-duo${i}`, replayShots: resolve(shots, 'duo', String(i)), ...hostOpen('ios', app, touch),
         atEnd: (t, { name, failures }) => atScreen(t, name, failures.length ? null : undefined),
-        atResult: (t) => atResult(t.failures.length && passed.has(`${label} ${t.index}`) ? { name: t.name, file: label, failures: t.failures } : null) });
+        atResult: (t) => atResult(label, t) });
     }
   };
   return duoLeg({ pick, app: app.id, dir: app.dir, phoneUdid, remember, chosen, check, drive });
@@ -933,7 +939,8 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
   }
   if (tested?.results && !(tested.error && !tested.results.length)) {
     failedTests = tested.failed;
-    out.push(`tests: ${tested.passed} passed, ${tested.failed} failed`);
+    const skipped = tested.results.filter(t => t.skipped).length;
+    out.push(`tests: ${tested.passed} passed, ${tested.failed} failed${skipped ? `, ${skipped} skipped` : ''}`);
     for (const t of tested.results) for (const f of t.failures) out.push(`  FAIL "${t.name}": ${firstLine(f).replace(`${t.name}: `, '')}`);
     const unarranged = tested.results.flatMap((t) => (t.unarranged ?? []).map((u) => `  "${t.name}": ${u}`));
     if (unarranged.length) {
@@ -1282,11 +1289,7 @@ async function deviceMain(argv, emitJSON, declined, ended) {
     }
     // Restore Phone-leg AX and content_size and wait for any parallel Duo leg to shut down before measuring scroll feel.
     await releasePhoneLeg();
-    const passed = new Set(results.filter((t) => !t.failures.length).map((t) => `${t.file} ${t.index}`));
-    if (parallelDuo) {
-      duo = await parallelDuo.promise;
-      if (duo?.failed) duo.failed = duo.failed.filter((t) => passed.has(`${t.file} ${t.index}`));
-    }
+    if (parallelDuo) duo = await parallelDuo.promise;
     // The tour uses the same per-test server restarts as the main test pass.
     if (running && host === 'web') { serverHealth(); toured = await largeTour(app, running, selectedFiles); serverHealth(); }
     if (host === 'ios' && firsts.some((runs) => runs.tall)) {
@@ -1305,9 +1308,10 @@ async function deviceMain(argv, emitJSON, declined, ended) {
       serverHealth();
     }
     if (wantsDuo && !parallelDuo) {
-      duo = await onDuo(app, { pick: duoPick, remember: Boolean(duoFlag), chosen: resolvedDuo, phoneUdid: phoneUdid ?? firsts.find((runs) => runs.udid)?.udid ?? null, shots, running, freshServer, passed, selectedFiles, touch });
+      duo = await onDuo(app, { pick: duoPick, remember: Boolean(duoFlag), chosen: resolvedDuo, phoneUdid: phoneUdid ?? firsts.find((runs) => runs.udid)?.udid ?? null, shots, running, freshServer, selectedFiles, touch });
       serverHealth();
     }
+    if (duo?.failed?.length) duo.failed = additionalDuoFailures(duo.failed, results);
     if (host === 'windows') {
       if (running) await freshServer();
       desktop = await desktopShot(app, shots);
@@ -1359,7 +1363,7 @@ async function deviceMain(argv, emitJSON, declined, ended) {
   if (r.full.length) writeFileSync(findingsFile, r.full.join('\n') + '\n'); else rmSync(findingsFile, { force: true });
   if (!scoped) writeFileSync(resolve(verifyRoot, 'last.json'), JSON.stringify({ ...lastRuns(app), [host]: Date.now() - started }) + '\n');
   if (json) {
-    const testsOut = tested?.results ? { ...tested, results: results.map(({ name, file, failures, end }) => ({ name, file, failures, ...(end?.shot && existsSync(end.shot) ? { shot: end.shot } : {}), ...(end?.error ? { endError: end.error } : {}) })) } : tested;
+    const testsOut = tested?.results ? { ...tested, results: results.map(({ name, file, failures, skipped, end }) => ({ name, file, failures, skipped, ...(end?.shot && existsSync(end.shot) ? { shot: end.shot } : {}), ...(end?.error ? { endError: end.error } : {}) })) } : tested;
     const relaunchOut = relaunched && (({ runs, large, ...rest }) => rest)(relaunched);
     emitJSON({ host, ...(partial ? { partial: true, files: partial } : {}), ...(scoped ? { scoped: { ...(partial ? { files: partial } : {}), ...(scopedDuo ? { duo: 'none' } : {}) } } : {}), built: built && { ms: built.ms, said: built.said ?? [], warnings: built.warnings }, compiler, ...(serverSaid ? { server: serverSaid } : {}), refused: refusedList, tests: testsOut, checks, ax: axReads, ...(axRestoreError ? { axError: axRestoreError } : {}), reloads, large, fixed, launch: launchNote, relaunch: relaunchOut, ...(scrolled ? { scrolling: scrollingOut(scrolled) } : {}), ...(desktop ? { window: desktop } : {}), ...(duo ? { duo } : {}), screenshots: kept, problems: r.problems, axUnread: r.axUnread, exit: r.exit, ms: Date.now() - started });
   } else { say(r.lines.slice(0, -1)); ended(r.lines.at(-1)); }
