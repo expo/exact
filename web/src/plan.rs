@@ -455,6 +455,7 @@ pub(crate) struct Facts {
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) page_in_flow: OnceCell<bool>,
+    pub(crate) pane_frames: OnceCell<bool>,
     pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,

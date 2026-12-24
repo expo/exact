@@ -489,6 +489,33 @@ export function declaredSplitTests({ test, afterAll }) {
     });
   }
 
+  regressionTest('fixed-tab', 900, 'ends a resize when the next tab has a fixed list', async (page, url, errors) => {
+    await page.goto(url.href);
+    const list = page.locator('#panel-one').getByTestId('press');
+    const width = async () => (await list.boundingBox()).width;
+    await page.getByRole('button', { name: 'Two' }).focus();
+    const { x, y, width: grip, height } = await page.getByRole('separator').boundingBox();
+    const start = x + grip / 2;
+    const end = start + 380 - await width();
+    await page.mouse.move(start, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(end, y + height / 2);
+    assert.equal(await width(), 380);
+    await page.keyboard.press('Enter');
+    await frames(page);
+    assert.equal((await page.locator('#panel-two').boundingBox()).width, 492);
+    await page.mouse.move(end, y + height / 2 + 20);
+    await page.mouse.up();
+    const remaining = await page.locator('[role=separator]').count();
+    await press(page, 'One');
+    assert.equal(await width(), 380, 'the narrow panel cannot clamp the previous drag');
+    assert.equal(remaining, 0);
+    await page.reload();
+    await frames(page);
+    assert.equal(await width(), 380, 'the saved width survives a reload');
+    assert.deepEqual(errors, []);
+  }, engines);
+
   regressionTest('flat-tabs', 900, `releases the list of the tab it leaves`, async (page, url) => {
     await page.goto(url.href);
     const lists = () => page.getByTestId('press').evaluateAll(nodes => nodes.map(node =>
@@ -636,7 +663,7 @@ export function declaredSplitTests({ test, afterAll }) {
   function paneReaders(profile, seed) {
     return withPage('chromium', 900, async (page, errors) => {
       const server = serve('readers-' + profile + (seed ?? ''), join(root, profile), seed === 'focus'
-        ? html => once(html, /node=(?:routeHeading\(r\)|routeHeading\(\)\|\|routeHeading\(r,true\));/,
+        ? html => once(html, /node=(?:Array\.from\([^;]*?\)\.find\(routeVisible\)|routeHeading\([^;]*?\)\|\|routeHeading\(''\));/,
           "node=r.querySelector('[data-route-list] [data-testid=list-heading]');if(!routeVisible(node))throw Error('seed requires the shown list heading');")
         : seed === 'head' ? html => once(html, "n.closest('[data-route-top=false],[inert]:not([data-route-top])')",
           "n.closest('[inert]')") : undefined);

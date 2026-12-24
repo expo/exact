@@ -37,7 +37,7 @@ pub(crate) fn covered_inert(plan: &Plan) -> bool {
 
 /// Whether a node is a page of a stack. The view's first element, whose key reads the router, is
 /// the box around all pages.
-pub(crate) fn is_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+fn is_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     use exact_plan::{Opcode, SlotsId};
     let key = crate::plan::first_prop(plan, node, exact_kernel_style::PropId::NavigationKey);
     key.is_some_and(|key| {
@@ -48,6 +48,13 @@ pub(crate) fn is_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
                     op.op == Opcode::LoadSlot && plan.router == Some(SlotsId(op.args[0] as u32))
                 }))
     })
+}
+
+/// Whether a document without a split marks this page where it shows it. A covered page always
+/// has the mark.
+pub(crate) fn marks_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    crate::routes::joined(plan)
+        && (plan_has_tabpanel(plan) || page_in_flow(plan) && is_page(plan, node))
 }
 
 /// Whether a page that another can cover, or the tab panel around it, stands in the flow. An
