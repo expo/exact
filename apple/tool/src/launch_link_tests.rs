@@ -806,11 +806,44 @@ fn recording_control_requires_background_audio_and_a_collectible_take() {
         );
     }
     fs::write(path, valid.to_string()).unwrap();
+    assert!(resident::admit_manifest(app.path())
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("controls"));
     let silent = contract::compile("component App:\n  view:\n    text \"Silent\"\n").unwrap();
     let errors = crate::admit_ios_plan(&silent, app.path(), false).unwrap_err();
     assert!(errors
         .iter()
         .any(|e| e.message.contains("stopAudioRecording")));
+}
+
+#[test]
+fn seeded_recording_intent_metadata_must_allow_locked_background_starts() {
+    let valid = json!({"actions": {"RecordAudio": {
+        "openAppWhenRun": false,
+        "authenticationPolicy": 0,
+        "isAuthPolExplicit": true,
+        "systemProtocols": [
+            "com.apple.link.systemProtocol.AudioRecording",
+            "com.apple.link.systemProtocol.SessionStarting"
+        ]
+    }}});
+    assert!(widgets::records_in_background(&valid));
+    for (field, fault) in [
+        ("openAppWhenRun", json!(true)),
+        ("authenticationPolicy", json!(1)),
+        ("isAuthPolExplicit", json!(false)),
+        ("systemProtocols/0", json!("other")),
+        ("systemProtocols/1", json!("other")),
+        ("systemProtocols", json!(null)),
+    ] {
+        let mut data = valid.clone();
+        *data
+            .pointer_mut(&format!("/actions/RecordAudio/{field}"))
+            .unwrap() = fault;
+        assert!(!widgets::records_in_background(&data), "{field}");
+    }
 }
 
 #[test]

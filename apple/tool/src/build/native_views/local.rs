@@ -269,6 +269,8 @@ fn resolve_packages(
             provider
                 .sources
                 .push(root().join("modules/packages/media/tests/ios/AudioInput.swift"));
+            // The test reads its clips as an app's own provider would.
+            provider.picked_files = true;
         }
         let module = codegen::pascal_slug(&schema.package_id);
         let mut provider_type = codegen::swift_provider(&module);

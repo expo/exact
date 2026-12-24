@@ -17,6 +17,7 @@ extension AppDelegate {
   private func testControl() async {
     let granted = AVAudioApplication.shared.recordPermission == .granted
     var failures: [String] = []
+    var step = "Launch"
     defer {
       let state = granted ? "granted" : "denied"
       let file = "control-\(state)-\(getpid()).json"
@@ -63,7 +64,7 @@ extension AppDelegate {
         origin: .userGesture, userActivation: true, foreground: true)
       sdk.begin(call) { true }
       sdk.bind(context, call, grants: ["media.microphone", "fs.read", "fs.write"])
-      let provider = ExactMediaProvider().init(context: context)
+      var provider = ExactMediaProvider().init(context: context)
       let args = Data("{}".utf8)
       var meter: Task<Data, Error>?
       var peak = -1.0
@@ -73,7 +74,14 @@ extension AppDelegate {
         context.close()
         sdk.close()
       }
+      func collect() async throws -> (clip: RecordingOutput, path: String) {
+        let data = try await ExactMediaInvoke(provider, "stopAudioRecording", call, args)
+        let clip = try JSONDecoder().decode(RecordingOutput.self, from: data)
+        guard let path = clip.path else { throw CocoaError(.fileNoSuchFile) }
+        return (clip, path)
+      }
       for capped in [false, true] {
+        step = "Capped \(capped)"
         _ = try await RecordAudio().perform()
         try await expect("Missing activity") { active() }
         let audio = AVAudioSession.sharedInstance()
@@ -95,18 +103,28 @@ extension AppDelegate {
           try await expect("Activity after cutoff") { !active() }
           await refuse(.busy(resource: "microphone"))
         }
-        let data = try await ExactMediaInvoke(provider, "stopAudioRecording", call, args)
-        let clip = try JSONDecoder().decode(RecordingOutput.self, from: data)
-        guard let path = clip.path else {
-          failures.append("Missing clip path")
-          return
-        }
+        let (clip, path) = try await collect()
         let bytes = try await context.readFile(path, for: call)
         if bytes.isEmpty || clip.durationMs != 1000 { failures.append("Invalid clip") }
         try await context.removeFile(path, for: call)
         try await expect("Activity after Stop") { !active() }
         try await expect("Level after Stop") { peak == 0 }
       }
-    } catch { failures.append(String(describing: error)) }
+      // The system can disconnect the window while a press records in the background.
+      step = "Clip"
+      _ = try await RecordAudio().perform()
+      let (_, old) = try await collect()
+      _ = try await RecordAudio().perform()
+      step = "Window"
+      provider.destroy()
+      if (try? await context.readFile(old, for: call)) != nil {
+        failures.append("Clip outlived its window")
+      }
+      provider = ExactMediaProvider().init(context: context)
+      let (clip, path) = try await collect()
+      if clip.durationMs != 1000 { failures.append("Invalid clip after reopening") }
+      try await context.removeFile(path, for: call)
+      try await expect("Activity after reopening") { !active() }
+    } catch { failures.append("\(step): \(error)") }
   }
 }

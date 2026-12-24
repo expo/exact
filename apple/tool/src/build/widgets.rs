@@ -89,6 +89,19 @@ let recordingSymbol = "{symbol}"
     Ok(())
 }
 
+/// Whether iOS will run the intent in the background, without unlocking, to record.
+pub(super) fn records_in_background(data: &Value) -> bool {
+    let action = &data["actions"]["RecordAudio"];
+    let protocols = action["systemProtocols"].as_array();
+    action["openAppWhenRun"] == false
+        && action["authenticationPolicy"] == 0
+        && action["isAuthPolExplicit"] == true
+        && ["AudioRecording", "SessionStarting"].iter().all(|name| {
+            let id = json!(format!("com.apple.link.systemProtocol.{name}"));
+            protocols.is_some_and(|p| p.contains(&id))
+        })
+}
+
 fn metadata(ctx: &SwiftLinkInputs<'_>, bundle: &Path, module: &str, target: &str) -> Result<()> {
     let compiler = run("xcrun", &strings(&["--find", "swiftc"]))?;
     let toolchain = Path::new(&compiler)
@@ -140,11 +153,7 @@ fn metadata(ctx: &SwiftLinkInputs<'_>, bundle: &Path, module: &str, target: &str
         bundle.join("Metadata.appintents/extract.actionsdata"),
     )?)
     .map_err(|e| e.to_string())?;
-    let action = &data["actions"]["RecordAudio"];
-    let protocols = action["systemProtocols"].as_array();
-    reject_if!(action["openAppWhenRun"] != false || action["authenticationPolicy"] != 0 ||
-        action["isAuthPolExplicit"] != true || !["AudioRecording", "SessionStarting"].iter().all(|name|
-        protocols.is_some_and(|p| p.contains(&json!(format!("com.apple.link.systemProtocol.{name}"))))) =>
+    reject_if!(!records_in_background(&data) =>
         "Missing background recording intent metadata in {module}. Check the Xcode toolchain.");
     Ok(())
 }

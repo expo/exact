@@ -1287,6 +1287,9 @@ fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
     admission::check(|_| true);
 }
 
+#[path = "build_ios/controls.rs"]
+mod controls;
+
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;
 
@@ -1470,29 +1473,4 @@ component App:
         serde_json::json!({"action": "/box/missing", "params": {"text": "score"}});
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     refuses("check ios", "action");
-}
-
-#[test]
-fn bare_check_requires_an_ios_host_for_recording_controls() {
-    let temp = TempDir::new().unwrap();
-    let dir = temp.path();
-    let fixture = Path::new("../modules/packages/media/tests/record-control");
-    let mut app: serde_json::Value =
-        serde_json::from_slice(&fs::read(fixture.join("app.json")).unwrap()).unwrap();
-    app.as_object_mut().unwrap().remove("host");
-    fs::write(dir.join("app.json"), app.to_string()).unwrap();
-    fs::copy(fixture.join("app.contract"), dir.join("app.contract")).unwrap();
-    let check = Command::new(exact_bin())
-        .current_dir(dir)
-        .env_remove("EXACT_TOOLCHAIN_ROOT")
-        .args(["check", "--json"])
-        .output()
-        .unwrap();
-    let reply: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
-    assert_eq!(check.status.code(), Some(1), "{reply}");
-    let message = reply["findings"][0]["message"].as_str().unwrap();
-    assert!(
-        message.contains("controls") && message.contains("host.ios.minimumOS"),
-        "{message}"
-    );
 }

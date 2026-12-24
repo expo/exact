@@ -18,6 +18,8 @@ import os
   fileprivate var startMeter: (() -> Void)?
   private var retiring = 0
   fileprivate var collecting = false
+  // A press owns its take until Stop collects it. The window's end must not discard it.
+  fileprivate var pressed = false
   fileprivate var starting: Task<Void, Error>?
 
   public static func current() -> RecordingControl {
@@ -41,6 +43,7 @@ import os
     try Task.checkCancellation()
     let end = try activity()
     audio.end.withLock { $0 = end }
+    pressed = true
     let start = Task { [session] in try await session.startAudioRecording() }
     starting = start
     defer { starting = nil }
@@ -52,6 +55,7 @@ import os
       }
       startMeter?()
     } catch {
+      pressed = false
       // Activation can fail before the session acquires a hold.
       if let finish = audio.takeEnd() { await finish() }
       throw error
@@ -61,6 +65,7 @@ import os
   fileprivate func retire(_ old: ExactMediaSession, id: UInt64) {
     guard session === old else { return }
     startMeter = nil
+    guard !pressed else { return old.removeFiles() }
     starting?.cancel()
     // A late deactivation must not silence the next window's recording.
     retiring += 1
@@ -122,6 +127,7 @@ class ExactMediaModule: VoiceProvider {
     // A headless start had no window context to register its temporary files.
     sessionId = call.sessionId
     try context.register(session, for: call)
+    owner.pressed = false
     return try await super.stopAudioRecording(context: call, args: args)
   }
 }

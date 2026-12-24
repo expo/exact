@@ -50,6 +50,7 @@ fn check_standalone(
     let release = flag("release");
     let direct = direct_profile(request);
     if manifest.json.get("controls").is_some()
+        && host != "preview"
         && (host != "ios" || !standalone || !direct || release || arg("sign-identity").is_some())
     {
         return Err("Remove controls for this host or profile. Use a standalone iOS development build from source with the direct profile and --sdk simulator or --sdk device --unsigned.".into());
