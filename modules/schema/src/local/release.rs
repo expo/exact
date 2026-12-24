@@ -453,13 +453,27 @@ pub fn linux_providers(
     let standard = provider_ids(plan)
         .find(|id| provider_interface(id) == NOTIFICATIONS)
         .map(|id| {
-            linked_slice(
+            let mut schema = linked_slice(
                 plan,
                 id,
                 notifications(),
                 &[("local", &[SCHEDULE])],
                 include_bytes!("../../../registry/declarations/notifications.json"),
-            )
+            )?;
+            // Another target's rule can name a slice that this executable leaves out.
+            let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
+            for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
+                for rule in &mut target.predicates {
+                    if rule.field == crate::SLICE_PREDICATE {
+                        rule.allowed_values.retain(|name| slices.contains(name));
+                    }
+                }
+            }
+            // The app checks the schema again when it starts. Refuse a bad one in the build.
+            schema
+                .validate()
+                .map_err(|errors| format!("{id}: {}", errors[0]))?;
+            Ok::<_, String>(schema)
         })
         .transpose()?;
     let mut providers = vec![];
