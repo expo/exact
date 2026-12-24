@@ -689,7 +689,7 @@ pub(crate) fn runtime(
     (record_scroll, keep_heights): (bool, bool),
     route_links: bool,
     selection: Selection,
-    baked: bool,
+    (baked, continued): (bool, bool),
     retained: bool,
     intersection: bool,
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
@@ -1075,8 +1075,10 @@ pub(crate) fn runtime(
             ("work-publish", counter("windowWork.positions+=wanted.length;windowWork.patches+=wanted.length;")),
         ],
     )?;
+    // A slot that the first script made or adopted has a key. Its published item can be stale.
+    let adopt = select_template(include_str!("list-window-baked.js"), "continued", continued);
     for (selected, runtime) in [
-        (baked, include_str!("list-window-baked.js")),
+        (baked, adopt.as_str()),
         (
             baked || selection.scroll || selection.keep,
             include_str!("list-window-item.js"),

@@ -493,6 +493,8 @@ pub(super) fn dynamic(
     if let Some(hooks) = &page.control_hooks {
         retire.push_str(hooks.retire());
     }
+    // The continuation adopts each list, so only its own runtime may answer a scroll.
+    retire.push_if(local.list_windows.enabled(), "windowDropTree(r);");
     if crate::control::admission::outside(&cold_plan)
         || handlers(&cold_plan).contains(&exact_plan::EventKind::Submit)
     {
