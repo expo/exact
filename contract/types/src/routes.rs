@@ -436,7 +436,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             for field in &row.fields {
                 if matches!(
                     field.name.as_str(),
-                    "width" | "minWidth" | "minPane" | "maxPane" | "empty"
+                    "minWidth" | "minPane" | "maxPane" | "empty"
                 ) {
                     return err(
                         "route-split-field",

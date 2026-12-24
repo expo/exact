@@ -940,12 +940,20 @@ impl SwiftHooks {
         out.when(self.field && !self.field_selection, NO_SELECTION);
         out.when(self.field && self.textarea, "@MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n");
         if self.window_host && !self.live_routes() && !self.route_sheet_sizes.is_empty() {
-            out.push_str("@MainActor func routeSheetStyle(_ view: SessionView, _ route: UInt32) -> UIModalPresentationStyle {\n  switch route {\n");
+            out.push_str("@MainActor func configureRouteSheet(_ view: SessionView, _ route: UInt32, _ nav: UINavigationController) {\n  switch route {\n");
             for size in &self.route_sheet_sizes {
                 let style = if size.form { "formSheet" } else { "pageSheet" };
-                let _ = writeln!(out, "  case {}: return .{style}", size.route.0 + 1);
+                let _ = writeln!(
+                    out,
+                    "  case {}: nav.modalPresentationStyle = .{style}",
+                    size.route.0 + 1
+                );
+                if size.width > 0. {
+                    // Leave the full presentation height available to UIKit's detents.
+                    let _ = writeln!(out, "    nav.preferredContentSize = CGSize(width: {:?}, height: view.bounds.height)", size.width);
+                }
             }
-            out.push_str("  default: return .automatic\n  }\n}\n");
+            out.push_str("  default: nav.modalPresentationStyle = .automatic\n  }\n}\n");
         }
         if self.live_routes() {
             out.push_str(include_str!("../../../swift/LoadedRoutes.swift"));

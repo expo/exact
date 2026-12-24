@@ -85,6 +85,8 @@ impl Plan {
                     RoutePresentation::Sheet | RoutePresentation::ModalOnCompact
                 )
             }) || (i > 0 && self.route_sheet_sizes[i - 1].route.0 >= slot)
+                || size.width < 0.
+                || (!size.form && size.width != 0.)
                 || inspectors.peek() == Some(&slot)
             {
                 return Err(PlanError::BadReference {

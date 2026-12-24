@@ -128,8 +128,8 @@ fn sheet_sizing_keeps_its_wire_id_without_a_timer_decoder() {
     let page = builder.route("page", "/page", Some(home), false, false);
     builder.set_route_presentation(form, RoutePresentation::Sheet, "");
     builder.set_route_presentation(page, RoutePresentation::ModalOnCompact, "medium,large");
-    builder.route_sheet_size(form, true);
-    builder.route_sheet_size(page, false);
+    builder.route_sheet_size(form, true, Some(640.5));
+    builder.route_sheet_size(page, false, None);
     let plan = builder.finish().unwrap();
     let id = table_id::ROUTE_SHEET_SIZES;
     assert_eq!(id, 62);
@@ -160,6 +160,11 @@ fn sheet_sizing_keeps_its_wire_id_without_a_timer_decoder() {
             })
         ));
     };
+    for (index, width) in [(0, -1.), (0, f64::INFINITY), (1, 640.)] {
+        let mut invalid = plan.clone();
+        invalid.route_sheet_sizes[index].width = width;
+        reject(invalid);
+    }
     let mut duplicate = plan.clone();
     duplicate.route_sheet_sizes[1].route = form;
     reject(duplicate);

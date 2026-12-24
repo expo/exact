@@ -107,3 +107,46 @@ pub(super) fn tracks_content() -> Result<()> {
     assert_eq!(height(8), height(2));
     Ok(())
 }
+
+pub(super) fn form_states(route: &str, open: &str) -> Result<Vec<Value>> {
+    let sample = json!({"check-safe-frame":"results"});
+    let steps = [
+        json!({"press":open}),
+        json!({"press":"Done"}),
+        json!({"window-width":"1000"}),
+        json!({"press":"Show results"}),
+        json!({"sheet-offset":"48"}),
+        sample.clone(),
+        json!({"window-width":"420"}),
+        sample.clone(),
+        json!({"window-width":"1000"}),
+        sample,
+        json!({"press":"Done"}),
+    ];
+    let mut ordinary = duo_presentations("form", route, &steps)?;
+    let states = ordinary.split_off(3);
+    let mut sizes = Vec::new();
+    for i in [2, 4, 6] {
+        let state = &states[i];
+        assert_eq!(state["url"], "/safe-areas/sheet-form/results");
+        assert_eq!(state["formSheet"], true);
+        assert_eq!(state["sheetIdentity"], states[2]["sheetIdentity"]);
+        assert_eq!(state["sheetScrollY"], 48);
+        let samples: Vec<GuideSample> = serde_json::from_value(state["safeFrames"].clone())?;
+        assert!(stable_fit(&samples), "step {i}: {samples:?}");
+        assert_eq!(state["sheetBounds"], states[i + 1]["sheetBounds"]);
+        let width = state["sheetBounds"][2].as_f64().unwrap();
+        let caption = label(state, "results-caption")["frame"][3]
+            .as_f64()
+            .unwrap();
+        sizes.push((width, samples[0][0][3], caption));
+    }
+    assert_eq!(sizes[0].0, 640., "{sizes:?}");
+    assert!(
+        sizes[1].0 <= 420. && sizes[1].2 > sizes[0].2 && sizes[1].1 > sizes[0].1,
+        "{sizes:?}"
+    );
+    assert_eq!(sizes[2], sizes[0]);
+    assert_eq!(states[8]["url"], route);
+    Ok(ordinary)
+}

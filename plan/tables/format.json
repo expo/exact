@@ -1275,7 +1275,8 @@
       "_comment": "LLP 1212 D3. Explicit form or page sizing on a sheet. An absent row leaves the choice to the host.",
       "fields": [
         {"name": "route", "codec": "idx:routes"},
-        {"name": "form", "codec": "bool"}
+        {"name": "form", "codec": "bool"},
+        {"name": "width", "codec": "f64", "_comment": "Preferred form width. Zero leaves the width to the host."}
       ]
     },
     {

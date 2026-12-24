@@ -419,7 +419,7 @@ pub fn route_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteSto
 
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
-pub type SheetSize = extern "C" fn(*mut c_void, u32, bool);
+pub type SheetSize = extern "C" fn(*mut c_void, u32, bool, f64);
 
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
@@ -436,7 +436,7 @@ pub fn sheet_preferences(
     options: SheetOptions,
 ) {
     for row in &plan.route_sheet_sizes {
-        size(context, row.route.0 + 1, row.form);
+        size(context, row.route.0 + 1, row.form, row.width);
     }
     for row in &plan.route_sheet_options {
         let limit = plan.sheet_stop(&plan.routes[row.route.0 as usize], plan.str(row.undimmed));
