@@ -397,6 +397,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   private func pendingBar(_ modal: Bool) -> ReferenceWritableKeyPath<SessionView, [UInt32: Bool]> {
     modal ? \.pendingModalBarHidden : \.pendingBarHidden
   }
+  func rejectHistoryPop() {
+    settleBarSelection(self, false)
+    reconcileEntriesWithoutAnimation()
+  }
   private func reconcileEntriesWithoutAnimation() {
     UIView.performWithoutAnimation {
       try? presentEntries(animatePush: false)
@@ -414,9 +418,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     let pending = modal ? pendingModalPops.contains(key) : pendingPops[key] != nil
     let nav = modal ? modals.navigation[key] : navigation[key]
     let coordinator = pending ? nil : nav?.transitionCoordinator
+    let history = nav.flatMap { historyPops[ObjectIdentifier($0)] }
     // A native Back tap can also overlap a revision that still names the departing page.
     guard
-      pending || isInteractiveTransition(coordinator)
+      pending || history != nil || isInteractiveTransition(coordinator)
         || transitionAwaitsBack(
           nav, from: coordinator?.viewController(forKey: .from),
           to: coordinator?.viewController(forKey: .to))
@@ -1318,8 +1323,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     guard let top = entries.last, controllers[top.visit] !== viewController else { return }
     if let history {
       if !history.commit(self, outlet, entries, viewController) {
-        settleBarSelection(self, false)
-        reconcileEntriesWithoutAnimation()
+        rejectHistoryPop()
       }
       return
     }
@@ -1365,7 +1369,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     return (owner.outlet, entriesForPop(owner.outlet, column: owner.column))
   }
 
-  func postBack(_ outlet: UInt32, dismissModal: (UInt64, UInt32)? = nil) {
+  func interceptBack(_ outlet: UInt32, count: UInt32 = 1) -> Bool {
     #if BACK_GUARDS && DEVELOPMENT
       operationWork["back-deliveries", default: 0] += 1
     #endif
@@ -1379,11 +1383,14 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         ])
       }
       if let sink = backSink {
-        let count = Int(dismissModal?.1 ?? 1)
         for _ in 0..<max(1, count) { sink(outlet) }
-        return
+        return true
       }
     #endif
+    return false
+  }
+  func postBack(_ outlet: UInt32, dismissModal: (UInt64, UInt32)? = nil) {
+    if interceptBack(outlet, count: dismissModal?.1 ?? 1) { return }
     guard let session else { return refuse("pop needs an event sink; attach a session") }
     let ok =
       dismissModal.map { exact_session_dismiss_modal(session, $0.0, $0.1) }

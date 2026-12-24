@@ -31,7 +31,7 @@ struct HistoryPop {
     _ host: SessionView, _ current: UInt32, _ entries: [ExactSceneEntry],
     _ controller: UIViewController
   ) -> Bool {
-    guard let session = host.session, let header = host.snapshot?.header,
+    guard let header = host.snapshot?.header,
       shown.session == header.session, shown.generation == header.generation,
       shown.revision == header.revision, current == outlet, entries.last?.visit == source,
       page === controller, host.controllers[destination] === controller,
@@ -40,11 +40,19 @@ struct HistoryPop {
     #if BACK_GUARDS
       if entries[(target + 1)...].contains(where: { $0.backGuarded }) { return false }
     #endif
+    if host.interceptBack(outlet) { return true }
+    guard let session = host.session else { return false }
     guard exact_session_traverse(session, shown, outlet, source, destination) else {
       host.refuse(host.sessionError())
       return false
     }
-    host.runPosted()
+    // Queue admission can succeed even when a newer edit prevents the traversal.
+    host.runPosted { [weak host, weak nav = controller.navigationController] _ in
+      guard let host, host.session == session, let nav, nav.topViewController === page,
+        host.popStack(nav)?.1.last?.visit == source
+      else { return }
+      host.rejectHistoryPop()
+    }
     return true
   }
 }

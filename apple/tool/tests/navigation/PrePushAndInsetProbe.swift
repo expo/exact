@@ -96,7 +96,16 @@ func exact_session_set_modal_bounds(
 func exact_session_dismiss_modal(
   _ session: UnsafeMutableRawPointer?, _ visit: UInt64, _ group: UInt32
 ) -> Bool { true }
-func settleBarSelection(_: SessionView, _: Bool) {}
+@MainActor func settleBarSelection(_ host: SessionView, _ accepted: Bool) {
+  if !accepted { host.cleared += 1 }
+}
+func exact_session_url(_ raw: UnsafeMutableRawPointer, _ count: UnsafeMutablePointer<Int>)
+  -> UnsafePointer<UInt8>?
+{ nil }
+final class Witness {
+  var posts = 0
+  func delivered() { posts += 1 }
+}
 func exact_session_traverse(
   _ raw: UnsafeMutableRawPointer?, _ shown: ExactSceneAcknowledgement, _ outlet: UInt32,
   _ source: UInt64, _ destination: UInt64
@@ -223,7 +232,17 @@ final class SessionView: UIView {
 
   func take() {}
   var posts = 0
-  func runPosted() { posts += 1 }
+  var operationWork = [String: Int]()
+  var navigationTrace = [[String: Any]]()
+  let hostWitness = Witness()
+  var backSink: ((UInt32) -> Void)?
+  var usesBackGuards = true
+  var cleared = 0
+  var complete: ((Bool) -> Void)?
+  func runPosted(completion: ((Bool) -> Void)? = nil) {
+    posts += 1
+    complete = completion
+  }
   func sessionError() -> String { "err" }
   func refuse(_ msg: String) {}
   func worked(_ name: String, _ id: UInt32) {}
@@ -586,7 +605,7 @@ struct PrePushAndInsetProbeMain {
         DispatchQueue.main.async { next.resume() }
       }
     }
-    enum HistoryCase: CaseIterable { case selected, stale, guarded }
+    enum HistoryCase: CaseIterable { case selected, stale, guarded, dropped, sink }
     for selection in HistoryCase.allCases {
       let session = SessionView()
       let scene = Snapshot()
@@ -598,21 +617,47 @@ struct PrePushAndInsetProbeMain {
       session.snapshot = scene
       session.controllers = [1: library, 2: UIViewController(), 3: card]
       scene.entries = [home, detail, ExactSceneEntry(visit: 3, node: 30, outlet: 100)]
+      var deliveries: [UInt32] = []
+      if selection == .sink { session.backSink = { deliveries.append($0) } }
+      scene.chromes[10] = ExactSceneChrome(node: 10, bar: 2)
+      scene.chromes[30] = ExactSceneChrome(node: 30, bar: 1)
       if selection == .guarded { scene.entries[1].back_guarded = 1 }
       let change = BackTransition(from: card, to: library, interactive: false)
       nav.transition = change
       session.navigationController(nav, willShow: library, animated: true)
       check(session.posts == 0, "history posted before UIKit completed")
-      if selection == .stale { scene.header.revision += 1 }
+      if selection == .stale {
+        scene.header.revision += 1
+        session.applyNavigationChrome(changed: true, coverage: [])
+        check(nav.isNavigationBarHidden, "publication undid the history destination bar")
+      }
       change.complete()
       nav.transition = nil
       session.navigationController(nav, didShow: library, animated: true)
       session.navigationController(nav, didShow: library, animated: true)
-      let expected: [[UInt64]] = selection == .selected ? [[7, 1, 1, 100, 3, 1]] : []
+      if selection == .sink {
+        check(deliveries == [100] && session.posts == 0, "history bypassed the Back sink")
+        continue
+      }
+      if selection == .selected {
+        check(session.hostWitness.posts == 1, "resident missed the traversal")
+        check(session.navigationTrace.count == 1, "development missed the traversal")
+        scene.entries = [home]
+      }
+      // A successful run can drop its input and leave the last publication unchanged.
+      session.complete?(true)
+      if selection == .dropped {
+        check(session.cleared == 1, "dropped history retained a bar choice")
+      }
+      let expected: [[UInt64]] =
+        selection == .selected || selection == .dropped ? [[7, 1, 1, 100, 3, 1]] : []
       check(
         scene.sideTexts.traversals == expected && session.posts == expected.count,
         "history delivered the wrong traversal for \(selection)")
-      if selection != .selected {
+      if selection == .selected {
+        check(
+          session.cleared == 0 && nav.topViewController === library, "accepted history rolled back")
+      } else {
         check(nav.topViewController === card, "rejected history did not restore the current page")
       }
     }

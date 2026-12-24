@@ -194,7 +194,14 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         animation,
         r.join("apple/swift/HistoryPop.swift"),
     ];
-    let defines = ["NAV_CHROME", "BACK_GUARDS", "NATIVE_HINTS", "VIEWPORT"];
+    let defines = [
+        "NAV_CHROME",
+        "BACK_GUARDS",
+        "NATIVE_HINTS",
+        "VIEWPORT",
+        "RESIDENT",
+        "DEVELOPMENT",
+    ];
     let bin = tmp.path().join("pre_push_probe");
     let refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
     compile_sim_swift(&sdk, &refs, &defines, &bin)?;
@@ -382,8 +389,8 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "drop-second-swipe",
-            "let hidden = barHidden(previous, depth: entries.count - 1)",
-            "let hidden = barHidden(previous, depth: entries.count - 1)\n    guard nav.isNavigationBarHidden != hidden else { return }",
+            "let hidden = barHidden(entries[index], depth: index + 1)",
+            "let hidden = barHidden(entries[index], depth: index + 1)\n    guard nav.isNavigationBarHidden != hidden else { return }",
             "a second cancelled Back lost its bar",
         ),
         (

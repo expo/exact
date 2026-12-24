@@ -66,7 +66,7 @@ final class SessionView: UIView {
   var posts = 0
 
   func take() {}
-  func runPosted() { posts += 1 }
+  func runPosted(completion: ((Bool) -> Void)? = nil) { posts += 1 }
   func sessionError() -> String { "err" }
   func refuse(_ msg: String) { refused = msg }
   func worked(_ name: String, _ id: UInt32) {}

@@ -126,7 +126,7 @@ final class SessionView: UIView {
 
   var events: [(UInt32, SceneNativeEvent)] = []
   func take() {}
-  func runPosted() {}
+  func runPosted(completion: ((Bool) -> Void)? = nil) {}
   func sessionError() -> String { "err" }
   func refuse(_ msg: String) {}
   func worked(_ name: String, _ id: UInt32) {}

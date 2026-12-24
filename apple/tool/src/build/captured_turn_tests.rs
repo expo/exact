@@ -32,6 +32,7 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
         );
         for entry in [
             "press",
+            "traverse",
             "update_owner",
             "update_owner_with_keyboard",
             "update_controller",
@@ -204,6 +205,7 @@ fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() 
     };
     let (plain_h, plain_s) = links(false, false, false);
     assert!(!plain_h.contains("take_window_intent"));
+    assert!(!plain_h.contains("traverse") && !plain_s.contains("traverse"));
     assert!(!plain_h.contains("update_owner"));
     assert!(!plain_s.contains("exact_session_create_in_app"));
 

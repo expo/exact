@@ -783,7 +783,7 @@ where
             .map(|i| i.source)
     }
 
-    #[cfg(any(exact_native, target_os = "ios"))]
+    #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
     pub(super) fn traverse(
         &mut self,
         shown: Acknowledgement,

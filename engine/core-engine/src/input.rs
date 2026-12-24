@@ -582,7 +582,7 @@ where
                 self.dispatch_back_guard(writes)
             }
             Event::Back => self.back(writes),
-            #[cfg(any(exact_native, target_os = "ios"))]
+            #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
             Event::Traverse {
                 shown,
                 outlet,
