@@ -48,7 +48,7 @@ Check each package's entry for browser requirements.
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
-| [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
+| [`@exact/maps`](#exactmaps) | Draw routes, areas and markers and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
@@ -311,20 +311,32 @@ Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
 `map` displays a MapKit view. It needs no API key or location permission.
 For the iOS simulator, build a standalone app with `exact build ios --sdk simulator`.
 The prebuilt host used by `exact dev ios` cannot load the map provider.
-Other targets refuse any import from `@exact/maps`, including a type alone.
-To draw routes and areas under tappable markers on the web,
-[install the app-owned maps view](AUTHORING.md#draw-routes-and-areas-on-the-web).
+On the web, run `npm install maplibre-gl@5.24.2` in the app and set
+`"config": { "@exact/maps": { "styleUrl": "/style.json" } }` in `app.json`.
+Serve your [style](https://maplibre.org/maplibre-style-spec/) and its tile sources.
+The browser needs WebGL 2 and permission to run blob workers.
+Other targets refuse the package by name.
 
 ```contract
 use Map, MapCenter, MapRegion from "@exact/maps"
 
 component App:
   state north = 0
+  state selected = "Choose a price"
+  derive a = MapCenter(latitude=37.78, longitude=-122.42)
+  derive b = MapCenter(latitude=37.78, longitude=-122.40)
+  derive c = MapCenter(latitude=37.80, longitude=-122.42)
+  action select(id: string):
+    selected = id
   action moved(region: MapRegion):
     north = region.bounds.north
   view:
     column:
-      map center=MapCenter(latitude=37.78, longitude=-122.42) zoom=12 width="100%" height=320 onregionchange=moved
+      map center=a zoom=12 width="100%" height=320 onregionchange=moved markerpress=select unavailable=select:
+        map-polygon id="area" coordinates=[a, b, c] color="#164985" fillColor="#64b5f680" width=2 zIndex=0
+        map-polyline id="metro" coordinates=[a, b] color="#d42e12" width=4 zIndex=1
+        map-marker id="flat" coordinate=a label="$249"
+      text selected
       text `North: ${north}`
 ```
 
@@ -340,6 +352,18 @@ antimeridian, `east` is less than `west`.
 The camera moves only when you change `center` or `zoom`, so filtering
 places preserves a pan. To recenter, bind both values to state, update
 them from each settled region, then set them to the starting values.
+
+Keep each `id` unique within its kind. Keep it stable to edit a child in
+place. Put an `if` around one child to hide or show it. For a list from
+data, bind `polylines`, `polygons` or `markers` to a list of `MapPolyline`,
+`MapPolygon` or `MapMarker` records with the same fields.
+
+Use two distinct points for a line and three for a polygon. The map closes
+the polygon. Use positive widths in logical pixels and `#rrggbb` or
+`#rrggbbaa` colors. Higher `zIndex` draws later. Ties follow list order,
+polygons first. Markers sit above both and send their ID to `markerpress`.
+An invalid edit sends a message to `unavailable` and leaves the last valid
+map in place.
 
 ### `@exact/media`
 

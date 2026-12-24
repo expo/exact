@@ -6,7 +6,7 @@ use crate::diagnostic::{input_error, Refused};
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
-use exact_module_schema::local::{media, NOTIFICATIONS};
+use exact_module_schema::local::{media, MAPS, MAPS_PROVIDER, NOTIFICATIONS};
 use exact_pkg_clipboard::PACKAGE_ID as CLIPBOARD;
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
 use serde_json::Value;
@@ -195,7 +195,7 @@ impl Modules {
                 .map_or(ext, |(_, name)| name);
             if pkg.starts_with("local/") {
                 let (path, activation) =
-                    local::bundle(app, pkg, &mut views, assets, &mut local_grants)?;
+                    local::bundle(app, pkg, ext, &mut views, assets, &mut local_grants)?;
                 needs_activation |= activation;
                 loaders.insert(ext.to_owned(), path);
             } else if pkg == NOTIFICATIONS {
@@ -262,7 +262,8 @@ impl Modules {
                     format!("Package {pkg} ({ext}) has no web implementation available").into(),
                 );
             }
-            if let Some(cfg) = map.web_module_config(plan, pkg)? {
+            let config_id = if pkg == MAPS_PROVIDER { MAPS } else { pkg };
+            if let Some(cfg) = map.web_module_config(plan, config_id)? {
                 configs.insert(ext.to_owned(), cfg);
             }
         }

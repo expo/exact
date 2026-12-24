@@ -585,7 +585,7 @@ component App:
         [("@exact/maps".into(), "core".into())]
     );
     contract::check_plan_target(&plan, "ios", None, &file).unwrap();
-    for target in ["android", "linux", "windows", "tvos", "web"] {
+    for target in ["android", "linux", "windows", "tvos"] {
         let saved = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
         assert_eq!(saved[0].id, "contract-module-target-unsupported");
         let errors = diagnostics(&build(target), 1);
@@ -599,10 +599,38 @@ component App:
             "{errors:?}"
         );
     }
+    let layers = source.replace(
+        "onregionchange=moved",
+        r#"onregionchange=moved:
+        map-marker id="a" coordinate=MapCenter(latitude=10, longitude=20) label="$249"
+        if north > 0:
+          map-marker id="b" coordinate=MapCenter(latitude=10, longitude=21) label="$250""#,
+    );
+    app.write("app.contract", &layers);
+    assert!(String::from_utf8_lossy(&build("web").stdout).contains("styleUrl"));
+    app.write("app.json", r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
+    for target in ["ios", "macos", "web"] {
+        diagnostics(&build(target), 0);
+    }
+    let placed = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(placed.views.len(), 1);
+    use exact_module_schema::{local, Target};
+    let inspect = |plan, target| local::inspect(&app.0, plan, target).unwrap();
+    let web = inspect(&placed, Target::Web);
+    assert_eq!(web.surface.entries.first().unwrap().provider, "maplibre");
+    let camera = inspect(&plan, Target::Ios);
+    let full = inspect(&placed, Target::Ios);
+    assert_eq!(full.surface.entries.first().unwrap().provider, "mapkit");
+    assert!(camera.check(&full).is_err());
+    full.check(&camera).unwrap();
     plan.views[0].extension = plan.views[0].tag;
     let stale = contract::check_plan_target(&plan, "ios", None, &file).unwrap_err();
     assert_eq!(stale[0].id, "contract-use-standard-unavailable");
     for invalid in [
+        layers.replace("map-marker", "map-circle"),
+        layers.replace("zoom=12", "zoom=12 markers=[]"),
+        layers.replace("coordinate=", "typo="),
+        layers.replace("label=\"$249\"", "label=249"),
         source.replace("zoom=12", ""),
         source.replace("zoom=12", "zoom=\"near\""),
         source

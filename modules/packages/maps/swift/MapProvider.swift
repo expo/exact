@@ -28,7 +28,7 @@ final class MapInstance: ExactMaps_Map {
       throw ModuleCallError.invalidArgument(field: "zoom", detail: "Use a finite zoom.")
     }
     surface.owner = self
-    surface.request(center, zoom: clampedZoom(props.zoom))
+    try surface.apply(props)
   }
 
   override func destroy() {
@@ -37,7 +37,7 @@ final class MapInstance: ExactMaps_Map {
   }
 }
 
-private final class MapSurface: ExactNativeView, MKMapViewDelegate {
+class MapCamera: ExactNativeView, MKMapViewDelegate {
   weak var owner: MapInstance?
   let map = MKMapView(frame: .zero)
   private var requested: (MapCenter, Double)?
@@ -45,7 +45,11 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
   private var left: [(region: MapRegion, at: TimeInterval)] = []
   private var pending = false
 
-  func request(_ center: MapCenter, zoom: Double) {
+  func apply(_ props: MapInstance.Props) throws {
+    request(props.center, zoom: clampedZoom(props.zoom))
+  }
+
+  private func request(_ center: MapCenter, zoom: Double) {
     if requested?.0 == center && requested?.1 == zoom { return }
     requested = (center, zoom)
     // An app that keeps the region in state sends each one back a moment later. After a second
@@ -54,6 +58,7 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
     left.removeAll { now - $0.at > 1 }
     if left.contains(where: { $0.region.center == center && $0.region.zoom == zoom }) { return }
     pending = true
+    if map.delegate == nil { map.delegate = self }
     placeMap()
   }
 
@@ -79,7 +84,6 @@ private final class MapSurface: ExactNativeView, MKMapViewDelegate {
     if map.frame != bounds { map.frame = bounds }
     guard pending else { return }
     pending = false
-    map.delegate = self
     if last?.center == center && last?.zoom == zoom { return }
 
     // MapLibre zoom zero spans the world in 512 logical points.

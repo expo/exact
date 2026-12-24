@@ -286,6 +286,9 @@ fn resolve_packages(
             .collect::<Vec<_>>()
             .join(", ");
         let mut bindings = String::new();
+        if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
+            bindings.push_str("typealias MapSurface = MapCamera\n");
+        }
         for slice in &schema.slices {
             bindings
                 .push_str(&codegen::generate_swift6(&schema, &slice.name, "ExactModules")?.content);

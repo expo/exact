@@ -1188,7 +1188,19 @@ impl Loader<'_, '_> {
             }
         }
         self.splice_members();
-        Ok((self.merge(), scopes))
+        let mut file = self.merge();
+        if let Some(map) = self
+            .sources
+            .views
+            .values_mut()
+            .find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
+        {
+            for component in &mut file.components {
+                crate::package_views::map_children(map, &mut component.view)
+                    .map_err(|e| vec![e])?;
+            }
+        }
+        Ok((file, scopes))
     }
 
     fn merge(&mut self) -> File {

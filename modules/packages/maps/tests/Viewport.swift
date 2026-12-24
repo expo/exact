@@ -17,18 +17,28 @@ import MapKit
     let full = visible(world)!
     precondition(full.bounds.west == -180 && full.bounds.east == 180 && full.zoom == 0)
     let phone = visible(world, CGSize(width: 390, height: 320))!
-    let map = MapInstance(events: ExactNativeEvents(emit: { _, _ in }, onIntrinsicSize: { _ in }))
+    var events: [String] = []
+    let map = MapInstance(
+      events: ExactNativeEvents(emit: { _, text in events.append(text) }, onIntrinsicSize: { _ in })
+    )
     defer { map.destroy() }
-    try map.update(.init(center: phone.center, zoom: phone.zoom))
+    try map.update(
+      .init(center: phone.center, zoom: phone.zoom, polylines: nil, polygons: nil, markers: nil))
     precondition(phone.zoom == 0 && phone.bounds == full.bounds)
     let close = visible(MKMapRect(x: 0, y: 0, width: 1, height: 1))!
     precondition(close.zoom == 22)
     for zoom in [-1.0, 23.0] {
-      try map.update(.init(center: phone.center, zoom: zoom))
+      try map.update(
+        .init(center: phone.center, zoom: zoom, polylines: nil, polygons: nil, markers: nil))
     }
 
     // Two moves in a row: the app's answer to the first arrives after the second.
     map.view.frame = CGRect(x: 0, y: 0, width: 320, height: 300)
+    let window = NSWindow(
+      contentRect: map.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = map.view
+    window.orderFront(nil)
+    defer { window.orderOut(nil) }
     map.view.layoutSubtreeIfNeeded()
     let camera = map.view.subviews.compactMap { $0 as? MKMapView }.first!
     func move(_ longitude: Double) -> MapRegion {
@@ -42,12 +52,60 @@ import MapKit
     }
     let first = move(20)
     let second = move(40)
-    try map.update(.init(center: first.center, zoom: first.zoom))
+    try map.update(
+      .init(center: first.center, zoom: first.zoom, polylines: nil, polygons: nil, markers: nil))
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
-    try map.update(.init(center: second.center, zoom: second.zoom))
+    try map.update(
+      .init(center: second.center, zoom: second.zoom, polylines: nil, polygons: nil, markers: nil))
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
-    try map.update(.init(center: MapCenter(latitude: 10, longitude: 60), zoom: second.zoom))
+    try map.update(
+      .init(
+        center: MapCenter(latitude: 10, longitude: 60), zoom: second.zoom, polylines: nil,
+        polygons: nil, markers: nil))
     precondition(abs(camera.centerCoordinate.longitude - 60) < 0.001)
+
+    let center = MapCenter(latitude: 10, longitude: 60)
+    let east = MapCenter(latitude: 10, longitude: 61)
+    let north = MapCenter(latitude: 11, longitude: 60)
+    let area = MapPolygon(
+      id: "area", coordinates: [center, east, north], color: "#164985",
+      width: 2, fillColor: "#64b5f680", zIndex: 0)
+    let pin = MapMarker(id: "flat", coordinate: center, label: "$249")
+    func edit(_ points: [MapCenter], z: Double) throws {
+      let line = MapPolyline(
+        id: "metro", coordinates: points, color: "#d42e12", width: 6, zIndex: z)
+      try map.update(
+        .init(
+          center: center, zoom: second.zoom, polylines: points.isEmpty ? [] : [line],
+          polygons: [area], markers: [pin]))
+    }
+    func wait(_ ready: () -> Bool) {
+      let deadline = Date().addingTimeInterval(10)
+      while !ready() && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+      }
+      precondition(ready())
+    }
+    try edit([center, east], z: 1)
+    let polygon = camera.overlays[0]
+    let line = camera.overlays[1]
+    let price = camera.annotations.first { $0.title == "$249" }!
+    wait { camera.view(for: price) != nil && camera.renderer(for: line) != nil }
+    let badge = camera.view(for: price)!
+    precondition((camera.renderer(for: line) as? MKPolylineRenderer)?.lineWidth == 6)
+    precondition((camera.renderer(for: polygon) as? MKPolygonRenderer)?.fillColor != nil)
+    let panned = move(61)
+    try edit([center, north, east], z: -1)
+    precondition(
+      camera.overlays[1] === polygon && (camera.overlays[0] as? MKPolyline)?.pointCount == 3)
+    try edit([center, center], z: 1)
+    precondition(events.last!.contains("unavailable") && camera.overlays[1] === polygon)
+    try edit([], z: 1)
+    precondition(camera.overlays.count == 1 && camera.overlays[0] === polygon)
+    precondition(camera.centerCoordinate.longitude == panned.center.longitude)
+    precondition(camera.view(for: price) === badge)
+    camera.selectAnnotation(price, animated: false)
+    wait { events.contains { $0.contains("markerpress") && $0.contains("flat") } }
 
     let half = MKMapRect(x: width / 2, y: 0, width: width / 2, height: width)
     let edge = visible(half)!

@@ -24,7 +24,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, metroSite, pipSite, routedSite;
+let temp, browser, session, server, mediaSite, nativeSite, metroSite, placesSite, pipSite, routedSite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression, userGesture = false) => {
@@ -321,6 +321,9 @@ export default {
       if (url === '/style.json') queueMicrotask(this['style.load'])
     }
     jumpTo(camera) { this.camera = camera }
+    getCenter() { return {wrap: () => ({lat: 37.78, lng: -122.40})} }
+    getZoom() { return 12 }
+    getBounds() { return {getWest: () => -122.5, getEast: () => -122.3, getNorth: () => 38, getSouth: () => 37} }
     addSource(id, {data}) {
       this.sources.set(id, {geometry: data.geometry, setData(next) { this.geometry = next.geometry }})
     }
@@ -343,6 +346,11 @@ export default {
 }
 `);
   buildWeb(metro, metroSite);
+  placesSite = resolve(temp, 'places-site');
+  for (const file of ['app.contract', 'app.json']) {
+    writeFileSync(resolve(metro, file), readFileSync(resolve(root, 'modules/packages/maps/tests/places', file)));
+  }
+  buildWeb(metro, placesSite);
 
   // Serve the routed app at its declared path and share the WebM clip across fixtures.
   let webmBytes = new Uint8Array(0);
@@ -356,8 +364,8 @@ export default {
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/', '/metro/', '/pip/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix ? nativeSite
+      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/pip/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix ? nativeSite
         : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
@@ -916,3 +924,15 @@ test('metro overlays change in place and the view retires its price button', asy
   expect(result.emitted).toEqual(['unavailable', 'unavailable']);
   expect(result.released).toBe(true);
 }, 60000);
+
+test('standard map children retain the panned camera and price', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/places/`, 'window.metro?.layers.length === 3');
+  expect(await evaluate('metro.camera')).toEqual({center: [-122.42, 37.78], zoom: 12});
+  await evaluate('metro.moveend()');
+  await fixtureReady({ evaluate }, 'region delivered', "document.body.innerText.includes('Panned')");
+  await evaluate('window.pin = metro.pin; pin.focus(); window.pan = metro.camera; document.querySelector("button").click()');
+  await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2');
+  expect(await evaluate('metro.pin === pin && metro.camera === pan && pin.getRootNode().activeElement === pin')).toBe(true);
+  await evaluate('pin.click()');
+  await fixtureReady({ evaluate }, 'price selected', "document.body.innerText.includes('flat')");
+});

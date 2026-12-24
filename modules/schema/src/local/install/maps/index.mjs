@@ -12,6 +12,7 @@ function same(a, b) {
   return a?.[0] === b[0] && a[1] === b[1];
 }
 
+/*layers{*/
 function keyed(items) {
   const result = new Map();
   for (const item of items) {
@@ -51,10 +52,14 @@ function overlay(item) {
   return { id, layers, points, data: { type: 'Feature', properties: {}, geometry } };
 }
 
+/*}else{*//*}layers*/
 class MapView {
-  constructor({ element, props, events }) {
+  constructor({ element, props, events, implementation }) {
+    this.style = implementation?.styleUrl;
     this.events = events;
+    /*layers{*/
     this.markers = new Map();
+    /*}else{*//*}layers*/
     this.host = element.ownerDocument.createElement('div');
     this.host.style.height = '100%';
     element.append(this.host);
@@ -65,16 +70,30 @@ class MapView {
     container.style.height = '100%';
     root.append(style, container);
     try {
-      this.map = new maplibre.Map({ container });
+      this.map = new maplibre.Map({ container, ...(this.style && { minZoom: 0, maxZoom: 22 }) });
+      if (this.style) this.map.on('moveend', () => {
+        const { lng, lat } = this.map.getCenter().wrap();
+        const bounds = this.map.getBounds();
+        const west = bounds.getWest(), east = bounds.getEast();
+        const wrap = x => x - 360 * Math.floor((x + 180) / 360);
+        const full = east - west >= 360;
+        events.emit('onregionchange', {
+          center: { latitude: lat, longitude: lng }, zoom: this.map.getZoom(),
+          bounds: { north: bounds.getNorth(), south: bounds.getSouth(),
+            west: full ? -180 : wrap(west), east: full || wrap(east) === -180 ? 180 : wrap(east) },
+        });
+      });
       this.map.on('error', () => {
         if (this.styleState !== 'loading') return;
         this.styleState = 'failed';
         events.emit('unavailable', 'Check the map style URL and access to its resources');
       });
+      /*layers{*/
       this.map.on('style.load', () => {
         this.styleState = 'ready';
         this.draw();
       });
+      /*}else{*//*}layers*/
       this.setProps(props);
     } catch (error) {
       this.destroy();
@@ -82,15 +101,19 @@ class MapView {
     }
   }
 
-  setProps({ styleUrl, center, zoomLevel, polygons = [], polylines = [], markers = [] }) {
+  setProps(props) {
+    const { styleUrl = this.style, center, zoom, zoomLevel = Math.min(22, Math.max(0, zoom)) } = props;
     let next, pins, overlays;
     try {
       if (!styleUrl.trim()) throw Error('Set styleUrl to a MapLibre style URL');
       if (zoomLevel < -2 || zoomLevel > 22) throw Error('Set zoomLevel between -2 and 22');
       next = position(center);
+      /*layers{*/
+      const { polygons = [], polylines = [], markers = [] } = props;
       pins = keyed(markers.map(item => ({ ...item, point: position(item.coordinate) })));
       const ordered = [...polygons, ...polylines].sort((a, b) => a.zIndex - b.zIndex);
       overlays = keyed(ordered.map(overlay));
+      /*}else{*//*}layers*/
     } catch (error) {
       // Throwing retires the view. Only the first mount has no valid map to keep.
       if (!this.styleUrl) throw error;
@@ -101,7 +124,9 @@ class MapView {
       this.map.setStyle(styleUrl, { diff: false });
       this.styleUrl = styleUrl;
       this.styleState = 'loading';
+      /*layers{*/
       this.drawn = new Map();
+      /*}else{*//*}layers*/
     }
     const camera = {};
     if (!same(this.center, next)) camera.center = next;
@@ -109,11 +134,14 @@ class MapView {
     if (Object.keys(camera).length) this.map.jumpTo(camera);
     this.center = next;
     this.zoom = zoomLevel;
+    /*layers{*/
     this.overlays = overlays;
     if (this.styleState === 'ready') this.draw();
     this.setMarkers(pins);
+    /*}else{*//*}layers*/
   }
 
+  /*layers{*/
   setMarkers(pins) {
     for (const [id, pin] of this.markers) {
       if (!pins.has(id)) {
@@ -173,11 +201,15 @@ class MapView {
     this.drawn = this.overlays;
   }
 
+  /*}else{*//*}layers*/
   destroy() {
+    /*layers{*/
     this.setMarkers(new Map());
+    /*}else{*//*}layers*/
     this.map?.remove();
     this.host.remove();
   }
 }
 
-export const roster = { 'map-view': { view: MapView } };
+export const implementation = ({ config }) => config;
+export const roster = { 'map-view': { view: MapView }, Map: { view: MapView } };
