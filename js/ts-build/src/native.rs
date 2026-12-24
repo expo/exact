@@ -4,7 +4,7 @@ use exact_native_cache::Cache;
 use std::io;
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
-enum Publication {
+pub(super) enum Publication {
     Shared,
     Actor,
     Stateless,
@@ -44,7 +44,7 @@ pub fn native_product_with_map(
     Ok((product, map))
 }
 
-fn product(
+pub(super) fn product(
     req: &BuildRequest<'_>,
     env: &PublicEnv,
     publication: Publication,

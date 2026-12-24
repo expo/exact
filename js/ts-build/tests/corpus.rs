@@ -1341,11 +1341,37 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
         let refusal = native_product(&req, &PublicEnv::default(), actor).unwrap_err();
         assert!(refusal.message.contains("[<dynamic>]"), "{refusal}");
     }
-    let ibc = app_bytecode(
+    let env = PublicEnv::default();
+    let compile = |release| {
+        exact_js_ts_build::calls::compile(
+            req.app_dir,
+            req.contract_dts,
+            req.expected_sources,
+            release,
+            &env,
+        )
+    };
+    let shared = [
+        app_bytecode(
+            req.app_dir,
+            req.contract_dts,
+            req.expected_sources,
+            req.mode,
+        ),
+        compile(true),
+        compile(false),
+    ];
+    for result in shared {
+        let refusal = result.unwrap_err();
+        assert!(refusal.contains("[<dynamic>]"), "{refusal}");
+    }
+    let ibc = exact_js_ts_build::calls::compile_app(
         req.app_dir,
         req.contract_dts,
         req.expected_sources,
-        req.mode,
+        true,
+        &env,
+        None,
     )
     .unwrap();
     assert!(ibc.starts_with(b"XSC1"));

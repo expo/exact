@@ -283,7 +283,7 @@ pub fn build_with_public_env(
     build_snapshot(tools, req, public_env, output, None)
 }
 
-/// Build the app module used by native products and hostless tests with dependencies.
+/// Produce portable bytecode for callers without a stateless profile.
 pub fn app_bytecode(
     app: &Path,
     contract_dts: &str,
@@ -296,7 +296,7 @@ pub fn app_bytecode(
         expected_sources,
         mode,
         &PublicEnv::default(),
-        false,
+        native::Publication::Shared,
     )
 }
 
@@ -306,7 +306,7 @@ fn app_bytecode_with_env(
     expected_sources: &[String],
     mode: BuildMode,
     env: &PublicEnv,
-    actor: bool,
+    publication: native::Publication,
 ) -> Result<Vec<u8>, String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let request = BuildRequest {
@@ -318,12 +318,9 @@ fn app_bytecode_with_env(
         grants: Default::default(),
         mode,
     };
-    if actor {
-        native_product(&request, env, true).map(|(_, _, bytes)| bytes)
-    } else {
-        stateless_product(&request, env).map(|(_, _, bytes)| bytes)
-    }
-    .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
+    native::product(&request, env, publication, None)
+        .map(|(_, _, bytes)| bytes)
+        .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
 }
 
 /// Opt in to one application-level installation per package, searching the

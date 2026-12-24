@@ -1,5 +1,6 @@
 //! Resolve app source ownership before compiling a desktop TypeScript module.
 use super::*;
+use native::Publication;
 
 /// Include transitive imports and probes for package resolution in development.
 pub fn watch_inputs(dir: &Path) -> BTreeSet<PathBuf> {
@@ -41,6 +42,17 @@ pub fn partition(mut sources: Vec<String>, native: &[String]) -> Result<Vec<Stri
     Ok(sources)
 }
 
+fn build_mode(release: bool) -> BuildMode {
+    if release {
+        BuildMode::Release
+    } else {
+        BuildMode::Development {
+            skip_typecheck: false,
+        }
+    }
+}
+
+/// Linux and hostless sessions use the portable product.
 pub fn compile(
     dir: &Path,
     declarations: &str,
@@ -48,9 +60,17 @@ pub fn compile(
     release: bool,
     env: &PublicEnv,
 ) -> Result<Vec<u8>, String> {
-    compile_app(dir, declarations, sources, release, env, None)
+    app_bytecode_with_env(
+        dir,
+        declarations,
+        sources,
+        build_mode(release),
+        env,
+        Publication::Shared,
+    )
 }
 
+/// The iOS and macOS carriers can enforce stateless confinement.
 pub fn compile_app(
     dir: &Path,
     declarations: &str,
@@ -59,17 +79,20 @@ pub fn compile_app(
     env: &PublicEnv,
     actor: Option<&str>,
 ) -> Result<Vec<u8>, String> {
-    if let Some(name) = actor {
+    let publication = if let Some(name) = actor {
         if !sources.iter().any(|s| s == name) {
             return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
         }
-    }
-    let mode = if release {
-        BuildMode::Release
+        Publication::Actor
     } else {
-        BuildMode::Development {
-            skip_typecheck: false,
-        }
+        Publication::Stateless
     };
-    app_bytecode_with_env(dir, declarations, sources, mode, env, actor.is_some())
+    app_bytecode_with_env(
+        dir,
+        declarations,
+        sources,
+        build_mode(release),
+        env,
+        publication,
+    )
 }
