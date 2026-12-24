@@ -552,3 +552,57 @@ component App:
     rmSync(app, {recursive: true, force: true});
   }
 }, 30000);
+
+test("a routed page owns the inline reader even after the other adapters load", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = mkdtempSync(join(tmpdir(), "exact-reader-host-"));
+  const site = join(app, "site");
+  const browser = await suiteBrowser();
+  try {
+    writeFileSync(join(app, "app.json"), JSON.stringify({
+      app: { id: "dev.exact.reader", name: "Reader" },
+      packages: ["@exact/in-app-browser", "@exact/keyboard"],
+    }));
+    writeFileSync(join(app, "app.contract"), `use dismiss from "@exact/keyboard"
+use openBrowser, BrowserResult from "@exact/in-app-browser"
+routes nav:
+  home "/" render=build
+component App:
+  mutation reader as shape BrowserResult
+  action read:
+    dismiss()
+    send reader = openBrowser(url="https://example.org/")
+  view:
+    button "Source" press=read
+`);
+    const result = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const page = await browser.newPage();
+    // Count calls to destroy, including a second call after the tab has already closed.
+    const html = readFileSync(join(site, "index.html"), "utf8")
+      .replace("destroyed = true;", "window.destroyCount++;destroyed = true;")
+      .replace("$modHost(r);", "$modHost(r);window.mounted=true;");
+    await page.route("https://reader.test/**", route => {
+      const path = new URL(route.request().url()).pathname;
+      return path === "/" ? route.fulfill({body: html, contentType: "text/html"})
+        : route.fulfill({path: join(site, path), contentType: "text/javascript"});
+    });
+    await page.goto("https://reader.test/");
+    await page.waitForFunction(() => window.mounted);
+    await page.evaluate(() => {
+      window.openCount = 0;
+      window.open = () => { window.openCount++; return null; };
+    });
+    await page.getByRole("button", {name: "Source"}).click();
+    expect(await page.evaluate(() => {
+      window.destroyCount = 0;
+      dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}));
+      const cached = window.destroyCount;
+      dispatchEvent(new PageTransitionEvent("pagehide"));
+      return [window.openCount, cached, window.destroyCount];
+    })).toEqual([1, 0, 1]);
+  } finally {
+    await browser.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);
