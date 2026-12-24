@@ -397,11 +397,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   private func pendingBar(_ modal: Bool) -> ReferenceWritableKeyPath<SessionView, [UInt32: Bool]> {
     modal ? \.pendingModalBarHidden : \.pendingBarHidden
   }
-  func rejectHistoryPop() {
-    settleBarSelection(self, false)
-    reconcileEntriesWithoutAnimation()
-  }
-  private func reconcileEntriesWithoutAnimation() {
+  func reconcileEntriesWithoutAnimation() {
     UIView.performWithoutAnimation {
       try? presentEntries(animatePush: false)
       #if BACK_GUARDS
@@ -1315,7 +1311,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       defer { guardedNavigation?.expectCompletion(nil) }
     #endif
     guard !installing else { return }
-    if let diverged = interactiveDivergedNavs[ObjectIdentifier(navigationController)] {
+    if let diverged = interactiveDivergedNavs[id] {
       guard let active = navigationController.transitionCoordinator,
         ObjectIdentifier(active) != diverged
       else { return }
@@ -1330,12 +1326,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     guard !posted, let (outlet, entries) = popStack(navigationController) else { return }
     // Compare the shown platform destination with the entries; the native array is never the stack.
     guard let top = entries.last, controllers[top.visit] !== viewController else { return }
-    if let history {
-      if !history.commit(self, outlet, entries, viewController) {
-        rejectHistoryPop()
-      }
-      return
-    }
+    if let history { return history.finish(self, outlet, entries, viewController) }
     let previous = entries.dropLast().last
     let result = searchDetailBase(viewController)
     if result == top.visit { return }
@@ -1343,10 +1334,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       previous.map({ controllers[$0.visit] === viewController }) == true
         || result == (previous?.visit ?? 0)
     else {
-      // A duplicate didShow can precede the traversal's publication.
-      if entries.dropLast(2).contains(where: { controllers[$0.visit] === viewController }) {
-        return
-      }
+      if HistoryPop.isAncestor(self, entries, viewController) { return }
       return refuse(
         "pop destination differs from the previous scene entry; request a whole snapshot")
     }

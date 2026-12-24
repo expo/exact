@@ -1,5 +1,7 @@
 import UIKit
 
+typealias HistoryPops = [ObjectIdentifier: HistoryPop]
+
 // A history choice can remove several controllers before UIKit calls didShow.
 // Carry the displayed visits across that interval, including a delayed or cancelled slide.
 @MainActor
@@ -27,32 +29,45 @@ struct HistoryPop {
     (self.outlet, source, destination, self.page) = (outlet, top.visit, target.visit, page)
   }
 
-  func commit(
+  // A duplicate didShow can precede the traversal's publication.
+  static func isAncestor(
+    _ host: SessionView, _ entries: [ExactSceneEntry], _ page: UIViewController
+  )
+    -> Bool
+  {
+    entries.dropLast(2).contains { host.controllers[$0.visit] === page }
+  }
+
+  private func reject(_ host: SessionView) {
+    settleBarSelection(host, false)
+    host.reconcileEntriesWithoutAnimation()
+  }
+
+  func finish(
     _ host: SessionView, _ current: UInt32, _ entries: [ExactSceneEntry],
     _ controller: UIViewController
-  ) -> Bool {
+  ) {
     guard let header = host.snapshot?.header,
       shown.session == header.session, shown.generation == header.generation,
       shown.revision == header.revision, current == outlet, entries.last?.visit == source,
       page === controller, host.controllers[destination] === controller,
       let target = entries.dropLast(2).lastIndex(where: { $0.visit == destination })
-    else { return false }
+    else { return reject(host) }
     #if BACK_GUARDS
-      if entries[(target + 1)...].contains(where: { $0.backGuarded }) { return false }
+      if entries[(target + 1)...].contains(where: { $0.backGuarded }) { return reject(host) }
     #endif
-    if host.interceptBack(outlet) { return true }
-    guard let session = host.session else { return false }
+    if host.interceptBack(outlet) { return }
+    guard let session = host.session else { return reject(host) }
     guard exact_session_traverse(session, shown, outlet, source, destination) else {
       host.refuse(host.sessionError())
-      return false
+      return reject(host)
     }
     // Queue admission can succeed even when a newer edit prevents the traversal.
     host.runPosted { [weak host, weak nav = controller.navigationController] _ in
       guard let host, host.session == session, let nav, nav.topViewController === page,
         host.popStack(nav)?.1.last?.visit == source
       else { return }
-      host.rejectHistoryPop()
+      reject(host)
     }
-    return true
   }
 }

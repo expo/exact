@@ -798,9 +798,16 @@ where
         let Some(session) = self.session.as_ref() else {
             return Verdict::Dropped;
         };
-        // A pending edit can install a guard before the next frame reaches the host.
+        // Two edits can cancel without publishing a revision. Check for an actual delta.
         let base = session.core().scene_base();
-        if base.head != base.frozen.unwrap_or(base.acknowledged) {
+        if base.head != base.frozen.unwrap_or(base.acknowledged)
+            && session.core().visit_pending(|_| false) != Some(true)
+        {
+            return Verdict::Dropped;
+        }
+        // The outlet can own a shared Back control outside every keyed page.
+        #[cfg(any(exact_native, not(exact_core_product)))]
+        if self.view.sites.back_guards && self.find_active_back_guard().is_some() {
             return Verdict::Dropped;
         }
         let Some((routes, current)) = session.route() else {

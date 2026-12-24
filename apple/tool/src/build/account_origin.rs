@@ -236,7 +236,6 @@ pub(super) fn startup(
   AccountOriginStartup.self
 }
 let exact_session_back = exact_account_view_back
-let exact_session_traverse = exact_account_view_traverse
 let exact_session_dismiss_modal = exact_account_view_dismiss_modal
 let exact_session_set_modal_bounds = exact_account_view_set_modal_bounds
 let exact_session_url = exact_account_view_url

@@ -83,7 +83,6 @@ final class SessionView: UIView {
   var navigation: [UInt32: UINavigationController] = [:]
   var controllers: [UInt64: UIViewController] = [:]
   let modals = ModalChain()
-  func independentPaint(_ id: UInt32) -> CALayer? { layers[id] }
   var paintProbe = InspectorPaintProbe()
   var routeDetents: [UInt32: [UISheetPresentationController.Detent]] = [:]
   var entryByNode: [UInt32: ExactSceneEntry] = [:]
