@@ -701,6 +701,7 @@ grow = [
   [1, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
   [1, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
   [32, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
+  [1, "A card can tilt and move from one drag sample while the Windows checker tells authors to omit rotation where it cannot be drawn."],
 ]
 
 [[piece]]
@@ -2422,6 +2423,7 @@ grow = [
   [52, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [1, "Keep the workspace table in dynamic core products. The development hosts of iOS and macOS did not compile."],
   [3, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
+  [29, "A card can tilt and move from one drag sample while the Windows checker tells authors to omit rotation where it cannot be drawn."],
 ]
 
 [[piece]]
@@ -4078,7 +4080,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 984
+ceiling = 987
 
 [[piece]]
 path = "host/windows/app"
