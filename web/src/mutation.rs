@@ -668,14 +668,7 @@ pub(crate) fn script(
         && adoption_inputs.initialize
         && adoption_inputs.locals;
     if locals {
-        runtime.patch(
-            "/*mode.body*/",
-            "if(replaying)undoLocal=saved.early=[];try{/*mode.body*/}finally{undoLocal=null;}",
-        )?;
-        runtime.after(
-            "function putBack(saved){",
-            "if(saved.early)for(const undo of saved.early)undo();",
-        )?;
+        crate::viewport_list::undo_early(&mut runtime)?;
     }
     let window_pins = census.mode_children && crate::window_mode::managed_pins(plan);
     let runtime = crate::window_mode::turn(plan, runtime, window_pins)?;
@@ -1423,22 +1416,8 @@ pub(crate) fn script(
             census.region_view_code = view_code;
         }
     }
-    if let Some(cold) = &plan.facts.cold_region {
-        if plan.facts.route_href.get() {
-            if !cold.has_url {
-                let split_active = crate::routes::split::active(plan, census);
-                head.push_str(&crate::routes::prelude(plan, false, split_active));
-            }
-            head.push_str(&crate::routes::href_helper(plan)?);
-        }
-    }
-    // A launch script shares its encoder (`attach_launch`); a URL prelude has one where it reads.
-    let encodes = launch
-        || (routed
-            || standalone
-            || (plan.facts.cold_region.as_ref())
-                .is_some_and(|cold| cold.has_url || plan.facts.route_href.get()))
-            && crate::routes::prelude_encodes(plan);
+    tail::cold_links(plan, census, &mut head)?;
+    let encodes = tail::encodes(plan, launch, routed || standalone);
     let head_length = head.len();
     let mut activation = crate::expr::script(plan, head, !equality.is_empty(), encodes, census)?;
     page.boot.root = activation.len() - head_length;
@@ -1454,17 +1433,7 @@ pub(crate) fn script(
         page.activation_view = Some(start..activation.len() - 1);
     }
     if census.split_regions {
-        let end = activation.len() + js.len();
-        if let Some(offset) = tail_remove {
-            page.region_edits.push(Edit::at(
-                end - (tail_length - offset),
-                remove,
-                String::new(),
-            ));
-        }
-        let body = &js[adopt..tail_length - "})();</script>".len()];
-        page.region_edits
-            .push(Edit::at(end - (tail_length - adopt), body, String::new()));
+        tail::split(page, activation.len(), &js, adopt, tail_remove, remove);
     }
     page.edit_activation = edit_tables.map(|tables| {
         let mut script = activation.clone();
@@ -1491,6 +1460,8 @@ pub(crate) fn script(
 mod gates;
 #[path = "mutation_selection.rs"]
 mod selection;
+#[path = "mutation_tail.rs"]
+mod tail;
 pub(crate) use gates::{
     can_cycle_gates, guard_gates, guarded, keyed_gate, order_route_gates, repeat_page_gates,
     resource_gate, unread_router,

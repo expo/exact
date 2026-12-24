@@ -18,6 +18,18 @@ pub(crate) struct Adoption {
     pub locals: bool,
 }
 
+/// Keep the local writes of early actions so a refused paint can undo them.
+pub(crate) fn undo_early(runtime: &mut String) -> Result<(), String> {
+    runtime.patch(
+        "/*mode.body*/",
+        "if(replaying)undoLocal=saved.early=[];try{/*mode.body*/}finally{undoLocal=null;}",
+    )?;
+    runtime.after(
+        "function putBack(saved){",
+        "if(saved.early)for(const undo of saved.early)undo();",
+    )
+}
+
 /// Only inputs to site selection, key order or local state need a cold projection.
 pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
     plan.facts.adoption.get_or_init(|| {
