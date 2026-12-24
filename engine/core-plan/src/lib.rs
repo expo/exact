@@ -645,6 +645,10 @@ impl Links {
             if self.decoder.tables.functions && key == "table.functions" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_time_zones)]
+            if key == "table.time_zones" {
+                return Some(Lower::Metadata);
+            }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
                 return metadata(

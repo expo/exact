@@ -1,6 +1,6 @@
 use crate::{
     control::submit,
-    control_emission::optional,
+    control_emission::{optional, pick},
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
     events::Template,
@@ -75,6 +75,8 @@ pub(crate) struct Page {
     pub(crate) window_baked: bool,
     /// At least one published component or list row still needs its instance key.
     pub(crate) stamp_keys: bool,
+    /// The script takes over the elements of this document by their position under the root.
+    pub(crate) adopts: bool,
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
     pub root_height: bool,
@@ -104,6 +106,17 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    /// Writes a script that runs once. Adoption counts the children of the root, so the script
+    /// leaves it first.
+    pub(crate) fn run_once(&mut self, source: &str) {
+        self.html.push_str("<script>");
+        self.html.push_str(source);
+        self.html
+            .push_str(pick(self.adopts, "document.currentScript.remove();"));
+        self.html.push_str("</script>");
+        self.has_inline_script = true;
+    }
+
     fn region_site(&mut self, site: NodesId) {
         self.region_sites
             .entry(site)
@@ -406,10 +419,7 @@ pub(crate) fn project_plan<'p>(
     let tail = page.html.len();
     let slider = |rule: &String| rule.starts_with("input[data-exact-slider-fill=");
     if plan.facts.part_rules.borrow().iter().any(slider) {
-        page.html.push_str("<script>");
-        page.html.push_str(include_str!("slider.js"));
-        page.html.push_str("</script>");
-        page.has_inline_script = true;
+        page.run_once(include_str!("slider.js"));
     }
     // Route templates reuse the opening document's styles and tooltip handler.
     if live {
@@ -428,7 +438,7 @@ pub(crate) fn project_plan<'p>(
         crate::press_haptic::publish(&mut page);
     }
     if let Some(policy) = &plan.facts.shortcuts {
-        crate::shortcuts::publish(policy, &mut page, crate::events::modal_keys(plan));
+        crate::shortcuts::publish(policy, plan, &mut page);
     }
     page.close_root();
     crate::routes::requests::join_constant_launch(&mut page, context.census);

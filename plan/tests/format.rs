@@ -1203,13 +1203,13 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
-/// Format 7 uses a core ABI digest, a conditional header and per-table feature
-/// negotiation (LLP 1248 D4). The standard function roster includes `sqrt`,
-/// so the compiler and every host must agree on this digest.
+/// The day unit, the weekday styles, `utcOffsetAt` and `sqrt` change the standard
+/// library signatures.
+/// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0xf138610eb25d61d7,
+        FORMAT_DIGEST, 0x78251a75700b0ded,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

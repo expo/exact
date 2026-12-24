@@ -1,30 +1,17 @@
-pub(super) fn helper_rows() -> [(&'static str, String); 16] {
-    use crate::expr::Helper::*;
-    [
-        ("equal", Equal),
-        ("$slice", Slice),
-        ("$num", Number),
-        ("$parsed", Parsed),
-        ("$trig", Trig),
-        ("$sin", Sin),
-        ("$cos", Cos),
-        ("$fixed", Fixed),
-        ("$decimal", Decimal),
-        ("$styled", Styled),
-        ("$range", Range),
-        ("$time", Time),
-        ("$date", Date),
-        ("$day", Day),
-        ("$sort", Sort),
-        ("$escapeHtml", EscapeHtml),
-    ]
-    .map(|(name, helper)| {
-        let source = match helper {
-            Trig => crate::events::compact_script(helper.source()),
-            _ => helper.source().to_owned(),
-        };
-        (name, source)
-    })
+pub(super) fn helper_rows() -> Vec<(&'static str, String)> {
+    use crate::expr::Helper;
+    Helper::ALL
+        .iter()
+        .filter_map(|helper| match helper {
+            Helper::Trig => {
+                let source = crate::events::compact_script(helper.source());
+                Some(("$trig", source))
+            }
+            _ => helper
+                .example()
+                .map(|(name, _)| (name, helper.source().to_owned())),
+        })
+        .collect()
 }
 
 /// The helpers a page defines and never calls outside their definitions.

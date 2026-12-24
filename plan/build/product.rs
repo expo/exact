@@ -4,8 +4,8 @@
 mod code_links;
 
 /// Whether code is flat, then whether the product links the Ibex URL binding, the Ibex
-/// digests, the page source, the field defaults and the shared functions.
-pub fn selected(plan: &str) -> (bool, bool, bool, bool, bool, bool) {
+/// digests, the page source, field defaults, shared functions and time zone rules.
+pub fn selected(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool) {
     let selection = readers(plan);
     println!("cargo:rustc-check-cfg=cfg(exact_field_defaults)");
     if selection.4 {
@@ -15,10 +15,14 @@ pub fn selected(plan: &str) -> (bool, bool, bool, bool, bool, bool) {
     if selection.5 {
         println!("cargo:rustc-cfg=exact_functions");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_time_zones)");
+    if selection.6 {
+        println!("cargo:rustc-cfg=exact_time_zones");
+    }
     selection
 }
 
-fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool) {
+fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool) {
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
@@ -28,7 +32,7 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool) {
         for paged in [false, true] {
             for defaults in [false, true] {
                 if base.unwrap_or(&storage) == code_links::archive(paged, defaults) {
-                    return (!paged, true, true, true, defaults, base.is_some());
+                    return (!paged, true, true, true, defaults, base.is_some(), true);
                 }
             }
         }
@@ -39,12 +43,13 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool) {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
             println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
             if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return (false, true, true, true, false, false);
+                return (false, true, true, true, false, false, false);
             }
         }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
-        return (false, true, true, true, defaults, functions);
+        let zones = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
+        return (false, true, true, true, defaults, functions, zones);
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
@@ -56,5 +61,6 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool) {
         links.contains(".with_page()"),
         links.contains(code_links::FIELD_DEFAULTS),
         links.contains(code_links::FUNCTIONS),
+        links.contains("calls::utc_offset_at") || links.contains("lower: exact_core_eval::lower"),
     )
 }

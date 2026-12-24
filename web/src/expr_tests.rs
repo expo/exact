@@ -1,6 +1,11 @@
-//! Compare each lowered expression with the hostless engine in Bun and Chrome.
-//! Generate `apps/web-fixture/expr/app.contract` from the table. Day labels and
-//! math use separate pages so the original page keeps its byte budget.
+//! Compare every lowered operation and standard function with the runner.
+//! The table in `expr.rs` drives `apps/web-fixture/expr/app.contract` over
+//! rows with empty lists and strings, negative zero, fractional and negative
+//! indices, invalid numbers, astral characters and nonfinite results.
+//! Day labels and math use separate pages so the original page keeps its byte
+//! budget. Bun and Chrome run the published scripts and compare the displayed
+//! texts with the hostless engine's. `web/tests/expr-browser.test.mjs` records
+//! the original page's hash and texts in `web/tests/expr-chrome.json`.
 
 use super::expr::{function, opcode, Disposition};
 use exact_engine_api::{
@@ -766,9 +771,11 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut instructions = reached(contract::compile_path(&texts).unwrap());
     let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
     add(&source);
+    add(&days::calendar().0);
     add(&days::source());
     add(&math::source());
     add(days::TIMESTAMP_BUTTON);
+    add(&days::offsets());
     add(crate::regressions_tests::DECIMAL_COUNTER);
     let ops: Vec<_> = Opcode::ALL
         .iter()
@@ -922,6 +929,7 @@ fn expr_cases_for_the_browser() {
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
         "math": math::cases(),
         "live": crate::regressions_tests::math_tests::browser_cases(&path),
+        "offsets": days::offset_pages(),
         "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},
     });
     std::fs::write(path, out.to_string()).unwrap();

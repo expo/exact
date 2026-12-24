@@ -1132,7 +1132,11 @@ pub(crate) fn script(
     if census.list_windows.enabled() {
         js.push_str(&crate::list_window::runtime(
             development,
-            (routed, routed && kept_windows.is_some()),
+            // Kept heights serve a restore. A page with only `manual` boxes has none.
+            (
+                routed,
+                kept_windows.is_some() && !crate::route_scroll::scroll_kinds(plan).is_empty(),
+            ),
             routed
                 && authored.is_some_and(|plan| {
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()
@@ -1281,23 +1285,21 @@ pub(crate) fn script(
         if !boot_validation.is_empty() {
             let _ = write!(js, "try{{{boot_validation}}}catch(error){{verdict='CommitRefused';turn.error=error;return;}}");
         }
-        // Calls share definition keys in the markup until adoption stamps instance keys. So do rows:
-        // without adoption the first turn makes a row again, and the text typed into it is lost.
-        // Adoption goes by position, so the first view must be the published one. An element that
-        // the first turn makes again reports a load that was over before the script ran.
-        let mut events = plan.handlers.iter().map(|handler| handler.event);
-        let row_text = !events.any(|kind| matches!(kind, E::Load | E::Error))
-            && census.fragment.is_none()
-            && census.embed.is_none()
+        // Calls share definition keys in the markup until adoption stamps instance keys. So do rows.
+        // Without adoption the first turn makes a row again and moves the elements after it, and
+        // what a person did there is lost: text, choices, focus. Adoption goes by position, so the
+        // first view must be the published one. Restored state changes that view, and a resource
+        // counts as pending in the document but not in the first view.
+        page.adopts = page.stamp_keys
+            && !cold_patch
             && plan.router.is_none()
-            && persisted_slots.is_empty()
             && plan.resources.is_empty()
-            && plan.view_nodes().any(|(_, node)| {
-                node.node_type == exact_kernel_style::NodeType::TextInput as u8
-                    && plan.repeated(node.arm)
-            });
+            && persisted_slots.is_empty()
+            && census.fragment.is_none()
+            && census.embed.is_none();
         if !cold_patch
             && !component_keys
+            && !page.adopts
             && !isolated
             && page.cold.actions()
             && !page.deferred_href
@@ -1308,7 +1310,6 @@ pub(crate) fn script(
             && !routed
         {
             js.push_str("if(r._log?.length");
-            js.push_if(row_text, "||[...r.querySelectorAll('input:not([type=checkbox],[type=range],[type=color]),textarea')].some(n=>n.value!==n.defaultValue)");
             js.push_if(development, "||globalThis.exactSessionCold");
             js.push(')');
         }
