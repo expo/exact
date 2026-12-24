@@ -8,10 +8,7 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 mod product;
 
 fn main() {
-    println!("cargo:rustc-check-cfg=cfg(exact_inline_sides)");
-    if product::inline_sides() {
-        println!("cargo:rustc-cfg=exact_inline_sides");
-    }
+    product::style_readers();
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let development = enabled("ANDROID_DIAGNOSTICS") || enabled("IOS_DEVELOPMENT");
